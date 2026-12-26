@@ -1656,6 +1656,7 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 		return nil, err
 	}
 	inheritSSHAuth(effective, base, current)
+	inheritRegistryAuths(effective, base, current)
 	effective.Unplaced = false // The load of current resolves what it inherits.
 	inheritShell(effective, base, current, currentSpec)
 	effective.Params = mergeInheritedParams(base.Params, current.Params)
@@ -3425,65 +3426,70 @@ func buildRegistryAuths(_ buildContext, d *dag) (map[string]*ir.AuthConfig, erro
 	// No expansion at build time - credentials are evaluated at runtime.
 	// See runtime/agent/agent.go where RegistryAuths are evaluated before use.
 
-	// parseAuthConfig parses auth config from a map with string keys.
-	parseAuthConfig := func(m map[string]any) *ir.AuthConfig {
-		cfg := &ir.AuthConfig{}
-		if v, ok := m["username"].(string); ok {
-			cfg.Username = v
-		}
-		if v, ok := m["password"].(string); ok {
-			cfg.Password = v
-		}
-		if v, ok := m["auth"].(string); ok {
-			cfg.Auth = v
-		}
-		return cfg
-	}
-
-	// parseAuthData parses auth data which can be a string or a map.
-	parseAuthData := func(authData any) *ir.AuthConfig {
-		switch auth := authData.(type) {
-		case string:
-			return &ir.AuthConfig{Auth: auth}
-		case map[string]any:
-			return parseAuthConfig(auth)
-		case map[any]any:
-			// Convert map[any]any to map[string]any
-			m := make(map[string]any)
-			for k, v := range auth {
-				if ks, ok := k.(string); ok {
-					m[ks] = v
-				}
-			}
-			return parseAuthConfig(m)
-		default:
-			return &ir.AuthConfig{}
-		}
-	}
-
-	registryAuths := make(map[string]*ir.AuthConfig)
-
+	var entries map[string]any
 	switch v := d.RegistryAuths.(type) {
 	case string:
-		registryAuths["_json"] = &ir.AuthConfig{Auth: v}
-
+		return map[string]*ir.AuthConfig{"_json": {Auth: v}}, nil
 	case map[string]any:
-		for registry, authData := range v {
-			registryAuths[registry] = parseAuthData(authData)
-		}
-
+		entries = v
 	case map[any]any:
-		for registryKey, authData := range v {
-			if registry, ok := registryKey.(string); ok {
-				registryAuths[registry] = parseAuthData(authData)
-			}
-		}
-
+		entries = withStringKeys(v)
 	default:
 		return nil, ir.NewValidationError("registry_auths", d.RegistryAuths, fmt.Errorf("invalid type: %T", d.RegistryAuths))
 	}
 
+	registryAuths := make(map[string]*ir.AuthConfig, len(entries))
+	var errs ir.ErrorList
+	for _, registry := range slices.Sorted(maps.Keys(entries)) {
+		auth, err := buildRegistryAuth("registry_auths."+registry, entries[registry])
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		registryAuths[registry] = auth
+	}
+	if len(errs) > 0 {
+		return nil, errs
+	}
 	return registryAuths, nil
+}
+
+// buildRegistryAuth builds the login of one registry at path: the encoded
+// login as a string, or a map of its fields.
+func buildRegistryAuth(path string, raw any) (*ir.AuthConfig, error) {
+	var fields map[string]any
+	switch v := raw.(type) {
+	case string:
+		return &ir.AuthConfig{Auth: v}, nil
+	case map[string]any:
+		fields = v
+	case map[any]any:
+		fields = withStringKeys(v)
+	}
+	username, _ := fields["username"].(string)
+	return ir.ParseAuthConfig(path, username, fields["password"], fields["auth"])
+}
+
+// withStringKeys returns the entries of m whose keys are strings.
+func withStringKeys(m map[any]any) map[string]any {
+	result := make(map[string]any, len(m))
+	for key, value := range m {
+		if name, ok := key.(string); ok {
+			result[name] = value
+		}
+	}
+	return result
+}
+
+// inheritRegistryAuths sets the registry logins of a DAG built on a base. The
+// field-by-field merge would mix the forms of a credential across layers.
+func inheritRegistryAuths(effective, base, current *ir.DAG) {
+	for registry, own := range current.RegistryAuths {
+		if inherited, ok := base.RegistryAuths[registry]; ok {
+			merged := inherited.Override(*own)
+			effective.RegistryAuths[registry] = &merged
+		}
+	}
 }
 
 func buildSSH(_ buildContext, d *dag) (*ir.SSHConfig, error) {

@@ -301,7 +301,7 @@ func TestLoadFileUnknownSecret(t *testing.T) {
 	t.Parallel()
 
 	c := loadCase(t, "secrets.test.yaml", "a secrets key names no secret")
-	assert.Equal(t, []string{"Field secrets.NOPE names no DAG secret or SSH credential ref."}, findingStrings(c.Errors))
+	assert.Equal(t, []string{"Field secrets.NOPE names no DAG secret or credential ref."}, findingStrings(c.Errors))
 }
 
 func TestLoadFileMerge(t *testing.T) {

@@ -102,6 +102,32 @@ steps:
 	require.NotContains(t, string(statusJSON), credential)
 }
 
+// The password of a registry login that names a secret itself resolves at run
+// start and is masked, and no step gets it as a variable.
+func TestAgent_RegistryAuthSecret(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	const credential = "registry-value-2x8p"
+	resolver := newCountingSecretResolver(map[string]string{"ci/registry-token": credential})
+	dag := th.DAG(t, `
+registry_auths:
+  ghcr.io:
+    username: puller
+    password: {secret: ci/registry-token}
+steps:
+  - name: masked
+    run: echo `+credential+`
+    output: RESPONSE
+  - name: no-variable
+    run: "! env | grep `+credential+`"
+`)
+	dag.Agent(test.WithAgentOptions(agent.Options{SecretReferenceResolver: resolver})).RunSuccess(t)
+
+	require.Equal(t, 1, resolver.callCount("ci/registry-token"))
+	require.Contains(t, dag.ReadOutputs(t)["response"], "*******")
+}
+
 func TestAgent_SSHCredentialRefMissingFailsBeforeAnyStep(t *testing.T) {
 	t.Parallel()
 

@@ -330,7 +330,7 @@ A test file is never a DAG:
 | `dag` | string | no | Path of the tested DAG file. Defaults to the DAG beside the test file |
 | `params` | map | no | Run parameters for every case |
 | `env` | map | no | DAG-level `env` entries for every case |
-| `secrets` | map | no | Values for DAG `secrets` entries, by `name`, and for SSH credential refs. Needed only in a case with a real step. See [Secrets](#secrets) |
+| `secrets` | map | no | Values for DAG `secrets` entries, by `name`, and for credential refs. Needed only in a case with a real step. See [Secrets](#secrets) |
 | `mocks` | map | no | Mocks for every case, by step key |
 | `default_mock` | map | no | A mock for every step and handler that needs one and that `mocks` and `real` do not name. See [The Default Mock](#the-default-mock) |
 | `real` | list | no | Step keys of the steps that run their real action in every case |
@@ -391,7 +391,7 @@ Rules:
   of the same name in place, or follows the DAG's last entry when the DAG
   declares no entry of that name.
 - Each `secrets` entry gives the value of the DAG `secrets` entry of the same
-  `name`, or of the SSH credential ref of the same text. See
+  `name`, or of the credential ref of the same text. See
   [Secrets](#secrets).
 
 ### Step Keys
@@ -662,7 +662,7 @@ source in this table that the case does not handle as the table says:
 | A continuous step with a side-effect-free action that is not replaced | A mock that sets a result field, or the step in `real` |
 | A `foreach` body step with a source in this table, including an action that is not side-effect free | A mock of the `foreach` step |
 | A waiting step whose wait needs values | `review` in the step's mock, also for a step in `real` |
-| A DAG `secrets` entry (Spec 069) or an SSH credential given as `{ secret: <ref> }` (Spec 042), in a case with a real step | A value in `secrets` |
+| A DAG `secrets` entry (Spec 069) or a credential given as `{ secret: <ref> }` (Specs 042 and 103), in a case with a real step | A value in `secrets` |
 | A DAG-level precondition with a command check or a substituting `eval` | The case's `precondition` |
 | A substituting `params[].eval` (Spec 011) | A value for that param in `params` |
 | A source in this table in the child DAG of a real step | Nothing. The case is invalid |
@@ -701,7 +701,7 @@ per source, as a sentence that names the source and what it would run:
 | A `foreach` body step | `Body step "<body step>" of step "<step>" <does>, so step "<step>" needs a mock.` |
 | A waiting step whose wait needs values | `Step "<step>" waits for values the test does not give.` |
 | A DAG `secrets` entry | `Secret "<name>" needs a test value because a step runs for real.` |
-| An SSH credential ref | `SSH credential "<ref>" needs a test value because a step runs for real.` |
+| A credential ref | `Credential "<ref>" needs a test value because a step runs for real.` |
 | A DAG-level precondition | `The DAG has a precondition that runs a command.` |
 | A substituting `params[].eval` | `Param "<name>" is computed by a command.` |
 | A source in the child DAG of a real step | `In child DAG "<DAG name>", which step "<step>" runs for real, <line>; mock step "<step>" instead.` |
@@ -729,10 +729,10 @@ Rules:
 | A DAG-level precondition | `precondition` |
 | A substituting `params[].eval` | `param <name>` |
 | A DAG `secrets` entry | `secret <name>` |
-| An SSH credential ref | `secret <ref>` |
+| A credential ref | `secret <ref>` |
 
 - Sources are listed in this order: params in declaration order, secrets in
-  declaration order, SSH credential refs in lexicographic order, DAG-level
+  declaration order, credential refs in lexicographic order, DAG-level
   preconditions, steps in the order the DAG declares them, then handlers in
   the order `init`, `success`, `failure`, `abort`, `exit`, `wait`. Several
   sources of one step are listed in the order of the first table.
@@ -781,7 +781,7 @@ Rules:
 | A step precondition | `precondition: met` in the step's mock |
 | A command-check repeat condition | A `condition` that stops the step, `not_met` for `while` and `met` for `until`, in each result that has none. A `condition` that a result already sets stays. An inline mock becomes a one-item `results`, with its inline result fields moved into that result. A mock with no result field gains one result |
 | A wait that needs values | `review` with `decision: approve` and a value for each required name. See below |
-| A secret or an SSH credential ref | Its name under `secrets`, with the value `""` |
+| A secret or a credential ref | Its name under `secrets`, with the value `""` |
 | A DAG-level precondition | The case's `precondition: met` |
 | A substituting `params[].eval` | The param under `params`, with its `default`, else its first `enum` value, else `""` |
 
@@ -1116,15 +1116,16 @@ Rules:
 - A case without a real step needs no secret value, because a replaced step
   never uses one. Each DAG `secrets` entry resolves to the placeholder
   `<secret:NAME>`, where `NAME` is the entry's `name`, unless `secrets` gives
-  it a value. An SSH credential given as `{ secret: <ref> }` (Spec 042) is
-  not resolved, since no SSH client exists.
+  it a value. A credential given as `{ secret: <ref> }`, of an SSH connection
+  (Spec 042) or of `registry_auths` (Spec 103), is not resolved, since no step
+  connects or pulls an image.
 - A case with a real step needs a value in `secrets` for every DAG `secrets`
-  entry and every SSH credential ref of the DAG, because Dagu cannot tell
+  entry and every credential ref of the DAG, because Dagu cannot tell
   which of them the real step reads. A missing one is an unhandled source of
-  [the fail-closed rule](#the-fail-closed-rule). An SSH credential ref is
+  [the fail-closed rule](#the-fail-closed-rule). A credential ref is
   keyed by its ref, such as `ssh/deploy-key`.
 - A `secrets` key that is neither the `name` of a DAG `secrets` entry nor
-  the ref of an SSH credential of the DAG makes the case invalid.
+  the ref of a credential of the DAG makes the case invalid.
 - Values and placeholders are masked in logs, in stored run status, and in
   the report, as secret values are in a real run (Spec 069).
 - No connection record (Spec 107) is read, and a run under test skips
@@ -1895,11 +1896,11 @@ merge into it:
 - a mock is invalid. See [Invalid Mocks](#invalid-mocks);
 - the default mock sets `outputs`;
 - a source of [the fail-closed rule](#the-fail-closed-rule) is unhandled,
-  including a secret or an SSH credential ref without a value in a case with
+  including a secret or a credential ref without a value in a case with
   a real step;
 - `real` lists a `foreach` step;
 - `dagu start` would reject its params, or a `secrets` key names neither a
-  DAG `secrets` entry nor an SSH credential ref of the DAG;
+  DAG `secrets` entry nor a credential ref of the DAG;
 - `trigger` is not an accepted type, or `scheduled_at` is not an accepted
   form;
 - a `precondition` or `condition` value is neither `met` nor `not_met`, or a

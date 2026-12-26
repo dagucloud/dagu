@@ -46,6 +46,17 @@ func TestDAGCloneDeepCopiesKubernetesConfig(t *testing.T) {
 	assert.Equal(t, "/shared", original.Kubernetes["volume_mounts"].([]any)[0].(map[string]any)["mount_path"])
 }
 
+func TestDAGCloneDeepCopiesRegistryAuths(t *testing.T) {
+	t.Parallel()
+
+	original := &DAG{RegistryAuths: map[string]*AuthConfig{"ghcr.io": {Username: "puller"}}}
+	cloned := original.Clone()
+	cloned.RegistryAuths["ghcr.io"].Username = "other"
+	cloned.RegistryAuths["docker.io"] = &AuthConfig{}
+
+	assert.Equal(t, map[string]*AuthConfig{"ghcr.io": {Username: "puller"}}, original.RegistryAuths)
+}
+
 func TestDAGCloneDeepCopiesSSH(t *testing.T) {
 	t.Parallel()
 

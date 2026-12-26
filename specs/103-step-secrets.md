@@ -74,6 +74,11 @@ These fields get every secret, because only Dagu reads them: the SSH login (`ssh
 and the model key of a DAG of `type: agent`. A DAG-level default that becomes part of a step, such
 as `defaults` or a definition in `harnesses`, is a field of that step.
 
+A credential that only Dagu reads need not be in `secrets` at all. The `password` and the `auth` of
+an entry of `registry_auths` are a string or `{ secret: <ref> }`, with the rules for `<ref>` of
+[Spec 042](042-ssh-run.md#credentials). The value resolves when the run starts and is masked, and it
+is no variable of any step.
+
 ## Resolution
 
 Dagu resolves the provider secrets, and the registry secrets of a process without a coordinator,

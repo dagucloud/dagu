@@ -39,7 +39,7 @@ type caseOptions struct {
 	// keep leaves the case directory in place when the case is closed.
 	keep bool
 	// secrets holds the test value of each DAG secret by name, and of each
-	// SSH credential secret ref by ref. No secret provider or store is
+	// credential secret ref by ref. No secret provider or store is
 	// called. A case with a real step needs a value for every one of them,
 	// and a case without one fills in placeholders (see caseSecrets).
 	secrets map[string]string
@@ -634,9 +634,9 @@ func caseDAG(dag *ir.DAG) *ir.DAG {
 
 // caseSecrets returns the values the secrets of a case resolve from, in
 // place of their providers. A case with a real step needs a test value for
-// every DAG secret and SSH credential ref, since the real step may read any
+// every DAG secret and credential ref, since the real step may read any
 // of them. In a case without one, a DAG secret without a test value
-// resolves to the placeholder <secret:NAME>, masked as a value is. An SSH
+// resolves to the placeholder <secret:NAME>, masked as a value is. A
 // credential ref takes no placeholder, since a run without a real step does
 // not resolve it (agent.TestSideEffects).
 func caseSecrets(dag *ir.DAG, values map[string]string, hasRealSteps bool) (map[string]string, error) {
@@ -656,7 +656,7 @@ func caseSecrets(dag *ir.DAG, values map[string]string, hasRealSteps bool) (map[
 	return resolved, nil
 }
 
-// checkCaseSecrets requires a test value for every DAG secret and SSH
+// checkCaseSecrets requires a test value for every DAG secret and
 // credential ref.
 func checkCaseSecrets(dag *ir.DAG, values map[string]string) error {
 	var missing []string

@@ -4089,7 +4089,7 @@ steps: [{run: "true"}]
 	}
 }
 
-func TestDAGSchemaSSHCredentials(t *testing.T) {
+func TestDAGSchemaCredentials(t *testing.T) {
 	t.Parallel()
 
 	resolved := mustResolveDAGSchema(t)
@@ -4116,6 +4116,27 @@ ssh:
 steps:
   - run: hostname
 `,
+		},
+		{
+			name: "RegistryAuths",
+			spec: `
+registry_auths:
+  ghcr.io: {username: puller, password: {secret: ci/ghcr}}
+  quay.io: {username: puller, password: "${env.QUAY_TOKEN}"}
+  registry.example.com: {auth: {secret: ci/example}}
+steps:
+  - run: hostname
+`,
+		},
+		{
+			name: "RegistryAuthsRejectFile",
+			spec: `
+registry_auths:
+  ghcr.io: {username: puller, password: {file: /token}}
+steps:
+  - run: hostname
+`,
+			wantErr: true,
 		},
 		{
 			name: "SSHRunCredentials",
