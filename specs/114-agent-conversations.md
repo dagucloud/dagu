@@ -671,7 +671,7 @@ Rules:
   cannot take now, with the reason. A message is pending until its turn ends,
   also while no worker is up for it.
 - A `POST` that a running run does not answer within seven seconds fails with
-  `502`. The run can still take the action, so a person checks the step first.
+  `504`. The run can still take the action, so a person checks the step first.
 - A `POST` whose run needs a worker that is not up, while no scheduler runs to
   resume the run later, fails with `503` and changes nothing.
 - A `POST` to a step that is not a chat step fails with `400`. So does a

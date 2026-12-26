@@ -228,6 +228,35 @@ func TestRemoteClientRetryDAGRunSendsChildTarget(t *testing.T) {
 	assert.Equal(t, "child-run", *got.body.SubDAGRunId)
 }
 
+func TestRemoteClientSetStepHold(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		subDAGRunID, path string
+	}{
+		"Run":    {"", "/dag-runs/root/root-run/steps/deploy/hold"},
+		"SubRun": {"child-run", "/dag-runs/root/root-run/sub-dag-runs/child-run/steps/deploy/hold"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var method, path string
+			var body api.SetStepHoldRequest
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				method, path = r.Method, r.URL.Path
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer server.Close()
+
+			client := &remoteClient{baseURL: server.URL, client: server.Client()}
+			require.NoError(t, client.setStepHold(t.Context(), "root", "root-run", tc.subDAGRunID, "deploy", true))
+			assert.Equal(t, http.MethodPut, method)
+			assert.Equal(t, tc.path, path)
+			assert.Equal(t, api.SetStepHoldRequest{Hold: new(true)}, body)
+		})
+	}
+}
+
 func TestRemoteDAGLookup(t *testing.T) {
 	t.Parallel()
 

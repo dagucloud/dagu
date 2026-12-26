@@ -492,23 +492,38 @@ export function useStepRunActions(
           ts('Please try again or check the server connection.')
         );
       try {
-        const { error } = await client.PUT(
-          '/dag-runs/{name}/{dagRunId}/steps/{stepName}/hold',
-          {
-            params: {
-              path: {
-                name: sub ? details.rootDAGRunName : details.name,
-                dagRunId: sub ? details.rootDAGRunId : details.dagRunId,
-                stepName,
-              },
-              query: { remoteNode },
-            },
-            body: {
-              hold: hold === 'hold',
-              ...(sub ? { subDAGRunId: details.dagRunId } : {}),
-            },
-          }
-        );
+        const query = { remoteNode };
+        const body = { hold: hold === 'hold' };
+        const { error } = sub
+          ? await client.PUT(
+              '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/hold',
+              {
+                params: {
+                  path: {
+                    name: details.rootDAGRunName,
+                    dagRunId: details.rootDAGRunId,
+                    subDAGRunId: details.dagRunId,
+                    stepName,
+                  },
+                  query,
+                },
+                body,
+              }
+            )
+          : await client.PUT(
+              '/dag-runs/{name}/{dagRunId}/steps/{stepName}/hold',
+              {
+                params: {
+                  path: {
+                    name: details.name,
+                    dagRunId: details.dagRunId,
+                    stepName,
+                  },
+                  query,
+                },
+                body,
+              }
+            );
         if (error) showFailure(error.message);
       } catch {
         // No answer, as after a timeout: the server may have changed the hold.

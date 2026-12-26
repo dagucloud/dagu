@@ -19,6 +19,7 @@ import (
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/chatstep"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/computerhost"
@@ -30,6 +31,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/rerun"
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
@@ -2013,5 +2015,24 @@ func TestAgentActionRequiresExecute(t *testing.T) {
 				assert.NotContains(t, audits.entries[0].Details, "yes", "the answer")
 			})
 		}
+	}
+}
+
+// A running run that does not answer in time may still do what was asked, so
+// the answer differs from that of a remote node that cannot be reached.
+func TestPendingRunAnswersTimeout(t *testing.T) {
+	t.Parallel()
+	for name, err := range map[string]error{
+		"Decision":  chatActionError(chatstep.ErrPending),
+		"StepRetry": stepRetryError(rerun.ErrPending),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			apiErr, ok := errors.AsType[*Error](err)
+			require.True(t, ok)
+			assert.Equal(t, http.StatusGatewayTimeout, apiErr.HTTPStatus)
+			assert.Equal(t, openapiv1.ErrorCodeTimeout, apiErr.Code)
+			assert.Contains(t, apiErr.Message, "check it before trying again")
+		})
 	}
 }

@@ -1097,6 +1097,45 @@ describe('useStepRunActions on a sub-run', () => {
     expect(run.applyNodeStatus).not.toHaveBeenCalled();
   });
 
+  it('holds a sub-run step', async () => {
+    api.put.mockResolvedValue({ error: undefined });
+    const onChanged = vi.fn();
+    probeSubRun = {
+      holder: {
+        ...subRun,
+        status: Status.Running,
+        statusLabel: StatusLabel.running,
+        nodes: [
+          node('load', {
+            status: NodeStatus.NotStarted,
+            statusLabel: NodeStatusLabel.not_started,
+          }),
+        ],
+      },
+      onChanged,
+    };
+    renderActions(runValue(details()));
+
+    act(() => actions.changeHold('load'));
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(api.put).toHaveBeenCalledWith(
+      '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/hold',
+      {
+        params: {
+          path: {
+            name: 'example',
+            dagRunId: 'run-1',
+            subDAGRunId: 'c-1',
+            stepName: 'load',
+          },
+          query: { remoteNode: 'edge' },
+        },
+        body: { hold: true },
+      }
+    );
+  });
+
   it('retries a sub-run step through the root run', async () => {
     const onChanged = vi.fn();
     probeSubRun = { holder: subRun, onChanged };
