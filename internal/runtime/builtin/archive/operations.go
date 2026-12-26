@@ -418,10 +418,29 @@ func (e *executorImpl) writeArchive(ctx context.Context, format archives.Format,
 		return wrapError(ErrCreate, fmt.Errorf("format %T cannot create archives", format))
 	}
 
-	if err := archiver.Archive(ctx, outFile, files); err != nil {
+	out := &errWriter{w: outFile}
+	if err := archiver.Archive(ctx, out, files); err != nil {
 		return wrapError(ErrCreate, err)
 	}
+	if out.err != nil {
+		return wrapError(ErrDestination, out.err)
+	}
 	return nil
+}
+
+// errWriter keeps the first write error, which archivers drop when they
+// flush the archive while closing their writer.
+type errWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (w *errWriter) Write(p []byte) (int, error) {
+	n, err := w.w.Write(p)
+	if err != nil && w.err == nil {
+		w.err = err
+	}
+	return n, err
 }
 
 func (e *executorImpl) runList(ctx context.Context) error {

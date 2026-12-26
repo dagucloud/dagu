@@ -277,6 +277,43 @@ func TestRunCreateTarGzAndList(t *testing.T) {
 	}
 }
 
+func TestRunCreateFailsWhenArchiveWriteFails(t *testing.T) {
+	t.Parallel()
+
+	if _, err := os.Stat("/dev/full"); err != nil {
+		t.Skip("/dev/full is not available")
+	}
+	for _, format := range []string{"zip", "tar", "tar.gz"} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+
+			source := filepath.Join(t.TempDir(), "a.txt")
+			if err := os.WriteFile(source, []byte("alpha"), 0o600); err != nil {
+				t.Fatalf("write source: %v", err)
+			}
+			exec, err := newExecutor(context.Background(), ir.Step{
+				Name:     "create",
+				Commands: []ir.CommandEntry{{Command: opCreate}},
+				ExecutorConfig: ir.ExecutorConfig{
+					Type: executorType,
+					Config: map[string]any{
+						"source":      source,
+						"destination": "/dev/full",
+						"format":      format,
+					},
+				},
+			})
+			if err != nil {
+				t.Fatalf("newExecutor: %v", err)
+			}
+			exec.SetStdout(io.Discard)
+			if err := exec.Run(context.Background()); !errors.Is(err, ErrCreate) && !errors.Is(err, ErrDestination) {
+				t.Fatalf("Run error = %v, want ErrCreate or ErrDestination", err)
+			}
+		})
+	}
+}
+
 func makeZip(t *testing.T, path string, files map[string]string) {
 	t.Helper()
 
