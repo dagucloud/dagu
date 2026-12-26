@@ -241,8 +241,8 @@ type pull struct {
 // start is a start of the sandbox with the settings of record.
 type start struct {
 	record record
-	// recorded is set once settings.json holds record, as the sandbox
-	// runs with it.
+	// recorded is set once settings.json may hold record: from the start
+	// of its write, which follows the start of the sandbox.
 	recorded bool
 	network  sandbox.Network
 	atLimit  chan struct{}
@@ -923,10 +923,12 @@ func (o *owner) beginStart(want settings, note func(string), ended func(error)) 
 		Log:      o.log.Writer(),
 		Programs: o.programs,
 		Started: func() error {
+			// A write that fails can have replaced the file, as when the
+			// sync of its folder fails.
+			s.recorded = true
 			if err := o.writeRecord(&s.record); err != nil {
 				return fmt.Errorf("record the settings of the sandbox: %w", err)
 			}
-			s.recorded = true
 			return nil
 		},
 		OnLimit: func(l limit) {
@@ -944,14 +946,14 @@ func (o *owner) beginStart(want settings, note func(string), ended func(error)) 
 }
 
 // startEnded keeps the sandbox m of the start s, unless the start failed
-// with err, and grants the leases that waited. A start that failed after
-// it recorded its settings, as when a grown disk did not take the place of
-// the old one, records those of the last start again.
+// with err, and grants the leases that waited. A start that failed once it
+// began to record its settings, as when a grown disk did not take the
+// place of the old one, records those of the last start again, which the
+// owner keeps either way: the sandbox has the files of that start.
 func (o *owner) startEnded(s *start, m machine, err error) {
 	if err != nil {
 		if s.recorded {
 			if rerr := o.writeRecord(o.record); rerr != nil {
-				o.record = &s.record
 				err = errors.Join(err, fmt.Errorf("record the settings of the last start again: %w", rerr))
 			}
 		}
