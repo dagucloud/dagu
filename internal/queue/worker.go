@@ -49,7 +49,7 @@ type WorkerNeed struct {
 // steps would run a held one.
 func NewWorkerNeed(dag *ir.DAG, status *ir.DAGRunStatus, workerID string, otherNamespace bool) WorkerNeed {
 	consumers := spec.ConnectionConsumers(dag)
-	if status != nil && slices.ContainsFunc(status.Nodes, func(node *ir.Node) bool { return node.Hold != nil }) {
+	if status != nil && slices.ContainsFunc(status.Nodes, func(node *ir.Node) bool { return node != nil && node.Hold != nil }) {
 		consumers = append(consumers, spec.ConnectionConsumerHold)
 	}
 	return WorkerNeed{
