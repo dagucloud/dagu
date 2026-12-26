@@ -40,7 +40,7 @@ Other specs define these neighbouring topics:
 | All kinds of references, which fields can hold them, and the notices about references without a value | [Spec 003](003-value-resolution.md) |
 | Parameters | [Spec 005](005-value-resolution-params.md) |
 | Outputs of steps, and `${steps.<id>.outputs.<name>}` | [Spec 012](012-step-outputs.md), [Spec 007](007-value-resolution-steps.md) |
-| How the shell of a `run` step is chosen | [Spec 014](014-step-run-command.md), [Spec 015](015-step-run-script.md) |
+| How the shell of a `run` step is chosen | [Spec 013](013-step-run.md#shell-selection) |
 | The variables that Dagu sets, and what they hold | [Spec 017](017-built-in-run-context.md) |
 | Variables inside `parallel` and `foreach` | [Spec 018](018-parallel-and-foreach.md) |
 | Where secrets come from, and how Dagu masks them | [Spec 069](069-secrets-providers.md) |
@@ -412,7 +412,7 @@ For another interpreter, the safest way to read a variable is the way of the lan
 `os.environ["NAME"]` in Python. Dagu then writes nothing into the script.
 
 A script that starts with a line such as `#!/usr/bin/env python3` differs when no other interpreter is chosen in the
-workflow: nobody replaces `$NAME` in it.
+workflow: nobody replaces `$NAME` in it, as long as the default shell of the host is one of the shells above.
 
 ### Plain variables in other fields
 
