@@ -109,18 +109,20 @@ function renderPage(workers: Worker[]) {
   };
 }
 
-// The list renders the Remove action twice, as an icon in its own column
-// and as a text button under the worker ID, and its width shows one.
-function removeButtons(workerId: string) {
-  return screen.queryAllByRole('button', { name: `Remove ${workerId}` });
+// The menu of a worker row, which holds Remove.
+function rowMenu(workerId: string) {
+  return { name: `Actions for ${workerId}` };
+}
+
+async function clickRemove(workerId: string) {
+  await userEvent.click(await screen.findByRole('button', rowMenu(workerId)));
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Remove' }));
+  return screen.getByRole('dialog');
 }
 
 async function openRemove(workerId: string) {
   await screen.findByRole('heading', { name: 'Invites' });
-  const buttons = removeButtons(workerId);
-  expect(buttons).toHaveLength(2);
-  await userEvent.click(buttons[0]!);
-  return screen.getByRole('dialog');
+  return clickRemove(workerId);
 }
 
 function isRemoval(request: { method: string; path: string }) {
@@ -150,7 +152,9 @@ describe('Remove', () => {
 
     renderPage([worker('worker-a1')]);
 
-    expect(removeButtons('worker-a1')).toHaveLength(0);
+    expect(
+      screen.queryByRole('button', rowMenu('worker-a1'))
+    ).not.toBeInTheDocument();
   });
 
   // Remove revokes the certificate the coordinator reported. Without its ID
@@ -162,7 +166,9 @@ describe('Remove', () => {
       worker('worker-a1', { certificateId: undefined, removing: undefined }),
     ]);
 
-    expect(removeButtons('worker-a1')).toHaveLength(0);
+    expect(
+      screen.queryByRole('button', rowMenu('worker-a1'))
+    ).not.toBeInTheDocument();
     expect(screen.queryByText(/^Removing/)).not.toBeInTheDocument();
   });
 
@@ -178,7 +184,9 @@ describe('Remove', () => {
     ]);
     await screen.findByText('No invites');
 
-    expect(removeButtons('worker-a1')).toHaveLength(0);
+    expect(
+      screen.queryByRole('button', rowMenu('worker-a1'))
+    ).not.toBeInTheDocument();
     expect(screen.getByText('Removing (1 run left)')).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: /^Stop runs now/ })
@@ -188,17 +196,6 @@ describe('Remove', () => {
         'Remove and Stop runs now work only for the server this page belongs to. To use them on the selected node, open the Dagu UI of that node.'
       )
     ).toBeInTheDocument();
-  });
-
-  // A narrow list shows Remove as text under the ID, so the ID keeps the
-  // row's width; a wide one shows it as an icon in a column of its own.
-  it('puts Remove under the ID of a narrow list', () => {
-    renderPage([worker('worker-a1')]);
-
-    const [text, icon] = removeButtons('worker-a1');
-    expect(icon?.parentElement).toHaveClass('hidden', '@5xl:block');
-    expect(text).toHaveTextContent('Remove');
-    expect(text?.parentElement).toHaveClass('@5xl:hidden');
   });
 
   it('removes a worker without runs after one confirmation', async () => {
@@ -704,13 +701,7 @@ describe('Remove', () => {
       </QueryFeedback>,
       { wrapper: Providers }
     );
-    const dialog = await (async () => {
-      const [button] = await screen.findAllByRole('button', {
-        name: 'Remove worker-a1',
-      });
-      await userEvent.click(button!);
-      return screen.getByRole('dialog');
-    })();
+    const dialog = await clickRemove('worker-a1');
 
     await userEvent.click(
       within(dialog).getByRole('button', { name: 'Remove' })
@@ -743,15 +734,10 @@ describe('Remove', () => {
       </QueryFeedback>,
       { wrapper: Providers }
     );
-    const [button] = await screen.findAllByRole('button', {
-      name: 'Remove worker-a1',
-    });
-    await userEvent.click(button!);
+    const dialog = await clickRemove('worker-a1');
 
     await userEvent.click(
-      within(screen.getByRole('dialog')).getByRole('button', {
-        name: 'Remove',
-      })
+      within(dialog).getByRole('button', { name: 'Remove' })
     );
 
     expect(
@@ -1019,7 +1005,9 @@ describe('Remove', () => {
     await screen.findByText('No invites');
 
     expect(screen.getByText('Removing (2 runs left)')).toBeInTheDocument();
-    expect(removeButtons('worker-a1')).toHaveLength(0);
+    expect(
+      screen.queryByRole('button', rowMenu('worker-a1'))
+    ).not.toBeInTheDocument();
 
     update([removing(1)]);
 
@@ -1135,11 +1123,7 @@ describe('Remove', () => {
       await userEvent.click(
         screen.getByRole('button', { name: 'Refresh workers' })
       );
-      const [remove] = await screen.findAllByRole('button', {
-        name: 'Remove worker-b1',
-      });
-      await userEvent.click(remove!);
-      dialog = screen.getByRole('dialog');
+      dialog = await clickRemove('worker-b1');
       // The open dialog blocks the pointer; this stands in for the page's refresh.
       fireEvent.click(
         screen.getByRole('button', { name: 'Refresh workers', hidden: true })
@@ -1231,11 +1215,7 @@ describe('Remove', () => {
     ];
     server.workers = () => answers.shift()! as never;
     render(<LivePage />, { wrapper: Providers });
-    const [remove] = await screen.findAllByRole('button', {
-      name: 'Remove worker-a1',
-    });
-    await userEvent.click(remove!);
-    const dialog = screen.getByRole('dialog');
+    const dialog = await clickRemove('worker-a1');
 
     // The open dialog blocks the pointer; this stands in for the page's refresh.
     fireEvent.click(

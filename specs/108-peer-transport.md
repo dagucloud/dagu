@@ -1607,9 +1607,12 @@ and prints the message:
 
 The Workers page is the list of workers on System status.
 
-- The `Connection` column shows `Certificate`, `TLS`, or
-  `Plaintext · <reason>` with the change to make below it. A list too
-  narrow for the column shows the same line under the worker ID:
+- A worker is one row, which marks only what sets it apart: a late
+  heartbeat, another version than the server's, runs of the default
+  namespace only, a removal, or `Plaintext`. An open row shows the worker's
+  runs, version, connection, and last heartbeat.
+- The connection is `Certificate`, `TLS`, or `Plaintext · <reason>` with
+  the change to make below it:
 
   | `plaintextReason` | Shown | Change |
   | --- | --- | --- |
@@ -1623,11 +1626,11 @@ The Workers page is the list of workers on System status.
   an invite. For an admin on the local node, that change opens
   **Add worker**.
 
-  `Plaintext` links to the transport security documentation. It is a
-  neutral line with no alert. A worker without `connection` shows
-  `Connection not reported`.
-- **Remove** is on `certificate` workers with a `certificateId`. A worker
-  without `connection` gets no Remove and no line. On the local node, when
+  `Plaintext` links to the transport security documentation. It is
+  neutral, with no alert, in the row and in the open row. A worker without
+  `connection` shows `Connection not reported`.
+- **Remove** is in the menu of `certificate` workers with a
+  `certificateId`. A worker without `connection` gets no Remove and no line. On the local node, when
   the list has a `tls` or `plaintext` worker, a line below the list says
   that Remove
   applies only to workers that joined with an invite. The same line says

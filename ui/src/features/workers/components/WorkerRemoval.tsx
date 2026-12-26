@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { UserMinus } from 'lucide-react';
+import { Ellipsis } from 'lucide-react';
 import React from 'react';
 import {
   HostEnvironment,
@@ -14,6 +14,12 @@ import {
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import ConfirmModal from '@/components/ui/confirm-dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { useClock } from '@/hooks/useClock';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
@@ -168,57 +174,38 @@ export function WorkerActionsHost({
 }
 
 /**
- * WorkerRemoveAction is the Remove action of a worker row, for admins on the
- * local node, inside a WorkerActionsHost. The `column` action is an icon in
- * its own column of a wide list, with a slot on every row so the columns
- * stay aligned. The `inline` action is a text button under the worker ID of
- * a narrow list, so the ID keeps the row's width.
+ * WorkerRemoveAction is the menu of a worker row that holds Remove, for
+ * admins on the local node, inside a WorkerActionsHost. A worker that cannot
+ * be removed has no menu.
  */
-export function WorkerRemoveAction({
-  worker,
-  layout,
-}: {
-  worker: Worker;
-  layout: 'column' | 'inline';
-}) {
+export function WorkerRemoveAction({ worker }: { worker: Worker }) {
   const { ts } = useI18n();
   const isAdmin = useIsAdmin();
   const local = useLocalNode();
   const start = React.useContext(StartActionContext);
-  if (!isAdmin || !local || !start) return null;
-  const removable = canRemove(worker);
-  if (layout === 'inline' && !removable) return null;
+  if (!isAdmin || !local || !start || !canRemove(worker)) return null;
 
-  const label = ts('Remove {worker}', { worker: worker.id });
+  const label = ts('Actions for {name}', { name: worker.id });
   return (
-    <div
-      className={
-        layout === 'column' ? 'hidden w-7 shrink-0 @5xl:block' : '@5xl:hidden'
-      }
-      onClick={(event) => event.stopPropagation()}
-    >
-      {removable &&
-        (layout === 'column' ? (
+    // The menu is a React child of the row, which toggles on a click.
+    <div onClick={(event) => event.stopPropagation()}>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
           <Button
             size="icon-sm"
             variant="ghost"
             aria-label={label}
             title={label}
-            onClick={() => start('remove', worker)}
           >
-            <UserMinus />
+            <Ellipsis />
           </Button>
-        ) : (
-          <Button
-            size="xs"
-            variant="link"
-            className="h-auto px-0 text-xs"
-            aria-label={label}
-            onClick={() => start('remove', worker)}
-          >
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={() => start('remove', worker)}>
             <I18nText text="Remove" />
-          </Button>
-        ))}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
