@@ -492,6 +492,24 @@ describe('a child workflow of the file', () => {
     expect(visual.props?.initialWorkflowOpen).toBe(false);
   });
 
+  // The handle reaches the editor of the parent only.
+  it('reports no visual editor while it shows the child', async () => {
+    const onEditorStateChange = vi.fn<(s: WorkspaceEditorState) => void>();
+    await renderSpec({ localDags, onEditorStateChange });
+    expect(onEditorStateChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hasVisualEditor: true })
+    );
+
+    fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+      key: 'Enter',
+    });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
+    await settle();
+    expect(onEditorStateChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hasVisualEditor: false })
+    );
+  });
+
   it('clears the step of the parent that the host shows', async () => {
     const onSelectedStepNameChange = vi.fn();
     await renderSpec({ localDags, onSelectedStepNameChange });
@@ -910,7 +928,8 @@ describe('DAGSpec editor state', () => {
     const onEditorStateChange = vi.fn<(s: WorkspaceEditorState) => void>();
     const view = await renderSpec({ onEditorStateChange });
 
-    expect(onEditorStateChange).toHaveBeenCalledTimes(1);
+    // The second report has the visual editor, which binds once it loads.
+    expect(onEditorStateChange).toHaveBeenCalledTimes(2);
     expect(onEditorStateChange).toHaveBeenLastCalledWith({
       ...defaults,
       loaded: true,
@@ -920,12 +939,13 @@ describe('DAGSpec editor state', () => {
       saveState: 'clean',
       hasDraft: false,
       conflict: false,
+      hasVisualEditor: true,
     });
 
     // A render that changes no field reports nothing.
     view.rerender(tree({ onEditorStateChange }));
     await settle();
-    expect(onEditorStateChange).toHaveBeenCalledTimes(1);
+    expect(onEditorStateChange).toHaveBeenCalledTimes(2);
 
     fireEvent.click(screen.getByText('Visual edit'));
     expect(onEditorStateChange).toHaveBeenLastCalledWith(

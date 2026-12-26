@@ -92,12 +92,16 @@ function renderSandbox(
 }
 
 // An editor of text that applies each edit as the visual editor does, and
-// tells its subscribers of each change of the text.
+// tells its subscribers of each change of the text that set makes; one that
+// replace makes, they have not heard of yet.
 function fakeEditor(initial: string) {
   let text = initial;
   const listeners = new Set<() => void>();
-  const set = (next: string) => {
+  const replace = (next: string) => {
     text = next;
+  };
+  const set = (next: string) => {
+    replace(next);
     act(() => listeners.forEach((listener) => listener()));
   };
   const editor: NetworkEditor = {
@@ -115,7 +119,7 @@ function fakeEditor(initial: string) {
       return result;
     },
   };
-  return { editor, text: () => text, set };
+  return { editor, text: () => text, set, replace };
 }
 
 // Renders the step fix with sandbox, whose details edit the document of
@@ -342,6 +346,31 @@ describe('StepSandbox', () => {
     ).toBeVisible();
   });
 
+  // The rows can show the document as it was before an edit that moved
+  // its steps.
+  it('adds the entry to the step as the document has it at the click', async () => {
+    const fix = `  - name: fix
+    sandbox: { network: [pypi.org] }
+    run: npm test
+`;
+    const other = `  - name: other
+    sandbox: { network: [] }
+    run: ls
+`;
+    const doc = fakeEditor(`steps:\n${fix}${other}`);
+    renderWithEditor(REFUSED, doc.editor);
+
+    doc.replace(`steps:\n${other}${fix}`);
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Allow api.example.com' })
+    );
+    expect(doc.text()).toBe(`steps:
+${other}  - name: fix
+    sandbox: {network: [pypi.org, api.example.com]}
+    run: npm test
+`);
+  });
+
   it('says that an entry is in the YAML before a click', () => {
     const doc = fakeEditor(`sandbox:
   name: dev
@@ -374,6 +403,16 @@ steps:
     run: npm test
 `).editor
     );
+    renderWithEditor(
+      REFUSED,
+      fakeEditor(`steps:
+  - name: fix
+    sandbox: { name: dev }
+    run: npm test
+  - name: lint
+    action: lint-it
+`).editor
+    );
     expect(screen.queryByRole('button', { name: /^Allow/ })).toBeNull();
     expect(
       screen.getByText('The action of this step decides its sandbox.')
@@ -381,6 +420,11 @@ steps:
     expect(
       screen.getByText(
         'This workflow does not describe the sandbox of this step.'
+      )
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        'A custom action of this workflow can describe this sandbox too. Edit its network in YAML.'
       )
     ).toBeVisible();
   });

@@ -1500,9 +1500,11 @@ function DAGSpec({
   // The last step that the host lights before then is lit when the editor
   // binds; a null request drops it.
   const pendingHighlightRef = React.useRef<string | null>(null);
+  const [hasVisualEditor, setHasVisualEditor] = React.useState(false);
   const setVisualHandle = React.useCallback(
     (handle: VisualEditorHandle | null) => {
       visualHandleRef.current = handle;
+      setHasVisualEditor(handle !== null);
       if (handle && pendingPanelRef.current) {
         const open = pendingPanelRef.current;
         pendingPanelRef.current = null;
@@ -1531,6 +1533,7 @@ function DAGSpec({
     saveState,
     hasDraft: editable && !!draft,
     conflict: conflict.hasConflict,
+    hasVisualEditor,
   };
   const editorFieldsRef = React.useRef(editorFields);
   editorFieldsRef.current = editorFields;
@@ -1571,6 +1574,7 @@ function DAGSpec({
     saveState,
     draft,
     conflict.hasConflict,
+    hasVisualEditor,
     onEditorStateChange,
   ]);
   // With compact notices, the frozen canvas and the refused edit show in the

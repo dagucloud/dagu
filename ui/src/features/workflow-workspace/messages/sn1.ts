@@ -14,6 +14,8 @@ export default defineMessages({
       'Edit the network of this sandbox in YAML.',
     'The action of this step decides its sandbox.':
       'The action of this step decides its sandbox.',
+    'A custom action of this workflow can describe this sandbox too. Edit its network in YAML.':
+      'A custom action of this workflow can describe this sandbox too. Edit its network in YAML.',
     'This workflow does not describe the sandbox of this step.':
       'This workflow does not describe the sandbox of this step.',
   },
@@ -25,6 +27,8 @@ export default defineMessages({
       '请在 YAML 中编辑此沙箱的 network。',
     'The action of this step decides its sandbox.':
       '此步骤的沙箱由其动作决定。',
+    'A custom action of this workflow can describe this sandbox too. Edit its network in YAML.':
+      '此工作流的自定义动作也可能描述此沙箱。请在 YAML 中编辑其 network。',
     'This workflow does not describe the sandbox of this step.':
       '此工作流没有描述此步骤的沙箱。',
   },
@@ -36,6 +40,8 @@ export default defineMessages({
       'このサンドボックスの network は YAML で編集してください。',
     'The action of this step decides its sandbox.':
       'このステップのサンドボックスはアクションの定義に従います。',
+    'A custom action of this workflow can describe this sandbox too. Edit its network in YAML.':
+      'このワークフローのカスタムアクションも、このサンドボックスを記述できます。network は YAML で編集してください。',
     'This workflow does not describe the sandbox of this step.':
       'このワークフローには、このステップのサンドボックスの記述がありません。',
   },
@@ -47,6 +53,8 @@ export default defineMessages({
       'Bearbeiten Sie network dieser Sandbox in YAML.',
     'The action of this step decides its sandbox.':
       'Die Aktion dieses Schritts legt seine Sandbox fest.',
+    'A custom action of this workflow can describe this sandbox too. Edit its network in YAML.':
+      'Eine eigene Aktion dieses Workflows kann diese Sandbox ebenfalls beschreiben. Bearbeiten Sie ihr network in YAML.',
     'This workflow does not describe the sandbox of this step.':
       'Dieser Workflow beschreibt die Sandbox dieses Schritts nicht.',
   },
@@ -58,6 +66,8 @@ export default defineMessages({
       'Modifiez network de ce bac à sable dans le YAML.',
     'The action of this step decides its sandbox.':
       'L’action de cette étape décide de son bac à sable.',
+    'A custom action of this workflow can describe this sandbox too. Edit its network in YAML.':
+      'Une action personnalisée de ce workflow peut aussi décrire ce bac à sable. Modifiez son network dans le YAML.',
     'This workflow does not describe the sandbox of this step.':
       'Ce workflow ne décrit pas le bac à sable de cette étape.',
   },

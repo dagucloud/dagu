@@ -30,6 +30,7 @@ const STATE: WorkspaceEditorState = {
   saveState: 'clean',
   hasDraft: false,
   conflict: false,
+  hasVisualEditor: true,
 };
 
 function makeHandle(): WorkspaceEditorHandle {

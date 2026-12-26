@@ -8,8 +8,10 @@ import {
   resolveStepNames,
 } from '@/features/visual-editor/doc';
 import {
+  allowEdit,
   networkPlaces,
   readBuiltinNames,
+  type BuiltinNames,
   type NetworkPlaces,
 } from '@/features/visual-editor/inspector/sections/sandbox/stepSandbox';
 import { useWorkspaceEditor } from '../canvas/WorkspaceEditorContext';
@@ -31,10 +33,11 @@ export type NetworkEditor = Pick<
  * The editor in which the details of a step of the run holder add an entry
  * to the network of its sandbox (Spec 117, "UI and REST API"), or null. It
  * is null where the edit could change no document or the wrong one: for a
- * person who may not edit the workflow, while the YAML does not parse, in
- * the view of the definition of the run, and for a run of another workflow,
- * as a sub-run of another DAG of the file. A run of a remote node edits the
- * file of that node, which the workspace has open.
+ * person who may not edit the workflow, while the canvas is frozen because
+ * the YAML does not parse, while the editor shows another workflow of the
+ * file, in the view of the definition of the run, and for a run of another
+ * workflow, as a sub-run of another DAG of the file. A run of a remote node
+ * edits the file of that node, which the workspace has open.
  */
 export function useNetworkEditor(
   holder: ApiDAGRunDetails | null
@@ -45,6 +48,7 @@ export function useNetworkEditor(
   const open =
     state !== null &&
     state.editable &&
+    state.hasVisualEditor &&
     !state.frozen &&
     url.def !== 'run' &&
     holder !== null &&
@@ -52,18 +56,26 @@ export function useNetworkEditor(
   return open ? handle : null;
 }
 
+/** The network of the sandbox of a step in the document of an editor. */
+export interface StepNetwork {
+  /** Where the document writes the entries, read again when it changes. */
+  places: NetworkPlaces;
+  /** Adds entry to the network where the document writes it now. */
+  allow(entry: string): void;
+}
+
 const NO_SUBSCRIPTION = () => () => {};
 
 /**
- * Where the step stepName of the document that editor has open writes the
- * entries of the network of its sandbox, read again when the document or
- * its DAG changes, as by an undo; null without an editor. A step is found by
- * its name, as the canvas finds the step of a run.
+ * The network of the sandbox of the step stepName of the document that
+ * editor has open, read again when the document or its DAG changes, as by
+ * an undo; null without an editor. A step is found by its name, as the
+ * canvas finds the step of a run.
  */
-export function useNetworkPlaces(
+export function useStepNetwork(
   editor: NetworkEditor | null,
   stepName: string
-): NetworkPlaces | null {
+): StepNetwork | null {
   const subscribe = editor?.subscribe ?? NO_SUBSCRIPTION;
   const text = useSyncExternalStore(subscribe, () => editor?.getBuffer() ?? '');
   const details = useSyncExternalStore(subscribe, () => editor?.getDag());
@@ -71,18 +83,41 @@ export function useNetworkPlaces(
   const shown = useDeferredValue(text);
   const { schema } = useSchema();
   const builtins = useMemo(() => readBuiltinNames(schema ?? {}), [schema]);
-  return useMemo<NetworkPlaces | null>(() => {
+  return useMemo<StepNetwork | null>(() => {
     if (!editor) return null;
-    const model = parseDagDocLenient(shown);
-    const key = resolveStepNames(model, details).byName[stepName];
-    if (key === undefined) return { kind: 'elsewhere' };
-    return networkPlaces(
-      model,
-      key,
-      builtins,
-      serverStepNamed(details, stepName)
-    );
+    return {
+      places: placesOf(shown, details, stepName, builtins),
+      allow: (entry) => {
+        // The places shown can lag behind the document, whose steps an
+        // edit can have moved since. A document that no longer takes the
+        // entry shows why once it is read.
+        const now = placesOf(
+          editor.getBuffer(),
+          editor.getDag(),
+          stepName,
+          builtins
+        );
+        if (now.kind === 'places') editor.edit(allowEdit(now.places, entry));
+      },
+    };
   }, [editor, shown, details, stepName, builtins]);
+}
+
+function placesOf(
+  text: string,
+  details: ApiDAGDetails | undefined,
+  stepName: string,
+  builtins: BuiltinNames
+): NetworkPlaces {
+  const model = parseDagDocLenient(text);
+  const key = resolveStepNames(model, details).byName[stepName];
+  if (key === undefined) return { kind: 'elsewhere' };
+  return networkPlaces(
+    model,
+    key,
+    builtins,
+    serverStepNamed(details, stepName)
+  );
 }
 
 function serverStepNamed(details: ApiDAGDetails | undefined, name: string) {

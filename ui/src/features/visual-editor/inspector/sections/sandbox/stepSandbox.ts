@@ -109,10 +109,37 @@ export function workflowSandboxes(
   };
   const value = dag[SANDBOX_KEY];
   visit(value, { kind: 'dag' });
+  forEachStepValue(model, (item, key, label, path) =>
+    visit(item[SANDBOX_KEY], { kind: 'step', key, label, path })
+  );
+  const described =
+    value === true || typeof value === 'string' || isPlainObject(value);
+  return {
+    dag: described
+      ? { name: textOf(isPlainObject(value) ? value.name : value) }
+      : null,
+    owners,
+    names: [...names],
+  };
+}
+
+/**
+ * Calls visit with the plain value of each step and handler of model, and
+ * of each step of their foreach bodies at any depth, with the key of the
+ * step or handler, a label, and the path of the value from there.
+ */
+function forEachStepValue(
+  model: DagDocModel,
+  visit: (
+    value: Record<string, unknown>,
+    key: StepKey,
+    label: string,
+    path: (string | number)[]
+  ) => void
+): void {
   // An alias can put a step in its own foreach body.
   const walking = new Set<Record<string, unknown>>();
   for (const step of [...model.steps, ...model.handlers]) {
-    const key = step.key;
     const walk = (
       item: Record<string, unknown>,
       label: string,
@@ -120,7 +147,7 @@ export function workflowSandboxes(
     ) => {
       if (walking.has(item)) return;
       walking.add(item);
-      visit(item[SANDBOX_KEY], { kind: 'step', key, label, path });
+      visit(item, step.key, label, path);
       const body = isPlainObject(item.foreach) ? item.foreach.steps : null;
       (Array.isArray(body) ? body : []).forEach((entry: unknown, i) => {
         if (isPlainObject(entry)) {
@@ -134,17 +161,23 @@ export function workflowSandboxes(
       });
       walking.delete(item);
     };
-    walk(step.value, step.explicitName ?? step.id ?? key, []);
+    walk(step.value, step.explicitName ?? step.id ?? step.key, []);
   }
-  const described =
-    value === true || typeof value === 'string' || isPlainObject(value);
-  return {
-    dag: described
-      ? { name: textOf(isPlainObject(value) ? value.name : value) }
-      : null,
-    owners,
-    names: [...names],
-  };
+}
+
+/**
+ * Whether a step of model without the key sandbox runs a custom action or
+ * step type, whose template can set the sandbox of that step (Spec 117,
+ * "The Field sandbox").
+ */
+function expandsTemplate(model: DagDocModel, builtins: BuiltinNames): boolean {
+  let found = false;
+  forEachStepValue(model, (item) => {
+    found ||=
+      readStepSandbox(item).form === 'absent' &&
+      whatStepRuns(item, builtins) === 'custom';
+  });
+  return found;
 }
 
 function stepLabel(value: Record<string, unknown>): string | undefined {
@@ -463,11 +496,14 @@ export interface NetworkPlace {
  * - unreadable: a place writes network in a form other than a list of
  *   texts.
  * - action: the custom action of the step decides its sandbox.
+ * - template: the sandbox is named, and a template of actions or
+ *   step_types, which the document can leave to a base config, can
+ *   describe the name too.
  * - elsewhere: the document does not describe the sandbox of the step.
  */
 export type NetworkPlaces =
   | { kind: 'places'; places: NetworkPlace[] }
-  | { kind: 'shared' | 'unreadable' | 'action' | 'elsewhere' };
+  | { kind: 'shared' | 'unreadable' | 'action' | 'template' | 'elsewhere' };
 
 const ELSEWHERE: NetworkPlaces = { kind: 'elsewhere' };
 const DAG_PLACE: SandboxPlace = { kind: 'dag' };
@@ -476,7 +512,7 @@ const DAG_PLACE: SandboxPlace = { kind: 'dag' };
  * Reads where the step with key, of the document of model, has the
  * entries of the network of its sandbox. builtins and serverStep tell, as
  * for `sandboxFit`, whether a step without the key sandbox takes that of
- * the DAG.
+ * the DAG, and builtins which steps expand a template.
  */
 export function networkPlaces(
   model: DagDocModel,
@@ -488,29 +524,32 @@ export function networkPlaces(
   const dag = dagValueMerged(text) ?? {};
   const step = stepValueMerged(text, key);
   if (!step) return ELSEWHERE;
-  const workflow = workflowSandboxes(model, dag);
-  // The places that describe a value of the key sandbox written at place.
-  const describing = (value: unknown, place: SandboxPlace): SandboxPlace[] => {
-    if (value === true) return [place];
-    const name = isPlainObject(value) ? value.name : value;
-    if (typeof name === 'string' && isSandboxName(name)) {
-      return (workflow.owners.get(name) ?? []).map(placeOf);
-    }
-    return isPlainObject(value) ? [place] : [];
-  };
-  let places: SandboxPlace[] = [];
+  // The value of the key sandbox that the step takes, and where it is.
+  let value: unknown;
+  let holder: SandboxPlace = DAG_PLACE;
   switch (readStepSandbox(step).form) {
     case 'object':
     case 'true':
     case 'name':
-      places = describing(step[SANDBOX_KEY], { kind: 'step', key, path: [] });
+      value = step[SANDBOX_KEY];
+      holder = { kind: 'step', key, path: [] };
       break;
     case 'absent': {
       const fit = sandboxFit(step, dag, builtins, serverStep).kind;
       if (fit === 'unknown') return { kind: 'action' };
-      if (fit !== 'refused') places = describing(dag[SANDBOX_KEY], DAG_PLACE);
+      if (fit !== 'refused') value = dag[SANDBOX_KEY];
       break;
     }
+  }
+  const name = isPlainObject(value) ? value.name : value;
+  let places: SandboxPlace[] = [];
+  if (typeof name === 'string' && isSandboxName(name)) {
+    if (expandsTemplate(model, builtins)) return { kind: 'template' };
+    places = (workflowSandboxes(model, dag).owners.get(name) ?? []).map(
+      placeOf
+    );
+  } else if (value === true || isPlainObject(value)) {
+    places = [holder];
   }
   if (places.length === 0) return ELSEWHERE;
   const read: NetworkPlace[] = [];

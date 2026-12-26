@@ -135,6 +135,37 @@ steps:
     expect(entryWritten(places.places, 'db.internal:6432')).toBe(false);
   });
 
+  // The server compares each description of a name, also one that a
+  // template gives the step that expands it, which can be in a base config.
+  it('gives no place for a name that a template can describe too', () => {
+    const text = `sandbox: { name: dev, network: [pypi.org] }
+actions:
+  fetch-it:
+    template:
+      sandbox: { name: dev, network: [pypi.org] }
+      run: pip download x
+steps:
+  - name: fetch
+    action: fetch-it
+  - name: build
+    run: make
+`;
+    expect(placesOf(text, 'build')).toEqual({ kind: 'template' });
+    // A step that sets its own sandbox takes none from its template.
+    expect(
+      placesOf(
+        text.replace(
+          '    action: fetch-it',
+          '    action: fetch-it\n    sandbox: dev'
+        ),
+        'build'
+      )
+    ).toEqual({
+      kind: 'places',
+      places: [{ place: { kind: 'dag' }, network: ['pypi.org'] }],
+    });
+  });
+
   it('gives no place where the document cannot take the entry', () => {
     const shared = `x-box: &box
   network: [pypi.org]

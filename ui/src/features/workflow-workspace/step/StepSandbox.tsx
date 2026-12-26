@@ -11,7 +11,6 @@ import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { sameNetworkEntry } from '@/features/visual-editor/doc';
 import {
-  allowEdit,
   entryWritten,
   type NetworkPlaces,
 } from '@/features/visual-editor/inspector/sections/sandbox/stepSandbox';
@@ -24,7 +23,7 @@ import { hostID, useSandboxHosts } from '@/pages/sandboxes/hosts';
 import { sandboxPath } from '@/pages/sandboxes/paths';
 import { ShellCommand, shellCommand } from '@/pages/sandboxes/ShellCommand';
 import type { ApiNode } from '../contracts';
-import { useNetworkPlaces, type NetworkEditor } from './useSandboxNetwork';
+import { useStepNetwork, type NetworkEditor } from './useSandboxNetwork';
 
 type NodeSandbox = components['schemas']['NodeSandbox'];
 
@@ -124,6 +123,8 @@ const NO_ENTRY: Record<Exclude<NetworkPlaces['kind'], 'places'>, string> = {
     'This sandbox shares YAML through an anchor, alias or merge key. Edit it in YAML.',
   unreadable: 'Edit the network of this sandbox in YAML.',
   action: 'The action of this step decides its sandbox.',
+  template:
+    'A custom action of this workflow can describe this sandbox too. Edit its network in YAML.',
   elsewhere: 'This workflow does not describe the sandbox of this step.',
 };
 
@@ -142,7 +143,8 @@ function RefusedList({
   const { ts } = useI18n();
   const [all, setAll] = useState(false);
   const allowable = refused.some((destination) => allowedBy[destination]);
-  const places = useNetworkPlaces(allowable ? editor : null, stepName);
+  const network = useStepNetwork(allowable ? editor : null, stepName);
+  const places = network?.places ?? null;
   const shown = all ? refused : refused.slice(0, REFUSED_SHOWN);
   return (
     <div>
@@ -158,7 +160,7 @@ function RefusedList({
               className="flex flex-wrap items-center gap-x-2 break-words"
             >
               <span className="min-w-0 break-words">{destination}</span>
-              {entry && editor && places?.kind === 'places' && (
+              {entry && network && places?.kind === 'places' && (
                 <>
                   {!sameNetworkEntry(entry, destination) && (
                     <span className="min-w-0 break-words">→ {entry}</span>
@@ -174,9 +176,7 @@ function RefusedList({
                       size="xs"
                       className="font-sans"
                       aria-label={ts('Allow {entry}', { entry })}
-                      onClick={() =>
-                        editor.edit(allowEdit(places.places, entry))
-                      }
+                      onClick={() => network.allow(entry)}
                     >
                       {ts('Allow')}
                     </Button>

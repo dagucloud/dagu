@@ -45,6 +45,12 @@ export interface WorkspaceEditorState extends VisualEditorState {
   saveState: SaveState;
   hasDraft: boolean;
   conflict: boolean;
+  /**
+   * Whether the visual editor of the DAG shows, so that the methods of
+   * VisualEditorHandle reach it: false before it loads, and while the editor
+   * shows another DAG of the file.
+   */
+  hasVisualEditor: boolean;
 }
 
 export interface WorkspaceEditorHandle extends VisualEditorHandle {
