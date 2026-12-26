@@ -83,6 +83,7 @@ sandbox:
 ## What The Command Gets
 
 - It starts in the working directory at the host's path, and its changes there are on the host at once. Outputs (`DAGU_OUTPUT_FILE`), artifacts, and `stdout`/`stderr` work as on the host.
+- For a person to review the changes, a sandboxed step saves a diff: `git add -N . && git diff > "$DAG_RUN_ARTIFACTS_DIR/changes.diff"`, and a `human.task` lists `changes.diff` in `with.artifacts`. The UI shows an artifact named `*.diff` or `*.patch` as a diff; Dagu makes none itself. Run git in the sandbox, not on the host: the configuration of `.git` that the command could change can run programs.
 - Variables: those of the image, then the step's `env`, `dotenv`, `secrets`, and params, the built-in variables, and `IS_SANDBOX=1`. No other variable of the Dagu process, and no program of `tools`. Install tools in the image or with `setup`.
 - It runs as root of the sandbox, in the shell that the step chooses or `/bin/sh`, which the image must have.
 - Network: without `network`, TCP to every public address; private addresses are refused. An entry is a host name, `*.example.com`, or an IP address, with port 443 unless one is written. `"*"` is every public address. `host.internal:5432` is port 5432 of the host's loopback, such as a local database: `network: ["*", "host.internal:5432"]`.

@@ -951,6 +951,23 @@ commands of the same name:
   whether a sandbox of the DAG is its default, base configs included.
 - The MCP tools read the same ([Spec 021](021-mcp-read-tool.md)) and stop and
   delete with the same rights ([Spec 036](036-mcp-execute-tool.md)).
+- An artifact whose name ends in `.diff` or `.patch`, and which holds a unified
+  diff as `git diff`, `git show`, `git format-patch`, and `diff -u` write it,
+  shows as a diff wherever the UI shows artifacts, the task of a person
+  included. Dagu makes no diff itself.
+  - Each file shows its path, whether it is new, deleted, renamed, copied, or
+    binary, a change of its mode, the counts of its added and removed lines,
+    and its hunks with the numbers of their lines on both sides. A combined
+    diff of a merge numbers the lines of the result only. A sign marks each
+    added and removed line, besides its colour.
+  - A diff of several files starts with a list of them, which leads to each.
+    A file folds. Files start open until they hold 10,000 lines together, and
+    a file that would pass that starts folded.
+  - Lines between the files, such as the message of a patch, and lines that no
+    hunk counts show as text. Raw shows the whole text as it is, and other text
+    under such a name shows as text.
+  - A preview that is cut short says so and shows what it holds, and an
+    artifact too large for a preview says so, as for any text.
 
 The sandboxes of the hosts of workers:
 
@@ -1196,6 +1213,35 @@ steps:
     run: pip install -r requirements.txt && python build.py
 ```
 
+The changes of an agent, saved as a diff for the person who reviews them. Git
+runs in the sandbox too, as the configuration of `.git` that the agent could
+change can run programs:
+
+```yaml
+working_dir: ~/src/shop
+secrets:
+  - name: CODEX_API_KEY
+    provider: env
+    key: CODEX_API_KEY
+sandbox: { name: dev }
+steps:
+  - id: fix
+    secrets: [CODEX_API_KEY]
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Fix the failing tests.
+  - id: diff
+    depends: fix
+    run: git add -N . && git diff > "$DAG_RUN_ARTIFACTS_DIR/changes.diff"
+  - id: review
+    depends: diff
+    action: human.task
+    with:
+      prompt: Review the changes.
+      artifacts: [changes.diff]
+```
+
 Cases for conformance tests:
 
 | Case | Expected |
@@ -1230,6 +1276,7 @@ Cases for conformance tests:
 | A step makes a link in the working directory to a folder of the host; the next step has the link as its working directory | The next step fails and names the link |
 | A person opens a shell in a sandbox that does not exist | It is made, and is still there after `keep_unused` |
 | A step sets an output and writes an artifact | A later step on the host reads both |
+| A step saves the output of `git diff` as the artifact `changes.diff` | The UI shows each file with its path, the counts of its lines, and its hunks, and Raw shows the text |
 | Two runs of a DAG use a named sandbox with `setup`, which stops between them | The script runs in the first run only, and the log of its step says so |
 | Two DAGs use one name with different `setup` | Each script runs once, and each DAG finds what both installed |
 | Two steps of one `setup` start at once | The script runs once, and the log of the other step says that it waits |
