@@ -74,6 +74,21 @@ func TestIdleSessionEnds(t *testing.T) {
 	require.Equal(t, 1, subscribers())
 }
 
+const initializeBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"` + sessionRevision +
+	`","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
+
+// sessionRequest returns a request of a session client for session id, or for
+// a new session when id is empty.
+func sessionRequest(ctx context.Context, method, id, body string) *http.Request {
+	req := httptest.NewRequestWithContext(ctx, method, "/mcp", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if id != "" {
+		req.Header.Set(sessionIDHeader, id)
+	}
+	return req
+}
+
 // A session's calls run as the caller that initialized it. A request of
 // another caller, or of the same one after its access changed, finds no such
 // session, so it runs nothing and its client initializes a session of its
@@ -119,20 +134,13 @@ func TestSessionServesItsCallerOnly(t *testing.T) {
 				})
 			handler := newHTTPHandler(server, sseHeartbeatInterval, time.Hour)
 			send := func(ctx context.Context, method, id, body string) *httptest.ResponseRecorder {
-				req := httptest.NewRequestWithContext(ctx, method, "/mcp", strings.NewReader(body))
-				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set("Accept", "application/json, text/event-stream")
-				if id != "" {
-					req.Header.Set(sessionIDHeader, id)
-				}
 				res := httptest.NewRecorder()
-				handler.ServeHTTP(res, req)
+				handler.ServeHTTP(res, sessionRequest(ctx, method, id, body))
 				return res
 			}
 			const call = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"count","arguments":{}}}`
 
-			res := send(tc.first, http.MethodPost, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{`+
-				`"protocolVersion":"`+sessionRevision+`","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`)
+			res := send(tc.first, http.MethodPost, "", initializeBody)
 			require.Equal(t, http.StatusOK, res.Code, res.Body)
 			id := res.Header().Get(sessionIDHeader)
 			require.NotEmpty(t, id)
@@ -152,4 +160,46 @@ func TestSessionServesItsCallerOnly(t *testing.T) {
 			assert.Equal(t, 1, calls)
 		})
 	}
+}
+
+// writeHook calls before ahead of the first write of a response.
+type writeHook struct {
+	*httptest.ResponseRecorder
+	before func()
+}
+
+func (w *writeHook) Write(data []byte) (int, error) {
+	if before := w.before; before != nil {
+		w.before = nil
+		before()
+	}
+	return w.ResponseRecorder.Write(data)
+}
+
+// The session is its caller's before the response tells its ID, so no other
+// caller can take it first.
+func TestSessionHasItsCallerFromTheStart(t *testing.T) {
+	t.Parallel()
+
+	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "dagu", Version: "v0.0.0"}, nil)
+	handler := newHTTPHandler(server, sseHeartbeatInterval, time.Hour)
+	user := func(id string) context.Context {
+		return auth.WithUser(t.Context(), &auth.User{ID: id, Role: auth.RoleManager})
+	}
+	const ping = `{"jsonrpc":"2.0","id":2,"method":"ping"}`
+	other, own := httptest.NewRecorder(), httptest.NewRecorder()
+	res := &writeHook{ResponseRecorder: httptest.NewRecorder()}
+	res.before = func() {
+		// A session that served the request would answer it only after the
+		// response that this write holds up.
+		ctx, cancel := context.WithTimeout(user("bob"), time.Second)
+		defer cancel()
+		handler.ServeHTTP(other, sessionRequest(ctx, http.MethodPost, res.Header().Get(sessionIDHeader), ping))
+	}
+	handler.ServeHTTP(res, sessionRequest(user("alice"), http.MethodPost, "", initializeBody))
+	require.Equal(t, http.StatusOK, res.Code, res.Body)
+	assert.Equal(t, http.StatusNotFound, other.Code)
+
+	handler.ServeHTTP(own, sessionRequest(user("alice"), http.MethodPost, res.Header().Get(sessionIDHeader), ping))
+	assert.Equal(t, http.StatusOK, own.Code, own.Body)
 }

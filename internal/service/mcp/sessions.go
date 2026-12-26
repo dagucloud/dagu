@@ -20,7 +20,8 @@ const (
 	// flight before the server ends it.
 	sessionIdleTimeout = time.Hour
 
-	sessionIDHeader = "Mcp-Session-Id"
+	sessionIDHeader  = "Mcp-Session-Id"
+	methodInitialize = "initialize"
 )
 
 // withSessions keeps a session to the caller that initialized it, and ends it
@@ -38,32 +39,17 @@ const (
 // requests, so it would end sessions that are still listening.
 func withSessions(next http.Handler, server *mcpsdk.Server, timeout time.Duration) http.Handler {
 	tracker := &sessionTracker{server: server, timeout: timeout, sessions: make(map[string]*trackedSession)}
+	server.AddReceivingMiddleware(tracker.trackInitialized)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		caller := sessionCallerOf(r.Context())
-		id := r.Header.Get(sessionIDHeader)
-		if id == "" {
-			// An initialize request: the session it starts is named in the
-			// response, and its idle time starts once the response is sent.
-			next.ServeHTTP(w, r)
-			if id := w.Header().Get(sessionIDHeader); id != "" {
-				if tracked, _ := tracker.begin(id, caller); tracked {
-					tracker.end(id)
-				}
+		if id := r.Header.Get(sessionIDHeader); id != "" {
+			if !tracker.begin(id, sessionCallerOf(r.Context())) {
+				// Answer as the SDK does for a session that has ended, so the
+				// request does not start on this one.
+				http.Error(w, "session not found", http.StatusNotFound)
+				return
 			}
-			return
+			defer tracker.end(id)
 		}
-		tracked, refused := tracker.begin(id, caller)
-		if refused {
-			// Answer as the SDK does for a session that has ended, so the
-			// request does not start on this one.
-			http.Error(w, "session not found", http.StatusNotFound)
-			return
-		}
-		if !tracked {
-			next.ServeHTTP(w, r)
-			return
-		}
-		defer tracker.end(id)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -111,24 +97,36 @@ func (c sessionCaller) equal(other sessionCaller) bool {
 	return c.apiKeyID == other.apiKeyID && c.subject == other.subject && auth.SameAccess(c.user, other.user)
 }
 
+// trackInitialized starts to track each session that next initializes. Its
+// response, which tells the session's ID, is sent only after that.
+func (s *sessionTracker) trackInitialized(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
+	return func(ctx context.Context, method string, req mcpsdk.Request) (mcpsdk.Result, error) {
+		result, err := next(ctx, method, req)
+		if method == methodInitialize && err == nil {
+			s.track(req.GetSession().ID(), sessionCallerOf(ctx))
+		}
+		return result, err
+	}
+}
+
+// track records session id as one of caller, whose idle time starts.
+func (s *sessionTracker) track(id string, caller sessionCaller) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session := &trackedSession{caller: caller}
+	s.sessions[id] = session
+	s.startIdle(id, session)
+}
+
 // begin records a request of caller to session id and reports whether it
-// did. It records nothing when the server has no such session. It refuses
-// the request when the session is closing or is another caller's. The first
-// request recorded is the client's own: only the response that starts the
-// session tells its ID.
-func (s *sessionTracker) begin(id string, caller sessionCaller) (tracked, refused bool) {
+// did. It refuses a request to a session that does not exist, is closing, or
+// is another caller's.
+func (s *sessionTracker) begin(id string, caller sessionCaller) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	session, ok := s.sessions[id]
-	if !ok {
-		if s.find(id) == nil {
-			return false, false
-		}
-		session = &trackedSession{caller: caller}
-		s.sessions[id] = session
-	}
-	if session.ending || !session.caller.equal(caller) {
-		return false, true
+	if !ok || session.ending || !session.caller.equal(caller) {
+		return false
 	}
 	if session.timer != nil {
 		session.timer.Stop()
@@ -136,7 +134,7 @@ func (s *sessionTracker) begin(id string, caller sessionCaller) (tracked, refuse
 	}
 	session.gen++
 	session.inFlight++
-	return true, false
+	return true
 }
 
 // end records that a request of session id finished, and starts its idle time
@@ -149,9 +147,14 @@ func (s *sessionTracker) end(id string) {
 		return
 	}
 	session.inFlight--
-	if session.inFlight > 0 {
-		return
+	if session.inFlight == 0 {
+		s.startIdle(id, session)
 	}
+}
+
+// startIdle ends session id after the timeout, unless a request begins before.
+// Call it holding mu.
+func (s *sessionTracker) startIdle(id string, session *trackedSession) {
 	gen := session.gen
 	session.timer = time.AfterFunc(s.timeout, func() { s.expire(id, session, gen) })
 }
