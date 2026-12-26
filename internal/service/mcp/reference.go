@@ -475,7 +475,7 @@ Output:
 
 Errors:
 
-- invalid_tool_input for missing fields, unknown action, unsupported targetType, or malformed input, when reject targets a human task, when inputs do not fit the waiting step, or when set_status lacks an output that the workflow reads, which details.outputs lists.
+- invalid_tool_input for missing fields, unknown action, unsupported targetType, or malformed input, when reject targets a human task, when inputs do not fit the waiting step, when the step waits for a child DAG-run that it called, which the message names and whose waiting step is decided instead, or when set_status lacks an output that the workflow reads, which details.outputs lists.
 - unauthorized when the caller cannot perform the requested execution operation, such as add_worker, upgrade, or delete_sandbox by a non-admin.
 - resource_not_found when the named DAG, DAG-run, or step does not exist. A misspelled stored-DAG name carries close existing names under details.didYouMean.
 - conflict when every coordinator runs an earlier Dagu release without worker invites or refuses to create one, when a singleton run is already running or queued, when a DAG with a restart_policy has an active run, when the step to decide is not waiting for a person, when a step whose chat does not wait gets send_message or end_chat, when a step to hold has started, when the step of set_status cannot change now, or when attemptId differs from the run's current attempt, which details.attemptId reports. upgrade returns conflict when this install cannot upgrade itself, with the reason in message, or while an upgrade runs. stop_sandbox and delete_sandbox return conflict while a step or a shell uses the sandbox.
