@@ -173,9 +173,9 @@ An ACP agent can continue a session only where it stored it. This brings rules
 that the other agents do not need:
 
 - **Same agent, same place.** A chat continues with the same agent, on the same
-  machine or at the same address, and in the same directory. Otherwise the step
-  fails and says why. An agent that is told to continue in another directory may
-  keep working in the old one.
+  machine or at the same address, in the same directory, and in the same sandbox
+  if it has one. Otherwise the step fails and says why. An agent that is told to
+  continue in another directory may keep working in the old one.
 - **A fixed project folder on other machines.** Away from the server, a step
   without a fixed folder works in a temporary one, which is deleted when the run
   waits. The agent would remember edits that are gone, so Dagu refuses such a
@@ -195,15 +195,42 @@ that the other agents do not need:
   not do that on its own, since a new session knows nothing of the discussion.
 - **The agent cannot lead the conversation.** Only a person ends these chats.
 
+## Chats in a sandbox
+
+A step can run its coding agent in a [sandbox](039-sandboxed-steps.md). The agent
+then sees the project folder, but not the rest of the machine. With this
+protection, it works without asking for permission, unless the workflow's author
+wants it to ask.
+
+For Claude Code and Codex, a chat in a sandbox works as it does outside, since
+Dagu keeps their sessions. An ACP agent keeps its session in the sandbox itself,
+so the sandbox has to last as long as the chat:
+
+- **The sandbox needs a name.** One without a name is deleted when the run
+  waits, and the session with it. Dagu refuses such a chat before its first
+  message.
+- **Dagu keeps the sandbox while a chat waits in it.** At other times, it may
+  delete a sandbox that was not used for long, or to free space.
+- **A crash can make the agent forget its latest turns.** The sandbox comes back
+  with the files that were last saved. The project folder and the messages on
+  the screen still show the lost turns, and the agent continues without an
+  error. The chat therefore says when this may have happened.
+
+ACP also lets an agent ask the program that drives it to change files or run
+commands. Dagu does not offer this, because that work would happen outside the
+sandbox.
+
+A sandbox holds only an agent that Dagu starts. An agent that Dagu reaches at an
+address needs its protection where it runs.
+
 ## Access and trust
 
 - Taking part in a chat needs the same permission as starting the workflow,
   since a message can make the agent do anything that the step allows. Reading
   a chat needs only access to the workflow's logs.
-- A chat does not restrict the agent. A [sandbox](039-sandboxed-steps.md) does:
-  it keeps the agent away from the rest of the machine, so the agent can work
-  without asking. ACP agents run outside a sandbox. For them, the requests for
-  permission in the chat are what a person has to hold the agent back.
+- A chat does not restrict the agent. Only a [sandbox](#chats-in-a-sandbox) does,
+  or a person who answers its requests for permission. An agent that runs outside
+  a sandbox and is set up not to ask has neither.
 - A request for permission shows what the agent says it will do. Dagu cannot
   check that it is true.
 - People see the conversation with secrets hidden. The session files that Dagu
@@ -240,6 +267,3 @@ that the other agents do not need:
 3. Should a person be able to allow the same command for the rest of a chat?
 4. Should Claude Code and Codex also ask for permission in the chat when they
    run outside a sandbox?
-5. Should ACP agents run in a sandbox? Their sessions would then live in it, and
-   Dagu, which deletes unused sandboxes to free space, would have to keep it for
-   as long as the chat waits.
