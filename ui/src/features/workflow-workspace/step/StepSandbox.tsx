@@ -38,7 +38,8 @@ const LOCAL_WORKER = 'local';
  * The sandbox of the latest attempt of a step: its name, its image and the
  * digest of that, each limit that it reached, and the destinations that it
  * refused. With editor, a refused destination that an entry of network
- * allows has a button that adds the entry to the document of the editor. A
+ * allows has a button that adds the entry to the document of the editor,
+ * or says from when the entry that the document has counts. A
  * `harness.run` step that failed in a named sandbox offers an admin the page
  * of that sandbox, whose terminal signs its CLI in. workerId is the worker
  * of the run, on whose host the sandbox is.
@@ -167,7 +168,11 @@ function RefusedList({
                   )}
                   {entryWritten(places.places, entry) ? (
                     <span className="font-sans text-muted-foreground">
-                      {ts('In the YAML')}
+                      {ts(
+                        network.unsaved
+                          ? 'Allowed after you save'
+                          : 'Allowed from the next run'
+                      )}
                     </span>
                   ) : (
                     <Button

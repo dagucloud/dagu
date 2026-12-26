@@ -91,20 +91,28 @@ function renderSandbox(
   );
 }
 
-// An editor of text that applies each edit as the visual editor does, and
-// tells its subscribers of each change of the text that set makes; one that
-// replace makes, they have not heard of yet.
+// An editor of text, saved at first, that applies each edit as the visual
+// editor does, and tells its subscribers of each save and of each change of
+// the text that set makes; one that replace makes, they have not heard of
+// yet.
 function fakeEditor(initial: string) {
   let text = initial;
+  let saved = initial;
   const listeners = new Set<() => void>();
+  const notify = () => act(() => listeners.forEach((listener) => listener()));
   const replace = (next: string) => {
     text = next;
   };
   const set = (next: string) => {
     replace(next);
-    act(() => listeners.forEach((listener) => listener()));
+    notify();
+  };
+  const save = () => {
+    saved = text;
+    notify();
   };
   const editor: NetworkEditor = {
+    isDirty: () => text !== saved,
     getBuffer: () => text,
     subscribe: (listener) => {
       listeners.add(listener);
@@ -119,7 +127,7 @@ function fakeEditor(initial: string) {
       return result;
     },
   };
-  return { editor, text: () => text, set, replace };
+  return { editor, text: () => text, set, replace, save };
 }
 
 // Renders the step fix with sandbox, whose details edit the document of
@@ -335,9 +343,14 @@ describe('StepSandbox', () => {
         - api.example.com
     run: npm test
 `);
-    expect(within(rows[1]!).getByText('In the YAML')).toBeVisible();
+    expect(within(rows[1]!).getByText('Allowed after you save')).toBeVisible();
     expect(
       screen.getByRole('button', { name: 'Allow host.internal:5432' })
+    ).toBeVisible();
+
+    doc.save();
+    expect(
+      within(rows[1]!).getByText('Allowed from the next run')
     ).toBeVisible();
 
     doc.set(before);
@@ -371,7 +384,7 @@ ${other}  - name: fix
 `);
   });
 
-  it('says that an entry is in the YAML before a click', () => {
+  it('says that the YAML allows a destination before a click', () => {
     const doc = fakeEditor(`sandbox:
   name: dev
   network: ["*", "API.example.com:443"]
@@ -381,7 +394,7 @@ steps:
 `);
     renderWithEditor(REFUSED, doc.editor);
 
-    expect(screen.getByText('In the YAML')).toBeVisible();
+    expect(screen.getByText('Allowed from the next run')).toBeVisible();
     expect(screen.getAllByRole('button', { name: /^Allow/ })).toHaveLength(1);
   });
 

@@ -9,7 +9,8 @@ export default defineMessages({
   en: {
     Allow: 'Allow',
     'Allow {entry}': 'Allow {entry}',
-    'In the YAML': 'In the YAML',
+    'Allowed after you save': 'Allowed after you save',
+    'Allowed from the next run': 'Allowed from the next run',
     'Edit the network of this sandbox in YAML.':
       'Edit the network of this sandbox in YAML.',
     'The action of this step decides its sandbox.':
@@ -22,7 +23,8 @@ export default defineMessages({
   'zh-CN': {
     Allow: '允许',
     'Allow {entry}': '允许 {entry}',
-    'In the YAML': '已在 YAML 中',
+    'Allowed after you save': '保存后允许',
+    'Allowed from the next run': '从下次运行起允许',
     'Edit the network of this sandbox in YAML.':
       '请在 YAML 中编辑此沙箱的 network。',
     'The action of this step decides its sandbox.':
@@ -35,7 +37,8 @@ export default defineMessages({
   ja: {
     Allow: '許可',
     'Allow {entry}': '{entry} を許可',
-    'In the YAML': 'YAML に記載済み',
+    'Allowed after you save': '保存すると許可されます',
+    'Allowed from the next run': '次の実行から許可されます',
     'Edit the network of this sandbox in YAML.':
       'このサンドボックスの network は YAML で編集してください。',
     'The action of this step decides its sandbox.':
@@ -48,7 +51,8 @@ export default defineMessages({
   de: {
     Allow: 'Erlauben',
     'Allow {entry}': '{entry} erlauben',
-    'In the YAML': 'Im YAML',
+    'Allowed after you save': 'Nach dem Speichern erlaubt',
+    'Allowed from the next run': 'Ab dem nächsten Lauf erlaubt',
     'Edit the network of this sandbox in YAML.':
       'Bearbeiten Sie network dieser Sandbox in YAML.',
     'The action of this step decides its sandbox.':
@@ -61,7 +65,8 @@ export default defineMessages({
   fr: {
     Allow: 'Autoriser',
     'Allow {entry}': 'Autoriser {entry}',
-    'In the YAML': 'Dans le YAML',
+    'Allowed after you save': 'Autorisé après l’enregistrement',
+    'Allowed from the next run': 'Autorisé dès la prochaine exécution',
     'Edit the network of this sandbox in YAML.':
       'Modifiez network de ce bac à sable dans le YAML.',
     'The action of this step decides its sandbox.':

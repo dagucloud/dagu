@@ -26,7 +26,7 @@ import { useWorkspaceUrl } from '../state/workspaceUrl';
 /** What the details of a step use of the editor of the open workflow. */
 export type NetworkEditor = Pick<
   WorkspaceEditorHandle,
-  'getBuffer' | 'getDag' | 'subscribe' | 'edit'
+  'isDirty' | 'getBuffer' | 'getDag' | 'subscribe' | 'edit'
 >;
 
 /**
@@ -60,6 +60,8 @@ export function useNetworkEditor(
 export interface StepNetwork {
   /** Where the document writes the entries, read again when it changes. */
   places: NetworkPlaces;
+  /** Whether the document has changes that a run does not use yet. */
+  unsaved: boolean;
   /** Adds entry to the network where the document writes it now. */
   allow(entry: string): void;
 }
@@ -69,7 +71,7 @@ const NO_SUBSCRIPTION = () => () => {};
 /**
  * The network of the sandbox of the step stepName of the document that
  * editor has open, read again when the document or its DAG changes, as by
- * an undo; null without an editor. A step is found by its name, as the
+ * an undo or a save; null without an editor. A step is found by its name, as the
  * canvas finds the step of a run.
  */
 export function useStepNetwork(
@@ -79,6 +81,10 @@ export function useStepNetwork(
   const subscribe = editor?.subscribe ?? NO_SUBSCRIPTION;
   const text = useSyncExternalStore(subscribe, () => editor?.getBuffer() ?? '');
   const details = useSyncExternalStore(subscribe, () => editor?.getDag());
+  const unsaved = useSyncExternalStore(
+    subscribe,
+    () => editor?.isDirty() ?? false
+  );
   // Typing in the YAML does not wait for the read.
   const shown = useDeferredValue(text);
   const { schema } = useSchema();
@@ -87,6 +93,7 @@ export function useStepNetwork(
     if (!editor) return null;
     return {
       places: placesOf(shown, details, stepName, builtins),
+      unsaved,
       allow: (entry) => {
         // The places shown can lag behind the document, whose steps an
         // edit can have moved since. A document that no longer takes the
@@ -100,7 +107,7 @@ export function useStepNetwork(
         if (now.kind === 'places') editor.edit(allowEdit(now.places, entry));
       },
     };
-  }, [editor, shown, details, stepName, builtins]);
+  }, [editor, shown, details, unsaved, stepName, builtins]);
 }
 
 function placesOf(

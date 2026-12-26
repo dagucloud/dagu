@@ -1629,7 +1629,7 @@ function DAGSpec({
   const listenersRef = React.useRef(new Set<() => void>());
   React.useEffect(() => {
     for (const listener of listenersRef.current) listener();
-  }, [currentValue, serverSpec, visualValidation.dag]);
+  }, [currentValue, serverSpec, localHasUnsavedChanges, visualValidation.dag]);
   const editorHandle = React.useMemo<WorkspaceEditorHandle>(() => {
     const source = () => handleSourceRef.current;
     const visual = () => visualHandleRef.current;

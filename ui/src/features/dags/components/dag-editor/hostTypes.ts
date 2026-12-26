@@ -68,8 +68,8 @@ export interface WorkspaceEditorHandle extends VisualEditorHandle {
    */
   getDag(): DAGDetails | undefined;
   /**
-   * Calls listener after each change of what getBuffer or getDag gives,
-   * until the returned call.
+   * Calls listener after each change of what isDirty, getBuffer, or getDag
+   * gives, until the returned call.
    */
   subscribe(listener: () => void): () => void;
   /** Same as the Copy button over the YAML editor. */
