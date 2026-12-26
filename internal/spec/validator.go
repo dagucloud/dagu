@@ -49,7 +49,7 @@ func ValidateSteps(dag *ir.DAG) error {
 	resolveStepDependencies(dag)
 	resolveForeachStepDependencies(dag.Steps)
 	validateDependenciesExist(dag, stepNames, &errs)
-	validateAcyclicDependencies(dag, &errs)
+	validateAcyclicDependencies("steps", dag.Steps, &errs)
 	inferStepOutputDependencies(dag, &errs)
 	validateConversationSteps(dag, &errs)
 	validateApprovalRewindTargets(dag, stepNames, &errs)
@@ -80,16 +80,17 @@ func ValidateSteps(dag *ir.DAG) error {
 }
 
 // validateAcyclicDependencies reports the first cycle that the depends entries
-// form. A graph with a cycle cannot execute. Cycles that an inferred
-// dependency would close are reported where the dependency is inferred.
-func validateAcyclicDependencies(dag *ir.DAG, errs *ir.ErrorList) {
-	depends := make(map[string][]string, len(dag.Steps))
-	for _, step := range dag.Steps {
+// of steps form, as an error on field, the list that holds them. A graph with
+// a cycle cannot execute. Cycles that an inferred dependency would close are
+// reported where the dependency is inferred.
+func validateAcyclicDependencies(field string, steps []ir.Step, errs *ir.ErrorList) {
+	depends := make(map[string][]string, len(steps))
+	for _, step := range steps {
 		depends[step.Name] = step.Depends
 	}
 
 	const visiting, done = 1, 2
-	state := make(map[string]int, len(dag.Steps))
+	state := make(map[string]int, len(steps))
 	var path []string
 	var visit func(name string) []string
 	visit = func(name string) []string {
@@ -111,9 +112,9 @@ func validateAcyclicDependencies(dag *ir.DAG, errs *ir.ErrorList) {
 		return nil
 	}
 
-	for _, step := range dag.Steps {
+	for _, step := range steps {
 		if cycle := visit(step.Name); cycle != nil {
-			*errs = append(*errs, ir.NewValidationError("steps."+cycle[0]+".depends", nil,
+			*errs = append(*errs, ir.NewValidationError(field+"."+cycle[0]+".depends", nil,
 				fmt.Errorf("cyclic dependency: %s", strings.Join(cycle, " -> "))))
 			return
 		}
@@ -669,6 +670,7 @@ func validateForeachConfig(step ir.Step, visibleNames, visibleIDs map[string]str
 	validateNameIDConflicts(bodyDAG, bodyNames, bodyIDs, errs)
 	validateForeachBodyCollisions(step, bodyDAG.Steps, visibleNames, visibleIDs, errs)
 	validateForeachBodyDependencies(step, bodyDAG.Steps, bodyNames, visibleNames, visibleIDs, errs)
+	validateAcyclicDependencies("foreach.steps", bodyDAG.Steps, errs)
 	validateApprovalRewindTargets(bodyDAG, bodyNames, errs)
 
 	for _, bodyStep := range bodyDAG.Steps {

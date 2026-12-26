@@ -48,6 +48,19 @@ steps:
     run: echo 3
     depends: [second]
 `, "first -> third -> second -> first"},
+		"in a foreach body": {`
+steps:
+  - name: each
+    foreach:
+      items: [1, 2]
+      steps:
+        - name: a
+          run: echo a
+          depends: [b]
+        - name: b
+          run: echo b
+          depends: [a]
+`, "a -> b -> a"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
