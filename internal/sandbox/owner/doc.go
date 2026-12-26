@@ -71,7 +71,7 @@
 // which goes on whatever the caller does. Delete removes the folder of a
 // sandbox without an owner itself, through trash/. OpenShell is Open
 // for a shell of a person: it takes the sandbox with the settings that it
-// has, but the deny list of the host, and marks it kept.
+// has, but the deny list of the host.
 //
 //	sb, err := owner.OpenShell(ctx, host, req)
 //	cmd, err := sb.Shell(ctx, tools, vars, args...)

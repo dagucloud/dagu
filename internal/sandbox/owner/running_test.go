@@ -178,6 +178,34 @@ func TestSlotLimitChanges(t *testing.T) {
 	require.EqualError(t, receive(t, falls).err, "the sandbox asks for 2GiB of memory, over the 1GiB of sandbox.max_memory of this host")
 }
 
+// A lease of a sandbox that alone is over a limit fails before the owner
+// stops anything, and the idle sandbox keeps running: one with another
+// network once the limit fell below the memory of the sandbox, whose
+// restart would keep the share that the sandbox holds, and one that asks
+// for more memory than the limit.
+func TestAdmitBeforeStop(t *testing.T) {
+	host := tempDir(t)
+	k := &fakeKind{}
+	o := serveKindOwner(t, host, "web", k)
+	idleAfterUse(t, o)
+	running := k.lastMachine()
+
+	lower := testLimits
+	lower.MaxMemory = 512 << 20
+	other := testSettings()
+	other.Network = []string{"example.com"}
+	_, err := askTestLease(o.cfg.Dir, other, lower, io.Discard)
+	require.EqualError(t, err, "the sandbox asks for 1GiB of memory, over the 512MiB of sandbox.max_memory of this host")
+
+	large := testSettings()
+	large.Memory = 2 << 30
+	_, err = askTestLease(o.cfg.Dir, large, testLimits, io.Discard)
+	require.EqualError(t, err, "the sandbox asks for 2GiB of memory, over the 1GiB of sandbox.max_memory of this host")
+
+	assert.False(t, k.stopped(), "the idle sandbox was stopped")
+	assert.Same(t, running, k.lastMachine(), "the sandbox started again")
+}
+
 // fixedLimits returns a function that returns lim.
 func fixedLimits(lim Limits) func() (Limits, error) {
 	return func() (Limits, error) { return lim, nil }

@@ -59,8 +59,7 @@ type leaseRequest struct {
 	// Use is the step that asks, and is zero for a shell.
 	Use Use `json:"use"`
 	// Shell asks for the sandbox with the settings that it has, but Deny of
-	// Settings, and marks it kept. Settings are those of a sandbox that the
-	// owner makes.
+	// Settings. Settings are those of a sandbox that the owner makes.
 	Shell bool `json:"shell,omitempty"`
 }
 

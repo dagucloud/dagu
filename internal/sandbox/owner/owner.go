@@ -286,7 +286,7 @@ type lease struct {
 	// id is set once the lease is granted.
 	id string
 	// told is true once the client heard why it waits, and slotTold once
-	// it heard why it waits for a place.
+	// it heard why it waits for its share of the limits of the host.
 	told, slotTold bool
 }
 
@@ -558,7 +558,7 @@ func (o *owner) waitNote(l *lease) string {
 // other settings than the sandbox waits until the sandbox is idle, and
 // those after it wait too. Every lease waits while the owner ends, while a
 // task other than a save runs, while the sandbox ends at its memory limit,
-// and while it waits for a place among those that run on the host.
+// and while it waits for its share of the limits of the host.
 func (o *owner) advance() {
 	if o.exit != nil || o.ending() || (o.task != nil && o.task.what != saving) {
 		return
@@ -579,12 +579,14 @@ func (o *owner) advance() {
 			o.refuse(l, err)
 			continue
 		}
+		// A lease of a sandbox that alone is over a limit is refused before
+		// the owner makes, stops, or starts anything, also while the
+		// sandbox runs from before a lower limit.
+		if err := lim.Admit(want.CPUs, want.Memory); err != nil {
+			o.refuse(l, err)
+			continue
+		}
 		if o.record == nil {
-			// A sandbox that could never run is not made.
-			if err := lim.Admit(want.CPUs, want.Memory); err != nil {
-				o.refuse(l, err)
-				continue
-			}
 			disk, err := o.spaceFor(l, lim)
 			if err != nil {
 				o.refuse(l, err)
@@ -729,7 +731,7 @@ func (o *owner) spaceFor(l *lease, lim Limits) (space, error) {
 	if err != nil {
 		return space{}, err
 	}
-	return space{host: o.cfg.Host, images: images, limits: lim, ns: o.cfg.Namespace}, nil
+	return space{host: o.cfg.Host, images: images, limits: lim, ns: o.cfg.Namespace, namespaces: l.req.Namespaces}, nil
 }
 
 // begin runs work as the task t outside the loop, with a context that ends
@@ -925,7 +927,7 @@ func (o *owner) imageOf() (image.Image, error) {
 }
 
 // beginStart starts the sandbox with the settings want outside the loop,
-// once the owner holds a place for it. note tells what the log of a step
+// once the owner holds its share for it. note tells what the log of a step
 // needs to know, and ended how the start ended. It returns the error of a
 // start that cannot begin.
 func (o *owner) beginStart(want settings, note func(string), ended func(error)) error {

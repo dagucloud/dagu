@@ -87,7 +87,7 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 		o.retrySession(conn, req, o.task.done)
 		return
 	case !o.running():
-		// The sandbox ended since the lease began. It keeps its place while
+		// The sandbox ended since the lease began. It keeps its share while
 		// a step uses it.
 		note := func(text string) {
 			_ = conn.SetWriteDeadline(time.Now().Add(requestTimeout))

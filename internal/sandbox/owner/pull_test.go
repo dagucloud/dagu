@@ -157,6 +157,12 @@ func TestPullTurnUntilMade(t *testing.T) {
 	ageImage(t, host, unused, time.Now().Add(time.Hour))
 	first := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
 	second := serveOwner(t, host, filepath.Join(host, namedDir, "default", "api"), lim, &fakeKind{})
+	// The folders of the owners take what their size files say, and not
+	// what the owners write in them meanwhile, so that the space in use
+	// changes by the images alone.
+	for _, o := range []*owner{first, second} {
+		require.NoError(t, os.WriteFile(filepath.Join(o.cfg.Dir, sizeFile), []byte("0"), fileMode))
+	}
 	// The space in use leaves no room for an image beside the unused one,
 	// which is larger than the two that download together.
 	u, err := testSpace(t, host, lim).usage(first.cfg.Dir)
@@ -200,7 +206,8 @@ func TestPullTurnUntilMade(t *testing.T) {
 }
 
 // A step whose new image finds no room fails before the download, with the
-// error of the space check as it is: whole, and not as a failed pull.
+// error of the space check as it is: whole, and not as a failed pull. While
+// namespaces are on, the command that it names names the namespace.
 func TestPullFull(t *testing.T) {
 	host := tempDir(t)
 	addBox(t, host, "shell", digest.FromString("gone"), 100*mib, time.Now())
@@ -208,11 +215,14 @@ func TestPullFull(t *testing.T) {
 	lim.MaxDisk = 50 * mib
 	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
 	ref, _ := serveImage(t, "x")
+	set := testSettings()
+	set.Image = ref
 
-	err := receive(t, startLease(o, ref, lim, io.Discard)).err
+	ask := &leaseRequest{Build: "test", Settings: set, Configured: configured(lim), Defaults: testDefaults, Namespaces: true}
+	err := receive(t, askAsync(t.Context(), o, ask, io.Discard))
 	require.Error(t, err)
 	assert.True(t, strings.HasPrefix(err.Error(), "the images, builds of agent CLIs, and sandboxes of this host take"), err.Error())
-	assert.Contains(t, err.Error(), "shell (100.0 MiB)")
+	assert.Contains(t, err.Error(), `are shell (100MiB). Delete one on the page Sandboxes of the UI, or with "dagu sandbox rm --namespace default shell"`)
 }
 
 // turnWait is what a step hears whose download waits for its turn.
