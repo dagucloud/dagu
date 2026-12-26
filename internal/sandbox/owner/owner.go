@@ -1450,14 +1450,12 @@ func (o *owner) cleanup(lim storage.Limits) {
 // deletes the sandbox at once: the owner kills it, also during a save or a
 // stop, and ends.
 func (o *owner) awaitRunEnd() {
-	lock := flock.New(o.cfg.RunLock, flock.SetFlag(os.O_RDWR))
-	if err := lock.Lock(); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	lock, err := storage.AwaitRunEnd(o.cfg.RunLock)
+	if err != nil {
 		o.log.Printf("wait for the end of the run: %v", err)
 		return
 	}
-	// The lock stays held until the owner ended, so that nothing else
-	// removes the folder of the run meanwhile; the collector would close
-	// its file.
+	// The lock stays held until the owner ended.
 	defer runtime.KeepAlive(lock)
 	o.do(func() { o.removeWith(o.box.RemoveWithRun) })
 	<-o.ended

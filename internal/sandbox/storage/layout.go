@@ -202,6 +202,23 @@ func EndRun(ctx context.Context, host Host, ns Namespace, run ir.DAGRunRef, atte
 	})
 }
 
+// AwaitRunEnd waits until the DAG run whose lock is runLock, as RunBox
+// returns it, ended, and returns its lock, so that nothing else removes the
+// folder of the run while the owner of a sandbox of the run removes the
+// sandbox. The owner keeps the lock while it lives: the collector would
+// close its file, which releases the lock. When the folder of the run is
+// gone, AwaitRunEnd returns at once, with no lock.
+func AwaitRunEnd(runLock string) (*flock.Flock, error) {
+	lock := flock.New(runLock, flock.SetFlag(os.O_RDWR))
+	if err := lock.Lock(); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return lock, nil
+}
+
 // runPath returns the folder of the sandboxes of a DAG run.
 func runPath(host Host, ns Namespace, run ir.DAGRunRef, attempt string) string {
 	return filepath.Join(host.Dir, runsDir, key(ns.Name, run.Name, run.ID, attempt))
