@@ -325,6 +325,38 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 		}
 	})
 
+	// A forwarding header never grants the exemption: a client that a
+	// header names as loopback, whether a listed proxy wrote it or a proxy
+	// on the same host passed on what the client sent, is limited.
+	t.Run("loopback client named by a header is limited", func(t *testing.T) {
+		t.Parallel()
+		tests := []struct {
+			name   string
+			peer   string
+			header string
+		}{
+			{name: "ListedProxy", peer: "10.42.0.5:1234", header: "X-Forwarded-For"},
+			{name: "LoopbackForwardedFor", peer: "127.0.0.1:1234", header: "X-Forwarded-For"},
+			{name: "LoopbackRealIP", peer: "127.0.0.1:1234", header: "X-Real-Ip"},
+		}
+		for _, tt := range tests {
+			handler := LoginRateLimitMiddleware(loginPath, nil)(failHandler)
+			send := func() int {
+				r := httptest.NewRequest(http.MethodPost, loginPath, nil)
+				r.RemoteAddr = tt.peer
+				r.Header.Set(tt.header, "127.0.0.1")
+				r = r.WithContext(auth.WithClientIP(r.Context(), "127.0.0.1"))
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, r)
+				return w.Code
+			}
+			for range loginMaxAttempts {
+				require.Equal(t, http.StatusUnauthorized, send(), tt.name)
+			}
+			assert.Equal(t, http.StatusTooManyRequests, send(), tt.name)
+		}
+	})
+
 	// Behind a proxy, each client that the server told has a bucket of its
 	// own, whatever the address of the proxy.
 	t.Run("keyed by the client that the server told", func(t *testing.T) {

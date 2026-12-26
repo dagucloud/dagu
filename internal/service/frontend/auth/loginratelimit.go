@@ -203,9 +203,11 @@ func (l *loginRateLimiter) releaseSlot(ip string) {
 // context carries. A request whose client the server could not tell, such as
 // one whose forwarding header does not parse, counts against its peer.
 //
-// Loopback exemption: when the client is a loopback address, the request is
-// assumed to be local dev or E2E test traffic and is passed through without
-// being counted. Note: a same-host reverse proxy that does not set
+// Loopback exemption: when the client is a loopback address and the request
+// carries neither X-Forwarded-For nor X-Real-IP, the request is assumed to be
+// local dev or E2E test traffic and is passed through without being counted.
+// A forwarding header never grants the exemption, since a client can write
+// one. Note: a same-host reverse proxy that does not set
 // X-Forwarded-For/X-Real-IP cannot be distinguished from direct local traffic;
 // operators using such a setup must configure their proxy to forward the
 // client IP for rate limiting to be effective.
@@ -253,13 +255,14 @@ func LoginRateLimitMiddleware(loginPath string, tunnel *LoginLimit) func(http.Ha
 }
 
 // rateLimitKey returns the bucket of r, the address of its client, and
-// whether r is exempt as local traffic: its client is a loopback address. A
-// request whose client the server could not tell counts against its peer and
-// is never exempt, so that a forwarding header that does not parse does not
-// escape the limit.
+// whether r is exempt as local traffic: its client is a loopback address that
+// no forwarding header named. A request whose client the server could not
+// tell counts against its peer and is never exempt, so that a forwarding
+// header that does not parse does not escape the limit.
 func rateLimitKey(r *http.Request) (string, bool) {
 	if client, ok := auth.ClientIPFromContext(r.Context()); ok {
-		return client, isLoopbackIP(client)
+		forwarded := len(r.Header.Values("X-Forwarded-For")) > 0 || len(r.Header.Values("X-Real-IP")) > 0
+		return client, isLoopbackIP(client) && !forwarded
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
