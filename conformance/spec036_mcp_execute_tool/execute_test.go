@@ -261,6 +261,11 @@ func TestExecuteInputErrorsAreStructured(t *testing.T) {
 			field:     "status",
 		},
 		{
+			name:      "set_status refuses an output that is not a string",
+			arguments: map[string]any{"action": "set_status", "name": "etl", "dagRunId": "run-1", "stepName": "load", "status": "succeeded", "outputs": map[string]any{"url": nil}},
+			field:     "outputs",
+		},
+		{
 			name:      "hold requires stepName",
 			arguments: map[string]any{"action": "hold", "name": "etl", "dagRunId": "run-1"},
 			field:     "stepName",

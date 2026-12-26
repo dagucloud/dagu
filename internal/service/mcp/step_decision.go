@@ -50,7 +50,7 @@ func (svc *Service) allowRemoteApproval(ctx context.Context) error {
 	return &frontendapi.Error{
 		HTTPStatus: http.StatusForbidden,
 		Code:       daguapi.ErrorCodeForbidden,
-		Message:    "Completing human tasks from Dagu Cloud is off on this server. A Dagu administrator turns it on in Settings.",
+		Message:    "Completing human tasks, releasing held steps, and setting step status from Dagu Cloud is off on this server. A Dagu administrator turns it on in Settings.",
 	}
 }
 

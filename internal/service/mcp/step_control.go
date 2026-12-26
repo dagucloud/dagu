@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -135,9 +136,16 @@ func stepOutputs(raw json.RawMessage) (*map[string]string, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	var outputs map[string]string
-	if err := json.Unmarshal(raw, &outputs); err != nil {
+	var values map[string]*string
+	err := json.Unmarshal(raw, &values)
+	// A null is a nil pointer here. Decoded into a string, it would be an empty
+	// value, which goes on without one.
+	if err != nil || slices.Contains(slices.Collect(maps.Values(values)), nil) {
 		return nil, executeInputError("Values of outputs must be strings; write a number, an object, or a list as JSON text.", executeFieldOutputs)
+	}
+	outputs := make(map[string]string, len(values))
+	for name, value := range values {
+		outputs[name] = *value
 	}
 	return &outputs, nil
 }

@@ -3412,8 +3412,8 @@ export const baseEnglish = {
   'Remote MCP status unavailable': 'Remote MCP status unavailable',
   Access: 'Access',
   Approvals: 'Approvals',
-  'Let MCP calls complete human tasks. Needs the Operator or Developer role.':
-    'Let MCP calls complete human tasks. Needs the Operator or Developer role.',
+  'Let MCP calls complete human tasks, release held steps, and set step status. Needs the Operator or Developer role.':
+    'Let MCP calls complete human tasks, release held steps, and set step status. Needs the Operator or Developer role.',
   On: 'On',
   'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.':
     'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.',

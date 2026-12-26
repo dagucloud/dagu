@@ -258,7 +258,7 @@ export function RemoteAccessSection({
                 <span className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-muted-foreground">
                     {ts(
-                      'Let MCP calls complete human tasks. Needs the Operator or Developer role.'
+                      'Let MCP calls complete human tasks, release held steps, and set step status. Needs the Operator or Developer role.'
                     )}
                   </span>
                   {remoteAccess.approvalsConfigured ? (

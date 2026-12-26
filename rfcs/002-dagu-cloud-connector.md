@@ -538,8 +538,8 @@ highest role any remote user gets.
   server's admins: off, viewer, operator, or developer, chosen from a dialog
   that says what each allows, and warns that developer runs any command on
   the host, and a switch for **approvals**, which lets
-  calls approve, reject, or push back steps waiting for a person. Both start
-  off. A change applies at once and is persisted in the data directory; other
+  calls approve, reject, or push back steps waiting for a person, release
+  held steps, and set the status of a step. Both start off. A change applies at once and is persisted in the data directory; other
   processes sharing it apply it within 6 seconds. Turning remote access off
   closes the connection and cancels the calls in flight.
 - **Config.** For servers managed as code, `cloud.remote_access` and
