@@ -243,7 +243,7 @@ The step fails in these cases:
 - A signal that does not come from Dagu ends the command.
 - The shell or the command does not exist or cannot start.
 - The working directory or the file in `stdin` cannot be used.
-- The step reaches its `timeout_sec`. Dagu then ends the command.
+- The step reaches its `timeout_sec`. Dagu then ends the command. The `retry_policy` of the step does not run it again.
 - The command exits with 0, but its [outputs](012-step-outputs.md) are not valid, or a condition in `fail_on` of the
   step is met.
 
