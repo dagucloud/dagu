@@ -95,29 +95,42 @@ The first rule that matches decides. Rule 5 is new.
 
 ```text
  worker                              coordinator
- free = max_running                  gives this worker at most
-        - in use                       free - given
-        - arriving                   sandboxed runs
+ free = max_running                  gives this worker a run that
+        - in use                     - shares a sandbox of names, or
+        - arriving                   - needs a place, while
+ names = the named ones among           free - given > 0
+         in use and arriving
         |                                 ^
         '---- heartbeat, each second -----'
 ```
+
+**A place is a sandbox, not a run.** Many runs can work in one named sandbox at the
+same time. A run needs no place when each sandbox that it uses has a name and is
+in use on that worker. Any other run needs one, also one whose sandbox has no
+name, or a name that is known only when the step starts.
 
 The worker counts, because only its host knows:
 
 - **In use:** the sandboxes that a step or a shell uses or waits for. An idle
   sandbox counts as free, since Dagu stops it for a step that needs its place.
-- **Arriving:** the runs with a sandboxed step that the worker accepted and that
-  have not opened a sandbox yet, each for at most 30 seconds.
+- **Arriving:** one for each run that the worker accepted, that needs a place, and
+  that has not opened a sandbox yet, for at most 30 seconds. Runs that use the
+  same named sandbox count once.
 
-The coordinator subtracts **given**: the sandboxed runs that it gave the worker
-and that the worker's last heartbeat does not list. The heartbeat that first lists
-a run also counts it as arriving, so none is missed in between.
+The coordinator subtracts **given**, which counts in the same way the runs that it
+gave the worker and that the worker's last heartbeat does not list. The heartbeat
+that first lists a run also counts it as arriving, so none is missed in between.
 
-With 20 runs and two workers of 4 places, each worker gets 4 runs, and 12 wait at
-the coordinator. The oldest goes to the first worker with room.
+With two workers of 4 places:
 
-- **A place is a sandbox, not a run.** Ten runs that share `sandbox: dev` use one
-  place once they are in it.
+| Runs | Result |
+| --- | --- |
+| 20 without a name, or each with its own | 4 on each worker. 12 wait, and the oldest goes to the first worker with room |
+| 20 that share `sandbox: dev` | All start, in one `dev` on each worker |
+| 1 that uses `dev`, while every place is in use and `dev` is one of them | Starts at once |
+
+- **Runs in one sandbox share its `cpus` and `memory`.** Dagu does not limit how
+  many there are, as today. The queue of a DAG does, with `max_concurrency`.
 - **A parent that waits for a child holds no place** after its first 30 seconds,
   so parents cannot keep their children from starting.
 - **Other runs are not affected.** A full worker still takes them.
@@ -206,7 +219,8 @@ a worker:
 - **Worker.** While it has a sandboxed run, it reads two folders and the state of
   at most `max_running` sandboxes each second, on its own disk. A worker without
   one reads nothing.
-- **Heartbeat.** Two more numbers, a few bytes each second. No new message.
+- **Heartbeat.** Two more numbers, and the names of at most `max_running`
+  sandboxes. No new message.
 - **Coordinator.** It reads the stored heartbeat of a worker only while a
   sandboxed run waits, at most once a second for each worker. A full worker is
   matched as one without sandboxes, so the cache of polls that match nothing still
@@ -252,7 +266,7 @@ a worker:
 - With one worker of 1 place, two parents that each call a sandboxed child on that
   worker both succeed.
 - Six runs that share one named sandbox run at the same time on a worker of 2
-  places.
+  places, also while another sandbox uses the second place.
 - While every place of a worker is in use, a run without a sandboxed step starts
   on it.
 - On a new Ubuntu 24.04 machine, the pasted command and one yes give a worker that
@@ -284,6 +298,8 @@ a worker:
 - **Hosts that differ but share a data directory,** such as a server in a
   container and a CLI on its host, can place the same DAG differently. A stop from
   the other host then takes effect when a worker claims the run, and not at once.
+- **A named sandbox in steady use** keeps its place, so runs that need one can wait
+  long, as they do on one host today.
 - **A run whose sandboxed step comes late** stops counting after 30 seconds. With
   many such runs, some steps wait on their host, as today.
 
