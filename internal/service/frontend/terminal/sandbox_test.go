@@ -186,7 +186,8 @@ func (h *openingHost) OpenShell(ctx context.Context, ns namespace.Namespace, nam
 }
 
 // A client that leaves while its sandbox opens ends the open, and frees its
-// session at once.
+// session at once. Input that it sends meanwhile, which no shell reads, does
+// not hold the session up.
 func TestTerminal_SandboxOpenEndsWithClient(t *testing.T) {
 	host := &openingHost{shellHost: &shellHost{opened: make(chan string, 1)}, ended: make(chan struct{})}
 	server, token := setupSandboxTerminalServer(t, host)
@@ -197,6 +198,8 @@ func TestTerminal_SandboxOpenEndsWithClient(t *testing.T) {
 	}
 	require.NoError(t, err)
 	receive(t, host.opened)
+	sendInput(t, conn, "ls\r")
+	// The session reads the input before it sees the client leave.
 	require.NoError(t, conn.CloseNow())
 
 	receive(t, host.ended)
