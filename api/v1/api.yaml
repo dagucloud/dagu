@@ -24395,7 +24395,7 @@ components:
             $ref: "#/components/schemas/SubDAGRun"
         subRunsRepeated:
           type: array
-          description: "List of repeated sub DAG-runs when using repeatPolicy"
+          description: "Sub DAG-runs of earlier executions of this step: those that a push-back replaced, then those of repeatPolicy"
           items:
             $ref: "#/components/schemas/SubDAGRun"
         nodeRuns:
