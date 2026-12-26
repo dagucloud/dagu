@@ -856,9 +856,9 @@ Phases:
      chats, conversations, and skills. Done.
    - then `agent.run`
    - one sign-in for each host
-   - `setup`
-   - git: the name and email address, and worktrees
-   - excluded folders at any depth
+   - `setup`. Done.
+   - git: the name and email address, and worktrees. Done.
+   - excluded folders at any depth. Done.
 3. The UI around an agent step, as [CLI and UI](#cli-and-ui) lists it.
 
 A sign-in that phase 1 left in a named sandbox is not used once phase 2 has a
