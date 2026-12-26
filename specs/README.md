@@ -121,7 +121,7 @@ It must not be treated as product behavior until implementation catches up.
 - Write specs as observable contracts, not explanations of implementation.
 - Keep each file focused on one topic.
 - Keep each spec scoped to one owner and explicitly say what it does not define.
-- Every numbered spec must include a `Status` section.
+- Keep implementation state in the table above, not in the specs.
 - Every numbered spec must include a `Scope` section.
 - Name numbered specs with numeric prefixes to show reading order, such as `001-language.md`.
 - Define observable behavior, errors, side effects, and lifecycle effects.
