@@ -962,8 +962,9 @@ commands of the same name:
     merge numbers the lines of the result only. A sign marks each added and
     removed line, besides its colour.
   - A path shows each of its spaces. A path with a quote, a backslash, or a
-    character that does not show as itself, such as a tab or one that turns
-    the direction of text, shows in quotes with the escapes of git.
+    character that does not show as itself, such as a tab, one that turns the
+    direction of text, one that shows as nothing, or a space other than the
+    plain one, shows in quotes with the escapes of git.
   - A diff of several files starts with a list of them, which leads to each.
     A file folds. Files start open until they hold 10,000 lines together, and
     a file that would pass that starts folded.

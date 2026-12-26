@@ -374,6 +374,17 @@ describe('parseUnifiedDiff', () => {
       // U+202E, which would show the name as "invoiceexe.pdf".
       '"invoice\\342\\200\\256fdp.exe"',
       '"line\\nbreak.txt"',
+      // Characters that show as a space, as nothing, or with no standard
+      // glyph: U+00A0, U+034F, U+2800, U+3000, U+3164, U+E000, U+FDD0, and
+      // U+FE00.
+      '"run\\302\\240.sh"',
+      '"run\\315\\217.sh"',
+      '"run\\342\\240\\200.sh"',
+      '"run\\343\\200\\200.sh"',
+      '"run\\343\\205\\244.sh"',
+      '"run\\356\\200\\200.sh"',
+      '"run\\357\\267\\220.sh"',
+      '"run\\357\\270\\200.sh"',
       '"say \\"hi\\".txt"',
       'two  spaces.txt',
     ]);

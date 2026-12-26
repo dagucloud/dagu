@@ -591,9 +591,14 @@ function readQuoted(
 }
 
 // The characters that git escapes in a name, and those beyond ASCII that do
-// not show as themselves: controls, formats such as U+202E, which turns the
-// direction of text, and the separators of lines and paragraphs.
-const MUST_ESCAPE = /["\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+// not show as themselves:
+//   - controls, and formats such as U+202E, which turns the direction of text
+//   - private-use and unassigned ones, which have no standard glyph
+//   - those that show as nothing, such as U+034F and variation selectors
+//   - separators other than the space, and the blank of braille, U+2800,
+//     which show as a space or break the line
+const MUST_ESCAPE =
+  /["\\\p{C}\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Z}/gu;
 const ESCAPE_NAMES = new Map(
   Object.entries(ESCAPES).map(([name, code]) => [
     String.fromCharCode(code),
@@ -604,8 +609,8 @@ const ESCAPE_NAMES = new Map(
 /**
  * A path as a person can read it: as it is, or in quotes with the escapes
  * of git when it holds a quote, a backslash, or a character that does not
- * show as itself, such as a tab or U+202E. Other characters beyond ASCII
- * show as themselves.
+ * show as itself, such as a tab, U+202E, or a space other than U+0020.
+ * Other characters beyond ASCII show as themselves.
  */
 export function quotePath(path: string): string {
   const escaped = path.replace(MUST_ESCAPE, (char) => {

@@ -12,6 +12,62 @@ index 0000000..a999a0c
 +++ "b/line\nbreak.txt"
 @@ -0,0 +1 @@
 +line
+diff --git "a/run\302\240.sh" "b/run\302\240.sh"
+new file mode 100644
+index 0000000..f21f24c
+--- /dev/null
++++ "b/run\302\240.sh"
+@@ -0,0 +1 @@
++nbsp
+diff --git "a/run\315\217.sh" "b/run\315\217.sh"
+new file mode 100644
+index 0000000..1231251
+--- /dev/null
++++ "b/run\315\217.sh"
+@@ -0,0 +1 @@
++cgj
+diff --git "a/run\342\240\200.sh" "b/run\342\240\200.sh"
+new file mode 100644
+index 0000000..a218bd2
+--- /dev/null
++++ "b/run\342\240\200.sh"
+@@ -0,0 +1 @@
++braille
+diff --git "a/run\343\200\200.sh" "b/run\343\200\200.sh"
+new file mode 100644
+index 0000000..0ba3f38
+--- /dev/null
++++ "b/run\343\200\200.sh"
+@@ -0,0 +1 @@
++ideo
+diff --git "a/run\343\205\244.sh" "b/run\343\205\244.sh"
+new file mode 100644
+index 0000000..3374a29
+--- /dev/null
++++ "b/run\343\205\244.sh"
+@@ -0,0 +1 @@
++filler
+diff --git "a/run\356\200\200.sh" "b/run\356\200\200.sh"
+new file mode 100644
+index 0000000..3e18ebf
+--- /dev/null
++++ "b/run\356\200\200.sh"
+@@ -0,0 +1 @@
++private
+diff --git "a/run\357\267\220.sh" "b/run\357\267\220.sh"
+new file mode 100644
+index 0000000..a58a6ab
+--- /dev/null
++++ "b/run\357\267\220.sh"
+@@ -0,0 +1 @@
++nonchar
+diff --git "a/run\357\270\200.sh" "b/run\357\270\200.sh"
+new file mode 100644
+index 0000000..12c13a2
+--- /dev/null
++++ "b/run\357\270\200.sh"
+@@ -0,0 +1 @@
++vs
 diff --git "a/say \"hi\".txt" "b/say \"hi\".txt"
 new file mode 100644
 index 0000000..bca70f3
