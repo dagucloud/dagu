@@ -114,6 +114,8 @@ type ProviderState struct {
 	Provider ProviderType
 	// Data is the record in the provider's own format.
 	Data json.RawMessage
+	// ToolCallIDs maps local call IDs to provider IDs for replies to this turn.
+	ToolCallIDs map[string]string `json:"-"`
 }
 
 // Image is an encoded image attached to a message.
