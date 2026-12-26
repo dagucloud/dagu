@@ -114,7 +114,7 @@ func (e *multiCommandExecutor) Run(ctx context.Context) error {
 		log := e.stderr
 		e.mu.Unlock()
 		var err error
-		if box, err = e.opener.Open(ctx, log, nil); err != nil {
+		if box, err = e.opener.Open(ctx, log, ""); err != nil {
 			// The step failed, although no command ran.
 			if !errors.Is(err, stepprocess.ErrStoppedBeforeStart) {
 				e.mu.Lock()

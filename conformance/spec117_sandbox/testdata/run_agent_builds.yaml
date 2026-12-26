@@ -1,5 +1,7 @@
 type: graph
 sandbox: { image: mirror.gcr.io/library/node:26 }
+harnesses:
+  reviewer: { binary: claude, prefix_args: [--print] }
 steps:
   - id: claude
     action: harness.run
@@ -8,6 +10,10 @@ steps:
     depends: [claude]
     action: harness.run
     with: { provider: claude, prompt: unused, args: [--version] }
+  - id: claude_custom
+    depends: [claude]
+    action: harness.run
+    with: { provider: reviewer, prompt: unused, args: [--version] }
   - id: codex
     action: harness.run
     with: { provider: codex, prompt: unused, args: [--version] }

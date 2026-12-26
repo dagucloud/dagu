@@ -105,7 +105,7 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 	}
 
 	if e.config.Sandboxed && e.sandbox == nil {
-		box, err := e.opener.Open(ctx, log, nil)
+		box, err := e.opener.Open(ctx, log, "")
 		if err != nil {
 			// The step failed, although no command ran.
 			if !errors.Is(err, stepprocess.ErrStoppedBeforeStart) {

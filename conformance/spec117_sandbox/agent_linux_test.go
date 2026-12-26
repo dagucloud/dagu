@@ -128,7 +128,8 @@ func TestSandboxAgent(t *testing.T) {
 
 // Dagu adds the vendor's build of a CLI that a sandbox lacks, once for the
 // host: the build for glibc to an image with glibc, the static builds of
-// codex and goose, and the build for musl to an image with musl. Each
+// codex and goose, and the build for musl to an image with musl. An entry of
+// harnesses that names the program of such a CLI gets the build too. Each
 // starts. goose run takes no --version, so goose shows its help instead.
 // A shell of dagu sandbox shell, and one of the terminal of the UI, then
 // finds the builds that fit its sandbox by their names, as a person who
@@ -141,13 +142,14 @@ func TestSandboxAgentBuilds(t *testing.T) {
 	steps := h.run(t, 0, "run_agent_builds.yaml")
 
 	for name, output := range map[string]string{
-		"claude":       "2.1.353 (Claude Code)",
-		"claude_again": "2.1.353 (Claude Code)",
-		"claude_musl":  "2.1.353 (Claude Code)",
-		"codex":        "codex-cli-exec 0.180.0",
-		"copilot":      "GitHub Copilot CLI 1.0.129",
-		"goose":        "Usage: goose run",
-		"opencode":     "2.6.7",
+		"claude":        "2.1.353 (Claude Code)",
+		"claude_again":  "2.1.353 (Claude Code)",
+		"claude_custom": "2.1.353 (Claude Code)",
+		"claude_musl":   "2.1.353 (Claude Code)",
+		"codex":         "codex-cli-exec 0.180.0",
+		"copilot":       "GitHub Copilot CLI 1.0.129",
+		"goose":         "Usage: goose run",
+		"opencode":      "2.6.7",
 	} {
 		s := steps[name]
 		require.Equal(t, "succeeded", s.Status, "%s: %s", name, s.Error)
