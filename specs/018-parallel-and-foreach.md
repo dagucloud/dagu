@@ -356,8 +356,8 @@ The result has this form, also with a single child run:
 {
   "summary": { "total": 2, "queued": 2 },
   "runs": [
-    { "name": "process-account", "dagRunId": "...", "params": "account=\"acct_1\"", "queue": "background", "status": "queued" },
-    { "name": "process-account", "dagRunId": "...", "params": "account=\"acct_2\"", "queue": "background", "status": "queued" }
+    { "name": "process-account", "dagRunId": "...", "params": "account=\"acct_1\"", "parallelItem": "acct_1", "queue": "background", "status": "queued" },
+    { "name": "process-account", "dagRunId": "...", "params": "account=\"acct_2\"", "parallelItem": "acct_2", "queue": "background", "status": "queued" }
   ]
 }
 ```
@@ -368,6 +368,7 @@ The result has this form, also with a single child run:
 | `summary.queued` | Those that this step has added to the queue |
 | `runs[].status` | The status right after the step queued or found the child run |
 | `runs[].params` | The parameters, when there are any |
+| `runs[].parallelItem` | The item, when the step has `with.params`. A map or a list becomes JSON. |
 | `runs[].alreadyExists` | `true` when the child run existed before |
 
 The step has no list under `${<id>.outputs}`.
