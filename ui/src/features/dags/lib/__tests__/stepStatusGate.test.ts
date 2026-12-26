@@ -58,6 +58,19 @@ describe('canChangeStepStatus', () => {
     }
   });
 
+  it('allows a failed step of a running run unless the server tells why not', () => {
+    const run = { status: Status.Running };
+    const failed = { ...node(NodeStatus.Failed), failureId: 'attempt.1' };
+    const retryRefusal = 'Later step "report" already used this result.';
+
+    expect(canChangeStepStatus(run, failed, { runDags: true })).toEqual({
+      ok: true,
+    });
+    expect(
+      canChangeStepStatus(run, { ...failed, retryRefusal }, { runDags: true })
+    ).toEqual({ ok: false, reason: retryRefusal });
+  });
+
   // parity:chg-history-status-gate
   // The classic History tab, since removed, blocked only Running and
   // NotStarted runs, and it did not check human task steps. The shared gate

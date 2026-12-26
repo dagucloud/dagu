@@ -1903,6 +1903,8 @@ export const baseChinese = {
   'Retry request accepted': '已接受重试请求',
   'Only a failed step can be retried while its run is running.':
     '运行中仅可重试失败的步骤。',
+  'Only a failed step can be set by hand while its run is running.':
+    '运行中仅可手动设置失败步骤的状态。',
   'This server runs an older version of Dagu, so the step can be retried once the run ends.':
     '此服务器运行的是旧版 Dagu，因此该步骤只能在运行结束后重试。',
   'The steps that this failure blocked run after it.':

@@ -23,14 +23,14 @@ export const RETRY_DISABLED_REASON =
 
 const STATUS_LOCKED_RUN_STATES: readonly Status[] = [
   Status.NotStarted,
-  Status.Running,
   Status.Queued,
   Status.Waiting,
 ];
 
 /**
  * Tells whether a person can set the status of a step by hand. The rule is the
- * same for the step table and the status graph.
+ * same for the step table and the status graph. While the run runs, only a failed
+ * step can be set, and the server tells when that one cannot either.
  */
 export function canChangeStepStatus(
   run: { status: Status } | null,
@@ -54,6 +54,13 @@ export function canChangeStepStatus(
   }
   if (node.step.humanTask) {
     return { ok: false, reason: 'A human task step completes from its task.' };
+  }
+  if (run.status === Status.Running) {
+    const reason =
+      node.status === NodeStatus.Failed && node.failureId
+        ? node.retryRefusal
+        : 'Only a failed step can be set by hand while its run is running.';
+    if (reason) return { ok: false, reason };
   }
   return { ok: true };
 }

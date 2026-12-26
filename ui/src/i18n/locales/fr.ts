@@ -2005,6 +2005,8 @@ export const baseFrench = {
   'Retry request accepted': 'Demande de nouvelle tentative acceptée',
   'Only a failed step can be retried while its run is running.':
     'Pendant l’exécution, seule une étape en échec peut être relancée.',
+  'Only a failed step can be set by hand while its run is running.':
+    'Pendant l’exécution, seul le statut d’une étape en échec peut être défini manuellement.',
   'This server runs an older version of Dagu, so the step can be retried once the run ends.':
     'Ce serveur utilise une ancienne version de Dagu : l’étape pourra être relancée une fois l’exécution terminée.',
   'The steps that this failure blocked run after it.':
