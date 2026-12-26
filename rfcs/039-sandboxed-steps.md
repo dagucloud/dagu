@@ -326,21 +326,22 @@ use one directory at the same time affect each other as they do on the host.
 
 #### Git
 
-- **Name and email address.** Commits have those of the Dagu user on the host, also
-  in a setup and in a shell of a person. Dagu reads them from the configuration of
-  the user and of the system, not from the repository, which an agent can change.
-  Init writes them to a file of the sandbox that `/etc/gitconfig` includes at its
-  top, before each command. So they rank below every other configuration, the
-  repository, the image, and the step can set others, and `git config --system`
-  works as without them. If init cannot change `/etc/gitconfig`, as when it is a symbolic link,
-  the command runs, and the log says why. Git has read includes since 1.7.10,
-  and git from the packages of a distribution reads `/etc/gitconfig`, so it gets
-  them. Other git reads `/etc/gitconfig` only when built for it: git built from
-  source into `/usr/local` reads `/usr/local/etc/gitconfig`, and gets none.
-  Dagu does not know which git a command runs, so the log cannot say so; the
-  image or the step sets them for such git. No variable ranks them right for
-  every git: `GIT_CONFIG_SYSTEM` replaces `/etc/gitconfig` and needs git 2.32,
-  and `GIT_CONFIG_COUNT` ranks above the repository.
+- **Name and email address.** Commits have those of the Dagu user on the host,
+  also in a setup and in a shell of a person. Dagu reads them from the
+  configuration of the user and of the system, not from the repository, which an
+  agent can change. Init writes them to a file of the sandbox that
+  `/etc/gitconfig` includes at its top, before each command. So they rank below
+  every other configuration: the repository, the image, and the step can set
+  others, and `git config --system` works as without them. If init cannot change
+  `/etc/gitconfig`, as when it is a symbolic link, the command runs, and the log
+  says why. Git has read includes since 1.7.10, and git from the packages of a
+  distribution reads `/etc/gitconfig`, so it gets them. Other git reads
+  `/etc/gitconfig` only when built for it: git built from source into
+  `/usr/local` reads `/usr/local/etc/gitconfig`, and gets none. Dagu does not
+  know which git a command runs, so the log cannot say so; the image or the step
+  sets them for such git. No variable ranks them right for every git:
+  `GIT_CONFIG_SYSTEM` replaces `/etc/gitconfig` and needs git 2.32, and
+  `GIT_CONFIG_COUNT` ranks above the repository.
 - **Worktrees.** The `.git` of a linked worktree is a file that names a folder in the
   main repository. Without that repository, git does not work, and worktrees are
   how several agents work on one project at once. So the sandbox also sees the
