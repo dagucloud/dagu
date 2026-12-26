@@ -170,17 +170,18 @@ func TestDeleteInvalid(t *testing.T) {
 }
 
 // Two stores on one directory, as two processes would have, download an
-// image once when they pull it at the same time, and both report the pull.
+// image once when they pull it at the same time. One reports the pull, and the
+// other that it waits.
 func TestGetConcurrent(t *testing.T) {
 	reg := newTestRegistry(t)
 	desc := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", "content"))}})
 	layer := reg.layers(desc)[0].Digest.String()
-	var pulls atomic.Int32
+	var pulls, waits atomic.Int32
 	reg.setIntercept(func(_ http.ResponseWriter, r *http.Request) bool {
 		if strings.HasSuffix(r.URL.Path, layer) {
 			// Hold the download until the other Get reports that it waits
 			// for it.
-			assert.Eventually(t, func() bool { return pulls.Load() == 2 }, 10*time.Second, 10*time.Millisecond)
+			assert.Eventually(t, func() bool { return waits.Load() == 1 }, 10*time.Second, 10*time.Millisecond)
 		}
 		return false
 	})
@@ -192,7 +193,13 @@ func TestGetConcurrent(t *testing.T) {
 		s, err := Open(dir, 1<<30)
 		require.NoError(t, err)
 		wg.Go(func() {
-			img, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{OnPull: func(Pull) { pulls.Add(1) }})
+			img, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{OnPull: func(p Pull) {
+				if p.Waits {
+					waits.Add(1)
+				} else {
+					pulls.Add(1)
+				}
+			}})
 			assert.NoError(t, err)
 			images[i] = img
 		})
@@ -202,7 +209,46 @@ func TestGetConcurrent(t *testing.T) {
 	assert.Equal(t, images[0], images[1])
 	assert.Equal(t, desc.Digest, images[0].Digest)
 	assert.Equal(t, 1, reg.count(layer), "one download of the layer")
-	assert.Equal(t, int32(2), pulls.Load(), "a report of the pull for each Get")
+	assert.Equal(t, int32(1), pulls.Load())
+	assert.Equal(t, int32(1), waits.Load())
+}
+
+// The layers of an image download at once, also when the registry asks each
+// request for a new token.
+func TestGetLayersAtOnce(t *testing.T) {
+	reg := newTestRegistry(t)
+	layers := make([]testLayer, maxDownloads)
+	for i := range layers {
+		layers[i] = layerOf(file(fmt.Sprintf("f%d", i), "content"))
+	}
+	desc := reg.push("app", "1", testImage{layers: layers})
+	blobs := map[string]bool{}
+	for _, l := range reg.layers(desc) {
+		blobs["/v2/app/blobs/"+l.Digest.String()] = true
+	}
+	var tokens, open atomic.Int32
+	reg.setIntercept(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/token" {
+			_, _ = fmt.Fprintf(w, `{"token":"%d"}`, tokens.Add(1))
+			return true
+		}
+		if !blobs[r.URL.Path] {
+			return false
+		}
+		if r.Header.Get("Authorization") == "" {
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm="http://%s/token"`, r.Host))
+			w.WriteHeader(http.StatusUnauthorized)
+			return true
+		}
+		open.Add(1)
+		assert.Eventually(t, func() bool { return open.Load() == maxDownloads }, 10*time.Second, 10*time.Millisecond)
+		return false
+	})
+	s, _ := openStore(t, 1<<30)
+
+	img, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, desc.Digest, img.Digest)
 }
 
 // While a pull runs, another process can list the store, which removes what

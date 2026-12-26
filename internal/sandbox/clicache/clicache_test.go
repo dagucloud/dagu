@@ -7,6 +7,7 @@ package clicache
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -137,6 +138,33 @@ func TestFetch(t *testing.T) {
 		require.NoFileExists(t, filepath.Join(dir, b.SHA256+lockSuffix))
 	}
 	require.NoDirExists(t, left)
+}
+
+// A fetch that waits for the download of another one says so, and then takes
+// the build that the other put in place.
+func TestFetchWaits(t *testing.T) {
+	url, requests := server(t, map[string][]byte{"/agent": []byte(program)})
+	dir := t.TempDir()
+	b := agentcli.Build{URL: url + "/agent", SHA256: digest([]byte(program))}
+	logged, log := io.Pipe()
+	waited := make(chan error, 1)
+	room := func(context.Context) error {
+		if requests.Load() > 0 {
+			return nil
+		}
+		go func() {
+			held, err := Fetch(context.Background(), dir, "agent", "1.0", b, noRoom, log)
+			waited <- errors.Join(err, held.Release())
+		}()
+		line, err := bufio.NewReader(logged).ReadString('\n')
+		require.Equal(t, "Dagu already downloads agent 1.0 for another step or shell. This one waits.\n", line)
+		return err
+	}
+	held, err := Fetch(context.Background(), dir, "agent", "1.0", b, room, io.Discard)
+	require.NoError(t, err)
+	require.NoError(t, <-waited)
+	require.NoError(t, held.Release())
+	require.Equal(t, int32(1), requests.Load())
 }
 
 // Find gives the program of a build once it is in place, and downloads

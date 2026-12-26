@@ -614,8 +614,13 @@ func (o *owner) change(l *lease, want settings) error {
 		img, err := images.Get(l.ctx, want.Image, image.PullOptions{
 			Login: l.req.Login,
 			OnPull: func(p image.Pull) {
-				o.note(l, fmt.Sprintf("Dagu pulls %s (%s, %s).", p.Reference, p.Digest, formatBytes(p.Size)))
+				format := "Dagu pulls %s (%s, %s)."
+				if p.Waits {
+					format = "Dagu already pulls %s (%s, %s) for another step or shell. This one waits."
+				}
+				o.note(l, fmt.Sprintf(format, p.Reference, p.Digest, sandbox.FormatSize(p.Size)))
 			},
+			OnProgress: func(text string) { o.note(l, text) },
 		})
 		if err != nil {
 			return fmt.Errorf("get the image %s: %w", want.Image, err)

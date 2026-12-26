@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/containerd/platforms"
 	"github.com/distribution/reference"
@@ -71,8 +72,9 @@ type registry struct {
 	host   string
 	repo   string
 	login  Login
-	// auth is the Authorization header that the registry asked for.
-	auth string
+	// auth is the Authorization header that the registry asked for, a
+	// string. Downloads that run at once share it.
+	auth atomic.Value
 }
 
 // connect returns the registry of named, which it reaches through
@@ -341,8 +343,8 @@ func (r *registry) send(ctx context.Context, target, accept string) (*http.Respo
 	if accept != "" {
 		req.Header.Set("Accept", accept)
 	}
-	if r.auth != "" {
-		req.Header.Set("Authorization", r.auth)
+	if auth, ok := r.auth.Load().(string); ok {
+		req.Header.Set("Authorization", auth)
 	}
 	return r.do(req)
 }
@@ -371,12 +373,12 @@ func (r *registry) authorize(ctx context.Context, challenge string) error {
 		if err != nil {
 			return err
 		}
-		r.auth = "Bearer " + token
+		r.auth.Store("Bearer " + token)
 	case "basic":
 		if r.login == (Login{}) {
 			return errors.New("the registry asks for a login")
 		}
-		r.auth = "Basic " + base64.StdEncoding.EncodeToString([]byte(r.login.Username+":"+r.login.Password))
+		r.auth.Store("Basic " + base64.StdEncoding.EncodeToString([]byte(r.login.Username+":"+r.login.Password)))
 	default:
 		return fmt.Errorf("the registry asks for authentication %q, which is not supported", challenge)
 	}
