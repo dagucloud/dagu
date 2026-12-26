@@ -17,7 +17,7 @@ Other specs define these neighbouring topics:
 
 | Topic | Spec |
 | --- | --- |
-| The scheduled time and the window of a run, and how steps read them | [Spec 017](017-built-in-run-context.md#namespace-fields) |
+| The scheduled time and the window of a run, and how steps read them | [Spec 017](017-built-in-run-context.md#schedule) |
 | The backfill actions for AI clients | [Spec 036](036-mcp-execute-tool.md#backfills) |
 | Params that an entry of `schedule` sets for its runs | [Spec 063](063-schedule.md#parameter-overrides) |
 | Runtime profiles | [Spec 070](070-runtime-profiles.md) |
@@ -103,7 +103,7 @@ operator does not need to know this.
 ### Single slots
 
 `--slot` names one slot, and can be repeated. It takes the same values as `--scheduled-at` of `dagu start`
-([Spec 017](017-built-in-run-context.md#namespace-fields)). A value that is not a slot is refused, and the
+([Spec 017](017-built-in-run-context.md#choosing-the-scheduled-time)). A value that is not a slot is refused, and the
 error names the nearest slots.
 
 ```sh
