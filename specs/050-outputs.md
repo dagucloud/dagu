@@ -19,9 +19,9 @@ This spec covers:
 
 This spec does not define:
 
-- the step-output reference mechanism itself (`${<step id>.outputs.*}`,
-  how a non-scalar value is encoded when substituted into a string) --
-  see [Spec 012: Step Outputs](012-step-outputs.md)
+- how to write a reference to an output, and which text it gives for a
+  number, a list or an object -- see
+  [Spec 007](007-value-resolution-steps.md)
 - direct `type: outputs` authoring
 
 ## Goal
@@ -38,6 +38,8 @@ Each value is resolved the same way any other `with:` field is (for
 example, a bare `$VAR` or `${VAR}` referencing an `env:` entry) before
 being published as that step's output. A later step reads a published
 value as `${<step id>.outputs.<name>}` or as `${steps.<step id>.outputs.<name>}`.
+A key with other characters than letters, digits and `_`, such as `image-tag`,
+works only in the form `${<step id>.outputs["image-tag"]}`.
 
 ## Errors
 
@@ -54,8 +56,8 @@ validate`), not only when the step runs:
 
 ## Related Specs
 
-- Step outputs and reference syntax: [Spec 012: Step
-  Outputs](012-step-outputs.md)
+- Outputs that a script publishes: [Spec 012](012-step-outputs.md)
+- References to outputs: [Spec 007](007-value-resolution-steps.md)
 
 ## Examples
 
