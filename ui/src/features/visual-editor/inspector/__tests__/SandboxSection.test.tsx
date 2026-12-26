@@ -256,6 +256,26 @@ describe.skipIf(!realSchema)('Where it runs', () => {
     expect(text()).toContain('    run: npm test\n    sandbox: true\n');
   });
 
+  // The short form takes a literal name only.
+  it('writes a name with a reference as an object', () => {
+    const { text } = setup(
+      [
+        'steps:',
+        '  - name: setup',
+        '    run: npm ci',
+        '    sandbox: { name: "dev-${ENV}" }',
+        '  - name: test',
+        '    run: npm test',
+        '    sandbox: true',
+        '',
+      ].join('\n'),
+      { step: 'test' }
+    );
+
+    pickName(/dev-\$\{ENV\}/, 'dev-${ENV}');
+    expect(text()).toContain('    sandbox:\n      name: dev-${ENV}\n');
+  });
+
   it('keeps comments and references', () => {
     const before = [
       'steps:',

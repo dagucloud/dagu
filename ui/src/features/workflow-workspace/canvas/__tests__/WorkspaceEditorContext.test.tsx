@@ -30,6 +30,7 @@ const STATE: WorkspaceEditorState = {
   saveState: 'clean',
   hasDraft: false,
   conflict: false,
+  hasVisualEditor: true,
 };
 
 function makeHandle(): WorkspaceEditorHandle {
@@ -45,6 +46,7 @@ function makeHandle(): WorkspaceEditorHandle {
     openYaml: vi.fn(() => true),
     copySelection: vi.fn(() => null),
     paste: vi.fn(() => ({ ok: false, code: 'noop', message: '' }) as const),
+    edit: vi.fn(() => ({ ok: false, code: 'noop', message: '' }) as const),
     duplicateSelection: vi.fn(
       () => ({ ok: false, code: 'noop', message: '' }) as const
     ),
@@ -56,6 +58,7 @@ function makeHandle(): WorkspaceEditorHandle {
     isDirty: vi.fn(() => false),
     getBuffer: vi.fn(() => ''),
     getDag: vi.fn(() => undefined),
+    subscribe: vi.fn(() => () => {}),
     copyYaml: vi.fn(async () => {}),
   };
 }

@@ -1,0 +1,16 @@
+diff --cc app.py
+index fbaff9d,e37489a..0000000
+--- a/app.py
++++ b/app.py
+@@@ -3,7 -3,7 +3,11 @@@ import sy
+  
+  def greet(name):
+      """Return a greeting for name."""
+++<<<<<<< HEAD
+ +    return f"Hello there, {name}!"
+++=======
++     return f"Hi, {name}!"
+++>>>>>>> feature
+  
+  
+  def main():

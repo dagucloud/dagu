@@ -9,6 +9,11 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
+import { sameNetworkEntry } from '@/features/visual-editor/doc';
+import {
+  entryWritten,
+  type NetworkPlaces,
+} from '@/features/visual-editor/inspector/sections/sandbox/stepSandbox';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { useI18n } from '@/i18n/I18nProvider';
 import { isHarnessStep } from '@/lib/harness-step';
@@ -18,6 +23,7 @@ import { hostID, useSandboxHosts } from '@/pages/sandboxes/hosts';
 import { sandboxPath } from '@/pages/sandboxes/paths';
 import { ShellCommand, shellCommand } from '@/pages/sandboxes/ShellCommand';
 import type { ApiNode } from '../contracts';
+import { useStepNetwork, type NetworkEditor } from './useSandboxNetwork';
 
 type NodeSandbox = components['schemas']['NodeSandbox'];
 
@@ -31,18 +37,23 @@ const LOCAL_WORKER = 'local';
 /**
  * The sandbox of the latest attempt of a step: its name, its image and the
  * digest of that, each limit that it reached, and the destinations that it
- * refused. A `harness.run` step that failed in a named sandbox offers an
- * admin the page of that sandbox, whose terminal signs its CLI in. workerId
- * is the worker of the run, on whose host the sandbox is.
+ * refused. With editor, a refused destination that an entry of network
+ * allows has a button that adds the entry to the document of the editor,
+ * or says from when the entry that the document has counts. A
+ * `harness.run` step that failed in a named sandbox offers an admin the page
+ * of that sandbox, whose terminal signs its CLI in. workerId is the worker
+ * of the run, on whose host the sandbox is.
  */
 export function StepSandbox({
   node,
   sandbox,
   workerId,
+  editor = null,
 }: {
   node: ApiNode;
   sandbox: NodeSandbox;
   workerId?: string;
+  editor?: NetworkEditor | null;
 }) {
   const { ts } = useI18n();
   const limits = sandbox.limits ?? [];
@@ -79,7 +90,14 @@ export function StepSandbox({
           ))}
         </div>
       )}
-      {refused.length > 0 && <RefusedList refused={refused} />}
+      {refused.length > 0 && (
+        <RefusedList
+          stepName={node.step.name}
+          refused={refused}
+          allowedBy={sandbox.allowedBy ?? {}}
+          editor={editor}
+        />
+      )}
       {sandbox.name &&
         isHarnessStep(node.step) &&
         node.status === NodeStatus.Failed && (
@@ -100,9 +118,34 @@ function shortDigest(digest: string): string {
     : digest;
 }
 
-function RefusedList({ refused }: { refused: string[] }) {
+/** Why the details of a step offer no entry for its refused destinations. */
+const NO_ENTRY: Record<Exclude<NetworkPlaces['kind'], 'places'>, string> = {
+  shared:
+    'This sandbox shares YAML through an anchor, alias or merge key. Edit it in YAML.',
+  unreadable: 'Edit the network of this sandbox in YAML.',
+  action: 'The action of this step decides its sandbox.',
+  template:
+    'A custom action of this workflow can describe this sandbox too. Edit its network in YAML.',
+  elsewhere: 'This workflow does not describe the sandbox of this step.',
+};
+
+function RefusedList({
+  stepName,
+  refused,
+  allowedBy,
+  editor,
+}: {
+  stepName: string;
+  refused: string[];
+  /** The entry of network that allows each refused destination that one does. */
+  allowedBy: Record<string, string>;
+  editor: NetworkEditor | null;
+}) {
   const { ts } = useI18n();
   const [all, setAll] = useState(false);
+  const allowable = refused.some((destination) => allowedBy[destination]);
+  const network = useStepNetwork(allowable ? editor : null, stepName);
+  const places = network?.places ?? null;
   const shown = all ? refused : refused.slice(0, REFUSED_SHOWN);
   return (
     <div>
@@ -110,12 +153,46 @@ function RefusedList({ refused }: { refused: string[] }) {
         {ts('Refused destinations ({count})', { count: refused.length })}
       </div>
       <ul className="font-mono text-foreground/80">
-        {shown.map((destination) => (
-          <li key={destination} className="break-words">
-            {destination}
-          </li>
-        ))}
+        {shown.map((destination) => {
+          const entry = allowedBy[destination];
+          return (
+            <li
+              key={destination}
+              className="flex flex-wrap items-center gap-x-2 break-words"
+            >
+              <span className="min-w-0 break-words">{destination}</span>
+              {entry && network && places?.kind === 'places' && (
+                <>
+                  {!sameNetworkEntry(entry, destination) && (
+                    <span className="min-w-0 break-words">→ {entry}</span>
+                  )}
+                  {entryWritten(places.places, entry) ? (
+                    <span className="font-sans text-muted-foreground">
+                      {ts(
+                        network.unsaved
+                          ? 'Allowed after you save'
+                          : 'Allowed from the next run'
+                      )}
+                    </span>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      className="font-sans"
+                      aria-label={ts('Allow {entry}', { entry })}
+                      onClick={() => network.allow(entry)}
+                    >
+                      {ts('Allow')}
+                    </Button>
+                  )}
+                </>
+              )}
+            </li>
+          );
+        })}
       </ul>
+      {places && places.kind !== 'places' && <p>{ts(NO_ENTRY[places.kind])}</p>}
       {refused.length > REFUSED_SHOWN && (
         <Button
           type="button"

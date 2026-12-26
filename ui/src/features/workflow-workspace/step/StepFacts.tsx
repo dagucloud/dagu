@@ -70,6 +70,7 @@ import { stepLogPageURL } from './StepLogPane';
 import type { StepRunTarget } from './StepRunView';
 import { StepOutputRows } from './StepOutputRows';
 import { StepSandbox } from './StepSandbox';
+import { useNetworkEditor } from './useSandboxNetwork';
 import { StepSubRuns } from './StepSubRuns';
 import {
   allSubRunsOf,
@@ -692,6 +693,7 @@ export function StepFacts({
   const actions = useStepRunActions(
     target.subRun ? { holder, onChanged: onRunChanged } : undefined
   );
+  const networkEditor = useNetworkEditor(holder);
 
   if (!holder) {
     return (
@@ -771,6 +773,7 @@ export function StepFacts({
           node={node}
           sandbox={node.sandbox}
           workerId={holder.workerId}
+          editor={networkEditor}
         />
       )}
       <TimingFacts node={node} />

@@ -231,7 +231,23 @@ export type DagEditOp =
       policy?: 'no' | 'always' | 'unless-stopped';
       waitSec?: number | null;
       histRetentionRuns?: number | null;
-    };
+    }
+  /**
+   * Adds `entry` to the key `network` of the sandbox at each place, in one
+   * edit (Spec 117, "Network"). A sandbox without the key, also `true`,
+   * reaches every public address, so it gets `["*", entry]`. A list that
+   * has an equal entry stays as it is.
+   */
+  | { kind: 'addSandboxNetworkEntry'; places: SandboxPlace[]; entry: string };
+
+/**
+ * A place of document 0 that holds the key `sandbox`: the DAG, or the
+ * entry of a step or handler, or an entry of its foreach body at path from
+ * there.
+ */
+export type SandboxPlace =
+  | { kind: 'dag' }
+  | { kind: 'step'; key: StepKey; path: (string | number)[] };
 
 export interface StepNameMap {
   byKey: Record<StepKey, string>;
@@ -732,6 +748,8 @@ export interface VisualEditorHandle {
   openYaml(serverStepName: string): boolean;
   copySelection(): string | null; // copyStepsYaml of the selected steps
   paste(text: string): EditResult; // pasteStepsOp after the selection, through the edit session (undoable)
+  /** Applies op as the form does, through the edit session (undoable). Refused when !editable or frozen. */
+  edit(op: DagEditOp): EditResult;
   duplicateSelection(): EditResult;
   undo(): void;
   redo(): void;

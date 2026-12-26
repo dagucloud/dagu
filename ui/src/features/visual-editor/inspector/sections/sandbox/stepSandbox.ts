@@ -7,8 +7,17 @@ import type {
   DagDocModel,
   DagEditOp,
   JSONSchema,
+  SandboxPlace,
   StepKey,
 } from '../../../contracts';
+import {
+  dagFieldShared,
+  dagValueMerged,
+  sameNetworkEntry,
+  stepFieldsInYaml,
+  stepValueMerged,
+  stepValuesMerged,
+} from '../../../doc';
 import {
   builtinActionNames,
   builtinStepTypes,
@@ -21,6 +30,7 @@ import { isPlainObject } from '../../paramsForm';
 // Sandbox a Step Uses".
 
 export const SANDBOX_KEY = 'sandbox';
+const NETWORK_KEY = 'network';
 
 /**
  * The image of a sandbox whose description names none, when Dagu makes it
@@ -66,15 +76,18 @@ export type SandboxOwner =
   | { kind: 'dag' }
   /**
    * key is that of the step or handler that holds the object, also for
-   * an object in its foreach body.
+   * an object in its foreach body, which is at path from the step.
    */
-  | { kind: 'step'; key: StepKey; label: string };
+  | { kind: 'step'; key: StepKey; label: string; path: (string | number)[] };
 
 /** What the document of a DAG tells of its sandboxes. */
 export interface WorkflowSandboxes {
   /** The sandbox of the DAG, null without one; name is '' when it has none. */
   dag: { name: string } | null;
-  /** The places that describe each name, the DAG first. */
+  /**
+   * The places that describe each name, the DAG first. As the server
+   * compares them, a name is trimmed and can have a reference.
+   */
   owners: ReadonlyMap<string, readonly SandboxOwner[]>;
   /** The literal names that the document describes or names, in order. */
   names: readonly string[];
@@ -82,7 +95,8 @@ export interface WorkflowSandboxes {
 
 /**
  * Reads the sandboxes of the DAG, whose plain value is dag, and of the
- * steps and handlers of model and their foreach bodies.
+ * steps and handlers of model and their foreach bodies, with their merge
+ * keys applied.
  */
 export function workflowSandboxes(
   model: DagDocModel,
@@ -91,31 +105,17 @@ export function workflowSandboxes(
   const owners = new Map<string, SandboxOwner[]>();
   const names = new Set<string>();
   const visit = (value: unknown, owner: SandboxOwner) => {
-    const name = isPlainObject(value) ? value.name : value;
-    if (typeof name !== 'string' || !isSandboxName(name)) return;
-    names.add(name);
-    if (isPlainObject(value)) {
+    const name = describedName(value);
+    if (isSandboxName(name)) names.add(name);
+    if (name !== '' && isPlainObject(value)) {
       owners.set(name, [...(owners.get(name) ?? []), owner]);
     }
   };
   const value = dag[SANDBOX_KEY];
   visit(value, { kind: 'dag' });
-  // An alias can put a step in its own foreach body.
-  const walking = new Set<Record<string, unknown>>();
-  for (const step of [...model.steps, ...model.handlers]) {
-    const key = step.key;
-    const walk = (item: Record<string, unknown>, label: string) => {
-      if (walking.has(item)) return;
-      walking.add(item);
-      visit(item[SANDBOX_KEY], { kind: 'step', key, label });
-      const body = isPlainObject(item.foreach) ? item.foreach.steps : null;
-      for (const entry of Array.isArray(body) ? body : []) {
-        if (isPlainObject(entry)) walk(entry, stepLabel(entry) ?? label);
-      }
-      walking.delete(item);
-    };
-    walk(step.value, step.explicitName ?? step.id ?? key);
-  }
+  forEachStepValue(model, (item, key, label, path) =>
+    visit(item[SANDBOX_KEY], { kind: 'step', key, label, path })
+  );
   const described =
     value === true || typeof value === 'string' || isPlainObject(value);
   return {
@@ -125,6 +125,80 @@ export function workflowSandboxes(
     owners,
     names: [...names],
   };
+}
+
+/**
+ * The name of the sandbox that value, a value of the key sandbox,
+ * describes or names, or '' for none, as the server compares names: that
+ * of an object trimmed, also one with a reference, and the string form as
+ * written.
+ */
+function describedName(value: unknown): string {
+  return isPlainObject(value) ? textOf(value.name).trim() : textOf(value);
+}
+
+/**
+ * Calls visit with the plain value of each step and handler of model, with
+ * its merge keys applied, and of each step of their foreach bodies at any
+ * depth, with the key of the step or handler, a label, and the path of the
+ * value from there.
+ */
+function forEachStepValue(
+  model: DagDocModel,
+  visit: (
+    value: Record<string, unknown>,
+    key: StepKey,
+    label: string,
+    path: (string | number)[]
+  ) => void
+): void {
+  const merged = stepValuesMerged(model.sanitizedText ?? model.text);
+  // An alias can put a step in its own foreach body.
+  const walking = new Set<Record<string, unknown>>();
+  for (const step of [...model.steps, ...model.handlers]) {
+    const walk = (
+      item: Record<string, unknown>,
+      label: string,
+      path: (string | number)[]
+    ) => {
+      if (walking.has(item)) return;
+      walking.add(item);
+      visit(item, step.key, label, path);
+      const body = isPlainObject(item.foreach) ? item.foreach.steps : null;
+      (Array.isArray(body) ? body : []).forEach((entry: unknown, i) => {
+        if (isPlainObject(entry)) {
+          walk(entry, stepLabel(entry) ?? label, [
+            ...path,
+            'foreach',
+            'steps',
+            i,
+          ]);
+        }
+      });
+      walking.delete(item);
+    };
+    // merged lacks a step that gives no map, such as a shorthand step.
+    walk(
+      merged.get(step.key) ?? step.value,
+      step.explicitName ?? step.id ?? step.key,
+      []
+    );
+  }
+}
+
+/**
+ * Whether a step of model without the key sandbox runs a custom action or
+ * step type, whose template can set the sandbox of that step (Spec 117,
+ * "The Field sandbox").
+ */
+function expandsTemplate(model: DagDocModel, builtins: BuiltinNames): boolean {
+  let found = false;
+  forEachStepValue(model, (item) => {
+    found ||=
+      readStepSandbox(item).form === 'absent' &&
+      whatStepRuns(item, builtins) === 'custom';
+  });
+  return found;
 }
 
 function stepLabel(value: Record<string, unknown>): string | undefined {
@@ -403,10 +477,10 @@ export function settingEdit(
 
 /**
  * The edit that gives the sandbox of the step the name, or null when
- * nothing changes. A name that another place of the document describes is
- * written in the string form, which takes the settings of that place. Any
- * other name goes in the object, and '' removes it, for a sandbox of the
- * run.
+ * nothing changes. A literal name that another place of the document
+ * describes is written in the string form, which takes the settings of
+ * that place and holds no reference. Any other name goes in the object,
+ * and '' removes it, for a sandbox of the run.
  */
 export function nameEdit(
   key: StepKey,
@@ -420,8 +494,157 @@ export function nameEdit(
       ? setSandbox(key, true)
       : settingEdit(key, sandbox, 'name', undefined);
   }
-  if (ownerElsewhere(workflow, name, key)) return setSandbox(key, name);
+  if (isSandboxName(name) && ownerElsewhere(workflow, name, key)) {
+    return setSandbox(key, name);
+  }
   return sandbox.form === 'object'
     ? settingEdit(key, sandbox, 'name', name)
     : setSandbox(key, { name });
+}
+
+/** The places that describe the sandbox of a step, with their lists. */
+export interface NetworkPlace {
+  place: SandboxPlace;
+  /** The key network as written; undefined where the sandbox has none. */
+  network: readonly string[] | undefined;
+}
+
+/**
+ * Where the entries of the key network of the sandbox of a step are
+ * written (Spec 117, "Which Sandbox a Step Uses"):
+ *
+ * - places: each place that describes the sandbox. A named sandbox has as
+ *   many as the document describes it, which must stay equal.
+ * - shared: a place shares YAML through an anchor, alias or merge key.
+ * - unreadable: a place writes network in a form other than a list of
+ *   texts.
+ * - action: the custom action of the step decides its sandbox.
+ * - template: the sandbox is named, and a template of actions or
+ *   step_types, which the document can leave to a base config, can
+ *   describe the name too.
+ * - elsewhere: the document does not describe the sandbox of the step.
+ */
+export type NetworkPlaces =
+  | { kind: 'places'; places: NetworkPlace[] }
+  | { kind: 'shared' | 'unreadable' | 'action' | 'template' | 'elsewhere' };
+
+const ELSEWHERE: NetworkPlaces = { kind: 'elsewhere' };
+const DAG_PLACE: SandboxPlace = { kind: 'dag' };
+
+/**
+ * Reads where the step with key, of the document of model, has the
+ * entries of the network of its sandbox. builtins and serverStep tell, as
+ * for `sandboxFit`, whether a step without the key sandbox takes that of
+ * the DAG, and builtins which steps expand a template.
+ */
+export function networkPlaces(
+  model: DagDocModel,
+  key: StepKey,
+  builtins: BuiltinNames,
+  serverStep: ApiStep | undefined
+): NetworkPlaces {
+  const text = model.sanitizedText ?? model.text;
+  const dag = dagValueMerged(text) ?? {};
+  const step = stepValueMerged(text, key);
+  if (!step) return ELSEWHERE;
+  // The value of the key sandbox that the step takes, and where it is.
+  let value: unknown;
+  let holder: SandboxPlace = DAG_PLACE;
+  switch (readStepSandbox(step).form) {
+    case 'object':
+    case 'true':
+    case 'name':
+      value = step[SANDBOX_KEY];
+      holder = { kind: 'step', key, path: [] };
+      break;
+    case 'absent': {
+      const fit = sandboxFit(step, dag, builtins, serverStep).kind;
+      if (fit === 'unknown') return { kind: 'action' };
+      if (fit !== 'refused') value = dag[SANDBOX_KEY];
+      break;
+    }
+  }
+  const name = describedName(value);
+  let places: SandboxPlace[] = [];
+  if (name !== '') {
+    if (expandsTemplate(model, builtins)) return { kind: 'template' };
+    places = (workflowSandboxes(model, dag).owners.get(name) ?? []).map(
+      placeOf
+    );
+  } else if (value === true || isPlainObject(value)) {
+    places = [holder];
+  }
+  if (places.length === 0) return ELSEWHERE;
+  const read: NetworkPlace[] = [];
+  for (const place of places) {
+    if (sharedAt(text, place)) return { kind: 'shared' };
+    const sandbox = sandboxAt(text, dag, place);
+    const network = isPlainObject(sandbox) ? sandbox.network : undefined;
+    if (network !== undefined && textList(network) === null) {
+      return { kind: 'unreadable' };
+    }
+    read.push({ place, network: textList(network) ?? undefined });
+  }
+  return { kind: 'places', places: read };
+}
+
+/** Whether each place writes an entry equal to entry. */
+export function entryWritten(
+  places: readonly NetworkPlace[],
+  entry: string
+): boolean {
+  return places.every(
+    ({ network }) =>
+      network?.some((item) => sameNetworkEntry(item, entry)) ?? false
+  );
+}
+
+/** The edit that adds entry to the network of the sandbox at places. */
+export function allowEdit(
+  places: readonly NetworkPlace[],
+  entry: string
+): DagEditOp {
+  return {
+    kind: 'addSandboxNetworkEntry',
+    places: places.map(({ place }) => place),
+    entry,
+  };
+}
+
+function placeOf(owner: SandboxOwner): SandboxPlace {
+  return owner.kind === 'dag'
+    ? DAG_PLACE
+    : { kind: 'step', key: owner.key, path: owner.path };
+}
+
+function sharedAt(text: string, place: SandboxPlace): boolean {
+  const path = [SANDBOX_KEY, NETWORK_KEY];
+  return place.kind === 'dag'
+    ? dagFieldShared(text, path)
+    : (stepFieldsInYaml(text, place.key, [[...place.path, ...path]])[0]
+        ?.shared ?? false);
+}
+
+/** The value of the key sandbox at place, with the merge keys applied. */
+function sandboxAt(
+  text: string,
+  dag: Record<string, unknown>,
+  place: SandboxPlace
+): unknown {
+  if (place.kind === 'dag') return dag[SANDBOX_KEY];
+  let value: unknown = stepValueMerged(text, place.key);
+  for (const part of place.path) {
+    value =
+      isPlainObject(value) || Array.isArray(value)
+        ? (value as Record<string | number, unknown>)[part]
+        : undefined;
+  }
+  return isPlainObject(value) ? value[SANDBOX_KEY] : undefined;
+}
+
+function textList(value: unknown): string[] | null {
+  return Array.isArray(value) &&
+    value.every((item): item is string => typeof item === 'string')
+    ? value
+    : null;
 }

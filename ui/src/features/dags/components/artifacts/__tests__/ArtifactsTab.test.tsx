@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import React from 'react';
@@ -110,6 +111,44 @@ function mockNavigationArtifacts({
     }
   );
 }
+
+// One artifact file, whose preview has the given fields.
+function mockArtifact(name: string, preview: object) {
+  getMock.mockImplementation((endpoint: string) => {
+    if (endpoint.endsWith('/artifacts')) {
+      return Promise.resolve({
+        data: { items: [{ name, path: name, type: 'file', size: 64 }] },
+      });
+    }
+    if (endpoint.endsWith('/preview')) {
+      return Promise.resolve({
+        data: {
+          name,
+          path: name,
+          kind: 'text',
+          mimeType: 'text/plain',
+          size: 64,
+          tooLarge: false,
+          truncated: false,
+          ...preview,
+        },
+      });
+    }
+    throw new Error(`Unhandled request: ${endpoint}`);
+  });
+}
+
+const appDiff = [
+  'diff --git a/app.py b/app.py',
+  'index 35340d6..3f821d1 100644',
+  '--- a/app.py',
+  '+++ b/app.py',
+  '@@ -1,2 +1,2 @@',
+  ' import sys',
+  '-print("hello")',
+  '+print("hi")',
+  '',
+].join('\n');
 
 describe('ArtifactsTab', () => {
   afterEach(() => {
@@ -281,6 +320,63 @@ describe('ArtifactsTab', () => {
         screen.queryByText((content) => content.includes('**bold** text'))
       ).not.toBeInTheDocument();
     });
+  });
+
+  it('shows a diff artifact as a diff, and its raw text', async () => {
+    mockArtifact('changes.diff', { content: appDiff });
+    const user = userEvent.setup();
+    renderArtifactsTab();
+
+    const preview = await screen.findByRole('region', {
+      name: 'changes.diff',
+    });
+    expect(
+      await within(preview).findByRole('button', { name: 'app.py +1 −1' })
+    ).toHaveAttribute('aria-expanded', 'true');
+    expect(within(preview).getByText('print("hi")')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(preview.querySelector('pre')).toHaveTextContent(
+      'diff --git a/app.py b/app.py'
+    );
+    expect(
+      within(preview).queryByRole('button', { name: 'app.py +1 −1' })
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Preview' }));
+    expect(
+      within(preview).getByRole('button', { name: 'app.py +1 −1' })
+    ).toBeInTheDocument();
+  });
+
+  it('shows what there is of a patch that the preview cuts off', async () => {
+    mockArtifact('fix.patch', {
+      truncated: true,
+      content: appDiff.slice(0, appDiff.indexOf('+print')),
+    });
+    renderArtifactsTab();
+
+    expect(
+      await screen.findByText(
+        'Inline preview is truncated. Use Copy or Download for the full file.'
+      )
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'app.py +0 −1' })
+    ).toBeInTheDocument();
+    expect(screen.getByText('print("hello")')).toBeInTheDocument();
+  });
+
+  it('shows an artifact named as a diff that holds none as text', async () => {
+    mockArtifact('notes.diff', { content: 'Nothing changed today.' });
+    renderArtifactsTab();
+
+    expect(
+      await screen.findByText('Nothing changed today.')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Raw' })
+    ).not.toBeInTheDocument();
   });
 
   it('copies the full contents of truncated text artifacts', async () => {

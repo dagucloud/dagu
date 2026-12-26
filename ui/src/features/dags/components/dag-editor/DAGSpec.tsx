@@ -1500,9 +1500,11 @@ function DAGSpec({
   // The last step that the host lights before then is lit when the editor
   // binds; a null request drops it.
   const pendingHighlightRef = React.useRef<string | null>(null);
+  const [hasVisualEditor, setHasVisualEditor] = React.useState(false);
   const setVisualHandle = React.useCallback(
     (handle: VisualEditorHandle | null) => {
       visualHandleRef.current = handle;
+      setHasVisualEditor(handle !== null);
       if (handle && pendingPanelRef.current) {
         const open = pendingPanelRef.current;
         pendingPanelRef.current = null;
@@ -1531,6 +1533,7 @@ function DAGSpec({
     saveState,
     hasDraft: editable && !!draft,
     conflict: conflict.hasConflict,
+    hasVisualEditor,
   };
   const editorFieldsRef = React.useRef(editorFields);
   editorFieldsRef.current = editorFields;
@@ -1571,6 +1574,7 @@ function DAGSpec({
     saveState,
     draft,
     conflict.hasConflict,
+    hasVisualEditor,
     onEditorStateChange,
   ]);
   // With compact notices, the frozen canvas and the refused edit show in the
@@ -1622,6 +1626,10 @@ function DAGSpec({
     setSectionOpen,
     closeSection,
   };
+  const listenersRef = React.useRef(new Set<() => void>());
+  React.useEffect(() => {
+    for (const listener of listenersRef.current) listener();
+  }, [currentValue, serverSpec, localHasUnsavedChanges, visualValidation.dag]);
   const editorHandle = React.useMemo<WorkspaceEditorHandle>(() => {
     const source = () => handleSourceRef.current;
     const visual = () => visualHandleRef.current;
@@ -1640,6 +1648,13 @@ function DAGSpec({
       isDirty: () => source().dirty,
       getBuffer: () => source().buffer,
       getDag: () => source().dag,
+      subscribe: (listener) => {
+        const listeners = listenersRef.current;
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
       copyYaml: () => source().copySpec(source().buffer),
       toggleYaml: (open) => {
         // The visual editor also closes its own panels, as its YAML button does.
@@ -1681,6 +1696,7 @@ function DAGSpec({
       openYaml: (name) => visual()?.openYaml(name) ?? false,
       copySelection: () => visual()?.copySelection() ?? null,
       paste: (text) => visual()?.paste(text) ?? NO_VISUAL_EDITOR,
+      edit: (op) => visual()?.edit(op) ?? NO_VISUAL_EDITOR,
       duplicateSelection: () =>
         visual()?.duplicateSelection() ?? NO_VISUAL_EDITOR,
       undo: () => visual()?.undo(),

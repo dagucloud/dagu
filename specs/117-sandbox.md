@@ -526,7 +526,9 @@ looked up as a fully qualified name: the search domains of the host do not apply
   up to 100 destinations. When several steps use the sandbox, each of their logs
   gets it. For an address of the host, and for `host.internal` on a port that
   `network` does not list with it, the reason says how to reach the host, unless
-  `sandbox.deny_network` refuses `host.internal` on that port.
+  `sandbox.deny_network` refuses `host.internal` on that port. A reason that no
+  entry of `network` removes comes before the reason that `network` does not
+  list the destination.
 
 ### Agents
 
@@ -876,7 +878,7 @@ of the hosts of the workers that manage theirs, as [Workers](#workers) says.
 | --- | --- |
 | The page Sandboxes | For each sandbox: name, namespace, state, image, size, last use, and the steps that use it now, with links to their runs. If the host cannot run a sandbox, what is missing and the commands that add it |
 | The page of a sandbox | What the page Sandboxes shows of it, the digest of its image, the field `sandbox` that uses it in a DAG, and its terminal. For a name without a sandbox, that there is none |
-| The details of a step | The name of its sandbox, the image and its digest, the refused destinations, and each limit that the sandbox reached while the step ran. Those of a body step of `foreach` show no sandbox |
+| The details of a step | The name of its sandbox, the image and its digest, the refused destinations, each with the entry of `network` that allows it, and each limit that the sandbox reached while the step ran. Those of a body step of `foreach` show no sandbox |
 | The form of a step in the editor of a DAG | Where the step runs: on the host, in the sandbox of the DAG, or in one of its own, with its name, image, setup, network, excluded folders, and limits |
 
 A person can do this with a sandbox on these pages, with the results of the
@@ -918,6 +920,36 @@ commands of the same name:
   name the worker on whose host it opens the sandbox.
 - The pages of sandboxes change the settings of no sandbox. The DAG describes
   them, and the form of a step writes the field `sandbox` of that step.
+- The entry of `network` that allows a refused destination is the destination
+  as `network` writes it, without port 443. For a destination that leads to the
+  host, through an address of the host or a loopback or unspecified address,
+  it is `host.internal` with the port, the name under which a sandbox reaches
+  the host. No entry allows a link-local, multicast, or cloud metadata
+  address, a destination that `sandbox.deny_network` refuses, or the host on a
+  port on which it refuses `host.internal`. A destination in which a secret of
+  the run is masked gets no entry, since an entry taken from it can hold a
+  part of the secret. A name that `network` does not list was not looked up:
+  once it is listed, a later run can refuse it for its addresses.
+- The details of a step give a button for each refused destination that an
+  entry allows. It adds the entry to `network` in the YAML that the editor of
+  the DAG has open, as one edit that undo takes back, and saves nothing and
+  starts no run. The entry goes where the sandbox of the step is described: in
+  the step, in the DAG for a step that takes the sandbox of the DAG, or in each
+  place that describes the name of a named sandbox. `true` and a sandbox
+  without `network` get `["*", entry]`, since they reach every public address.
+  A list keeps its comments and its style. A row whose entry the YAML has, also
+  before the click, says so instead.
+- The details give no button where the edit could change no DAG or another one:
+  for a person who may not edit the DAG, while its YAML does not parse, in the
+  view of the definition that a run used, while the editor shows another DAG
+  of the file, and for a run of another DAG, such as a sub-run of another DAG
+  of the file. A step whose sandbox the YAML does not describe, as one of a
+  custom action, gets a line that says so, and so do a sandbox that YAML
+  shares through an anchor, an alias, or a merge key, and a named sandbox
+  while a step without `sandbox` runs a custom action or step type, whose
+  template can describe the name too.
+  A run of another version of the DAG finds its step by name, and a run of a
+  remote node edits the DAG of that node.
 - The form of a step offers a sandbox to a step that
   [can have one](#which-steps-run-in-a-sandbox), and says why another step
   cannot. It names the sandbox of the DAG as the place of a step only where the
@@ -949,8 +981,32 @@ commands of the same name:
   the server without one.
 - The definition of a DAG in the REST API says of each step and handler
   whether a sandbox of the DAG is its default, base configs included.
+- A run in the REST API has, for each step, what its details show of its
+  sandbox.
 - The MCP tools read the same ([Spec 021](021-mcp-read-tool.md)) and stop and
   delete with the same rights ([Spec 036](036-mcp-execute-tool.md)).
+- An artifact whose name ends in `.diff` or `.patch`, and which holds a unified
+  diff as `git diff`, `git show`, `git format-patch`, and `diff -u` write it,
+  shows as a diff wherever the UI shows artifacts, the task of a person
+  included. Dagu makes no diff itself.
+  - Each file shows its path, whether it is new, deleted, renamed, copied, or
+    binary, whether it is a symbolic link, an executable, or a submodule, a
+    change of its mode, the counts of its added and removed lines, and its
+    hunks with the numbers of their lines on both sides. A combined diff of a
+    merge numbers the lines of the result only. A sign marks each added and
+    removed line, besides its colour.
+  - A path shows each of its spaces. A path with a quote, a backslash, or a
+    character that does not show as itself, such as a tab, one that turns the
+    direction of text, one that shows as nothing, or a space other than the
+    plain one, shows in quotes with the escapes of git.
+  - A diff of several files starts with a list of them, which leads to each.
+    A file folds. Files start open until they hold 10,000 lines together, and
+    a file that would pass that starts folded.
+  - Lines between the files, such as the message of a patch, and lines that no
+    hunk counts show as text. Raw shows the whole text as it is, and other text
+    under such a name shows as text.
+  - A preview that is cut short says so and shows what it holds, and an
+    artifact too large for a preview says so, as for any text.
 
 The sandboxes of the hosts of workers:
 
@@ -1196,6 +1252,44 @@ steps:
     run: pip install -r requirements.txt && python build.py
 ```
 
+The changes of an agent, saved as a diff for the person who reviews them. The
+diff starts at the commit before the agent, so it holds what the agent
+committed or staged as well. `git add -N` puts the new files in it. It writes
+to the index of the working directory: it marks the new files there, and stages
+the files that were deleted. The diff is what git reports. The agent can change
+what git reads, and the sandbox `dev` that git runs in after it, so it can make
+the diff leave changes out or show any text. Git runs in the sandbox too, as the
+configuration of `.git` that the agent could change can run programs:
+
+```yaml
+working_dir: ~/src/shop
+secrets:
+  - name: CODEX_API_KEY
+    provider: env
+    key: CODEX_API_KEY
+sandbox: { name: dev }
+steps:
+  - id: base
+    run: git rev-parse HEAD
+    output: BASE
+  - id: fix
+    depends: base
+    secrets: [CODEX_API_KEY]
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Fix the failing tests.
+  - id: diff
+    depends: fix
+    run: git add -N . && git diff "$BASE" > "$DAG_RUN_ARTIFACTS_DIR/changes.diff"
+  - id: review
+    depends: diff
+    action: human.task
+    with:
+      prompt: Review the changes.
+      artifacts: [changes.diff]
+```
+
 Cases for conformance tests:
 
 | Case | Expected |
@@ -1212,8 +1306,9 @@ Cases for conformance tests:
 | `exclude: [./node_modules]`; the step writes in `node_modules` and `web/node_modules` | The host has only what the step wrote in `web/node_modules` |
 | `web/node_modules` beside `web/package.json` is a symbolic link | The step fails, names the link, and makes nothing where it leads |
 | A step writes `dist/cjs/package.json` with only `type`; the next removes `dist` | Both pass, and the host has no `dist` |
-| A step connects to `169.254.169.254`, a private address, and the host | Each is refused, and the log names it |
-| `network: []` | Every connection is refused |
+| A step connects to `169.254.169.254`, a private address, and the host | Each is refused, and the log names it. The details of the step allow the private address by its entry, the host by `host.internal` with the port, and the metadata address by none |
+| `network: []` | Every connection is refused. The details allow a name and an address of the internet by their entries; the log refuses the metadata address and the host for what they are |
+| A secret of the run is part of a refused name | The log and the details mask it, and give no entry for it |
 | An agent with `network: []` uses a model connection and `mcp_servers` | It reaches both, and the key of the connection is not in the sandbox |
 | Two steps in a sandbox name one conversation, and the agent of the second asks the person | It knows the turns of the first, and its next turn has the answer. The sandbox keeps no file of the conversation |
 | A step in a sandbox has `skills` | The agent reads them, and the working directory gets none |
@@ -1230,6 +1325,8 @@ Cases for conformance tests:
 | A step makes a link in the working directory to a folder of the host; the next step has the link as its working directory | The next step fails and names the link |
 | A person opens a shell in a sandbox that does not exist | It is made, and is still there after `keep_unused` |
 | A step sets an output and writes an artifact | A later step on the host reads both |
+| A step saves the output of `git diff` as the artifact `changes.diff` | The UI shows each file with its path, the counts of its lines, and its hunks, and Raw shows the text |
+| A saved diff adds a symbolic link, and a file whose name holds U+202E | The UI marks the link as one, and shows the name in quotes with U+202E escaped |
 | Two runs of a DAG use a named sandbox with `setup`, which stops between them | The script runs in the first run only, and the log of its step says so |
 | Two DAGs use one name with different `setup` | Each script runs once, and each DAG finds what both installed |
 | Two steps of one `setup` start at once | The script runs once, and the log of the other step says that it waits |

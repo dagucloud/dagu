@@ -942,6 +942,16 @@ export const baseEnglish = {
     'Inherited rules are not used while this workflow override exists. Add a channel or reset to inherit.',
   'Inline preview is truncated. Use Copy or Download for the full file.':
     'Inline preview is truncated. Use Copy or Download for the full file.',
+  '{count} changed file': '{count} changed file',
+  '{count} changed files': '{count} changed files',
+  'New file': 'New file',
+  'Deleted file': 'Deleted file',
+  'Renamed file': 'Renamed file',
+  'Copied file': 'Copied file',
+  'Binary file': 'Binary file',
+  Executable: 'Executable',
+  'Symbolic link': 'Symbolic link',
+  Submodule: 'Submodule',
   'Inputs:': 'Inputs:',
   'Inspect step': 'Inspect step',
   'Interactive shell connection to local server as':

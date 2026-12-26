@@ -55,7 +55,6 @@ describe('scopeDetailsToStep', () => {
     // Absent: a run with no list is not an agent run.
     expect(scoped).not.toHaveProperty('agentEvents');
     expect(scoped).not.toHaveProperty('agentTasks');
-    expect(scoped.artifactsAvailable).toBe(false);
     expect(scoped.onExit).toBeUndefined();
     expect(scoped.onFailure).toBeUndefined();
   });
@@ -69,6 +68,10 @@ describe('scopeDetailsToStep', () => {
     expect(scopeDetailsToStep(full, 'review').humanTaskResumePending).toBe(
       true
     );
+  });
+
+  it('keeps that the run has artifacts, which a human task shows', () => {
+    expect(scopeDetailsToStep(full, 'review').artifactsAvailable).toBe(true);
   });
 
   it('keeps the handler slot of a handler step and no node', () => {
@@ -117,7 +120,7 @@ describe('stepDockTabs', () => {
   });
 
   it('never lists Artifacts or Tasks', () => {
-    for (const step of ['plain', 'chat step', 'agent step', 'gate']) {
+    for (const step of ['plain', 'chat step', 'agent step', 'gate', 'review']) {
       const tabs = stepDockTabs(full, step);
       expect(tabs).not.toContain('artifacts');
       expect(tabs).not.toContain('tasks');

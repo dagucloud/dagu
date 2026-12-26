@@ -11,6 +11,7 @@ import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { downloadFile } from '@/lib/download';
 import { NAMESPACE_PARAM } from '@/lib/namespace';
 import { getQueryErrorMessage } from '@/lib/queryErrors';
+import { parseUnifiedDiff } from '@/lib/unifiedDiff';
 import { cn } from '@/lib/utils';
 import {
   AlertCircle,
@@ -18,18 +19,21 @@ import {
   ClipboardCopy,
   Download,
 } from 'lucide-react';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { components } from '../../../../api/v1/schema';
 import {
   artifactDownloadPath,
   fetchArtifactDownload as fetchArtifact,
 } from './artifactDownload';
+import { DiffArtifactPreview } from './DiffArtifactPreview';
 import { HtmlArtifactPreview } from './HtmlArtifactPreview';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
 
 type ArtifactPreviewResponse = components['schemas']['ArtifactPreviewResponse'];
+
+const DIFF_FILE_NAME = /\.(?:diff|patch)$/i;
 
 type Props = {
   dagRunName: string;
@@ -76,12 +80,35 @@ export function ArtifactFilePreview({
   const [htmlViewMode, setHTMLViewMode] = useState<'preview' | 'raw'>(
     'preview'
   );
+  const [diffViewMode, setDiffViewMode] = useState<'preview' | 'raw'>(
+    'preview'
+  );
+
+  // A text artifact named *.diff or *.patch that holds a diff shows as one.
+  const diff = useMemo(
+    () =>
+      preview?.kind === 'text' &&
+      preview.content &&
+      DIFF_FILE_NAME.test(preview.name)
+        ? parseUnifiedDiff(preview.content)
+        : null,
+    [preview]
+  );
 
   const selectedName = path?.split('/').pop() || '';
   const isMarkdownPreview = preview?.kind === 'markdown';
   const isHTMLPreview = preview?.kind === 'html';
-  const isMarkupPreview = isMarkdownPreview || isHTMLPreview;
-  const markupViewMode = isHTMLPreview ? htmlViewMode : markdownViewMode;
+  const hasRawView = isMarkdownPreview || isHTMLPreview || diff !== null;
+  const viewMode = diff
+    ? diffViewMode
+    : isHTMLPreview
+      ? htmlViewMode
+      : markdownViewMode;
+  const setViewMode = diff
+    ? setDiffViewMode
+    : isHTMLPreview
+      ? setHTMLViewMode
+      : setMarkdownViewMode;
   const isCopyablePreview =
     preview?.kind === 'markdown' ||
     preview?.kind === 'html' ||
@@ -339,23 +366,17 @@ export function ArtifactFilePreview({
               </button>
             </I18nProps>
           ) : null}
-          {isMarkupPreview ? (
+          {hasRawView ? (
             <div className="flex overflow-hidden rounded-md border border-border">
               <button
                 type="button"
                 className={cn(
                   'px-2 py-0.5 text-xs transition-colors',
-                  markupViewMode === 'preview'
+                  viewMode === 'preview'
                     ? 'bg-accent text-accent-foreground'
                     : 'text-muted-foreground hover:text-foreground'
                 )}
-                onClick={() => {
-                  if (isHTMLPreview) {
-                    setHTMLViewMode('preview');
-                    return;
-                  }
-                  setMarkdownViewMode('preview');
-                }}
+                onClick={() => setViewMode('preview')}
               >
                 <I18nText text={'Preview'} />
               </button>
@@ -363,17 +384,11 @@ export function ArtifactFilePreview({
                 type="button"
                 className={cn(
                   'px-2 py-0.5 text-xs transition-colors',
-                  markupViewMode === 'raw'
+                  viewMode === 'raw'
                     ? 'bg-accent text-accent-foreground'
                     : 'text-muted-foreground hover:text-foreground'
                 )}
-                onClick={() => {
-                  if (isHTMLPreview) {
-                    setHTMLViewMode('raw');
-                    return;
-                  }
-                  setMarkdownViewMode('raw');
-                }}
+                onClick={() => setViewMode('raw')}
               >
                 <I18nText text={'Raw'} />
               </button>
@@ -507,9 +522,13 @@ export function ArtifactFilePreview({
                 />
               </div>
             ) : null}
-            <pre className="overflow-auto rounded-md border border-border bg-muted/20 p-4 text-sm leading-6 whitespace-pre-wrap">
-              {preview.content || ''}
-            </pre>
+            {diff && diffViewMode === 'preview' ? (
+              <DiffArtifactPreview key={preview.path} diff={diff} />
+            ) : (
+              <pre className="overflow-auto rounded-md border border-border bg-muted/20 p-4 text-sm leading-6 whitespace-pre-wrap">
+                {preview.content || ''}
+              </pre>
+            )}
           </div>
         ) : preview.kind === 'image' ? (
           imageUrl ? (

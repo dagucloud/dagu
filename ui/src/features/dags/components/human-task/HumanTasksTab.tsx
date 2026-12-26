@@ -153,7 +153,11 @@ function ActionBar({
     <div
       className={cn(
         'sticky bottom-0 z-10 space-y-2 border-t border-border py-2',
-        bare ? 'bg-card' : '-mx-4 bg-surface px-4'
+        // A bare host pads its content, which would show in the padding
+        // below the bar.
+        bare
+          ? "bg-card after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-card after:content-['']"
+          : '-mx-4 bg-surface px-4'
       )}
     >
       {error && <TaskError message={error} />}
