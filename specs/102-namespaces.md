@@ -1543,7 +1543,7 @@ the default namespace's state moves too.
 | Notification routes and incident policies of `X` | Namespace `X`'s routes and policies |
 | Global secrets, profiles, profile defaults, notification routes, and incident policies | The default namespace's. See [Settings of Migrated Namespaces](#settings-of-migrated-namespaces) |
 | Notification channels, notification settings, and incident providers | Server-wide |
-| Connections of `X`, and of DAGs without a `workspace` label, with their token state and tool catalogs | Namespace `X`'s connections, and the default namespace's, in its `settings/`. OAuth apps and the notification connection stay server-wide. See [Spec 107](107-connections.md#v30) |
+| Connections of `X`, and of DAGs without a `workspace` label, with their token state and tool catalogs | Namespace `X`'s connections, and the default namespace's, in its `settings/`. OAuth apps and the notification connection stay server-wide. See [Spec 107](107-connections.md#ownership) |
 | Per-DAG wiki directory `<wiki>/X/<dag>`, and pages under `<wiki>/X/` | Namespace `X`'s wiki, read and written where it is |
 | User or API key with roles in `X` | Grants on namespace `X` |
 | User or API key with `workspace_access.all: false` | No server-wide role, and `viewer` on the default namespace |
