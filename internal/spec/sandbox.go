@@ -481,7 +481,8 @@ var notSandboxNameChars = regexp.MustCompile(`[^a-z0-9]+`)
 // of the runs of dag can run a sandbox (Spec 117, "UI and REST API"). An
 // action whose new step gets none is not in it. Only a harness.run step gets
 // one, and only in a DAG without a sandbox whose defaults let the step run in
-// one. The value names the sandbox after dag: an object that describes it,
+// one, where Dagu knows a build of the CLI of each attempt of the step. The
+// value names the sandbox after dag: an object that describes it,
 // its name where another part of dag describes it with other settings, or
 // true, a sandbox of the run, where the name of dag gives no name of a
 // sandbox.
@@ -492,10 +493,21 @@ func NewStepSandboxes(dag *ir.DAG) map[string]any {
 	// The build gives a harness.run step the harness defaults of dag.
 	config, _ := mergeHarnessConfig(dag.Harness, dag.Harnesses, map[string]any{"provider": newAgentStepProvider})
 	step := &ir.Step{ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: config}}
-	if sandboxRefusal(dag, step) != "" {
+	if sandboxRefusal(dag, step) != "" || !harnessCLIsHaveBuilds(config, dag.Harnesses) {
 		return nil
 	}
 	return map[string]any{ActionName(step): sandboxNamedAfter(dag)}
+}
+
+// harnessCLIsHaveBuilds reports whether Dagu knows a build of the CLI of
+// each provider attempt of a harness step, which it adds to a sandbox that
+// lacks the CLI. A sandbox that a person did not prepare for the step, as
+// one of the default image, lacks every CLI.
+func harnessCLIsHaveBuilds(config map[string]any, defs ir.HarnessDefinitions) bool {
+	return !slices.ContainsFunc(ir.HarnessAttempts(config), func(attempt map[string]any) bool {
+		binary := agentcli.Resolve(harnessProviderName(attempt), defs).Invocation().Binary
+		return agentcli.ReleaseOf(binary) == nil
+	})
 }
 
 // sandboxNamedAfter returns the value of the key sandbox that names the

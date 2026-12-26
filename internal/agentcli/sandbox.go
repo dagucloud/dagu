@@ -131,6 +131,19 @@ type Build struct {
 	Program string
 }
 
+// ReleaseOf returns the Linux builds that Dagu knows of the CLI whose
+// program is binary, or nil. The program decides, not the provider, so an
+// entry of harnesses that runs a known program gets its builds, and one
+// that names a path gets none (Spec 117, "Agents").
+func ReleaseOf(binary string) *Release {
+	for _, cli := range All() {
+		if cli.Harness.Binary == binary && cli.Sandbox != nil {
+			return cli.Sandbox.Release
+		}
+	}
+	return nil
+}
+
 // Build returns the build of r for a sandbox on arch with libc: one that
 // links to libc, or else a static one.
 func (r *Release) Build(arch string, libc Libc) (Build, bool) {

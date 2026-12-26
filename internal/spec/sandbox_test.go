@@ -423,8 +423,9 @@ steps:
 // then loads with: an object, also where another step describes the name
 // alike, the name where another step describes it with other settings,
 // through a merge key too, and true where the name of the DAG gives no name
-// of a sandbox. It gets none in a DAG with a sandbox, and none where the DAG
-// or its base config keeps it from running in one.
+// of a sandbox. It gets none in a DAG with a sandbox, none where the DAG or
+// its base config keeps it from running in one, and none where an attempt
+// runs a program whose build Dagu does not know, which a new sandbox lacks.
 func TestNewStepSandboxes(t *testing.T) {
 	t.Parallel()
 
@@ -487,6 +488,20 @@ func TestNewStepSandboxes(t *testing.T) {
 		},
 		"provider redefined as a remote agent": {
 			yaml: "name: daily-report\nharnesses:\n  claude: { protocol: acp, transport: websocket, url: \"wss://agent.example/acp\", cwd: /work }\nsteps:\n  - run: make",
+		},
+		"provider redefined with its own program": {
+			yaml: "name: daily-report\nharnesses:\n  claude: { binary: claude, prefix_args: [--verbose] }\nsteps:\n  - run: make",
+			want: map[string]any{"name": "daily-report"},
+		},
+		"provider redefined as a wrapper": {
+			yaml: "name: daily-report\nharnesses:\n  claude: { binary: claude-wrapper }\nsteps:\n  - run: make",
+		},
+		"provider redefined as a path in the base config": {
+			yaml: "name: daily-report\nsteps:\n  - run: make",
+			base: "harnesses:\n  claude: { binary: /opt/wrapper/claude }\n",
+		},
+		"fallback without a build": {
+			yaml: "name: daily-report\nharness:\n  provider: codex\n  fallback: [{ provider: gemini }]\nsteps:\n  - run: make",
 		},
 	}
 	for name, tt := range tests {

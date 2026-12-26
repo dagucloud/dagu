@@ -1134,6 +1134,10 @@ commands of the same name:
   - The step gets `sandbox: { name: ... }`, or the string form where another
     part of the DAG describes that name with other settings, which the step
     then takes.
+  - The step gets none where Dagu cannot add to a sandbox the program of its
+    provider, or of a `fallback` entry that the DAG or its base config gives
+    it, as [Agents](#agents) says: a CLI whose build Dagu does not know, or a
+    program that an entry of `harnesses` names by a path or by another name.
   - The server tells where the runs go as it does for a run, base config and
     default execution mode included: to the host of the server, which can when
     its check passes, or to the connected workers that the `worker_selector`
