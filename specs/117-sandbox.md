@@ -22,7 +22,7 @@ Other specs define these neighbouring topics:
 | --- | --- |
 | Value references, such as `${params.IMAGE}` | [Spec 003](003-value-resolution.md) |
 | The outputs of a step | [Spec 012](012-step-outputs.md) |
-| The shell of a `run` step | [Spec 014](014-step-run-command.md), [Spec 015](015-step-run-script.md) |
+| The shell of a `run` step | [Spec 013](013-step-run.md#shell-selection) |
 | Built-in variables | [Spec 017](017-built-in-run-context.md) |
 | Containers | [Spec 037](037-docker-run.md) |
 | The steps `harness.run` and `agent.run`, which run a coding agent | [Spec 067](067-harness.md), [Spec 091](091-agent-node.md) |
@@ -588,9 +588,8 @@ file system only in a user namespace of its own.
 
 Dagu does not use the user, the entrypoint, the command or the working directory of the image.
 
-A `run` step uses the shell that [Spec 014](014-step-run-command.md) and
-[Spec 015](015-step-run-script.md) choose, and finds it in the sandbox. When the image lacks that shell,
-the step fails, and the error names it. Without a chosen shell, it is `/bin/sh`.
+A `run` step uses the shell that [Spec 013](013-step-run.md#shell-selection) chooses, and finds it in the
+sandbox. When the image lacks that shell, the step fails, and the error names it. Without a chosen shell, it is `/bin/sh`.
 
 A command without `stdin` reads an empty input, as on the host.
 

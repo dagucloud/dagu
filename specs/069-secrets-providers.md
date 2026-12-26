@@ -476,7 +476,8 @@ secret.
 
 A supplied value replaces the masked one, and the reference works. It can come from the
 [start of a run with selected steps](013-step-run.md#selected-step-runs), or from an input of an approval with
-the name of the output variable.
+the name of the output variable. One reference still fails: `${<id>.output}` of a step that also has
+`stdout.outputs`.
 
 ### Where a step gets the masked text
 
