@@ -409,8 +409,8 @@ config:
 `allowedIPs` accepts IPv4 and IPv6 addresses or CIDR ranges. An empty list
 disables filtering. When Dagu runs behind an ingress or reverse proxy, list only
 the proxy network in `trustedProxies`; forwarding headers from all other peers
-are ignored. The proxy must remove client-supplied forwarding headers and set or
-append the verified client address.
+are ignored. The proxy must append the client's address to `X-Forwarded-For` or
+set the header to it.
 
 The allowlist covers health and metrics routes. When it is enabled, the chart
 uses TCP liveness, readiness, and connection checks so Kubernetes does not need
