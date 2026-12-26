@@ -121,7 +121,7 @@ func newServer(
 		Stores:               stores,
 		NamespaceStores:      namespaces,
 	}, append(opts,
-		frontend.WithSandboxHost(sandboxHost{host: sandboxstep.HostOf(ctx.Config)}),
+		frontend.WithSandboxHost(sandboxHost{host: sandboxstep.HostOf(ctx.Config), sources: ctx.Config.Sources}),
 		frontend.WithAPIOption(apiv1.WithCloudIdentity(uploader)),
 		frontend.WithAPIOption(apiv1.WithWorkerCertificateStore(ctx.workerCertificateStore())),
 	)...)

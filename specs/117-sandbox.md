@@ -1011,8 +1011,8 @@ of the hosts of the workers that manage theirs, as [Workers](#workers) says.
 
 | Place | Content |
 | --- | --- |
-| The page Sandboxes | For each sandbox: name, namespace, state, image, size, last use, and the steps that use it now, with links to their runs, and a mark on a stopped sandbox whose kept files may lack changes. If the host cannot run a sandbox, what is missing and the commands that add it. For each host, the CLIs that a person can sign in for the selected namespace, and whether each is |
-| The page of a sandbox | What the page Sandboxes shows of it, why its kept files may lack changes, the digest of its image, the field `sandbox` that uses it in a DAG, and its terminal. For a name without a sandbox, that there is none |
+| The page Sandboxes | For each sandbox: name, namespace, state, image, size, last use, and the steps that use it now, with links to their runs, and a mark on a stopped sandbox whose kept files may lack changes. If the host cannot run a sandbox, what is missing and the commands that add it. For each host, the CLIs that a person can sign in for the selected namespace, and whether each is. For each host where Dagu starts sandboxes, its [settings](#settings-of-a-host) |
+| The page of a sandbox | What the page Sandboxes shows of it, why its kept files may lack changes, the digest of its image, its CPUs, memory, and disk, the field `sandbox` that uses it in a DAG, and its terminal. For a name without a sandbox, that there is none |
 | The details of a step | The name of its sandbox, the image and its digest, the refused destinations, each with the entry of `network` that allows it, each limit that the sandbox reached while the step ran, and each of Claude Code and Codex that had no sign-in and no key. Those of a body step of `foreach` show no sandbox |
 | The page of a DAG | Before a run, each of Claude Code and Codex that a step of the DAG runs in a sandbox without a model connection, a credential of its own, or a sign-in, as below |
 | The form of a step in the editor of a DAG | Where the step runs: on the host, in the sandbox of the DAG, or in one of its own, with its name, image, setup, network, excluded folders, and limits |
@@ -1028,6 +1028,7 @@ commands of the same name:
 | Make a sandbox, and open a terminal in one | The role `admin`, built-in authentication, and a server whose permissions `write_dags` and `run_dags` are on, as a shell runs commands where the steps of DAGs run. `terminal.enabled` governs only the shell of the host of the server |
 | Sign a CLI in | As for a terminal |
 | Sign a CLI out | The role `admin` |
+| Change the settings of a host | The role `admin` |
 
 - The page Sandboxes shows the sandboxes of a namespace that no longer exists to
   a person who can see the DAGs of every namespace, marked apart from those of a
@@ -1038,11 +1039,12 @@ commands of the same name:
 - A person makes a sandbox with its name, an image, and a namespace that
   exists. The UI makes it as `dagu sandbox shell --image` does and opens its
   terminal at once. For a name that a sandbox of the namespace has, it leads to
-  the page of that sandbox instead.
+  the page of that sandbox instead. The dialog shows the default image and
+  sizes of the host where it makes the sandbox, which the sandbox gets.
 - A terminal opens only when a person asks for it on the page of the sandbox: a
   visit or a link does not make a sandbox, start one, or open a shell.
 - A terminal is a shell of `dagu sandbox shell`: the sandbox is in use while it is
-  open, and Dagu never deletes that sandbox by itself from then on. The limits of
+  open. The limits of
   the web terminal on sessions apply. The audit log has the start and the end
   of each terminal, with the person, the time, and the address; the start names
   the sandbox, and the end why the terminal ended. It has nothing that is typed
@@ -1173,7 +1175,10 @@ commands of the same name:
   keeps its comment. The field `sandbox` of the DAG itself is written in YAML.
 - The form shows each setting as the field gives it, a default as the default
   and an empty list as none, and no choice gives the sandbox more of the
-  network or of the host than the form shows.
+  network or of the host than the form shows. An image or a size that the
+  step leaves out comes from the host that runs the step, so the form names
+  none: it says that a named sandbox keeps the size that it has, and that a
+  new sandbox gets the default of its host.
 - The form offers a sandbox also where the host of the server cannot run one.
   For a DAG of the server itself, not of a remote node, it then says that a
   worker that can must run the DAG.
@@ -1209,11 +1214,11 @@ commands of the same name:
     in another DAG of the file.
   - The editor changes no step that the DAG has, none that a person copies or
     writes in YAML, and no step whose action changes.
-- The REST API has what the page Sandboxes shows, and stop, delete, and
-  sign-out, with the same rights. A request names the host of a worker by its
-  ID, and the host of the server without one. A stop or a deletion that Dagu
-  agreed to answers 204 when the sandbox ended within 10 seconds, and 202
-  otherwise.
+- The REST API has what the page Sandboxes shows, and stop, delete,
+  sign-out, and the change of the settings of a host, with the same rights. A
+  request names the host of a worker by its ID, and the host of the server
+  without one. A stop or a deletion that Dagu agreed to answers 204 when the
+  sandbox ended within 10 seconds, and 202 otherwise.
 - `GET /dags/{fileName}/sign-ins` gives the line of a DAG, to a person who can
   see the DAG: the host, and each CLI with the first step that runs it and
   whether a model connection of that step serves it. `GET /dags/{fileName}`
@@ -1286,21 +1291,52 @@ The sandboxes of the hosts of workers:
   shows by the ID of that namespace, marked apart and not as deleted, only to
   a person who can see the DAGs of every namespace, with the rights of such a
   person above. No terminal opens in it.
-- A stop, a deletion, a sign-out, and the open of a terminal on a worker fail
-  as on the host of the worker, with the same error, and answer as on the host
-  of the server. A request that the worker did not take did nothing, and the UI
-  says so. One whose answer was lost may have been done: the UI says that its
-  outcome is unknown, reads the sandboxes again, and does not send it again. A
-  stop or a deletion whose answer of the end was lost after the worker said
-  that Dagu agreed to it goes on, and answers as one that did not end within
-  10 seconds.
+- A stop, a deletion, a sign-out, a change of the settings, and the open of a
+  terminal on a worker fail as on the host of the worker, with the same error,
+  and answer as on the host of the server. A request that the worker did not
+  take did nothing, and the UI says so. One whose answer was lost may have
+  been done: the UI says that its outcome is unknown, reads the sandboxes or
+  the settings again, and does not send it again. A stop or a deletion whose
+  answer of the end was lost after the worker said that Dagu agreed to it goes
+  on, and answers as one that did not end within 10 seconds.
 - A terminal on a worker ends, with its shell and its use of the sandbox, when
   the page closes, when a connection between the browser and the worker
   breaks, and when the server, a coordinator between them, or the worker
   stops. It says why.
 - The audit log names the host and the worker of each stop, deletion,
-  sign-out, and terminal on a worker. It has a stop, a deletion, or a sign-out
-  whose answer was lost too, as of an unknown outcome.
+  sign-out, change of the settings, and terminal on a worker. It has a stop, a
+  deletion, a sign-out, or a change of the settings whose answer was lost too,
+  as of an unknown outcome.
+
+#### Settings of a Host
+
+A person sets in the UI the settings of [Configuration](#configuration) that
+belong to a host: its limits, the defaults of a new sandbox, and
+`keep_unused`.
+
+- The page Sandboxes shows one line for each host where Dagu starts sandboxes:
+  the memory, CPUs, and disk that its sandboxes use together, each with its
+  limit or with none, and when Dagu deletes an unused sandbox. The page reads
+  it with the sandboxes of the host, and again when they change and when a
+  person refreshes the page. It never polls the line by itself.
+- An admin changes them in one dialog, in three groups: the limits of all
+  sandboxes of the host together, what a new sandbox gets for a key that its
+  description leaves out, and the days after which Dagu deletes an unused
+  sandbox. Each field says its default on that host. A value that a variable
+  or the config file of the host sets shows, read-only, with the variable or
+  the file. An empty field returns its setting to the default.
+- A save sets every value of the dialog at once, and applies at once to what
+  Dagu starts next on the host, without a restart. A lower limit stops no
+  sandbox that runs, and a new default changes no sandbox that exists. The
+  audit log has each save, with the old and the new values.
+- `GET /sandboxes/settings` gives the settings of a host to a person who can
+  see the page Sandboxes. For each: the value that applies, which is absent
+  for no limit and for never; the built-in default on that host; and where the
+  value comes from: a variable, which it names, the config file, which it
+  names, the UI, or the default. For a limit, it also gives what the
+  sandboxes use now and what the host has. `PUT /sandboxes/settings` sets
+  what the UI sets, all at once: a setting that the request leaves out
+  returns to its default.
 
 ## Errors
 
@@ -1356,6 +1392,11 @@ and its log says why, as [Git](#git) says.
 
 A CLI that the page of a DAG names before a run refuses nothing: the run starts,
 and the step fails as [Agents](#agents) says if the CLI still has no sign-in.
+
+A change of the settings of a host changes nothing when it sets a value that a
+variable or the config file of the host sets, and its error names the variable
+or the file. It changes nothing either when a value is one that the
+configuration would refuse for its setting, and its error names the setting.
 
 If a sandbox ends while steps run in it, those steps fail, and their error says so.
 `retry_policy` applies. The next step that needs the sandbox starts it again.

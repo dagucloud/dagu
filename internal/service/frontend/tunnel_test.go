@@ -475,3 +475,11 @@ func (noSandboxHost) SignIns(context.Context, owner.Namespace) ([]owner.SignIn, 
 }
 
 func (noSandboxHost) SignOut(context.Context, owner.Namespace, string) error { return nil }
+
+func (noSandboxHost) Settings(context.Context) (owner.SettingsReport, error) {
+	return owner.SettingsReport{}, nil
+}
+
+func (noSandboxHost) SetSettings(context.Context, owner.HostSettings) (owner.SettingsReport, error) {
+	return owner.SettingsReport{}, nil
+}

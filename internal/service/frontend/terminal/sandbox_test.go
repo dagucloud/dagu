@@ -69,6 +69,14 @@ func (h *shellHost) SignIns(context.Context, owner.Namespace) ([]owner.SignIn, e
 
 func (h *shellHost) SignOut(context.Context, owner.Namespace, string) error { return nil }
 
+func (h *shellHost) Settings(context.Context) (owner.SettingsReport, error) {
+	return owner.SettingsReport{}, nil
+}
+
+func (h *shellHost) SetSettings(context.Context, owner.HostSettings) (owner.SettingsReport, error) {
+	return owner.SettingsReport{}, nil
+}
+
 type shellBox struct {
 	started chan wire.Start
 	resized chan wire.Resize

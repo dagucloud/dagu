@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
@@ -22,6 +23,9 @@ import (
 // commands of dagu sandbox manage too.
 type sandboxHost struct {
 	host owner.Host
+	// sources tells where the configuration of this process found each
+	// setting of the host that it sets, as config.Config.Sources does.
+	sources map[string]config.ValueSource
 }
 
 var _ frontend.SandboxHost = sandboxHost{}
@@ -45,6 +49,17 @@ func (h sandboxHost) Check(context.Context) error { return owner.Check(h.host) }
 func (sandboxHost) Unsupported() error { return owner.Unsupported() }
 
 func (h sandboxHost) Limits() (owner.Limits, error) { return h.host.Limits() }
+
+func (h sandboxHost) Settings(ctx context.Context) (owner.SettingsReport, error) {
+	return owner.ReportSettings(ctx, h.host, h.sources)
+}
+
+func (h sandboxHost) SetSettings(ctx context.Context, set owner.HostSettings) (owner.SettingsReport, error) {
+	if err := h.host.SetSettings(set); err != nil {
+		return owner.SettingsReport{}, err
+	}
+	return h.Settings(ctx)
+}
 
 func (h sandboxHost) SignIns(_ context.Context, ns owner.Namespace) ([]owner.SignIn, error) {
 	return owner.SignIns(h.host, ns)

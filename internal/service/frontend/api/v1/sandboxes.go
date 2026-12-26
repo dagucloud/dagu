@@ -50,6 +50,13 @@ type SandboxHost interface {
 	// SignOut deletes the sign-in of the agent CLI cli for ns. It returns
 	// an error that wraps owner.ErrNotFound when there is none.
 	SignOut(ctx context.Context, ns owner.Namespace, cli string) error
+	// Settings returns the settings of the host.
+	Settings(ctx context.Context) (owner.SettingsReport, error)
+	// SetSettings makes set what a person set on the host, in place of all
+	// set before, and returns the settings then. It returns an error that
+	// wraps owner.ErrSetByConfiguration or owner.ErrInvalidSetting when it
+	// cannot.
+	SetSettings(ctx context.Context, set owner.HostSettings) (owner.SettingsReport, error)
 }
 
 // ServerSandboxHost manages the named sandboxes of the host that the server
@@ -382,6 +389,9 @@ func toSandbox(info owner.Info) api.Sandbox {
 		Digest:    info.Digest.String(),
 		Size:      info.Size,
 		Uses:      make([]api.SandboxUse, 0, len(info.Uses)),
+	}
+	if info.CPUs > 0 {
+		s.Cpus, s.Memory, s.Disk = &info.CPUs, &info.Memory, &info.Disk
 	}
 	switch info.State {
 	case owner.StateRunning:

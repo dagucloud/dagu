@@ -209,7 +209,7 @@ func runWorker(ctx *Context, _ []string) error {
 		if err != nil {
 			logger.Warn(ctx, "The server cannot manage the sandboxes of this host", tag.Error(err))
 		} else {
-			w.SetSandboxHost(id, name, workerSandboxHost{sandboxHost: sandboxHost{host: host}, registry: registry})
+			w.SetSandboxHost(id, name, workerSandboxHost{sandboxHost: sandboxHost{host: host, sources: ctx.Config.Sources}, registry: registry})
 		}
 	}
 

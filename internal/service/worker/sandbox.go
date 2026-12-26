@@ -59,6 +59,13 @@ type SandboxHost interface {
 	// the sign-in of the agent CLI cli for ns, which Close deletes. It
 	// writes what it does meanwhile to log.
 	OpenSignIn(ctx context.Context, ns owner.Namespace, cli string, log io.Writer) (TerminalSandbox, error)
+	// Settings returns the settings of the host.
+	Settings(ctx context.Context) (owner.SettingsReport, error)
+	// SetSettings makes set what a person set on the host, in place of all
+	// set before, and returns the settings then. It returns an error that
+	// wraps owner.ErrSetByConfiguration or owner.ErrInvalidSetting when it
+	// cannot.
+	SetSettings(ctx context.Context, set owner.HostSettings) (owner.SettingsReport, error)
 }
 
 // TerminalSandbox is a sandbox in which a person runs a command on a
@@ -277,10 +284,25 @@ func (a *sandboxAnswerer) act(ctx context.Context, call *sandboxCall, action *co
 			return nil, err
 		}
 		return &coordinatorv1.SandboxReply{Kind: &coordinatorv1.SandboxReply_Done{Done: &coordinatorv1.SandboxDone{}}}, nil
+	case coordinatorv1.SandboxOperation_SANDBOX_OPERATION_SETTINGS:
+		return settingsReply(a.host.Settings(ctx))
+	case coordinatorv1.SandboxOperation_SANDBOX_OPERATION_SET_SETTINGS:
+		if action.GetSettings() == nil {
+			return nil, errors.New("the server sent no settings to set")
+		}
+		return settingsReply(a.host.SetSettings(ctx, convert.ProtoToSandboxHostSettings(action.GetSettings())))
 	case coordinatorv1.SandboxOperation_SANDBOX_OPERATION_UNSPECIFIED:
 		return nil, errors.New("the server named no sandbox operation")
 	}
 	return nil, fmt.Errorf("this worker knows no sandbox operation %v", action.GetOperation())
+}
+
+// settingsReply returns the reply of the settings of the host, or err.
+func settingsReply(report owner.SettingsReport, err error) (*coordinatorv1.SandboxReply, error) {
+	if err != nil {
+		return nil, err
+	}
+	return &coordinatorv1.SandboxReply{Kind: &coordinatorv1.SandboxReply_Settings{Settings: convert.SandboxSettingsToProto(report)}}, nil
 }
 
 // endSandbox runs end, the operation op on the sandbox name of ns, a stop

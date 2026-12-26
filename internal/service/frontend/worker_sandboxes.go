@@ -202,6 +202,30 @@ func (h *workerSandboxHost) SignOut(ctx context.Context, ns owner.Namespace, cli
 	})
 }
 
+func (h *workerSandboxHost) Settings(ctx context.Context) (owner.SettingsReport, error) {
+	return h.settings(ctx, &coordinatorv1.SandboxAction{Operation: coordinatorv1.SandboxOperation_SANDBOX_OPERATION_SETTINGS})
+}
+
+func (h *workerSandboxHost) SetSettings(ctx context.Context, set owner.HostSettings) (owner.SettingsReport, error) {
+	return h.settings(ctx, &coordinatorv1.SandboxAction{
+		Operation: coordinatorv1.SandboxOperation_SANDBOX_OPERATION_SET_SETTINGS,
+		Settings:  convert.SandboxHostSettingsToProto(set),
+	})
+}
+
+// settings makes a call of action, which the worker ends with the settings
+// of its host.
+func (h *workerSandboxHost) settings(ctx context.Context, action *coordinatorv1.SandboxAction) (owner.SettingsReport, error) {
+	reply, err := h.ask(ctx, action)
+	if err != nil {
+		return owner.SettingsReport{}, err
+	}
+	if reply.GetSettings() == nil {
+		return owner.SettingsReport{}, h.unexpected(reply)
+	}
+	return convert.ProtoToSandboxSettings(reply.GetSettings()), nil
+}
+
 // done makes a call of action, which the worker ends with done.
 func (h *workerSandboxHost) done(ctx context.Context, action *coordinatorv1.SandboxAction) error {
 	reply, err := h.ask(ctx, action)

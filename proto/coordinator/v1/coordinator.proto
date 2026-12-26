@@ -635,6 +635,7 @@ message SandboxAction {
   string name = 3;
   string image = 4;      // The image of a sandbox that a shell makes; empty for the default
   string cli = 5;        // The agent CLI of a sign-in or a sign-out
+  SandboxHostSettings settings = 6;  // What a person sets, for set_settings
 }
 
 enum SandboxOperation {
@@ -651,6 +652,10 @@ enum SandboxOperation {
   // shell runs a shell, and deletes it once the call ends.
   SANDBOX_OPERATION_SIGN_IN = 7;
   SANDBOX_OPERATION_SIGN_OUT = 8;  // Answered with done
+  SANDBOX_OPERATION_SETTINGS = 9;  // Answered with settings
+  // Makes settings of the action what a person set on the host, in place
+  // of all set before. Answered with settings.
+  SANDBOX_OPERATION_SET_SETTINGS = 10;
 }
 
 // SandboxNamespace is the namespace of a named sandbox, by the ID with
@@ -674,8 +679,8 @@ message SandboxTerminalSize {
 }
 
 // SandboxReply is a message of a worker to the server about the named
-// sandboxes of its host. An error, done, list, check, exit, and sign_ins end
-// a call.
+// sandboxes of its host. An error, done, list, check, exit, sign_ins, and
+// settings end a call.
 message SandboxReply {
   oneof kind {
     SandboxJoin join = 1;       // The first message: the worker took the call
@@ -693,6 +698,7 @@ message SandboxReply {
     // The owner agreed to a stop or a deletion, which goes on whatever the
     // call does
     SandboxDone stopping = 13;
+    SandboxSettings settings = 14;
   }
 }
 
@@ -726,6 +732,9 @@ enum SandboxErrorKind {
   // The namespace has no sandbox of the name, or the CLI no sign-in, or no
   // agent CLI of the name signs in
   SANDBOX_ERROR_KIND_NOT_FOUND = 2;
+  // The configuration of the host sets a setting that a person set
+  SANDBOX_ERROR_KIND_SET_BY_CONFIGURATION = 3;
+  SANDBOX_ERROR_KIND_INVALID_SETTING = 4;  // A value that its setting does not take
 }
 
 message SandboxList {
@@ -741,11 +750,17 @@ message SandboxInfo {
   string digest = 5;
   int64 size = 6;       // Bytes, as measured last; 0 before the first measure
   int64 last_used = 7;  // Unix milliseconds; 0 before the first use
-  bool kept = 8;        // A person opened a shell in it
+  reserved 8;
+  reserved "kept";
   repeated SandboxUse uses = 9;
   // Why the kept files of a stopped sandbox may lack changes of steps, or
   // empty
   string unsaved = 10;
+  // The sizes with which it started last, memory and disk in bytes; 0
+  // before its first start
+  int64 cpus = 11;
+  int64 memory = 12;
+  int64 disk = 13;
 }
 
 enum SandboxState {
@@ -765,6 +780,67 @@ message SandboxUse {
 
 message SandboxCheck {
   repeated SandboxNeed needs = 1;  // What the host lacks; empty when it can run a sandbox
+}
+
+// SandboxHostSettings are the settings of the sandboxes of a host that a
+// person sets, each absent where not set (Spec 117, "Settings of a Host").
+message SandboxHostSettings {
+  optional int64 max_memory = 1;      // Bytes
+  optional int64 max_cpus = 2;        // 0 for no limit
+  optional int64 max_disk = 3;        // Bytes
+  optional int64 keep_unused = 4;     // Seconds; 0 for never
+  optional string default_image = 5;
+  optional int64 default_cpus = 6;
+  optional int64 default_memory = 7;  // Bytes
+  optional int64 default_disk = 8;    // Bytes
+}
+
+// SandboxSettings tells the settings of the sandboxes of a host, in the
+// units of SandboxHostSettings.
+message SandboxSettings {
+  SandboxLimit max_memory = 1;
+  SandboxLimit max_cpus = 2;
+  SandboxLimit max_disk = 3;
+  SandboxSetting keep_unused = 4;
+  SandboxImageSetting default_image = 5;
+  SandboxSetting default_cpus = 6;
+  SandboxSetting default_memory = 7;
+  SandboxSetting default_disk = 8;
+}
+
+// SandboxSetting is a setting of a host: the value that applies, the
+// built-in one, and where the value comes from.
+message SandboxSetting {
+  int64 value = 1;
+  int64 built_in = 2;
+  SandboxSettingSource source = 3;
+}
+
+// SandboxLimit is a limit of all sandboxes of a host together, with what
+// they use of it now and what the host has.
+message SandboxLimit {
+  SandboxSetting setting = 1;
+  int64 used = 2;
+  int64 total = 3;
+}
+
+message SandboxImageSetting {
+  string value = 1;
+  string built_in = 2;
+  SandboxSettingSource source = 3;
+}
+
+message SandboxSettingSource {
+  SandboxSettingSourceKind kind = 1;
+  string name = 2;  // The variable or the config file; empty otherwise
+}
+
+enum SandboxSettingSourceKind {
+  SANDBOX_SETTING_SOURCE_KIND_UNSPECIFIED = 0;
+  SANDBOX_SETTING_SOURCE_KIND_DEFAULT = 1;  // The built-in value
+  SANDBOX_SETTING_SOURCE_KIND_UI = 2;       // A person set it
+  SANDBOX_SETTING_SOURCE_KIND_FILE = 3;     // The config file
+  SANDBOX_SETTING_SOURCE_KIND_ENV = 4;      // A variable
 }
 
 message SandboxNeed {
