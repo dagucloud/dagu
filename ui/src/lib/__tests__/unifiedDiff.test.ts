@@ -318,6 +318,29 @@ describe('parseUnifiedDiff', () => {
     }
   });
 
+  // Read as a context line of each parent, each blank line costs as much as
+  // the hunk header, and these take longer than the timeout of the test.
+  it('reads blank lines after a hunk of many parents in linear time', () => {
+    const parents = 40_000;
+    const ats = '@'.repeat(parents + 1);
+    const ranges = '-1,99999 '.repeat(parents);
+    const diff = parse(
+      `diff --cc f\n${ats} ${ranges}+1,99999 ${ats}\n${'\n'.repeat(parents)}`
+    );
+    expect(filesOf(diff)[0]!.hunks[0]!.lines).toEqual([]);
+    expect(textsOf(diff)).toEqual([Array<string>(parents).fill('')]);
+  });
+
+  // A reading that tries each ".." in turn as the one between the modes
+  // takes longer than the timeout of the test for this line, which ends in a
+  // line separator.
+  it('reads a long mode line in linear time', () => {
+    const diff = parse(
+      `diff --git a/x b/x\nmode ${'a..'.repeat(150_000)}\u2028\n`
+    );
+    expect(filesOf(diff)[0]).toMatchObject({ oldMode: null, newMode: null });
+  });
+
   // As for git apply, a diff of a file names it, in its first line or in
   // the lines after it. Lines read for one that does not are text.
   it('keeps as text a header that names no file, and names without a hunk', () => {

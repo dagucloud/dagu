@@ -304,7 +304,7 @@ function modesOf(
   const kept = /^\S+ ([0-7]+)$/.exec(headers.get('index ') ?? '')?.[1] ?? null;
   // "mode 100644,100644..100755" in a combined diff: the parents, then the
   // result.
-  const combined = /^(.+)\.\.(.+)$/.exec(headers.get('mode ') ?? '');
+  const combined = /^([0-7,]+)\.\.([0-7]+)$/.exec(headers.get('mode ') ?? '');
   const oldModes =
     headers.get('old mode ') ??
     headers.get('deleted file mode ') ??
@@ -411,8 +411,11 @@ function readHunk(
     if (newLeft === 0 && oldLeft.every((left) => left === 0)) {
       break;
     }
-    // A blank line in a hunk is a context line whose spaces were lost.
-    const signs = line === '' ? ' '.repeat(parents) : line.slice(0, parents);
+    // A blank line in a two-way hunk is an empty context line without its
+    // space, which GNU diff can write and git apply reads. A line of a
+    // combined hunk holds a sign for each parent, so reading it costs no
+    // more than its length.
+    const signs = line === '' && parents === 1 ? ' ' : line.slice(0, parents);
     if (signs.length < parents || !/^[ +-]+$/.test(signs)) {
       break;
     }
