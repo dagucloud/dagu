@@ -243,9 +243,9 @@ Dagu runs on one machine, on temporary workers your platform creates for each ru
 - **Permission Control:** RBAC and SSO support for team environments, controlling who can view, run, and edit workflows through granular permissions and audit logging.
 - **MCP Server:** Authenticated MCP clients can inspect workflows and runs, maintain Wiki pages, apply changes, and control runs.
 
-## Works with Any AI Agent
+## Industry Standards for AI Agents
 
-Agents connect to Dagu through open standards, so you can keep the ones you already use.
+Dagu implements the standard protocols and formats that AI agents use. Any client or agent that follows the same standards works with Dagu.
 
 | Standard | What you can do |
 |---|---|
