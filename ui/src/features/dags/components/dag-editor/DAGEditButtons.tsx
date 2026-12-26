@@ -42,10 +42,12 @@ export interface DAGEditActions {
 /**
  * Holds the rename and delete dialogs of a DAG and the requests that they
  * send. After a success, the page loads the renamed DAG or the DAG list.
+ * renameNotice shows in the rename dialog, which mounts it when it opens.
  */
 export function useDAGEditActions(
   fileName: string,
-  workspace?: string | null
+  workspace?: string | null,
+  renameNotice?: React.ReactNode
 ): DAGEditActions {
   const remoteNode = useRemoteNode();
   const canWrite = useCanWriteForWorkspace(workspace);
@@ -185,6 +187,7 @@ export function useDAGEditActions(
         initialValue={fileName}
         isLoading={isRenameLoading}
         externalError={renameError}
+        notice={renameNotice}
       />
     </>
   ) : null;
