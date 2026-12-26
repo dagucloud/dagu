@@ -530,6 +530,10 @@ is.
 Other providers and a step in a container have no such lines: their stderr is
 that of the CLI. `codex` writes its own progress there.
 
+The web UI shows the stderr of a step as long as its stdout is empty, so a
+person who opens the log or the chat of a running agent sees the progress, and
+then the reply. A stream that the person picks stays.
+
 ### Result
 
 A harness step captures the provider process's stdout and stderr, with the

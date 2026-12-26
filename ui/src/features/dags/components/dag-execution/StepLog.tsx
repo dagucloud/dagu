@@ -29,6 +29,7 @@ import { useRequestNamespace } from '../../../../contexts/NamespaceContext';
 import { NAMESPACE_PARAM } from '@/lib/namespace';
 import { useUserPreferences } from '../../../../contexts/UserPreference';
 import { useStepLogSSE } from '../../../../hooks/useStepLogSSE';
+import { LOG_TAIL_LINES, useDefaultStream } from '../../hooks/useDefaultStream';
 import {
   type ForeachLogTarget,
   isSubDAGRun as isSubDAGRunDetails,
@@ -54,7 +55,6 @@ import {
 import { LogViewModeSwitch, type LogViewMode } from './LogViewModeSwitch';
 
 const TAIL_THRESHOLD_PX = 4;
-const SSE_TAIL_LINES = 1000;
 
 // Extended Log type with pagination fields
 interface LogWithPagination {
@@ -81,7 +81,10 @@ type Props = {
   stepName: string;
   /** Full DAG-run details (optional) - used to determine if this is a sub DAG-run */
   dagRun?: components['schemas']['DAGRunDetails'];
-  /** Whether to show stdout or stderr logs */
+  /**
+   * The stream to show. Without it, the log shows stdout, or stderr as long as
+   * only stderr has content, until the reader chooses one.
+   */
   stream?: Stream;
   /** Node information (optional) - contains repeated log files */
   node?: components['schemas']['Node'];
@@ -111,28 +114,6 @@ type ContentProps = Props & {
  */
 function StepLog(props: Props) {
   const remoteNode = useRemoteNode();
-  // The viewer switches streams itself unless a caller that follows the tail,
-  // such as Run progress, owns the stream. A new stream from the caller
-  // replaces the viewer's choice in the same render, so the previous stream
-  // is never read.
-  const ownsStream = props.followTail !== undefined;
-  const [selectedStream, setSelectedStream] = useState(
-    props.stream ?? Stream.stdout
-  );
-  const [streamProp, setStreamProp] = useState(props.stream);
-  if (streamProp !== props.stream) {
-    setStreamProp(props.stream);
-    setSelectedStream(props.stream ?? Stream.stdout);
-  }
-  const stream = ownsStream ? (props.stream ?? Stream.stdout) : selectedStream;
-  const { onStreamShown } = props;
-  const showStream = useCallback(
-    (next: Stream) => {
-      setSelectedStream(next);
-      onStreamShown?.(next);
-    },
-    [onStreamShown]
-  );
   // A log identity owns its search, cache and scroll position. The stream is
   // not part of it: a stream change swaps the content in place, so the viewer
   // never unmounts and the previous stream stays shown until the new one loads.
@@ -146,12 +127,51 @@ function StepLog(props: Props) {
     props.foreach?.stepName,
     props.foreach?.item,
   ]);
+  return <StepLogStreams key={identity} {...props} />;
+}
+
+/** The log in the stream that the caller, the reader, or its content picks. */
+function StepLogStreams(props: Props) {
+  // The viewer switches streams itself unless a caller that follows the tail,
+  // such as Run progress, owns the stream. A new stream from the caller
+  // replaces the viewer's choice in the same render, so the previous stream
+  // is never read.
+  const ownsStream = props.followTail !== undefined;
+  const [selectedStream, setSelectedStream] = useState(props.stream);
+  const [streamProp, setStreamProp] = useState(props.stream);
+  if (streamProp !== props.stream) {
+    setStreamProp(props.stream);
+    setSelectedStream(props.stream);
+  }
+  const chosenStream = ownsStream ? props.stream : selectedStream;
+  const [held, setHeld] = useState(false);
+  const defaultStream = useDefaultStream(props, {
+    enabled: chosenStream === undefined,
+    live: isActiveNodeStatus(props.status ?? props.node?.status),
+    held,
+  });
+  const stream = chosenStream ?? defaultStream;
+  const { onStreamShown, onFollowTailChange } = props;
+  const changeFollowTail = useCallback(
+    (following: boolean) => {
+      setHeld(!following);
+      onFollowTailChange?.(following);
+    },
+    [onFollowTailChange]
+  );
+  const showStream = useCallback(
+    (next: Stream) => {
+      setSelectedStream(next);
+      onStreamShown?.(next);
+    },
+    [onStreamShown]
+  );
   return (
     <StepLogContent
-      key={identity}
       {...props}
       stream={stream}
       onStreamChange={ownsStream ? undefined : showStream}
+      onFollowTailChange={changeFollowTail}
     />
   );
 }
@@ -180,7 +200,7 @@ function StepLogContent({
   const { preferences, updatePreference } = useUserPreferences();
   const [viewMode, setViewMode] = useState<LogViewMode>('tail');
   const { newestFirst, toggle: toggleOrder } = useLogOrder();
-  const [pageSize, setPageSize] = useState(SSE_TAIL_LINES);
+  const [pageSize, setPageSize] = useState(LOG_TAIL_LINES);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageInput, setPageInput] = useState<number | ''>(1);
   const [jumpToLine, setJumpToLine] = useState<number | ''>('');
@@ -229,7 +249,7 @@ function StepLogContent({
 
   const isSubDAGRun = isSubDAGRunDetails(dagRun);
 
-  // SSE supplies a fixed tail with stdout counts; other views use REST.
+  // SSE supplies a fixed tail of the stream; other views use REST.
   // Foreach body logs have no SSE topic and always poll.
   const shouldUseSSE =
     viewMode === 'tail' &&
@@ -237,12 +257,12 @@ function StepLogContent({
     isActive &&
     !isSubDAGRun &&
     !foreach &&
-    stream === Stream.stdout &&
-    pageSize === SSE_TAIL_LINES;
+    pageSize === LOG_TAIL_LINES;
   const sseResult = useStepLogSSE(
     dagName,
     dagRunId,
     stepName,
+    stream,
     shouldUseSSE,
     remoteNode
   );
@@ -298,13 +318,12 @@ function StepLogContent({
     if (!sseIsActive || !sseResult.data) {
       return null;
     }
+    const { stdoutContent, stderrContent, ...extent } = sseResult.data;
     return {
-      content: sseResult.data.stdoutContent,
-      lineCount: sseResult.data.lineCount,
-      totalLines: sseResult.data.totalLines,
-      hasMore: sseResult.data.hasMore,
+      content: stream === Stream.stderr ? stderrContent : stdoutContent,
+      ...extent,
     };
-  }, [sseIsActive, sseResult.data]);
+  }, [sseIsActive, sseResult.data, stream]);
   const previousRestData = useRef(data);
   // Retain streamed output until a fresh REST response replaces it. A query
   // without data and without error is still loading its new stream or page:

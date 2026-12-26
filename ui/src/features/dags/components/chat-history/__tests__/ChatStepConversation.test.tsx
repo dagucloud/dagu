@@ -18,6 +18,7 @@ import {
   NodeStatusLabel,
   Status,
   StatusLabel,
+  Stream,
 } from '@/api/v1/schema';
 import { ChatStepConversation } from '../ChatStepConversation';
 
@@ -31,6 +32,7 @@ const api = vi.hoisted(() => ({
   messages: [] as unknown[],
   error: undefined as unknown,
   isValidating: false,
+  logs: {} as Record<string, string>,
 }));
 
 vi.mock('@/hooks/api', () => ({
@@ -60,12 +62,9 @@ vi.mock('@/contexts/AuthContext', () => ({
   useCanExecuteForWorkspace: () => true,
 }));
 
-vi.mock('../../common/InlineLogViewer', () => ({
-  InlineLogViewer: ({ stepName }: { stepName: string }) => (
-    <div data-testid="turn-log">{stepName}</div>
-  ),
-  useLiveStdout: () => ({
-    data: { content: 'half of the **reply**' },
+vi.mock('../../../hooks/useStepLogTail', () => ({
+  useStepLogTail: (_source: unknown, { stream }: { stream: Stream }) => ({
+    data: { content: api.logs[stream] },
     isLoading: false,
   }),
 }));
@@ -114,6 +113,7 @@ function renderConversation(dagRun: Details, onChanged = vi.fn()) {
 beforeEach(() => {
   api.isValidating = false;
   api.error = undefined;
+  api.logs = { stdout: 'half of the **reply**', stderr: '' };
   api.messages = [
     { role: ChatMessageRole.user, content: 'Propose a plan.' },
     { role: ChatMessageRole.assistant, content: 'reply 1' },
@@ -325,6 +325,23 @@ describe('ChatStepConversation', () => {
       'Working on the reply'
     );
     expect(screen.getByText('reply', { selector: 'strong' })).toBeVisible();
+  });
+
+  it('shows what an agent does until it replies', () => {
+    api.logs = { stdout: '', stderr: '[Bash] make test' };
+    renderConversation(
+      chatRun(
+        chatNode(NodeStatus.Running, {
+          step: {
+            name: 'plan',
+            chat: true,
+            executorConfig: { type: 'harness' },
+          },
+        } as Partial<Node>)
+      )
+    );
+
+    expect(screen.getByText('[Bash] make test')).toBeVisible();
   });
 
   it('says that a saved message waits for a worker', () => {

@@ -279,7 +279,7 @@ function DAGStatus({
     logType: 'execution' | 'step';
     stepName: string;
     dagRunId: string;
-    stream: Stream;
+    stream?: Stream;
     node?: components['schemas']['Node'];
     foreach?: ForeachLogTarget;
     bodyStepStatus?: NodeStatus;

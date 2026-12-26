@@ -725,7 +725,7 @@ describe('DAGStatus', () => {
         expect.objectContaining({
           isOpen: true,
           stepName: 'body',
-          stream: Stream.stdout,
+          stream: undefined,
           foreach: { stepName: 'step', item: '0' },
         })
       );

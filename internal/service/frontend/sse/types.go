@@ -60,6 +60,7 @@ type TopicType string
 //     to list the DAG's backfill runs too
 //   - TopicTypeDAGRunLogs: "dagName/dagRunId"
 //   - TopicTypeStepLog: "dagName/dagRunId/stepName"
+//   - TopicTypeStepErrorLog: "dagName/dagRunId/stepName"
 //   - TopicTypeDAGRuns: URL query string (e.g., "limit=50&offset=0")
 //   - TopicTypeDAGRunActivity: URL query string (e.g., "hours=24")
 //   - TopicTypeQueueItems: "queueName"
@@ -78,8 +79,11 @@ const (
 	TopicTypeDAG        TopicType = "dag"
 	TopicTypeDAGHistory TopicType = "daghistory"
 	TopicTypeDAGRunLogs TopicType = "dagrunlogs"
-	TopicTypeStepLog    TopicType = "steplog"
-	TopicTypeDAGRuns    TopicType = "dagruns"
+	// TopicTypeStepLog streams the stdout of a step.
+	TopicTypeStepLog TopicType = "steplog"
+	// TopicTypeStepErrorLog streams the stderr of a step.
+	TopicTypeStepErrorLog TopicType = "steperrorlog"
+	TopicTypeDAGRuns      TopicType = "dagruns"
 	// TopicTypeDAGRunActivity streams the aggregated activity of a window
 	// that ends now.
 	TopicTypeDAGRunActivity TopicType = "dagrunactivity"

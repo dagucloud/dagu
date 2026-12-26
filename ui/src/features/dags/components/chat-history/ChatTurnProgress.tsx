@@ -12,7 +12,10 @@ import {
 } from '@/features/dag-runs/components/common/runtimeConditions';
 import { useClock } from '@/hooks/useClock';
 import { useI18n } from '@/i18n/I18nProvider';
-import { InlineLogViewer, useLiveStdout } from '../common/InlineLogViewer';
+import { readFailure } from '@/lib/queryErrors';
+import { useDefaultStream } from '../../hooks/useDefaultStream';
+import { useStepLogTail } from '../../hooks/useStepLogTail';
+import { INLINE_TAIL_LINES, InlineLogViewer } from '../common/InlineLogViewer';
 
 type DAGRunDetails = components['schemas']['DAGRunDetails'];
 type NodeData = components['schemas']['Node'];
@@ -78,12 +81,20 @@ interface TurnOutputProps {
 
 /** The reply of a chat.completion turn as the model writes it. */
 function StreamedReply({ dagRun, stepName }: TurnOutputProps) {
-  const { data, error, retry } = useLiveStdout({
-    dagName: dagRun.name,
-    dagRunId: dagRun.dagRunId,
-    stepName,
-    dagRun,
-  });
+  const {
+    data,
+    error: readError,
+    retry,
+  } = useStepLogTail(
+    {
+      dagName: dagRun.name,
+      dagRunId: dagRun.dagRunId,
+      stepName,
+      dagRun,
+    },
+    { stream: Stream.stdout, tail: INLINE_TAIL_LINES, live: true }
+  );
+  const error = readFailure(readError);
   return (
     <>
       {data?.content && (
@@ -94,26 +105,32 @@ function StreamedReply({ dagRun, stepName }: TurnOutputProps) {
   );
 }
 
-/** The log of an agent's turn, which is read only while it is open. */
+/** What an agent does in its turn. The log is read only while it is open. */
 function TurnLog({ dagRun, stepName }: TurnOutputProps) {
   const { ts } = useI18n();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
+  const source = {
+    dagName: dagRun.name,
+    dagRunId: dagRun.dagRunId,
+    stepName,
+    dagRun,
+  };
+  const stream = useDefaultStream(source, {
+    enabled: open,
+    live: true,
+    tail: INLINE_TAIL_LINES,
+  });
   return (
-    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <details
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
       <summary className="cursor-pointer text-xs text-muted-foreground">
-        {ts('Show log')}
+        {ts('Log')}
       </summary>
       {open && (
         <div className="mt-2">
-          <InlineLogViewer
-            dagName={dagRun.name}
-            dagRunId={dagRun.dagRunId}
-            stepName={stepName}
-            stream={Stream.stdout}
-            dagRun={dagRun}
-            live
-            sse
-          />
+          <InlineLogViewer {...source} stream={stream} live compact />
         </div>
       )}
     </details>

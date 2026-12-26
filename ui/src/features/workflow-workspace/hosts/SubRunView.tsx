@@ -82,6 +82,7 @@ import {
   LogPageLink,
   runLogPageURL,
   stepLogPageURL,
+  toStream,
 } from '../step/StepLogPane';
 import { StepManualActions } from '../step/StepManualActions';
 import type { StepRunTarget } from '../step/StepRunView';
@@ -453,13 +454,13 @@ function RunStepPane({
   const actions = useStepRunActions({ holder: run, onChanged });
   const gates = runStepGates(actions, { canExecute: false });
   const { onStepCommand } = useStepCommandHost(actions, gates);
-  const [stream, setStream] = useState<Stream>(Stream.stdout);
+  const [stream, setStream] = useState<Stream>();
   const target = useMemo<StepRunTarget>(
     () => ({ step, subRun: { dagName: run.name, subDAGRunId: run.dagRunId } }),
     [run.dagRunId, run.name, step]
   );
   const openLogs = (t: StepRunTarget) => {
-    setStream(t.stream === 'stderr' ? Stream.stderr : Stream.stdout);
+    setStream(toStream(t.stream));
     setTab('log');
   };
   const showLog = () => setTab('log');

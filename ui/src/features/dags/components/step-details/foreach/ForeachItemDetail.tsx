@@ -26,7 +26,8 @@ type ForeachBodyStep = components['schemas']['ForeachBodyStep'];
 export type OpenBodyStepLog = (
   bodyStepName: string,
   foreach: ForeachLogTarget,
-  stream: Stream,
+  /** The chosen stream, or undefined for the default of the log. */
+  stream: Stream | undefined,
   status: NodeStatus
 ) => void;
 
@@ -96,11 +97,11 @@ function BodyStepRow({
   onOpenLog?: OpenBodyStepLog;
 }) {
   const { ts } = useI18n();
-  const [stream, setStream] = useState<Stream | null>(null);
+  const [stream, setStream] = useState<Stream>();
   const live = isActiveNodeStatus(step.status);
   const duration = formatElapsed(step.startedAt, step.finishedAt, { live });
   const toggleStream = (next: Stream) =>
-    setStream((current) => (current === next ? null : next));
+    setStream((current) => (current === next ? undefined : next));
 
   return (
     <div className="rounded-md border border-border/60 bg-card/50">
@@ -153,12 +154,7 @@ function BodyStepRow({
                   step: step.name,
                 })}
                 onClick={() =>
-                  onOpenLog(
-                    step.name,
-                    foreach,
-                    stream ?? Stream.stdout,
-                    step.status
-                  )
+                  onOpenLog(step.name, foreach, stream, step.status)
                 }
               >
                 <Maximize2 className="h-3 w-3" />

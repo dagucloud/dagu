@@ -44,7 +44,7 @@ const LogViewer: React.FC<LogViewerProps> = ({
   stepName,
   isInModal = true,
   dagRun,
-  stream = Stream.stdout,
+  stream,
   node,
   foreach,
   bodyStepStatus,
@@ -78,10 +78,7 @@ const LogViewer: React.FC<LogViewerProps> = ({
           rootDAGRunName: subRun ? dagRun?.rootDAGRunName : dagName,
           subDAGRunId: subRun ? dagRun?.dagRunId : undefined,
           step: isStepLog ? stepName : undefined,
-          stream:
-            isStepLog && shownStream !== Stream.stdout
-              ? shownStream
-              : undefined,
+          stream: isStepLog ? shownStream : undefined,
         })
       : undefined;
 

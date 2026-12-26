@@ -26,7 +26,11 @@ export interface StepLogPaneProps {
   node: ApiNode | undefined;
 }
 
-function toStream(s: 'stdout' | 'stderr' | undefined): Stream {
+/** The chosen stream, or undefined for the default of the log. */
+export function toStream(
+  s: 'stdout' | 'stderr' | null | undefined
+): Stream | undefined {
+  if (!s) return undefined;
   return s === 'stderr' ? Stream.stderr : Stream.stdout;
 }
 
@@ -43,7 +47,7 @@ export function stepLogPageURL({
   holder: ApiDAGRunDetails;
   remoteNode: string;
   step: string;
-  stream: Stream;
+  stream?: Stream;
 }): string {
   const sub = isSubDAGRun(holder);
   return buildDAGPageURL({
@@ -54,7 +58,7 @@ export function stepLogPageURL({
     rootDAGRunName: sub ? holder.rootDAGRunName : holder.name,
     subDAGRunId: sub ? holder.dagRunId : undefined,
     step,
-    stream: stream !== Stream.stdout ? stream : undefined,
+    stream,
   });
 }
 
