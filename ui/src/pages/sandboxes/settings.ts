@@ -14,6 +14,7 @@ export type HostSettingSource =
 /** The keys of the settings that take a number. */
 export type NumberKey = Exclude<keyof HostSettingValues, 'defaultImage'>;
 
+const MIB = 1024 ** 2;
 const GIB = 1024 ** 3;
 const DAY_SECONDS = 24 * 60 * 60;
 
@@ -78,13 +79,16 @@ function parsed(text: string): number | undefined {
     : NaN;
 }
 
-/** A size in GiB, more than 0, as bytes. */
+/**
+ * A size in GiB, more than 0, as bytes: the nearest whole number of MiB,
+ * as the host takes a size.
+ */
 const gib: NumberUnit = {
   show: (bytes) => inGiB(bytes, 2),
   read: (text) => {
     const value = parsed(text);
     if (value === undefined) return undefined;
-    const bytes = Math.round(value * GIB);
+    const bytes = Math.round((value * GIB) / MIB) * MIB;
     return bytes > 0 ? bytes : NaN;
   },
 };

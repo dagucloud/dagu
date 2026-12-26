@@ -24,8 +24,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
 )
 
-const mib = 1 << 20
-
 // Dagu deletes a named sandbox that no step and no shell used for
 // keep_unused, then an image that no sandbox needs and none used for
 // cacheExpiry, and a build of an agent CLI that none used for that long. It

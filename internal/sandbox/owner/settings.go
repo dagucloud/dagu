@@ -35,6 +35,8 @@ import (
 // restart.
 
 const (
+	// mib is the unit of the sizes of the settings.
+	mib = 1 << 20
 	// defaultMaxDisk is the built-in max_disk.
 	defaultMaxDisk int64 = 60 << 30
 	// leastDefaultMaxMemory is the least built-in max_memory, on a host
@@ -242,7 +244,8 @@ func (s HostSettings) limits() (Limits, error) {
 }
 
 // check fails with ErrInvalidSetting for a value that its setting does not
-// take, as the configuration checks it. The least max_memory is the least
+// take, as the configuration checks it. A size is a whole number of MiB, as
+// the configuration writes one, and the least max_memory is the least
 // memory of a sandbox, so that a sandbox whose memory the limit bounds
 // starts.
 func (s HostSettings) check() error {
@@ -253,13 +256,13 @@ func (s HostSettings) check() error {
 		}
 	}
 	if s.MaxMemory != nil {
-		add(config.SandboxMaxMemoryKey, sandbox.CheckMemory(*s.MaxMemory))
+		add(config.SandboxMaxMemoryKey, checkMemory(*s.MaxMemory))
 	}
 	if s.MaxCPUs != nil && *s.MaxCPUs < 0 {
 		add(config.SandboxMaxCPUsKey, fmt.Errorf("must be 0, for no limit, or more, got %d", *s.MaxCPUs))
 	}
 	if s.MaxDisk != nil {
-		add(config.SandboxMaxDiskKey, checkPositiveSize(*s.MaxDisk))
+		add(config.SandboxMaxDiskKey, checkSize(*s.MaxDisk))
 	}
 	if s.KeepUnused != nil && *s.KeepUnused < 0 {
 		add(config.SandboxKeepUnusedKey, fmt.Errorf("must be 0, for never, or more, got %s", *s.KeepUnused))
@@ -271,10 +274,10 @@ func (s HostSettings) check() error {
 		add(config.SandboxDefaultCPUsKey, sandbox.CheckCPUs(int64(*s.DefaultCPUs)))
 	}
 	if s.DefaultMemory != nil {
-		add(config.SandboxDefaultMemoryKey, sandbox.CheckMemory(*s.DefaultMemory))
+		add(config.SandboxDefaultMemoryKey, checkMemory(*s.DefaultMemory))
 	}
 	if s.DefaultDisk != nil {
-		add(config.SandboxDefaultDiskKey, checkPositiveSize(*s.DefaultDisk))
+		add(config.SandboxDefaultDiskKey, checkSize(*s.DefaultDisk))
 	}
 	if len(problems) == 0 {
 		return nil
@@ -282,12 +285,22 @@ func (s HostSettings) check() error {
 	return fmt.Errorf("%w: %w", ErrInvalidSetting, errors.Join(problems...))
 }
 
-// checkPositiveSize checks bytes of a size that is more than 0.
-func checkPositiveSize(n int64) error {
-	if n < 1 {
-		return fmt.Errorf("must be more than 0, got %d bytes", n)
+// checkSize checks bytes of a size: a whole number of MiB, more than 0.
+// A Mac starts no disk of another size.
+func checkSize(n int64) error {
+	if n < 1 || n%mib != 0 {
+		return fmt.Errorf("must be a whole number of MiB, more than 0, got %d bytes", n)
 	}
 	return nil
+}
+
+// checkMemory checks bytes of memory: a size of at least the least memory
+// of a sandbox.
+func checkMemory(n int64) error {
+	if err := checkSize(n); err != nil {
+		return err
+	}
+	return sandbox.CheckMemory(n)
 }
 
 // within returns d with CPUs and Memory no more than lim allows.

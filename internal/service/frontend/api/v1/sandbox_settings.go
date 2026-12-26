@@ -138,8 +138,11 @@ func fromSandboxSettingValues(v api.SandboxHostSettingValues) (owner.HostSetting
 		return owner.HostSettings{}, err
 	}
 	if v.KeepUnused != nil {
-		if *v.KeepUnused > math.MaxInt64/int64(time.Second) {
-			return owner.HostSettings{}, fmt.Errorf("%w: %s of %d seconds is too long", owner.ErrInvalidSetting, config.SandboxKeepUnusedKey, *v.KeepUnused)
+		switch seconds := *v.KeepUnused; {
+		case seconds < 0:
+			return owner.HostSettings{}, fmt.Errorf("%w: %s must be 0, for never, or more, got %d seconds", owner.ErrInvalidSetting, config.SandboxKeepUnusedKey, seconds)
+		case seconds > math.MaxInt64/int64(time.Second):
+			return owner.HostSettings{}, fmt.Errorf("%w: %s of %d seconds is too long", owner.ErrInvalidSetting, config.SandboxKeepUnusedKey, seconds)
 		}
 		set.KeepUnused = new(time.Duration(*v.KeepUnused) * time.Second)
 	}

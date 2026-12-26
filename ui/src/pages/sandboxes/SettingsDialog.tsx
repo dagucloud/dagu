@@ -59,15 +59,27 @@ function sourceOf(settings: HostSettings, key: Key): HostSettingSource {
 }
 
 /**
- * The text of the field of key: the value when the UI or the configuration
- * sets it, and empty for the built-in default.
+ * The value of the field of key: the value when the UI or the configuration
+ * sets it, and undefined for the built-in default.
  */
-function fieldText(settings: HostSettings, key: Key): string {
+function fieldValue(
+  settings: HostSettings,
+  key: NumberKey
+): number | undefined {
   if (sourceOf(settings, key).kind === SandboxHostSettingSourceKind.default) {
-    return '';
+    return undefined;
   }
-  if (key === 'defaultImage') return settings.defaultImage.value;
-  const value = settings[key].value;
+  return settings[key].value;
+}
+
+/** The text of the field of key, empty for the built-in default. */
+function fieldText(settings: HostSettings, key: Key): string {
+  if (key === 'defaultImage') {
+    return sourceOf(settings, key).kind === SandboxHostSettingSourceKind.default
+      ? ''
+      : settings.defaultImage.value;
+  }
+  const value = fieldValue(settings, key);
   return value === undefined ? '' : NUMBER_UNITS[key].show(value);
 }
 
@@ -78,9 +90,11 @@ function fieldText(settings: HostSettings, key: Key): string {
  * after which Dagu deletes an unused sandbox. Each field says its default
  * on the host, or where the configuration sets it, which makes it
  * read-only. An empty field returns its setting to the default. A save
- * sends every field at once, which applies at once. When the answer of the
- * worker was lost, the dialog says that the outcome is unknown and calls
- * onUnknown, which reads the settings again.
+ * sends every field at once, which applies at once. A field that a person
+ * did not change keeps the value of the host, also one that it shows
+ * rounded. When the answer of the worker was lost, the dialog says that
+ * the outcome is unknown and calls onUnknown, which reads the settings
+ * again.
  */
 export function SettingsDialog({
   remoteNode,
@@ -103,19 +117,25 @@ export function SettingsDialog({
 }): React.ReactElement {
   const { ts } = useI18n();
   const client = useClient();
-  const [texts, setTexts] = React.useState(
+  const [shown] = React.useState(
     () =>
       Object.fromEntries(
         KEYS.map((key) => [key, fieldText(settings, key)])
       ) as Record<Key, string>
   );
+  const [texts, setTexts] = React.useState(shown);
   const [submitted, setSubmitted] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
   const editable = (key: Key) => !setByConfig(sourceOf(settings, key));
   const numbers = Object.fromEntries(
-    NUMBER_KEYS.map((key) => [key, NUMBER_UNITS[key].read(texts[key])])
+    NUMBER_KEYS.map((key) => [
+      key,
+      texts[key] === shown[key]
+        ? fieldValue(settings, key)
+        : NUMBER_UNITS[key].read(texts[key]),
+    ])
   ) as Record<NumberKey, number | undefined>;
   const invalid = (key: NumberKey) =>
     editable(key) && Number.isNaN(numbers[key]);

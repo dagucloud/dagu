@@ -10306,9 +10306,9 @@ export interface components {
             maxDisk: components["schemas"]["SandboxHostLimit"];
             keepUnused: components["schemas"]["SandboxHostKeepUnused"];
             defaultImage: components["schemas"]["SandboxHostDefaultImage"];
-            /** @description sandbox.default_cpus: the CPUs of a new sandbox whose DAG gives none, at most what max_cpus allows */
+            /** @description sandbox.default_cpus: the CPUs of a new sandbox whose DAG gives none. value is the one that its source sets; the sandbox gets at most what max_cpus allows */
             defaultCpus: components["schemas"]["SandboxHostDefault"];
-            /** @description sandbox.default_memory, in bytes: the memory of a new sandbox whose DAG gives none, at most what max_memory allows */
+            /** @description sandbox.default_memory, in bytes: the memory of a new sandbox whose DAG gives none. value is the one that its source sets; the sandbox gets at most what max_memory allows */
             defaultMemory: components["schemas"]["SandboxHostDefault"];
             /** @description sandbox.default_disk, in bytes: the disk of a new sandbox whose DAG gives none */
             defaultDisk: components["schemas"]["SandboxHostDefault"];
@@ -10355,7 +10355,7 @@ export interface components {
         SandboxHostDefault: {
             /**
              * Format: int64
-             * @description The value that applies
+             * @description The value that its source sets
              */
             value: number;
             /**
@@ -10383,26 +10383,38 @@ export interface components {
         SandboxHostSettingSourceKind: SandboxHostSettingSourceKind;
         /** @description The settings that the UI sets on a host, each in the unit in which SandboxHostSettings gives it. One that is absent returns to its built-in default */
         SandboxHostSettingValues: {
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Bytes, a whole number of MiB
+             */
             maxMemory?: number;
             /**
              * Format: int64
              * @description 0 for no limit
              */
             maxCpus?: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Bytes, a whole number of MiB
+             */
             maxDisk?: number;
             /**
              * Format: int64
-             * @description 0 for never
+             * @description Seconds, 0 for never
              */
             keepUnused?: number;
             defaultImage?: string;
             /** Format: int64 */
             defaultCpus?: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Bytes, a whole number of MiB
+             */
             defaultMemory?: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Bytes, a whole number of MiB
+             */
             defaultDisk?: number;
         };
         /** @description A connection of a step's mcp_servers */

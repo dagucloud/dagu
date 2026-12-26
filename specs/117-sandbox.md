@@ -1417,7 +1417,9 @@ belong to a host: its limits, the defaults of a new sandbox, and
   see the page Sandboxes. For each: the value that applies, which is absent
   for no limit and for never; the built-in default on that host; and where the
   value comes from: a variable, which it names, the config file, which it
-  names, the UI, or the default. For a limit, it also gives what the
+  names, the UI, or the default. The value of `default_cpus` and
+  `default_memory` is the one that its source sets, which a new sandbox gets
+  only as far as the limits allow. For a limit, it also gives what the
   sandboxes use now and what the host has. `PUT /sandboxes/settings` sets
   what the UI sets, all at once: a setting that the request leaves out
   returns to its default.

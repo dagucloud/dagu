@@ -747,6 +747,8 @@ func TestSandboxes_Settings(t *testing.T) {
 	assert.Contains(t, put(admin, "", api.SandboxHostSettingValues{MaxCpus: new(int64(4)), MaxMemory: new(int64(8 << 30))}, http.StatusConflict),
 		"sandbox.max_memory is set by the variable DAGU_SANDBOX_MAX_MEMORY")
 	assert.Contains(t, put(admin, "", api.SandboxHostSettingValues{MaxCpus: new(int64(1 << 40))}, http.StatusBadRequest), "sandbox.max_cpus")
+	assert.Contains(t, put(admin, "", api.SandboxHostSettingValues{KeepUnused: new(int64(-1))}, http.StatusBadRequest),
+		"sandbox.keep_unused must be 0, for never, or more, got -1 seconds")
 	assert.Empty(t, host.sets)
 
 	saved := api.SandboxHostSettingValues{MaxCpus: new(int64(4)), KeepUnused: &fortnight, DefaultImage: new("python:3.13")}

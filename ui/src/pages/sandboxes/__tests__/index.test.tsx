@@ -64,6 +64,7 @@ type SandboxHost = components['schemas']['SandboxHost'];
 type SandboxHostNeed = components['schemas']['SandboxHostNeed'];
 type SandboxSignIn = components['schemas']['SandboxSignIn'];
 
+const MIB = 1024 ** 2;
 const GIB = 1024 ** 3;
 const DAY = 24 * 60 * 60;
 
@@ -378,6 +379,48 @@ describe('SandboxesPage', () => {
     });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(mutateSettings).toHaveBeenCalledWith(saved, { revalidate: false });
+  });
+
+  // The dialog shows sizes in GiB and deletion in days, both rounded, and
+  // the host takes a size in whole MiB.
+  it('keeps the values that a person did not change, and saves sizes in whole MiB', async () => {
+    hostSettings = sandboxSettings({
+      keepUnused: {
+        value: 3600,
+        source: { kind: SandboxHostSettingSourceKind.ui },
+      },
+      defaultDisk: {
+        ...hostSettings.defaultDisk,
+        value: 100 * MIB,
+        source: { kind: SandboxHostSettingSourceKind.ui },
+      },
+    });
+    answer([sandbox('dev')]);
+    const PUT = vi.fn().mockResolvedValue({
+      data: hostSettings,
+      response: { status: 200 },
+    });
+    useClientMock.mockReturnValue({ PUT });
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    const dialog = screen.getByRole('dialog', { name: 'Sandbox settings' });
+    const fresh = within(dialog).getByRole('group', { name: 'New sandboxes' });
+    expect(within(fresh).getByLabelText('Disk')).toHaveValue('0.1');
+    expect(
+      within(dialog).getByLabelText('Delete an unused sandbox after')
+    ).toHaveValue('0.04');
+    await userEvent.type(within(fresh).getByLabelText('Memory'), '1.3');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    expect(PUT).toHaveBeenCalledWith('/sandboxes/settings', {
+      params: { query: { remoteNode: 'local' } },
+      body: {
+        keepUnused: 3600,
+        defaultMemory: 1331 * MIB,
+        defaultDisk: 100 * MIB,
+      },
+    });
   });
 
   it('shows the settings of the host to a viewer, who cannot change them', () => {

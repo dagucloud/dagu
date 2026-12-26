@@ -49,7 +49,8 @@ func TestHostSettings(t *testing.T) {
 }
 
 // A person cannot set what the configuration sets, nor a value that the
-// configuration would refuse; nothing changes then.
+// configuration would refuse, such as a size that is no whole number of
+// MiB; nothing changes then.
 func TestSetSettingsRefuses(t *testing.T) {
 	h := Host{Dir: tempDir(t), Configured: HostSettings{MaxCPUs: new(4)}}
 	require.NoError(t, h.SetSettings(HostSettings{DefaultCPUs: new(2)}))
@@ -60,6 +61,9 @@ func TestSetSettingsRefuses(t *testing.T) {
 	for _, set := range []HostSettings{
 		{MaxMemory: new(int64(32 << 20))},
 		{MaxDisk: new(int64(0))},
+		{MaxDisk: new(int64(20<<30 + 100<<20 + 1))},
+		{DefaultDisk: new(int64(1))},
+		{DefaultMemory: new(int64(64<<20 + 1))},
 		{KeepUnused: new(-time.Hour)},
 		{DefaultImage: new(" ")},
 		{DefaultCPUs: new(0)},
@@ -69,6 +73,8 @@ func TestSetSettingsRefuses(t *testing.T) {
 	}
 	assert.EqualError(t, h.SetSettings(HostSettings{MaxMemory: new(int64(32 << 20)), DefaultCPUs: new(0)}),
 		"invalid setting: sandbox.max_memory must be at least 64MiB, got 32MiB\nsandbox.default_cpus must be at least 1, got 0")
+	assert.EqualError(t, h.SetSettings(HostSettings{DefaultDisk: new(int64(1))}),
+		"invalid setting: sandbox.default_disk must be a whole number of MiB, more than 0, got 1 bytes")
 
 	set, err := h.Settings()
 	require.NoError(t, err)

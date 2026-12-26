@@ -25312,11 +25312,11 @@ components:
         defaultCpus:
           allOf:
             - $ref: "#/components/schemas/SandboxHostDefault"
-          description: "sandbox.default_cpus: the CPUs of a new sandbox whose DAG gives none, at most what max_cpus allows"
+          description: "sandbox.default_cpus: the CPUs of a new sandbox whose DAG gives none. value is the one that its source sets; the sandbox gets at most what max_cpus allows"
         defaultMemory:
           allOf:
             - $ref: "#/components/schemas/SandboxHostDefault"
-          description: "sandbox.default_memory, in bytes: the memory of a new sandbox whose DAG gives none, at most what max_memory allows"
+          description: "sandbox.default_memory, in bytes: the memory of a new sandbox whose DAG gives none. value is the one that its source sets; the sandbox gets at most what max_memory allows"
         defaultDisk:
           allOf:
             - $ref: "#/components/schemas/SandboxHostDefault"
@@ -25382,7 +25382,7 @@ components:
         value:
           type: integer
           format: int64
-          description: "The value that applies"
+          description: "The value that its source sets"
         default:
           type: integer
           format: int64
@@ -25438,6 +25438,7 @@ components:
         maxMemory:
           type: integer
           format: int64
+          description: "Bytes, a whole number of MiB"
         maxCpus:
           type: integer
           format: int64
@@ -25445,10 +25446,11 @@ components:
         maxDisk:
           type: integer
           format: int64
+          description: "Bytes, a whole number of MiB"
         keepUnused:
           type: integer
           format: int64
-          description: "0 for never"
+          description: "Seconds, 0 for never"
         defaultImage:
           type: string
         defaultCpus:
@@ -25457,9 +25459,11 @@ components:
         defaultMemory:
           type: integer
           format: int64
+          description: "Bytes, a whole number of MiB"
         defaultDisk:
           type: integer
           format: int64
+          description: "Bytes, a whole number of MiB"
 
     NodeMCPConnection:
       type: object
