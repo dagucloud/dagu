@@ -29,6 +29,10 @@ type Sandbox struct {
 	// KeyEnv is the variable in which the CLI finds its API key, which the
 	// error of a CLI without a sign-in names. It is set with NotSignedIn.
 	KeyEnv string
+	// CredentialEnv names the other variables by which a step gives the
+	// CLI a credential of its own instead of a sign-in: a token, or the
+	// choice of a provider of the model that has credentials of its own.
+	CredentialEnv []string
 	// SignIn is how a person signs the CLI in once for the steps of a
 	// namespace on a host, or nil for a CLI that a person signs in inside a
 	// named sandbox. It is set with NotSignedIn.
@@ -63,14 +67,20 @@ type SignIn struct {
 }
 
 // CredentialVars returns the variables by which a step gives a CLI with a
-// sign-in a credential of its own: that of its key, and those by which the
-// CLI finds the folder of its credential. A command of a step that sets one
-// gets no sign-in that Dagu keeps.
+// sign-in a credential of its own: its key, those of CredentialEnv, and
+// those of FolderVars. A command of a step that sets one gets no sign-in
+// that Dagu keeps.
 func (s *Sandbox) CredentialVars() []string {
-	if s.SignIn.Env != "" {
-		return []string{s.KeyEnv, s.SignIn.Env}
+	return slices.Concat([]string{s.KeyEnv}, s.CredentialEnv, s.SignIn.FolderVars())
+}
+
+// FolderVars returns the variables by which the CLI finds the folder of its
+// credential: Env, or else Home and HOME.
+func (in *SignIn) FolderVars() []string {
+	if in.Env != "" {
+		return []string{in.Env}
 	}
-	return []string{s.KeyEnv, s.SignIn.Home, "HOME"}
+	return []string{in.Home, "HOME"}
 }
 
 // UnattendedOptions returns options, the options of an attempt of a CLI in

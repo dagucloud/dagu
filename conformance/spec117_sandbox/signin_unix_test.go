@@ -17,8 +17,8 @@ import (
 
 // claudeSignInStub is a CLI of the provider claude that shows the
 // credential of its sign-in where Claude Code finds it, and writes the
-// folder of it to sign-in-dir. With a key it needs none, and without
-// either it fails as Claude Code does.
+// folder of it to sign-in-dir. With a key or a token it needs none, and
+// without any it fails as Claude Code does.
 const claudeSignInStub = `#!/bin/sh
 cat > /dev/null
 store=$CLAUDE_SECURESTORAGE_CONFIG_DIR
@@ -27,6 +27,8 @@ if [ -n "$store" ] && [ -f "$store/.credentials.json" ]; then
 	cat "$store/.credentials.json"
 elif [ -n "$ANTHROPIC_API_KEY" ]; then
 	echo "a key"
+elif [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+	echo "a token"
 else
 	echo "Not logged in · Please run /login"
 	exit 1
@@ -43,7 +45,7 @@ cat "${CODEX_HOME:-$HOME/.codex}/auth.json"
 // Once a person signed claude and codex in, agent steps without a key get
 // the credential: claude in a named sandbox and in one of its run, in the
 // folder that its variable names, and codex through a link in its own
-// folder. A step with the key of claude gets none. Once the agents ended,
+// folder. A step with the key or a token of claude gets none. Once the agents ended,
 // a run step and a shell of the named sandbox find neither the folder nor
 // the link. A credential that a person made in a named sandbox stays, and
 // codex uses it. dagu sandbox sign-in lists the sign-ins, and a sign-out
@@ -62,6 +64,7 @@ func TestSandboxSignIn(t *testing.T) {
 		"claude_named":   "claude of the namespace\n",
 		"claude_unnamed": "claude of the namespace\n",
 		"claude_keyed":   "a key\n",
+		"claude_token":   "a token\n",
 		"codex_named":    "codex of the namespace\n",
 		"left":           "no folder\nno link\n",
 		"codex_own":      "codex of the sandbox\n",

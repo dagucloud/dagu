@@ -576,9 +576,15 @@ namespace has it:
 
 - The CLI keeps its settings and the history of its sessions in the sandbox, as
   with a key. A setting that `setup` or an earlier step made there applies.
-- A step that sets, in its own variables, the key of the CLI or a variable of the
-  table, or `HOME` for Codex, gets no credential. Variables of the image do not
-  count.
+- A step that gives the CLI a credential of its own, in its own variables, gets no
+  credential. Variables of the image do not count. The variables are:
+  - Claude Code: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+    `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_PROFILE`, a choice of another provider of
+    the model (`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`,
+    `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CODE_USE_MANTLE`,
+    `CLAUDE_CODE_USE_ANTHROPIC_AWS`, `CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD`), and
+    `CLAUDE_SECURESTORAGE_CONFIG_DIR`
+  - Codex: `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`, `CODEX_HOME`, and `HOME`
 - Other commands do not find the folder at its path. A program of the sandbox
   reaches it through the processes of the command, as [Files](#files) says.
 - Dagu makes the link when the command starts, and removes it when the command
@@ -674,8 +680,8 @@ registry of that host does not hold by its ID.
   the credential from 2.1.144 on.
 - When the step sets the variable of the folder of the credential itself, the
   error names that variable in place of the command.
-- When the step gives Claude Code or Codex its key, the error stands as it is, as
-  does the error of any other CLI.
+- When the step gives Claude Code or Codex another credential of its own, such
+  as its key, the error stands as it is, as does the error of any other CLI.
 
 An agent in a sandbox reaches what Dagu serves its step as it does on the host:
 its model through a [model connection](093-model-connections.md), the servers of
@@ -1442,7 +1448,7 @@ Cases for conformance tests:
 | A step makes a link in the working directory to a folder of the host; the next step has the link as its working directory | The next step fails and names the link |
 | A person opens a shell in a sandbox that does not exist | It is made, and is still there after `keep_unused` |
 | A person signs Claude Code and Codex in; agent steps without a key run them in a named sandbox, and another in a sandbox of its run | Each finds the credential where its CLI looks for it |
-| A step sets the key of Claude Code | Its CLI gets no credential |
+| A step sets the key of Claude Code, and another a token | Neither CLI gets the credential |
 | A `run` step and a shell of the named sandbox look for the credential after the agents ended | Neither finds the folder or the link |
 | Codex runs in a named sandbox in which a person signed it in | It uses that sign-in, which stays |
 | `dagu sandbox sign-out` of the CLI | The folder is gone, and the next agent step without a key fails and names `dagu sandbox sign-in` |

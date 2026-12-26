@@ -39,9 +39,9 @@ const (
 // folder of the sign-in, and the variable that names it or the links to
 // the files of the credential in it. A command that gets none has neither.
 type SignIn struct {
-	// Own names the variable by which the step gives the CLI a credential
-	// of its own, which takes the place of a sign-in that Dagu keeps, or is
-	// "".
+	// Own names the variable of agentcli.Sandbox.CredentialVars by which
+	// the step gives the CLI a credential of its own, which takes the place
+	// of a sign-in that Dagu keeps, or is "".
 	Own    string
 	Env    []string
 	Shares []owner.Share
@@ -106,8 +106,9 @@ func reach(in *agentcli.SignIn, dir string, env []string) (SignIn, error) {
 // NotSignedIn returns how a person gives the agent CLI cli of the step,
 // which runs as binary and said that it has no sign-in and no key, one of
 // them, after its command got in of the sign-in that Dagu keeps, or "" when
-// the step gave it its key. It records the CLI where signing it in for the
-// namespace of the step, on the host of Worker, helps.
+// the step gave it a credential other than a folder. It records the CLI
+// where signing it in for the namespace of the step, on the host of Worker,
+// helps.
 func (s *Sandbox) NotSignedIn(cli *agentcli.CLI, binary string, in SignIn) string {
 	key := cli.Sandbox.KeyEnv
 	var where string
@@ -124,11 +125,13 @@ func (s *Sandbox) NotSignedIn(cli *agentcli.CLI, binary string, in SignIn) strin
 	}
 	signIn := s.signInCommand(cli.Name)
 	switch {
-	case in.Own == key:
-		return ""
-	case in.Own != "":
+	case slices.Contains(cli.Sandbox.SignIn.FolderVars(), in.Own):
 		return fmt.Sprintf("%s has no sign-in in the folder that the step names in %s: sign it in there, or leave %s out of the step to use the sign-in of %q%s",
 			binary, in.Own, in.Own, signIn, where)
+	case in.Own != "":
+		// The step gave the CLI its key, a token, or another provider:
+		// the error of the CLI says what failed.
+		return ""
 	}
 	s.record.NotSignedIn(cli.Name)
 	if in.Given() {

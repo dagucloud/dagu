@@ -20,9 +20,10 @@ import (
 
 // A command of a CLI gets the sign-in of the namespace while there is one:
 // claude the folder in its variable, and codex a link at its credential in
-// the folder of codex, which the variables of the command place. A key or
-// a folder of the credential that the step itself gives wins, and those of
-// the image or an empty one do not.
+// the folder of codex, which the variables of the command place. A key, a
+// token, another provider of the model, or a folder of the credential that
+// the step itself gives wins, and those of the image or an empty one do
+// not.
 func TestSignIn(t *testing.T) {
 	host := owner.Host{Dir: t.TempDir()}
 	claude, codex := lookUpCLI(t, "claude"), lookUpCLI(t, "codex")
@@ -64,8 +65,13 @@ func TestSignIn(t *testing.T) {
 	assert.Equal(t, []guest.Link{{Path: "/home/node/.codex/auth.json", Target: filepath.Join(codexDir, "auth.json")}}, in.Links)
 
 	for cli, own := range map[*agentcli.CLI][]string{
-		claude: {"ANTHROPIC_API_KEY", "CLAUDE_SECURESTORAGE_CONFIG_DIR"},
-		codex:  {"CODEX_API_KEY", "CODEX_HOME", "HOME"},
+		claude: {
+			"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_PROFILE",
+			"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+			"CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+			"CLAUDE_SECURESTORAGE_CONFIG_DIR",
+		},
+		codex: {"CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "CODEX_HOME", "HOME"},
 	} {
 		for _, name := range own {
 			box.stepEnv = map[string]string{name: "/work/" + name}
@@ -89,11 +95,12 @@ func TestSignIn(t *testing.T) {
 // a run on one, which knows a namespace that its registry lacks by its ID.
 // A CLI that got the sign-in is told to sign in again or to update itself,
 // and one whose step names the folder of its credential, to sign in there.
-// A CLI that no person signs in for a namespace is signed in in a named
-// sandbox.
+// One whose step gave it a key, a token, or another provider is told
+// nothing more. A CLI that no person signs in for a namespace is signed in
+// in a named sandbox.
 func TestNotSignedIn(t *testing.T) {
 	ops := owner.Namespace{ID: "0b3a8e0e-6f0b-4c47-9d64-1f1f7c1a2b3c", Name: "ops"}
-	given := SignIn{Shares: []owner.Share{{Path: "/data/signins/default/claude"}}}
+	given := SignIn{Shares: []owner.Share{{Path: "/data/sign-ins/default/claude"}}}
 	for _, tc := range []struct {
 		name string
 		box  *Sandbox
@@ -112,6 +119,8 @@ func TestNotSignedIn(t *testing.T) {
 		{"OwnFolder", &Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}}, "codex", SignIn{Own: "CODEX_HOME"},
 			`codex has no sign-in in the folder that the step names in CODEX_HOME: sign it in there, or leave CODEX_HOME out of the step to use the sign-in of "dagu sandbox sign-in codex"`},
 		{"OwnKey", &Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}}, "claude", SignIn{Own: "ANTHROPIC_API_KEY"}, ""},
+		{"OwnToken", &Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}}, "codex", SignIn{Own: "CODEX_ACCESS_TOKEN"}, ""},
+		{"OwnProvider", &Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}}, "claude", SignIn{Own: "CLAUDE_CODE_USE_BEDROCK"}, ""},
 		{"NamedSandbox", &Sandbox{namespace: ops, name: "dev"}, "gemini", SignIn{},
 			`gemini has no sign-in and no key in the sandbox: sign it in with "dagu sandbox shell --namespace ops dev -- gemini", or give the step its API key in GEMINI_API_KEY, in env or secrets`},
 		{"SandboxOfRun", &Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}}, "gemini", SignIn{},

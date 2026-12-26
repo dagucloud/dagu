@@ -451,13 +451,15 @@ An agent reaches its model in the first of these ways that applies:
 
 **A person signs in once for each host**, not for each sandbox. Dagu keeps a folder
 for each CLI and namespace that holds only the credential of the CLI, which the CLI
-itself writes there. The commands of agent steps that use this CLI and neither of
-the first two ways get the credential, as does the sandbox in which a person signs
-in. The CLI keeps its settings and the history of its sessions in the sandbox, as
-with a key, so a setting that `setup` made applies, and no agent sees the sessions
-of another. A `run` step does not get the credential, though a program of the
-sandbox reaches it through the processes of a command that has it. So a sandbox can
-be deleted without a new sign-in, and one without a name can use it.
+itself writes. The commands of agent steps that use this CLI and neither of the
+first two ways get the credential. A step that gives the CLI a token or another
+provider of the model gets none either: the CLI would not use it, and its agent need
+not reach the credential of a person. The CLI keeps its settings and the history of
+its sessions in the sandbox, as with a key, so a setting that `setup` made applies,
+and no agent sees the sessions of another. A `run` step does not get the credential,
+though a program of the sandbox reaches it through the processes of a command that
+has it. So a sandbox can be deleted without a new sign-in, and one without a name
+can use it.
 
 - The button **Sign in** in the UI, or `dagu sandbox sign-in claude` on the host,
   opens a sandbox made for it, with the CLI in it, and starts the sign-in of the

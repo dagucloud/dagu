@@ -18,6 +18,11 @@ steps:
       - ANTHROPIC_API_KEY: a-key-of-the-step
     action: harness.run
     with: { provider: claude, prompt: Fix the tests. }
+  - id: claude_token
+    env:
+      - CLAUDE_CODE_OAUTH_TOKEN: a-token-of-the-step
+    action: harness.run
+    with: { provider: claude, prompt: Fix the tests. }
   - id: codex_named
     action: harness.run
     with: { provider: codex, prompt: Fix the tests. }
