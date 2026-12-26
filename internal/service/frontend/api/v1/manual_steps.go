@@ -57,11 +57,11 @@ func (a *API) compareAndSwapManualStatus(
 
 // decideStep decides the approval gate of a step of a DAG-run, or of its sub
 // DAG-run subDAGRunID when that is set.
-func (a *API) decideStep(ctx context.Context, name, dagRunID, subDAGRunID, stepName string, decision dagrun.Decision) (chatstep.Result, error) {
+func (a *API) decideStep(ctx context.Context, name, dagRunID, subDAGRunID, stepName string, reviewed *int, decision dagrun.Decision) (chatstep.Result, error) {
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return chatstep.Result{}, err
 	}
-	target := chatstep.Target{Root: ir.NewDAGRunRef(name, dagRunID), SubDAGRunID: subDAGRunID, Step: stepName}
+	target := chatstep.Target{Root: ir.NewDAGRunRef(name, dagRunID), SubDAGRunID: subDAGRunID, Step: stepName, Iteration: reviewed}
 	result, err := a.chatStepService(ctx).Decide(a.withEventContext(ctx), target, decision, chatActor(ctx))
 	_, refused := errors.AsType[dagrun.DecisionRefusal](err)
 	runText, stepText := fmt.Sprintf("dag-run ID %s not found for DAG %s", dagRunID, name), "DAG "+name

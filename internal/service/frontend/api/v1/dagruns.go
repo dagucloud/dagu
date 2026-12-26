@@ -1559,7 +1559,7 @@ func (a *API) UpdateDAGRunStepStatus(ctx context.Context, request api.UpdateDAGR
 
 // ApproveDAGRunStep approves a waiting step.
 func (a *API) ApproveDAGRunStep(ctx context.Context, request api.ApproveDAGRunStepRequestObject) (api.ApproveDAGRunStepResponseObject, error) {
-	result, err := a.decideStep(ctx, request.Name, request.DagRunId, "", request.StepName, dagrun.Decision{
+	result, err := a.decideStep(ctx, request.Name, request.DagRunId, "", request.StepName, request.Params.ExpectedIteration, dagrun.Decision{
 		Outcome: dagrun.OutcomeApproved, Inputs: valueOf(valueOf(request.Body).Inputs),
 	})
 	if err != nil {
@@ -1576,7 +1576,7 @@ func (a *API) ApproveDAGRunStep(ctx context.Context, request api.ApproveDAGRunSt
 }
 
 func (a *API) ApproveSubDAGRunStep(ctx context.Context, request api.ApproveSubDAGRunStepRequestObject) (api.ApproveSubDAGRunStepResponseObject, error) {
-	result, err := a.decideStep(ctx, request.Name, request.DagRunId, request.SubDAGRunId, request.StepName, dagrun.Decision{
+	result, err := a.decideStep(ctx, request.Name, request.DagRunId, request.SubDAGRunId, request.StepName, request.Params.ExpectedIteration, dagrun.Decision{
 		Outcome: dagrun.OutcomeApproved, Inputs: valueOf(valueOf(request.Body).Inputs),
 	})
 	if err != nil {
@@ -1691,7 +1691,7 @@ func (a *API) GetSubDAGRunStepMessages(ctx context.Context, request api.GetSubDA
 
 // RejectDAGRunStep rejects a waiting step.
 func (a *API) RejectDAGRunStep(ctx context.Context, request api.RejectDAGRunStepRequestObject) (api.RejectDAGRunStepResponseObject, error) {
-	if _, err := a.decideStep(ctx, request.Name, request.DagRunId, "", request.StepName, dagrun.Decision{
+	if _, err := a.decideStep(ctx, request.Name, request.DagRunId, "", request.StepName, request.Params.ExpectedIteration, dagrun.Decision{
 		Outcome: dagrun.OutcomeRejected, Reason: valueOf(request.Body).Reason,
 	}); err != nil {
 		return nil, err
@@ -1704,7 +1704,7 @@ func (a *API) RejectDAGRunStep(ctx context.Context, request api.RejectDAGRunStep
 
 // RejectSubDAGRunStep rejects a waiting step in a sub DAG-run.
 func (a *API) RejectSubDAGRunStep(ctx context.Context, request api.RejectSubDAGRunStepRequestObject) (api.RejectSubDAGRunStepResponseObject, error) {
-	if _, err := a.decideStep(ctx, request.Name, request.DagRunId, request.SubDAGRunId, request.StepName, dagrun.Decision{
+	if _, err := a.decideStep(ctx, request.Name, request.DagRunId, request.SubDAGRunId, request.StepName, request.Params.ExpectedIteration, dagrun.Decision{
 		Outcome: dagrun.OutcomeRejected, Reason: valueOf(request.Body).Reason,
 	}); err != nil {
 		return nil, err
@@ -1717,7 +1717,7 @@ func (a *API) RejectSubDAGRunStep(ctx context.Context, request api.RejectSubDAGR
 
 // PushBackDAGRunStep pushes back a waiting step for re-execution with feedback.
 func (a *API) PushBackDAGRunStep(ctx context.Context, request api.PushBackDAGRunStepRequestObject) (api.PushBackDAGRunStepResponseObject, error) {
-	result, err := a.decideStep(ctx, request.Name, request.DagRunId, "", request.StepName, dagrun.Decision{
+	result, err := a.decideStep(ctx, request.Name, request.DagRunId, "", request.StepName, request.Params.ExpectedIteration, dagrun.Decision{
 		Outcome: dagrun.OutcomePushedBack, Inputs: valueOf(valueOf(request.Body).Inputs),
 	})
 	if err != nil {
@@ -1733,7 +1733,7 @@ func (a *API) PushBackDAGRunStep(ctx context.Context, request api.PushBackDAGRun
 
 // PushBackSubDAGRunStep pushes back a waiting step in a sub DAG-run for re-execution with feedback.
 func (a *API) PushBackSubDAGRunStep(ctx context.Context, request api.PushBackSubDAGRunStepRequestObject) (api.PushBackSubDAGRunStepResponseObject, error) {
-	result, err := a.decideStep(ctx, request.Name, request.DagRunId, request.SubDAGRunId, request.StepName, dagrun.Decision{
+	result, err := a.decideStep(ctx, request.Name, request.DagRunId, request.SubDAGRunId, request.StepName, request.Params.ExpectedIteration, dagrun.Decision{
 		Outcome: dagrun.OutcomePushedBack, Inputs: valueOf(valueOf(request.Body).Inputs),
 	})
 	if err != nil {

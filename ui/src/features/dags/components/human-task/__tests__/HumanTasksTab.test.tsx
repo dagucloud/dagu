@@ -269,7 +269,7 @@ describe('HumanTasksTab', () => {
               dagRunId: 'run-1',
               stepId: 'review',
             },
-            query: { remoteNode: 'worker-a' },
+            query: { remoteNode: 'worker-a', expectedIteration: 0 },
           },
           body: {},
         }
@@ -918,7 +918,7 @@ describe('HumanTasksTab step filter', () => {
         {
           params: {
             path: { name: 'deploy', dagRunId: 'run-1', stepId: 'signoff' },
-            query: { remoteNode: 'worker-a' },
+            query: { remoteNode: 'worker-a', expectedIteration: 0 },
           },
           body: {},
         }

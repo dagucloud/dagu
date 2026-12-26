@@ -252,19 +252,19 @@ function HumanTaskCard({
     }
   };
 
+  // The expected iteration makes a stale page fail instead of deciding a task
+  // that already reopened.
   const complete = (input: FormData) =>
     send(input, 'Failed to complete the human task.', (stepId) =>
       client.POST('/dag-runs/{name}/{dagRunId}/human-tasks/{stepId}/complete', {
         params: {
           path: { name: dagRun.name, dagRunId: dagRun.dagRunId, stepId },
-          query: { remoteNode },
+          query: { remoteNode, expectedIteration: iteration },
         },
         body: input,
       })
     );
 
-  // The expected iteration makes a stale page fail instead of pushing back a
-  // task that already reopened.
   const requestChanges = (input: FormData) =>
     send(input, 'Failed to push back the human task.', (stepId) =>
       client.POST(

@@ -29,8 +29,14 @@ const (
 // error is a dagrun.DecisionRefusal when the gate cannot be decided.
 func (s *Service) Decide(ctx context.Context, target Target, decision dagrun.Decision, by Actor) (Result, error) {
 	decision.ActorID = by.ID
+	reviewed := target.Iteration
 	at := s.now()
 	return s.decide(ctx, target, decisionAction(decision), func(target dagrun.Target) (dagrun.Command, error) {
+		if reviewed != nil && *reviewed != target.Iteration {
+			return dagrun.Command{}, conflictError(fmt.Sprintf(
+				"Step %s has changed since you read it: it is at iteration %d, not %d. Check its new result first.",
+				target.Step, target.Iteration, *reviewed))
+		}
 		return dagrun.NewDecisionCommand(target, decision, by.Name, at)
 	})
 }

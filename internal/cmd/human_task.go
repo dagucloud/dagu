@@ -67,6 +67,7 @@ func humanTaskCompleteCommand() *cobra.Command {
 		humanTaskInputsJSONFlag,
 	}, runHumanTaskComplete)
 	command.Flags().StringArray(humanTaskFlagInput, nil, "Human task input in key=value form; repeatable")
+	addHumanTaskExpectedIterationFlag(command)
 	return command
 }
 
@@ -81,8 +82,12 @@ func humanTaskPushBackCommand() *cobra.Command {
 		humanTaskInputsJSONFlag,
 	}, runHumanTaskPushBack)
 	command.Flags().StringArray(humanTaskFlagInput, nil, "Push-back feedback in key=value form; repeatable")
-	command.Flags().Int(humanTaskFlagExpectedIteration, 0, "Fail unless the task is at this push-back iteration")
+	addHumanTaskExpectedIterationFlag(command)
 	return command
+}
+
+func addHumanTaskExpectedIterationFlag(command *cobra.Command) {
+	command.Flags().Int(humanTaskFlagExpectedIteration, 0, "Fail unless the task is at this push-back iteration")
 }
 
 type humanTaskCompleteDeps struct {
@@ -156,16 +161,21 @@ func runHumanTaskCompleteWith(ctx *Context, args []string, deps humanTaskComplet
 		return err
 	}
 	stepID := command.stepID
+	expectedIteration, err := parseHumanTaskExpectedIteration(ctx.Command)
+	if err != nil {
+		return err
+	}
 
 	service := newLocalHumanTaskService(ctx, deps)
 	completedBy, completedByID := localOSSubject(deps.currentUser)
 	result, err := service.Complete(ctx, humantask.CompleteRequest{
-		DAGName:       command.dagName,
-		DAGRunID:      command.dagRunID,
-		StepID:        stepID,
-		Input:         command.input,
-		CompletedBy:   completedBy,
-		CompletedByID: completedByID,
+		DAGName:           command.dagName,
+		DAGRunID:          command.dagRunID,
+		StepID:            stepID,
+		Input:             command.input,
+		ExpectedIteration: expectedIteration,
+		CompletedBy:       completedBy,
+		CompletedByID:     completedByID,
 	})
 	if err != nil {
 		if _, ok := errors.AsType[*humantask.ResumeError](err); ok {

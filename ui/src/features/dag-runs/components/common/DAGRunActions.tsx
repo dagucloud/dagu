@@ -226,8 +226,8 @@ function DAGRunActions({
 
   const { isWaiting, takesDecisions, waitingApprovalNodes } =
     getManualActionState(dagRun);
-  const waitingApprovalStepName = waitingApprovalNodes[0]?.step.name;
-  const hasWaitingApprovals = Boolean(waitingApprovalStepName);
+  const waitingApproval = waitingApprovalNodes[0];
+  const hasWaitingApprovals = Boolean(waitingApproval);
   // The reject dialog goes away with its approval and must not open by itself
   // for the next one.
   React.useEffect(() => {
@@ -842,13 +842,14 @@ function DAGRunActions({
           </ConfirmModal>
         </I18nProps>
 
-        {waitingApprovalStepName && (
+        {waitingApproval && (
           <RejectDAGRunDialog
             open={isRejectModal}
             onOpenChange={setIsRejectModal}
             dagName={name}
             dagRunId={dagRun.dagRunId}
-            stepName={waitingApprovalStepName}
+            stepName={waitingApproval.step.name}
+            iteration={waitingApproval.approvalIteration ?? 0}
             onSettled={reloadData}
           />
         )}

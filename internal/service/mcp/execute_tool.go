@@ -67,6 +67,7 @@ const (
 	executeFieldReason              = "reason"
 	executeFieldMessage             = "message"
 	executeFieldAttemptID           = "attemptId"
+	executeFieldExpectedIteration   = "expectedIteration"
 	executeFieldFailureID           = "failureId"
 	executeFieldBypassPreconditions = "bypassPreconditions"
 
@@ -101,6 +102,7 @@ type executeInput struct {
 	// Message is the message of send_message as written.
 	Message             string
 	AttemptID           string
+	ExpectedIteration   *int
 	FailureID           string
 	BypassPreconditions bool
 	// Backfill holds the fields of the backfill actions.
@@ -202,6 +204,11 @@ func executeToolInputSchema() json.RawMessage {
 			"attemptId": {
 				"type": "string",
 				"description": "For approve, reject, push_back, send_message, and end_chat, use the attemptId from the run details. A stale attempt is refused with conflict."
+			},
+			"expectedIteration": {
+				"type": "integer",
+				"minimum": 0,
+				"description": "For approve, reject, and push_back: the iteration in the humanTask or approval of the step that the decision is about. When a push back ran the step again since, the decision is refused with conflict."
 			},
 			"failureId": {
 				"type": "string",
@@ -718,6 +725,10 @@ func parseExecuteToolInput(raw json.RawMessage, namespaces bool) (executeInput, 
 			input.Message, parseErr = executeStringField(field, value)
 		case executeFieldAttemptID:
 			input.AttemptID, parseErr = executeStringField(field, value)
+		case executeFieldExpectedIteration:
+			if err := json.Unmarshal(value, &input.ExpectedIteration); err != nil {
+				parseErr = executeInputError("Field expectedIteration must be an integer.", executeFieldExpectedIteration)
+			}
 		case executeFieldFailureID:
 			input.FailureID, parseErr = executeStringField(field, value)
 		case executeFieldHost:
@@ -931,6 +942,9 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 		case input.AttemptID != "":
 			return executeInputError("The attemptId field is only valid for approve, reject, push_back, send_message, and end_chat.", executeFieldAttemptID)
 		}
+	}
+	if provided[executeFieldExpectedIteration] && (!waitingStep || isChatAction(input.Action)) {
+		return executeInputError("The expectedIteration field is only valid for approve, reject, and push_back.", executeFieldExpectedIteration)
 	}
 	if provided[executeFieldInputs] && input.Action != executeActionApprove && input.Action != executeActionPushBack {
 		return executeInputError("The inputs field is only valid for approve and push_back.", executeFieldInputs)

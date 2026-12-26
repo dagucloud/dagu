@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Ban, Check, RotateCcw } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
@@ -32,7 +32,10 @@ interface ApprovalTabProps {
    * from the next one.
    */
   bare?: boolean;
-  /** Called after an approval or a push back reached the server. */
+  /**
+   * Called after a decision, or once the dialog closes after a refused one: the
+   * step may have moved on.
+   */
   onChanged?: () => void;
 }
 
@@ -171,7 +174,8 @@ export function ApprovalTab({
     node: NodeData;
     action: 'approve' | 'retry';
   } | null>(null);
-  const [rejectStep, setRejectStep] = useState<string | null>(null);
+  const [rejectNode, setRejectNode] = useState<NodeData | null>(null);
+  const refused = useRef(false);
 
   const { waitingApprovalNodes } = getManualActionState(dagRun);
   const waitingNodes =
@@ -192,20 +196,37 @@ export function ApprovalTab({
     ...(isSubRun ? { subDAGRunId: dagRun.dagRunId } : {}),
   });
 
+  // The node is the one that the person reviewed: the step may have run again
+  // since, and the server then refuses the decision.
+  const reviewParams = (node: NodeData) => ({
+    path: getPathParams(node.step.name),
+    query: { remoteNode, expectedIteration: node.approvalIteration ?? 0 },
+  });
+
+  const settleReview = (error?: { message: string }) => {
+    refused.current = !!error;
+    if (error) throw new Error(error.message);
+    onChanged?.();
+  };
+
+  // A refresh before the dialog closes could take the error of a refusal away.
+  const closeReview = () => {
+    setReviewState(null);
+    if (!refused.current) return;
+    refused.current = false;
+    onChanged?.();
+  };
+
   const handleApprove = async (inputs: Record<string, string>) => {
     if (!reviewState) return;
     const endpoint = isSubRun
       ? '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/approve'
       : '/dag-runs/{name}/{dagRunId}/steps/{stepName}/approve';
     const { error } = await client.POST(endpoint, {
-      params: {
-        path: getPathParams(reviewState.node.step.name),
-        query: { remoteNode },
-      },
+      params: reviewParams(reviewState.node),
       body: { inputs: Object.keys(inputs).length > 0 ? inputs : undefined },
     });
-    if (error) throw new Error(error.message);
-    onChanged?.();
+    settleReview(error);
   };
 
   const handlePushBack = async (inputs: Record<string, string>) => {
@@ -214,14 +235,10 @@ export function ApprovalTab({
       ? '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/push-back'
       : '/dag-runs/{name}/{dagRunId}/steps/{stepName}/push-back';
     const { error } = await client.POST(endpoint, {
-      params: {
-        path: getPathParams(reviewState.node.step.name),
-        query: { remoteNode },
-      },
+      params: reviewParams(reviewState.node),
       body: { inputs: Object.keys(inputs).length > 0 ? inputs : undefined },
     });
-    if (error) throw new Error(error.message);
-    onChanged?.();
+    settleReview(error);
   };
 
   if (waitingNodes.length === 0) {
@@ -244,28 +261,29 @@ export function ApprovalTab({
           canExecute={canExecute}
           onAction={(n, action) =>
             action === 'reject'
-              ? setRejectStep(n.step.name)
+              ? setRejectNode(n)
               : setReviewState({ node: n, action })
           }
         />
       ))}
 
       <RejectDAGRunDialog
-        open={rejectStep !== null}
+        open={rejectNode !== null}
         onOpenChange={(open) => {
-          if (!open) setRejectStep(null);
+          if (!open) setRejectNode(null);
         }}
         dagName={getPathParams('').name}
         dagRunId={getPathParams('').dagRunId}
         subDAGRunId={isSubRun ? dagRun.dagRunId : undefined}
-        stepName={rejectStep ?? ''}
+        stepName={rejectNode?.step.name ?? ''}
+        iteration={rejectNode?.approvalIteration ?? 0}
         onSettled={() => onChanged?.()}
       />
 
       {reviewState && (
         <StepReviewModal
           visible={!!reviewState}
-          dismissModal={() => setReviewState(null)}
+          dismissModal={closeReview}
           step={reviewState.node.step}
           pushBackHistory={reviewState.node.pushBackHistory}
           onApprove={

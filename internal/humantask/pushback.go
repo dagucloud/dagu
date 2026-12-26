@@ -115,7 +115,7 @@ func (s *Service) PushBack(ctx context.Context, request PushBackRequest) (PushBa
 		case node.Status != ir.NodeWaiting:
 			return nil
 		}
-		return checkExpectedIteration(request, node.ApprovalIteration)
+		return checkExpectedIteration(request.StepID, request.ExpectedIteration, node.ApprovalIteration)
 	})
 	repeated := errors.Is(err, errAlreadyDecided)
 	if err != nil && !repeated {
@@ -188,16 +188,16 @@ func (s *Service) repeatPushBack(
 
 // checkExpectedIteration rejects a request made for a review other than the
 // one at iteration.
-func checkExpectedIteration(request PushBackRequest, iteration int) error {
-	if request.ExpectedIteration == nil || *request.ExpectedIteration == iteration {
+func checkExpectedIteration(stepID string, expected *int, iteration int) error {
+	if expected == nil || *expected == iteration {
 		return nil
 	}
 	return errorf(
 		ErrorConflict,
 		"human task step %q is at push-back iteration %d, not %d",
-		request.StepID,
+		stepID,
 		iteration,
-		*request.ExpectedIteration,
+		*expected,
 	)
 }
 

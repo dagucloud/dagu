@@ -2344,8 +2344,12 @@ func runStepEntry(addr runAddress, node daguapi.Node) map[string]any {
 	}
 	// Only a waiting step is still holding the run for an operator.
 	if node.Status == daguapi.NodeStatusWaiting {
+		iteration := 0
+		if node.ApprovalIteration != nil {
+			iteration = *node.ApprovalIteration
+		}
 		if node.Step.HumanTask != nil {
-			entry["humanTask"] = humanTaskEntry(*node.Step.HumanTask)
+			entry["humanTask"] = humanTaskEntry(*node.Step.HumanTask, iteration)
 		}
 		waitsFor := chatWaitsFor(node)
 		if waitsFor != "" {
@@ -2353,7 +2357,7 @@ func runStepEntry(addr runAddress, node daguapi.Node) map[string]any {
 		}
 		// The gate of a chat step opens once its chat has ended.
 		if node.Step.Approval != nil && (waitsFor == "" || waitsFor == chatWaitsForApproval) {
-			entry["approval"] = approvalEntry(*node.Step.Approval)
+			entry["approval"] = approvalEntry(*node.Step.Approval, iteration)
 		}
 	}
 	var subRuns []map[string]any
@@ -2380,8 +2384,8 @@ func runStepEntry(addr runAddress, node daguapi.Node) map[string]any {
 
 // humanTaskEntry describes an open human task, including its normalized input
 // form when the task declares one.
-func humanTaskEntry(task daguapi.HumanTaskConfig) map[string]any {
-	entry := map[string]any{"prompt": task.Prompt}
+func humanTaskEntry(task daguapi.HumanTaskConfig, iteration int) map[string]any {
+	entry := map[string]any{"prompt": task.Prompt, "iteration": iteration}
 	if task.Form != nil && len(*task.Form) > 0 {
 		entry["form"] = *task.Form
 	}
@@ -2390,8 +2394,8 @@ func humanTaskEntry(task daguapi.HumanTaskConfig) map[string]any {
 
 // approvalEntry describes an approval gate holding a step, omitting the fields
 // the gate did not declare.
-func approvalEntry(approval daguapi.ApprovalConfig) map[string]any {
-	entry := map[string]any{}
+func approvalEntry(approval daguapi.ApprovalConfig, iteration int) map[string]any {
+	entry := map[string]any{"iteration": iteration}
 	if approval.Prompt != nil && *approval.Prompt != "" {
 		entry["prompt"] = *approval.Prompt
 	}

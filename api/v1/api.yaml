@@ -5181,6 +5181,7 @@ paths:
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunConcreteId"
         - $ref: "#/components/parameters/HumanTaskStepId"
+        - $ref: "#/components/parameters/ExpectedIteration"
       requestBody:
         required: true
         description: "Typed form input. The JSON request body is limited to 16 MiB."
@@ -5245,13 +5246,7 @@ paths:
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunConcreteId"
         - $ref: "#/components/parameters/HumanTaskStepId"
-        - name: expectedIteration
-          in: query
-          description: "Push-back iteration of the task the caller reviewed. When it differs from the task's current push-back iteration, the request fails with 409 and changes nothing."
-          required: false
-          schema:
-            type: integer
-            minimum: 0
+        - $ref: "#/components/parameters/ExpectedIteration"
       requestBody:
         required: true
         description: "Typed feedback input. The JSON request body is limited to 16 MiB."
@@ -6175,6 +6170,7 @@ paths:
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
+        - $ref: "#/components/parameters/ExpectedIteration"
       requestBody:
         required: false
         content:
@@ -6232,6 +6228,7 @@ paths:
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
+        - $ref: "#/components/parameters/ExpectedIteration"
       requestBody:
         required: false
         content:
@@ -6277,6 +6274,7 @@ paths:
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
+        - $ref: "#/components/parameters/ExpectedIteration"
       requestBody:
         required: false
         content:
@@ -7442,6 +7440,7 @@ paths:
             type: "string"
           description: "ID of the sub DAG-run containing the step to approve"
         - $ref: "#/components/parameters/StepName"
+        - $ref: "#/components/parameters/ExpectedIteration"
       requestBody:
         required: false
         content:
@@ -7493,6 +7492,7 @@ paths:
             type: "string"
           description: "ID of the sub DAG-run containing the step to reject"
         - $ref: "#/components/parameters/StepName"
+        - $ref: "#/components/parameters/ExpectedIteration"
       requestBody:
         required: false
         content:
@@ -7544,6 +7544,7 @@ paths:
             type: "string"
           description: "ID of the sub DAG-run containing the step to push back"
         - $ref: "#/components/parameters/StepName"
+        - $ref: "#/components/parameters/ExpectedIteration"
       requestBody:
         required: false
         content:
@@ -18315,6 +18316,15 @@ components:
         type: string
         pattern: "^[A-Za-z][A-Za-z0-9_]*$"
         maxLength: 40
+
+    ExpectedIteration:
+      name: expectedIteration
+      in: query
+      description: "The approvalIteration of the waiting step that the caller reviewed. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing."
+      required: false
+      schema:
+        type: integer
+        minimum: 0
 
     ArtifactPath:
       name: path

@@ -130,6 +130,13 @@ steps:
 		iteration := steps["revise"].ApprovalIteration
 		return iteration != nil && *iteration == 1 && steps["revise"].Status == api.NodeStatus(ir.NodeWaiting)
 	}, 20*time.Second, 50*time.Millisecond)
+	// A page that still shows the review before the push back decides nothing.
+	for _, decision := range []string{"approve", "reject", "push-back"} {
+		code, body = run.decide(t, "", "revise", decision+"?expectedIteration=0", nil)
+		require.Equal(t, http.StatusConflict, code, decision)
+		require.Contains(t, body, "Step revise has changed since you read it: it is at iteration 1, not 0")
+	}
+	run.await(t, ir.NodeWaiting, "revise")
 	code, body = run.decide(t, "", "wide", "push-back", nil)
 	require.Equal(t, http.StatusBadRequest, code)
 	require.Contains(t, body, "step wide cannot be pushed back before step long ends")
@@ -143,7 +150,7 @@ steps:
 	require.Contains(t, complete(3), `"alreadyCompleted":true`)
 
 	run.await(t, ir.NodeRunning, "long")
-	run.requireDecided(t, "", "revise", "approve", nil)
+	run.requireDecided(t, "", "revise", "approve?expectedIteration=1", nil)
 	want := []string{"base", "token-real", "draft-", "draft-shorter", "count-3"}
 	dir.requireRan(t, want...)
 

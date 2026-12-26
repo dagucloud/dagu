@@ -829,6 +829,16 @@ func TestExecuteDecisionErrors(t *testing.T) {
 			code:      "conflict",
 		},
 		{
+			name:      "other iteration of an approval",
+			arguments: map[string]any{"action": "approve", "stepName": "deploy_gate", "inputs": map[string]any{"ticket": "CHG-1"}, "expectedIteration": 1},
+			code:      "conflict",
+		},
+		{
+			name:      "other iteration of a human task",
+			arguments: map[string]any{"action": "approve", "stepName": "release_review", "inputs": map[string]any{"environment": "production"}, "expectedIteration": 1},
+			code:      "conflict",
+		},
+		{
 			name:      "missing required approval input",
 			arguments: map[string]any{"action": "approve", "stepName": "deploy_gate"},
 			code:      "invalid_tool_input",

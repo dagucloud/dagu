@@ -150,7 +150,7 @@ func TestReadWaitingChatStep(t *testing.T) {
 	failed, output := fixture.decide(t, context.Background(), map[string]any{"action": executeActionEndChat, "stepName": "plan"})
 	require.False(t, failed, output)
 	plan = fixture.readStep(t, "plan")
-	require.Equal(t, map[string]any{"prompt": "Proceed with this plan?"}, plan["approval"])
+	require.Equal(t, map[string]any{"prompt": "Proceed with this plan?", "iteration": 0}, plan["approval"])
 	chat, ok := plan["chat"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "approval", chat["waitingFor"])

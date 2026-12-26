@@ -357,6 +357,7 @@ dagu human-task complete [flags] <root-dag-name>
 | `--step` | Yes | Explicit human-task step ID. |
 | `--input key=value` | No | One string input; repeat for multiple properties. |
 | `--inputs-json object` | No | One typed JSON input object. |
+| `--expected-iteration n` | No | Push-back iteration of the task the operator reviewed. |
 
 Rules:
 
@@ -454,6 +455,10 @@ Rules:
 
 - Repeating completion with the same canonical input exits zero.
 - An identical repeat does not change completion input or outputs.
+- A completion with `--expected-iteration` of a task that is not completed fails
+  with a conflict and changes nothing when the task is at another push-back
+  iteration. Once the task is completed, the flag does not change what a repeat
+  does.
 - Repeating completion with different canonical input fails with a conflict.
 - Two concurrent commands with the same canonical input both exit zero and
   converge on one completion.
@@ -818,6 +823,8 @@ Completion diagnostics must contain the listed information:
 | Coercion or form validation | step ID, property name, and expected type or failed keyword |
 | Acknowledgement input | step ID and `does not accept input` |
 | Size limit | step ID and `maximum size` |
+| Invalid expected iteration | `--expected-iteration` |
+| Iteration mismatch | step ID, `iteration`, and the task's push-back iteration |
 | Different prior input | step ID and `different input` |
 | Concurrent run mutation | step ID and `changed` |
 | Resume queueing failure after completion | step ID, `completed`, and `could not be queued for resume` |
@@ -834,8 +841,6 @@ They also contain:
 | Failure class | Required diagnostic content |
 | --- | --- |
 | Push-back not configured | step ID and `push_back` |
-| Invalid expected iteration | `--expected-iteration` |
-| Iteration mismatch | step ID, `iteration`, and the task's push-back iteration |
 | Completed task | step ID and `already completed` |
 | Different prior feedback | step ID and `different feedback` |
 | Resume queueing failure | step ID, `pushed back`, and `could not be queued for resume` |

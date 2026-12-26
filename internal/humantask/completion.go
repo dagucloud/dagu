@@ -44,7 +44,7 @@ func (s *Service) Complete(ctx context.Context, request CompleteRequest) (Result
 	updated, running, err := s.decide(ctx, target, decision, request.CompletedBy, func(node *ir.Node) error {
 		switch {
 		case !nodeCompleted(node):
-			return nil
+			return checkExpectedIteration(request.StepID, request.ExpectedIteration, node.ApprovalIteration)
 		case !bytes.Equal(node.HumanTaskInput, completion.Canonical):
 			return errorf(ErrorConflict, "human task step %q was already completed with different input", request.StepID)
 		}
