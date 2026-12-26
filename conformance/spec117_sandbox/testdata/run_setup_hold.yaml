@@ -1,0 +1,8 @@
+working_dir: .
+sandbox:
+  name: conformance-setup
+  image: mirror.gcr.io/library/alpine:3.22
+  setup: while [ ! -e /root/go ]; do sleep 0.1; done
+steps:
+  - id: use
+    run: echo command ran

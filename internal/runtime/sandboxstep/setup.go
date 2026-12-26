@@ -20,9 +20,16 @@ import (
 // chosen shell does, in runtime.SandboxDefaultShell with -e, which stops at
 // the first command that fails, and in /root with the variables of the
 // image, as a shell of a person does. The log of the step says when it
-// waits and runs, with its output, and the error of a setup that failed
-// ends with its output.
+// waits and runs, with its output. Its error wraps runtime.ErrSandboxSetup,
+// and ends with the output of a setup that ran.
 func (s *Sandbox) setup(ctx context.Context, script string) error {
+	if err := s.runSetup(ctx, script); err != nil {
+		return fmt.Errorf("%w: %w", runtime.ErrSandboxSetup, err)
+	}
+	return nil
+}
+
+func (s *Sandbox) runSetup(ctx context.Context, script string) error {
 	cmd, err := s.box.Shell(ctx, nil, nil, runtime.SandboxDefaultShell, "-e", "-c", script)
 	if err != nil {
 		return err
@@ -52,11 +59,14 @@ func (s *Sandbox) setup(ctx context.Context, script string) error {
 			_, _ = fmt.Fprintln(s.log, "Another step ran the same setup.")
 		}
 		return nil
+	case err != nil && waited && began.IsZero() && ctx.Err() != nil:
+		// The step ended, by a timeout or a stop, while the setup waited.
+		return fmt.Errorf("the step waited for the setup of another step: %w", err)
 	case err != nil:
 		if tail := out.Tail(); tail != "" {
-			return fmt.Errorf("the setup of the sandbox failed: %w\nrecent output of the setup (tail):\n%s", err, tail)
+			return fmt.Errorf("%w\nrecent output of the setup (tail):\n%s", err, tail)
 		}
-		return fmt.Errorf("the setup of the sandbox failed: %w", err)
+		return err
 	}
 	_, _ = fmt.Fprintf(s.log, "The setup of the sandbox ended after %s.\n", time.Since(began).Round(time.Millisecond))
 	return nil

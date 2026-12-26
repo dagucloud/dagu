@@ -5,6 +5,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 
@@ -14,6 +15,11 @@ import (
 // MaxSandboxRefusals bounds the refused destinations that the log of a step
 // names, and that its record keeps (Spec 117, "Network").
 const MaxSandboxRefusals = 100
+
+// ErrSandboxSetup is the error of a step whose sandbox setup failed, or did
+// not end before the step did (Spec 117, "Setup"). A step that timed out
+// keeps it in its error.
+var ErrSandboxSetup = errors.New("the setup of the sandbox failed")
 
 // SandboxRecord records what one attempt of a sandboxed step shows of its
 // sandbox in the details of the step (Spec 117, "UI and REST API"). The

@@ -65,7 +65,7 @@ sandbox:
 
 - Before a step's command, Dagu runs `setup` in the sandbox as root with `/bin/sh -e`, which stops at the first command that fails, unless the sandbox ran the same text before. A changed text runs on top of what is there. DAGs that share a name can have different texts, which add to each other.
 - It starts in `/root` with the variables of the image alone: it sees no folder of the host, no secret, and no variable of the DAG or the step. It is literal: a `$` is for its shell. An empty `setup` is an error; remove the key instead.
-- One setup runs in a sandbox at a time. The step's log has its output, says how long it took, and says when a step waits for another's. Its time counts toward the step's `timeout_sec`.
+- One setup runs in a sandbox at a time. The step's log has its output, says how long it took, and says when a step waits for another's. Its time, and the wait, count toward the step's `timeout_sec`; the error of a step that times out then names the setup.
 - A setup that fails fails the step before its command, with the end of its output, and runs again at the next step. After `dagu sandbox rm`, or when a sandbox comes back without its last changes, it runs again. A sandbox without a name runs it in each run.
 - Install the packages of a project, such as `npm ci`, in a step: it sees the working directory, and runs again when the lockfile changes.
 

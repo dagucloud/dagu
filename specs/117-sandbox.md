@@ -284,12 +284,15 @@ sandbox needs, also on another host and after `dagu sandbox rm`.
   whose text ran waits for none, and a step that waits goes on once its text ran.
 - The error output of the step that runs the script has its output as it comes,
   after a line that says that the script runs, and before one that says how long
-  it took. Its time counts toward the timeout of the step. A stop or a timeout of
-  the step ends it.
-- When the script fails, or ends with a stop or a timeout, the step fails before its
-  command runs. Its error ends with the last lines of the output of the script. The
-  text has not run then, so the next step that has it, a retry included, runs it
-  again.
+  it took. The time of the script, and of the wait for another, counts toward the
+  timeout of the step.
+- When the script fails, the step fails before its command runs, and its error
+  ends with the last lines of the output of the script. A timeout of the step ends
+  the script, or the wait for another. The error of the step then says after the
+  timeout that the setup failed, with the last lines of the output of the script,
+  or that the step waited for the setup of another step. A stop of the step ends
+  the script or the wait too. In each case the text has not run, so the next step
+  that has it, a retry included, runs it again.
 - Dagu records that a text ran with the files of the sandbox, once what the script
   wrote is kept. If it cannot, the log of the step says why, and the next step
   that has the text runs it again. A sandbox that comes back without changes of
@@ -1052,6 +1055,9 @@ Cases for conformance tests:
 | Two steps of one `setup` start at once | The script runs once, and the log of the other step says that it waits |
 | `setup` prints its variables, and reads a file of the working directory | No variable of the step, and no file |
 | `setup` fails, and is then repaired | The step fails before its command with the output of the script; the repaired text runs in the next run |
+| A step times out while it waits for the `setup` of another step | Its error says that it timed out and that it waited for the setup of another step; its text runs in the next run |
+| A step times out while its `setup` runs | Its error says that it timed out, and ends with the output of the script; the script runs again in the next run |
+| A step is stopped while its `setup` runs | The step stops before its command; the script runs again in the next run |
 | `dagu sandbox rm`, then a step with `setup` | The script runs again |
 | Two runs use a sandbox without a name with `setup` | The script runs in each |
 | `setup: ""` | `dagu validate` fails, and says to remove the key |

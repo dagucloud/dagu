@@ -9,8 +9,11 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/conformance/harness"
 )
 
 // Lines of the log of a step about the setup of its sandbox.
@@ -20,6 +23,22 @@ const (
 	setupWaits = "Another step runs a setup in the sandbox. This step waits until it ends.\n"
 	setupRan   = "Another step ran the same setup.\n"
 )
+
+// awaitLogs waits until the error output of a step of the run of file that
+// run started holds want.
+func (h sandboxHost) awaitLogs(t *testing.T, file string, run *harness.Process, want string) {
+	t.Helper()
+	awaitText(t, func() string {
+		if h.dagu.RunWithEnv(h.env, "status", file).ExitCode() != 0 {
+			return "" // the run has not begun
+		}
+		var logs strings.Builder
+		for _, s := range h.steps(t, file) {
+			logs.WriteString(s.Stderr)
+		}
+		return logs.String()
+	}, want, run.Done())
+}
 
 // The setup of a named sandbox runs once, as root in /root, before the
 // command of the first step, and its output is in the log of that step. It
@@ -114,13 +133,7 @@ func TestSandboxSetupWaits(t *testing.T) {
 	const file = "run_setup_waits.yaml"
 	h := newSandboxHost(t)
 	run := h.dagu.StartWithEnv(h.env, "start", file)
-	awaitText(t, func() string {
-		if h.dagu.RunWithEnv(h.env, "status", file).ExitCode() != 0 {
-			return "" // the run has not begun
-		}
-		steps := h.steps(t, file)
-		return steps["one"].Stderr + steps["two"].Stderr
-	}, setupWaits, run.Done())
+	h.awaitLogs(t, file, run, setupWaits)
 	h.dagu.RunWithEnv(h.env, "sandbox", "shell", "conformance-setup", "--", "touch", "/root/go").ExpectExitCode(0)
 	require.Equal(t, 0, run.ExitCode(), run.FailureOutput())
 
@@ -170,6 +183,60 @@ steps:
 	use := h.run(t, 0, "run_setup_fails.yaml")["use"]
 	require.Equal(t, "command ran\n", use.Stdout)
 	require.Contains(t, use.Stderr, setupRuns+"2\n")
+}
+
+// A timeout of a step ends its wait for the setup of another step, and its
+// own setup. The error of the step names the setup after the timeout, and
+// the text runs again in the next run.
+func TestSandboxSetupTimeout(t *testing.T) {
+	t.Parallel()
+
+	const file = "run_setup_timeout.yaml"
+	h := newSandboxHost(t)
+	hold := h.dagu.StartWithEnv(h.env, "start", "run_setup_hold.yaml")
+	h.awaitLogs(t, "run_setup_hold.yaml", hold, setupRuns)
+	waited := h.run(t, 1, file)["use"]
+	require.Equal(t, "failed", waited.Status)
+	require.Contains(t, waited.Error, "step timed out after ")
+	require.Contains(t, waited.Error, "\nthe setup of the sandbox failed: the step waited for the setup of another step")
+	require.Contains(t, waited.Stderr, setupWaits)
+	require.NotContains(t, waited.Stderr, setupRuns)
+	h.dagu.RunWithEnv(h.env, "sandbox", "shell", "conformance-setup", "--", "touch", "/root/go").ExpectExitCode(0)
+	require.Equal(t, 0, hold.ExitCode(), hold.FailureOutput())
+
+	for range 2 {
+		use := h.run(t, 1, file)["use"]
+		require.Equal(t, "failed", use.Status)
+		require.Contains(t, use.Error, "step timed out after ")
+		require.Contains(t, use.Error, "\nthe setup of the sandbox failed: signal: SIGKILL\nrecent output of the setup (tail):\nbegan")
+		require.Contains(t, use.Stderr, setupRuns+"began\n")
+		require.Empty(t, use.Stdout)
+	}
+}
+
+// A stop of a step ends its setup, and the step stops before its command.
+// The text runs again in the next run.
+func TestSandboxSetupStop(t *testing.T) {
+	t.Parallel()
+
+	const file = "run_setup_stop.yaml"
+	h := newSandboxHost(t)
+	run := h.dagu.StartWithEnv(h.env, "start", file)
+	h.awaitLogs(t, file, run, setupRuns)
+	h.dagu.RunWithEnv(h.env, "stop", file).ExpectExitCode(0)
+	select {
+	case <-run.Done():
+	case <-time.After(sandboxCommandTimeout):
+		t.Fatal("the run did not end after the stop")
+	}
+	use := h.steps(t, file)["use"]
+	require.Equal(t, "aborted", use.Status)
+	require.Empty(t, use.Stdout)
+
+	h.dagu.RunWithEnv(h.env, "sandbox", "shell", "conformance-setup", "--", "touch", "/root/go").ExpectExitCode(0)
+	use = h.run(t, 0, file)["use"]
+	require.Equal(t, "ran\nran\n", use.Stdout)
+	require.Contains(t, use.Stderr, setupRuns)
 }
 
 // A sandbox without a name runs its setup in each run.
