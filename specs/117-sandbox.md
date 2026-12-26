@@ -614,8 +614,9 @@ that the reference named last. It checks the content against its digest. It runs
 program of the image on the host.
 
 The step's log names the reference and the digest when a sandbox is made. It says
-that a pull is running, and from time to time how much of it is downloaded. A step
-that waits for the pull of another step says that it waits.
+that a pull is running, and from time to time how much of it is downloaded. Each
+step that waits for the sandbox says so, not only the one that came first. A step
+whose image another sandbox pulls says that it waits for that.
 
 ### Hosts
 

@@ -146,7 +146,10 @@ type owner struct {
 	atLimit chan struct{}
 	leases  map[string]*lease
 	// queue holds the leases that wait, in the order they came.
-	queue   []*lease
+	queue []*lease
+	// pulling is the pull of the image of a new sandbox, which runs outside
+	// the loop, if any. Every lease waits for it.
+	pulling *pull
 	retired bool
 	// size is what the size file holds, as the owner last wrote it, or -1.
 	size int64
@@ -166,6 +169,23 @@ type owner struct {
 	// is in it from its request until it ends.
 	mu       sync.Mutex
 	sessions map[*session]struct{}
+}
+
+// pull gets the image of a new sandbox outside the loop, since a download
+// can take minutes.
+type pull struct {
+	// lease is the one that makes the sandbox, with the settings want, in
+	// the space disk of the host.
+	lease *lease
+	want  settings
+	disk  space
+	// again is true for a pull that follows one whose image is gone.
+	again bool
+	// note is what the pull told the leases as it began, for those that
+	// come later.
+	note string
+	// done is closed once the pull no longer runs.
+	done chan struct{}
 }
 
 // save is a save of the files of the sandbox that runs outside the loop,
@@ -338,6 +358,10 @@ func (o *owner) serve() error {
 		o.cleanup(o.cfg.Limits)
 	}()
 	defer func() {
+		if o.pulling != nil {
+			// The end canceled it, and it removes what it downloaded.
+			<-o.pulling.done
+		}
 		<-o.cleaned
 		o.cleanup(o.limits)
 	}()
@@ -448,16 +472,19 @@ func (o *owner) enqueue(l *lease) {
 	o.setLimits(l.req.Limits)
 	o.programs = l.req.Programs
 	o.queue = append(o.queue, l)
+	if o.pulling != nil && o.pulling.note != "" {
+		o.note(l, o.pulling.note)
+	}
 	o.advance()
 }
 
 // advance grants the leases in the queue in their order. A lease with
 // other settings than the sandbox waits until the sandbox is idle, and
-// those after it wait too. While the sandbox ends at its memory limit,
-// every lease waits until it ended, and while it waits for a place among
-// those that run on the host, until it has one.
+// those after it wait too. Every lease waits while a new sandbox gets its
+// image, while the sandbox ends at its memory limit, and while it waits for
+// a place among those that run on the host.
 func (o *owner) advance() {
-	if o.ending() {
+	if o.pulling != nil || o.ending() {
 		return
 	}
 	for len(o.queue) > 0 {
@@ -471,7 +498,17 @@ func (o *owner) advance() {
 			o.refuse(l, err)
 			continue
 		}
-		if o.record == nil || !o.record.Settings.equal(want) {
+		if o.record == nil {
+			disk, err := o.spaceFor(l)
+			if err != nil {
+				o.refuse(l, err)
+				continue
+			}
+			// The sandbox is made, and this continues, once it ends.
+			o.startPull(&pull{lease: l, want: want, disk: disk})
+			return
+		}
+		if !o.record.Settings.equal(want) {
 			if len(o.leases) > 0 {
 				o.tellWaiting(l)
 				return
@@ -567,97 +604,137 @@ func user(l *lease) string {
 	return "step"
 }
 
-// change gives the idle sandbox the settings want of l: it makes a
-// sandbox that the folder does not hold, and restarts one with its files.
+// change restarts the idle sandbox with the settings want of l, and keeps
+// its files.
 func (o *owner) change(l *lease, want settings) error {
-	if o.record != nil {
-		// run tells l of a save that failed, which stop recorded.
-		_ = o.stop()
-		if err := o.writeRecord(record{Settings: want, Digest: o.record.Digest}); err != nil {
-			return err
-		}
-		with := "the settings of this step"
-		if l.req.Shell {
-			// A shell changes nothing but what the host denies.
-			with = "the sandbox.deny_network that this host has now"
-		}
-		o.note(l, fmt.Sprintf("Dagu restarts the sandbox with %s, and keeps its files.", with))
-		return nil
-	}
-	images, err := image.Open(o.cfg.Images, l.req.Limits.MaxDisk)
-	if err != nil {
+	// run tells l of a save that failed, which stop recorded.
+	_ = o.stop()
+	if err := o.writeRecord(record{Settings: want, Digest: o.record.Digest}); err != nil {
 		return err
 	}
-	disk := space{host: o.cfg.Host, images: images, limits: l.req.Limits, ns: o.cfg.Namespace}
+	with := "the settings of this step"
+	if l.req.Shell {
+		// A shell changes nothing but what the host denies.
+		with = "the sandbox.deny_network that this host has now"
+	}
+	o.note(l, fmt.Sprintf("Dagu restarts the sandbox with %s, and keeps its files.", with))
+	return nil
+}
+
+// spaceFor returns the space of the host under the limits of l.
+func (o *owner) spaceFor(l *lease) (space, error) {
+	images, err := image.Open(o.cfg.Images, l.req.Limits.MaxDisk)
+	if err != nil {
+		return space{}, err
+	}
+	return space{host: o.cfg.Host, images: images, limits: l.req.Limits, ns: o.cfg.Namespace}, nil
+}
+
+// startPull starts p, which pullEnded follows.
+func (o *owner) startPull(p *pull) {
+	p.done = make(chan struct{})
+	o.pulling = p
+	go func() {
+		defer close(p.done)
+		img, err := o.pullImage(p)
+		o.do(func() { o.pullEnded(p, img, err) })
+	}()
+}
+
+// pullImage makes space for the image of p and gets it, outside the loop.
+// It tells each lease that waits how far it is.
+func (o *owner) pullImage(p *pull) (image.Image, error) {
+	ctx, ref := p.lease.ctx, p.want.Image
 	// Before an image is added, the space in use goes below max_disk. The
 	// files of this sandbox count no more: they go once the image is there.
 	// A stored image of the step stays, which Get would pull again.
-	err = withDiskLock(l.ctx, o.cfg.Host, func() error {
+	err := withDiskLock(ctx, o.cfg.Host, func() error {
 		var keep digest.Digest
-		if img, err := images.Find(want.Image); err == nil {
+		if img, err := p.disk.images.Find(ref); err == nil {
 			keep = img.Digest
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("get the image %s: %w", want.Image, err)
+			return fmt.Errorf("get the image %s: %w", ref, err)
 		}
-		u, err := disk.usage(o.cfg.Dir)
+		u, err := p.disk.usage(o.cfg.Dir)
 		if err == nil {
-			err = disk.fit(l.ctx, u, keep)
+			err = p.disk.fit(ctx, u, keep)
 		}
 		return err
 	})
 	if err != nil {
-		return err
+		return image.Image{}, err
 	}
-	// A cleanup can delete a stored image for its age between Get and the
-	// lock, but not one that Get just pulled, unless for space.
-	for attempt := 0; ; attempt++ {
-		img, err := images.Get(l.ctx, want.Image, image.PullOptions{
-			Login: l.req.Login,
-			OnPull: func(p image.Pull) {
-				format := "Dagu pulls %s (%s, %s)."
-				if p.Waits {
-					format = "Dagu already pulls %s (%s, %s) for another step or shell. This one waits."
-				}
-				o.note(l, fmt.Sprintf(format, p.Reference, p.Digest, sandbox.FormatSize(p.Size)))
-			},
-			OnProgress: func(text string) { o.note(l, text) },
-		})
-		if err != nil {
-			return fmt.Errorf("get the image %s: %w", want.Image, err)
-		}
-		err = withDiskLock(l.ctx, o.cfg.Host, func() error {
-			if err := images.Touch(img.Digest); err != nil {
-				return err
+	img, err := p.disk.images.Get(ctx, ref, image.PullOptions{
+		Login: p.lease.req.Login,
+		OnPull: func(i image.Pull) {
+			format := "Dagu pulls %s (%s, %s)."
+			if i.Waits {
+				format = "Another sandbox pulls or deletes %s (%s, %s). Dagu waits until that is done."
 			}
-			// The new sandbox takes nothing of one that the folder held
-			// before.
-			if err := removeFiles(o.cfg.Dir); err != nil {
-				return err
-			}
-			o.unsaved = false
-			u, err := disk.usage("")
-			if err == nil {
-				err = disk.fit(l.ctx, u, img.Digest)
-			}
-			if err == nil {
-				return o.makeFrom(l, want, img)
-			}
-			if u != nil && u.needs[img.Digest] == 0 {
-				// No sandbox needs the image that does not fit.
-				err = errors.Join(err, images.Delete(l.ctx, img.Digest))
-			}
-			return err
-		})
-		if errors.Is(err, fs.ErrNotExist) && attempt == 0 {
-			continue
-		}
-		return err
+			text := fmt.Sprintf(format, i.Reference, i.Digest, sandbox.FormatSize(i.Size))
+			o.do(func() {
+				p.note = text
+				o.noteAll(text)
+			})
+		},
+		OnProgress: func(text string) { o.do(func() { o.noteAll(text) }) },
+	})
+	if err != nil {
+		return image.Image{}, fmt.Errorf("get the image %s: %w", ref, err)
 	}
+	return img, nil
 }
 
-// makeFrom records that the image img makes the files of the sandbox, with
+// pullEnded makes the sandbox of p from img, unless the pull failed with
+// err, and grants the leases that waited.
+func (o *owner) pullEnded(p *pull, img image.Image, err error) {
+	o.pulling = nil
+	if err == nil {
+		err = o.makeFrom(p, img)
+		if errors.Is(err, fs.ErrNotExist) && !p.again {
+			// A cleanup can delete a stored image for its age before
+			// makeFrom has the lock, but not one that was just pulled,
+			// unless for space.
+			o.startPull(&pull{lease: p.lease, want: p.want, disk: p.disk, again: true})
+			return
+		}
+	}
+	if err != nil {
+		o.refuse(p.lease, err)
+	}
+	o.advance()
+}
+
+// makeFrom makes the sandbox of p from the image img.
+func (o *owner) makeFrom(p *pull, img image.Image) error {
+	ctx := p.lease.ctx
+	return withDiskLock(ctx, o.cfg.Host, func() error {
+		if err := p.disk.images.Touch(img.Digest); err != nil {
+			return err
+		}
+		// The new sandbox takes nothing of one that the folder held before.
+		if err := removeFiles(o.cfg.Dir); err != nil {
+			return err
+		}
+		o.unsaved = false
+		u, err := p.disk.usage("")
+		if err == nil {
+			err = p.disk.fit(ctx, u, img.Digest)
+		}
+		if err == nil {
+			return o.recordFrom(p.lease, p.want, img)
+		}
+		if u != nil && u.needs[img.Digest] == 0 {
+			// No sandbox needs the image that does not fit.
+			err = errors.Join(err, p.disk.images.Delete(ctx, img.Digest))
+		}
+		return err
+	})
+}
+
+// recordFrom records that the image img makes the files of the sandbox, with
 // the settings want of l.
-func (o *owner) makeFrom(l *lease, want settings, img image.Image) error {
+func (o *owner) recordFrom(l *lease, want settings, img image.Image) error {
 	if err := o.writeRecord(record{Settings: want, Digest: img.Digest}); err != nil {
 		return err
 	}
@@ -916,6 +993,13 @@ func (o *owner) refuse(l *lease, err error) {
 
 func (o *owner) note(l *lease, text string) {
 	o.reply(l, reply{Note: text})
+}
+
+// noteAll tells text to each lease that waits.
+func (o *owner) noteAll(text string) {
+	for _, l := range o.queue {
+		o.note(l, text)
+	}
 }
 
 // reply sends rep to the client of l. A client that is gone ends its lease
