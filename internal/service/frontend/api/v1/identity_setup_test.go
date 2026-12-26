@@ -597,7 +597,16 @@ func TestDAGIdentityErrorCode(t *testing.T) {
 	var plain api.GetDAGDetails200JSONResponse
 	get("plain", &plain)
 	assert.Nil(t, plain.Dag.IdentityErrorCode)
-	assert.False(t, license.HasServerID(file.LicenseDir(server.Config)))
+	licenseDir := file.LicenseDir(server.Config)
+	assert.False(t, license.HasServerID(licenseDir))
+
+	// An activation that cannot be read does not tell that there is none.
+	require.NoError(t, os.MkdirAll(licenseDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(licenseDir, "activation.json"), []byte("{"), 0o600))
+	var unknown api.GetDAGDetails200JSONResponse
+	get("nightly", &unknown)
+	assert.NotNil(t, unknown.Dag.Identities)
+	assert.Nil(t, unknown.Dag.IdentityErrorCode)
 }
 
 // A server that cannot read its server ID signs nothing and changes no key. Only
