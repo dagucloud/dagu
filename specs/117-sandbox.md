@@ -1036,7 +1036,7 @@ steps:
 ```
 
 An npm workspace that the host installed for macOS. The sandbox installs it for
-Linux beside each `package.json`, and the host's installs stay as they were:
+Linux in folders of its own, and the host's installs stay as they were:
 
 ```yaml
 working_dir: ~/src/shop
@@ -1045,6 +1045,7 @@ steps:
   - id: install
     run: npm ci
   - id: test
+    depends: install
     run: npm test --workspaces
 ```
 
