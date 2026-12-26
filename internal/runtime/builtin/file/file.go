@@ -490,7 +490,13 @@ func (e *executorImpl) listEntries(root string) ([]pathInfo, error) {
 	}
 
 	if e.cfg.Recursive {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+		// WalkDir does not descend into a root that is a symbolic link.
+		resolved, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return nil, err
+		}
+		root = resolved
+		err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
