@@ -126,6 +126,17 @@ func TestRefusedShortfallOfNamespaceRefusal(t *testing.T) {
 	}
 }
 
+// A run with a held step needs a worker that keeps it from starting. A stored
+// status can have empty entries among its nodes.
+func TestHeldRunNeedsHoldWorker(t *testing.T) {
+	t.Parallel()
+
+	held := &ir.DAGRunStatus{Nodes: []*ir.Node{nil, {Status: ir.NodeOnHold, Hold: &ir.StepHold{By: "alice"}}}}
+	assert.Equal(t, []string{spec.ConnectionConsumerHold}, queue.NewWorkerNeed(&ir.DAG{}, held, "", false).Consumers)
+	free := &ir.DAGRunStatus{Nodes: []*ir.Node{nil, {}}}
+	assert.Empty(t, queue.NewWorkerNeed(&ir.DAG{}, free, "", false).Consumers)
+}
+
 // A queued run names one thing that its matching workers lack, and connections
 // only when a consumer that needs one is missing.
 func TestShortfallNamesWhatWorkersLack(t *testing.T) {
