@@ -92,12 +92,14 @@ func SignOut(ctx context.Context, host Host, ns Namespace, cli string) error {
 	if err != nil {
 		return err
 	}
-	signedIn, err := removeSignIns(ctx, host, dir, in.Files)
-	if err != nil {
+	// The pending sign-ins go first: one that ends meanwhile either finds
+	// its credential gone, or has already moved it into the folder of the
+	// sign-in, which goes next.
+	if _, err := removeSignIns(ctx, host, dir+pendingSuffix, nil); err != nil {
 		return err
 	}
-	// A sign-in that a crash cut off left its folder there.
-	if _, err := removeSignIns(ctx, host, dir+pendingSuffix, nil); err != nil {
+	signedIn, err := removeSignIns(ctx, host, dir, in.Files)
+	if err != nil {
 		return err
 	}
 	return foundIf(signedIn)
