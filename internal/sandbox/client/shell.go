@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package owner
+package client
 
 import (
 	"cmp"
@@ -13,6 +13,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 )
 
 // SandboxVariable is the variable, set to 1, that tells a program that it
@@ -42,7 +43,7 @@ exec "$shell"`
 
 // ShellRequest asks for a named sandbox for a shell of a person.
 type ShellRequest struct {
-	Namespace Namespace
+	Namespace storage.Namespace
 	Name      string
 	// Image is the image of a sandbox that OpenShell makes, or empty for
 	// the default. A sandbox of another image is refused.
@@ -61,7 +62,7 @@ type ShellRequest struct {
 // step. Like a step, the shell is refused when the memory of the sandbox
 // is over sandbox.max_memory. It marks the sandbox kept before it returns,
 // which Dagu then never deletes by itself.
-func OpenShell(ctx context.Context, host Host, req ShellRequest) (*Sandbox, error) {
+func OpenShell(ctx context.Context, host storage.Host, req ShellRequest) (*Sandbox, error) {
 	sb := ir.DefaultSandbox()
 	sb.Name, sb.Image = req.Name, req.Image
 	return open(ctx, host, Request{Namespace: req.Namespace, Sandbox: sb, Login: req.Login, Log: req.Log}, true)

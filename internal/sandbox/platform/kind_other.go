@@ -3,7 +3,7 @@
 
 //go:build !linux && !darwin
 
-package owner
+package platform
 
 import (
 	"fmt"
@@ -22,6 +22,6 @@ func unsupported() error {
 	return errUnsupported
 }
 
-func systemKind(string) (kind, error) {
+func systemKind(string) (Kind, error) {
 	return nil, errUnsupported
 }

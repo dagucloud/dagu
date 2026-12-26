@@ -17,7 +17,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/platform"
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/service/worker"
@@ -198,9 +199,9 @@ func runWorker(ctx *Context, _ []string) error {
 	// The worker runs sandboxed steps once its host can start a sandbox. On
 	// a host where Dagu never starts one, as in a container or on Windows,
 	// it takes no such run and says nothing of it.
-	if owner.Unsupported() == nil {
+	if platform.Unsupported() == nil {
 		host := sandboxstep.HostOf(ctx.Config)
-		w.SetSandboxCheck(func() error { return owner.Check(host) })
+		w.SetSandboxCheck(func() error { return client.Check(host) })
 		// The server manages the named sandboxes of this host through the
 		// worker. The ID of their folder names the host, so that workers
 		// that share the folder, or restart, are one host to the server.

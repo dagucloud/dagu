@@ -20,7 +20,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
 
@@ -40,7 +41,7 @@ type sandboxHostStub struct {
 
 func (h *sandboxHostStub) ID() (string, error) { return "server-id", nil }
 
-func (h *sandboxHostStub) List(ctx context.Context) ([]owner.Info, error) {
+func (h *sandboxHostStub) List(ctx context.Context) ([]storage.Info, error) {
 	if h.stalls {
 		<-ctx.Done()
 		return nil, frontendapi.ErrSandboxAnswerLost
@@ -48,27 +49,27 @@ func (h *sandboxHostStub) List(ctx context.Context) ([]owner.Info, error) {
 	if h.listErr != nil {
 		return nil, h.listErr
 	}
-	var infos []owner.Info
+	var infos []storage.Info
 	for _, name := range h.names {
-		infos = append(infos, owner.Info{Name: name, Namespace: owner.Namespace{Name: "default"}})
+		infos = append(infos, storage.Info{Name: name, Namespace: storage.Namespace{Name: "default"}})
 	}
 	return infos, nil
 }
 
-func (h *sandboxHostStub) Stop(_ context.Context, _ owner.Namespace, name string) (owner.Ending, error) {
+func (h *sandboxHostStub) Stop(_ context.Context, _ storage.Namespace, name string) (client.Ending, error) {
 	return h.act("stop", name)
 }
 
-func (h *sandboxHostStub) Delete(_ context.Context, _ owner.Namespace, name string) (owner.Ending, error) {
+func (h *sandboxHostStub) Delete(_ context.Context, _ storage.Namespace, name string) (client.Ending, error) {
 	return h.act("delete", name)
 }
 
-func (h *sandboxHostStub) act(action, name string) (owner.Ending, error) {
+func (h *sandboxHostStub) act(action, name string) (client.Ending, error) {
 	switch {
 	case !slices.Contains(h.names, name):
-		return nil, owner.ErrNotFound
+		return nil, storage.ErrNotFound
 	case name == "busy":
-		return nil, fmt.Errorf("%w: a step of etl runs in it", owner.ErrInUse)
+		return nil, fmt.Errorf("%w: a step of etl runs in it", client.ErrInUse)
 	}
 	h.actions = append(h.actions, action+" "+name)
 	end := time.Now()

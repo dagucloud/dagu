@@ -14,7 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
@@ -108,11 +108,11 @@ func TestDAGSignIns_NoCredential(t *testing.T) {
 // does not read, and of a .env file whose path only the run resolves.
 func TestDAGSignIns_Served(t *testing.T) {
 	t.Parallel()
-	ns := owner.Namespace{Name: "default"}
+	ns := storage.Namespace{Name: "default"}
 	host := newFakeSandboxHost(
-		owner.Info{Namespace: ns, Name: "shell", Image: sandbox.DefaultImage, Kept: true},
-		owner.Info{Namespace: ns, Name: "python", Image: "python:3.13"},
-		owner.Info{Namespace: ns, Name: "steps", Image: sandbox.DefaultImage},
+		storage.Info{Namespace: ns, Name: "shell", Image: sandbox.DefaultImage, Kept: true},
+		storage.Info{Namespace: ns, Name: "python", Image: "python:3.13"},
+		storage.Info{Namespace: ns, Name: "steps", Image: sandbox.DefaultImage},
 	)
 	server := test.SetupServer(t, test.WithServerOptions(frontend.WithSandboxHost(host)))
 	dir := server.Config.Paths.DAGsDir

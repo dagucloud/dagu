@@ -7,9 +7,9 @@ package owner
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,6 +17,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/image/imagetest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/platform"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 )
 
 // While the owner saves and stops a sandbox for a person, it answers: the
@@ -31,24 +38,24 @@ func TestAnswersWhileStopping(t *testing.T) {
 	o := serveKindOwner(t, host, "web", k)
 	idleAfterUse(t, o)
 
-	first, err := Stop(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web")
+	first, err := client.Stop(t.Context(), storage.Host{Dir: host}, storage.Namespace{Name: "default"}, "web")
 	require.NoError(t, err)
-	awaitState(t, host, "web", StateStopping)
-	second, err := Stop(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web")
+	awaitState(t, host, "web", storage.StateStopping)
+	second, err := client.Stop(t.Context(), storage.Host{Dir: host}, storage.Namespace{Name: "default"}, "web")
 	require.NoError(t, err)
 
 	var stepLog, shellLog syncBuffer
-	step := askAsync(t.Context(), o, &leaseRequest{Build: "test", Settings: testSettings(), Limits: testLimits}, &stepLog)
-	shell := askAsync(t.Context(), o, &leaseRequest{Build: "test", Settings: testSettings(), Limits: testLimits, Shell: true}, &shellLog)
+	step := askAsync(t.Context(), o, &ownerwire.LeaseRequest{Build: "test", Settings: testSettings(), Limits: testLimits}, &stepLog)
+	shell := askAsync(t.Context(), o, &ownerwire.LeaseRequest{Build: "test", Settings: testSettings(), Limits: testLimits, Shell: true}, &shellLog)
 	awaitLog(t, &stepLog, "The sandbox saves its files and stops. The step waits until that is done.")
 	awaitLog(t, &shellLog, "The sandbox saves its files and stops. The shell waits until that is done.")
-	_, err = Stop(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web")
-	require.ErrorIs(t, err, ErrInUse)
+	_, err = client.Stop(t.Context(), storage.Host{Dir: host}, storage.Namespace{Name: "default"}, "web")
+	require.ErrorIs(t, err, client.ErrInUse)
 	require.ErrorContains(t, err, "1 step waits for it, 1 shell waits for it")
 
 	ctx, cancel := context.WithCancel(t.Context())
 	var leftLog syncBuffer
-	left := askAsync(ctx, o, &leaseRequest{Build: "test", Settings: testSettings(), Limits: testLimits}, &leftLog)
+	left := askAsync(ctx, o, &ownerwire.LeaseRequest{Build: "test", Settings: testSettings(), Limits: testLimits}, &leftLog)
 	awaitLog(t, &leftLog, "The step waits until that is done.")
 	cancel()
 	require.ErrorIs(t, receive(t, left), context.Canceled)
@@ -76,17 +83,17 @@ func TestDeleteWhileStopping(t *testing.T) {
 	o := serveKindOwner(t, host, "web", k)
 	idleAfterUse(t, o)
 
-	stop, err := Stop(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web")
+	stop, err := client.Stop(t.Context(), storage.Host{Dir: host}, storage.Namespace{Name: "default"}, "web")
 	require.NoError(t, err)
-	awaitState(t, host, "web", StateStopping)
-	del, err := Delete(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web")
+	awaitState(t, host, "web", storage.StateStopping)
+	del, err := client.Delete(t.Context(), storage.Host{Dir: host}, storage.Namespace{Name: "default"}, "web")
 	require.NoError(t, err)
-	_, err = Stop(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web")
-	require.ErrorIs(t, err, ErrNotFound)
+	_, err = client.Stop(t.Context(), storage.Host{Dir: host}, storage.Namespace{Name: "default"}, "web")
+	require.ErrorIs(t, err, storage.ErrNotFound)
 
 	k.release()
 	require.NoError(t, del.Wait(t.Context()))
-	require.ErrorIs(t, stop.Wait(t.Context()), ErrNotFound)
+	require.ErrorIs(t, stop.Wait(t.Context()), storage.ErrNotFound)
 	assert.False(t, k.stopped(), "the sandbox was killed, not saved")
 	assert.NoDirExists(t, o.cfg.Dir)
 }
@@ -102,17 +109,17 @@ func TestEndedBeforeStop(t *testing.T) {
 	idleAfterUse(t, o)
 	require.Eventually(t, func() bool { return doing(o, saving) }, 5*time.Second, 10*time.Millisecond)
 
-	stop, err := Stop(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web")
+	stop, err := client.Stop(t.Context(), storage.Host{Dir: host}, storage.Namespace{Name: "default"}, "web")
 	require.NoError(t, err)
 	k.lastMachine().fail(errors.New("the sandbox ended: exit status 1: out of memory\nkilled process 7"))
 	err = stop.Wait(t.Context())
 	require.ErrorContains(t, err, "the sandbox stopped, but Dagu could not save its files")
 	require.ErrorContains(t, err, "out of memory\nkilled process 7")
 
-	infos, err := List(t.Context(), Host{Dir: host})
+	infos, err := storage.List(t.Context(), storage.Host{Dir: host})
 	require.NoError(t, err)
 	require.Len(t, infos, 1)
-	assert.Equal(t, StateStopped, infos[0].State)
+	assert.Equal(t, storage.StateStopped, infos[0].State)
 	assert.Equal(t, "the sandbox ended: exit status 1: out of memory", infos[0].Unsaved)
 }
 
@@ -124,15 +131,15 @@ func TestStopWhileStarting(t *testing.T) {
 	k := &fakeKind{holdStart: make(chan struct{})}
 	o := serveKindOwner(t, host, "web", k)
 	ctx, cancel := context.WithCancel(t.Context())
-	step := askAsync(ctx, o, &leaseRequest{Build: "test", Settings: testSettings(), Limits: testLimits}, io.Discard)
+	step := askAsync(ctx, o, &ownerwire.LeaseRequest{Build: "test", Settings: testSettings(), Limits: testLimits}, io.Discard)
 	require.Eventually(t, func() bool { return doing(o, starting) }, 5*time.Second, 10*time.Millisecond)
 	cancel()
 	require.ErrorIs(t, receive(t, step), context.Canceled)
 	require.Eventually(t, func() bool { return queued(o) == 0 }, 5*time.Second, 10*time.Millisecond)
 
-	stop, err := Stop(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web")
+	stop, err := client.Stop(t.Context(), storage.Host{Dir: host}, storage.Namespace{Name: "default"}, "web")
 	require.NoError(t, err)
-	awaitState(t, host, "web", StateStopping)
+	awaitState(t, host, "web", storage.StateStopping)
 	k.release()
 	require.NoError(t, stop.Wait(t.Context()))
 	assert.True(t, k.stopped(), "the sandbox was saved and stopped")
@@ -146,7 +153,7 @@ func TestTermWhileStopping(t *testing.T) {
 	o := serveKindOwner(t, host, "web", k)
 	idleAfterUse(t, o)
 
-	stop, err := Stop(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web")
+	stop, err := client.Stop(t.Context(), storage.Host{Dir: host}, storage.Namespace{Name: "default"}, "web")
 	require.NoError(t, err)
 	require.True(t, o.do(o.terminate))
 	select {
@@ -167,11 +174,11 @@ func TestAnswersWhileStarting(t *testing.T) {
 	host := tempDir(t)
 	k := &fakeKind{holdStart: make(chan struct{})}
 	o := serveKindOwner(t, host, "web", k)
-	step := askAsync(t.Context(), o, &leaseRequest{Build: "test", Settings: testSettings(), Limits: testLimits}, io.Discard)
+	step := askAsync(t.Context(), o, &ownerwire.LeaseRequest{Build: "test", Settings: testSettings(), Limits: testLimits}, io.Discard)
 	require.Eventually(t, func() bool { return doing(o, starting) }, 5*time.Second, 10*time.Millisecond)
 
-	_, err := Stop(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web")
-	require.ErrorIs(t, err, ErrInUse)
+	_, err := client.Stop(t.Context(), storage.Host{Dir: host}, storage.Namespace{Name: "default"}, "web")
+	require.ErrorIs(t, err, client.ErrInUse)
 	require.ErrorContains(t, err, "1 step waits for it")
 
 	require.True(t, o.do(o.terminate))
@@ -182,25 +189,27 @@ func TestAnswersWhileStarting(t *testing.T) {
 // The end of the run of a sandbox deletes it at once, also while its owner
 // saves and stops it.
 func TestRunEndWhileStopping(t *testing.T) {
-	host := tempDir(t)
-	run := filepath.Join(host, runsDir, "run")
-	require.NoError(t, holdRun(t.Context(), Host{Dir: host}, run, io.Discard))
-	t.Cleanup(func() { _ = releaseRun(run) })
-	box := filepath.Join(run, "box")
-	writeBox(t, box, "", addImage(t, host, "a"), 0, time.Now())
+	host := storage.Host{Dir: tempDir(t)}
+	ns, run := storage.Namespace{Name: "default"}, ir.DAGRunRef{Name: "dag", ID: "run"}
+	box, runLock, err := host.RunBox(t.Context(), ns, run, "1", ir.Sandbox{}, io.Discard)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = storage.EndRun(context.Background(), host, ns, run, "1") })
+	writeBox(t, box.Dir, "", imagetest.Add(t, host.Images(), "a"), 0, time.Now())
 	k := &fakeKind{holdStop: make(chan struct{})}
-	o := serveConfig(t, ownerConfig{
-		Dir: box, Host: host, Namespace: Namespace{Name: "default"}, Images: filepath.Join(host, imagesDir),
-		RunLock: filepath.Join(run, runLockFile), Build: "test", Limits: testLimits,
+	o := serveConfig(t, ownerwire.Config{
+		Dir: box.Dir, Host: host.Dir, Namespace: ns, Images: host.Images(),
+		RunLock: runLock, Build: "test", Limits: testLimits,
 	}, k)
 	t.Cleanup(k.release)
 	idleAfterUse(t, o)
 	require.NoError(t, evict(box))
 
-	require.NoError(t, releaseRun(run))
+	ended := make(chan error, 1)
+	go func() { ended <- storage.EndRun(t.Context(), host, ns, run, "1") }()
 	receive(t, o.ended)
+	require.NoError(t, receive(t, ended))
 	assert.False(t, k.stopped(), "the sandbox was killed, not saved")
-	assert.NoDirExists(t, run)
+	assert.NoDirExists(t, filepath.Dir(box.Dir))
 }
 
 // A start with settings that do not start leaves the record as it was: a
@@ -210,7 +219,7 @@ func TestFailedStartKeepsSettings(t *testing.T) {
 	host := tempDir(t)
 	small := testSettings()
 	small.Disk = 2 << 30
-	k := &fakeKind{refuse: func(cfg machineConfig) error {
+	k := &fakeKind{refuse: func(cfg platform.Config) error {
 		if cfg.Disk == small.Disk {
 			return errors.New("the disk does not shrink")
 		}
@@ -221,13 +230,13 @@ func TestFailedStartKeepsSettings(t *testing.T) {
 	large.Disk = 4 << 30
 	conn, err := askTestLease(o.cfg.Dir, large, testLimits, io.Discard)
 	require.NoError(t, err)
-	require.NoError(t, (&Sandbox{lease: conn}).Close())
+	require.NoError(t, closeLease(conn))
 
 	_, err = askTestLease(o.cfg.Dir, small, testLimits, io.Discard)
 	require.ErrorContains(t, err, "the disk does not shrink")
 	assert.Equal(t, large, *readRecord(t, o.cfg.Dir).Settings)
 
-	shell := askAsync(t.Context(), o, &leaseRequest{Build: "test", Settings: small, Limits: testLimits, Shell: true}, io.Discard)
+	shell := askAsync(t.Context(), o, &ownerwire.LeaseRequest{Build: "test", Settings: small, Limits: testLimits, Shell: true}, io.Discard)
 	require.NoError(t, receive(t, shell))
 	assert.Equal(t, large.Disk, k.lastConfig().Disk)
 }
@@ -239,7 +248,7 @@ func TestFailedStartAfterRecord(t *testing.T) {
 	host := tempDir(t)
 	large := testSettings()
 	large.Disk = 4 << 30
-	k := &fakeKind{failRecorded: func(cfg machineConfig) error {
+	k := &fakeKind{failRecorded: func(cfg platform.Config) error {
 		if cfg.Disk == large.Disk {
 			return errors.New("the grown disk did not take the place of the old one")
 		}
@@ -252,7 +261,7 @@ func TestFailedStartAfterRecord(t *testing.T) {
 	require.ErrorContains(t, err, "the grown disk did not take the place of the old one")
 	assert.Equal(t, testSettings(), *readRecord(t, o.cfg.Dir).Settings)
 
-	shell := askAsync(t.Context(), o, &leaseRequest{Build: "test", Settings: large, Limits: testLimits, Shell: true}, io.Discard)
+	shell := askAsync(t.Context(), o, &ownerwire.LeaseRequest{Build: "test", Settings: large, Limits: testLimits, Shell: true}, io.Discard)
 	require.NoError(t, receive(t, shell))
 	assert.Equal(t, testSettings().Disk, k.lastConfig().Disk)
 }
@@ -263,14 +272,14 @@ func TestFailedFirstStart(t *testing.T) {
 	host := tempDir(t)
 	failing := testSettings()
 	failing.Memory = 2 << 30
-	k := &fakeKind{refuse: func(cfg machineConfig) error {
+	k := &fakeKind{refuse: func(cfg platform.Config) error {
 		if cfg.Memory == failing.Memory {
 			return errors.New("no memory")
 		}
 		return nil
 	}}
-	dir := filepath.Join(host, namedDir, "default", "web")
-	writeBox(t, dir, "default", addImage(t, host, "a"), 0, time.Now())
+	dir := namedDir(t, host, "web")
+	writeBox(t, dir, "default", imagetest.Add(t, storage.Host{Dir: host}.Images(), "a"), 0, time.Now())
 	r := readRecord(t, dir)
 	r.Settings = nil
 	writeRecordFile(t, dir, r)
@@ -287,16 +296,54 @@ func TestFailedFirstStart(t *testing.T) {
 	assert.Equal(t, testSettings(), *readRecord(t, o.cfg.Dir).Settings)
 }
 
+// The owner of a sandbox removes its record first as it deletes it, so
+// that a sandbox whose files it cannot all remove is no longer listed. The
+// Ending of the deletion tells why.
+func TestFailedDeleteUnlisted(t *testing.T) {
+	host := tempDir(t)
+	o := serveKindOwner(t, host, "web", &fakeKind{})
+	idleAfterUse(t, o)
+	holdFiles(t, host, o.box.Files())
+
+	deletion, err := client.Delete(t.Context(), storage.Host{Dir: host}, storage.Namespace{Name: "default"}, "web")
+	require.NoError(t, err)
+	require.ErrorContains(t, deletion.Wait(t.Context()), "delete the files of the sandbox")
+	infos, err := storage.List(t.Context(), storage.Host{Dir: host})
+	require.NoError(t, err)
+	assert.Empty(t, infos)
+}
+
+// holdFiles puts a file in dir that no removal of dir can remove until the
+// test ends, when it makes every folder of host writable again.
+func holdFiles(t *testing.T, host, dir string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root removes the files of a folder that it may not write")
+	}
+	locked := filepath.Join(dir, "locked")
+	require.NoError(t, os.MkdirAll(locked, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(locked, "file"), nil, 0o600))
+	require.NoError(t, os.Chmod(locked, 0o500))
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(host, func(path string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				_ = os.Chmod(path, 0o700)
+			}
+			return nil
+		})
+	})
+}
+
 // serveKindOwner starts the owner of the named sandbox name of host, made
 // from an image of its own, with the kind k, which releases what it holds
 // before the owner ends.
 func serveKindOwner(t *testing.T, host, name string, k *fakeKind) *owner {
 	t.Helper()
-	dir := filepath.Join(host, namedDir, "default", name)
-	writeBox(t, dir, "default", addImage(t, host, name), 0, time.Now())
-	o := serveConfig(t, ownerConfig{
-		Dir: dir, Host: host, Namespace: Namespace{Name: "default"}, Name: name,
-		Images: filepath.Join(host, imagesDir), Build: "test", Limits: testLimits,
+	dir := namedDir(t, host, name)
+	writeBox(t, dir, "default", imagetest.Add(t, storage.Host{Dir: host}.Images(), name), 0, time.Now())
+	o := serveConfig(t, ownerwire.Config{
+		Dir: dir, Host: host, Namespace: storage.Namespace{Name: "default"}, Name: name,
+		Images: storage.Host{Dir: host}.Images(), Build: "test", Limits: testLimits,
 	}, k)
 	t.Cleanup(k.release)
 	return o
@@ -308,22 +355,22 @@ func idleAfterUse(t *testing.T, o *owner) {
 	conn, err := askTestLease(o.cfg.Dir, testSettings(), testLimits, io.Discard)
 	require.NoError(t, err)
 	// Close returns once the owner released the lease.
-	require.NoError(t, (&Sandbox{lease: conn}).Close())
+	require.NoError(t, closeLease(conn))
 }
 
 // askAsync asks the owner o for the lease req with ctx, and sends how that
 // ended, closing a granted lease.
-func askAsync(ctx context.Context, o *owner, req *leaseRequest, log io.Writer) <-chan error {
+func askAsync(ctx context.Context, o *owner, req *ownerwire.LeaseRequest, log io.Writer) <-chan error {
 	asked := make(chan error, 1)
 	go func() {
-		conn, err := dial(o.cfg.Dir)
+		conn, err := storage.Box{Dir: o.cfg.Dir}.Dial()
 		if err != nil {
 			asked <- err
 			return
 		}
-		box, err := askLease(ctx, conn, request{Lease: req}, log, nil)
+		lease, err := leaseOf(ctx, conn, ownerwire.Request{Lease: req}, log, nil)
 		if err == nil {
-			err = box.lease.Close()
+			err = lease.Close()
 		}
 		asked <- err
 	}()
@@ -346,10 +393,10 @@ func doing(o *owner, what taskKind) bool {
 
 // awaitState waits until List shows the named sandbox name of host in
 // state.
-func awaitState(t *testing.T, host, name string, state State) {
+func awaitState(t *testing.T, host, name string, state storage.State) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		infos, err := List(t.Context(), Host{Dir: host})
+		infos, err := storage.List(t.Context(), storage.Host{Dir: host})
 		require.NoError(t, err)
 		for _, info := range infos {
 			if info.Name == name {
@@ -361,19 +408,16 @@ func awaitState(t *testing.T, host, name string, state State) {
 }
 
 // readRecord reads the record of the sandbox in dir.
-func readRecord(t *testing.T, dir string) record {
+func readRecord(t *testing.T, dir string) storage.Record {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(dir, settingsFile))
+	r, err := storage.Box{Dir: dir}.Record()
 	require.NoError(t, err)
-	var r record
-	require.NoError(t, json.Unmarshal(data, &r))
-	return r
+	require.NotNil(t, r)
+	return *r
 }
 
 // writeRecordFile writes r as the record of the sandbox in dir.
-func writeRecordFile(t *testing.T, dir string, r record) {
+func writeRecordFile(t *testing.T, dir string, r storage.Record) {
 	t.Helper()
-	data, err := json.Marshal(r)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, settingsFile), data, fileMode))
+	require.NoError(t, storage.Box{Dir: dir}.WriteRecord(r))
 }

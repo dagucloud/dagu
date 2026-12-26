@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package owner
+package storage
 
 import (
 	"context"
@@ -265,4 +265,12 @@ func removeSignIns(ctx context.Context, host Host, dir string, files []string) (
 		return nil
 	})
 	return held, err
+}
+
+// foundIf returns nil when found, and ErrNotFound otherwise.
+func foundIf(found bool) error {
+	if found {
+		return nil
+	}
+	return ErrNotFound
 }

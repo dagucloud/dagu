@@ -7,239 +7,61 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"time"
 
-	"github.com/gofrs/flock"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 )
 
-// sandbox.max_running bounds the sandboxes that run at once over every Dagu
-// process of a host (Spec 117, "Configuration"):
-//
-//	running/<key>   one per place; its owner holds its lock
-//	waiting/<turn>  one per owner that waits for a place; the owner holds
-//	                its lock, and the numbers of the names order the turns
-//
-// The host releases the lock of a file when its process ends, also when it
-// is killed, and a file whose lock nobody holds counts no more. Both folders
-// change only under running.lock. An owner holds a place while its sandbox
-// starts or runs, or while a step uses or waits for it. The owner whose
-// turn is first asks the idle sandbox that a step used the longest ago to
-// stop, and the owners take the places that come free in the order of
-// their turns, so that no step starves.
-
-// slotPoll is how often an owner that waits for a place looks again.
-const slotPoll = 250 * time.Millisecond
-
-// held is a file of running/ or waiting/ whose lock this process holds.
-type held struct {
-	lock *flock.Flock
-	path string
-}
-
-// release removes the file and releases its lock.
-func (h *held) release() error {
-	err := os.Remove(h.path)
-	return errors.Join(err, h.lock.Close())
-}
-
-// takeSlot takes a place for the sandbox in dir among the sandboxes that
-// run at once on the host, at most limit() of them. It reads limit at each
-// look, so that a change of sandbox.max_running applies to a wait that
-// runs. While no place is free, it waits in turn with the other owners of
-// the host, and calls wait once, with the limit. While its turn is first,
-// it asks the sandboxes that run to stop, the one that a step used the
-// longest ago first, until one that is idle agrees, and asks again at each
-// look until that one stopped.
-func takeSlot(ctx context.Context, host, dir string, limit func() int, wait func(limit int)) (_ *held, err error) {
-	var turn *held
-	defer func() {
-		if turn == nil {
-			return
-		}
-		// Joined only on failure, so that a cancel alone stays ctx.Err().
-		if failed := turn.release(); failed != nil {
-			err = errors.Join(err, failed)
-		}
-	}()
-	var stopping string
-	for {
-		n := limit()
-		slot, stoppable, err := tryTakeSlot(host, dir, n, &turn)
-		if err != nil || slot != nil {
-			return slot, err
-		}
-		if wait != nil {
-			wait(n)
-			wait = nil
-		}
-		if len(stoppable) > 0 && !slices.Contains(stoppable, stopping) {
-			stopping = stopIdlest(lastUses(stoppable))
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(slotPoll):
-		}
-	}
-}
-
-// tryTakeSlot takes a place for the sandbox in dir if fewer than limit
-// sandboxes run and wait in a turn before *turn. Otherwise it takes the
-// last turn into *turn if it is nil, and returns the folders of the
-// sandboxes that run, which the owner asks to stop, while no turn comes
-// before *turn.
-func tryTakeSlot(host, dir string, limit int, turn **held) (_ *held, stoppable []string, err error) {
-	runningPath, waitingPath := filepath.Join(host, runningDir), filepath.Join(host, waitingDir)
-	for _, path := range []string{runningPath, waitingPath} {
-		if err := os.MkdirAll(path, dirMode); err != nil {
-			return nil, nil, err
-		}
-	}
-	lock := newLock(filepath.Join(host, runningLockFile))
-	if err := lock.Lock(); err != nil {
-		return nil, nil, err
-	}
-	defer func() { _ = lock.Unlock() }()
-	var running []string
-	err = eachHeld(runningPath, func(name string) error {
-		data, err := os.ReadFile(filepath.Join(runningPath, name)) //nolint:gosec // a file of running/
-		running = append(running, string(data))
-		return err
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	var ahead int
-	var last uint64
-	err = eachHeld(waitingPath, func(name string) error {
-		n, err := strconv.ParseUint(name, 10, 64)
-		if err != nil {
-			return fmt.Errorf("the turn %s: %w", name, err)
-		}
-		if *turn == nil || name < filepath.Base((*turn).path) {
-			ahead++
-		}
-		last = max(last, n)
-		return nil
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(running)+ahead < limit {
-		slot, err := hold(filepath.Join(runningPath, key(dir)), dir)
-		return slot, nil, err
-	}
-	if *turn == nil {
-		if *turn, err = hold(filepath.Join(waitingPath, fmt.Sprintf("%020d", last+1)), ""); err != nil {
-			return nil, nil, err
-		}
-	}
-	if ahead > 0 {
-		return nil, nil, nil
-	}
-	return nil, running, nil
-}
-
-// hold makes the file at path with text, and holds its lock. Only a process
-// that holds running.lock calls it.
-func hold(path, text string) (*held, error) {
-	lock := newLock(path)
-	ok, err := lock.TryLock()
-	if err == nil && !ok {
-		err = fmt.Errorf("another process holds %s", path)
-	}
-	if err == nil {
-		err = os.WriteFile(path, []byte(text), fileMode) // #nosec G703 -- a file of running/ or waiting/ of the host
-	}
-	if err != nil {
-		return nil, errors.Join(err, os.Remove(path), lock.Close()) // #nosec G703 -- a file of running/ or waiting/ of the host
-	}
-	return &held{lock: lock, path: path}, nil
-}
-
-// eachHeld calls fn with the name of each file in dir whose lock a process
-// holds, and removes the others, whose processes ended. Only a process that
-// holds running.lock calls it.
-func eachHeld(dir string, fn func(name string) error) error {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		path := filepath.Join(dir, e.Name())
-		lock := flock.New(path, flock.SetFlag(os.O_RDWR))
-		free, err := lock.TryLock()
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			// Its owner released it meanwhile.
-			continue
-		case err != nil:
-			return err
-		case free:
-			err = errors.Join(os.Remove(path), lock.Close())
-		default:
-			err = fn(e.Name())
-		}
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-	}
-	return nil
-}
-
-// lastUses returns when a step last used each sandbox of dirs.
-func lastUses(dirs []string) map[string]time.Time {
-	used := make(map[string]time.Time, len(dirs))
-	for _, dir := range dirs {
-		used[dir] = lastUse(dir)
+// lastUses returns when a step last used each sandbox of boxes.
+func lastUses(boxes []storage.Box) map[storage.Box]time.Time {
+	used := make(map[storage.Box]time.Time, len(boxes))
+	for _, box := range boxes {
+		used[box] = box.LastUse()
 	}
 	return used
 }
 
 // stopIdlest asks the sandboxes of used to stop, the one used the longest
-// ago first, until one agrees, and returns its folder, or "".
-func stopIdlest(used map[string]time.Time) string {
-	dirs := slices.SortedFunc(maps.Keys(used), func(a, b string) int { return used[a].Compare(used[b]) })
-	for _, dir := range dirs {
-		if evict(dir) == nil {
-			return dir
+// ago first, until one agrees, and returns it, or a zero Box.
+func stopIdlest(used map[storage.Box]time.Time) storage.Box {
+	boxes := slices.SortedFunc(maps.Keys(used), func(a, b storage.Box) int { return used[a].Compare(used[b]) })
+	for _, box := range boxes {
+		if evict(box) == nil {
+			return box
 		}
 	}
-	return ""
+	return storage.Box{}
 }
 
-// evict asks the owner of the sandbox in dir to stop it and end, for a
+// evict asks the owner of the sandbox in box to stop it and end, for a
 // step of another sandbox that needs its place, and returns nil once the
 // owner agreed, or ended as it held no sandbox. The owner refuses while the
-// sandbox is in use. evict gives up after requestTimeout, and the owner
-// then stops nothing.
-func evict(dir string) error {
-	conn, err := dial(dir)
+// sandbox is in use. evict gives up after ownerwire.RequestTimeout, and
+// the owner then stops nothing.
+func evict(box storage.Box) error {
+	conn, err := box.Dial()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = conn.Close() }()
-	if err := conn.SetDeadline(time.Now().Add(requestTimeout)); err != nil {
+	if err := conn.SetDeadline(time.Now().Add(ownerwire.RequestTimeout)); err != nil {
 		return err
 	}
-	if err := writeFrame(conn, request{Stop: &stopRequest{}}); err != nil {
+	if err := ownerwire.WriteFrame(conn, ownerwire.Request{Stop: &ownerwire.StopRequest{}}); err != nil {
 		return err
 	}
-	var rep reply
-	if err := readFrame(conn, &rep); err != nil {
+	var rep ownerwire.Reply
+	if err := ownerwire.ReadFrame(conn, &rep); err != nil {
 		return err
 	}
 	switch {
 	case rep.Stopping, rep.Stopped != nil && rep.Stopped.Missing:
 		return nil
 	case rep.Stopped != nil:
-		return fmt.Errorf("%w: %s", ErrInUse, rep.Stopped.InUse)
+		return fmt.Errorf("the sandbox is in use: %s", rep.Stopped.InUse)
 	default:
 		return errors.New(rep.Error)
 	}
@@ -259,14 +81,15 @@ func (o *owner) placed() bool {
 	if o.taking == nil {
 		ctx, cancel := context.WithCancel(context.Background())
 		o.taking = cancel
-		host, dir := o.cfg.Host, o.cfg.Dir
+		host := storage.Host{Dir: o.cfg.Host}
 		limit := func() int { return int(o.maxRunning.Load()) }
+		stop := func(running []storage.Box) storage.Box { return stopIdlest(lastUses(running)) }
 		go func() {
-			slot, err := takeSlot(ctx, host, dir, limit, func(limit int) {
+			slot, err := host.TakePlace(ctx, o.box, limit, func(limit int) {
 				o.do(func() { o.waitSlot(limit) })
-			})
+			}, stop)
 			if !o.do(func() { o.slotTaken(slot, err) }) && slot != nil {
-				_ = slot.release()
+				_ = slot.Release()
 			}
 		}()
 	}
@@ -296,7 +119,7 @@ func (o *owner) tellSlotWait() {
 // slotTaken ends the wait for a place, which took slot or failed with err,
 // and starts the sandbox for the steps that wait. A wait that settleSlot
 // canceled starts anew if a step asked meanwhile.
-func (o *owner) slotTaken(slot *held, err error) {
+func (o *owner) slotTaken(slot *storage.Place, err error) {
 	o.taking, o.slotWait = nil, ""
 	if slot != nil {
 		o.slot = slot
@@ -338,7 +161,7 @@ func (o *owner) dropSlot() {
 }
 
 func (o *owner) releaseSlot() {
-	if err := o.slot.release(); err != nil {
+	if err := o.slot.Release(); err != nil {
 		o.log.Printf("free the place of the sandbox among those that run: %v", err)
 	}
 	o.slot = nil

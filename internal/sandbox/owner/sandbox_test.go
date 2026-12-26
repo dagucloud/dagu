@@ -31,8 +31,10 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 	"github.com/dagucloud/dagu/v2/internal/upgrade"
 )
@@ -102,7 +104,7 @@ func TestProgramsOfOtherRelease(t *testing.T) {
 			h.Dir = t.TempDir()
 			req := named("programs")
 			req.Log = nil
-			config, err := json.Marshal(client{Host: h, Request: req, Script: "true"})
+			config, err := json.Marshal(clientConfig{Host: h, Request: req, Script: "true"})
 			require.NoError(t, err)
 			cmd := exec.Command(dagu, clientMode)
 			cmd.Stdin = bytes.NewReader(config)
@@ -162,7 +164,7 @@ func TestLinkedDir(t *testing.T) {
 	require.NoError(t, os.Symlink(host.Dir, linked.Dir))
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	sb, err := owner.Open(ctx, linked, named("linked-dir"))
+	sb, err := client.Open(ctx, linked, named("linked-dir"))
 	require.NoError(t, err)
 	defer func() { _ = sb.Close() }()
 
@@ -211,7 +213,7 @@ func TestReadOnlyShare(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	script := tools + "/tool > ran; echo changed > " + tools + "/tool; touch " + tools + "/added; true"
-	cmd, err := sb.Command(ctx, owner.Access{Shares: []owner.Share{{Path: dir}, {Path: tools, ReadOnly: true}}}, "/bin/sh", "-c", script)
+	cmd, err := sb.Command(ctx, client.Access{Shares: []client.Share{{Path: dir}, {Path: tools, ReadOnly: true}}}, "/bin/sh", "-c", script)
 	require.NoError(t, err)
 	var out bytes.Buffer
 	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = sb.Env(), dir, &out, &out
@@ -241,7 +243,7 @@ func TestHidden(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		script := `for dir in "$@"; do ls -A "$dir"; touch "$dir/added"; done; true`
-		cmd, err := sb.Command(ctx, owner.Access{}, "/bin/sh", append([]string{"-c", script, "sh"}, hidden...)...)
+		cmd, err := sb.Command(ctx, client.Access{}, "/bin/sh", append([]string{"-c", script, "sh"}, hidden...)...)
 		require.NoError(t, err)
 		var out bytes.Buffer
 		cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr, cmd.Hidden = sb.Env(), "/", &out, &out, hidden
@@ -277,7 +279,7 @@ func TestServices(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	get := "wget -q -T 10 -O - http://127.0.0.1:%d; echo;"
-	cmd, err := sb.Command(ctx, owner.Access{Services: []int{first, second}}, "/bin/sh", "-c",
+	cmd, err := sb.Command(ctx, client.Access{Services: []int{first, second}}, "/bin/sh", "-c",
 		fmt.Sprintf(get+get+get, first, second, other))
 	require.NoError(t, err)
 	var out, errOut bytes.Buffer
@@ -305,7 +307,7 @@ func TestLookUp(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd, err := sb.Command(ctx, owner.Access{Shares: writable([]string{tools})}, "sh")
+	cmd, err := sb.Command(ctx, client.Access{Shares: writable([]string{tools})}, "sh")
 	require.NoError(t, err)
 	cmd.Env, cmd.Dir = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin:" + tools}, "/"
 	paths, err := cmd.LookUp("sh", "/bin/sh", "no-such-tool", "shared-tool", other)
@@ -370,7 +372,7 @@ func TestShareRemade(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "tool"), []byte("#!/bin/sh\necho "+text+"\n"), 0o755))
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		cmd, err := sb.Command(ctx, owner.Access{Shares: []owner.Share{{Path: dir, ReadOnly: true}}}, dir+"/tool")
+		cmd, err := sb.Command(ctx, client.Access{Shares: []client.Share{{Path: dir, ReadOnly: true}}}, dir+"/tool")
 		require.NoError(t, err)
 		var out bytes.Buffer
 		cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = sb.Env(), "/", &out, &out
@@ -440,7 +442,7 @@ func TestOneOwner(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
-			sb, err := owner.Open(context.Background(), host, req)
+			sb, err := client.Open(context.Background(), host, req)
 			if assert.NoError(t, err) {
 				assert.NoError(t, sb.Close())
 			}
@@ -514,18 +516,18 @@ func TestNetwork(t *testing.T) {
 	reached := `for h in mirror.gcr.io gcr.io; do nc -z -w 5 $h 443 && echo $h; done`
 
 	req := named("network")
-	sb, err := owner.Open(ctx, host, req)
+	sb, err := client.Open(ctx, host, req)
 	require.NoError(t, err)
 	assert.Equal(t, "mirror.gcr.io\ngcr.io", mustSh(t, sb, reached+"; echo kept > /root/file"))
 	require.NoError(t, sb.Close())
 
-	sb, err = owner.Open(ctx, denying, req)
+	sb, err = client.Open(ctx, denying, req)
 	require.NoError(t, err)
 	assert.Equal(t, "gcr.io", mustSh(t, sb, reached))
 	require.NoError(t, sb.Close())
 
 	req.Sandbox.Network = []string{}
-	sb, err = owner.Open(ctx, denying, req)
+	sb, err = client.Open(ctx, denying, req)
 	require.NoError(t, err)
 	defer func() { _ = sb.Close() }()
 	assert.Equal(t, "kept", mustSh(t, sb, reached+"; cat /root/file"))
@@ -584,7 +586,7 @@ func TestCommandDescriptors(t *testing.T) {
 // before a sandbox starts.
 func TestNameRule(t *testing.T) {
 	requireHost(t)
-	_, err := owner.Open(context.Background(), host, named("Not_A_Name"))
+	_, err := client.Open(context.Background(), host, named("Not_A_Name"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Not_A_Name")
 	assert.NoDirExists(t, namedDir("Not_A_Name"))
@@ -604,10 +606,10 @@ func TestInContainer(t *testing.T) {
 	}}
 
 	var checkErr *sandbox.HostError
-	require.ErrorAs(t, owner.Check(pod), &checkErr)
+	require.ErrorAs(t, client.Check(pod), &checkErr)
 	assert.Equal(t, want, checkErr.Missing)
 
-	_, err := owner.Open(context.Background(), pod, named("dev"))
+	_, err := client.Open(context.Background(), pod, named("dev"))
 	var stepErr *sandbox.HostError
 	require.ErrorAs(t, err, &stepErr)
 	assert.Equal(t, want, stepErr.Missing)
@@ -624,7 +626,7 @@ func TestNewBuild(t *testing.T) {
 	mustSh(t, sb, "echo kept > /root/file")
 	require.NoError(t, sb.Close())
 
-	retired, err := owner.LeaseAsBuild(host, namedDir("build"), "another-build", req.Sandbox)
+	retired, err := owner.LeaseAsBuild(namedDir("build"), "another-build")
 	require.NoError(t, err)
 	assert.True(t, retired)
 	eventually(t, testIdle-time.Second, func() bool { return len(owners(namedDir("build"))) == 0 },
@@ -698,7 +700,7 @@ func TestSetupRecordFollowsFiles(t *testing.T) {
 }
 
 // runSetup runs script in sb as a setup named by its text, as a step does.
-func runSetup(t *testing.T, sb *owner.Sandbox, script string) error {
+func runSetup(t *testing.T, sb *client.Sandbox, script string) error {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -738,7 +740,7 @@ func TestRunSandbox(t *testing.T) {
 	req.Run, req.Attempt = ir.DAGRunRef{Name: "dag", ID: "run-1"}, "attempt-1"
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	sb, err := owner.Open(ctx, fresh, req)
+	sb, err := client.Open(ctx, fresh, req)
 	require.NoError(t, err)
 	mustSh(t, sb, "true")
 	require.NoError(t, sb.Close())
@@ -746,7 +748,7 @@ func TestRunSandbox(t *testing.T) {
 	entries, err := os.ReadDir(runs)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
-	require.NoError(t, owner.EndRun(ctx, fresh, req.Namespace, req.Run, req.Attempt))
+	require.NoError(t, storage.EndRun(ctx, fresh, req.Namespace, req.Run, req.Attempt))
 	assert.NoDirExists(t, filepath.Join(runs, entries[0].Name()))
 	assert.Empty(t, sandboxProcesses(filepath.Join(runs, entries[0].Name())))
 
@@ -819,7 +821,7 @@ const (
 // fillMemory runs a command in sb whose writers each write mib MiB of
 // shared memory of System V at once, and then sleeps. It returns the output
 // and the error of the command.
-func fillMemory(t *testing.T, sb *owner.Sandbox, writers, mib int) (string, error) {
+func fillMemory(t *testing.T, sb *client.Sandbox, writers, mib int) (string, error) {
 	t.Helper()
 	program := guestTests(t)
 	return sh(t, sb, fmt.Sprintf("for i in $(seq %d); do %s %s %d & done; wait; sleep 60", writers, program, shmMode, mib),
@@ -841,7 +843,7 @@ func TestDiskLimit(t *testing.T) {
 		"dd if=/dev/zero of=/root/fill bs=1M count=100",
 		"dd if=/dev/zero of=/root/more bs=1M count=1",
 	} {
-		cmd, err := sb.Command(context.Background(), owner.Access{}, "/bin/sh", "-c", script)
+		cmd, err := sb.Command(context.Background(), client.Access{}, "/bin/sh", "-c", script)
 		require.NoError(t, err)
 		var out bytes.Buffer
 		var limits []guest.Limit
@@ -868,7 +870,7 @@ func TestSmallerDisk(t *testing.T) {
 	smaller.Sandbox.Disk = 64 << 20
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	_, err := owner.Open(ctx, host, smaller)
+	_, err := client.Open(ctx, host, smaller)
 	require.ErrorContains(t, err, "which stay for a later start")
 
 	sb = open(t, req)
@@ -904,7 +906,7 @@ func TestUnstartedCommand(t *testing.T) {
 	requireHost(t)
 	sb := open(t, named("unstarted"))
 	defer func() { _ = sb.Close() }()
-	_, err := sb.Command(context.Background(), owner.Access{}, "/bin/true")
+	_, err := sb.Command(context.Background(), client.Access{}, "/bin/true")
 	require.NoError(t, err)
 	assert.Equal(t, "next", mustSh(t, sb, "echo next"))
 }
@@ -920,7 +922,7 @@ func TestQuickCommands(t *testing.T) {
 	for range 4 {
 		wg.Go(func() {
 			for i := range 150 {
-				cmd, err := sb.Command(context.Background(), owner.Access{}, "/bin/true")
+				cmd, err := sb.Command(context.Background(), client.Access{}, "/bin/true")
 				if err == nil {
 					cmd.Dir = "/"
 					err = cmd.Run()
@@ -962,21 +964,21 @@ func TestCloseEndsCommands(t *testing.T) {
 
 // opened is the outcome of an Open.
 type opened struct {
-	sb  *owner.Sandbox
+	sb  *client.Sandbox
 	err error
 }
 
-func (o opened) get(t *testing.T) *owner.Sandbox {
+func (o opened) get(t *testing.T) *client.Sandbox {
 	t.Helper()
 	require.NoError(t, o.err)
 	return o.sb
 }
 
 // openAsync opens the sandbox of req in another goroutine.
-func openAsync(req owner.Request) <-chan opened {
+func openAsync(req client.Request) <-chan opened {
 	ch := make(chan opened, 1)
 	go func() {
-		sb, err := owner.Open(context.Background(), host, req)
+		sb, err := client.Open(context.Background(), host, req)
 		ch <- opened{sb, err}
 	}()
 	return ch
@@ -984,9 +986,9 @@ func openAsync(req owner.Request) <-chan opened {
 
 // startSh starts script, which prints a line once it runs, and returns the
 // outcome of the command once it ends.
-func startSh(t *testing.T, sb *owner.Sandbox, script string, shares ...string) <-chan error {
+func startSh(t *testing.T, sb *client.Sandbox, script string, shares ...string) <-chan error {
 	t.Helper()
-	cmd, err := sb.Command(context.Background(), owner.Access{Shares: writable(shares)}, "/bin/sh", "-c", script)
+	cmd, err := sb.Command(context.Background(), client.Access{Shares: writable(shares)}, "/bin/sh", "-c", script)
 	require.NoError(t, err)
 	started := make(chan struct{})
 	var once sync.Once
@@ -1039,7 +1041,7 @@ func (b *syncBuffer) Reset() {
 
 // closeAndStop ends the lease of sb on the sandbox in dir, and waits until
 // the idle sandbox stopped.
-func closeAndStop(t *testing.T, sb *owner.Sandbox, dir string) {
+func closeAndStop(t *testing.T, sb *client.Sandbox, dir string) {
 	t.Helper()
 	require.NoError(t, sb.Close())
 	eventually(t, testIdle+time.Minute, func() bool { return len(owners(dir)) == 0 },

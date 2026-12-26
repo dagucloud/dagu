@@ -26,9 +26,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 	"github.com/dagucloud/dagu/v2/internal/tools"
 )
 
@@ -118,7 +119,7 @@ func TestSharesOf(t *testing.T) {
 		Identity:   &runtime.StepIdentity{Dir: identity, AttemptDir: attempt, ConfigDir: filepath.Join(identity.ConfigPath(), "step-1")},
 	}
 
-	assert.ElementsMatch(t, []owner.Share{
+	assert.ElementsMatch(t, []client.Share{
 		{Path: "/data/artifacts/run-1"}, {Path: "/data/work/run-1"}, {Path: "/repo"}, {Path: outputDir},
 		{Path: attempt, ReadOnly: true}, {Path: identity.ConfigPath()},
 	}, sharesOf(env))
@@ -169,9 +170,9 @@ func TestLogin(t *testing.T) {
 // the CLI there, with the namespace of a sandbox outside the default one. A
 // sandbox of a run, which ends with the run, has none.
 func TestShellCommand(t *testing.T) {
-	assert.Equal(t, "dagu sandbox shell dev -- copilot", (&Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}, name: "dev"}).shellCommand("copilot"))
-	assert.Equal(t, "dagu sandbox shell --namespace ops dev -- gemini", (&Sandbox{namespace: owner.Namespace{Name: "ops"}, name: "dev"}).shellCommand("gemini"))
-	assert.Empty(t, (&Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}}).shellCommand("copilot"))
+	assert.Equal(t, "dagu sandbox shell dev -- copilot", (&Sandbox{namespace: storage.Namespace{Name: namespace.DefaultName}, name: "dev"}).shellCommand("copilot"))
+	assert.Equal(t, "dagu sandbox shell --namespace ops dev -- gemini", (&Sandbox{namespace: storage.Namespace{Name: "ops"}, name: "dev"}).shellCommand("gemini"))
+	assert.Empty(t, (&Sandbox{namespace: storage.Namespace{Name: namespace.DefaultName}}).shellCommand("copilot"))
 }
 
 // A run on a worker has its sandbox, and the sign-ins of its CLIs, on the
@@ -191,7 +192,7 @@ func TestSandboxNamespace(t *testing.T) {
 	const id = "0b6f8f53-6f0e-4c34-9d43-8d5b1c1c6b6e"
 	ctx := context.Background()
 	dag := &ir.DAG{Name: "build"}
-	ops := owner.Namespace{ID: id, Name: "ops"}
+	ops := storage.Namespace{ID: id, Name: "ops"}
 	onWorker := runtime.NewContext(ctx, dag, "run-1", "", runtime.WithWorkerID("gpu-1"))
 	separate := namespaceregistry.New(t.TempDir())
 	// The registry of a worker that shares the data directory of the server.
@@ -203,7 +204,7 @@ func TestSandboxNamespace(t *testing.T) {
 	broken := namespaceregistry.New(brokenDir)
 	for name, tc := range map[string]struct {
 		ctx  context.Context
-		want owner.Namespace
+		want storage.Namespace
 		err  string
 	}{
 		"this host": {
@@ -212,11 +213,11 @@ func TestSandboxNamespace(t *testing.T) {
 		},
 		"namespaces off": {
 			ctx:  runtime.NewContext(ctx, dag, "run-1", ""),
-			want: owner.Namespace{Name: namespace.DefaultName},
+			want: storage.Namespace{Name: namespace.DefaultName},
 		},
 		"worker": {
 			ctx:  WithNamespace(onWorker, id, "ops", separate),
-			want: owner.Namespace{ID: id, Name: "ops", Remote: true},
+			want: storage.Namespace{ID: id, Name: "ops", Remote: true},
 		},
 		"worker sharing the data directory of the server": {
 			ctx:  WithNamespace(onWorker, id, "ops", shared),
@@ -224,7 +225,7 @@ func TestSandboxNamespace(t *testing.T) {
 		},
 		"worker, default namespace": {
 			ctx:  WithNamespace(onWorker, "", "", separate),
-			want: owner.Namespace{Name: namespace.DefaultName},
+			want: storage.Namespace{Name: namespace.DefaultName},
 		},
 		// As from a coordinator of an older release.
 		"worker, namespace without a name": {

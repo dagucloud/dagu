@@ -21,8 +21,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	terminalpkg "github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
@@ -51,22 +52,22 @@ func (h *shellHost) OpenSignIn(_ context.Context, ns namespace.Namespace, cli st
 	return h.box, nil
 }
 
-func (h *shellHost) ID() (string, error)                        { return "host", nil }
-func (h *shellHost) List(context.Context) ([]owner.Info, error) { return nil, nil }
-func (h *shellHost) Stop(context.Context, owner.Namespace, string) (owner.Ending, error) {
-	return nil, owner.ErrNotFound
+func (h *shellHost) ID() (string, error)                          { return "host", nil }
+func (h *shellHost) List(context.Context) ([]storage.Info, error) { return nil, nil }
+func (h *shellHost) Stop(context.Context, storage.Namespace, string) (client.Ending, error) {
+	return nil, storage.ErrNotFound
 }
-func (h *shellHost) Delete(context.Context, owner.Namespace, string) (owner.Ending, error) {
-	return nil, owner.ErrNotFound
+func (h *shellHost) Delete(context.Context, storage.Namespace, string) (client.Ending, error) {
+	return nil, storage.ErrNotFound
 }
 func (h *shellHost) Check(context.Context) error { return nil }
 func (h *shellHost) Unsupported() error          { return nil }
 
-func (h *shellHost) SignIns(context.Context, owner.Namespace) ([]owner.SignIn, error) {
+func (h *shellHost) SignIns(context.Context, storage.Namespace) ([]storage.SignIn, error) {
 	return nil, nil
 }
 
-func (h *shellHost) SignOut(context.Context, owner.Namespace, string) error { return nil }
+func (h *shellHost) SignOut(context.Context, storage.Namespace, string) error { return nil }
 
 type shellBox struct {
 	started chan wire.Start

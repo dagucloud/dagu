@@ -23,7 +23,7 @@ import (
 	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 )
 
 // signInUse is a sandboxed step that runs an agent CLI on the sign-in that
@@ -98,9 +98,9 @@ func (a *API) missingSignIns(ctx context.Context, fileName string, dag *ir.DAG) 
 		return missing, nil
 	}
 
-	ns := owner.Namespace{Name: namespace.DefaultName}
+	ns := storage.Namespace{Name: namespace.DefaultName}
 	if scope, ok := namespaceScopeFrom(ctx); ok {
-		ns = owner.NamespaceOf(scope.Namespace)
+		ns = storage.NamespaceOf(scope.Namespace)
 	}
 	signIns, err := a.sandboxes.SignIns(ctx, ns)
 	if err != nil {
@@ -111,7 +111,7 @@ func (a *API) missingSignIns(ctx context.Context, fileName string, dag *ir.DAG) 
 		return nil, fmt.Errorf("read the sandboxes of the host: %w", err)
 	}
 	for _, use := range uses {
-		signedIn := slices.ContainsFunc(signIns, func(in owner.SignIn) bool { return in.CLI == use.cli.Name && in.SignedIn })
+		signedIn := slices.ContainsFunc(signIns, func(in storage.SignIn) bool { return in.CLI == use.cli.Name && in.SignedIn })
 		named := slices.ContainsFunc(missing, func(m api.MissingSignIn) bool { return m.Cli == use.cli.Name })
 		if !signedIn && !named && !slices.Contains(opaque, use.sandbox) {
 			missing = append(missing, api.MissingSignIn{Cli: use.cli.Name, Step: use.step, Connection: use.connection})
@@ -245,7 +245,7 @@ func (a *API) addDefaultProfiles(ctx context.Context, given variables, fileName 
 // which a person opened a shell, which can hold a sign-in, and one made from
 // another image than the default, whose variables and files are its own.
 // It reads the sandboxes of the host only when a step of uses names one.
-func (a *API) opaqueSandboxes(ctx context.Context, ns owner.Namespace, uses []signInUse) ([]string, error) {
+func (a *API) opaqueSandboxes(ctx context.Context, ns storage.Namespace, uses []signInUse) ([]string, error) {
 	if !slices.ContainsFunc(uses, func(use signInUse) bool { return use.sandbox != "" }) {
 		return nil, nil
 	}

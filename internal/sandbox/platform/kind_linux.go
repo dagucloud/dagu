@@ -3,11 +3,14 @@
 
 //go:build linux
 
-package owner
+package platform
 
 import (
 	"context"
+	"crypto/sha256"
 	"debug/elf"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gofrs/flock"
 
@@ -28,12 +32,15 @@ import (
 // replaced its file.
 const selfExe = "/proc/self/exe"
 
-// The files of the folder of the copies of programs, which layout.go
-// shows.
+// The files of the folder of the copies of programs, which the layout of
+// package storage shows.
 const (
 	copyLockFile = "copy.lock"
 	useLockFile  = "use.lock"
 )
+
+// lockPoll is how often a process checks a lock that another holds.
+const lockPoll = 50 * time.Millisecond
 
 // remakeCopy tells when Dagu makes a copy of the programs that fails anew.
 const remakeCopy = "Dagu makes it again at a start once every sandbox that uses it is idle and its owner ended."
@@ -71,21 +78,22 @@ func unsupported() error {
 	return gvisor.Unsupported()
 }
 
-// systemKind returns the kind of the sandboxes in the folder host.
-func systemKind(host string) (kind, error) {
+// systemKind returns the kind of the sandboxes whose copies of the
+// programs are in the folder copies.
+func systemKind(copies string) (Kind, error) {
 	programs, err := gvisor.FindPrograms()
 	if err != nil {
 		return nil, err
 	}
-	return &gvisorKind{programs: programs, copies: filepath.Join(host, programsDir)}, nil
+	return &gvisorKind{programs: programs, copies: copies}, nil
 }
 
-// check returns what this host lacks to start a sandbox with the programs
+// Check returns what this host lacks to start a sandbox with the programs
 // that the owner runs: its copy once it holds one, and else those beside
 // dagu, which it reads only when they changed since they last passed. A
 // copy that fails is no lack of the host: the start names it, and no
 // install changes it.
-func (k *gvisorKind) check() error {
+func (k *gvisorKind) Check() error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -96,39 +104,39 @@ func (k *gvisorKind) check() error {
 		}
 		return gvisor.Check(gvisor.Programs{Dir: k.held.dir}, nil, exe, remakeCopy, k.copies)
 	}
-	build, err := k.build()
+	build, err := k.Build()
 	if err != nil {
 		return err
 	}
-	_, verifyErr := k.verify("")
+	_, verifyErr := k.Verify("")
 	return gvisor.Check(k.programs, verifyErr, exe, programsFix(exe, build, k.programs, upgrade.DetectInstallMethod()), k.copies)
 }
 
-func (*gvisorKind) ownerCmd() *exec.Cmd {
-	cmd := exec.Command(selfExe, OwnerCommand)
+func (*gvisorKind) OwnerCmd(command string) *exec.Cmd {
+	cmd := exec.Command(selfExe, command) //nolint:gosec // the executable of this process
 	cmd.SysProcAttr = gvisor.OwnerAttr()
 	return cmd
 }
 
-func (*gvisorKind) build() (string, error) {
+func (*gvisorKind) Build() (string, error) {
 	return goBuildID(selfExe)
 }
 
-func (k *gvisorKind) verify(known string) (string, error) {
+func (k *gvisorKind) Verify(known string) (string, error) {
 	return verified.verify(k.programs, known)
 }
 
-// start runs a copy of the programs, which the owner holds from its first
+// Start runs a copy of the programs, which the owner holds from its first
 // start: an upgrade can replace or remove those beside dagu while the owner
 // runs, and runsc saves the sandbox, and starts it again after a kill of
 // runsc. Each later start checks the copy, which a write in place changes.
-func (k *gvisorKind) start(ctx context.Context, cfg machineConfig) (machine, error) {
+func (k *gvisorKind) Start(ctx context.Context, cfg Config) (Machine, error) {
 	if k.held == nil {
 		files, err := gvisor.Files()
 		if err != nil {
 			return nil, err
 		}
-		held, err := holdCopy(ctx, k.copies, key(files), copyAt, k.programs.CopyTo, cfg.Log)
+		held, err := holdCopy(ctx, k.copies, copyName(files), copyAt, k.programs.CopyTo, cfg.Log)
 		if err != nil {
 			return nil, err
 		}
@@ -145,7 +153,7 @@ func (k *gvisorKind) start(ctx context.Context, cfg machineConfig) (machine, err
 		Disk:     cfg.Disk,
 		Log:      cfg.Log,
 		OnLimit: func(l gvisor.Limit) {
-			cfg.OnLimit(limit{Group: l.Group, Ended: l.Ended, Text: l.Text})
+			cfg.OnLimit(Limit{Group: l.Group, Ended: l.Ended, Text: l.Text})
 		},
 	})
 	if err != nil {
@@ -189,14 +197,18 @@ func (c copied) Verify() error {
 // other releases that no process holds, and tells log of a copy that it
 // makes again, and of what it could not remove.
 func holdCopy(ctx context.Context, copies, release string, at func(dir string) programs, copyTo func(dir string) error, log io.Writer) (*heldCopy, error) {
-	if err := os.MkdirAll(copies, dirMode); err != nil {
+	if err := os.MkdirAll(copies, 0o700); err != nil {
 		return nil, err
 	}
-	unlock, err := lockWait(ctx, newLock(filepath.Join(copies, copyLockFile)))
+	copying := newLock(filepath.Join(copies, copyLockFile))
+	locked, err := copying.TryLockContext(ctx, lockPoll)
 	if err != nil {
 		return nil, err
 	}
-	defer unlock()
+	if !locked {
+		return nil, ctx.Err()
+	}
+	defer func() { _ = copying.Unlock() }()
 	if err := sweepCopies(copies, release); err != nil {
 		_, _ = fmt.Fprintf(log, "Dagu could not remove the sandbox programs of other releases: %s\n", strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
@@ -301,6 +313,23 @@ func removeCopy(dir string) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// copyName returns the name of the folder of the copy of the programs
+// whose files are files.
+func copyName(files []gvisor.File) string {
+	data, err := json.Marshal(files)
+	if err != nil {
+		// A list of files always marshals.
+		panic(err)
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:16])
+}
+
+// newLock returns the lock of the file at path, which it makes if missing.
+func newLock(path string) *flock.Flock {
+	return flock.New(path, flock.SetFlag(os.O_CREATE|os.O_RDWR), flock.SetPermissions(0o600))
 }
 
 // goBuildID returns the Go build ID of the executable at path, which the

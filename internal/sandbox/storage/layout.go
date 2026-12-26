@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package owner
+package storage
 
 import (
 	"context"
@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,8 +34,8 @@ import (
 //	                            "default" for the default namespace, and
 //	                            the ID of any other
 //	programs/                   copies of the programs that run sandboxes
-//	                            on Linux, which owners run, and no upgrade
-//	                            replaces
+//	                            on Linux, of package platform, which owners
+//	                            run, and no upgrade replaces
 //	    copy.lock               held while a copy is checked or made, and
 //	                            while the copies that no owner runs are
 //	                            removed
@@ -120,21 +119,16 @@ const (
 	lockPoll = 50 * time.Millisecond
 )
 
-// dial connects to the owner of the sandbox in dir.
-func dial(dir string) (net.Conn, error) {
-	return sandbox.DialUnix(dir, socketFile)
-}
-
-// namedPath returns the folder of the sandbox name of the namespace ns.
-func namedPath(host Host, ns Namespace, name string) (string, error) {
+// Named returns the folder of the sandbox name of the namespace ns.
+func (h Host) Named(ns Namespace, name string) (Box, error) {
 	folder, err := ns.folder()
 	if err != nil {
-		return "", err
+		return Box{}, err
 	}
 	if err := sandbox.CheckName(name); err != nil {
-		return "", fmt.Errorf("the sandbox name %q: %w", name, err)
+		return Box{}, fmt.Errorf("the sandbox name %q: %w", name, err)
 	}
-	return filepath.Join(host.Dir, namedDir, folder, name), nil
+	return Box{Dir: filepath.Join(h.Dir, namedDir, folder, name)}, nil
 }
 
 // folder returns the folder in named/ of the named sandboxes of ns. It
@@ -179,6 +173,50 @@ func folderID(folder string) (string, bool) {
 func isNamespaceID(id string) bool {
 	parsed, err := uuid.Parse(id)
 	return err == nil && parsed.String() == id
+}
+
+// RunBox returns the folder of the sandbox sb of the DAG run run of ns,
+// and the path of the lock of the run. It makes the folder of the run, and
+// holds the lock shared until EndRun, or until this process ends. The
+// first time, it removes what the runs that ended left behind, and tells
+// log what it could not remove.
+func (h Host) RunBox(ctx context.Context, ns Namespace, run ir.DAGRunRef, attempt string, sb ir.Sandbox, log io.Writer) (Box, string, error) {
+	dir := runPath(h, ns, run, attempt)
+	if err := holdRun(ctx, h, dir, log); err != nil {
+		return Box{}, "", err
+	}
+	return Box{Dir: filepath.Join(dir, key(sb))}, filepath.Join(dir, runLockFile), nil
+}
+
+// EndRun deletes the sandboxes of a DAG run, and waits until they are gone.
+// The process that ends the run calls it.
+func EndRun(ctx context.Context, host Host, ns Namespace, run ir.DAGRunRef, attempt string) error {
+	dir := runPath(host, ns, run, attempt)
+	if err := releaseRun(dir); err != nil {
+		return err
+	}
+	// The owner of a sandbox of the run removes it once the run released
+	// its lock; one that does not run leaves it here.
+	return removeRun(dir, func(box string) (func(), error) {
+		return lockWait(ctx, ownerLock(box))
+	})
+}
+
+// AwaitRunEnd waits until the DAG run whose lock is runLock, as RunBox
+// returns it, ended, and returns its lock, so that nothing else removes the
+// folder of the run while the owner of a sandbox of the run removes the
+// sandbox. The owner keeps the lock while it lives: the collector would
+// close its file, which releases the lock. When the folder of the run is
+// gone, AwaitRunEnd returns at once, with no lock.
+func AwaitRunEnd(runLock string) (*flock.Flock, error) {
+	lock := flock.New(runLock, flock.SetFlag(os.O_RDWR))
+	if err := lock.Lock(); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return lock, nil
 }
 
 // runPath returns the folder of the sandboxes of a DAG run.
@@ -331,32 +369,32 @@ func removeRun(dir string, take func(box string) (release func(), err error)) er
 	return sandbox.RemoveAll(dir)
 }
 
-// removeFiles removes what the folder dir keeps of a sandbox: its record
+// RemoveFiles removes what the folder keeps of a sandbox: its record
 // first, so that a removal that stops halfway leaves no sandbox, and then
 // its files and what tells of them.
-func removeFiles(dir string) error {
+func (b Box) RemoveFiles() error {
 	for _, name := range []string{settingsFile, unsavedFile, keptFile, usedFile, sizeFile, sandboxDir} {
-		if err := sandbox.RemoveAll(filepath.Join(dir, name)); err != nil {
+		if err := sandbox.RemoveAll(filepath.Join(b.Dir, name)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// errFolderGone tells that the folder of a sandbox was deleted while a
-// process waited for its start lock.
-var errFolderGone = errors.New("the folder of the sandbox was deleted")
+// ErrFolderGone tells that the folder of a sandbox was deleted while a
+// process waited for one of its locks.
+var ErrFolderGone = errors.New("the folder of the sandbox was deleted")
 
-// takeStart takes the start lock of the sandbox in dir, and waits while
-// another process holds it, until ctx is done. A deletion moves the folder
-// to trash/ while it holds the lock, so a process that waited meanwhile
-// gets the lock of a file that moved, or finds no folder; takeStart then
-// fails with errFolderGone.
-func takeStart(ctx context.Context, dir string) (unlock func(), err error) {
-	lock := newLock(filepath.Join(dir, startLockFile))
+// TakeStart takes the start lock of the sandbox, which the process that
+// starts its owner holds, and waits while another process holds it, until
+// ctx is done. A deletion moves the folder to trash/ while it holds the
+// lock, so a process that waited meanwhile gets the lock of a file that
+// moved, or finds no folder; TakeStart then fails with ErrFolderGone.
+func (b Box) TakeStart(ctx context.Context) (unlock func(), err error) {
+	lock := newLock(filepath.Join(b.Dir, startLockFile))
 	unlock, err = lockWait(ctx, lock)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, errFolderGone
+		return nil, ErrFolderGone
 	}
 	if err != nil {
 		return nil, err
@@ -368,15 +406,15 @@ func takeStart(ctx context.Context, dir string) (unlock func(), err error) {
 	return unlock, nil
 }
 
-// tryStart takes the start lock of the sandbox in dir unless another
-// process holds it, and returns nil then. Like takeStart, it fails with
-// errFolderGone when the folder moved or does not exist.
-func tryStart(dir string) (unlock func(), err error) {
-	lock := newLock(filepath.Join(dir, startLockFile))
+// tryStart takes the start lock of the sandbox unless another process
+// holds it, and returns nil then. Like TakeStart, it fails with
+// ErrFolderGone when the folder moved or does not exist.
+func (b Box) tryStart() (unlock func(), err error) {
+	lock := newLock(filepath.Join(b.Dir, startLockFile))
 	ok, err := lock.TryLock()
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, errFolderGone
+		return nil, ErrFolderGone
 	case err != nil || !ok:
 		return nil, err
 	}
@@ -387,7 +425,7 @@ func tryStart(dir string) (unlock func(), err error) {
 	return func() { _ = lock.Unlock() }, nil
 }
 
-// lockedAtPath fails with errFolderGone unless the file whose lock lock
+// lockedAtPath fails with ErrFolderGone unless the file whose lock lock
 // holds is still at its path.
 func lockedAtPath(lock *flock.Flock) error {
 	held, err := lock.Stat()
@@ -397,19 +435,19 @@ func lockedAtPath(lock *flock.Flock) error {
 	at, err := os.Stat(lock.Path())
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return errFolderGone
+		return ErrFolderGone
 	case err != nil:
 		return err
 	case !os.SameFile(held, at):
-		return errFolderGone
+		return ErrFolderGone
 	}
 	return nil
 }
 
-// ownerLives reports whether an owner holds the lock of the sandbox in dir.
-// It takes no lock that an owner would wait for longer than the check.
-func ownerLives(dir string) (bool, error) {
-	lock := flock.New(filepath.Join(dir, ownerLockFile), flock.SetFlag(os.O_RDONLY))
+// OwnerLives reports whether an owner holds the lock of the sandbox. It
+// takes no lock that an owner would wait for longer than the check.
+func (b Box) OwnerLives() (bool, error) {
+	lock := flock.New(filepath.Join(b.Dir, ownerLockFile), flock.SetFlag(os.O_RDONLY))
 	free, err := lock.TryRLock()
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

@@ -20,8 +20,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
@@ -145,7 +146,7 @@ var (
 	_ terminal.Sandboxes = (*workerSandboxHost)(nil)
 )
 
-func (h *workerSandboxHost) List(ctx context.Context) ([]owner.Info, error) {
+func (h *workerSandboxHost) List(ctx context.Context) ([]storage.Info, error) {
 	reply, err := h.ask(ctx, &coordinatorv1.SandboxAction{Operation: coordinatorv1.SandboxOperation_SANDBOX_OPERATION_LIST})
 	if err != nil {
 		return nil, err
@@ -154,7 +155,7 @@ func (h *workerSandboxHost) List(ctx context.Context) ([]owner.Info, error) {
 	if list == nil {
 		return nil, h.unexpected(reply)
 	}
-	infos := make([]owner.Info, 0, len(list.GetSandboxes()))
+	infos := make([]storage.Info, 0, len(list.GetSandboxes()))
 	for _, info := range list.GetSandboxes() {
 		infos = append(infos, convert.ProtoToSandboxInfo(info))
 	}
@@ -172,15 +173,15 @@ func (h *workerSandboxHost) Check(ctx context.Context) error {
 	return convert.ProtoToSandboxCheck(reply.GetCheck())
 }
 
-func (h *workerSandboxHost) Stop(ctx context.Context, ns owner.Namespace, name string) (owner.Ending, error) {
+func (h *workerSandboxHost) Stop(ctx context.Context, ns storage.Namespace, name string) (client.Ending, error) {
 	return h.end(ctx, coordinatorv1.SandboxOperation_SANDBOX_OPERATION_STOP, ns, name)
 }
 
-func (h *workerSandboxHost) Delete(ctx context.Context, ns owner.Namespace, name string) (owner.Ending, error) {
+func (h *workerSandboxHost) Delete(ctx context.Context, ns storage.Namespace, name string) (client.Ending, error) {
 	return h.end(ctx, coordinatorv1.SandboxOperation_SANDBOX_OPERATION_DELETE, ns, name)
 }
 
-func (h *workerSandboxHost) SignIns(ctx context.Context, ns owner.Namespace) ([]owner.SignIn, error) {
+func (h *workerSandboxHost) SignIns(ctx context.Context, ns storage.Namespace) ([]storage.SignIn, error) {
 	reply, err := h.ask(ctx, &coordinatorv1.SandboxAction{
 		Operation: coordinatorv1.SandboxOperation_SANDBOX_OPERATION_SIGN_INS,
 		Namespace: convert.SandboxNamespaceToProto(ns),
@@ -194,7 +195,7 @@ func (h *workerSandboxHost) SignIns(ctx context.Context, ns owner.Namespace) ([]
 	return convert.ProtoToSandboxSignIns(reply.GetSignIns()), nil
 }
 
-func (h *workerSandboxHost) SignOut(ctx context.Context, ns owner.Namespace, cli string) error {
+func (h *workerSandboxHost) SignOut(ctx context.Context, ns storage.Namespace, cli string) error {
 	return h.done(ctx, &coordinatorv1.SandboxAction{
 		Operation: coordinatorv1.SandboxOperation_SANDBOX_OPERATION_SIGN_OUT,
 		Namespace: convert.SandboxNamespaceToProto(ns),
@@ -217,7 +218,7 @@ func (h *workerSandboxHost) done(ctx context.Context, action *coordinatorv1.Sand
 // end makes a call of op, a stop or a deletion of the sandbox name of ns,
 // and returns once the sandbox agreed. The rest of the call tells how the
 // end went, until ctx ends it; the end goes on.
-func (h *workerSandboxHost) end(ctx context.Context, op coordinatorv1.SandboxOperation, ns owner.Namespace, name string) (owner.Ending, error) {
+func (h *workerSandboxHost) end(ctx context.Context, op coordinatorv1.SandboxOperation, ns storage.Namespace, name string) (client.Ending, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	stream, err := h.call(ctx, &coordinatorv1.SandboxAction{Operation: op, Namespace: convert.SandboxNamespaceToProto(ns), Name: name})
 	if err != nil {
@@ -277,7 +278,7 @@ func (e *workerEnding) Wait(ctx context.Context) error {
 func (h *workerSandboxHost) OpenShell(ctx context.Context, ns namespace.Namespace, name, image string, log io.Writer) (terminal.Sandbox, error) {
 	return h.open(ctx, &coordinatorv1.SandboxAction{
 		Operation: coordinatorv1.SandboxOperation_SANDBOX_OPERATION_SHELL,
-		Namespace: convert.SandboxNamespaceToProto(owner.NamespaceOf(ns)),
+		Namespace: convert.SandboxNamespaceToProto(storage.NamespaceOf(ns)),
 		Name:      name,
 		Image:     image,
 	}, log)
@@ -289,7 +290,7 @@ func (h *workerSandboxHost) OpenShell(ctx context.Context, ns namespace.Namespac
 func (h *workerSandboxHost) OpenSignIn(ctx context.Context, ns namespace.Namespace, cli string, log io.Writer) (terminal.Sandbox, error) {
 	return h.open(ctx, &coordinatorv1.SandboxAction{
 		Operation: coordinatorv1.SandboxOperation_SANDBOX_OPERATION_SIGN_IN,
-		Namespace: convert.SandboxNamespaceToProto(owner.NamespaceOf(ns)),
+		Namespace: convert.SandboxNamespaceToProto(storage.NamespaceOf(ns)),
 		Cli:       cli,
 	}, log)
 }

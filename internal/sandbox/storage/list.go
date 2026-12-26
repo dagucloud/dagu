@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package owner
+package storage
 
 import (
 	"context"
@@ -131,7 +131,7 @@ func readInfo(dir string) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	var r record
+	var r Record
 	if err := json.Unmarshal(data, &r); err != nil {
 		return Info{}, fmt.Errorf("read %s: %w", settingsFile, err)
 	}
@@ -153,7 +153,7 @@ func readInfo(dir string) (Info, error) {
 		return Info{}, err
 	}
 	// The state of an owner that ended, also by a kill, is stale.
-	lives, err := ownerLives(dir)
+	lives, err := Box{Dir: dir}.OwnerLives()
 	if err != nil {
 		return Info{}, err
 	}
@@ -165,7 +165,7 @@ func readInfo(dir string) (Info, error) {
 		case err != nil:
 			return Info{}, err
 		default:
-			var s status
+			var s Status
 			if err := json.Unmarshal(data, &s); err != nil {
 				return Info{}, fmt.Errorf("read %s: %w", stateFile, err)
 			}

@@ -20,7 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 )
 
 // TestShareAlone checks that a command, which runs as root, reaches the
@@ -178,7 +178,7 @@ func TestExcludedHeldOutside(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd, err := sb.Command(ctx, owner.Access{Shares: writable([]string{dir})}, "/bin/sh", "-c",
+	cmd, err := sb.Command(ctx, client.Access{Shares: writable([]string{dir})}, "/bin/sh", "-c",
 		"touch node_modules/sandbox-file && exec 3<. && "+
 			"setsid unshare -Urm sleep 60 </dev/null >/dev/null 2>&1 & "+
 			`while [ "$(readlink /proc/$!/ns/mnt)" = "$(readlink /proc/$$/ns/mnt)" ]; do sleep 0.1; done; `+
@@ -227,7 +227,7 @@ func TestReadOnlyShareRenewed(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	script := "cat " + token + " > read; until [ \"$(cat " + token + ")\" = new ]; do sleep 0.1; done"
-	cmd, err := sb.Command(ctx, owner.Access{Shares: []owner.Share{{Path: dir}, {Path: files, ReadOnly: true}}}, "/bin/sh", "-c", script)
+	cmd, err := sb.Command(ctx, client.Access{Shares: []client.Share{{Path: dir}, {Path: files, ReadOnly: true}}}, "/bin/sh", "-c", script)
 	require.NoError(t, err)
 	var out bytes.Buffer
 	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = sb.Env(), dir, &out, &out
@@ -243,11 +243,11 @@ func TestReadOnlyShareRenewed(t *testing.T) {
 
 // runSh runs script with shares, where dir is the first of them, and the
 // excluded folders of dir, and returns its output. It must succeed.
-func runSh(t *testing.T, sb *owner.Sandbox, script string, shares, exclude []string) string {
+func runSh(t *testing.T, sb *client.Sandbox, script string, shares, exclude []string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd, err := sb.Command(ctx, owner.Access{Shares: writable(shares)}, "/bin/sh", "-c", script)
+	cmd, err := sb.Command(ctx, client.Access{Shares: writable(shares)}, "/bin/sh", "-c", script)
 	require.NoError(t, err)
 	var out bytes.Buffer
 	cmd.Env, cmd.Dir, cmd.Exclude = sb.Env(), shares[0], exclude

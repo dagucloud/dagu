@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -108,4 +108,4 @@ func (s *answerStream) CloseSend() error {
 // emptyHost is a host without sandboxes.
 type emptyHost struct{ SandboxHost }
 
-func (emptyHost) List(context.Context) ([]owner.Info, error) { return nil, nil }
+func (emptyHost) List(context.Context) ([]storage.Info, error) { return nil, nil }
