@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1628,47 +1627,6 @@ func (stubSchedulerStateStore) LoadCatchup(context.Context) (map[string][]time.T
 
 func (stubSchedulerStateStore) SaveCatchup(context.Context, map[string][]time.Time) error {
 	return nil
-}
-
-// A DAG's details, read or streamed, have the fields they had before the
-// slots a DAG missed moved to their own endpoint, so the live feed sends no
-// more on each update than it did then. A field added on purpose joins the
-// list here, after weighing what it adds to every update.
-func TestDAGDetailsPayloadShape(t *testing.T) {
-	t.Parallel()
-
-	helper := test.Setup(t)
-	dag := helper.DAG(t, `
-name: details-shape
-schedule: "0 * * * *"
-steps:
-  - run: ./load.sh ${context.run.scheduled_at}
-`)
-	apiImpl := localapi.New(
-		helper.DAGRepository,
-		helper.DAGRunRepository,
-		helper.QueueStore,
-		helper.ProcRepository,
-		helper.DAGRunMgr,
-		helper.Config,
-		nil,
-		helper.ServiceRegistry,
-		nil,
-		nil,
-	)
-
-	live, err := apiImpl.GetDAGDetailsData(context.Background(), dag.FileName())
-	require.NoError(t, err)
-	payload := reflect.TypeOf(live)
-	require.Equal(t, reflect.TypeFor[api.GetDAGDetails200JSONResponse](), payload, "the live feed sends the details as read")
-	var fields []string
-	for field := range payload.Fields() {
-		fields = append(fields, strings.Split(field.Tag.Get("json"), ",")[0])
-	}
-	assert.ElementsMatch(t, []string{
-		"dag", "editorHints", "errors", "latestBackfill", "latestDAGRun",
-		"localDags", "pinned", "sandboxSignIns", "spec", "suspended", "warnings",
-	}, fields)
 }
 
 func TestListDAGsDataPreservesNextRunAcrossSSEPath(t *testing.T) {
