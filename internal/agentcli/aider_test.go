@@ -122,6 +122,8 @@ func TestAiderGitConfig(t *testing.T) {
 
 	vars := aiderEnv(aiderEnvironment([]string{"HOME=" + user, "XDG_CONFIG_HOME=" + xdg}, Route{}, "the-secret", "/tmp/home"))
 	assert.Equal(t, filepath.Join(xdg, "git", "config"), vars["GIT_CONFIG_GLOBAL"])
+	vars = aiderEnv(aiderEnvironment([]string{"HOME=" + user, "XDG_CONFIG_HOME=" + xdg}, Route{Sandboxed: true}, "the-secret", "/tmp/home"))
+	assert.Equal(t, filepath.Join(user, ".gitconfig"), vars["GIT_CONFIG_GLOBAL"], "the files of the host say nothing about a sandbox")
 
 	vars = aiderEnv(aiderEnvironment([]string{"HOME=" + user, "GIT_CONFIG_GLOBAL=/etc/team.gitconfig"}, Route{}, "the-secret", "/tmp/home"))
 	assert.Equal(t, "/etc/team.gitconfig", vars["GIT_CONFIG_GLOBAL"])

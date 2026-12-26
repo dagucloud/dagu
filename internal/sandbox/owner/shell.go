@@ -78,7 +78,7 @@ func (s *Sandbox) Shell(ctx context.Context, tools, vars []string, args ...strin
 	for _, dir := range tools {
 		shares = append(shares, Share{Path: dir, ReadOnly: true})
 	}
-	cmd, err := s.Command(ctx, shares, args[0], args[1:]...)
+	cmd, err := s.Command(ctx, Access{Shares: shares}, args[0], args[1:]...)
 	if err != nil {
 		return nil, err
 	}
@@ -88,27 +88,22 @@ func (s *Sandbox) Shell(ctx context.Context, tools, vars []string, args ...strin
 }
 
 // shellEnv returns the variables of a shell: those of the image in env,
-// then IS_SANDBOX=1, with tools a PATH that ends with them, and vars, each
-// of which replaces one of its name.
+// then IS_SANDBOX=1, with tools a PATH that ends with them, and vars. The
+// last entry for a name applies.
 func shellEnv(env, tools, vars []string) []string {
-	set := []string{SandboxVariable + "=1"}
+	path := pathOf(env)
+	env = append(slices.Clone(env), SandboxVariable+"=1")
 	if len(tools) > 0 {
 		// Tools replace the PATH that a shell of an image without one
 		// would search by default, so that default comes first.
-		set = append(set, "PATH="+cmp.Or(pathOf(env), defaultPath)+":"+strings.Join(tools, ":"))
+		env = append(env, "PATH="+cmp.Or(path, defaultPath)+":"+strings.Join(tools, ":"))
 	}
-	for _, v := range append(set, vars...) {
-		name, _, _ := strings.Cut(v, "=")
-		// A program takes the first entry of a name.
-		env = slices.DeleteFunc(env, func(e string) bool { return strings.HasPrefix(e, name+"=") })
-		env = append(env, v)
-	}
-	return env
+	return append(env, vars...)
 }
 
 // pathOf returns the PATH of env, or "" when env has none.
 func pathOf(env []string) string {
-	for _, v := range env {
+	for _, v := range slices.Backward(env) {
 		if value, ok := strings.CutPrefix(v, "PATH="); ok {
 			return value
 		}

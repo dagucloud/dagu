@@ -269,11 +269,11 @@ func claudeRequestUsage(event TelemetryEvent) (ir.ModelUsage, bool) {
 	if event.Name != "api_request" {
 		return ir.ModelUsage{}, false
 	}
-	read, written := event.Int("cache_read_tokens"), event.Int("cache_creation_tokens")
+	read, written := event.Tokens("cache_read_tokens"), event.Tokens("cache_creation_tokens")
 	return ir.ModelUsage{
 		Model: event.Attrs["model"], Calls: 1,
-		InputTokens: event.Int("input_tokens") + read + written, CachedInputTokens: read, CacheWriteTokens: written,
-		OutputTokens: event.Int("output_tokens"),
+		InputTokens: event.Tokens("input_tokens") + read + written, CachedInputTokens: read, CacheWriteTokens: written,
+		OutputTokens: event.Tokens("output_tokens"),
 	}, true
 }
 

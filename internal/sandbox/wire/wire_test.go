@@ -27,6 +27,7 @@ func TestMessagesRoundTrip(t *testing.T) {
 			Args: []string{"sh", "-c", "echo hi"}, Env: []string{"PATH=/bin"}, Dir: "/work",
 			Shares:   []wire.Share{{Name: "1", Path: "/work"}},
 			Exclude:  []string{"node_modules"},
+			Services: []int{1, 65535},
 			Terminal: &wire.TerminalSize{Rows: 24, Cols: 80},
 		},
 		// Linux takes any bytes but NUL, and so does Start.
@@ -60,6 +61,7 @@ func TestMessagesRoundTrip(t *testing.T) {
 		wire.Exit{Code: 3},
 		wire.Exit{Signal: 9},
 		wire.Dial{Host: "2001:db8::1", Port: 8443},
+		wire.DialService{Port: 41873},
 		wire.Found{Paths: []string{"/usr/local/bin/claude", ""}},
 	}
 	fromInit := slices.Concat(relayed, []wire.Message{
@@ -125,6 +127,7 @@ func TestHostReaderRefuses(t *testing.T) {
 		"a credit over the window":            frame(typeOf(t, wire.StdinCredit{Bytes: 1}), binary.BigEndian.AppendUint32(nil, wire.StdinWindow+1)),
 		"memory that killed nothing":          frame(typeOf(t, wire.OutOfMemory{Killed: 1}), make([]byte, 4)),
 		"a message of the control stream":     frame(typeOf(t, wire.Stopped{}), nil),
+		"a service at port 0":                 frame(typeOf(t, wire.DialService{Port: 1}), []byte{0, 0}),
 		"no path found":                       frame(found, make([]byte, 4)),
 		"a relative path found":               frame(found, slices.Concat(binary.BigEndian.AppendUint32(nil, 1), binary.BigEndian.AppendUint32(nil, 3), []byte("bin"))),
 	} {
@@ -238,6 +241,8 @@ func TestWriterRefuses(t *testing.T) {
 		wire.Exit{Code: 256},
 		wire.Refused{Host: "example.com", Port: 443, Reason: wire.ErrUnreachable},
 		wire.Dial{Host: strings.Repeat("a", 254), Port: 443},
+		wire.DialService{Port: 65536},
+		wire.Start{Args: []string{"true"}, Services: []int{0}},
 		wire.Start{Args: []string{"true"}, Env: []string{strings.Repeat("x", 4<<20)}},
 		wire.Resize{},
 		wire.OutOfMemory{},

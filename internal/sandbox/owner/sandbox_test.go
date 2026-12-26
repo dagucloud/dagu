@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -190,7 +192,7 @@ func TestReadOnlyShare(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	script := tools + "/tool > ran; echo changed > " + tools + "/tool; touch " + tools + "/added; true"
-	cmd, err := sb.Command(ctx, []owner.Share{{Path: dir}, {Path: tools, ReadOnly: true}}, "/bin/sh", "-c", script)
+	cmd, err := sb.Command(ctx, owner.Access{Shares: []owner.Share{{Path: dir}, {Path: tools, ReadOnly: true}}}, "/bin/sh", "-c", script)
 	require.NoError(t, err)
 	var out bytes.Buffer
 	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = sb.Env(), dir, &out, &out
@@ -204,6 +206,38 @@ func TestReadOnlyShare(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "#!/bin/sh\necho tool ran\n", string(tool))
 	assert.NoFileExists(t, filepath.Join(tools, "added"))
+}
+
+// TestServices checks that a program of the sandbox reaches a service of its
+// command on 127.0.0.1 without the network of the sandbox, and no other port
+// of the host.
+func TestServices(t *testing.T) {
+	requireHost(t)
+	serve := func(text string) int {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, text) }))
+		t.Cleanup(srv.Close)
+		return srv.Listener.Addr().(*net.TCPAddr).Port
+	}
+	first, second, other := serve("first"), serve("second"), serve("other")
+	req := named("services")
+	req.Sandbox.Network = []string{}
+	sb := open(t, req)
+	defer func() { _ = sb.Close() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	get := "wget -q -T 10 -O - http://127.0.0.1:%d; echo;"
+	cmd, err := sb.Command(ctx, owner.Access{Services: []int{first, second}}, "/bin/sh", "-c",
+		fmt.Sprintf(get+get+get, first, second, other))
+	require.NoError(t, err)
+	var out, errOut bytes.Buffer
+	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = sb.Env(), "/", &out, &errOut
+	require.NoError(t, cmd.Run(), errOut.String())
+	assert.Equal(t, "first\nsecond\n\n", out.String())
+	assert.Contains(t, errOut.String(), "refused")
+
+	_, err = sh(t, sb, fmt.Sprintf("wget -q -T 10 -O - http://127.0.0.1:%d", first))
+	assert.Error(t, err, "a service outlived its command")
 }
 
 // TestLookUp checks that a look-up finds a program of the image by its name
@@ -221,7 +255,7 @@ func TestLookUp(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd, err := sb.Command(ctx, writable([]string{tools}), "sh")
+	cmd, err := sb.Command(ctx, owner.Access{Shares: writable([]string{tools})}, "sh")
 	require.NoError(t, err)
 	cmd.Env, cmd.Dir = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin:" + tools}, "/"
 	paths, err := cmd.LookUp("sh", "/bin/sh", "no-such-tool", "shared-tool", other)
@@ -286,7 +320,7 @@ func TestShareRemade(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "tool"), []byte("#!/bin/sh\necho "+text+"\n"), 0o755))
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		cmd, err := sb.Command(ctx, []owner.Share{{Path: dir, ReadOnly: true}}, dir+"/tool")
+		cmd, err := sb.Command(ctx, owner.Access{Shares: []owner.Share{{Path: dir, ReadOnly: true}}}, dir+"/tool")
 		require.NoError(t, err)
 		var out bytes.Buffer
 		cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = sb.Env(), "/", &out, &out
@@ -711,7 +745,7 @@ func TestDiskLimit(t *testing.T) {
 		"dd if=/dev/zero of=/root/fill bs=1M count=100",
 		"dd if=/dev/zero of=/root/more bs=1M count=1",
 	} {
-		cmd, err := sb.Command(context.Background(), nil, "/bin/sh", "-c", script)
+		cmd, err := sb.Command(context.Background(), owner.Access{}, "/bin/sh", "-c", script)
 		require.NoError(t, err)
 		var out bytes.Buffer
 		var limits []guest.Limit
@@ -768,7 +802,7 @@ func TestUnstartedCommand(t *testing.T) {
 	requireHost(t)
 	sb := open(t, named("unstarted"))
 	defer func() { _ = sb.Close() }()
-	_, err := sb.Command(context.Background(), nil, "/bin/true")
+	_, err := sb.Command(context.Background(), owner.Access{}, "/bin/true")
 	require.NoError(t, err)
 	assert.Equal(t, "next", mustSh(t, sb, "echo next"))
 }
@@ -784,7 +818,7 @@ func TestQuickCommands(t *testing.T) {
 	for range 4 {
 		wg.Go(func() {
 			for i := range 150 {
-				cmd, err := sb.Command(context.Background(), nil, "/bin/true")
+				cmd, err := sb.Command(context.Background(), owner.Access{}, "/bin/true")
 				if err == nil {
 					cmd.Dir = "/"
 					err = cmd.Run()
@@ -850,7 +884,7 @@ func openAsync(req owner.Request) <-chan opened {
 // outcome of the command once it ends.
 func startSh(t *testing.T, sb *owner.Sandbox, script string, shares ...string) <-chan error {
 	t.Helper()
-	cmd, err := sb.Command(context.Background(), writable(shares), "/bin/sh", "-c", script)
+	cmd, err := sb.Command(context.Background(), owner.Access{Shares: writable(shares)}, "/bin/sh", "-c", script)
 	require.NoError(t, err)
 	started := make(chan struct{})
 	var once sync.Once
