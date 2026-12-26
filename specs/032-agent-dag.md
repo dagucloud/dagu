@@ -1,396 +1,478 @@
-# Spec: Agent DAGs
+# Spec 032: Agent DAGs
 
-## Status
-
-Implemented.
+In a DAG with `type: agent`, an AI model directs the workflow. The author lists the steps and the goals. The model
+chooses which step runs next, reads the result, and goes on until every goal is settled.
 
 ## Scope
 
 This spec defines:
 
-- the `type: agent` DAG shape
-- the `tasks` root field and its role as the termination condition
-- how declared steps become a catalog of actions offered to a model
-- the decision loop, one action per turn
-- the `set_task_status` and `ask_user` tools
-- failure handling and action repetition
-- suspension for human input and resumption
-- terminal status derivation
+- the keys of a DAG with `type: agent`
+- which steps the agent can run, and which values it can give them
+- how the agent decides, and what it learns from each step
+- how the agent asks a person, and how the run waits for the answer
+- the status of the run at its end
+- the limits on turns, on runs of a step and on text
+- what Dagu records of each decision
+- which secrets the agent and the steps get
 
-This spec does not define:
+Other specs define these neighbouring topics:
 
-- provider-specific model behavior or prompt engineering beyond the framing
-  the agent supplies
-- `action: human.task` semantics, which are defined in `031-human-task.md`
-- REST, Web UI, MCP, notification, authentication, or authorization behavior
-- concurrent action execution
+| Topic | Spec |
+| --- | --- |
+| `agent.run`, a step that gives a task to a coding agent | [Spec 091](091-agent-node.md) |
+| `chat.completion`, a step that asks a model | [Spec 059](059-chat-completion.md) |
+| Model providers, API keys and options of a model | [Spec 059](059-chat-completion.md#model) |
+| Tools of a `chat.completion` or `agent.run` step | [Spec 090](090-agent-tools.md) |
+| `human.task` steps, and how a person completes one | [Spec 031](031-human-task.md) |
+| Steps in which an agent talks with a person | [Spec 114](114-agent-conversations.md) |
+| How failed steps decide the status of a run in other DAGs | [Spec 013](013-step-run.md#failed-steps-and-run-status) |
+| The step key `secrets` | [Spec 103](103-step-secrets.md) |
+
+The exact text of the instructions that Dagu adds for the model is not part of this spec.
 
 ## Goal
 
-A workflow author declares *what a run must achieve* rather than *the order in
-which steps run*. Steps become capabilities; `tasks` become goals. A model
-selects one action per turn, observes its outcome, and marks tasks complete
-until every goal is satisfied, at which point the run concludes.
-
-Because the agent drives the existing node machinery rather than an
-in-process tool loop, an action may open a human task: the run releases its
-process and worker slot, and the agent resumes with its conversation and
-goal progress intact.
-
-## Related Specs
-
-- `002-yaml-schema.md` — root fields
-- `031-human-task.md` — the waiting checkpoint an action may open
-- `103-step-secrets.md` — the step key `secrets` and step scope
-
-## DAG shape
+Sometimes nobody can write down the order of the steps in advance, because it depends on what the steps find. This
+workflow publishes a monthly report, but first fills the gaps in its data:
 
 ```yaml
 type: agent
 
+secrets:
+  - name: ANTHROPIC_API_KEY
+    provider: env
+    key: ANTHROPIC_API_KEY
+
 llm:
   provider: anthropic
-  model: claude-opus-5
-  system: |
-    Optional framing prepended to the agent's own instructions.
+  model: claude-sonnet-4-6
 
 steps:
-  - name: design
-    action: dag.run
-    with: { dag: design }
+  - id: check
+    description: List the days of the month that have no orders in the database.
+    run: ./check-orders.sh
 
-  - id: review
-    name: review
-    action: human.task
+  - id: load
+    description: Load the orders of one day again.
+    action: dag.run
     with:
-      prompt: Approve the design?
+      dag: load-orders
+      params:
+        TARGET: production
+
+  - id: publish
+    description: Publish the monthly report.
+    run: ./publish-report.sh
 
 tasks:
-  - name: designed
-    description: Finished when the design workflow ran and a person approved it.
+  - name: no-gaps
+    description: Finished when no day is without orders, or a person accepted the gaps.
+  - name: published
+    description: Finished when the report was published, after the task no-gaps.
+---
+name: load-orders
+params:
+  - name: TARGET
+    type: string
+  - name: DAY
+    type: string
+    description: The day to load, such as 2026-12-03
+steps:
+  - run: ./load-orders.sh "$TARGET" "$DAY"
 ```
 
-### Root fields
+A run of this DAG can go like this:
 
-Agent DAGs were previously called controller DAGs. `type: controller` remains
-accepted as a deprecated alias: it is canonicalized to `agent` before validation,
-so every rule stated for `type: agent` applies to it unchanged. Loading a DAG
-that uses it reports a deprecation warning naming the replacement.
+| Turn | What the agent does | What happens |
+| --- | --- | --- |
+| 1 | It runs `check`. | 3 and 9 December have no orders. |
+| 2 | It runs `load` with `DAY=2026-12-03`. | The step succeeds. |
+| 3 | It runs `load` with `DAY=2026-12-09`. | The step fails, because there is no file for this day. |
+| 4 | It asks a person whether the report can have this gap. | The run waits. The person says yes. |
+| 5 | It sets the task `no-gaps` to `completed`. | One task is still open. |
+| 6 | It runs `publish`. | The step succeeds. |
+| 7 | It sets the task `published` to `completed`. | No task is open, so the run ends. |
 
-`tasks` is an array of objects with `name` and `description`. It is valid only
-when `type` is `agent`, and `type: agent` requires it.
+The run ends as `partially_succeeded`, because the last run of `load` failed. See [Terminal status](#terminal-status).
 
-- `name` MUST be non-empty and unique within the DAG.
-- `description` MUST be non-empty. It states the completion criteria the
-  agent decides against, so an empty description is a specification error
-  rather than a stylistic one.
+The author and the agent share the decisions:
 
-`llm` MUST be present. Its `system` value, when set, is prepended to the
-agent's own framing rather than replacing it.
+| The author decides | The agent decides |
+| --- | --- |
+| Which steps exist, and what each one does | Which step runs next, and how often |
+| The params that a `dag.run` step sets | The other params of the DAG that it calls |
+| The goals, and when each one is finished | Whether a goal is finished |
 
-`llm.model` MAY be an ordered array of model entries. The first entry is the
-primary model and each later entry is a fallback. Provider, model name, base
-URL, API-key name, and sampling overrides are taken from the selected entry in
-the same way as for a chat step.
+Dagu does not check whether the agent judges a goal correctly. So the description of a goal should be a clear test,
+such as "Finished when the report was published".
 
-`llm.system` and every task `description` are author-written prompt text and
-MUST be resolved against the run's variables before the agent sees them, so
-a workflow can be steered by its parameters without editing the DAG. The
-resolved description is what gets persisted, since it is what the agent
-judged against.
+An author who knows the order in advance does not need an agent. A DAG with `depends` runs the same way every time,
+and costs no tokens for the choice of the next step.
 
-`llm.max_tool_iterations` bounds the number of decisions in a single run. When
-unset the bound is 50.
+## Terms
 
-`llm.observation_max_bytes` bounds each tool result added to the agent's
-conversation. It defaults to 524288 bytes (512 KiB). The limit applies only to
-the agent-facing copy: the step's output, logs, and human-task submission
-stay complete in their owning records. A truncated result uses an explicit
-marker when the configured limit can hold it and MUST remain valid UTF-8. A
-value of zero disables this size limit.
+- **DAG**: a workflow, written in YAML. One file can hold several DAGs.
+- **Run**: one execution of a DAG.
+- **Child run**: a run of a DAG that a step of another run starts.
+- **Agent**: in this spec, the model that directs the run.
+- **Tool**: a function that the model can call.
+- **Action**: a step of the DAG, which the agent can run as a tool.
+- **Task**: a goal of the run. A task is **open** until the agent **settles** it, which means that the agent decides
+  how it ended.
+- **Turn**: one reply of the model, and what Dagu does because of it.
+- **Conversation**: the replies of the model and the results that it got, in order.
+- **Error result**: the answer to a tool call that Dagu refused. The model reads the error, and the run goes on.
+- **Validation error**: a mistake in a DAG that `dagu validate` reports. A DAG with such a mistake does not run.
 
-`llm.max_context_tokens` is the prompt-token threshold for observation aging and
-defaults to 200000. Dagu does not infer it from the model. An author SHOULD
-override the default when needed to leave headroom below the provider's hard
-context limit. Once aging starts, `llm.observation_keep_recent` controls how many
-recent tool results remain complete; it defaults to 20. A zero
-`max_context_tokens` disables proactive aging. A zero
-`observation_keep_recent` disables aging entirely, including overflow recovery.
-These context-management fields are valid only in an agent DAG's root
-`llm` configuration and MUST NOT be set on an individual step.
+## Difference from `agent.run`
 
-### Step constraints
+Dagu has another way to use an agent: a step with [`agent.run`](091-agent-node.md).
 
-An agent DAG MUST declare at least one step. For every declared step:
+| | A DAG with `type: agent` | A step with `agent.run` |
+| --- | --- | --- |
+| What the agent directs | The whole run | The work of one step |
+| What the agent is | A model that Dagu calls itself | A coding agent program, such as Claude Code |
+| What the agent can use | The steps of the DAG, and questions to a person | Its own tools, and the DAGs and MCP servers that the step names |
+| Who orders the steps | The agent | The author, with `depends` |
+| When the work is done | When the agent has settled every task | When the agent gives its answer |
 
-- `depends` MUST NOT be set, and a step MUST NOT be explicitly marked as having
-  no dependencies. Ordering belongs to the agent.
-- `router` MUST NOT be set.
-- The name `__agent__` is reserved and MUST NOT be used as a step name
-  or ID.
+An `agent.run` step is not valid in a DAG with `type: agent`. To combine them, put the `agent.run` step in a DAG of its
+own, and call that DAG with `dag.run`.
 
-Every declared step is implicitly failure-tolerant: a failed action never aborts
-the run, because the failure is an observation the agent acts on.
+## Keys
 
-### The agent step
+| Root key | Meaning |
+| --- | --- |
+| `type` | `agent`. The old name `controller` means the same, but is deprecated: loading the DAG gives a warning. |
+| `tasks` | Required. The goals of the run. See [Tasks](#tasks). |
+| `llm` | Required. The model of the agent, and its limits. See [The llm block](#the-llm-block). It can come from the base config, whose settings all DAGs inherit. |
+| `steps` | Required. The actions, at least one. See [The action catalog](#the-action-catalog). |
 
-Building an agent DAG appends a synthesized step named `__agent__`
-carrying the DAG's `llm` configuration. It is the node the runner drives the
-loop from, and it holds the conversation transcript, the tool catalog that was
-offered, and the persisted goal progress. It is not an action the agent may
-select.
+The other root keys work as in any DAG ([Spec 002](002-yaml-schema.md#root-fields)).
+
+### Tasks
+
+`tasks` is a list. Each task needs two keys:
+
+- `name` is unique in the DAG.
+- `description` tells when the task is finished. The agent judges the task by this text.
+
+A description can hold value references, such as `${params.MONTH}` ([Spec 003](003-value-resolution.md)). The agent and
+the record of the run have the text with the values in it.
+
+`tasks` in a DAG of another type is a validation error.
+
+### The `llm` block
+
+The agent uses these keys:
+
+| Key | Meaning |
+| --- | --- |
+| `provider`, `model`, `base_url`, `api_key_name`, `provider_order` | The model of the agent, and its API key. See [Spec 059](059-chat-completion.md#model). |
+| `temperature`, `top_p`, `max_tokens` | Options of the model. See [Spec 059](059-chat-completion.md#options-of-a-model). |
+| `system` | Instructions of the author. They come before the instructions of Dagu, and do not replace them. The text can hold value references. |
+| `max_tool_iterations` | The most turns in one run. See [Cost and limits](#cost-and-limits). |
+| `observation_max_bytes`, `max_context_tokens`, `observation_keep_recent` | How much of the earlier results the model gets. See [Cost and limits](#cost-and-limits). |
+
+The other keys of the block, such as `connection`, `dags` and `thinking`, do not affect the agent. They are defaults for
+the `chat.completion` steps of the DAG ([Spec 059](059-chat-completion.md#defaults-for-a-dag)).
+
+### List of models
+
+`model` can be a [list of models](059-chat-completion.md#list-of-models). The agent starts with the first one. When a
+model [fails](059-chat-completion.md#when-a-model-fails), the agent goes on with the next one in the list:
+
+- The next model gets the same conversation, also the parts that came from another model.
+- The agent then stays with this model. Only a run that goes on [after a wait](#after-the-wait) starts with the first
+  model again.
+- A failed request is not a turn, and does not become part of the conversation.
+- When every model fails, the run fails. The error names each model and what went wrong with it.
+
+### Steps that are not valid
+
+These are validation errors in a DAG with `type: agent`:
+
+- `depends` on a step, even as an empty list, because the agent chooses the order
+- a `router.route` step
+- an `agent.run` step
+- `push_back` in a `human.task` step
+
+`__agent__` and `ask_user` are reserved, because Dagu adds two steps with these names. No step can have one of them as
+its `name` or `id`. In a DAG of another type, no step can have one of them as its `name`.
 
 ## The action catalog
 
-Each declared step is advertised to the model as one function-calling tool.
+Every step in `steps` is an action. It can be a step of any kind that is [valid here](#steps-that-are-not-valid), such as
+a command, a call of another DAG or a `human.task`. Keys such as `preconditions` and `retry_policy` apply each time the
+agent runs the step.
 
-- The tool name derives from the step `id`, or the step `name` when no `id` is
-  set. Characters outside `[A-Za-z0-9_-]` are replaced with `_`, the result is
-  truncated to 64 characters, and collisions are disambiguated with a numeric
-  suffix.
-- The tool description is the step `description`; failing that, the human task
-  prompt for a human task, the target workflow's description for `dag.run`, and
-  otherwise a generated sentence naming the step.
-- Only a step that launches a child DAG accepts arguments. Its schema is derived
-  from the target's parameter definitions, falling back to its default-params
-  string. Every other step is a nullary action.
-- A parameter the step supplies a value for MUST NOT appear in that schema. A
-  value written in the workflow is the author's decision, not one the agent
-  restates, and a step that supplies every parameter is a nullary action.
-- Parameters supplied by a child-DAG step MUST use named form. Positional
-  parameters are rejected because tool arguments are identified by name.
+### Name and description
 
-The parameters a child DAG run receives are the ones the step supplies, plus an
-argument for each parameter the step left open. An argument naming a parameter
-the step supplies MUST be discarded rather than override it: the model was never
-offered that choice. An argument that names neither an offered parameter nor one
-the step supplies MUST be reported back as a tool error, and no child run
-starts. Each argument value MUST reach the child run as the literal value of its
-own parameter: it cannot add or change another parameter, and the parent run
-expands no variable or secret in it.
+The agent sees a name and a description of each action. It does not see the command.
 
-Two additional tools are always offered.
+- The name is the `id` of the step, or its `name` when it has no `id`. Each group of characters other than ASCII
+  letters, digits, `_` and `-` becomes one `_`. None stays at the start or the end. Dagu cuts the name at 64 characters.
+  When two actions would have the same name, the later one gets a number, such as `check_2`.
+- The description is the `description` of the step. Without one, it is the prompt of the `human.task` step or the
+  `description` of the DAG that the step calls. An action with none of these only gets a sentence with its name.
 
-`ask_user` puts a question to a person. An agent DAG is built with a
-synthesized human task, named and identified `ask_user`, which the tool opens
-with the question the agent wrote. Answering it is an ordinary human task
-completion, and the reply returns as the next observation.
+The description is the main thing that the agent knows about an action before it runs. So each step should have one.
 
-That task MUST NOT count as a declared human task when deciding whether the DAG
-may run as somebody's child, or every agent would be barred from
-composition. Instead the agent declines to ask when it is not the root run.
+### Inputs of an action
 
-A question already answered MUST NOT be put to a person again: the answers so
-far are restated to the agent each turn, an exact repeat is refused with the
-prior answer, and a run may ask at most 5 questions. A question that holds the
-value of a secret is shown masked and is the exception: it is always put to a
-person, and its answer is neither restated nor reused. It counts toward the 5.
+Most actions have no input. The agent decides when such a step runs, but cannot change what it does.
 
-`set_task_status` is always offered. It takes a `task`
-name, a `status`, and a `reason`. It is reserved: no step tool may take that
-name.
+A step that calls a DAG has inputs: the params of that DAG that the step does not set. In the
+[example](#goal), the agent chooses `DAY`. It never sees `TARGET`, because the step sets it. So an author should set
+every param that the agent must not choose.
 
-## The decision loop
+These rules apply to inputs:
 
-Each turn:
+- Dagu ignores a value for a param that the step sets. The child run gets the value of the step.
+- An input that the child DAG does not have gives an error result, and no child run starts.
+- The child run gets each value as plain text. Dagu resolves no reference in it, so a value `${API_KEY}` stays as it is.
+  A value also cannot set another param.
+- In a command, the child DAG should read the value from a variable in quotes, as `"$DAY"` in the example. With
+  `${params.DAY}` in `run`, the value becomes a part of the command, so the model could run code with it
+  ([Spec 003](003-value-resolution.md#shell-commands)).
+- The step must set its params by name, as in `TARGET: production`. With a value that has no name, the run fails
+  before its first turn.
 
-1. The agent is sent a system message stating its role, the full task list
-   with per-task completion status, and the operating rules, followed by the
-   conversation so far.
-2. The model replies. If it requests no tool call, see *Stalling* below.
-3. Exactly one action is carried out per turn. When a reply contains several
-   tool calls only the first is recorded and executed, so the conversation never
-   references a result that was not produced.
-4. The outcome is appended as the tool result: the resulting status, any error,
-   and any human task submission.
+### Outputs of earlier actions
 
-   For a step that launched a child DAG, the rest of the observation is read
-   from the child run itself: its status, the output variables its steps
-   declared, and the name and error of any step that failed. The parent step's
-   log MUST NOT be used as the source, because it only mirrors the child's
-   status document, repeated once per internal retry, and is empty on a repeated
-   run.
+An action can use the [outputs](012-step-outputs.md) of every action that finished in an earlier turn, such as
+`${steps.check.outputs.days}`.
 
-   For every other step, a bounded tail of stdout and stderr is reported.
+## How the agent works
 
-   The complete tool result is then limited by `llm.observation_max_bytes`.
-   Human answers repeated in the agent's system message use the same
-   agent-facing limit.
+In each turn:
 
-The loop ends when no task is open, when an action opens a human task, or when a
-limit is reached.
+1. Dagu sends the model the instructions of the author, the tasks with their status, all actions, and the conversation
+   so far.
+2. The model replies with a call of one or more tools.
+3. Dagu does what the calls ask. The results become part of the conversation.
 
-### Model fallback
+The agent has these tools:
 
-When `llm.model` is an array, every decision starts with the currently selected
-model. If its request still fails after the provider and logical retry budgets
-are exhausted, the agent advances through the remaining entries in order.
-A fallback that succeeds remains selected for later turns in the same agent
-process, so a sustained primary outage is not retried on every decision. A new
-process after suspension starts from the configured primary again.
+| Tool | What it does |
+| --- | --- |
+| An action | Runs the step. The agent then gets the [result](#result-of-an-action). |
+| `set_task_status` | Changes the [status of a task](#task-status). |
+| `ask_user` | Asks a person a [question](#questions-of-the-agent). |
 
-A failed model request MUST NOT consume an agent turn or append an assistant
-message. The next model receives the existing conversation unchanged, including
-assistant tool calls and tool results produced through earlier models. Every
-successful assistant message records the provider and model that produced it.
+### Several actions in one turn
 
-Context-length recovery runs against the current model before advancing to a
-fallback. If all configured models fail, the run fails with an error identifying
-the exhausted models and preserving their underlying errors.
+The agent can run several different actions in one turn, when none of them needs the result of another:
 
-### Observation aging and context recovery
+- They run at the same time, up to the limit `max_active_steps` of the DAG.
+- They cannot use the outputs of each other.
+- When one fails, the others go on.
+- The agent gets all results together, after every action has ended.
 
-Every successful decision records the provider-reported prompt token count. If
-that count reaches `llm.max_context_tokens`, observation aging starts before the
-next decision and remains active for the rest of the run.
+`set_task_status` and `ask_user` must be the only call of their turn. When calls do not go together, or one of several
+calls is wrong, Dagu refuses all calls of the turn. No action runs then.
 
-While aging is active, the newest `llm.observation_keep_recent` tool results
-remain complete. Every older tool result is replaced by a deterministic
-one-line summary derived from the matching decision-timeline event. The
-assistant tool call, tool result role, and tool-call ID MUST remain in the
-conversation so provider tool-call protocols remain valid. Compacted results
-are persisted and MUST NOT expand again after suspension or retry.
+### Result of an action
 
-If observation aging is enabled and a provider rejects a decision because its
-context is too long, Dagu enables aging immediately and replaces every tool
-result whose deterministic summary is smaller, including results normally
-protected by `llm.observation_keep_recent`. It retries the decision once only
-when that compaction changed the transcript. The rejected request does not
-consume an agent turn or add an assistant message. If nothing can be made
-smaller, or if the rebuilt request also fails, that model attempt fails and
-ordinary model fallback applies. No further overflow retries are made for that
-decision. When aging is disabled, a context-too-long response advances to the
-next configured model without a recovery retry, or fails the run when no
-fallback remains.
+The agent gets a short report of each action:
 
-### Task status
+| Part of the report | When the agent gets it |
+| --- | --- |
+| The status of the step | Always |
+| The error | When the step failed |
+| What the person entered, and the name of the person | When a person completed a `human.task` step or answered a question |
+| The outputs of the step | When the step has any |
+| The status of the child run, and the name and the error of each step that failed in it | When the step called a DAG |
+| The output variables of the steps in the child run, each cut at 2,000 bytes | When the step called a DAG that published no [outputs](050-outputs.md) |
+| The last 40 lines of stdout and of stderr | When the step did not call a DAG |
 
-Every task starts `open`. The agent settles it with `set_task_status`:
+### Failed and repeated actions
+
+A failed action does not end the run. The agent reads the error. It can then run the step again, choose another one, or
+settle a task as `failed`. So a step needs no `continue_on`, and `mark_success` in it has no effect.
+
+The agent can run an action again, also after a success. A step that calls a DAG then starts a new child run. One action
+can run 5 times in a run. Retries by the `retry_policy` of the step do not count.
+
+### Refused calls
+
+Dagu refuses a call that it cannot carry out. The agent gets an error result and can choose something else. The run does
+not fail. Reasons are:
+
+- The tool or the task does not exist.
+- The arguments are not valid, such as an unknown input or an unknown task status.
+- The task already has the status.
+- The action has already run 5 times.
+- The agent [cannot ask](#questions-of-the-agent) a person, or has already asked 5 questions.
+- The calls of the turn [do not go together](#several-actions-in-one-turn).
+
+### Replies without a call
+
+A model can reply with text only, although a task is open. Dagu then reminds it once of the open tasks. When the next
+reply has no call either, the run fails. A turn with a call in between starts the count again.
+
+## Task status
+
+Every task starts as `open`. The agent changes its status with `set_task_status` and gives a reason:
 
 | Status | Meaning | Effect on the run |
-|---|---|---|
-| `completed` | The task's criteria are satisfied. | — |
-| `skipped` | The task turned out to be unnecessary. | None: the run still succeeds. |
-| `failed` | The task cannot be achieved. | The run fails. |
-| `open` | Undo an earlier decision that later work invalidated. | Returns the task to the loop. |
+| --- | --- | --- |
+| `completed` | The task is finished, as its description says. | None |
+| `skipped` | The task turned out to be unnecessary. | None. The run can still succeed. |
+| `failed` | The task cannot be finished. | The run fails, once no task is open. |
+| `open` | Later work undid an earlier decision. | The agent goes on with the task. |
 
-`skipped` and `failed` MUST remain distinct: waiving a goal that never needed
-doing is not the same outcome as failing to reach one.
+## Waiting for a person
 
-Naming an unknown task, restating the status a task already holds, or passing a
-status outside this set is reported back as a tool error and the loop continues;
-none of these fail the run. The same applies to a call naming a tool that does
-not exist, or arguments that cannot be decoded.
+### Questions of the agent
 
-### Failure
+With `ask_user`, the agent asks a person something that no step of the DAG asks. The run then waits, as at a
+`human.task` step. The person answers in the web UI or with a command. The step has the name `ask_user`, and the answer
+is its input `answer`:
 
-A failed action is reported to the agent, which may retry it, choose a
-different action, or stop. The failure is an observation, not a run-level error:
-it MUST NOT by itself cause the run to report an error to its caller.
+```sh
+dagu human-task complete --run-id=<run-id> --step=ask_user --input=answer=yes <dag>
+```
 
-Final status follows the steps' end state. A failed action that was re-run
-successfully leaves the run `succeeded`; an action left failed while every task
-completed leaves it `partially succeeded`.
+- The agent sees all earlier answers in every turn.
+- When the agent asks exactly the same question again, it gets the earlier answer, and nobody is asked.
+- The agent can ask 5 questions in one run.
+- When a question holds the value of a secret, the person sees it masked. Dagu does not use the answer again, so the
+  same question goes to a person each time.
 
-### Repetition
+In a child run, the agent cannot ask. It gets an error result, and has to decide alone. A DAG with `type: agent` can
+therefore run as a child run, unless it has a `human.task` step
+([Spec 031](031-human-task.md#root-dag-boundary)).
 
-An action may be selected again after it has already run, which resets the node
-and marks it repeated so a child DAG run receives a fresh run ID. A single
-action may run at most 5 times per DAG run; beyond that, the request is refused
-as a tool error and the agent must choose differently.
+### Actions that wait
 
-### Stalling
+An action waits for a person when it is a `human.task` step, when it has the key `approval`, or when it called a DAG
+whose run waits.
 
-If the model replies without calling a tool while tasks remain open, it is
-reminded once which tasks are outstanding. A second consecutive reply without a
-tool call fails the run. Any turn that does use a tool clears the count, so
-occasional silence between real work is not fatal.
+The other actions of the turn finish first. The run then gets the status `waiting`, and `handler_on.wait` runs. Only from
+then on can a person answer. The process of the run ends, so a waiting run does not occupy a worker.
 
-### Limits
+### After the wait
 
-Reaching the turn limit with tasks still open fails the run, and the error names
-the outstanding tasks. A task the agent cannot achieve should be settled as
-`failed` rather than left open to exhaust the limit.
+When a person has answered every waiting action, the run goes on:
 
-## Suspension and resumption
+- The agent gets the results of the turn and continues.
+- It still has the conversation, the status of the tasks, the earlier answers, and the number of turns and of runs of
+  each action.
+- What else happens when a run goes on, such as another check of the preconditions of the DAG, is in
+  [Spec 031](031-human-task.md#what-a-continued-run-does-again).
 
-When a chosen action ends in the `waiting` status — an `action: human.task`
-step, or a child DAG that is itself waiting — the agent records the
-in-flight tool call, persists its state, and returns. The agent step itself
-MUST NOT be left waiting, since an outstanding waiting step would prevent the
-run from being released when the human task completes.
+When a person rejects an `approval`, the run does not go on. It ends as `rejected`.
 
-The run then reports `waiting`, the `onWait` handler runs, and the process
-exits.
+## Terminal status
 
-Completing the human task marks that step succeeded and re-queues the same DAG
-run. On the next attempt the agent restores its transcript and goal
-progress from the agent step, reports the outcome of the in-flight action
-as that turn's tool result, and continues.
+The run ends when no task is open, or when the agent cannot go on. It then has one of these statuses:
 
-Restored state is reconciled against the current DAG: progress on a task that
-still exists is preserved, a task that has been removed does not linger, and a
-newly declared task starts open.
+| At the end of the run | Status |
+| --- | --- |
+| No task is open or `failed`. No action ended as `failed` or `partially_succeeded`. | `succeeded` |
+| No task is open or `failed`. An action ended as `failed` or `partially_succeeded`. | `partially_succeeded` |
+| No task is open, and at least one is `failed`. | `failed`. The error names these tasks and the reasons. |
+| The agent reached the limit of turns with a task still open. | `failed`. The error names the open tasks. |
+| The model replied without a call two times in a row, with a task still open. | `failed`. The error names the open tasks. |
+| Every model failed, or another error stopped the agent. | `failed` |
 
-## Decision timeline
+- Only the last run of an action counts. An action that failed and later succeeded does not change the status.
+- A `skipped` task does not change the status. Neither does an action that ended as `skipped` or `aborted`.
+- A step that the agent never ran ends as `skipped`. When a person stopped the run, it stays `not_started`.
+- A run that a person stops, or that reaches the timeout of the DAG, follows the
+  [rules for any run](013-step-run.md#failed-steps-and-run-status).
 
-An agent run records an ordered timeline of its decisions, persisted
-alongside goal progress and restored on resume. Each entry carries the turn it
-belongs to and one of these kinds: `action`, `task_status`, `ask_user`,
-`rejected`, `stalled`. An `action` entry additionally carries the resulting
-status, which attempt of that step it was, and the start and finish times.
+## Cost and limits
 
-The timeline exists because an agent has no dependency edges: execution
-order is a property of the run, not of the DAG, and cannot be recovered from the
-step list.
+Each turn is one request to the model of the agent. The request holds the whole conversation, so later turns cost more
+than earlier ones. An action that calls a model itself, such as a `chat.completion` step, adds its own cost.
+[The run shows](#what-the-run-shows) how many tokens each reply used.
 
-## Variable scope
+Dagu has no limit on all tokens of a run or on money. These limits keep a run small:
 
-An agent DAG has no dependency edges. Every action that has already
-finished is treated as upstream of the action starting now, so its outputs are
-in scope.
+| What | Limit | What happens at the limit |
+| --- | --- | --- |
+| Turns in one run | `llm.max_tool_iterations`. The default is 50. | The run fails when a task is still open. |
+| Runs of one action | 5 | Dagu refuses the call. |
+| Questions to a person | 5 | Dagu refuses the call. |
+| Size of one result, or one answer of a person | `llm.observation_max_bytes`. The default is 524288, which is 512 KiB. | The model gets the start of the text and a note that it was cut. |
+| Tokens of one request | `llm.max_context_tokens`. The default is 200000. | Dagu [shortens old results](#long-conversations). |
+
+A turn also counts when Dagu refused its calls. The turns before a wait count too.
+
+Cut and shortened text only concerns what the model gets. The logs, the outputs and the input of a person stay complete.
+
+### Long conversations
+
+Once a request had `max_context_tokens` tokens or more, Dagu shortens old results for the rest of the run:
+
+- The newest results stay complete. `observation_keep_recent` tells how many. The default is 20.
+- Each older result becomes one line, such as:
+
+```text
+turn 1: check → succeeded
+```
+
+Dagu does not know how much text a model can read. When a model can read less than the default, set
+`max_context_tokens` below its limit, with room for the reply.
+
+A provider can still refuse a request as too long. Dagu then shortens all results, also the newest ones, and sends the
+request once more. When that does not help, or there is nothing to shorten, the model has failed, and the next one in
+the [list of models](#list-of-models) follows.
+
+The value `0` turns a limit off:
+
+| Key | With the value `0` |
+| --- | --- |
+| `observation_max_bytes` | The model gets each new result in full. |
+| `max_context_tokens` | Dagu shortens results only after a provider refused a request as too long. |
+| `observation_keep_recent` | Dagu never shortens old results, also not after a provider refused a request as too long. |
+
+A value below 0 is a validation error, and so is one of these three keys outside the `llm` block of a DAG with
+`type: agent`.
+
+## What the run shows
+
+The DAG does not tell in which order the steps ran. So the run records what the agent decided:
+
+- **Tasks**: each task with its status and the reason that the agent gave.
+- **Timeline**: each decision, in order.
+- **Conversation**: every reply and every result, with the model that wrote a reply and the tokens it used. They belong
+  to the step `__agent__`, which Dagu adds to the run. The step also lists the tools that the agent had.
+
+The page of the run in the web UI shows all three. `dagu start` in a terminal prints the timeline while the agent works.
+In the REST API, the details of a run have the tasks in `agentTasks` and the timeline in `agentEvents`.
+
+Each entry of the timeline has the number of the turn and one of these kinds:
+
+| Kind | Meaning |
+| --- | --- |
+| `action` | The agent ran a step. The entry has the status of the step, how many times it has run, when it started and ended, and its child run. |
+| `task_status` | The agent changed the status of a task. The entry has the reason. |
+| `ask_user` | The agent asked a person. The entry has the question. |
+| `rejected` | Dagu refused a call because the tool, its input or the set of calls was not valid. The entry has the reason. Other refusals, such as a sixth run of an action, are only in the conversation. |
+| `stalled` | The model replied without a call, although a task was open. |
 
 ## Secrets
 
-A step of an agent DAG MAY have the key `secrets` of
-[Spec 103](103-step-secrets.md). Such a key gives the DAG step
-scope:
+When a step of the DAG has the key `secrets`, each secret goes only where it is needed
+([step scope](103-step-secrets.md#step-scope)):
 
-- Each action gets only the secrets that its list names, as variables of its
-  process and as values for `${NAME}` in its fields.
-- The agent gets no secret. `llm.system`, the task descriptions and the
-  questions of `ask_user` resolve without secrets.
-- The model key is the variable that `api_key_name` names, or else the default
-  variable of the provider. Only the code of Dagu that calls the model reads it.
-  An action gets it only when its own list names it. A registry secret that
-  holds it resolves when the run starts, also on a worker. When the provider is
-  a reference and `api_key_name` is not set, the default variable of each
-  provider is a model key.
-- Dagu masks the values of all secrets of the run, as in Spec 103.
+- **An action** gets only the secrets that its list names.
+- **The agent** gets no secret. Its instructions, the descriptions of the tasks and its questions cannot use one.
+- **The API key of the model** goes only to the part of Dagu that calls the model. No step has to list it. An action
+  gets it only when its own list names it.
 
-Without step scope, the agent and each action get every secret of the run.
-
-In an agent DAG with step scope, `dagu validate` rejects a reference to a
-secret, or to the process variable that a secret with provider `env` reads, in
-`llm` or in the `description` of a task. The model reads `llm.system` and the
-descriptions, so it would see the value. The other fields of `llm` resolve
-without secrets. The error names the field and the secret:
+A reference to a secret in `llm` or in the `description` of a task is then a validation error. The error names the field
+and the secret:
 
 ```text
 field 'llm.system': the model reads this text, so in an agent DAG with step scope it cannot refer to the secret "GIT_TOKEN"; refer to the secret in an action that lists it
 ```
 
-## Terminal status
+When no step has the key, the agent and each action get every secret of the run.
 
-- No task open and none failed, no action failed → `succeeded`. Skipped tasks do
-  not change this.
-- No task open and none failed, at least one action left failed →
-  `partially succeeded`.
-- Any task settled as `failed` → `failed`, and the error names those tasks with
-  the reasons given.
-- An action is waiting → `waiting`.
-- Turn limit reached with open tasks, a second consecutive reply without a tool
-  call, or an unrecoverable agent error → `failed`.
-
-Steps the agent never selected are marked `skipped` when the run reaches a
-terminal state.
+In both cases, Dagu masks the values of all secrets of the run ([Spec 069](069-secrets-providers.md#masking)), also in
+the text that it sends to the model.

@@ -1,702 +1,454 @@
-# Spec: Built-In Run Context
+# Spec 017: Built-In Run Context
 
-## Status
+A step can read facts about its own run, such as the ID of the run, the time that it was scheduled for, or the folder
+for its files. Dagu sets these values. A field reads one with a reference such as `${context.run.id}`, and a program
+reads the most common ones as environment variables, such as `DAG_RUN_ID`.
 
-Implemented.
+```yaml
+steps:
+  - id: export
+    run: ./export.sh --out "$DAG_RUN_WORK_DIR/orders.csv"
+handler_on:
+  failure:
+    run: ./alert.sh "${context.dag.name}" "${context.run.id}" "${context.run.status}"
+```
 
 ## Scope
 
-This spec defines Dagu-managed context values for one DAG run and the current
-step or handler inside that run.
+This spec defines:
 
-It covers:
+- the values that Dagu sets for a run and its steps, with their references and variables
+- when a value exists, and which fields can read it
+- the scheduled time of a run, and how a person chooses it
+- the data that a webhook request or a push-back gives to the steps
 
-- structured built-in context references such as `${context.run.id}`
-- environment-variable projections such as `DAG_RUN_ID`
-- availability rules for run, attempt, step, handler, trigger, path, profile,
-  and push-back context values
+Other specs define these neighbouring topics:
 
-This spec does not define:
-
-- user-authored `env` declarations
-- parameter declaration, validation, individual `${params.name}` references,
-  or root `${params}` payload references
-- step output declaration or `${steps.step_id.outputs.name}` references
-- secret provider lookup or secret masking
-- lifecycle handler execution order
-- scheduler, queue, coordinator, worker, API, or UI behavior
-- integration-specific convenience variables such as provider-owned GitHub
-  variables
-
-Environment precedence and protected-name behavior are defined by
-[Spec 006: Value Resolution Env](006-value-resolution-env.md). Common value
-resolution syntax, escaping, field support, and passive notices are defined by
-[Spec 003: Value Resolution and Field Evaluation](003-value-resolution.md).
-
-## Goal
-
-Workflow authors can read stable DAG-run metadata without depending on ambient
-host environment, storage layout, UI state, or scheduler internals.
-
-Shell-oriented steps can continue to use small environment variables.
-Object-valued payloads stay on their owning specs or compatibility
-environment variables instead of becoming `context.*` string references.
-
-## Motivation
-
-Built-in run metadata is a public workflow-language surface. Once a variable is
-observable, workflow authors may depend on its name, value, timing, and
-overwrite behavior.
-
-Dagu needs one contract that separates:
-
-- stable run identity, such as the DAG name and DAG-run ID
-- current execution context, such as the current step name and stream files
-- optional trigger context, such as scheduled time or webhook payload
-- filesystem locations, such as logs, work directory, and artifacts directory
-- compatibility environment variables used by existing shell workflows
-
-The context must be deterministic for the current run. It must not read
-unrecorded host state during a later step, retry, handler, or distributed
-execution hop.
-
-## Related Specs
-
-- Value resolution: [Spec 003: Value Resolution and Field Evaluation](003-value-resolution.md)
-- Environment values: [Spec 006: Value Resolution Env](006-value-resolution-env.md)
-- Step identity: [Spec 009: Step Reference](009-step-reference.md)
-- Step outputs: [Spec 012: Step Outputs](012-step-outputs.md)
-- Step run: [Spec 013: Step Run](013-step-run.md)
-- A2A agents: [Spec 111: A2A Agents](111-a2a-agents.md)
-
-## Behavior
-
-### Context Values
-
-A context value is Dagu-managed runtime data about the current DAG run or the
-current step or handler.
-
-Rules:
-
-- Context values are read-only from the workflow author's perspective.
-- User-authored `env`, dotenv, runtime-profile variables, step outputs, and
-  secrets must not override protected context values in the final environment
-  scope where Spec 006 says the name is protected.
-- Context values must not contain Dagu-managed secret values.
-- Context values must not expose the raw host process environment.
-- Context values must be stable for the lifecycle scope that owns them.
-- A value that is unavailable in a lifecycle scope is missing, not an empty
-  string, unless a field definition below explicitly says the value is empty.
-- Missing structured context references are preserved according to Spec 003
-  missing-reference behavior.
-
-### Structured Reference Syntax
-
-This spec adds canonical Dagu-owned reference forms under the `context`
-namespace:
-
-```text
-${context.dag.name}
-${context.run.id}
-${context.run.status}
-${context.run.scheduled_at}
-${context.run.interval_start}
-${context.run.interval_end}
-${context.run.next_scheduled_at}
-${context.run.timezone}
-${context.run.root_name}
-${context.run.root_id}
-${context.attempt.id}
-${context.attempt.started_at}
-${context.step.id}
-${context.step.name}
-${context.step.repeat_index}
-${context.trigger.type}
-${context.trigger.actor}
-${context.a2a.context_id}
-${context.a2a.context_key}
-${context.paths.log_file}
-${context.paths.work_dir}
-${context.paths.artifacts_dir}
-${context.paths.step_stdout_file}
-${context.paths.step_stderr_file}
-${context.paths.step_output_file}
-${context.profile.name}
-${context.profile.resolved_at}
-${context.pushback.iteration}
-${context.pushback.previous_stdout_file}
-```
-
-Rules:
-
-- These references are Dagu-owned references only in fields that support value
-  resolution under Spec 003.
-- `context` is the canonical root namespace for Dagu-managed runtime context.
-  Workflow-authored data remains under its owning namespace, such as `params`,
-  `env`, or `steps`.
-- All structured context references in this spec resolve to scalar string
-  values.
-- Object-valued context, such as webhook payload, webhook headers, profile
-  entries, and push-back history, is outside this spec's structured string
-  references.
-- Unknown fields under reserved context namespaces are preserved at runtime.
-  Explicit inspection surfaces must report an inspection-only passive notice
-  with reason `unknown_context_field`.
-- Unsupported reference-looking text outside reserved context namespaces is
-  preserved silently as ordinary string content under Spec 003.
-- Escaped context-looking text follows Spec 003 escape behavior.
-- `context`, `context.dag`, `context.run`, `context.attempt`, `context.step`,
-  `context.trigger`, `context.a2a`, `context.paths`, `context.profile`, and
-  `context.pushback` are reserved context namespaces.
-- The short top-level namespaces `dag`, `run`, `attempt`, `step`, `trigger`,
-  `paths`, `profile`, and `pushback` are frozen compatibility aliases. New
-  context fields must not be added to those alias namespaces.
-- Only the exact frozen alias forms listed in the compatibility table are
-  Dagu-owned references. Other text under those short roots, such as
-  `${step.xxx.foo}`, is unsupported ordinary string content under Spec 003.
-- A workflow parameter named `context`, `run`, `step`, or another context
-  namespace remains addressable through `${params.context}`, `${params.run}`,
-  or `${params.step}`. It must not shadow a context namespace.
-
-### Namespace Design
-
-The `context` root separates Dagu-managed runtime metadata from
-workflow-authored data. This keeps common top-level names available for future
-workflow-language specs and makes the trust boundary explicit:
-
-- `params`, `env`, and `steps` are workflow-authored or workflow-derived data.
-- `context` is Dagu-managed runtime data.
-- Environment variables are a compatibility projection of selected context
-  values, not the source of truth for structured context references.
-
-### Namespace Fields
-
-`context.dag` fields:
-
-| Field | Availability | Meaning |
-| --- | --- | --- |
-| `context.dag.name` | All run, step, and handler scopes | Name of the DAG definition being executed. |
-
-`context.run` fields:
-
-| Field | Availability | Meaning |
-| --- | --- | --- |
-| `context.run.id` | All run, step, and handler scopes | Unique identifier for the current DAG run. |
-| `context.run.status` | Status-aware scopes only | Canonical lowercase run status. |
-| `context.run.scheduled_at` | Scheduled, catchup, and one-off scheduled runs, manual runs started for a slot, reruns of a run with a slot, and sub-DAG runs of a run with a slot | UTC RFC3339 timestamp for the logical schedule time of the run's slot. |
-| `context.run.interval_start` | Runs with a schedule time whose DAG has a recurring start schedule, and sub-DAG runs that inherit a window | UTC RFC3339 timestamp of the latest fire of the active start schedules strictly before `scheduled_at`; for a sub-DAG run, its parent's value. |
-| `context.run.interval_end` | Runs with a schedule time | The same instant as `context.run.scheduled_at`. |
-| `context.run.next_scheduled_at` | Runs with a schedule time whose DAG has a recurring start schedule, and sub-DAG runs that inherit a window | UTC RFC3339 timestamp of the earliest fire of the active start schedules strictly after `scheduled_at`; for a sub-DAG run, its parent's value. |
-| `context.run.timezone` | Runs with a schedule time | IANA name of the zone the slot's schedule is evaluated in, or `UTC±HH:MM` when the zone has no name; for a sub-DAG run, its parent's value. |
-| `context.run.root_name` | Sub-DAG runs only | DAG name of the root DAG run. |
-| `context.run.root_id` | Sub-DAG runs only | DAG-run ID of the root DAG run. |
-
-Rules:
-
-- `context.run.id` is the durable identity for a DAG run.
-- `context.run.scheduled_at` is not a unique run identifier. Scheduled, catchup, and
-  retry behavior may create multiple runs associated with one logical schedule
-  time. Workflow authors must use `context.run.id` when they need identity.
-- A run computes its window from its own DAG's schedules. A sub-DAG run
-  does not; it inherits its parent's window, whatever its own schedules.
-- The window `[interval_start, interval_end)` is derived from the schedule,
-  not from run history. The active start schedules are the recurring start
-  schedules with no `profile` or with the run's profile; one-off `at`
-  schedules never bound a window, and a fire dropped by a business calendar
-  is not a fire.
-- The window and timezone are computed when the run with a schedule time is
-  created and recorded on the run. Retries keep them after the schedule is
-  edited.
-- The slot belongs to the first active schedule that fires at
-  `scheduled_at`, else to the schedule of the previous fire. Its timezone is
-  that schedule's `CRON_TZ` or `TZ` zone, else the server zone. `@every`
-  schedules use `UTC`. A DAG with no recurring start schedule uses the server
-  zone.
-- A manual run started with `dagu start`, `dagu enqueue`, or `dagu restart`
-  and `--scheduled-at` gets the schedule time and window of the slot it
-  names, as the scheduler's run of that slot does. Its trigger type stays
-  `manual`. `--scheduled-at` takes `latest`, a date, a time without an offset
-  read in the schedule's zone, or an RFC 3339 time with an offset. A slot
-  later than now is rejected; `dagu dry` accepts one. A time that no schedule
-  fires is accepted with a warning that names the nearest fire times.
-- A sub-DAG run, started by `dag.run` or `dag.enqueue`, takes the schedule
-  time, window, and timezone of a parent run that has a slot. A sub-DAG of a
-  parent with no slot has none, unless it gets the default slot below.
-- A run of a DAG with `dates` ([Spec 097](097-derived-dates.md)) and a
-  recurring start schedule for its profile that names no slot, whether
-  manual, from a webhook, from a watched file, or a sub-DAG of a parent with
-  no slot, gets the default slot: the latest fire at or before the time the
-  run was created. It is recorded as if named, so it counts as that slot's
-  run, and the run records that the slot was the default. A DAG without
-  `dates` keeps such a run without a slot.
-- `dagu restart`, `dagu start --from-run-id`, and the reschedule action start
-  the new run for the historic run's slot, with its recorded window, unless
-  a slot is named. A reschedule from the current DAG file keeps the slot and
-  computes its window from the current schedule.
-- The scheduler reads a manual run by when it ran, not by its slot, so a
-  manual run of a slot does not suppress or settle that slot's scheduled
-  fire.
-- `context.run.status` is available in lifecycle handlers and other explicitly
-  status-aware surfaces. It is unavailable in normal step execution unless an
-  owning spec explicitly makes that surface status-aware.
-- Valid `context.run.status` values are `not_started`, `queued`, `running`,
-  `succeeded`, `partially_succeeded`, `failed`, `aborted`, `waiting`,
-  `rejected`, and `unknown`.
-
-`context.attempt` fields:
-
-| Field | Availability | Meaning |
-| --- | --- | --- |
-| `context.attempt.id` | Attempt-aware run, step, and handler scopes | Identifier for the current DAG-run attempt. |
-| `context.attempt.started_at` | After run-attempt start is recorded | UTC RFC3339 timestamp for the start of this DAG-run attempt. |
-
-Rules:
-
-- `context.attempt.id` identifies the current attempt for one DAG run.
-- `context.attempt.id` is not the same as `context.run.id`.
-- Step retry attempts are outside this namespace unless a step-retry-owning
-  spec adds a separate field.
-
-`context.step` fields:
-
-| Field | Availability | Meaning |
-| --- | --- | --- |
-| `context.step.id` | Current executable step only, when that step has an id | Stable value-reference alias from Spec 009. |
-| `context.step.name` | Current step or handler only | Runtime step identity for the current step or handler. |
-| `context.step.repeat_index` | Current step with `repeat_policy` only | Zero-based index of the current execution as a decimal string. |
-
-Rules:
-
-- `context.step.name` is the runtime step identity defined by Spec 009.
-- `context.step.id` is missing when the current executable step has no authored `id`.
-- Handler scopes have `context.step.name` but do not have `context.step.id` unless a
-  handler-owning spec defines an id for handlers.
-- `context.step.repeat_index` is `0` for the first execution of a repeating
-  step and increases by one for each repeat. A step retry keeps the index of
-  the execution it retries.
-- Dagu resolves the step again for every repeat, so `run`, `with`, `stdin`,
-  and step `env` see the index of the current execution.
-  `repeat_policy.condition` sees the index of the execution that just
-  finished.
-- Fields resolved once before the first execution keep index `0`: `stdout`,
-  `stderr`, `preconditions`, and the `repeat_policy` and `retry_policy`
-  settings.
-- `context.step.repeat_index` is missing for steps without `repeat_policy` and
-  for handlers.
-
-`context.trigger` fields:
-
-| Field | Availability | Meaning |
-| --- | --- | --- |
-| `context.trigger.type` | All run, step, and handler scopes when known | Canonical trigger type. |
-| `context.trigger.actor` | Runs started by an authenticated or attributable actor | Stable actor identifier safe to expose to the workflow. |
-
-Rules:
-
-- Valid `context.trigger.type` values are `unknown`, `manual`, `scheduler`,
-  `webhook`, `subdag`, `retry`, `catchup`, `restart`, `backfill`, and `a2a`.
-  `restart` is the trigger type of the runs started because of a DAG's
-  `restart_policy` ([Spec 080](080-restart-policy.md)). `backfill` is the
-  trigger type of the runs a backfill starts
-  ([Spec 086](086-backfill.md)). `a2a` is the trigger type of the runs an
-  A2A client starts ([Spec 111](111-a2a-agents.md)).
-- A retry of a run is `retry`, except that a retry of a `backfill` run stays
-  `backfill`. This holds for a retry by hand and by the DAG's retry policy,
-  and on a local or a distributed worker.
-- `context.trigger.actor` must not contain credentials, bearer tokens, session IDs, or
-  other authenticators.
-- Webhook payload and headers are object-valued trigger context and are exposed
-  through compatibility environment variables.
-
-`context.a2a` fields:
-
-| Field | Availability | Meaning |
-| --- | --- | --- |
-| `context.a2a.context_id` | Every attempt of a run an A2A client started | The `contextId` of the run's A2A task, as `GetTask` reports it: the one the client sent, else the run ID. |
-| `context.a2a.context_key` | Every attempt of an authenticated A2A run with a recorded context key | Opaque, storage-safe key for the authenticated subject, namespace, agent and effective context ID (Spec 111). |
-
-Rules:
-
-- An attempt that resumes the run after a person acts keeps
-  `context.a2a.context_id`, though its trigger type is `retry`.
-- Other runs do not have `context.a2a.context_id`. This includes a sub-DAG
-  run of an A2A run.
-- `context.a2a.context_key` is recorded at admission and survives resumes.
-  Separate runs of the same authenticated context read the same key. Other
-  runs, including sub-DAG runs and older A2A runs without a recorded key,
-  do not have it. It has no environment-variable projection.
-- The key is a correlation identifier, not an authorization credential.
-
-`context.paths` fields:
-
-| Field | Availability | Meaning |
-| --- | --- | --- |
-| `context.paths.log_file` | All run, step, and handler scopes | Absolute path to the aggregated DAG-run log file. |
-| `context.paths.work_dir` | When a per-run work directory is available | Absolute path to the per-run work directory. |
-| `context.paths.artifacts_dir` | When artifact storage is active | Absolute path to the per-run artifacts directory or staging directory. |
-| `context.paths.step_stdout_file` | Current executable step after stream files are assigned | Absolute path to the current step stdout file. |
-| `context.paths.step_stderr_file` | Current executable step after stream files are assigned | Absolute path to the current step stderr file. |
-| `context.paths.step_output_file` | Current step attempt after output publication is prepared | Absolute path to the current step output file used by Spec 012. |
-
-Rules:
-
-- Path values are filesystem paths as seen by the current step or handler.
-- A path value may point to worker-local staging storage in an execution mode
-  where final storage is remote or coordinator-owned.
-- Workflow authors must not infer storage retention, public URL shape, or UI
-  availability from a path value.
-- A reference to `context.paths.artifacts_dir` in the DAG definition enables
-  artifact storage unless artifact storage is explicitly disabled.
-
-`context.profile` fields:
-
-| Field | Availability | Meaning |
-| --- | --- | --- |
-| `context.profile.name` | Runs started with a selected runtime profile | Runtime profile selected for the run. |
-| `context.profile.resolved_at` | Runs started with a selected runtime profile | UTC RFC3339 timestamp at which the selected profile was resolved. |
-
-Rules:
-
-- Profile values are metadata only.
-- Profile variables and profile secrets are owned by the runtime-profile and
-  secret specs, not by this spec.
-
-`context.pushback` fields:
-
-| Field | Availability | Meaning |
-| --- | --- | --- |
-| `context.pushback.iteration` | Steps re-executed after an approval or human-task push-back | Current push-back iteration as a decimal string. |
-| `context.pushback.previous_stdout_file` | Rewound steps that had previous stdout | Absolute path to the previous stdout log for the current step. |
-
-Rules:
-
-- Push-back inputs and history are object-valued context and are exposed through
-  compatibility environment variables.
-- Push-back context is missing on the first execution before any push-back
-  occurs.
-- `DAG_PUSHBACK` stays within 30 KiB (30720 bytes). When the full history does
-  not fit, the payload keeps the most recent history entries that fit; the run
-  status keeps the full history.
-- The inputs of one push-back, encoded as one JSON object, are limited to
-  16 KiB (16384 bytes). A larger push-back is rejected before it changes the
-  run.
-- A step that declares `approval.input` receives only those input names from an
-  approval push-back. Human-task push-back feedback holds only declared
-  feedback properties and reaches every rewound step unchanged.
-
-### Environment Projection
-
-Environment projection is the flat process-environment view of selected context
-values.
-
-Rules:
-
-- Environment projection is for compatibility with shell scripts and tools that
-  read process environment variables.
-- Structured references are the canonical surface for new scalar context
-  fields.
-- Environment projection must not expose object-valued context except as JSON
-  strings for compatibility variables already defined by this spec.
-- Environment projection names are reserved according to Spec 006.
-- A context value unavailable in the current scope must not be projected unless
-  the variable definition below explicitly allows an empty value.
-
-Run-level projection:
-
-| Environment variable | Source | Availability |
-| --- | --- | --- |
-| `DAG_NAME` | `context.dag.name` | All steps and handlers. |
-| `DAG_RUN_ID` | `context.run.id` | All steps and handlers. |
-| `DAG_RUN_LOG_FILE` | `context.paths.log_file` | All steps and handlers. |
-| `DAG_RUN_WORK_DIR` | `context.paths.work_dir` | When a per-run work directory is available. |
-| `DAG_RUN_ARTIFACTS_DIR` | `context.paths.artifacts_dir` | When artifact storage is active. |
-| `DAG_PARAMS_JSON` | Resolved parameter payload JSON; same payload as `${params}` from Spec 005 | When resolved parameters exist. |
-
-Step and handler projection:
-
-| Environment variable | Source | Availability |
-| --- | --- | --- |
-| `PWD` | Current process working directory | Current step only. |
-| `DAG_RUN_STEP_NAME` | `context.step.name` | Current step or handler only. |
-| `DAG_RUN_STEP_REPEAT_INDEX` | `context.step.repeat_index` | Current step with `repeat_policy` only. |
-| `DAG_RUN_STEP_STDOUT_FILE` | `context.paths.step_stdout_file` | Current executable step after stream files are assigned. |
-| `DAG_RUN_STEP_STDERR_FILE` | `context.paths.step_stderr_file` | Current executable step after stream files are assigned. |
-| `DAGU_OUTPUT_FILE` | `context.paths.step_output_file` | Current step attempt after output publication is prepared. |
-
-Trace context projection:
-
-| Environment variable | Source | Availability |
-| --- | --- | --- |
-| `TRACEPARENT` | W3C `traceparent` of the current step span | Current executable step when the step span is valid. |
-| `TRACESTATE` | W3C `tracestate` of the current step span | Current executable step when the step span is valid and has a trace state. |
-
-Status and wait-handler projection:
-
-| Environment variable | Source | Availability |
-| --- | --- | --- |
-| `DAG_RUN_STATUS` | `context.run.status` | Lifecycle handlers and status-aware surfaces only. |
-| `DAG_WAITING_STEPS` | Waiting step names | Wait handler only. |
-| `DAG_FAILED_STEPS` | Failed step names, comma-separated, empty when none failed | `success`, `failure`, `abort`, and `exit` handlers only. |
-
-`DAG_FAILED_STEPS` lists the steps whose status is `failed` when the steps end,
-including steps that continued under `continue_on: failed`. A step that a stop
-or the DAG timeout cut off ends `aborted` and is not listed.
-
-Push-back projection:
-
-| Environment variable | Source | Availability |
-| --- | --- | --- |
-| `DAG_PUSHBACK` | Push-back metadata JSON | Steps re-executed after an approval or human-task push-back only. |
-| `DAG_PUSHBACK_ITERATION` | `context.pushback.iteration` | Steps re-executed after an approval or human-task push-back only. |
-| `DAG_PUSHBACK_PREVIOUS_STDOUT_FILE` | `context.pushback.previous_stdout_file` | Rewound steps that had previous stdout. |
-
-Webhook projection:
-
-| Environment variable | Source | Availability |
-| --- | --- | --- |
-| `WEBHOOK_PAYLOAD` | Trigger payload JSON | Webhook-triggered runs only. |
-| `WEBHOOK_HEADERS` | Allowlisted trigger headers JSON | Webhook-triggered runs only. |
-
-Rules:
-
-- `WEBHOOK_PAYLOAD` and `WEBHOOK_HEADERS` are compatibility runtime-param
-  environment values.
-- They are not protected Dagu-managed environment names under Spec 006.
-- They follow Spec 006 runtime-param precedence after parameter resolution.
-- They are trigger input that Dagu does not control. They must not carry
-  credentials, authorization headers, cookies, or values used by Dagu
-  itself for authorization decisions.
-- When a DAG explicitly declares either name as a runtime parameter, that name
-  behaves as a normal user parameter for that DAG.
-- When a webhook trigger supplies either name and the DAG does not declare it
-  as a runtime parameter, the trigger-provided value is an internal
-  runtime-param value.
-
-A2A projection:
-
-| Environment variable | Source | Availability |
-| --- | --- | --- |
-| `DAGU_A2A_CONTEXT_ID` | `context.a2a.context_id` | Runs an A2A client started only. |
-
-Rules:
-
-- `DAGU_A2A_CONTEXT_ID` is a protected root run name under Spec 006. Like
-  every `DAGU_` name, it is secret-reserved.
-- The client chooses the text of a `contextId`, and Dagu does not
-  shell-escape `${context.a2a.context_id}`. A shell step reads the value
-  from `DAGU_A2A_CONTEXT_ID`, quoted, rather than from the reference
-  written into `run`.
-
-Reserved specialized run-control names:
-
-- `DAGU_EXTERNAL_STEP_RETRY`
-- `DAGU_QUEUE_DISPATCH_RETRY`
-
-These names are reserved for owning run-control surfaces. They are not normal
-workflow context values unless an owning spec explicitly adds them.
-
-### Trace Context Projection
-
-When OpenTelemetry tracing is enabled for a DAG, Dagu records a span for each
-executable step. Trace context projection lets a process that the step starts
-create child spans of that step span.
-
-Rules:
-
-- The step span is valid only when tracing is enabled for the DAG and the run
-  has a valid DAG span. Without a valid step span, Dagu projects neither name.
-- `TRACEPARENT` and `TRACESTATE` use the W3C Trace Context format. The names
-  are the upper-case propagator keys, as in the OpenTelemetry convention for
-  environment variables as context carriers.
-- `TRACEPARENT` names the trace of the DAG run and the span ID of the current
-  step span. A child span of the step span uses this span ID as its parent.
-- `TRACESTATE` is projected only when the step span has a trace state. When
-  the step span has no trace state and the root run environment scope has a
-  `TRACESTATE`, Dagu replaces it with an empty value, because it belongs to
-  another span.
-- Lifecycle handlers have no step span, so Dagu projects neither name for them.
-- The names extend the OpenTelemetry carrier convention, not the `DAG_` or
-  `DAGU_` families. Tools read these exact names, so the `DAGU_` prefix rule
-  for new projection variables does not apply.
-- Precedence follows Spec 006: the names replace root-scope values of the same
-  name, and a step-local source that sets either name shadows both names. A
-  root-scope value of the name that the step does not set becomes empty.
-  A step can set `TRACEPARENT` to an empty string to give its process no
-  trace context.
-
-### Availability
-
-Availability rules:
-
-- DAG and run identity are available after the DAG run is created.
-- `params[].eval` reads the DAG name, the run ID, `context.run.scheduled_at`,
-  the window fields, and `context.run.timezone`, as Spec 003 defines.
-- Attempt identity is available only in scopes that know the current DAG-run
-  attempt.
-- Step context is available only while evaluating or executing the current step
-  or handler.
-- Repeat context is available only for steps with `repeat_policy`.
-- Step stream paths are available only after stdout and stderr files are
-  assigned for the current executable step.
-- Step output file path is available only after step output publication is
-  prepared for the current step attempt.
-- Artifact directory is available when artifact storage is active. A DAG
-  definition reference to `context.paths.artifacts_dir` activates artifact
-  storage unless artifact storage is explicitly disabled.
-- Profile context is available only when a runtime profile was selected.
-- Webhook context is available only for webhook-triggered runs.
-- A2A context is available only for runs an A2A client started.
-- Push-back context is available only for step executions caused by an
-  approval or human-task push-back cycle.
-
-Validation rules:
-
-- `dagu validate` must not fail only because a structured context reference is
-  unavailable during validation.
-- Explicit inspection surfaces must report passive notices for unresolved
-  supported structured context references.
-- A supported structured context reference carries a value only during a run, so
-  its notice is runtime-only. `dagu validate` must keep it out of the default
-  output and print it under `--show-unresolved`.
-- A reference to an unsupported field under `context.` remains a defect and is
-  reported by default, which is what separates a typo such as
-  `${context.paths.artifact_dir}` from the supported
-  `${context.paths.artifacts_dir}`.
-- Explicit inspection surfaces must report passive notices with reason
-  `unknown_context_field` for unknown fields under reserved context namespaces.
-- Normal run execution must not emit passive value-reference notices as run
-  logs, workflow events, status data, history data, artifacts, or DAG-run detail
-  data.
-
-### Security
-
-Rules:
-
-- Context values must be treated as ordinary workflow input by the step that
-  consumes them.
-- Trigger payloads, trigger headers, and the `contextId` an A2A client sends
-  are external input that Dagu does not control.
-- Compatibility JSON-string environment values must not include Dagu-managed
-  secret values or authenticators.
-- Compatibility JSON-string environment values must not include unallowlisted
-  webhook headers.
-- Environment projection must not introduce new secret exposure paths beyond
-  variables explicitly owned by secret or profile specs.
-- A context reference that resolves to a string must not be shell-escaped by
-  Dagu. Shell-backed fields follow the quoting rules in Spec 013.
-- Projected environment variables are not authenticators, trusted audit facts,
-  or Dagu-internal authority. Dagu internals must use structured runtime
-  context, not process environment values, for authorization, identity, status,
-  output-file routing, or audit decisions.
-
-### Compatibility
-
-Rules:
-
-- Existing environment variable names listed in this spec remain supported.
-- `DAG_PARAMS_JSON` is the parameter payload environment variable.
-- New structured context fields must be additive.
-- New structured context fields must be added under `context.*`.
-- Short top-level aliases are frozen. They remain supported for the exact fields
-  listed below, but they are not canonical and must not receive new fields.
-- New environment projection variables should be added only when a value is
-  broadly useful to shell scripts and cannot reasonably be represented as a
-  structured reference or an existing compatibility variable.
-- New environment projection variables should prefer the `DAGU_` prefix unless
-  an owning spec explicitly extends an existing compatibility family such as
-  `DAG_` or `WEBHOOK_`.
-- `DAG_RUN_STEP_REPEAT_INDEX` extends the `DAG_RUN_STEP_` family that already
-  carries the current step's name and stream files.
-
-Frozen structured-reference aliases:
-
-| Compatibility alias | Canonical reference |
+| Topic | Spec |
 | --- | --- |
-| `dag.name` | `context.dag.name` |
-| `run.id` | `context.run.id` |
-| `run.status` | `context.run.status` |
-| `run.started_at` | `context.attempt.started_at` |
-| `run.scheduled_at` | `context.run.scheduled_at` |
-| `run.root_name` | `context.run.root_name` |
-| `run.root_id` | `context.run.root_id` |
-| `attempt.id` | `context.attempt.id` |
-| `step.id` | `context.step.id` |
-| `step.name` | `context.step.name` |
-| `trigger.type` | `context.trigger.type` |
-| `trigger.actor` | `context.trigger.actor` |
-| `paths.log_file` | `context.paths.log_file` |
-| `paths.work_dir` | `context.paths.work_dir` |
-| `paths.artifacts_dir` | `context.paths.artifacts_dir` |
-| `paths.step_stdout_file` | `context.paths.step_stdout_file` |
-| `paths.step_stderr_file` | `context.paths.step_stderr_file` |
-| `paths.step_output_file` | `context.paths.step_output_file` |
-| `profile.name` | `context.profile.name` |
-| `profile.resolved_at` | `context.profile.resolved_at` |
-| `pushback.iteration` | `context.pushback.iteration` |
-| `pushback.previous_stdout_file` | `context.pushback.previous_stdout_file` |
+| All kinds of references, which fields can hold them, and references without a value | [Spec 003](003-value-resolution.md) |
+| Which programs get a variable, and which value wins when a workflow sets the same name | [Spec 006](006-value-resolution-env.md) |
+| Dates that a run computes from its scheduled time | [Spec 097](097-derived-dates.md) |
+| The variables of a watched folder, `WATCH_FILE` and `WATCH_NAME` | [Spec 082](082-watch.md) |
+| `DAGU_NAMESPACE` | [Spec 102](102-namespaces.md) |
+| `DAG_RUN_IDENTITY_TOKEN_FILE` | [Spec 116](116-workload-identity.md) |
+| `${node.<field>}`, the values of the host that a run is bound to | [Spec 089](089-node-targeting.md#values-of-the-node) |
 
-## Errors
+## Terms
 
-Validation must fail when:
+- **DAG**: a workflow, written in a YAML file.
+- **Attempt**: one execution of a run. When the run is retried, or goes on after a person decided something, this is
+  a new attempt of the same run.
+- **Child run**: a run of a DAG that a step of another run starts. The other run is its **parent**.
+- **Handler**: a step under `handler_on`, which runs before the other steps (`init`) or after an event, such as the
+  failure of the run.
+- **Scheduled time**: the time that a run is for, which is usually a time of the schedule of its DAG. The run can
+  start later. Other specs also call it the **slot** of the run.
+- **Window**: the time from the previous time of the schedule to the scheduled time.
+- **Push-back**: a decision of a person who reviews a run and sends the work back. Some steps then run again.
 
-- a workflow attempts to define a secret whose name collides with a
-  secret-reserved context environment variable under Spec 006.
-- a field shape owned by another spec is invalid before context references are
-  evaluated.
+## Reading a value
 
-Runtime must fail before starting the current step or handler when:
+- **A reference**, such as `${context.run.id}`, works in fields that can hold references. Dagu puts the value into the
+  text before it uses the field.
+- **A variable**, such as `DAG_RUN_ID`, is there for the programs that the step starts. It holds the same text as the
+  reference in the same row of the tables below.
 
-- a projected context environment variable cannot be represented as a process
-  environment entry for the target platform.
-- a context value required by the current executor surface cannot be made
-  available after that surface declares it required.
-
-Runtime must preserve the original reference text when:
-
-- a supported structured context reference is unavailable in the current
-  lifecycle scope.
-- a supported structured context reference is unavailable because an optional
-  feature, such as artifacts, docs, profile, webhook, or push-back, is not
-  active for this run.
-- a reserved context reference names an unknown field. Inspection surfaces
-  report `unknown_context_field`, but normal runtime surfaces stay silent.
-
-## Examples
-
-Use stable run identity in a notification:
+Some values have no variable. To give such a value to a program, set a variable in `env`:
 
 ```yaml
 steps:
-  - id: notify
-    run: notify.sh '${context.dag.name}' '${context.run.id}'
+  - id: load
+    env:
+      - SINCE: ${context.run.interval_start}
+    run: ./load.sh --since "$SINCE"
 ```
 
-Use a per-run work directory when it is available:
+- **No value.** The tables below say when a value does not exist. The reference then stays in the text as it is, and
+  the variable is not set.
+- **Misspelled names.** A reference such as `${context.run.idd}` also stays as it is. `dagu validate` warns about it
+  ([Spec 003](003-value-resolution.md#notices)).
+- **Text from outside.** The sender of a webhook request chooses the data of the request, and an A2A client chooses
+  its context ID. In `run`, read such a value from a quoted variable and not from a reference, so that the shell does
+  not run a part of it ([Spec 003](003-value-resolution.md#shell-commands)).
+
+## Run
+
+| Reference | Variable | Value | No value |
+| --- | --- | --- | --- |
+| `${context.dag.name}` | `DAG_NAME` | The name of the DAG | Never |
+| `${context.run.id}` | `DAG_RUN_ID` | The ID of the run | Never |
+| `${context.attempt.id}` | None | The ID of the attempt | Never |
+| `${context.attempt.started_at}` | None | The time at which the attempt started | Never |
+| `${context.run.root_name}` | None | The DAG name of the root run | Runs that are not child runs |
+| `${context.run.root_id}` | None | The ID of the root run | Runs that are not child runs |
+| `${context.profile.name}` | None | The [runtime profile](070-runtime-profiles.md) of the run | Runs without a profile |
+| `${context.profile.resolved_at}` | None | The time at which Dagu read the profile for this attempt | Runs without a profile |
+| None | `DAG_PARAMS_JSON` | All parameters as JSON, the same text as `${params}` ([Spec 005](005-value-resolution-params.md)) | Runs without parameters |
+
+- **Times** are in UTC and in RFC 3339 format, such as `2026-10-05T02:00:03Z`. This is true for all references in this
+  spec.
+- **Attempts.** Each attempt has a new attempt ID, while the ID of the run stays the same. When the `retry_policy` of a
+  step runs the step again, neither changes.
+- **The root run** is the first run of the chain. When a child run starts a child run of its own, both have the same
+  root run. A run that `dag.enqueue` started is independent and has no root run.
+
+## Trigger
+
+These values tell who or what started the run. They have no variable.
+
+| Reference | Value | No value |
+| --- | --- | --- |
+| `${context.trigger.type}` | How the run was started, as listed below | Never |
+| `${context.trigger.actor}` | The name of the user who started the run | Runs that no signed-in user started, such as runs of the schedule |
+
+`${context.trigger.type}` is one of these words:
+
+| Value | Started by |
+| --- | --- |
+| `scheduler` | The schedule of the DAG |
+| `catchup` | The scheduler, for an earlier time that it missed |
+| `manual` | A person or a program, with the CLI, the web UI, the API or MCP |
+| `webhook` | A webhook request |
+| `file` | A file that arrived in a [watched folder](082-watch.md) |
+| `subdag` | A step of another run |
+| `backfill` | A [backfill](086-backfill.md) |
+| `restart` | The [restart policy](080-restart-policy.md) of the DAG |
+| `a2a` | An [A2A client](111-a2a-agents.md) |
+| `retry` | A retry, or the decision of a person that a waiting run needed |
+| `unknown` | Something that Dagu did not record, such as `dagu restart` without `--scheduled-at` |
+
+- **Retries.** Every later attempt has the type `retry`, whatever started the run before. A backfill run is the
+  exception: its retries stay `backfill`.
+- **The actor of a retry** is the user who asked for it. An automatic retry keeps the actor of the run.
+- **The actor of a child run** is the actor of its parent.
+- **API keys.** For a request with an API key, the actor is `apikey:` and the name of the key.
+
+## Schedule
+
+A scheduled run often loads the data that arrived since the previous time of the schedule. These values tell the run
+which time it is for. They have no variable. A child run has the values of its parent, whatever the schedule of its
+own DAG.
+
+| Reference | Value | No value |
+| --- | --- | --- |
+| `${context.run.scheduled_at}` | The scheduled time | Runs without a [scheduled time](#which-runs-have-a-scheduled-time) |
+| `${context.run.interval_start}` | The start of the window: the last time of the schedule before the scheduled time | Runs without a scheduled time, and DAGs without a repeating schedule |
+| `${context.run.interval_end}` | The end of the window, which is the scheduled time | Runs without a scheduled time |
+| `${context.run.next_scheduled_at}` | The first time of the schedule after the scheduled time | The same as for `interval_start` |
+| `${context.run.timezone}` | The [time zone of the schedule](#the-window-and-its-time-zone), such as `Asia/Tokyo` | Runs without a scheduled time |
+
+This DAG runs each night at 02:00 in Tokyo:
+
+```yaml
+schedule: "CRON_TZ=Asia/Tokyo 0 2 * * *"
+steps:
+  - id: load
+    run: ./load.sh --from "${context.run.interval_start}" --to "${context.run.interval_end}"
+```
+
+The run for 2026-10-05 gets these values, also when it starts late or runs again a week later:
+
+| Value | Text |
+| --- | --- |
+| `scheduled_at` and `interval_end` | `2026-10-04T17:00:00Z` |
+| `interval_start` | `2026-10-03T17:00:00Z` |
+| `next_scheduled_at` | `2026-10-05T17:00:00Z` |
+
+Several runs can have the same scheduled time. To tell runs apart, use `${context.run.id}`.
+
+### Which runs have a scheduled time
+
+| Run | Scheduled time |
+| --- | --- |
+| Started by the schedule, also by a single time with `at` | The time of the schedule |
+| Catch-up run, backfill run | The past time that it runs for |
+| Started by hand | The time that the person [chooses](#choosing-the-scheduled-time). Without a choice, none. |
+| Started again with `dagu restart`, `dagu start --from-run-id` or a reschedule | That of the earlier run, unless the person chooses another |
+| Child run | That of its parent |
+| Started by a webhook, a watched file or an A2A client | None |
+| Started by the restart policy | The time at which the scheduler started it again |
+
+A run keeps its scheduled time and its window in every later attempt, even when somebody changed the schedule in the
+meantime. A run that is started again also gets the window of the earlier run. The one exception is a reschedule with
+the current DAG file, which computes the window from the current schedule.
+
+**DAGs with `dates`.** The key [`dates`](097-derived-dates.md) computes dates from the scheduled time. So a run of
+such a DAG that would have no scheduled time gets a default: the last time of the schedule before the run was created.
+The run counts as a run for this time, and its details say that the time is the default. A DAG with `dates` but
+without a repeating schedule has no default.
+
+### Choosing the scheduled time
+
+`dagu start`, `dagu enqueue` and `dagu restart` have the option `--scheduled-at`:
+
+```sh
+dagu start etl --scheduled-at 2026-10-05
+```
+
+The run gets the same scheduled time and window as a run that the schedule started for this time. The option takes
+these values:
+
+| Value | Scheduled time |
+| --- | --- |
+| `latest` | The last time of the schedule up to now |
+| A date, such as `2026-10-05` | The time of the schedule on this day. It is an error when the schedule has none or several on this day. |
+| A time without an offset, such as `2026-10-05T02:00` | This time in the time zone of the schedule |
+| An RFC 3339 time, such as `2026-10-05T02:00:00+09:00` | Exactly this time. The seconds must be `00`. |
+
+- `latest` and a date need a repeating schedule.
+- When the schedules of a DAG use different time zones, only `latest` and an RFC 3339 time work.
+- A time later than now is an error. Only `dagu dry` accepts it, to show a future run.
+- A time that is not in the schedule is accepted. A warning names the nearest times of the schedule.
+
+The API and the MCP tools take the same values in `scheduleTime`
+([Spec 036](036-mcp-execute-tool.md#schedule-time)).
+
+A run started by hand does not replace the run of the schedule. The scheduler can still start its own run for the same
+time, for example when it catches up on missed times.
+
+### The window and its time zone
+
+Dagu computes the window from the schedule, and not from earlier runs. So a run that failed or never started does not
+make the window of the next run longer.
+
+These schedules of the DAG count:
+
+- the repeating schedules that start runs. A single time with `at` does not count.
+- of the schedules with a `profile`, only those for the profile of the run
+- only the times that remain when a [business calendar](084-business-calendars.md#fire-times) removes some
+
+When several schedules count, the window starts at the nearest time before the scheduled time, whichever schedule it
+comes from.
+
+The time zone is one of these:
+
+| Schedule | `${context.run.timezone}` |
+| --- | --- |
+| With `CRON_TZ` or `TZ` | This zone |
+| Without a zone, or a DAG without a repeating schedule | The time zone of the server. When it has no name, the offset, such as `UTC+09:00`. |
+| `@every` | `UTC` |
+
+When the schedules of a DAG use different zones, the first schedule that has the scheduled time decides. When none has
+it, the one with the last time before it decides.
+
+## Step
+
+| Reference | Variable | Value | No value |
+| --- | --- | --- | --- |
+| `${context.step.id}` | None | The `id` of the step or handler | It has no `id` |
+| `${context.step.name}` | `DAG_RUN_STEP_NAME` | The name of the step. Without `name`, this is its `id`. | Never |
+| `${context.step.repeat_index}` | `DAG_RUN_STEP_REPEAT_INDEX` | `0` in the first execution of a repeating step, `1` in the second, and so on | Handlers, and steps without `repeat_policy` |
+| None | `PWD` | The working directory of the step | Never |
+
+The name of a handler is always `onInit`, `onSuccess`, `onFailure`, `onAbort`, `onExit` or `onWait`.
+
+A step with a [`repeat_policy`](075-repeat-policy.md) sees its index like this:
+
+- `run`, `with`, `stdin` and `env` see the index of the current execution.
+- `condition` of the `repeat_policy` sees the index of the execution that has just ended.
+- `stdout`, `stderr`, `preconditions` and the numbers in `repeat_policy` and `retry_policy` always see `0`, since Dagu
+  reads them only once.
+- When an execution fails and the step retries it, the index stays the same.
+
+## Files and folders
+
+| Reference | Variable | Value | No value |
+| --- | --- | --- | --- |
+| `${context.paths.work_dir}` | `DAG_RUN_WORK_DIR` | The folder for the files of this run | Dry runs |
+| `${context.paths.artifacts_dir}` | `DAG_RUN_ARTIFACTS_DIR` | The folder for the [artifacts](051-artifact.md) of the run | Artifacts are off |
+| `${context.paths.wiki_dir}` | `DAG_WIKI_DIR` | The folder of this DAG in the [wiki](102-namespaces.md#steps) | Never |
+| `${context.paths.log_file}` | `DAG_RUN_LOG_FILE` | The log file of the run | Never |
+| `${context.paths.step_stdout_file}` | `DAG_RUN_STEP_STDOUT_FILE` | The log file with the standard output of the step | Handlers |
+| `${context.paths.step_stderr_file}` | `DAG_RUN_STEP_STDERR_FILE` | The log file with the standard error of the step | Handlers |
+| `${context.paths.step_output_file}` | `DAGU_OUTPUT_FILE` | The file into which the step writes its [outputs](012-step-outputs.md) | Never |
+
+- **Artifacts** turn on by themselves when the DAG file contains `${context.paths.artifacts_dir}` or
+  `$DAG_RUN_ARTIFACTS_DIR`. Dagu does not look into other script files. With `artifacts.enabled: false`, artifacts stay
+  off.
+- **The host.** All paths are absolute, on the host that runs the step. A container, or a command on another computer
+  through SSH, does not see the files by itself.
+- **On a worker**, a path can lead to a temporary folder. Dagu moves the files to their final place later. So do not
+  store the path or give it to a person as a link.
+
+## Status in handlers
+
+A handler can read how the run ended, and which steps were the reason:
+
+| Reference | Variable | Value | Exists in |
+| --- | --- | --- | --- |
+| `${context.run.status}` | `DAG_RUN_STATUS` | The status of the run | All handlers |
+| None | `DAG_FAILED_STEPS` | The names of the failed steps, with commas between them | `success`, `failure`, `abort` and `exit` |
+| None | `DAG_WAITING_STEPS` | The names of the steps that wait for a person or are [on hold](118-step-hold.md), with commas between them | `wait` |
+
+The status depends on the handler:
+
+| Handler | Status |
+| --- | --- |
+| `init` | `running` |
+| `success` | `succeeded` or `partially_succeeded` |
+| `failure` | `failed` or `rejected` |
+| `abort` | `aborted` |
+| `exit` | Any status of the three rows above |
+| `wait` | `waiting` |
+
+- **A normal step** has no status of the run, because the run has not ended.
+- **`DAG_FAILED_STEPS`** also names steps that failed while the run went on, because of `continue_on: failed`. It does
+  not name a step that was stopped, by a person or by the timeout of the DAG. When no step failed, it is empty.
+
+## Push-back
+
+A person can push back an approval or a [human task](031-human-task.md#push-back-effects) and say what should change.
+Some steps then run again. These values tell them why:
+
+| Reference | Variable | Value |
+| --- | --- | --- |
+| `${context.pushback.iteration}` | `DAG_PUSHBACK_ITERATION` | `1` after the first push-back, `2` after the second, and so on |
+| `${context.pushback.previous_stdout_file}` | `DAG_PUSHBACK_PREVIOUS_STDOUT_FILE` | The log file with the standard output of the step before the push-back |
+| None | `DAG_PUSHBACK` | The push-backs so far, as JSON |
+| None | The name of each input | One input of the last push-back, such as `FEEDBACK` |
+
+The values exist only in a step that runs again because of a push-back. The path of the earlier output does not exist
+when the step had not run before.
+
+This step makes a new draft from the old one and the feedback of the person:
 
 ```yaml
 steps:
-  - id: write_scratch
+  - id: draft
     run: |
-      mkdir -p '${context.paths.work_dir}'
-      printf '%s\n' '${context.run.id}' > '${context.paths.work_dir}/run-id.txt'
+      if [ -n "$DAG_PUSHBACK_ITERATION" ]; then
+        ./revise.sh "$DAG_PUSHBACK_PREVIOUS_STDOUT_FILE" "$FEEDBACK"
+      else
+        ./write.sh
+      fi
+    approval:
+      prompt: Is the draft good?
+      input: [FEEDBACK]
 ```
 
-Use handler-only run status:
+`DAG_PUSHBACK` holds the last push-back, and in `history` all of them, from the oldest to the newest:
 
-```yaml
-handler_on:
-  exit:
-    run: notify.sh '${context.dag.name}' '${context.run.id}' '${context.run.status}'
+```json
+{
+  "iteration": 1,
+  "by": "alice",
+  "at": "2026-10-05T06:12:10Z",
+  "inputs": { "FEEDBACK": "Too long" },
+  "history": [
+    { "iteration": 1, "by": "alice", "at": "2026-10-05T06:12:10Z", "inputs": { "FEEDBACK": "Too long" } }
+  ]
+}
 ```
 
-Unsupported normal-step status reference is preserved until a status-aware
-surface owns it:
+- **Long histories.** `DAG_PUSHBACK` has at most 30 KiB. When the history is longer, the oldest entries are left out.
+  The details of the run keep all of them.
+- **Large inputs.** The inputs of one push-back can have at most 16 KiB as JSON. A larger push-back is refused, and
+  the run does not change.
+- **Which inputs a step gets.** After the push-back of an approval, a step with `approval.input` gets only the inputs
+  that this list names. After the push-back of a human task, every step that runs again gets all inputs.
+
+## Webhook data
+
+A run that a webhook request started gets the data of the request in variables:
+
+| Variable | Value |
+| --- | --- |
+| `WEBHOOK_PAYLOAD` | The data that the request sent, usually JSON |
+| `WEBHOOK_PAYLOAD_FILE` | The path of a file with the same data. Dagu removes the file when the run ends. |
+| `WEBHOOK_HEADERS` | Headers of the request, as a JSON object |
 
 ```yaml
+webhook:
+  forward_headers: [X-GitHub-Event]
 steps:
-  - id: print_status
-    run: printf '%s\n' '${context.run.status}'
+  - id: build
+    env:
+      - BRANCH: ${WEBHOOK_PAYLOAD.branch}
+    run: ./build.sh "$BRANCH"
 ```
 
-In a normal step, `context.run.status` is unavailable. Dagu preserves the
-reference text and hands it to the selected shell according to Spec 013.
+- **Large data.** An environment variable cannot hold 128 KiB or more, and on Windows not more than 32,767 characters.
+  `DAG_PARAMS_JSON` contains the data too, where each quote and line break takes more space. When one of the two
+  variables would be too large, the data is only in the file. `WEBHOOK_PAYLOAD` is then not set, and `DAG_PARAMS_JSON`
+  does not contain the data. The file always has it.
+- **Headers.** `WEBHOOK_HEADERS` holds only the headers that the DAG lists in `webhook.forward_headers`. Each name is
+  in lower case and has a list of values, such as `{"x-github-event":["push"]}`.
+- **Credentials.** The header `Authorization` can never be forwarded. Do not list another header that carries a
+  credential, such as `Cookie`.
+- **As parameters.** Dagu passes `WEBHOOK_PAYLOAD` and `WEBHOOK_HEADERS` like parameters. So a variable with the same
+  name in `env` of the DAG replaces them. A DAG can also declare them under `params`, for example with a default for
+  runs by hand.
+
+## A2A conversation
+
+| Reference | Variable | Value |
+| --- | --- | --- |
+| `${context.a2a.context_id}` | `DAGU_A2A_CONTEXT_ID` | The ID of the conversation that the message belongs to |
+| `${context.a2a.context_key}` | None | A key for the data of this conversation |
+
+Only runs that an A2A client started have these values. Their child runs do not. A run that waited for a person keeps
+them when it goes on. [Spec 111](111-a2a-agents.md#conversations) defines the two values and when to use which.
+
+## Trace context
+
+With OpenTelemetry tracing, each step is a span: one part of the trace of the run. Dagu gives the programs of a step
+two variables, so that their own spans appear below the span of the step:
+
+| Variable | Value |
+| --- | --- |
+| `TRACEPARENT` | The trace of the run and the span of this step, in the W3C Trace Context format |
+| `TRACESTATE` | More data about the trace. It exists only when the span of the step has such data. |
+
+- The variables exist only when tracing is on for the DAG. Handlers do not get them, because they have no span.
+- To run a program outside the trace, set `TRACEPARENT` to an empty text in `env` of the step.
+
+## Availability
+
+The fields of the DAG, such as its `env`, get their values before the first step starts. So they cannot read
+everything that a step can read:
+
+| Values | Fields of the DAG | Fields of a step | Fields of a handler |
+| --- | --- | --- | --- |
+| `dag`, `attempt`, `trigger`, `profile`, `a2a`, and `run` without `run.status` | Yes | Yes | Yes |
+| `paths.work_dir`, `paths.artifacts_dir`, `paths.wiki_dir`, `paths.log_file` | Yes | Yes | Yes |
+| `step.id`, `step.name` | No | Yes | Yes |
+| `step.repeat_index` | No | Yes | No |
+| `run.status` | No | No | Yes |
+| `paths.step_stdout_file`, `paths.step_stderr_file`, `pushback` | No | Not in early fields | No |
+| `paths.step_output_file` | No | Only in `run`, `with` and `output` | Only in `run`, `with` and `output` |
+
+- **Some fields of the DAG** cannot read these values as references, such as `shell`, `dotenv`, `s3` and `error_mail`.
+  [Spec 003](003-value-resolution.md#dag-level-fields) lists them.
+- **Early fields** are `env`, `working_dir`, `stdout`, `stderr` and the numbers in `retry_policy` and `repeat_policy`.
+  Dagu reads them before it prepares the files of the step. A program of the step can still read the variables, such
+  as `DAG_PUSHBACK_ITERATION`.
+- **`eval` of a parameter** is computed even earlier. It can read only `dag.name`, `run.id` and the values of the
+  [schedule](#schedule).
+
+## Older names
+
+These older names still work. New workflows should use the names above, and new values get no short form.
+
+A short form leaves out `context.`, so `${run.id}` is the same as `${context.run.id}`. Only these exist:
+
+| Group | Short forms |
+| --- | --- |
+| DAG, run and attempt | `dag.name`, `run.id`, `run.status`, `run.scheduled_at`, `run.root_name`, `run.root_id`, `attempt.id` |
+| Step and trigger | `step.id`, `step.name`, `trigger.type`, `trigger.actor` |
+| Files and folders | All fields of `paths` |
+| Profile and push-back | All fields of `profile` and `pushback` |
+
+`${run.started_at}` is the same as `${context.attempt.started_at}`.
+
+- **Variables with the same name.** `${run.id}` always reads the ID of the run, even when a variable with the name
+  `run` holds JSON with a field `id`. A parameter with the name `run` is read with `${params.run}`.
+- **Misspelled short forms**, such as `${run.idd}`, get no warning.
+
+Some values have a second name:
+
+| Older name | Name to use |
+| --- | --- |
+| `DAGU_PARAMS_JSON` | `DAG_PARAMS_JSON` |
+| `DAG_DOCS_DIR` | `DAG_WIKI_DIR` |
+| `${context.paths.docs_dir}` | `${context.paths.wiki_dir}` |

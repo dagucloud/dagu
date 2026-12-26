@@ -1,13 +1,4 @@
-# Spec: Mail Send Action
-
-## Status
-
-Partially implemented.
-
-Conformance covers one local delivery and configuration errors, and Spec 107's
-suite covers `smtp.connection` failing at send. SMTP authentication, including
-the `XOAUTH2` sign-in through a connection, MIME encoding, HTML conversion, and
-attachments belong in mailer unit and integration tests.
+# Spec 044: Mail Send Action
 
 ## Scope
 

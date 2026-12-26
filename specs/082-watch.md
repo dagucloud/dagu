@@ -1,12 +1,4 @@
-# Spec: Watched Folders
-
-## Status
-
-Implemented.
-
-Conformance covers the DAG definition. The scheduler's reading of folders
-and the runs it starts are covered by scheduler unit tests and the queue
-integration tests.
+# Spec 082: Watched Folders
 
 ## Scope
 

@@ -1,13 +1,5 @@
 # Spec 109: Login Shell PATH
 
-## Status
-
-Implemented.
-
-`conformance/spec109_login_shell_path` checks the behavior with `login_shell_path: always`, through
-a scheduler and the runs it launches. A test cannot start Dagu from launchd or systemd, so unit
-tests check how `auto` detects a service manager.
-
 ## Scope
 
 This spec covers:

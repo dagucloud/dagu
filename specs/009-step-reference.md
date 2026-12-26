@@ -1,8 +1,4 @@
-# Spec: Step Reference
-
-## Status
-
-Implemented.
+# Spec 009: Step Reference
 
 ## Scope
 
@@ -176,7 +172,7 @@ Rules:
   referenced step.
 - Step-output reference syntax, supported fields, escaping, dependency
   requirements, passive notices, and runtime lookup behavior are defined by
-  [Spec 007: Value Resolution Steps](007-value-resolution-steps.md).
+  [Spec 007](007-value-resolution-steps.md).
 - Step output declaration and publication are defined by
   [Spec 012: Step Outputs](012-step-outputs.md).
 

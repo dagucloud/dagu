@@ -1,12 +1,4 @@
-# Spec: Docker Run Action
-
-## Status
-
-Partially implemented.
-
-Conformance covers configuration acceptance and rejection without a Docker
-daemon. Container execution, image pulls, and lifecycle behavior belong in
-executor unit and integration tests.
+# Spec 037: Docker Run Action
 
 ## Scope
 

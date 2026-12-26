@@ -1,13 +1,4 @@
-# Spec: HTTP Request Action
-
-## Status
-
-Partially implemented.
-
-Conformance covers one request/response exchange, silent JSON output, failed
-response file handling, TLS verification, status exit codes, and required fields. Multipart encoding, output variants, and
-transport internals belong in executor unit and integration tests. Conformance
-for `with.connection` lives with Spec 107's.
+# Spec 045: HTTP Request Action
 
 ## Scope
 

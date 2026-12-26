@@ -1,16 +1,4 @@
-# Spec: Git Checkout Action
-
-## Status
-
-Partially implemented.
-
-Conformance uses one small local repository to check fresh clone, unchanged
-recheckout, tag checkout, and configuration validation. Executor tests own
-ref-resolution permutations, shallow history, upstream updates, dirty
-worktrees, and transport behavior.
-
-This spec defines conformance behavior for the built-in `git.checkout`
-action.
+# Spec 055: Git Checkout Action
 
 ## Scope
 

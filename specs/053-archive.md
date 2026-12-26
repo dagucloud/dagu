@@ -1,18 +1,4 @@
-# Spec: Archive Actions
-
-## Status
-
-Partially implemented.
-
-Conformance covers one small ZIP create/list/extract workflow, create dry-run
-output suppression, relative paths resolved from the step working directory
-(including extraction with no destination), and representative invalid
-configurations. Executor tests
-own format matrices, filtering, permissions, malformed archives, and path
-safety edge cases.
-
-This spec defines conformance behavior for the built-in `archive.create`,
-`archive.extract`, and `archive.list` actions.
+# Spec 053: Archive Actions
 
 ## Scope
 

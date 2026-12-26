@@ -1,13 +1,4 @@
-# Spec: DuckDB and Action Bundles
-
-## Status
-
-Partially implemented.
-
-Conformance accepts a `duckdb@v1` reference and exercises Dagu's action
-input/output boundary with local bundles and a loopback Git repository.
-It does not download or run DuckDB. SQL behavior, tool provisioning, Git
-server policy, and cache mechanics belong in action and executor tests.
+# Spec 048: DuckDB and Action Bundles
 
 ## Scope
 

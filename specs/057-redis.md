@@ -1,11 +1,4 @@
-# Spec: Redis Actions
-
-## Status
-
-Partially implemented.
-
-Integration tests cover relative `with.script_file` and `with.tls_ca` paths
-resolved from the step working directory.
+# Spec 057: Redis Actions
 
 ## Scope
 

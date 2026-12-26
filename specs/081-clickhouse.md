@@ -1,12 +1,4 @@
-# Spec: ClickHouse Action
-
-## Status
-
-Partially implemented.
-
-Conformance covers action configuration without a ClickHouse server. Request
-construction, streaming, error reporting, and cancellation belong in executor
-unit tests and in the live integration tests that run against a server.
+# Spec 081: ClickHouse Action
 
 ## Scope
 

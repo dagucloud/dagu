@@ -1,9 +1,5 @@
 # Spec 063: Schedule Descriptors
 
-## Status
-
-Implemented.
-
 ## Scope
 
 This specification covers calendar descriptors in workflow schedules.
@@ -87,9 +83,3 @@ a due one-off and otherwise selects the first matching recurring entry in YAML
 order. Catch-up and backfill select the first matching recurring entry.
 Changing only `params` leaves the schedule's identity intact, including the
 consumed state of one-off entries.
-
-## Conformance
-
-`conformance/spec063_schedule/` checks descriptor validation, validates a named
-time zone prefix without a host time zone database, and compares the next run
-reported by `dagu ls -n` for hourly and equivalent cron schedules.

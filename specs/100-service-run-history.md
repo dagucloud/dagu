@@ -1,597 +1,32 @@
 # Spec 100: Service Run History
 
-## Status
-
-Implemented.
-
-`conformance/spec100_service_run_history` checks the behavior of this spec with a local scheduler.
-A run that a distributed worker executes has no conformance test. The scheduler records its sample
-from the status that the coordinator writes, as for a local run, and a scheduler unit test checks
-it.
-
-This spec defines the long-term history of the runs of a service DAG. The history keeps one sample
-for each run, also after the retention of the run records removed the run.
-
-The history reuses the samples, the tiers, the events, the availability, the compact count and the
-chart of [Spec 083](083-continuous-runs.md). This spec gives only the rules that differ for runs.
+A service DAG is a workflow that never ends: Dagu starts a new run each time the last one ends. The run
+history shows how such a DAG went over the last hour, day, month or years: how often it ran, how many runs
+failed, how long they took, and when it was down.
 
 ## Scope
 
-This spec covers:
+This spec defines:
 
-- which runs are service runs
-- the sample that the scheduler records for each service run
-- the runs that end while no scheduler records them
-- the tiers, the events, the uptime and the success rate of the run history
-- the bounds on disk, memory, API responses and page elements
-- the run history queries of the HTTP API
-- the activity of a service DAG in the DAG list
-- the contract of the Activity panel, of the Workflows list and of the Runs page for a service DAG
-- distributed runs, and the history of a service DAG that existed before this spec
+- which runs the run history counts
+- what it keeps of each run, for how long, and what is lost
+- the success rate and the uptime of a service DAG
+- the disk space that the history needs, and which settings affect it
+- the API requests that return the history, and the state of each service DAG
+- how the UI shows a service DAG
 
-This spec does not define:
+Other specs define these neighbouring topics:
 
-- when the scheduler starts a run of a service DAG. See [Spec 080](080-restart-policy.md).
-- the retention of the run records. Spec 080 defines it, and this spec does not change it.
-- the samples of a continuous step. See Spec 083.
-- a run history for a DAG that is not a service DAG
-- alerts and notifications
+| Topic | Spec |
+| --- | --- |
+| The keys `restart_policy` and `restart_wait_sec`, and how many full runs of a service DAG Dagu keeps | [Spec 080](080-restart-policy.md) |
+| A step that repeats without end inside one run. It has a history of the same form. | [Spec 083](083-continuous-runs.md) |
+
+Any other DAG has no such history. Dagu only keeps its runs themselves, for a limited time.
 
 ## Goal
 
-An operator can see how a service DAG went over the last hour, day, month or years. The operator
-sees the count of runs, the failures, the durations and the time with no run. The disk, the memory
-and the pages stay small, also at tens of thousands of runs a day.
-
-## Motivation
-
-A service DAG starts a run each time its previous run ends. With `restart_wait_sec: 1` and a step of
-a few milliseconds, one DAG starts a run each 3 or 6 seconds. This is 14 000 to 29 000 runs a day.
-Each run writes a full run record: 11 files and directories, and 40 KiB on disk. The retention
-keeps the latest 100 runs, which is 5 to 10 minutes of runs. Before this spec, the server had no
-record of a run after that time: no count, no failure and no duration.
-
-The DAG list read up to 60 full run records of each service DAG for each response. It drew them as
-if they were spread over the last day, but they were the runs of the last few minutes. The Activity
-panel showed the latest 30 runs, also in a window of a day or a week.
-
-## Related Specs
-
-- [Spec 080: DAG Restart Policy](080-restart-policy.md) defines service DAGs and the retention of
-  their runs.
-- [Spec 083: Continuous Runs](083-continuous-runs.md) defines the samples, the tiers, the events, the
-  availability, the compact count and the chart that this spec reuses.
-
-## Terms
-
-A service DAG is a DAG whose `restart_policy` is `always` or `unless-stopped`, as Spec 080 defines.
-
-A service run is a run of a service DAG that is not a sub-DAG run. The current definition of the DAG
-at the end of the run decides whether the DAG is a service DAG.
-
-A run sample is the record of one service run.
-
-The run history of a DAG is the set of the run samples of the DAG, their aggregates and their events.
-
-A failed run sample is the sample of a run whose status is `failed`.
-
-A run is active from its start to its end. A run in progress is active up to now.
-
-A restart gap is the time from the end of a run to the start of the next run, when it is not longer
-than `restart_wait_sec` plus 10 seconds. The DAG restarts as designed in a restart gap, so a restart
-gap is active.
-
-The uptime of a window is the share of the window in which a run of the DAG was active, with the
-restart gaps. A time between two runs that is longer than a restart gap is not active. This includes
-the time of a stopped scheduler and of a suspended DAG.
-
-The success rate of a window is the count of the runs that did not fail, divided by the count of the
-runs that ended in the window.
-
-The terms aggregate, tier, bucket, outage and streak are as Spec 083 defines them.
-
-## Behavior
-
-### Run Samples
-
-The scheduler records one run sample each time a service run ends.
-
-A run sample has:
-
-- `time`: the start of the run, in UTC, with millisecond precision. A run that did not start has the
-  time of its end.
-- `duration`: the time from the start to the end of the run, in milliseconds. A run that did not
-  start has the duration 0.
-- `failed`: true when the run ended with the status `failed`. A run that succeeded, partially
-  succeeded, was aborted or was rejected did not fail.
-- `message`: the error of a failed run, 256 bytes at most. It is the error of the run, else the
-  error of its first failed step. It is empty for a run that did not fail.
-
-Rules:
-
-- A run that ends again after a retry records one more sample. Each attempt that ends has one sample.
-- The scheduler writes the sample to disk before it queues the next run of the DAG.
-- While the scheduler runs, the API gives a sample at most 5 seconds after the end of its run.
-- When two runs of the DAG overlap, the sample of the run that ends first can wait for the end of
-  the other run.
-- When a sample is older than the newest sample of the history, the history stores it at the time of
-  the newest sample. This occurs when two runs of the DAG overlap.
-- A run sample does not hold the run ID. The `failed` and `recovered` events hold it.
-- The memory that the scheduler uses for the samples of a DAG does not grow with the count of runs.
-- The scheduler also records the time of the run as active time. See Uptime.
-
-### Runs That End While No Scheduler Records Them
-
-The scheduler takes the runs of the history from the runs that it reads to restart the DAG: the
-latest run and the 10 newest runs. It reads no other run for the history. A run that ended at or
-before the newest sample of the history is already in it.
-
-Rules:
-
-- A service DAG that existed before this spec starts its history at its first run that the
-  scheduler records. The runs that its retention kept get no sample.
-- A scheduler that was stopped, or that took over from another scheduler, records the runs that
-  ended meanwhile, when they are among the 10 newest runs of the DAG. A service DAG does not
-  restart while no scheduler runs, so only the run in progress and the runs that a user starts can
-  end meanwhile.
-- A run that ended before the newest sample, and that the history does not hold, gets no sample.
-- The scheduler does not change a run record.
-
-### Retention of Run Records
-
-The run history does not depend on the retention of the run records:
-
-- A run that the retention, the `cleanup` command or a user removes keeps its sample.
-- The scheduler records the sample of a run before it queues the next run. The retention applies
-  when a run starts. Thus the retention never removes a run that the scheduler follows before its
-  sample exists. This is also true with `hist_retention_runs: 1`.
-- With `dag_runs.retention_days` set, the scheduler also removes the finished runs past retention
-  of a DAG that keeps days of runs. It keeps the 10 newest runs of the DAG. It removes no run
-  younger than a day, and none in the first five minutes after it starts.
-- A run that a user starts while no scheduler runs gets its sample when the scheduler starts again,
-  if it is still among the 10 newest runs of the DAG.
-
-### Tiers
-
-The run history keeps its samples in the four tiers of Spec 083:
-
-| Tier | Bucket | Kept for |
-| --- | --- | --- |
-| raw | 1 second | 24 hours |
-| minute | 1 minute | 7 days |
-| hour | 1 hour | 30 days |
-| day | 24 hours | no limit |
-
-The aggregates, the histogram of the durations, the percentiles, the roll-up and the repair follow
-the rules of Spec 083.
-
-### Events
-
-The run history records an event, at full resolution, when:
-
-- a run fails while no outage is open: the first sample of the history, or a sample after a run
-  that did not fail (`failed`).
-- a run does not fail while an outage is open (`recovered`).
-- a run starts more than `restart_wait_sec` plus 60 seconds after the end of the previous run,
-  and the previous run succeeded or partially succeeded (`gap`).
-
-Rules:
-
-- The `failed` and `recovered` events follow the rules of Spec 083. A `failed` event also repeats
-  after one hour of failed runs.
-- A `failed` event and a `recovered` event hold the ID of their run.
-- A `gap` event has the time of the end of the previous run and the length of the gap in seconds.
-  It also has the ID of the run that ends the gap.
-- The run history records no `started` event and no `stopped` event.
-- The events of a run history use at most 4 MiB on disk. Above this size, the scheduler drops the
-  oldest events.
-
-A gap is a time with no run after a run that succeeded. A stopped scheduler, a suspended DAG, or a
-queue that did not start the run can cause it. A loop of runs that fail is an outage, and its
-`recovered` event gives its length. After a run that did not succeed, the scheduler can wait longer
-than `restart_wait_sec`, so that time is not a gap.
-
-### Availability
-
-A service DAG has two figures for each window: the uptime and the success rate. The windows are
-`24h`, `7d`, `30d` and `365d`, as in Spec 083.
-
-The success rate is the availability of Spec 083: the count of runs that did not fail, divided by
-the count of all the runs of the window. A window with no run has no success rate. The streak, the
-last failure and the total count follow the rules of Spec 083. The total count is the count of all
-the samples of the run history.
-
-The uptime is the active time of the window divided by the length of the window. It is a number
-from 0 to 1. Failures stay visible in the count, the last failure, the streak and the events. A run
-that fails is active until its end, so a failure does not lower the uptime by itself.
-
-Rules:
-
-- The run in progress counts from its start, or from the start of the window, up to now. The latest
-  run of the DAG gives it. A run that is queued and has not started does not count.
-- A window that starts before the first recorded run counts from that run. The run in progress
-  can be this first run.
-- A window with no record of active time has no uptime. The API leaves the field out, and the UI
-  shows a dash. The uptime is never 0 when it is unknown. A window with a record and no run in it
-  has the uptime 0.
-- The uptime is exact to the bucket of the tier that holds the window. The window starts on a bucket
-  and ends on a bucket, so it can be shorter than its name by less than one bucket.
-
-### Uptime
-
-A run can last hours, and a sample is in the bucket of the start of its run. So the scheduler
-records the active time of each run apart from the sample. It gives each tier the part of the run
-that falls in each bucket. The tiers are the minute, the hour and the day. The raw tier has no
-uptime.
-
-Rules:
-
-- The active time is in the directory `up` of the run history. It has one line for each bucket, with
-  the start of the bucket and the active time in milliseconds. A bucket line holds the whole active
-  time of the bucket, so a write replaces it. A file `up/since` holds the start of the first
-  recorded run.
-- A run of three hours that starts at 00:30 gives 30 minutes to the hour of 00:00, 60 minutes to
-  each of the two next hours, and 30 minutes to the hour of 03:00. A run across midnight gives each
-  day its own part.
-- Each tier gets its parts when the run ends. A tier is not a roll-up of a finer tier. The sum of the
-  buckets of a tier is the same in each tier that still keeps them.
-- A tier keeps only the buckets that are inside its retention: 7 days for the minute tier and 30 days
-  for the hour tier. The day tier has no limit.
-- The scheduler counts the time that is not yet counted: a run counts from the later of its start
-  and the end of the newest recorded run. Two runs that overlap count their union, unless the run
-  that started later ends first. The run that started first then loses its time before the start
-  of the other run. No time counts twice, and a bucket never holds more than its length.
-- The scheduler counts a restart gap as active time when it records the run that ends the gap. It
-  gives the gap to the buckets in the same way as the time of a run. The first run of the history
-  has no gap before it.
-- The stored active time is the result. The reader of the history applies no tolerance. The
-  scheduler knows the end of the previous run and `restart_wait_sec` at the time of the write, and
-  the reader does not know `restart_wait_sec`. This is why the tolerance is at the write.
-- The margin of 10 seconds is a constant of the scheduler. It is not a configuration key. A run of
-  a service with `restart_wait_sec: 1` starts up to 5 seconds after the end of the previous run, so
-  the restart gap of 11 seconds is more than twice the longest gap that was measured.
-- A gap longer than `restart_wait_sec` plus the margin is not active. A stop of the scheduler that
-  lasts 20 seconds, with `restart_wait_sec: 1`, is not active.
-- A gap after a run that failed is a restart gap in the same way.
-- A run in progress counts from its start. The gap before it joins the active time when the run
-  ends.
-- A run history that has recorded active time before this rule keeps its stored values. The new rule
-  applies to the runs that the scheduler records after the update.
-- Each tier writes a bucket when the bucket ends, and its open bucket when the scheduler closes or
-  opens the history. A reader takes the open hour and the open day from the minute tier, and keeps
-  the larger of their line and the sum of their minutes. The history writes the open minute at once
-  when a run covers more than one minute. A crash can lose the active time of the open minute.
-- A run history that was written before this feature has no `up` directory. Its uptime is unknown.
-  Its samples, aggregates and events do not change. The uptime starts at the first run that the
-  scheduler records after the update, and the windows count from it.
-- This feature adds no configuration key.
-
-Rules for the reader:
-
-- A samples query gives the active time of each bucket as `upMs`. It takes the value from the `up`
-  tier that has the same width as the tier of the samples. The raw tier has no `upMs`.
-- A bucket that has active time and no sample is in the response. It has `count` 0, `failures` 0
-  and `upMs`. A history with no `up` directory gives no `upMs`.
-- The run in progress adds its active time to the buckets that it covers, up to the end of the
-  query. It starts at the later of its start and the end of the newest recorded run, as the
-  scheduler counts it when the run ends. The stored time is not counted twice, and the uptime does
-  not drop when the run ends. The store has no line for the run in progress, because the scheduler
-  writes the active time when the run ends. The server adds the live part at the time of the query.
-- The live part and the uptime of the window use the same start. `upMs` is never more than the
-  width of the bucket.
-- The response has at most `points` buckets. The buckets that have only `upMs` count in this limit.
-
-### Life of a Run History
-
-- The run history of a DAG starts at its first service run that the scheduler records.
-- A DAG that is no longer a service DAG keeps its run history. It records no new sample, and the API
-  still gives its run history.
-- A DAG that becomes a service DAG again continues its run history.
-- A deleted DAG keeps its run history, as it keeps its run records.
-
-### Distributed Runs
-
-A worker that executes a service run reports the status of the run through the coordinator, as for
-any run. The scheduler records the sample from this status. The worker records no sample.
-
-### API
-
-`GET /dags/{fileName}/run-history/samples`
-
-- The query and the response are the same as for the samples of a continuous step in Spec 083.
-- The query has `from`, `to` and `points`. The response has `resolutionSeconds`, `from`, `to` and
-  `buckets`.
-- A bucket has `time`, `count`, `failures`, `minMs`, `maxMs`, `p50Ms` and `p95Ms`. It also has
-  `upMs` when the history knows the active time of the bucket: the time in milliseconds in which a
-  run was active. A bucket can have `upMs` and no run.
-- The response has `uptime` for the window of the query, with the same rules as for the availability.
-  It is absent when the uptime is unknown.
-
-`GET /dags/{fileName}/run-history/events`
-
-- The query is the same as for the events of a continuous step in Spec 083: `from`, `to`, `limit`
-  and `before`.
-- An event has `time`, `kind` (`failed`, `recovered` or `gap`) and `runId`.
-- A `failed` event has `message` when the run gave one, and `failedCount` when it repeats.
-- A `recovered` event has `failedCount` and `outageSeconds`.
-- A `gap` event has `gapSeconds`.
-
-`GET /dags/{fileName}/run-history/availability`
-
-- The response is the same as for the availability of a continuous step in Spec 083: `windows`,
-  `streak`, `lastFailureAt` and `totalCount`.
-- A window has `availability`, which is the success rate, and `uptime`. The `uptime` is a number from
-  0 to 1. It is absent when the uptime of the window is unknown. The step route of Spec 083 does not
-  give `uptime`.
-
-Rules:
-
-- A service DAG that has no sample gets `200`, with no bucket, no event and counts of 0.
-- A DAG that is not a service DAG and has no run history gets `404`, with the message
-  `DAG <name> has no run history`.
-- The response time does not depend on the count of samples of the history.
-
-### Activity in the DAG List
-
-`GET /dag-list-activity` gives the activity in the window that ends now (`window`, in seconds) of
-each DAG that a repeated `fileName` names, at most 100, in the order of the request, each once. A
-name that names no DAG of `GET /dags` that the caller can see is left out, with no error. `readAt`
-is the server time when the activity was read, rounded down to the millisecond. For a service DAG,
-the activity holds buckets of the run history instead of runs. A service DAG with no run history
-has no bucket.
-
-The `dagrunchanges:all` topic of the stream and `GET /dag-run-changes` give a change feed: `since`,
-`readAt` and `changes`. Each change has a `fileName` and a `changedAt`, the newest first, each file
-once. The feed lists every change of the state of a root run of a DAG that the caller can see, by
-the workspace label of the run, after `since` and up to `readAt`. A list reads the activity again
-of the rows whose file has a `changedAt` at or after the `readAt` of their activity, and of the
-rows whose activity it read before `since`. It also reads a service row again 15 seconds after the
-newest bucket of its last read ends, in one request with the other service rows that are due: a
-run in progress writes no change to the feed.
-
-- The topic reads the feed at most once a minute, and at least once a minute. It sends each read,
-  since its `readAt` moves, so that a list learns once a minute that its rows are still current.
-- The server keeps a change for 3 minutes, and at most 2000 files. `since` moves when the server
-  starts reading run events and when the feed drops a change. A pause in the reads of the run
-  events delays changes and does not move `since`, and neither does a reset of the app events.
-- A server without the event store answers `unsupported_topic` for the topic and `501` for
-  `GET /dag-run-changes`. Its lists draw no Activity column, rather than read every row each
-  minute.
-- `changedAt` and `since` are rounded up, and `readAt` down, to the millisecond.
-
-The activity of a service DAG has:
-
-- `resolutionSeconds`: the width of the tier of the buckets.
-- `buckets`: at most 60 buckets, with the fields of a bucket of the samples query, `upMs` included.
-  The server chooses the tier as the samples query does with `points` set to 60. A bucket with no
-  run and no `upMs` is not in the list. The run in progress is in the buckets, as for the samples
-  query.
-- `runs`: an empty list, and `truncated`: `false`.
-- `uptime`: the uptime of the window of the request, when it is known.
-
-Rules:
-
-- The cost of the activity of a service DAG does not depend on its count of runs.
-- The activity of a service DAG does not depend on the status of its latest run. A queued run, or a
-  run that has not started, does not empty it.
-- A `window` that is missing, or outside 60 to 604800 seconds, gets `400`. No `fileName`, or more
-  than 100, gets `400`.
-- For a DAG that is not a service DAG, the activity lists the runs that started in the window and
-  the runs still in progress, the last started first, at most 60: the 60 that started last of the
-  runs it reads. It reads the runs created since one window before the window, the runs created
-  last first, until it holds more than 60 that show, and at most the 1000 created last. A run that
-  does not show, such as a run canceled in the queue, takes no place. A run created before one
-  window before the window shows only while it is the latest run. When more runs could show, the
-  activity is truncated.
-- `GET /dags` does not read the activity.
-
-### Compact Count
-
-A count of service runs shows in the compact form of Spec 083, in the Workflows list and in the
-Activity panel. The tooltip and the accessible name give the whole count.
-
-### User Interface
-
-#### Activity Panel
-
-For a service DAG, the Activity panel shows the run history:
-
-- the uptime and the success rate of each window, the current streak, the last failure and the
-  compact count of all the runs. A window with no uptime shows a dash for it. The figures take as
-  many rows as the width of the page needs.
-- a chart of the run history for a time window. The user chooses a window from one hour to three
-  years, or zooms in the chart. A bar is a bucket of the tier of the window. The height of a bar
-  shows the duration of the runs. A bucket with failed runs shows them in red. A click on a bucket
-  lists the events of its window.
-- the run in progress, as a band under the bars, from its start to now. It starts at the left end
-  of the window when the run started before the window. A click on the band opens the run.
-- the list of the events, with the cursor of the API. A `gap` event shows the time with no run.
-
-The panel has no count of runs for a service DAG: its chart always shows a time window. The History
-tab lists the retained runs, and the user opens one there as for any other DAG.
-
-Rules:
-
-- The panel opens on the run history with a window of 24 hours. The service DAGs keep their own
-  choice of a window. It does not change the count of runs or the window that the other DAGs show,
-  and their choice does not change it.
-- The History tab of the panel shows the retained runs only: the run history is already above the
-  tab.
-- A service DAG has no view menu. The History tab lists all its retained runs, whatever another DAG
-  hides, and the move to the previous or the next run goes through them, whatever the window of
-  the chart.
-- The chart of a time window shows the buckets of the run history, not the retained runs.
-- The run in progress is the latest run of the DAG while it runs or waits. Its sample is recorded
-  in the bucket of its start only when it ends, so no bar shows it while it runs.
-- The chart tells that the window has no run only when it has no bar and no run in progress.
-- When a time window starts before the oldest retained run, the panel tells that the runs before
-  that time are not kept. It gives the time of the oldest retained run.
-- The chart draws at most the `points` buckets of the response. It never draws one element for each
-  run.
-- The panel reads the samples of a one-hour window at most once in 10 seconds. It reads the samples
-  of a longer window, the events and the availability at most once in 30 seconds.
-- The panel reads the retained runs of a service DAG at most once in 10 seconds. Each run of the DAG
-  sends changes, but the panel does not read the runs again for each change.
-- While the stream of the DAG is connected, the panel takes the newest runs from the stream. It does
-  not read them again for each event.
-- The panel reads the retained runs of a service DAG when it opens. It reads them again when the
-  user changes the window, at most once in 10 seconds, and after an event of the stream, at most
-  once in 30 seconds. Without the stream, it reads them each 30 seconds.
-- A suspended DAG, and an `unless-stopped` DAG whose latest run was stopped, get no new run. The
-  panel does not poll their run history or their retained runs, until a run starts.
-
-#### Workflows List
-
-For a service DAG, the row of the table and the card show:
-
-- a strip of the buckets of the activity, with at most 60 cells. A cell is red or amber when its
-  bucket has failed runs: the color shows the share of failed runs. A cell is green when its bucket
-  has no failed run and has a run or an `upMs` more than 0. A cell is empty only when its bucket has
-  no run and no `upMs`. So a service that did not crash is green on each interval, also where no run
-  started, and the run in progress shows.
-- the compact count of the runs of the window, and the uptime of the window. When the uptime is
-  unknown, the list shows the success rate of the window in its place. The name of the strip gives
-  both figures.
-- the state of the service in the card, in the chip of the status of the latest run. The Last Run
-  column of the table shows the state of the service, not a time. A card with no known state shows
-  the status of the latest run.
-- a service marker, in the row of the table and in the card.
-
-Rules:
-
-- The row and the card of a service DAG draw no element for each run.
-- When the activity of a service DAG has no `buckets`, the list draws no strip and no bar for it.
-- The list makes no request of its own for each DAG. The activity of its rows comes in
-  `GET /dag-list-activity` requests that name the rows, at most 100 each. After the first read, the
-  list reads only the rows that the `dagrunchanges` feed names, the rows that it read before the
-  `since` of the feed, and the service rows whose newest bucket ended 15 seconds ago, batched
-  together. While the stream is down, it polls `GET /dag-run-changes` once a minute.
-  The only exception is the detail of a strip that the user opens.
-- The list adds the topic in a topic change of its own, so that the list does not wait for the
-  activity.
-- Until the activity of a row arrives, its strip shows a placeholder. While the activity refreshes,
-  the strip keeps the last activity.
-- A node that gives no activity, such as an older remote node that answers `404`, or a node
-  without the event store that answers `501` for the feed, draws no strip and no placeholder.
-- The Last Run column of a service DAG shows the state of the service in a chip:
-  Healthy for the states running and restarting, because a service that restarts as designed is
-  well. Pending, waiting, failing, suspended and stopped keep their names. A DAG that is not a
-  service DAG keeps its time. A running run of such a DAG that has a continuous step reads Running,
-  not Healthy. Only a service DAG reads Healthy.
-- The states come from `GET /service-dags` and from its live topic. The table reads them once for
-  all rows. A DAG with no known state shows the time of its last run.
-- A row and a card of any workflow show Start, Retry and Stop in fixed places, in that order. While
-  the scheduler starts the runs of a service DAG, an "Auto" mark takes the places of Start and Retry:
-  while a run is active, and in the states restarting and failing. In the states pending, suspended
-  and stopped, Start and Retry stay. So do they while the restarts are on hold (`restartHold`) and
-  for a DAG whose state cannot be read (`readError`): the scheduler starts no run.
-- The Schedule cell of a service DAG shows its toggle and "Service". A service DAG that is restarting
-  or failing also says when the scheduler starts the next run, in words such as "Restart in 4
-  minutes". It says nothing of it while the restarts are on hold.
-- The list offers no Reject: a run that waits for an approval or a human task is decided on its run.
-- The run bar of the page of a service DAG follows the same rule. It reads the state from the same
-  `GET /service-dags` read and live topic as the list; a DAG that is not a service DAG reads
-  nothing. While a run is active, and in the states restarting and failing, the bar has no Start
-  button, no Retry button and no menu item to save and run or to run a draft. Stop stays. The
-  command palette offers only the controls that the bar shows. With no known state, while the
-  restarts are on hold and for a DAG whose state cannot be read, the bar keeps its buttons unless a
-  run is active.
-- The Stop tooltip of a DAG with `restart_policy: always` says after how many seconds the run
-  restarts. It says so only while the state of the DAG is known, and not while the DAG is suspended
-  or its restarts are on hold.
-- The log pop-out page reads no state of the service. While the latest run is active, its bar has
-  no Retry.
-- The strip opens a detail when the user points at it, focuses it or clicks it. A key of the
-  keyboard opens it from the focus, and Escape closes it.
-- The detail shows the uptime and the success rate of 7 days, the count of runs of the window, the
-  time of the last failure and the longest gap. The count and the gap come from the activity. The two
-  figures and the last failure come from the availability query.
-- The longest gap is the longest series of cells with no run after the first run, in the width of a
-  cell. The `upMs` does not change the count of runs, the success rate or the gap.
-- The title of a cell that has no run and has `upMs` gives the time and `Up`. The title of a cell
-  with runs gives the time, the count of runs and the count of failures.
-- The detail makes one availability request when it opens. A closed strip makes none, and the
-  detail does not poll.
-- The runs of service DAGs cause at most one update of the DAG list stream in 10 seconds. A change
-  of a DAG that is not a service DAG still updates the list at once. The strips update at most once
-  in 10 seconds.
-
-#### Runs List
-
-A service DAG can have up to 100 retained runs. The Runs page does not show them in its unfiltered
-list. It sends `excludeServiceDAGRuns=true`, so the server leaves out every run of a service DAG.
-The page shows one card for each service DAG above the list instead, in the List and the Grouped
-view. The cards come from `GET /service-dags` and from its live topic, `servicedags`.
-
-The card of a service DAG shows:
-
-- the name of the DAG, and what it does now: how long its run is up, when the next run starts, or
-  why none starts, such as restarts on hold. Its title gives the restart wait in seconds.
-- the state of the DAG: running, restarting, pending, waiting, failing, suspended or stopped.
-- the failures in a row and the error of the latest run, or the `readError` of the DAG, which then
-  takes the place of the error. The count shows `10+` at its limit.
-- the strip of the Workflows list: at most 60 cells of the run history of the last 24 hours, the
-  compact count of the runs of the window and its uptime, or the success rate when the uptime is
-  unknown. Its detail gives the time of the last failure.
-
-Rules:
-
-- The cards stand before the runs. A DAG that fails or waits for a person goes first. The other
-  DAGs keep the order of the server.
-- A click on the card opens the page of the DAG. Its toggle opens the latest runs of the DAG under
-  the cards, and reads them only then.
-- The strip counts the run history of the window, not the runs of the list. The run history has more
-  runs than the retention keeps.
-- Until the activity of a card arrives, its strip shows a placeholder. A node that gives no activity
-  draws no strip and no placeholder, as in the Workflows list.
-- A filter on the name, on the run ID, on the status or on the labels shows the runs as they are.
-  The list then sends no `excludeServiceDAGRuns` and shows no service DAG card. A filter on the
-  dates keeps the cards. The list of one backfill shows no card.
-- The head page, its live topic and each next page of the list send the same value of
-  `excludeServiceDAGRuns`. The cursor of the list does not change.
-- The selection, the keys and the batch actions reach only the runs of the list. A card of a service
-  DAG is not a run.
-- The page makes no request of its own for each card. The strips come from `GET /dag-list-activity`
-  requests that name the cards, read again as in the Workflows list.
-- The page reads the service DAGs once, and the live topic updates them at most every two seconds.
-  While the stream is not available, the page reads them each 5 seconds instead. It stops when the
-  stream connects again, and it reads nothing while the tab is hidden.
-  When the read fails, the section of the cards shows its error, so the list does not look like
-  one without a service DAG.
-- The strip of a card draws no element for each run.
-
-## Constraints
-
-- The raw tier of a run history uses at most 3 MiB of disk for each 86 400 samples. Each failed
-  sample adds 1 KiB at most. Each day older than the raw tier adds a constant that does not
-  depend on the count of runs. The events add 4 MiB at most.
-- The memory of the scheduler and of the server does not grow with the count of runs.
-- A read of `GET /service-dags`, or of its live topic, reads the DAG directory at most once in 30
-  seconds. In between, it reads the listing that the DAG store saved last, so its cost grows with
-  the service DAGs and not with all DAGs. A change through Dagu clears that listing; a DAG file
-  changed outside Dagu shows within 30 seconds.
-- A run history query answers in 500 ms at most on the reference machine of the tests. This is
-  true for a history of three years at one run each second.
-- The bounds of this spec are for one run each second. The loop of Spec 080 is slower: a run starts
-  at least `restart_wait_sec` plus one second after the end of the previous run.
-- The Activity panel draws at most `points` bars in its chart. The Workflows list draws at most 60
-  cells for each service DAG.
-
-## Errors
-
-- A query parameter out of its range, or `from` after `to`, gets `400`.
-- A `before` cursor that the server did not give, or that points to a dropped event, gets `400`.
-- A request for a DAG that does not exist gets `404`.
-- A request for a DAG that is not a service DAG and has no run history gets `404`.
-- A run history that the scheduler cannot open or write does not stop the DAG. The scheduler starts
-  the next run as usual and records no sample. It logs the error at most once in 30 seconds for each
-  DAG.
-- A run status that the scheduler cannot read gives no sample. A later read records the run, if it
-  is still among the 10 newest runs of the DAG and no run that ended after it has a sample.
-
-## Examples
-
-A service DAG that checks a host each time its previous check ends:
+This DAG checks a host. One second after a check ends, Dagu queues the next one:
 
 ```yaml
 restart_policy: always
@@ -600,103 +35,502 @@ steps:
   - run: ./check.sh
 ```
 
-A response of the samples query for the last 24 hours with `points=24`. The DAG ran 22 534 times,
-and 3 runs failed in one hour:
+When the check is short, a new run starts every 3 to 6 seconds. That is 14,000 to 29,000 runs a day. Dagu
+cannot keep the steps and the logs of every one. By default it keeps the latest 100 runs of a service DAG,
+which here are the runs of the last 5 to 10 minutes.
+
+The run history fills this gap. It keeps a few numbers about every run instead of the whole run, so an
+operator can still see, for example:
+
+- The DAG ran 22,534 times in the last 24 hours, and 3 runs failed, all between 01:00 and 02:00.
+- It was down for 20 minutes last month.
+- Its runs take twice as long as a year ago.
+
+The history stays small, and a request for it takes about as long after three years as after a day.
+
+## Terms
+
+- **DAG**: a workflow, written in a YAML file.
+- **Service DAG**: a DAG whose `restart_policy` is `always` or `unless-stopped`.
+- **Scheduler**: the part of Dagu that starts the runs of a service DAG.
+- **Run record**: everything that Dagu stores about one run, such as its status, its steps and its logs.
+- **Retention**: the rules that remove old run records.
+- **Run history**: the long-term numbers about the runs of one service DAG. It is separate from the run
+  records.
+- **Bucket**: the numbers about all runs that started in the same second, minute, hour or day.
+- **Outage**: a series of failed runs with no other run in between.
+- **Worker**: a Dagu process that executes runs on another host.
+
+## Which runs count
+
+The run history counts every run of a service DAG that ends:
+
+- It does not matter who started the run: the scheduler, a person or an API client.
+- A run on a worker counts like a run on the host of the scheduler.
+- A run that is retried counts once for each attempt that ends.
+- A run that another DAG started as a step does not count.
+
+The run in progress is not in the count yet. It already adds to the [uptime](#uptime).
+
+Dagu looks at the DAG file when the run ends. So a DAG gets its run history when it becomes a service DAG, and
+gets no new entries when it stops being one. The history that it has stays, and goes on when the DAG is a
+service DAG again.
+
+## What Dagu keeps
+
+### Numbers about each run
+
+Dagu keeps these facts about each run:
+
+- **Start time**, in UTC. A run that never started has the time at which it ended.
+- **Duration**. It is 0 for a run that never started.
+- **Whether it failed**. Only a run with the status `failed` counts as failed. A run that partially succeeded,
+  was stopped or was rejected does not.
+
+While the scheduler runs, the API includes a run at most 5 seconds after its end.
+
+### Buckets
+
+Dagu does not keep these facts for single runs for long. It puts the runs into buckets of four sizes, and
+drops the smaller buckets first:
+
+| Bucket | Kept for |
+| --- | --- |
+| 1 second | 24 hours |
+| 1 minute | 7 days |
+| 1 hour | 30 days |
+| 1 day | No limit |
+
+A bucket has the number of runs and of failed runs, and the shortest, the longest, the median and the 95th
+percentile of the durations. A bucket of a day starts at 00:00 UTC.
+
+A run is in the bucket in which it started, even when it lasts for days.
+
+### Events
+
+Dagu also keeps the moments at which something changed:
+
+| Event | When it happens | What it holds |
+| --- | --- | --- |
+| `failed` | A run fails and starts an outage. It repeats once an hour while the outage goes on. | The ID and the error of the run, and the number of failed runs so far |
+| `recovered` | The first run that does not fail ends the outage. | The ID of the run, the number of failed runs, and the length of the outage |
+| `gap` | No run started for more than `restart_wait_sec` plus 60 seconds after a run that succeeded, also partially. | The ID of the run that ends the gap, and the length of the gap |
+
+The error is the one of the run, or else of its first failed step. Dagu keeps its first 256 bytes.
+
+A gap can have several causes: no scheduler was running, the DAG was suspended, or the run had to wait in a
+queue. A gap appears once the run that ends it has ended too.
+
+There is no gap after a failed run, since the outage already covers that time. There is none after a run that
+was stopped or rejected either.
+
+### How long the history lives
+
+The run history of a DAG stays in each of these cases:
+
+- Run records are removed, by the retention, by `dagu rm --history`, by `dagu cleanup` or by a person.
+- The DAG is no longer a service DAG.
+- The DAG file is deleted.
+
+The history belongs to the name of the DAG, as [its runs do](086-backfill.md#what-a-dag-does-not-keep). When
+this name changes, the DAG starts a new history, and the old one stays under the old name. The API and the UI
+can read a history only while a DAG has its name.
+
+## What is lost
+
+**The run itself.** After the retention removes a run record, its status, steps and logs are gone. The history
+cannot bring them back. Only events hold the ID and the error of a run.
+
+**Single runs after 24 hours.** From then on, the smallest bucket is a minute, which can hold several runs.
+
+**Runs that ended while no scheduler was running.** Without a scheduler, a service DAG does not restart. Only
+the run in progress and runs that a person starts can end. When a scheduler starts again, it adds those that
+are among the 10 newest runs of the DAG. It does the same for a DAG that has just become a service DAG. Older
+runs do not get into the history.
+
+**Runs that Dagu could not write.** When the history cannot be written, for example because the disk is full,
+the DAG goes on as usual. The scheduler logs the error, at most once in 30 seconds for each DAG. Once it can
+write again, it adds the runs that are still among the 10 newest.
+
+**Old events.** When the events of a DAG need more than 4 MiB, Dagu drops the oldest ones.
+
+**Up to one minute of uptime**, when the scheduler crashes.
+
+## Success rate and uptime
+
+Dagu shows two figures for the last 24 hours, 7 days, 30 days and 365 days. They answer different questions:
+
+- **Success rate**: how many of the runs were fine?
+- **Uptime**: how much of the time was a run active?
+
+A DAG whose runs all fail can have an uptime of 100 %, and a DAG that was down for a day can have a success
+rate of 100 %.
+
+### Success rate
+
+The success rate is the number of runs that did not fail, divided by the number of all runs in the window.
+A window with no run has no success rate.
+
+### Uptime
+
+The uptime is the share of the window in which the DAG was active:
+
+| Time | Active |
+| --- | --- |
+| A run, from its start to its end, also when it fails | Yes |
+| The run in progress, from its start until now | Yes |
+| A pause of at most `restart_wait_sec` plus 10 seconds between two runs | Yes |
+| A longer pause, for example while no scheduler runs or the DAG is suspended | No |
+| A run that waits in the queue | No |
+
+A short pause counts as active because the DAG works as its author wants. With `restart_wait_sec: 1`, a pause
+of 11 seconds is active, but the 20 seconds in which a scheduler was stopped are not.
+
+A failed run does not lower the uptime. But when runs keep failing quickly, the scheduler waits longer between
+them, and these longer pauses are not active.
+
+More rules:
+
+- A window that starts before the first recorded run counts from that run.
+- When Dagu knows nothing about the activity in a window, the uptime is unknown, not 0. The API then leaves the
+  field out, and the UI shows a dash. An uptime of 0 means that no run was active.
+- Dagu measures the uptime in whole buckets. A window can therefore be shorter than its name, by less than one
+  bucket.
+- A new value of `restart_wait_sec` does not change the uptime of the past.
+
+**Long runs.** A run that lasts longer than a bucket adds active time to every bucket that it covers. But it is
+counted only in the bucket in which it started. For a run from 00:30 to 03:30, the buckets of an hour are:
+
+| Bucket | Runs | Active time |
+| --- | --- | --- |
+| 00:00 | 1 | 30 minutes |
+| 01:00 | 0 | 60 minutes |
+| 02:00 | 0 | 60 minutes |
+| 03:00 | 0 | 30 minutes |
+
+## Disk space and settings
+
+### Space for the history
+
+| Part of the history of one DAG | Disk space |
+| --- | --- |
+| Runs of the last 24 hours | At most 3 MiB for 86,400 runs, plus at most 1 KiB for each failed run |
+| Each older day | A fixed amount, whatever the number of runs |
+| Events | At most 4 MiB |
+
+86,400 runs a day are one run each second. A service DAG starts at most half as many.
+
+The memory that the scheduler and the server need does not grow with the number of runs.
+
+### Space for the run records
+
+The run records need far more space: about 40 KiB for each run of a short DAG. Their retention does not touch
+the history, so it can be short. Dagu records a run in the history before it starts the next one. No run is
+missing even when `hist_retention_runs: 1` keeps only one run record.
+
+### Settings
+
+The run history has no settings of its own. The times and sizes in this spec are fixed. These settings have an
+effect on it, or on the run records:
+
+| Setting | Effect |
+| --- | --- |
+| `restart_policy` | Makes the DAG a service DAG, which has a run history |
+| `restart_wait_sec` | Decides how long a pause can be before it lowers the uptime or becomes a gap |
+| `hist_retention_runs`, `hist_retention_days` and `dag_runs.retention_days` | Limit only the run records ([Spec 080](080-restart-policy.md)) |
+
+## Reading the history through the API
+
+Three requests return the history of one DAG:
+
+| Request | Result |
+| --- | --- |
+| `GET /api/v1/dags/{fileName}/run-history/samples` | Runs, failures, durations and active time in buckets, for a chart |
+| `GET /api/v1/dags/{fileName}/run-history/events` | The events, the newest first |
+| `GET /api/v1/dags/{fileName}/run-history/availability` | The success rate and the uptime of the four windows |
+
+A service DAG that has no history yet gets a normal answer with no buckets, no events and counts of 0.
+
+| Status | Cause |
+| --- | --- |
+| `400` | A parameter is invalid or out of its range, `from` is after `to`, or `before` is not a valid cursor. |
+| `404` | The DAG does not exist, or it is not a service DAG and has no run history. The message is then `DAG <name> has no run history`. |
+
+### Buckets of a window
+
+`run-history/samples` takes these parameters:
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `from`, `to` | The last 24 hours | The window, as RFC 3339 times. `from` alone means until now. `to` alone means the 24 hours before it. |
+| `points` | `600` | The most buckets in the response, from 10 to 2000 |
+
+Dagu chooses the size of the buckets. It takes the smallest one that it still keeps for the whole window and
+that needs at most `points` buckets. When even buckets of a day are too many, the response has only the newest
+days of the window.
+
+The response has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `resolutionSeconds` | The size of the buckets: `1`, `60`, `3600` or `86400` |
+| `from`, `to` | The window that the response covers |
+| `uptime` | The uptime of the window, from 0 to 1. It is absent when unknown. |
+| `buckets` | The buckets, from the oldest to the newest |
+
+A bucket has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `time` | The start of the bucket, in UTC |
+| `count`, `failures` | The runs that started in the bucket, and how many of them failed |
+| `minMs`, `maxMs` | The shortest and the longest duration, in milliseconds |
+| `p50Ms`, `p95Ms` | The median and the 95th percentile of the durations. Both are close estimates. |
+| `upMs` | The active time in the bucket, in milliseconds. It is absent when there is none, and in buckets of a second. |
+
+A bucket in which no run started and no run was active is not in the list. The run in progress adds to `upMs`
+and `uptime`, but not to `count`.
+
+This is a part of the response for a window of a day with `points=24`:
 
 ```json
 {
   "resolutionSeconds": 3600,
   "from": "2026-11-07T00:00:00Z",
   "to": "2026-11-08T00:00:00Z",
+  "uptime": 1,
   "buckets": [
     {"time": "2026-11-07T00:00:00Z", "count": 941, "failures": 0,
-     "minMs": 101, "maxMs": 162, "p50Ms": 118, "p95Ms": 139},
+     "minMs": 101, "maxMs": 162, "p50Ms": 118, "p95Ms": 139, "upMs": 3600000},
     {"time": "2026-11-07T01:00:00Z", "count": 938, "failures": 3,
-     "minMs": 99, "maxMs": 2410, "p50Ms": 119, "p95Ms": 141}
+     "minMs": 99, "maxMs": 2410, "p50Ms": 119, "p95Ms": 141, "upMs": 3600000}
   ]
 }
 ```
 
-The `gap` event of a scheduler that was stopped for 20 minutes:
+### Events of a DAG
+
+`run-history/events` takes these parameters:
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `from`, `to` | No limit | The window, as RFC 3339 times. An event at the time `to` is not in it. |
+| `limit` | `100` | The most events in the response, from 1 to 500 |
+| `before` | None | `nextCursor` of the previous response, to get the next page of older events |
+
+The response has `events`, and `nextCursor` while there are older events. A cursor stops being valid when Dagu
+drops its event. The fields of an event depend on its `kind`:
+
+| Field | `failed` | `recovered` | `gap` |
+| --- | --- | --- | --- |
+| `time` | The start of the run | The start of the run | The end of the run before the gap |
+| `runId` | The failed run | The run that ended the outage | The run that ended the gap |
+| Other fields | `message`, `failedCount` | `failedCount`, `outageSeconds` | `gapSeconds` |
+
+`message` is absent when the run gave no error. `failedCount` is the number of failed runs in the outage up to
+this event.
+
+This event comes from a scheduler that was stopped for 20 minutes:
 
 ```json
-{"time": "2026-11-07T03:12:04.210Z", "kind": "gap", "runId": "restart-1d990191e433-20261107T031204",
- "gapSeconds": 1200}
+{"time": "2026-11-07T03:12:04.210Z", "kind": "gap",
+ "runId": "restart-1d990191e433-20261107T031204", "gapSeconds": 1200}
 ```
 
-The entry of a service DAG in `GET /dag-list-activity?fileName=service_ok&window=86400`:
+### Success rate and uptime of a DAG
+
+The response of `run-history/availability` has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `windows` | One entry for each of the windows `24h`, `7d`, `30d` and `365d` |
+| `totalCount` | All runs that the history ever counted |
+| `streak` | The runs since the last failure |
+| `lastFailureAt` | The time of the last failure. It is absent when no run ever failed. |
+
+For a failure more than 24 hours ago, `streak` and `lastFailureAt` are less exact
+([Spec 083](083-continuous-runs.md)).
+
+An entry of `windows` has `window`, `count`, `failures`, `availability` and `uptime`. `availability` is the
+success rate, from 0 to 1. It is absent when the window has no run. `uptime` is absent when it is unknown.
+
+## Reading the state of the service DAGs
+
+The history tells about the past. `GET /api/v1/service-dags` tells what each service DAG does now. The topic
+`servicedags` of the event stream sends the same list when it changes, at most every two seconds.
+
+| `state` | Meaning |
+| --- | --- |
+| `running` | A run is active. |
+| `waiting` | A run waits for a person, for example for an approval. |
+| `restarting` | The next run follows, or already waits in the queue. The last run succeeded, or was stopped and the policy is `always`. |
+| `failing` | The last run did not succeed, and the next run follows. Or Dagu cannot read the state, and `readError` says why. |
+| `pending` | The DAG has not run yet, or a run that the scheduler did not start waits in the queue. |
+| `suspended` | The DAG is suspended and gets no new run. |
+| `stopped` | A person stopped the last run, and the policy is `unless-stopped`. |
+
+Two fields tell about the next run in the states `restarting` and `failing`:
+
+- `nextRestartAt` is the time at which the next run is due. It is absent while that run already waits in the
+  queue, and while the restarts are on hold.
+- `restartHold` says that the restarts are on hold, so that no run follows. It is `paused` when a person paused
+  the scheduler, and `noScheduler` when none is running.
+
+`consecutiveFailures` is the number of the newest ended runs in a row that did not succeed, up to 10. A run
+that a person stopped ends the row and does not count.
+
+A change of a DAG file outside Dagu shows within 30 seconds.
+
+**Lists of runs.** A service DAG would fill any list of runs. With `excludeServiceDAGRuns=true`,
+`GET /api/v1/dag-runs` leaves out all runs of service DAGs, whoever started them.
+
+## Reading the activity of many DAGs
+
+A client that shows a list of DAGs needs the recent activity of each one. Two requests give it without one
+request for each DAG: the first reads the activity, and the second tells when to read it again.
+
+### Activity of a list of DAGs
+
+`GET /api/v1/dag-list-activity` gives the activity in a window that ends now. It covers every kind of DAG, not
+only service DAGs. Both parameters are required:
+
+| Parameter | Meaning |
+| --- | --- |
+| `fileName` | A DAG, by its `fileName` in `GET /api/v1/dags`. Repeat it for up to 100 DAGs. |
+| `window` | The length of the window in seconds, from 60 to 604800, which is 7 days |
+
+A missing or invalid parameter gets `400`.
+
+The response has `dags`, with a `fileName` and an `activity` for each DAG, in the order of the request. It
+leaves out a DAG that does not exist or that the caller cannot see. `errors` lists what the server could not
+read, and `readAt` is the time of the read on the server.
+
+The fields of `activity` depend on the DAG:
+
+| Field | Service DAG | Any other DAG |
+| --- | --- | --- |
+| `runs` | Empty | The runs that started in the window and the runs in progress, the last started first, at most 60 |
+| `truncated` | `false` | `true` when there can be more runs than `runs` lists |
+| `buckets`, `resolutionSeconds`, `uptime` | As in [Buckets of a window](#buckets-of-a-window), with at most 60 buckets | Absent |
+
+Two kinds of runs are not in `runs`: a run that never started, and a
+[backfill run](086-backfill.md#backfill-runs-in-lists-of-runs). A run in progress that was created more than two
+windows ago is there only while it is the latest run of the DAG.
+
+This is the entry of a service DAG for `fileName=check_host&window=86400`:
 
 ```json
 {
-  "fileName": "service_ok",
+  "fileName": "check_host",
   "activity": {
     "runs": [],
     "truncated": false,
     "resolutionSeconds": 3600,
+    "uptime": 1,
     "buckets": [
       {"time": "2026-11-07T00:00:00Z", "count": 941, "failures": 0,
-       "minMs": 101, "maxMs": 162, "p50Ms": 118, "p95Ms": 139},
-      {"time": "2026-11-07T01:00:00Z", "count": 938, "failures": 3,
-       "minMs": 99, "maxMs": 2410, "p50Ms": 119, "p95Ms": 141}
+       "minMs": 101, "maxMs": 162, "p50Ms": 118, "p95Ms": 139, "upMs": 3600000}
     ]
   }
 }
 ```
 
-The change feed of `GET /dag-run-changes` after a run of `plain` ended:
+### DAGs whose runs changed
+
+`GET /api/v1/dag-run-changes` lists the DAGs whose runs changed state lately. The topic `dagrunchanges:all` of
+the event stream sends the same list once a minute.
 
 ```json
 {
   "since": "2026-11-07T01:58:12.041Z",
   "readAt": "2026-11-07T02:00:03.517Z",
-  "changes": [{"fileName": "plain", "changedAt": "2026-11-07T01:59:47.209Z"}]
+  "changes": [{"fileName": "etl", "changedAt": "2026-11-07T01:59:47.209Z"}]
 }
 ```
 
-The fixtures in `conformance/spec100_service_run_history/testdata` give a service DAG that always
-succeeds, and a service DAG whose runs fail when a file exists.
+`changes` has each DAG that the caller can see once, with its latest change, the newest first. The list is
+complete from `since` to `readAt`. The server keeps a change for 3 minutes, and at most 2000 DAGs. `since` moves
+forward when the server drops a change, and when it starts.
 
-## Test Scenarios
+A client reads the activity of a DAG again in these cases:
 
-- Each run of a service DAG with `restart_wait_sec: 1` has one sample. The `totalCount` and the sum
-  of the counts of the buckets are equal to the count of the runs that ended.
-- A failed run records a failed sample and a `failed` event with its run ID. The next run that does
-  not fail records a `recovered` event.
-- A stop of the scheduler for more than `restart_wait_sec` plus 60 seconds records a `gap` event at
-  the next run.
-- With `hist_retention_runs: 1`, the run history has one sample for each run.
-- A run that a user starts while the scheduler is stopped has a sample after the scheduler starts
-  again.
-- A run of three hours gives its time to the buckets that it covers, in each tier. A run across
-  midnight gives its time to two days. Two runs and a gap that is longer than the restart gap give
-  an uptime below 1.
-- A service DAG with `restart_wait_sec: 1` and a step that ends at once has an uptime of 0.9 or
-  more after a full minute. A restart gap is active.
-- A stop of the scheduler for 20 seconds, with `restart_wait_sec: 1`, is not active time. The
-  uptime is below 1.
-- A gap that is equal to the restart gap is active. A gap that is 1 second longer is not active.
-  The first run of a history has no gap before it.
-- The run in progress counts in the uptime at the time of the query. A service DAG whose step lasts
-  longer than the restart wait has an uptime near 1 while a run is in progress.
-- A run history that has no `up` directory gives no uptime, and its other figures do not change.
-- The samples query and the activity of the DAG list give `upMs`. A bucket of a long run that has no
-  sample has `count` 0 and `upMs` more than 0. The run in progress has `upMs` in the buckets that it
-  covers, and no sample.
-- The success rate does not change: a killed run is one failure.
-- A DAG that is not a service DAG and has no run history gets `404` from the three queries.
-- The activity of the DAG list gives at most 60 buckets for a service DAG, and runs for the other
-  DAGs, for the DAGs that the request names, in its order.
-- The response of the samples query for a window of three years has at most `points` buckets.
-- The events of a run history stay under 4 MiB after 100 000 runs that fail one time in two.
-- A service run that a worker executes has a sample.
+- `changedAt` of the DAG is at or after the `readAt` of the activity that the client has.
+- The client read that activity before `since`, so it can have missed a change.
+- The DAG is a service DAG, and its newest bucket ended 15 seconds ago or earlier. The run in progress adds
+  active time, but is not a change.
 
-## Conformance
+The list needs the event store, which `event_store.enabled` turns on by default. Without it, the request gets
+`501`, and the topic fails with the code `unsupported_topic`.
 
-`conformance/spec100_service_run_history/` checks the samples, the events and the retention.
-It also checks the three queries and their errors. The gap after a stop of the scheduler
-waits out more than a minute, so `internal/samples` tests it on a fake clock instead. It checks `upMs` in the buckets, and the live part of the run in progress. It checks a window of three years and the activity of a service DAG that a request names. Each
-test starts a scheduler and a server with static fixtures.
+## User interface
 
-No conformance test runs a worker. `TestRestartScannerHistory/RunOnWorker` in
-`internal/service/scheduler` checks that the scheduler records the sample of a run on a worker from
-its status, before it queues the next run.
+In the UI, a number of runs over 999 shows in a short form, such as `34k`
+([Spec 083](083-continuous-runs.md)). Its tooltip has the whole number.
+
+### Activity panel
+
+The Activity panel on the page of a service DAG shows its run history:
+
+- **Figures.** The uptime and the success rate of each window, the current streak, the last failure, and the
+  number of all runs.
+- **Chart.** Each bar is a bucket, and its height shows how long the runs took. Failed runs are red. A click on
+  a bar lists the events of its time. The chart opens with the last 24 hours. It can show from one hour to
+  three years, and it can be zoomed. The choice does not change the chart of a DAG that is not a service DAG.
+- **Run in progress.** A band under the bars runs from its start to now. A click on it opens the run.
+- **Events.** A gap shows for how long there was no run.
+
+The tab History lists all run records that Dagu still has, whatever window the chart shows. When the chart
+starts before the oldest of them, the panel says so and gives its time.
+
+### Workflows list
+
+The row and the card of a service DAG look different from those of other DAGs.
+
+**Strip.** A strip of at most 60 cells shows the last 24 hours. Beside it are the number of runs and the uptime,
+or the success rate when the uptime is unknown.
+
+| Cell | Meaning |
+| --- | --- |
+| Green | No run failed, and the DAG was active. This includes a time in which no run started because one was in progress. |
+| Amber or red | Some runs failed. Red means that a larger share of them did. |
+| Empty | No run started, and none was active. |
+
+A pointer on the strip, a click or the keyboard opens more figures: the uptime and the success rate of 7 days,
+the runs in the window, the last failure, and the longest gap. That gap is the longest series of cells in
+which no run started, so a long run can cause one too.
+
+**State.** The column Last Run shows the state of the DAG instead of a time. The states `running` and
+`restarting` both read Healthy, since a restart is normal here. No other DAG reads Healthy.
+
+**Schedule.** The column has the switch that suspends the DAG, and the word Service. While the DAG waits for its
+next run, the column also says when that run starts.
+
+**Start and Retry.** The scheduler starts the runs, so the row shows Auto in place of these two buttons while a
+run is active, and in the states `restarting` and `failing`. The buttons come back when no run would follow: in
+the states `pending`, `suspended` and `stopped`, while the restarts are
+[on hold](#reading-the-state-of-the-service-dags), and when Dagu cannot read the state. Stop is always there.
+
+The list follows the runs of service DAGs at most every 10 seconds. A change of any other DAG shows at once.
+
+### Page of a service DAG
+
+The page and its command palette follow the same rule for Start and Retry as the list. While the scheduler
+starts the runs, nothing on the page starts one by hand, such as saving and running a draft.
+
+With the policy `always`, a stopped run is followed by a new one. The tooltip of Stop says after how many
+seconds, unless the DAG is suspended or its restarts are on hold.
+
+### Runs page
+
+The Runs page does not list the runs of service DAGs, since they would hide all others. It shows a card for each
+service DAG above the list instead. DAGs that fail or wait for a person come first. A card shows:
+
+- the name and the state of the DAG
+- how long its run is up, when the next run starts, or why none starts
+- how many runs failed in a row, `10+` at most, and the error of the last one
+- the strip of the [Workflows list](#workflows-list)
+
+A click on the card opens the page of the DAG. A button on it lists the latest runs of the DAG.
+
+With a filter on the name, the run ID, the status or the labels, the page lists the matching runs of service
+DAGs too, and shows no cards. A filter on the dates keeps the cards.
