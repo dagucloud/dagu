@@ -338,7 +338,7 @@ An action is a message or the end of a chat. What happens depends on the status 
 A refused action changes nothing.
 
 A run that resumes starts a new process.
-[Spec 031](031-human-task.md#resume-and-multiple-waiting-nodes) tells what such a run does again, for example that
+[Spec 031](031-human-task.md#what-a-continued-run-does-again) tells what such a run does again, for example that
 it checks the preconditions of the DAG.
 
 Two kinds of runs take an action only while they are `waiting`:

@@ -394,13 +394,13 @@ required.
 | `push_back` | Sends the task back, with `inputs` as feedback |
 | `reject` | Always fails, because a human task cannot be rejected |
 
-`inputs` follows the rules of [typed JSON input](031-human-task.md#--inputs-json-parsing). Without it, the
+`inputs` follows the rules of [typed JSON input](031-human-task.md#json-input). Without it, the
 input is `{}`.
 
 ### What the run does next
 
 A running run applies the decision itself and goes on. A run that waits resumes when the decision lets a step
-run, as after the same decision in the web UI. [Spec 031](031-human-task.md#resume-and-multiple-waiting-nodes)
+run, as after the same decision in the web UI. [Spec 031](031-human-task.md#what-a-continued-run-does-again)
 tells what a run does again when it resumes.
 
 ### Outdated decisions

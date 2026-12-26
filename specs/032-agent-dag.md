@@ -361,7 +361,7 @@ When a person has answered every waiting action, the run goes on:
 - It still has the conversation, the status of the tasks, the earlier answers, and the number of turns and of runs of
   each action.
 - What else happens when a run goes on, such as another check of the preconditions of the DAG, is in
-  [Spec 031](031-human-task.md#resume-and-multiple-waiting-nodes).
+  [Spec 031](031-human-task.md#what-a-continued-run-does-again).
 
 When a person rejects an `approval`, the run does not go on. It ends as `rejected`.
 
