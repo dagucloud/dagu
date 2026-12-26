@@ -44,8 +44,18 @@ var identityFields = map[string]identityField{
 	"audience":        {"audience", func(i *api.ConnectionIdentity) **string { return &i.Audience }},
 }
 
+// requireIdentityTargetWrite allows changes to the target of an identity
+// connection of ws. The target gets the tokens of the DAGs that use the
+// connection, so setting it takes the right to change those DAGs.
+func (a *API) requireIdentityTargetWrite(ctx context.Context, ws string) error {
+	return a.requireDAGWriteForWorkspace(ctx, ws)
+}
+
 // createIdentity creates the identity connection that body describes in ws.
 func (a *API) createIdentity(ctx context.Context, ws string, body *api.CreateConnectionRequest) (api.CreateConnectionResponseObject, error) {
+	if err := a.requireIdentityTargetWrite(ctx, ws); err != nil {
+		return nil, err
+	}
 	provider := connection.Provider(valueOf(body.Provider))
 	if body.App != nil || body.Resource != nil || body.Client != nil || body.Token != nil || body.Headers != nil || hasModelFields(body) {
 		return nil, badConnectionRequest("An identity connection takes no app, resource, client, token, headers, or model settings")
@@ -87,6 +97,11 @@ func (a *API) updateIdentityConnection(ctx context.Context, conn *connection.Con
 	if body.Services != nil || body.Scopes != nil || body.BoundHosts != nil || body.AllowTokenExport != nil ||
 		body.Protocols != nil || body.ModelsUrl != nil || body.AllowedModels != nil || body.Key != nil {
 		return api.Connection{}, badConnectionRequest("Only identity is changed on an identity connection")
+	}
+	if body.Identity != nil {
+		if err := a.requireIdentityTargetWrite(ctx, conn.Workspace); err != nil {
+			return api.Connection{}, err
+		}
 	}
 	updated, err := a.connectionStore.Update(ctx, conn.Key(), func(c *connection.Connection) error {
 		if c.ID != conn.ID {
