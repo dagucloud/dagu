@@ -6,6 +6,10 @@ An opt-in `type: build` DAG may declare named regular-file inputs and a
 path-backed output on a step. Dagu infers dependencies from matching canonical
 paths and evaluates each ready node against its last committed materialization.
 
+A build workflow runs only on the host that starts it. Dagu refuses a run that
+would go to a worker. When the server sends runs to workers by default, set
+`worker_selector: local` in the DAG.
+
 ## Declarations
 
 ```yaml
