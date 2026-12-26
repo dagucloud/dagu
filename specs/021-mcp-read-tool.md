@@ -435,8 +435,8 @@ A client answers with `send_message` or `end_chat` of [`dagu_execute`](036-mcp-e
 
 ### Outputs of a run
 
-A finished run has its outputs in `outputs`, an object from the name of an output to its value. The values are
-strings. A run without outputs does not have the field.
+A finished run has its [collected outputs](106-dag-outputs.md#collected-outputs) in `outputs`, an object from the
+name of an output to its value. The values are strings. A run without outputs does not have the field.
 
 These limits keep the answer small:
 

@@ -311,6 +311,7 @@ holds:
 | `summary.succeeded` | Those that succeeded or partially succeeded |
 | `summary.failed` | All others |
 | `results` | Each child run, in the order of the items. Equal items have one entry, at the place of the first. The entry of a failed child run has the variables that it set before it failed. |
+| `results[].outputValues` | The values that the child run published in other ways, such as with [`outputs.write`](050-outputs.md). It is absent when there are none. |
 | `outputs` | The variables that the steps of each succeeded child run set with `output: <NAME>` |
 
 `outputs` has no entry for a failed child run. In the example, `outputs[1]` belongs to `asia`, not to `eu`. To know
