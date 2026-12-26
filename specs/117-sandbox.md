@@ -287,12 +287,13 @@ sandbox needs, also on another host and after `dagu sandbox rm`.
   it took. The time of the script, and of the wait for another, counts toward the
   timeout of the step.
 - When the script fails, the step fails before its command runs, and its error
-  ends with the last lines of the output of the script. A timeout of the step ends
-  the script, or the wait for another. The error of the step then says after the
-  timeout that the setup failed, with the last lines of the output of the script,
-  or that the step waited for the setup of another step. A stop of the step ends
-  the script or the wait too. In each case the text has not run, so the next step
-  that has it, a retry included, runs it again.
+  ends with the last lines of the output of the script. A timeout or a stop of the
+  step ends the wait for another, or kills the script at once: the stop signal and
+  the grace period of [Errors](#errors) are for the command of the step. After a
+  timeout, the error of the step says that the setup failed, with the last lines
+  of the output of the script, or that the step waited for the setup of another
+  step. In each case the text has not run, so the next step that has it, a retry
+  included, runs it again.
 - Dagu records that a text ran with the files of the sandbox, once what the script
   wrote is kept. If it cannot, the log of the step says why, and the next step
   that has the text runs it again. A sandbox that comes back without changes of
