@@ -1219,9 +1219,10 @@ steps:
 
 The changes of an agent, saved as a diff for the person who reviews them. The
 diff starts at the commit before the agent, so it holds what the agent
-committed or staged as well. `git add -N` puts the new files in it, and marks
-them in the index of the working directory. Git runs in the sandbox too, as the
-configuration of `.git` that the agent could change can run programs:
+committed or staged as well. `git add -N` puts the new files in it. It writes
+to the index of the working directory: it marks the new files there, and stages
+the files that were deleted. Git runs in the sandbox too, as the configuration
+of `.git` that the agent could change can run programs:
 
 ```yaml
 working_dir: ~/src/shop
