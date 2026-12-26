@@ -18695,7 +18695,7 @@ components:
           description: "Category of the audit event (e.g., terminal, user, dag)"
         action:
           type: string
-          description: "The action that was performed (e.g., session_start, command, login)"
+          description: "The action that was performed (e.g., connection_start, login, dag_execute)"
         source:
           type: string
           description: "Source surface that produced the event"

@@ -903,7 +903,6 @@ export const baseFrench = {
   'Hide events': 'Masquer les événements',
   History: 'Historique',
   'Connection: {id}': 'Connexion\u00a0: {id}',
-  'Command: {command}': 'Commande\u00a0: {command}',
   'N/A': 'N/D',
   '{key}: {count} item': '{key}\u00a0: {count} élément',
   '{key}: {count} items': '{key}\u00a0: éléments ({count})',

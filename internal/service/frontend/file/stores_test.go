@@ -393,7 +393,7 @@ func TestNewStoresMarksNoAuditEntryWithoutSecretStore(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, stores.Secret, "the secret store must fail to start")
 
-	require.NoError(t, stores.Audit.Append(t.Context(), audit.NewEntry(audit.CategoryTerminal, "command", "u", "alice")))
+	require.NoError(t, stores.Audit.Append(t.Context(), audit.NewEntry(audit.CategoryDAG, "dag_execute", "u", "alice")))
 
 	result, err := stores.Audit.Query(t.Context(), audit.QueryFilter{})
 	require.NoError(t, err)

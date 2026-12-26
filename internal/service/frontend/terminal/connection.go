@@ -122,9 +122,7 @@ type Connection struct {
 	sendMu sync.Mutex
 	state  sync.Mutex
 
-	inputBuffer []byte // accumulates input until newline for command logging
-	inEscSeq    bool   // true when processing an ANSI escape sequence
-	closing     atomic.Bool
+	closing atomic.Bool
 
 	// onSessionEnd is called when the session event loop exits, before
 	// cleanup (process termination, I/O drain) begins. This allows the
@@ -178,7 +176,7 @@ func (c *Connection) Run(ctx context.Context, auditSvc *audit.Service) (retErr e
 		}
 	}()
 
-	c.startRunLoops(sessionCtx, auditSvc, state)
+	c.startRunLoops(sessionCtx, state)
 	event = <-state.eventCh
 	c.emitRunEvent(event)
 
@@ -208,7 +206,7 @@ func (c *Connection) startShell(ctx context.Context) error {
 	return nil
 }
 
-func (c *Connection) startRunLoops(ctx context.Context, auditSvc *audit.Service, state *runState) {
+func (c *Connection) startRunLoops(ctx context.Context, state *runState) {
 	state.ioWG.Add(2)
 	go func() {
 		defer state.ioWG.Done()
@@ -216,7 +214,7 @@ func (c *Connection) startRunLoops(ctx context.Context, auditSvc *audit.Service,
 	}()
 	go func() {
 		defer state.ioWG.Done()
-		c.readFromWebSocket(ctx, auditSvc, state.signal)
+		c.readFromWebSocket(ctx, state.signal)
 	}()
 	go func() {
 		waitErr := c.proc.wait()
@@ -273,7 +271,7 @@ func (c *Connection) readFromPTY(ctx context.Context, processDone <-chan struct{
 }
 
 // readFromWebSocket reads input from the WebSocket and writes to the PTY.
-func (c *Connection) readFromWebSocket(ctx context.Context, auditSvc *audit.Service, signal func(runEvent)) {
+func (c *Connection) readFromWebSocket(ctx context.Context, signal func(runEvent)) {
 	for {
 		_, data, err := c.Conn.Read(ctx)
 		if err != nil {
@@ -303,10 +301,6 @@ func (c *Connection) readFromWebSocket(ctx context.Context, auditSvc *audit.Serv
 			}
 
 			if _, err := c.proc.Write(input); err != nil {
-				if errors.Is(err, errInputDropped) {
-					// The input reached no shell, so it is no command.
-					continue
-				}
 				if c.isClosing() || errors.Is(ctx.Err(), context.Canceled) {
 					return
 				}
@@ -316,10 +310,6 @@ func (c *Connection) readFromWebSocket(ctx context.Context, auditSvc *audit.Serv
 					err:       err,
 				})
 				return
-			}
-
-			if auditSvc != nil {
-				c.accumulateAndLogCommand(auditSvc, input)
 			}
 
 		case MessageTypeResize:
@@ -606,54 +596,4 @@ func (c *Connection) logConnectionEnd(auditSvc *audit.Service, reason terminalEn
 	ctx, cancel := context.WithTimeout(context.Background(), auditTimeout)
 	defer cancel()
 	_ = auditSvc.LogTerminalConnectionEnd(ctx, c.User.ID, c.User.Username, c.ID, reason.String(), c.IPAddress)
-}
-
-func (c *Connection) logCommand(auditSvc *audit.Service, command string) {
-	if auditSvc == nil || command == "" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), auditTimeout)
-	defer cancel()
-	_ = auditSvc.LogTerminalCommand(ctx, c.User.ID, c.User.Username, c.ID, command, c.IPAddress)
-}
-
-// accumulateAndLogCommand accumulates input and logs complete commands when Enter is pressed.
-func (c *Connection) accumulateAndLogCommand(auditSvc *audit.Service, input []byte) {
-	for _, b := range input {
-		// Handle ANSI escape sequences (e.g., arrow keys send ESC[A, ESC[B, etc.)
-		if c.inEscSeq {
-			// Escape sequences end with a letter (A-Z, a-z)
-			if (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') {
-				c.inEscSeq = false
-			}
-			continue
-		}
-
-		switch b {
-		case 27: // ESC - start of escape sequence
-			c.inEscSeq = true
-		case '\r', '\n':
-			// Enter pressed - log the accumulated command
-			if len(c.inputBuffer) > 0 {
-				c.logCommand(auditSvc, string(c.inputBuffer))
-				c.inputBuffer = nil
-			}
-		case 127, '\b':
-			// Backspace - remove last character from buffer
-			if len(c.inputBuffer) > 0 {
-				c.inputBuffer = c.inputBuffer[:len(c.inputBuffer)-1]
-			}
-		case 3:
-			// Ctrl+C - clear the buffer
-			c.inputBuffer = nil
-		case 21:
-			// Ctrl+U - clear the line
-			c.inputBuffer = nil
-		default:
-			// Regular character - add to buffer
-			if b >= 32 && b < 127 {
-				c.inputBuffer = append(c.inputBuffer, b)
-			}
-		}
-	}
 }

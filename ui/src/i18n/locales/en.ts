@@ -873,7 +873,6 @@ export const baseEnglish = {
   'Hide events': 'Hide events',
   History: 'History',
   'Connection: {id}': 'Connection: {id}',
-  'Command: {command}': 'Command: {command}',
   'N/A': 'N/A',
   '{key}: {count} item': '{key}: {count} item',
   '{key}: {count} items': '{key}: {count} items',

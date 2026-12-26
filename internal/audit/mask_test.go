@@ -44,7 +44,7 @@ func TestMaskHidesSecretsOutsideControlFields(t *testing.T) {
 		ResourceType: "dag", ResourceID: "dags/s3cr3t", Workspace: "s3cr3t",
 		CredentialID: "key-1", CredentialType: "basic", MCPTool: "read s3cr3t",
 		UserID: "s3cr3t", Username: "s3cr3t", IPAddress: "s3cr3t",
-		Details: `{"command":"echo s3cr3t","why":"denied"}`,
+		Details: `{"params":"TOKEN=s3cr3t","why":"denied"}`,
 	}
 
 	masker.Mask(context.Background(), entry)
@@ -89,18 +89,18 @@ func TestMaskHidesOverlappingTokensAndStoredValues(t *testing.T) {
 	token := "ghp_" + strings.Repeat("a", 16) + "pin1" + strings.Repeat("b", 16)
 	credential := `{"aws_access_key_id":"AKIA` + strings.Repeat("Z", 16) +
 		`","aws_secret_access_key":"wJalrXUtnFEMI/K7MDENG"}`
-	for name, tc := range map[string]struct{ stored, command string }{
-		"a stored value inside a token":     {stored: "pin1", command: "echo " + token},
-		"a token inside a stored value":     {stored: credential, command: "echo " + credential},
-		"a stored value past a token's end": {stored: strings.Repeat("b", 16) + "-tail", command: "echo " + token + "-tail"},
+	for name, tc := range map[string]struct{ stored, params string }{
+		"a stored value inside a token":     {stored: "pin1", params: "TOKEN=" + token},
+		"a token inside a stored value":     {stored: credential, params: "TOKEN=" + credential},
+		"a stored value past a token's end": {stored: strings.Repeat("b", 16) + "-tail", params: "TOKEN=" + token + "-tail"},
 	} {
-		details, err := json.Marshal(map[string]string{"command": tc.command})
+		details, err := json.Marshal(map[string]string{"params": tc.params})
 		require.NoError(t, err)
 		entry := &Entry{Details: string(details)}
 
 		NewMasker(&secretValues{values: []string{tc.stored}}).Mask(context.Background(), entry)
 
-		assert.Equal(t, `{"command":"echo `+masking.DefaultMaskString+`"}`, entry.Details, name)
+		assert.Equal(t, `{"params":"TOKEN=`+masking.DefaultMaskString+`"}`, entry.Details, name)
 	}
 }
 
@@ -141,7 +141,7 @@ func TestMaskHidesCommonTokenFormats(t *testing.T) {
 		"xoxb-1234567890-abcdef",
 	}
 	for _, token := range tokens {
-		entry := &Entry{Details: fmt.Sprintf(`{"command":"git push https://%s@github.com/o/r"}`, token)}
+		entry := &Entry{Details: fmt.Sprintf(`{"params":"REMOTE=https://%s@github.com/o/r"}`, token)}
 
 		NewMasker(&secretValues{}).Mask(context.Background(), entry)
 
@@ -154,7 +154,7 @@ func TestMaskHidesCommonTokenFormats(t *testing.T) {
 // its token formats hidden but carries no marker.
 func TestMaskMarksNothingWithoutSource(t *testing.T) {
 	token := "ghp_" + strings.Repeat("a", 36)
-	entry := &Entry{Details: `{"command":"echo ` + token + `"}`}
+	entry := &Entry{Details: `{"params":"TOKEN=` + token + `"}`}
 
 	NewMasker(nil).Mask(context.Background(), entry)
 
@@ -254,9 +254,9 @@ func BenchmarkMaskWith5000Secrets(b *testing.B) {
 	}
 	masker := NewMasker(&secretValues{values: values})
 	entry := Entry{
-		Action: "command", Username: "alice", UserID: "user-1", IPAddress: "10.0.0.1",
-		Details: `{"connection_id":"c-1","command":"curl -H 'Authorization: Bearer secret-value-4999-` +
-			strings.Repeat("x", 24) + `' https://example.com/api"}`,
+		Action: "dag_execute", Username: "alice", UserID: "user-1", IPAddress: "10.0.0.1",
+		Details: `{"dag_name":"deploy","dag_run_id":"r-1","params":"API_URL=https://example.com/api API_TOKEN=secret-value-4999-` +
+			strings.Repeat("x", 24) + `"}`,
 	}
 	masker.Mask(context.Background(), &Entry{})
 	b.ResetTimer()
