@@ -141,29 +141,27 @@ func Open(ctx context.Context, log io.Writer) (_ *Sandbox, err error) {
 
 // Command returns a command of the sandbox that runs args in the working
 // directory of the step, with its variables. Besides the paths that every
-// command of the step sees, it shares extra, at absolute paths of the host.
+// command of the step sees, it reaches access of the host, at absolute paths.
 // An error of a run on a worker names the worker.
-func (s *Sandbox) Command(ctx context.Context, extra []owner.Share, args []string) (_ *guest.Cmd, err error) {
+func (s *Sandbox) Command(ctx context.Context, access owner.Access, args []string) (_ *guest.Cmd, err error) {
 	defer func() { err = onWorker(s.run, err) }()
-	return s.command(ctx, extra, args)
+	return s.command(ctx, access, args)
 }
 
 // command is Command, whose error does not name the worker.
-func (s *Sandbox) command(ctx context.Context, extra []owner.Share, args []string) (*guest.Cmd, error) {
+func (s *Sandbox) command(ctx context.Context, access owner.Access, args []string) (*guest.Cmd, error) {
 	if err := makeExcluded(s.folders, s.dir, s.exclude); err != nil {
 		return nil, err
 	}
-	shares := make([]owner.Share, 0, len(s.shares)+len(extra)+len(s.tools))
-	shares = append(shares, s.shares...)
-	shares = append(shares, extra...)
+	access.Shares = slices.Concat(s.shares, access.Shares)
 	for _, path := range s.tools {
-		shares = append(shares, owner.Share{Path: path, ReadOnly: true})
+		access.Shares = append(access.Shares, owner.Share{Path: path, ReadOnly: true})
 	}
-	cmd, err := s.box.Command(ctx, shares, args[0], args[1:]...)
+	cmd, err := s.box.Command(ctx, access, args[0], args[1:]...)
 	if err != nil {
 		return nil, err
 	}
-	cmd.Env = s.env
+	cmd.Env = slices.Clone(s.env)
 	cmd.Dir = s.dir
 	cmd.Exclude = s.exclude
 	cmd.Refused = s.logRefusal
@@ -206,7 +204,7 @@ func (s *Sandbox) Worker() string {
 // error of a run on a worker names the worker.
 func (s *Sandbox) AgentCLI(ctx context.Context, binary string, release *agentcli.Release) (_ string, err error) {
 	defer func() { err = onWorker(s.run, err) }()
-	cmd, err := s.command(ctx, nil, []string{binary})
+	cmd, err := s.command(ctx, owner.Access{}, []string{binary})
 	if err != nil {
 		return "", err
 	}

@@ -197,11 +197,11 @@ func (e *commandExecutor) prepareInSandbox(ctx context.Context) (func() (steppro
 	if err != nil {
 		return nil, err
 	}
-	var extra []owner.Share
+	var access owner.Access
 	if e.scriptFile != "" {
-		extra = append(extra, owner.Share{Path: filepath.Dir(e.scriptFile)})
+		access.Shares = append(access.Shares, owner.Share{Path: filepath.Dir(e.scriptFile)})
 	}
-	cmd, err := e.sandbox.Command(ctx, extra, args)
+	cmd, err := e.sandbox.Command(ctx, access, args)
 	if err != nil {
 		return nil, err
 	}

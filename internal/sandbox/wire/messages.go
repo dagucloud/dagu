@@ -11,6 +11,7 @@ import (
 	"maps"
 	"math"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -45,6 +46,7 @@ const (
 	typeStopped
 	typeLookUp
 	typeFound
+	typeDialService
 )
 
 type decoder struct {
@@ -77,6 +79,7 @@ var fromInit = map[msgType]decoder{
 	typeOutOfMemory: {"OutOfMemory", 4, decodeOutOfMemory},
 	typeDiskFull:    {"DiskFull", 0, func([]byte) (Message, error) { return DiskFull{}, nil }},
 	typeFound:       {"Found", maxFound, decodeFound},
+	typeDialService: {"DialService", 2, decodeDialService},
 }
 
 // controlFromHost are the messages that the host sends on the control stream.
@@ -121,6 +124,11 @@ type Start struct {
 	// Exclude are folders of Dir, as relative paths, at which the command
 	// sees a folder of the sandbox instead of the shared one.
 	Exclude []string
+	// Services are the ports of 127.0.0.1 of the host at which Dagu serves
+	// the command. Init listens at the same ports of 127.0.0.1 in the sandbox
+	// from before the command starts until it ended, and carries each
+	// connection to the host. A port that is taken there fails the start.
+	Services []int
 	// Terminal, if set, gives the command a terminal of this size, which is
 	// its standard input, output, and error. Init then sends no Stderr.
 	Terminal *TerminalSize
@@ -321,15 +329,22 @@ type Dial struct {
 	Port int
 }
 
-// Answer tells init the outcome of Dial: Err is nil when the host connected,
-// ErrUnreachable when the destination did not answer, and a reason of
-// package sandbox when the host refused it.
+// DialService asks the host for a connection to a service of a command that
+// runs, by its port.
+type DialService struct {
+	Port int
+}
+
+// Answer tells init the outcome of Dial or DialService: Err is nil when the
+// host connected, ErrUnreachable when the destination did not answer, and a
+// reason of package sandbox when the host refused it.
 type Answer struct {
 	Err error
 }
 
 // ErrUnreachable is the outcome of Dial when the host found no destination
-// that answered.
+// that answered, and of DialService when no command that runs has a service
+// at the port, or the service did not answer.
 var ErrUnreachable = errors.New("the destination is unreachable")
 
 // reasons are the outcomes of Dial and the reasons of Refused, in the order
@@ -364,8 +379,9 @@ func reasonOf(code byte) (error, error) {
 
 // The payload of Start holds its fields in order. A string is its length in
 // four bytes and its bytes, a list is its length in four bytes and its items,
-// a share is its name and its path, and the terminal is a byte of 0 for none,
-// or 1 and its rows and columns in two bytes each.
+// a share is its name and its path, a service is its port in two bytes, and
+// the terminal is a byte of 0 for none, or 1 and its rows and columns in two
+// bytes each.
 func (m Start) encode() (msgType, []byte, error) {
 	var p []byte
 	p = appendStrings(p, m.Args)
@@ -373,6 +389,13 @@ func (m Start) encode() (msgType, []byte, error) {
 	p = appendString(p, m.Dir)
 	p = appendShares(p, m.Shares)
 	p = appendStrings(p, m.Exclude)
+	p = binary.BigEndian.AppendUint32(p, uint32(len(m.Services))) //nolint:gosec // maxStart bounds the payload.
+	for _, port := range m.Services {
+		if err := checkPort(port); err != nil {
+			return 0, nil, err
+		}
+		p = binary.BigEndian.AppendUint16(p, uint16(port)) //nolint:gosec // checkPort bounds it.
+	}
 	if m.Terminal == nil {
 		p = append(p, 0)
 	} else {
@@ -387,7 +410,7 @@ func (m Start) encode() (msgType, []byte, error) {
 
 func decodeStart(p []byte) (Message, error) {
 	f := fields{p: p}
-	m := Start{Args: f.strings(), Env: f.strings(), Dir: f.string(), Shares: f.shares(), Exclude: f.strings()}
+	m := Start{Args: f.strings(), Env: f.strings(), Dir: f.string(), Shares: f.shares(), Exclude: f.strings(), Services: f.ports()}
 	if terminal := f.take(1); len(terminal) == 1 && terminal[0] != 0 {
 		size := f.take(4)
 		if terminal[0] != 1 || len(size) != 4 {
@@ -402,6 +425,8 @@ func decodeStart(p []byte) (Message, error) {
 		return nil, fmt.Errorf("%d bytes after the fields", len(f.p))
 	case len(m.Args) == 0:
 		return nil, errors.New("no command")
+	case slices.Contains(m.Services, 0):
+		return nil, checkPort(0)
 	case m.Terminal != nil && (m.Terminal.Rows == 0 || m.Terminal.Cols == 0):
 		return nil, errors.New("a terminal without rows or columns")
 	}
@@ -543,6 +568,21 @@ func (f *fields) shares() []Share {
 		shares[i] = Share{Name: f.string(), Path: f.string()}
 	}
 	return shares
+}
+
+// ports reads a list of ports. An empty list is nil.
+func (f *fields) ports() []int {
+	n := f.length(2)
+	if n == 0 {
+		return nil
+	}
+	ports := make([]int, n)
+	for i := range ports {
+		if b := f.take(2); b != nil {
+			ports[i] = int(binary.BigEndian.Uint16(b))
+		}
+	}
+	return ports
 }
 
 // strings reads a list of strings. An empty list is nil.
@@ -814,6 +854,29 @@ func (m Dial) encode() (msgType, []byte, error) {
 func decodeDial(p []byte) (Message, error) {
 	host, port, err := readDestination(p)
 	return Dial{Host: host, Port: port}, err
+}
+
+func (m DialService) encode() (msgType, []byte, error) {
+	if err := checkPort(m.Port); err != nil {
+		return 0, nil, err
+	}
+	return typeDialService, binary.BigEndian.AppendUint16(nil, uint16(m.Port)), nil //nolint:gosec // checkPort bounds it.
+}
+
+func decodeDialService(p []byte) (Message, error) {
+	if len(p) != 2 {
+		return nil, errors.New("not a port")
+	}
+	m := DialService{Port: int(binary.BigEndian.Uint16(p))}
+	return m, checkPort(m.Port)
+}
+
+// checkPort returns why port is not a port of TCP, or nil.
+func checkPort(port int) error {
+	if port < 1 || port > 65535 {
+		return fmt.Errorf("%d is not a port", port)
+	}
+	return nil
 }
 
 // appendDestination appends a port in two bytes and a host of 1 to 253

@@ -52,6 +52,11 @@ type session struct {
 	memory, disk int64
 	// releases end the shares of the command.
 	releases []func()
+	// services are the ports of this host at which Dagu serves the command.
+	services []int
+	// ctx is done once the session ended, which end does.
+	ctx context.Context
+	end context.CancelFunc
 }
 
 // startSession shares what the command of req needs, and relays its
@@ -83,7 +88,11 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 		fail(err)
 		return
 	}
-	s := &session{lease: l.id, conn: conn, client: wire.NewWriter(conn), memory: o.record.Settings.Memory, disk: o.record.Settings.Disk}
+	s := &session{
+		lease: l.id, conn: conn, client: wire.NewWriter(conn), services: req.Services,
+		memory: o.record.Settings.Memory, disk: o.record.Settings.Disk,
+	}
+	s.ctx, s.end = context.WithCancel(context.Background())
 	shares := make([]wire.Share, 0, len(req.Shares))
 	for _, sh := range req.Shares {
 		share, release, err := o.share(sh)
@@ -277,9 +286,10 @@ func (o *owner) started(s *session, group int) {
 	s.early = nil
 }
 
-// endSession forgets s, ends its shares, and closes its client. Init took
-// the shares of the command from their paths before it told how the
-// command ended; a process that still holds one does not delay its end.
+// endSession forgets s, ends its shares and the connections to its services,
+// and closes its client. Init took the shares of the command from their paths
+// before it told how the command ended; a process that still holds one does
+// not delay its end.
 func (o *owner) endSession(s *session) {
 	o.mu.Lock()
 	delete(o.sessions, s)
@@ -288,8 +298,10 @@ func (o *owner) endSession(s *session) {
 	_ = s.conn.Close()
 }
 
-// release ends the shares of the command of s.
+// release ends the shares of the command of s, and the connections to its
+// services.
 func (s *session) release() {
+	s.end()
 	for _, release := range s.releases {
 		release()
 	}
@@ -335,12 +347,12 @@ func (o *owner) onLimit(l limit) {
 }
 
 // acceptStreams takes the streams that init opens until the sandbox ends:
-// idle session streams for the commands to come, and network streams,
-// which egress serves. It handles at most maxStreams at once, and takes
-// the next once one is done: a network stream when egress ends it, and a
-// session stream once it waits for a command or is closed. Init does not
-// decide how many session streams the owner keeps: at most cap(streams)
-// wait, and each other one carries a command of a client.
+// idle session streams for the commands to come, network streams, which
+// egress serves, and service streams. It handles at most maxStreams at once,
+// and takes the next once one is done: a network or service stream when its
+// connection ends, and a session stream once it waits for a command or is
+// closed. Init does not decide how many session streams the owner keeps: at
+// most cap(streams) wait, and each other one carries a command of a client.
 func (o *owner) acceptStreams(m machine, streams chan<- net.Conn, network *egress.Server) {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
@@ -348,6 +360,7 @@ func (o *owner) acceptStreams(m machine, streams chan<- net.Conn, network *egres
 		cancel()
 	}()
 	slots := make(chan struct{}, maxStreams)
+	serviceSlots := make(chan struct{}, maxServiceConns)
 	for {
 		select {
 		case slots <- struct{}{}:
@@ -375,6 +388,10 @@ func (o *owner) acceptStreams(m machine, streams chan<- net.Conn, network *egres
 				// package net can splice it with a TCP connection.
 				if err := network.Serve(ctx, conn); err != nil {
 					o.log.Printf("a network stream of init: %v", err)
+				}
+			case wire.KindService:
+				if err := o.serveService(conn, serviceSlots); err != nil {
+					o.log.Printf("a service stream of init: %v", err)
 				}
 			case wire.KindSession:
 				select {

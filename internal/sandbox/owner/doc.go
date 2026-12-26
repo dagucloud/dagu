@@ -40,7 +40,7 @@
 // and never runs such a step on the host instead:
 //
 //	sb, err := owner.Open(ctx, host, req)              // the step starts
-//	cmd, err := sb.Command(ctx, shares, name, arg...)  // each command
+//	cmd, err := sb.Command(ctx, access, name, arg...)  // each command
 //	cmd.Env = append(sb.Env(), env...)
 //	err = cmd.Run()
 //	err = sb.Close()                                   // the step ends

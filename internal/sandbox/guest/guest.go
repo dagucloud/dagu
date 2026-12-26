@@ -19,6 +19,8 @@
 //	switch kind {
 //	case wire.KindNetwork:
 //		go server.Serve(ctx, conn) // one egress.Server for each sandbox
+//	case wire.KindService:
+//		// the port of a running command, on the loopback of the host
 //	case wire.KindSession:
 //		idle <- conn // init keeps one session stream open for the next command
 //	}
@@ -132,6 +134,11 @@ type Cmd struct {
 	// one (Spec 117, "Excluded Folders"). Each must be a folder of a share
 	// before Start, which fails otherwise.
 	Exclude []string
+	// Services are the ports of 127.0.0.1 of the host at which Dagu serves
+	// the command. The programs of the sandbox reach each at the same port of
+	// their own 127.0.0.1 while the command runs. A port that is taken in the
+	// sandbox fails Start.
+	Services []int
 	// Terminal, if set, gives the command a terminal of this size, which is
 	// its standard input, output, and error. Stdout then gets all output.
 	Terminal *TerminalSize
@@ -237,7 +244,7 @@ func (c *Cmd) start(ctx context.Context) error {
 	end := func() { _ = c.conn.Close() }
 	stopCommand, stopStart := context.AfterFunc(c.ctx, end), context.AfterFunc(ctx, end)
 	err := c.messages.Write(wire.Start{
-		Args: c.Args, Env: c.Env, Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude, Terminal: c.Terminal,
+		Args: c.Args, Env: c.Env, Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude, Services: c.Services, Terminal: c.Terminal,
 	})
 	var m wire.Message
 	if err == nil {

@@ -42,6 +42,8 @@ var (
 	// streams are the session streams that the server opened, at the end of
 	// the host.
 	streams = make(chan net.Conn)
+	// serviceStreams are its service streams.
+	serviceStreams = make(chan net.Conn)
 )
 
 func TestMain(m *testing.M) {
@@ -55,9 +57,13 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	testServer = newServer(func(wire.Kind) (net.Conn, error) {
+	testServer = newServer(func(kind wire.Kind) (net.Conn, error) {
 		initEnd, hostEnd := net.Pipe()
-		streams <- hostEnd
+		if kind == wire.KindService {
+			serviceStreams <- hostEnd
+		} else {
+			streams <- hostEnd
+		}
 		return initEnd, nil
 	})
 	go func() { _ = testServer.serve() }()
@@ -120,6 +126,51 @@ func TestRun(t *testing.T) {
 
 // TestInput sends more input than the window of input, to a command that
 // takes it slowly.
+// TestServices checks that a program reaches a service of its command at the
+// port of the host on 127.0.0.1, only while the command runs, and that a port
+// that is taken in the sandbox fails the start.
+func TestServices(t *testing.T) {
+	taken, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := taken.Addr().(*net.TCPAddr).Port
+
+	cmd := command(t, context.Background(), "true")
+	cmd.Services = []int{port}
+	require.ErrorContains(t, cmd.Run(), fmt.Sprintf("needs port %d of the sandbox", port))
+	require.NoError(t, taken.Close())
+
+	cmd = command(t, context.Background(), "cat")
+	cmd.Services = []int{port}
+	input, stdin := io.Pipe()
+	cmd.Stdin = input
+	require.NoError(t, cmd.Start())
+	address := taken.Addr().String()
+	conn, err := net.Dial("tcp4", address)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	stream := <-serviceStreams
+	m, err := wire.NewHostReader(stream).Read()
+	require.NoError(t, err)
+	assert.Equal(t, wire.DialService{Port: port}, m)
+	require.NoError(t, wire.NewWriter(stream).Write(wire.Answer{}))
+	_, err = stream.Write([]byte("hello"))
+	require.NoError(t, err)
+	got := make([]byte, 5)
+	_, err = io.ReadFull(conn, got)
+	require.NoError(t, err)
+	assert.Equal(t, "hello", string(got))
+
+	require.NoError(t, stdin.Close())
+	require.NoError(t, cmd.Wait())
+	require.Eventually(t, func() bool {
+		late, err := net.Dial("tcp4", address)
+		if err == nil {
+			_ = late.Close()
+		}
+		return err != nil
+	}, 5*time.Second, 10*time.Millisecond, "the port is open after the command ended")
+}
+
 func TestInput(t *testing.T) {
 	input := make([]byte, 4*wire.StdinWindow+5)
 	_, _ = rand.Read(input)

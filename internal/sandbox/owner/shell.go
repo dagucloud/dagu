@@ -78,7 +78,7 @@ func (s *Sandbox) Shell(ctx context.Context, tools, vars []string, args ...strin
 	for _, dir := range tools {
 		shares = append(shares, Share{Path: dir, ReadOnly: true})
 	}
-	cmd, err := s.Command(ctx, shares, args[0], args[1:]...)
+	cmd, err := s.Command(ctx, Access{Shares: shares}, args[0], args[1:]...)
 	if err != nil {
 		return nil, err
 	}
