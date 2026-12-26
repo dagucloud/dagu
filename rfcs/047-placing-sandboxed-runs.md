@@ -34,7 +34,7 @@ know how.
 | What a person does | What happens today |
 | --- | --- |
 | Adds `sandbox` to a DAG on a server in Docker, Kubernetes, or on Windows | The step fails, also while a worker that can run it is connected. The author must know `worker_selector` |
-| Starts 20 sandboxed runs with two workers | One worker can take all 20. It accepts 100 runs (`worker.max_active_runs`), and its host starts 4 sandboxes (`sandbox.max_running`). The other steps wait there while the second worker is idle |
+| Starts 20 sandboxed runs with two workers | One worker can take all 20. It accepts 100 runs (`worker.max_active_runs`), and its host starts only the sandboxes that fit in `sandbox.max_memory`. The other steps wait there while the second worker is idle |
 | Asks why a run does not go on | Only the log of the step says that it waits for a sandbox |
 | Selects **Add worker** | Gets `dagu worker ...`, which runs in the foreground. Installing Dagu, the AppArmor profile of Ubuntu, and the service are left to them. The dialog does not mention sandboxes |
 
@@ -95,62 +95,71 @@ The first rule that matches decides. Rule 5 is new.
 
 ```text
  worker                              coordinator
- free = max_running                  gives this worker a run that
+ free = max_memory, max_cpus         gives this worker a run that
         - in use                     - shares a sandbox of names, or
-        - arriving                   - needs a place, while
- names = the named ones among           free - given > 0
+        - arriving                   - needs no more than
+ names = the named ones among            free - given
          in use and arriving
         |                                 ^
         '---- heartbeat, each second -----'
 ```
 
-**A place is a sandbox, not a run.** Many runs can work in one named sandbox at the
-same time. A run needs no place when each sandbox that it uses has a name and is
-in use on that worker. Any other run needs one, also one whose sandbox has no
-name, or a name that is known only when the step starts.
+**Room is memory and CPUs, not a number of sandboxes.** The host bounds what its
+sandboxes have together (Spec 117, Configuration), so the coordinator counts the
+same. `max_cpus` counts only where a person set it.
+
+**What a run needs** is the `memory` and `cpus` of its largest sandbox. Many runs
+can work in one named sandbox at the same time, so a run needs nothing for a
+sandbox that has a name and is in use on that worker. A size that the DAG leaves
+out is the default of that worker, which its heartbeat reports. A name that is
+known only when the step starts counts as a sandbox of its own.
 
 The worker counts, because only its host knows:
 
 - **In use:** the sandboxes that a step or a shell uses or waits for. An idle
-  sandbox counts as free, since Dagu stops it for a step that needs its place.
-- **Arriving:** one for each run that the worker accepted, that needs a place, and
-  that has not opened a sandbox yet, for at most 30 seconds. Runs that use the
-  same named sandbox count once.
+  sandbox counts as free, since Dagu stops it for a step that needs its share.
+- **Arriving:** what each run needs that the worker accepted and that has not
+  opened a sandbox yet, for at most 30 seconds. Runs that use the same named
+  sandbox count once.
 
 The coordinator subtracts **given**, which counts in the same way the runs that it
 gave the worker and that the worker's last heartbeat does not list. The heartbeat
 that first lists a run also counts it as arriving, so none is missed in between.
 
-With two workers of 4 places:
+With two workers whose `max_memory` is 16GiB, and sandboxes of 4GiB:
 
 | Runs | Result |
 | --- | --- |
 | 20 without a name, or each with its own | 4 on each worker. 12 wait, and the oldest goes to the first worker with room |
 | 20 that share `sandbox: dev` | All start, in one `dev` on each worker |
-| 1 that uses `dev`, while every place is in use and `dev` is one of them | Starts at once |
+| 1 that uses `dev`, while all memory is in use and `dev` is one of the sandboxes | Starts at once |
+| 1 with `memory: 32GiB` | Fails, and names the largest `max_memory` of the connected workers |
 
 - **Runs in one sandbox share its `cpus` and `memory`.** Dagu does not limit how
   many there are, as today. The queue of a DAG does, with `max_concurrency`.
-- **A parent that waits for a child holds no place** after its first 30 seconds,
+- **The oldest run that a worker can take goes first.** While it does not fit, that
+  worker gets no later run that needs room, so that small runs do not keep a large
+  one waiting for good.
+- **A parent that waits for a child holds no room** after its first 30 seconds,
   so parents cannot keep their children from starting.
 - **Other runs are not affected.** A full worker still takes them.
 - **The count is a guide. The host decides.** Several coordinators, two workers
   on one host, or a run whose sandboxed step comes late can exceed the count. The
-  step then waits for a place on its host, as today. So an error in the count
+  step then waits for its turn on its host, as today. So an error in the count
   costs time and never correctness.
 
 #### A run that waits for room
 
 - It is `queued`, with the reason that every worker that can run it has its
   sandboxes in use.
-- It has no time limit. A place becomes free when work ends, while a missing
-  worker may never come.
-- It starts within a few seconds of a place becoming free. The heartbeat that
+- It has no time limit. Room becomes free when work ends, while a missing worker
+  may never come.
+- It starts within a few seconds of room becoming free. The heartbeat that
   reports room wakes the polls that wait at that coordinator.
 - A stop ends it at the coordinator, as for a run that waits for a worker.
 
-**System Status** shows `3 of 4` sandboxes in use for each worker that can run
-them.
+**System Status** shows `12 of 16 GiB` in use by sandboxes for each worker that can
+run them, and the CPUs where they are limited.
 
 ### Joining
 
@@ -181,8 +190,8 @@ a worker:
 - **The check comes before the start.** AppArmor applies a profile when a program
   starts. For the same reason, the fix that Dagu shows on a running host must end
   with a restart of Dagu, which it does not say today.
-- **The dialog shows the result:** that the worker joined and can run 4
-  sandboxes, or what its host lacks with the commands, as the page Sandboxes
+- **The dialog shows the result:** that the worker joined and gives its sandboxes
+  16 GiB, or what its host lacks with the commands, as the page Sandboxes
   does. It asks the worker once, through the request that this page uses.
 - **One tab for Linux and macOS.** Docker and Kubernetes keep theirs, with one
   line that a worker there runs no sandboxes.
@@ -217,10 +226,10 @@ a worker:
 - **Placement.** One look at the steps of a DAG that is already loaded. Whether
   the host can run sandboxes is read once for each process.
 - **Worker.** While it has a sandboxed run, it reads two folders and the state of
-  at most `max_running` sandboxes each second, on its own disk. A worker without
-  one reads nothing.
-- **Heartbeat.** Two more numbers, and the names of at most `max_running`
-  sandboxes. No new message.
+  the sandboxes that run each second, on its own disk. `max_memory` bounds how many
+  there are. A worker without one reads nothing.
+- **Heartbeat.** The free memory and CPUs, the default sizes, and the names of the
+  sandboxes in use. No new message.
 - **Coordinator.** It reads the stored heartbeat of a worker only while a
   sandboxed run waits, at most once a second for each worker. A full worker is
   matched as one without sandboxes, so the cache of polls that match nothing still
@@ -261,13 +270,15 @@ a worker:
   was started directly. Both name **Add worker**.
 - On an Ubuntu server without the AppArmor profile, the step fails on the server,
   also while a capable worker is connected.
-- With two workers of 2 places, 6 runs that each hold a sandbox start as 2 and 2.
-  The other 2 are `queued` with the reason, and start when a place is free.
-- With one worker of 1 place, two parents that each call a sandboxed child on that
-  worker both succeed.
-- Six runs that share one named sandbox run at the same time on a worker of 2
-  places, also while another sandbox uses the second place.
-- While every place of a worker is in use, a run without a sandboxed step starts
+- With two workers of 8GiB, 6 runs that each hold a sandbox of 4GiB start as 2 and
+  2. The other 2 are `queued` with the reason, and start when there is room.
+- A run that needs 8GiB starts in its turn, also while runs that need 1GiB keep
+  coming.
+- With one worker that has room for one sandbox, two parents that each call a
+  sandboxed child on that worker both succeed.
+- Six runs that share one named sandbox run at the same time on a worker with room
+  for two, also while another sandbox uses the rest.
+- While a worker has no room, a run without a sandboxed step starts
   on it.
 - On a new Ubuntu 24.04 machine, the pasted command and one yes give a worker that
   runs a sandboxed step, also after a restart of the machine.
@@ -280,7 +291,7 @@ a worker:
   and a run that is given to a poll at that moment waits 90 seconds until its
   claim ends.
 - **Limit runs with a sandboxed step for each worker.** Simple, but a parent that
-  waits for its child would hold a place, which can stop both for good. And runs
+  waits for its child would hold room, which can stop both for good. And runs
   that share a sandbox would count more than once.
 - **Send each sandboxed DAG to workers.** One rule for every server. But a DAG on
   a laptop that runs sandboxes well would need a worker, and its `working_dir` is
@@ -298,15 +309,12 @@ a worker:
 - **Hosts that differ but share a data directory,** such as a server in a
   container and a CLI on its host, can place the same DAG differently. A stop from
   the other host then takes effect when a worker claims the run, and not at once.
-- **A named sandbox in steady use** keeps its place, so runs that need one can wait
+- **A named sandbox in steady use** keeps its share, so runs that need room can wait
   long, as they do on one host today.
 - **A run whose sandboxed step comes late** stops counting after 30 seconds. With
   many such runs, some steps wait on their host, as today.
 
 ## Open questions
 
-1. **The default of `max_running`** is 4 on a machine with 4 GiB and on one with
-   256 GiB. Proposed: keep it, and let System Status name the key next to the
-   count. A default by memory could follow once there are measurements.
-2. **Prefer a worker that already has the named sandbox?** It would save one
+1. **Prefer a worker that already has the named sandbox?** It would save one
    `setup` for each worker and name. Proposed: not in this RFC.
