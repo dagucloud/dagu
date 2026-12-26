@@ -749,6 +749,10 @@ leaves nothing to look up:
   can run one. On the host, a CLI that asks before it acts skips each such action,
   so a first agent step does little there. The editor writes the field in the
   YAML. A step without the field still runs on the host, and no DAG changes.
+  Only a `harness.run` step starts in one, since its CLI works without asking
+  there; a new `agent.run` step grants its agent nothing, so a sandbox would add
+  the download of an image and no protection, and its author adds one with the
+  key.
 - **While it works**, the step shows what the agent says and runs, and how far a
   download is. A step on the host shows the same.
 - **A refused destination** has a button that adds the entry that allows it to

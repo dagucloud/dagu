@@ -1121,6 +1121,31 @@ commands of the same name:
 - The form offers a sandbox also where the host of the server cannot run one.
   For a DAG of the server itself, not of a remote node, it then says that a
   worker that can must run the DAG.
+- The editor gives a new `harness.run` step, one that the list of steps adds,
+  a sandbox named after the DAG, in a DAG without a sandbox where the step
+  [can have one](#which-steps-run-in-a-sandbox), when a host where the runs of
+  the DAG go can run one now. A new `agent.run` step gets none: it grants its
+  agent nothing, so a sandbox adds the download of an image and no protection,
+  and its author adds one with the field.
+  - The name is the name of the DAG in lowercase, each run of characters other
+    than letters and digits a `-`, without `-` at either end. A name of the DAG
+    that leaves none gives `sandbox: true`, a sandbox of the run, which shares
+    nothing with another DAG.
+  - The step gets `sandbox: { name: ... }`, or the string form where another
+    part of the DAG describes that name with other settings, which the step
+    then takes.
+  - The server tells where the runs go as it does for a run, base config and
+    default execution mode included: to the host of the server, which can when
+    its check passes, or to the connected workers that the `worker_selector`
+    takes, one of which must report a host that can. A `worker_selector` with a
+    reference takes no worker before the run. Where the server cannot check a
+    host, the step has no sandbox, and the validation still answers.
+  - The editor takes the field, by action, from the validation of the DAG in
+    the REST API, and the list shows it before the pick. A new step has no
+    sandbox until the first validation answers, while the text has errors, and
+    in another DAG of the file.
+  - The editor changes no step that the DAG has, none that a person copies or
+    writes in YAML, and no step whose action changes.
 - The REST API has what the page Sandboxes shows, and stop, delete, and
   sign-out, with the same rights. A request names the host of a worker by its
   ID, and the host of the server without one.
@@ -1415,6 +1440,24 @@ steps:
     with:
       provider: codex
       prompt: Review the last commit.
+```
+
+The step that the list of steps of the editor adds for `harness.run` after the
+step `build` of the DAG `Daily-report`, which has no sandbox, when a host where
+its runs go can run one:
+
+```yaml
+steps:
+  - name: build
+    run: make
+  - name: harness_run
+    depends: [build]
+    action: harness.run
+    with:
+      prompt: TODO
+      provider: claude
+    sandbox:
+      name: daily-report
 ```
 
 A sandbox for one run, which reaches one site, in the folder of the DAG:
