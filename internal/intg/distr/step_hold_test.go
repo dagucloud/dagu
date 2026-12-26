@@ -425,6 +425,121 @@ func (f *testFixture) decideReview(root ir.DAGRunRef, childID string, outcome da
 	f.requireTaken(err)
 }
 
+// A call with an approval gate of its own, in a child run on a worker, waits for its
+// own child run first. While that waits, the call takes no decision, whether the run of
+// the call runs another step or waits, and the refusal names the child. Once the child
+// has succeeded, the gate of the call opens. Only a child run in the process of its
+// caller can have an approval gate.
+func TestDecideCallOfWaitingChild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	parallelUnlessWindows(t)
+
+	dir := t.TempDir()
+	touch := func(name string) { require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0o600)) }
+	defer touch("go")
+	defer touch("open")
+	f := newTestFixture(t, fmt.Sprintf(`
+type: graph
+worker_selector:
+  type: test-worker
+steps:
+  - id: build
+    run: while [ ! -f %[1]s/go ]; do sleep 0.05; done
+  - id: release
+    action: dag.run
+    with:
+      dag: service
+---
+name: service
+type: graph
+steps:
+  - id: window
+    run: while [ ! -f %[1]s/open ]; do sleep 0.05; done
+  - id: call
+    action: dag.run
+    with:
+      dag: leaf
+    approval: {}
+  - id: publish
+    depends: call
+    run: touch %[1]s/published
+---
+name: leaf
+type: graph
+steps:
+  - id: gate
+    run: "true"
+    approval: {}
+  - id: work
+    depends: gate
+    run: touch %[1]s/worked
+`, test.PosixQuote(dir)), withLabels(map[string]string{"type": "test-worker"}), withIsolatedWorker(), withCoordinatorEnabled())
+	defer f.cleanup()
+
+	require.NoError(t, f.enqueue())
+	f.waitForQueued()
+	f.startScheduler(60 * time.Second)
+	run := f.waitForStatus(ir.Running, 20*time.Second)
+	// waitForRun returns the stored status of the child run runID once it has status
+	// and its step has stepStatus, while the root run runs.
+	waitForRun := func(runID string, status ir.Status, step string, stepStatus ir.NodeStatus) (stored *ir.DAGRunStatus) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			if root, err := f.latestStoredStatus(); err != nil || root.Status != ir.Running {
+				return false
+			}
+			attempt, err := f.coord.DAGRunRepository.FindSubAttempt(f.coord.Context, run.DAGRun(), runID)
+			if err != nil {
+				return false
+			}
+			stored, err = attempt.ReadStatus(f.coord.Context)
+			return err == nil && stored.Status == status && requireNodeByID(t, *stored, step).Status == stepStatus
+		}, distrTestTimeout(20*time.Second), 50*time.Millisecond, runID)
+		return stored
+	}
+	owner := f.runOwner()
+	steps := &chatstep.Service{DAGRunRepository: f.coord.DAGRunRepository, ProcRepository: f.coord.ProcRepository, Owner: &owner}
+	decide := func(subRunID, step string, outcome dagrun.Outcome) error {
+		target := chatstep.Target{Root: run.DAGRun(), SubDAGRunID: subRunID, Step: step}
+		_, err := steps.Decide(f.coord.Context, target, dagrun.Decision{Outcome: outcome}, chatstep.Actor{Name: "alice"})
+		return err
+	}
+
+	var serviceID string
+	require.Eventually(t, func() bool {
+		stored, err := f.latestStoredStatus()
+		require.NoError(t, err)
+		if calls := requireNodeByID(t, stored, "release").SubRuns; len(calls) > 0 {
+			serviceID = calls[0].DAGRunID
+		}
+		return serviceID != ""
+	}, distrTestTimeout(20*time.Second), 50*time.Millisecond)
+	leafID := requireNodeByID(t, *waitForRun(serviceID, ir.Running, "call", ir.NodeWaiting), "call").SubRuns[0].DAGRunID
+	waitForRun(leafID, ir.Waiting, "gate", ir.NodeWaiting)
+	requireRefused := func() {
+		t.Helper()
+		for _, outcome := range []dagrun.Outcome{dagrun.OutcomeApproved, dagrun.OutcomeRejected, dagrun.OutcomePushedBack} {
+			require.EqualError(t, decide(serviceID, "call", outcome), fmt.Sprintf("step call waits for its child run %s (status: waiting)", leafID))
+		}
+	}
+	requireRefused()
+	touch("open")
+	waitForRun(serviceID, ir.Waiting, "call", ir.NodeWaiting)
+	requireRefused()
+
+	f.requireTaken(decide(leafID, "gate", dagrun.OutcomeApproved))
+	waitForRun(leafID, ir.Succeeded, "work", ir.NodeSucceeded)
+	waitForRun(serviceID, ir.Waiting, "call", ir.NodeWaiting)
+	f.requireTaken(decide(serviceID, "call", dagrun.OutcomeApproved))
+	waitForRun(serviceID, ir.Succeeded, "publish", ir.NodeSucceeded)
+
+	touch("go")
+	ended := f.waitForStatus(ir.Succeeded, 20*time.Second)
+	f.assertWorkerID(ended, "worker-1")
+}
+
 // A child run that waits, while the root run goes on, takes a hold, a chat message, an
 // approval, the end of the chat, and a release when it or a run above it is on a worker.
 // It continues in a new attempt, and the step that calls it takes its end. The calls that

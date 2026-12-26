@@ -177,7 +177,37 @@ func (s *Service) findDecidable(ctx context.Context, target Target, act action) 
 		}
 		run.Owner = nil
 	}
-	return run, err
+	if err != nil {
+		return run, err
+	}
+	return run, s.checkChildRuns(ctx, run, target.Step)
+}
+
+// checkChildRuns refuses an action on step of run while the step waits for a child
+// run that it called: the approval gate of a call opens once each of its child runs
+// has succeeded. A dag.enqueue step does not wait for the run that it queued.
+func (s *Service) checkChildRuns(ctx context.Context, run ownedRun, step string) error {
+	node, err := findNode(run.Status, step)
+	if err != nil {
+		return err
+	}
+	if node.Status != ir.NodeWaiting || node.Step.SubDAG == nil || node.Step.ExecutorConfig.Type == ir.ExecutorTypeDAGEnqueue {
+		return nil
+	}
+	for _, child := range node.SubRuns {
+		attempt, err := s.DAGRunRepository.FindSubAttempt(ctx, run.storageRoot, child.DAGRunID)
+		if err != nil {
+			return fmt.Errorf("find child DAG-run %s: %w", child.DAGRunID, err)
+		}
+		status, err := attempt.ReadStatusUncached(ctx)
+		if err != nil {
+			return fmt.Errorf("read child DAG-run %s: %w", child.DAGRunID, err)
+		}
+		if status.Status != ir.Succeeded {
+			return dagrun.DecisionRefusal(fmt.Sprintf("step %s waits for its child run %s (status: %s)", step, child.DAGRunID, status.Status))
+		}
+	}
+	return nil
 }
 
 // notWaiting refuses the action on a run that cannot take it.
