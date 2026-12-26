@@ -47,14 +47,12 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { LogChunks } from './LogChunks';
 import {
   awayKeys,
-  distanceFromLiveEnd,
   lineAt,
   LogOrderToggle,
   useLogOrder,
 } from './LogOrderToggle';
 import { LogViewModeSwitch, type LogViewMode } from './LogViewModeSwitch';
-
-const TAIL_THRESHOLD_PX = 4;
+import { useLiveEnd } from './useLiveEnd';
 
 // Extended Log type with pagination fields
 interface LogWithPagination {
@@ -248,7 +246,6 @@ function StepLogContent({
 
   const isInitialLoad = useRef(true);
   const navigationTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const logContainerRef = useRef<HTMLDivElement>(null);
 
   const isSubDAGRun = isSubDAGRunDetails(dagRun);
 
@@ -388,14 +385,15 @@ function StepLogContent({
     wasFollowing.current = following;
   }, [following, pausedData, loadedData, viewMode]);
 
-  // The live end of the log: the bottom when the oldest line is at the top,
-  // the top when the newest line is.
-  const scrollToLiveEnd = useCallback(() => {
-    const container = logContainerRef.current;
-    if (container) {
-      container.scrollTop = newestFirst ? 0 : container.scrollHeight;
-    }
-  }, [newestFirst]);
+  const {
+    container: logContainerRef,
+    scrollToLiveEnd,
+    onScroll,
+  } = useLiveEnd({
+    pinned: following && viewMode === 'tail',
+    newestFirst,
+    onLeave: pauseFollowing,
+  });
 
   // Handle data updates from either SSE or REST API
   useEffect(() => {
@@ -1004,15 +1002,7 @@ function StepLogContent({
             pauseFollowing();
           }
         }}
-        onScroll={(event) => {
-          if (
-            following &&
-            distanceFromLiveEnd(event.currentTarget, newestFirst) >
-              TAIL_THRESHOLD_PX
-          ) {
-            pauseFollowing();
-          }
-        }}
+        onScroll={onScroll}
         className={`min-h-0 flex-1 overscroll-contain rounded-lg bg-muted pt-2 pr-4 pb-2 relative ${preferences.logWrap ? 'overflow-auto' : 'overflow-x-auto overflow-y-auto'}`}
       >
         {isNavigating && (
