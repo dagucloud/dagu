@@ -345,7 +345,7 @@ func TestCancelSparse(t *testing.T) {
 	defer cancel()
 	f := &cancelFile{cancelAt: 8 << 20, cancel: cancel}
 
-	require.ErrorIs(t, writeRootFS(ctx, f, []layer{l}, 4096, 2<<30), context.Canceled)
+	require.ErrorIs(t, writeRootFS(ctx, f, []layer{l}, 4096, 0, 2<<30), context.Canceled)
 	assert.Zero(t, f.late, "bytes written after the cancel")
 }
 
