@@ -374,6 +374,69 @@ steps:
 	dir.requireRan(t, "after_one", "after_call")
 }
 
+// A call with an approval gate of its own waits for its child run first. While the
+// child waits, the call takes no decision, whether its root runs another step or
+// waits, and the refusal names the child. Once the child has succeeded, the gate of
+// the call opens.
+func TestDecideCallOfWaitingChild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	server := test.SetupServer(t, test.WithCaptureLoggingOutput())
+	dir := decisionDir(t.TempDir())
+	defer dir.touch(t, "go")
+	run := startLiveRun(t, server, "decide-call", fmt.Sprintf(`type: graph
+steps:
+  - id: long
+    run: while [ ! -f %[1]s/go ]; do sleep 0.05; done
+  - id: call
+    action: dag.run
+    with:
+      dag: decide-call-leaf
+    approval: {}
+  - id: after_call
+    depends: call
+    run: echo after_call >> %[1]s/runs
+---
+name: decide-call-leaf
+type: graph
+steps:
+  - id: gate
+    run: "true"
+    approval: {}
+  - id: after_gate
+    depends: gate
+    run: echo after_gate >> %[1]s/runs
+`, test.PosixQuote(string(dir))))
+	run.await(t, ir.NodeWaiting, "call")
+	child := run.child(t, 0, "call")
+	run.awaitIn(t, child, ir.NodeWaiting, "gate")
+	requireRefused := func() {
+		t.Helper()
+		for _, decision := range []string{"approve", "reject", "push-back"} {
+			code, body := run.decide(t, "", "call", decision, nil)
+			require.Equal(t, http.StatusBadRequest, code, body)
+			require.Contains(t, body, fmt.Sprintf("step call waits for its child run %s (status: waiting)", child))
+		}
+	}
+	run.await(t, ir.NodeRunning, "long")
+	requireRefused()
+	dir.touch(t, "go")
+	run.awaitEnd(t, ir.Waiting)
+	requireRefused()
+
+	run.requireDecided(t, child, "gate", "approve", nil)
+	require.Eventually(t, func() bool {
+		root, _ := run.read(t, "")
+		leaf, _ := run.read(t, child)
+		return root.Status == api.Status(ir.Waiting) && leaf.Status == api.Status(ir.Succeeded)
+	}, 20*time.Second, 50*time.Millisecond)
+	run.await(t, ir.NodeWaiting, "call")
+	run.requireDecided(t, "", "call", "approve", nil)
+	run.awaitEnd(t, ir.Succeeded)
+	dir.requireRan(t, "after_gate", "after_call")
+}
+
 // A child run that waits goes on with a decision while its root runs another
 // step, and so do the steps after the calls above it: below a call in another
 // child run, beside children that still run, and after a sibling was rejected. A

@@ -609,6 +609,68 @@ func TestRefusedWhileCallWaits(t *testing.T) {
 	})
 }
 
+// A call with an approval gate of its own waits for its child runs first. Until each
+// has succeeded, the call takes no decision, whether its root waits, runs here, or runs
+// on a worker, and the refusal names the child run that it waits for. A child that
+// partially succeeded counts as a success, as it does for a parallel call, and is not
+// named.
+func TestRefusedWhileChildWaits(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		status ir.Status
+		worker string
+		first  ir.Status
+	}{
+		"Waiting":            {status: ir.Waiting, first: ir.Succeeded},
+		"Running":            {status: ir.Running, first: ir.Succeeded},
+		"OnWorker":           {status: ir.Running, worker: "worker-1", first: ir.Succeeded},
+		"PartiallySucceeded": {status: ir.Waiting, first: ir.PartiallySucceeded},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			owner := &countingOwner{}
+			f.service.Owner = owner
+			root := f.writeRun(t, rootRef, ir.DAGRunRef{}, callNodes(ir.ExecutorTypeParallel, "child-1", "child-2"))
+			root.Status, root.WorkerID = tc.status, tc.worker
+			f.write(t, rootRef, ir.DAGRunRef{}, root)
+			f.writeChild(t, "child-1", tc.first)
+			f.writeChild(t, "child-2", ir.Waiting)
+
+			for _, outcome := range []dagrun.Outcome{dagrun.OutcomeApproved, dagrun.OutcomeRejected, dagrun.OutcomePushedBack} {
+				_, err := f.service.Decide(t.Context(), chatstep.Target{Root: rootRef, Step: planStep}, dagrun.Decision{Outcome: outcome}, alice)
+				require.ErrorAs(t, err, new(dagrun.DecisionRefusal), outcome)
+				require.EqualError(t, err, "step plan waits for its child run child-2 (status: waiting)", outcome)
+			}
+			assert.Zero(t, owner.rings)
+			assert.Equal(t, ir.NodeWaiting, f.node(t, rootRef, ir.DAGRunRef{}).Status)
+			assert.Empty(t, f.audits)
+		})
+	}
+}
+
+// A call takes its decision once each of its child runs has succeeded. A dag.enqueue
+// step does not wait for the run that it queued.
+func TestDecideCallAfterChild(t *testing.T) {
+	t.Parallel()
+	for name, executor := range map[string]string{"Called": ir.ExecutorTypeDAG, "Enqueued": ir.ExecutorTypeDAGEnqueue} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.writeRun(t, rootRef, ir.DAGRunRef{}, callNodes(executor, "child-1"))
+			if executor == ir.ExecutorTypeDAG {
+				f.writeChild(t, "child-1", ir.Succeeded)
+			}
+
+			result, err := f.service.Decide(t.Context(), chatstep.Target{Root: rootRef, Step: planStep},
+				dagrun.Decision{Outcome: dagrun.OutcomeApproved}, alice)
+			require.NoError(t, err)
+			assert.True(t, result.Resumed)
+			assert.Equal(t, ir.NodeSucceeded, f.node(t, rootRef, ir.DAGRunRef{}).Status)
+		})
+	}
+}
+
 // Two people act on two steps at once, and the resume of one takes both.
 func TestActionCarried(t *testing.T) {
 	t.Parallel()
@@ -967,6 +1029,32 @@ func chatNodes(approval *ir.ApprovalConfig) []*ir.Node {
 		},
 		{Step: ir.Step{Name: nextStep, Depends: []string{planStep}}, Status: ir.NodeNotStarted},
 	}
+}
+
+// callNodes returns a step plan of the executor type that calls the DAG of childRef,
+// with an approval gate of its own, and waits with the child runs runIDs, and a step
+// next that depends on it.
+func callNodes(executor string, runIDs ...string) []*ir.Node {
+	call := &ir.Node{
+		Step: ir.Step{
+			Name: planStep, SubDAG: &ir.SubDAG{Name: childRef.Name}, Approval: &ir.ApprovalConfig{},
+			ExecutorConfig: ir.ExecutorConfig{Type: executor},
+		},
+		Status: ir.NodeWaiting,
+	}
+	for _, runID := range runIDs {
+		call.SubRuns = append(call.SubRuns, ir.SubDAGRun{DAGRunID: runID, DAGName: childRef.Name})
+	}
+	return []*ir.Node{call, {Step: ir.Step{Name: nextStep, Depends: []string{planStep}}, Status: ir.NodeNotStarted}}
+}
+
+// writeChild records the sub DAG-run runID of rootRef with status.
+func (f *fixture) writeChild(t *testing.T, runID string, status ir.Status) {
+	t.Helper()
+	ref := ir.NewDAGRunRef(childRef.Name, runID)
+	child := f.writeRun(t, ref, rootRef, nil)
+	child.Status = status
+	f.write(t, ref, rootRef, child)
 }
 
 type fakeResumer struct {

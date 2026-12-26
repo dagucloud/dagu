@@ -312,12 +312,16 @@ func readRun(t *testing.T, session *mcpsdk.ClientSession, name, dagRunID, subRun
 	return data
 }
 
-// pollRun reads a root run's detail model for a poll, reporting a failed
-// read to c so the poll tries again.
-func pollRun(t *testing.T, c *assert.CollectT, session *mcpsdk.ClientSession, name, dagRunID string) (map[string]any, bool) {
+// pollRun reads a run's detail model for a poll, reporting a failed read to c
+// so the poll tries again.
+func pollRun(t *testing.T, c *assert.CollectT, session *mcpsdk.ClientSession, name, dagRunID, subRunID string) (map[string]any, bool) {
+	arguments := map[string]any{"target": "run", "name": name, "dagRunId": dagRunID}
+	if subRunID != "" {
+		arguments["subRunId"] = subRunID
+	}
 	result, err := session.CallTool(mcptest.Context(t), &mcpsdk.CallToolParams{
 		Name:      "dagu_read",
-		Arguments: map[string]any{"target": "run", "name": name, "dagRunId": dagRunID},
+		Arguments: arguments,
 	})
 	if !assert.NoError(c, err) || !assert.False(c, result.IsError, "dagu_read failed") {
 		return nil, false
@@ -443,7 +447,7 @@ func TestExecuteRefusesDecisionFromEarlierAttempt(t *testing.T) {
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		// A read can fail while the run's new attempt starts, so a failed
 		// read is polled again rather than failing the test.
-		run, ok := pollRun(t, c, session, dagName, dagRunID)
+		run, ok := pollRun(t, c, session, dagName, dagRunID, "")
 		if !ok {
 			return
 		}
@@ -479,6 +483,8 @@ func TestExecuteRefusesDecisionFromEarlierAttempt(t *testing.T) {
 	require.False(t, result.IsError)
 }
 
+// A step of a sub-DAG run is decided in that run. The approval gate of the step
+// that called it opens once that run has succeeded.
 func TestExecuteDecidesSubDAGRunStep(t *testing.T) {
 	t.Parallel()
 	const (
@@ -498,6 +504,8 @@ func TestExecuteDecidesSubDAGRunStep(t *testing.T) {
     action: dag.run
     with:
       dag: `+childName+`
+    approval:
+      prompt: Approve the call
 `)
 	dagRunID := server.StartDAG(t, parentName)
 	server.WaitForDAGRunStatus(t, parentName, dagRunID, api.StatusWaiting)
@@ -515,6 +523,16 @@ func TestExecuteDecidesSubDAGRunStep(t *testing.T) {
 	require.Contains(t, readStep(t, child, "child_gate"), "approval")
 
 	result := callExecute(t, session, map[string]any{
+		"action":   "approve",
+		"name":     parentName,
+		"dagRunId": dagRunID,
+		"stepName": "call_child",
+	})
+	requireExecuteError(t, result, "invalid_tool_input", "")
+	require.Contains(t, mcptest.StructuredMap(t, result)["message"], subRunID)
+	require.Equal(t, "waiting", readStep(t, readRun(t, session, parentName, dagRunID, ""), "call_child")["statusLabel"])
+
+	result = callExecute(t, session, map[string]any{
 		"action":      "approve",
 		"name":        parentName,
 		"dagRunId":    dagRunID,
@@ -530,8 +548,25 @@ func TestExecuteDecidesSubDAGRunStep(t *testing.T) {
 	require.NotEqual(t, "waiting", readStep(t, readRun(t, session, parentName, dagRunID, subRunID), "child_gate")["statusLabel"])
 
 	// The approval resumes the parent run in a new `dagu retry` process, which
-	// finishes the child. Waiting for the parent keeps that process inside the
-	// test's home.
+	// finishes the child and then waits for the approval of the call.
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		run, ok := pollRun(t, c, session, parentName, dagRunID, "")
+		if !ok || !assert.Equal(c, "waiting", run["statusLabel"]) {
+			return
+		}
+		if child, ok := pollRun(t, c, session, parentName, dagRunID, subRunID); ok {
+			assert.Equal(c, "succeeded", child["statusLabel"])
+		}
+	}, mcptest.Timeout, 250*time.Millisecond, "the call never waited for its approval after its child run succeeded")
+
+	result = callExecute(t, session, map[string]any{
+		"action":   "approve",
+		"name":     parentName,
+		"dagRunId": dagRunID,
+		"stepName": "call_child",
+	})
+	require.False(t, result.IsError)
+	// Waiting for the parent keeps the process that resumes it inside the test's home.
 	server.WaitForDAGRunStatus(t, parentName, dagRunID, api.StatusSuccess)
 }
 
