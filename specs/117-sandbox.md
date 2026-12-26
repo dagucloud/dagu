@@ -1055,6 +1055,8 @@ commands of the same name:
   line: it can run on any of several hosts, which differ in sign-ins and in
   their `.env` files, and the server asks no worker before a run, so a host
   that does not answer changes nothing.
+- A server on a host where Dagu never starts a sandbox, as [Hosts](#hosts)
+  says, shows no line: the step fails there whatever the sign-ins.
 - A remote node names the CLIs of its own host. One that cannot tell, as one of
   an older release, shows no line, nor does a server that cannot read its own
   sign-ins.
@@ -1507,6 +1509,7 @@ Cases for conformance tests:
 | A step of an agent without a sign-in and without a key | It fails and names `dagu sandbox sign-in` and the variable of the key |
 | A DAG with an agent step in a sandbox without a sign-in, a key, or a model connection | `GET /dags/{fileName}/sign-ins` names its CLI, the host of the server, the step, and that a model connection of the step serves it, and `GET /dags/{fileName}` says `sandboxSignIns` |
 | The same DAG with the key of the CLI in a `.env` file | It names no CLI |
+| The same DAG on a server where Dagu never starts a sandbox | It names no CLI, and `sandboxSignIns` is false |
 | A step sets an output and writes an artifact | A later step on the host reads both |
 | A step saves the output of `git diff` as the artifact `changes.diff` | The UI shows each file with its path, the counts of its lines, and its hunks, and Raw shows the text |
 | A saved diff adds a symbolic link, and a file whose name holds U+202E | The UI marks the link as one, and shows the name in quotes with U+202E escaped |

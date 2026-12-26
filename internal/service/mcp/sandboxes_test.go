@@ -79,6 +79,8 @@ func (h *sandboxHostStub) Check(context.Context) error {
 	return nil
 }
 
+func (h *sandboxHostStub) Unsupported() error { return nil }
+
 type workerHostStub struct {
 	frontendapi.WorkerSandboxHost
 	host *sandboxHostStub

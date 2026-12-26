@@ -54,6 +54,9 @@ type ServerSandboxHost interface {
 	// ID returns the ID of the folder of the sandboxes of the host, which
 	// every process that shares the folder reports.
 	ID() (string, error)
+	// Unsupported returns an error when Dagu never starts a sandbox on this
+	// host, whatever the host adds, and nil otherwise.
+	Unsupported() error
 }
 
 // sandboxesPath is the first segment of the paths of the sandbox endpoints.

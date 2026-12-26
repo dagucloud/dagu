@@ -122,13 +122,15 @@ func (a *API) missingSignIns(ctx context.Context, fileName string, dag *ir.DAG) 
 
 // signInUses returns the sandboxed steps of dag that run an agent CLI on
 // the sign-in that Dagu keeps, as far as dag tells without reading a file:
-// those of a run that goes to the host of the server, in a sandbox of the
-// default image, to whose CLI neither a model connection nor the variables
-// of dag give a credential of its own. Dagu adds the CLI to that image, which
-// gives it no variable, and a worker reads its own .env files.
+// those of a run that goes to the host of the server, where Dagu starts
+// sandboxes, in a sandbox of the default image, to whose CLI neither a model
+// connection nor the variables of dag give a credential of its own. Dagu adds
+// the CLI to that image, which gives it no variable, and a worker reads its
+// own .env files.
 func (a *API) signInUses(dag *ir.DAG) []signInUse {
 	if !a.sandboxesOn() || len(dag.BuildErrors) > 0 || dag.NodeRequired ||
-		dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
+		dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) ||
+		a.sandboxes.Unsupported() != nil {
 		return nil
 	}
 	shared := make(variables)

@@ -219,3 +219,17 @@ func TestDAGSignIns_OtherHosts(t *testing.T) {
 		assert.Empty(t, signIns.Missing, file)
 	}
 }
+
+// A server on a host where Dagu never starts a sandbox, as in a container,
+// names no CLI: its runs fail such a step whatever the sign-ins, and a
+// sign-in cannot open there.
+func TestDAGSignIns_Unsupported(t *testing.T) {
+	t.Parallel()
+	host := &unsupportedHost{fakeSandboxHost: newFakeSandboxHost()}
+	server := test.SetupServer(t, test.WithServerOptions(frontend.WithSandboxHost(host)))
+	writeDAG(t, server.Config.Paths.DAGsDir, "agents.yaml", agentDAG("sandbox: true\n", "provider: claude"))
+
+	needs, signIns := signInsOf(t, server, "agents")
+	assert.False(t, needs)
+	assert.Empty(t, signIns.Missing)
+}

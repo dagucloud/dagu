@@ -37,7 +37,8 @@ steps:
 // on its host without a model connection, a credential of its own, or a
 // sign-in, with the host, the step, and whether a connection of that step
 // serves it, and none whose key a .env file of the DAG gives. The details
-// of the DAG say whether it can name one. No sandbox runs.
+// of the DAG say whether it can name one. On a platform where Dagu never
+// starts a sandbox, it names none. No sandbox runs.
 func TestSandboxSignInsBeforeRun(t *testing.T) {
 	t.Parallel()
 
@@ -69,6 +70,12 @@ func TestSandboxSignInsBeforeRun(t *testing.T) {
 	getJSON(t, server, api+"/dags/review/sign-ins", &review)
 	getJSON(t, server, api+"/dags/keyed/sign-ins", &keyed)
 
+	if !sandboxesRun() {
+		require.False(t, details.SandboxSignIns)
+		require.Equal(t, signIns{Host: host, Missing: []missing{}}, review)
+		require.Equal(t, signIns{Host: host, Missing: []missing{}}, keyed)
+		return
+	}
 	require.True(t, details.SandboxSignIns)
 	require.Equal(t, signIns{Host: host, Missing: []missing{{"claude", "review", true}}}, review)
 	require.Equal(t, signIns{Host: host, Missing: []missing{}}, keyed)
