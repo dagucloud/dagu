@@ -27,6 +27,8 @@ type claudeEvent struct {
 	Subtype string `json:"subtype"`
 	// SessionID is the session of the event.
 	SessionID string `json:"session_id"`
+	// CWD is the working directory of the agent, in the event system/init.
+	CWD string `json:"cwd"`
 	// ParentToolUseID is the ID of the call that started the subagent of a
 	// message, or "" for a message of the agent itself.
 	ParentToolUseID string `json:"parent_tool_use_id"`

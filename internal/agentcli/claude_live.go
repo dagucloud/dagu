@@ -19,12 +19,20 @@ import (
 // claudeDetailKeys are the fields of the input of a built-in tool that tell
 // what a call does. A call shows the first that its input has, or else its
 // whole input.
-var claudeDetailKeys = []string{"command", "file_path", "notebook_path", "pattern", "url", "query", "skill", "description"}
+var claudeDetailKeys = []string{"command", claudeFileKey, claudeNotebookKey, "pattern", "url", "query", "skill", "description"}
+
+// The fields that hold the absolute path of a file.
+const (
+	claudeFileKey     = "file_path"
+	claudeNotebookKey = "notebook_path"
+)
 
 // claudeActivities is the Activities of claude.
 func claudeActivities() func(line []byte) []Activity {
 	// The names of the calls that have no result yet, by their ID.
 	calls := map[string]string{}
+	// The working directory of the agent.
+	dir := ""
 	return func(line []byte) []Activity {
 		event, ok := parseClaudeEvent(line)
 		if !ok {
@@ -34,7 +42,10 @@ func claudeActivities() func(line []byte) []Activity {
 		var activities []Activity
 		switch event.Type {
 		case "system":
-			if event.Subtype == "api_retry" {
+			switch event.Subtype {
+			case "init":
+				dir = event.CWD
+			case "api_retry":
 				activities = append(activities, Activity{Kind: ActivityNotice, Text: event.retry()})
 			}
 		case "assistant":
@@ -45,7 +56,7 @@ func claudeActivities() func(line []byte) []Activity {
 				case block.Type == "tool_use" && block.Name != claudeStructuredOutputTool:
 					name := claudeToolLabel(block.Name)
 					calls[block.ID] = name
-					activities = append(activities, Activity{Kind: ActivityCall, Tool: name, Text: claudeCallDetail(block), Nested: nested})
+					activities = append(activities, Activity{Kind: ActivityCall, Tool: name, Text: claudeCallDetail(block, dir), Nested: nested})
 				}
 			}
 		case "user":
@@ -78,8 +89,9 @@ func claudeToolLabel(name string) string {
 	return name
 }
 
-// claudeCallDetail returns what the call of a tool_use block does.
-func claudeCallDetail(block claudeBlock) string {
+// claudeCallDetail returns what the call of a tool_use block does. It names a
+// file below dir, the working directory, by its path from there.
+func claudeCallDetail(block claudeBlock, dir string) string {
 	var input map[string]json.RawMessage
 	if json.Unmarshal(block.Input, &input) != nil || len(input) == 0 {
 		return ""
@@ -87,12 +99,25 @@ func claudeCallDetail(block claudeBlock) string {
 	if !strings.HasPrefix(block.Name, "mcp__") {
 		for _, key := range claudeDetailKeys {
 			var detail string
-			if value, ok := input[key]; ok && json.Unmarshal(value, &detail) == nil {
-				return detail
+			if value, ok := input[key]; !ok || json.Unmarshal(value, &detail) != nil {
+				continue
 			}
+			if key == claudeFileKey || key == claudeNotebookKey {
+				return pathBelow(dir, detail)
+			}
+			return detail
 		}
 	}
 	return string(block.Input)
+}
+
+// pathBelow returns the path of file from dir, or file when it is not below
+// dir. Both can be paths of another system than that of Dagu.
+func pathBelow(dir, file string) string {
+	if rest, ok := strings.CutPrefix(file, dir); ok && dir != "" && len(rest) > 1 && strings.ContainsRune(`/\`, rune(rest[0])) {
+		return rest[1:]
+	}
+	return file
 }
 
 // claudeFailure returns the text of content, the result of a failed call.

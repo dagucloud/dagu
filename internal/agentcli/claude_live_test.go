@@ -23,7 +23,7 @@ func TestClaudeActivities(t *testing.T) {
 		name, line string
 		want       []Activity
 	}{
-		{"Init", `{"type":"system","subtype":"init","mcp_servers":[],"session_id":"s"}`, nil},
+		{"Init", `{"type":"system","subtype":"init","cwd":"/work","mcp_servers":[],"session_id":"s"}`, nil},
 		{"Plain", "Loading tools", nil},
 		{"Retry", `{"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":1099,"error_status":401,"error":"authentication_failed","session_id":"s"}`,
 			[]Activity{{Kind: ActivityNotice, Text: "Model request failed (401 authentication_failed): retry 2 of 10 in 1.1s"}}},
@@ -40,6 +40,12 @@ func TestClaudeActivities(t *testing.T) {
 				{Kind: ActivityCall, Tool: "Write", Text: "/a"},
 				{Kind: ActivityCall, Tool: "github/get_issue", Text: `{"url":"u","n":1}`},
 				{Kind: ActivityCall, Tool: "ask_user"},
+			}},
+		{"Files", `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t7","name":"Read","input":{"file_path":"/work/src/a.go"}},{"type":"tool_use","id":"t8","name":"Read","input":{"file_path":"/workshop/a.go"}},{"type":"tool_use","id":"t9","name":"Bash","input":{"command":"/work/run.sh"}}]},` + session,
+			[]Activity{
+				{Kind: ActivityCall, Tool: "Read", Text: "src/a.go"},
+				{Kind: ActivityCall, Tool: "Read", Text: "/workshop/a.go"},
+				{Kind: ActivityCall, Tool: "Bash", Text: "/work/run.sh"},
 			}},
 		{"Success", `{"type":"user","message":{"content":[{"type":"tool_result","content":"done","tool_use_id":"t2"}]},` + session, nil},
 		{"FailureInBlocks", `{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"<tool_use_error>No issue</tool_use_error>"}],"is_error":true,"tool_use_id":"t3"}]},` + session,

@@ -501,16 +501,17 @@ I look at the tests first.
 [Bash] npm test
 [Bash] failed: Exit code 1 3 tests failed
 Model request failed (429 rate_limit): retry 1 of 10 in 2.4s
-[Edit] /src/parser.ts
+[Edit] src/parser.ts
 [github/create_issue] {"title":"Flaky parser test"}
 ```
 
 - Each message of the agent is there as written, except the reply, with which
   the agent ends and which goes to stdout alone.
 - Each call of a tool is one line: the name of the tool in brackets, then what
-  the call does, such as its command or its file, or else its input. A tool of
-  an MCP server is `server/tool`. A failed call has a second line with the
-  reason. A line longer than 300 characters after the name is cut.
+  the call does, such as its command or its file, or else its input. A file
+  below the working directory has its path from there. A tool of an MCP server
+  is `server/tool`. A failed call has a second line with the reason. A line
+  longer than 300 characters after the name is cut.
 - What a subagent says and does is indented.
 - A model request that the CLI sends again is one line, with the reason.
 - Secrets are hidden as in every log of a step.
