@@ -316,10 +316,9 @@ func removeCopy(dir string) (bool, error) {
 }
 
 // copyName returns the name of the folder of the copy of the programs
-// whose files are files. The list in a list keeps the names of the copies
-// that hosts have.
+// whose files are files.
 func copyName(files []gvisor.File) string {
-	data, err := json.Marshal([]any{files})
+	data, err := json.Marshal(files)
 	if err != nil {
 		// A list of files always marshals.
 		panic(err)
