@@ -150,12 +150,11 @@ step on the host. The exit code of the step is the exit code of its command.
   A namespace created again under the name of a deleted one is another
   namespace, as [Spec 102](102-namespaces.md) says, and has none of its
   sandboxes.
-- Without a name, it uses a sandbox of its DAG run. Steps of the run whose objects
-  are equal once `image` resolves share it, where an object has the default of
-  the host for each of `image`, `cpus`, `memory`, and `disk` that it leaves
-  out, and one without `exclude` the default of the host. Dagu deletes it
-  when the run ends, also when the run fails. A retry of the run starts with a
-  new one.
+- Without a name, it uses a sandbox of its DAG run. Steps of the run share it
+  when their objects are equal once the defaults of the host fill in what each
+  leaves out of `image`, `exclude`, `cpus`, `memory`, and `disk`, and `image`
+  resolves. Dagu deletes it when the run ends, also when the run fails. A retry
+  of the run starts with a new one.
 
 Steps that share a sandbox can run at the same time. They see each other's
 processes and files.
@@ -940,7 +939,7 @@ needs a value, so that a value of the UI needs no restart.
   `default_memory` are at least `64MiB`. `max_cpus` is a whole number, or `0`
   for no limit, and `default_cpus` follows the rule of `cpus`.
   `default_image` is a text that is not empty. `keep_unused` is a duration,
-  such as `336h`, or `0` for never.
+  such as `14d` or `12h`, or `0` for never.
 - A command of Dagu fails at its start on a value that breaks its rule, and
   names the key. The UI refuses such a value too.
 
@@ -971,8 +970,10 @@ that a sandbox without sizes starts on every host.
 ### Disk Space
 
 - Dagu deletes a named sandbox by itself only when `keep_unused` is set: then one
-  that no step and no shell used for that long. It never deletes one for space,
-  and never by default. A sandbox of a run goes with its run.
+  that no step and no shell used for that long. It looks for such sandboxes
+  when it starts or stops a sandbox on the host, so that a host where no
+  sandbox runs deletes none. It never deletes one for space, and never by
+  default. A sandbox of a run goes with its run.
 - Images and builds of CLIs are caches. Dagu deletes an image that no sandbox
   needs, and a build of a CLI that no step or shell holds, when none used it for
   14 days.
@@ -1593,7 +1594,7 @@ two weeks:
 ```yaml
 sandbox:
   max_memory: 24GiB
-  keep_unused: 336h
+  keep_unused: 14d
   default_image: python:3.13
   default_memory: 2GiB
 ```
