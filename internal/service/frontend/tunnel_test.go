@@ -460,3 +460,13 @@ func (noSandboxHost) Stop(context.Context, owner.Namespace, string) error   { re
 func (noSandboxHost) Delete(context.Context, owner.Namespace, string) error { return nil }
 func (noSandboxHost) Check(context.Context) error                           { return nil }
 func (noSandboxHost) Unsupported() error                                    { return nil }
+
+func (noSandboxHost) OpenSignIn(context.Context, namespace.Namespace, string, io.Writer) (terminal.Sandbox, error) {
+	return nil, errors.New("no sandbox opens in this test")
+}
+
+func (noSandboxHost) SignIns(context.Context, owner.Namespace) ([]owner.SignIn, error) {
+	return nil, nil
+}
+
+func (noSandboxHost) SignOut(context.Context, owner.Namespace, string) error { return nil }

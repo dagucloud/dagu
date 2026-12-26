@@ -31,11 +31,14 @@ type Handler struct {
 	sandboxes      *SandboxShells // nil when no session runs in a sandbox
 }
 
-// The query parameters that run the shell of a session in a named sandbox
-// instead of the host: its name, its namespace, the image to make it from
-// if there is none, and the ID of its host, that of the server when absent.
+// The query parameters that run the shell of a session in a sandbox instead
+// of the host: the name of a named sandbox, or the agent CLI whose sign-in
+// runs in a sandbox of its own; its namespace; the image to make a named
+// sandbox from if there is none; and the ID of its host, that of the server
+// when absent.
 const (
 	sandboxParam   = "sandbox"
+	signInParam    = "signIn"
 	namespaceParam = "namespace"
 	imageParam     = "image"
 	hostParam      = "host"
@@ -96,7 +99,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "A terminal in a sandbox needs the permissions write_dags and run_dags of the server", http.StatusForbidden)
 		return
 	case errors.Is(err, errNoSandboxName):
-		http.Error(w, "Missing sandbox name", http.StatusBadRequest)
+		http.Error(w, "Name a sandbox or the agent CLI of a sign-in", http.StatusBadRequest)
+		return
+	case errors.Is(err, errSignInImage):
+		http.Error(w, "A sign-in runs in a sandbox of the default image", http.StatusBadRequest)
 		return
 	case errors.Is(err, namespace.ErrNotFound):
 		http.Error(w, "Namespace not found", http.StatusNotFound)
@@ -175,8 +181,11 @@ var (
 	// server that does not let people write and run DAGs.
 	errSandboxNotAllowed = errors.New("the server allows no shell in a sandbox")
 	// errNoSandboxName is the error of a request for a sandbox without a
-	// name, which never gets a shell of the host instead.
+	// name and without the agent CLI of a sign-in, or with both, which never
+	// gets a shell of the host instead.
 	errNoSandboxName = errors.New("the sandbox has no name")
+	// errSignInImage is the error of a request for a sign-in with an image.
+	errSignInImage = errors.New("a sign-in takes no image")
 	// errNoHostShell is the error of a request for a shell of the host of a
 	// handler without one, or without one through the tunnel.
 	errNoHostShell = errors.New("the terminal runs no shell on the host")
@@ -197,7 +206,7 @@ func (e *sandboxHostError) Unwrap() error { return e.err }
 // through the tunnel unless shellInTunnel.
 func (h *Handler) sandboxTarget(ctx context.Context, r *http.Request) (*sandboxTarget, error) {
 	query := r.URL.Query()
-	if !query.Has(sandboxParam) {
+	if !query.Has(sandboxParam) && !query.Has(signInParam) {
 		_, inTunnel := frontendauth.TunnelClient(ctx)
 		if h.shell == "" || inTunnel && !h.shellInTunnel {
 			return nil, errNoHostShell
@@ -210,9 +219,12 @@ func (h *Handler) sandboxTarget(ctx context.Context, r *http.Request) (*sandboxT
 	if !h.sandboxes.Allowed {
 		return nil, errSandboxNotAllowed
 	}
-	name := query.Get(sandboxParam)
-	if name == "" {
+	name, signIn := query.Get(sandboxParam), query.Get(signInParam)
+	if (name == "") == (signIn == "") {
 		return nil, errNoSandboxName
+	}
+	if signIn != "" && query.Has(imageParam) {
+		return nil, errSignInImage
 	}
 	ns, err := h.sandboxes.Namespace(ctx, query.Get(namespaceParam))
 	if err != nil {
@@ -229,6 +241,7 @@ func (h *Handler) sandboxTarget(ctx context.Context, r *http.Request) (*sandboxT
 		worker:    worker,
 		namespace: ns,
 		name:      name,
+		signIn:    signIn,
 		image:     query.Get(imageParam),
 	}, nil
 }

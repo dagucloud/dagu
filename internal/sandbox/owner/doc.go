@@ -69,6 +69,11 @@
 //	err = cmd.Run()
 //	err = sb.Close()
 //
+// SignInDir, SignIns, SignOut, and DeleteSignIns keep, for each namespace,
+// the folders that hold the credentials with which people signed agent
+// CLIs in. Package sandboxstep gives such a credential to the commands of a
+// CLI alone.
+//
 // # Tests
 //
 // The tests start real sandboxes when DAGU_SANDBOX_TEST is set, and skip

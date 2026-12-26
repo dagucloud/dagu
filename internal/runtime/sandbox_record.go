@@ -107,6 +107,19 @@ func (r *SandboxRecord) Limited(limit string) {
 	}
 }
 
+// NotSignedIn records an agent CLI that said that it has no sign-in and no
+// key, once.
+func (r *SandboxRecord) NotSignedIn(cli string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !slices.Contains(r.record.NotSignedIn, cli) {
+		r.record.NotSignedIn = append(r.record.NotSignedIn, cli)
+	}
+}
+
 func (r *SandboxRecord) snapshot() *ir.NodeSandbox {
 	r.mu.Lock()
 	defer r.mu.Unlock()

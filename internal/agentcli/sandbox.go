@@ -29,6 +29,58 @@ type Sandbox struct {
 	// KeyEnv is the variable in which the CLI finds its API key, which the
 	// error of a CLI without a sign-in names. It is set with NotSignedIn.
 	KeyEnv string
+	// CredentialEnv names the other variables by which a step gives the
+	// CLI a credential of its own instead of a sign-in: a token, or the
+	// choice of a provider of the model that has credentials of its own.
+	CredentialEnv []string
+	// SignIn is how a person signs the CLI in once for the steps of a
+	// namespace on a host, or nil for a CLI that a person signs in inside a
+	// named sandbox. It is set with NotSignedIn.
+	SignIn *SignIn
+}
+
+// SignIn is how a person signs a CLI in once for the steps of a namespace on
+// a host, and how a command of the CLI in a sandbox finds that sign-in
+// (Spec 117, "Agents"). Dagu keeps the credential alone in a folder of the
+// host. The CLI keeps its settings, sessions, and other state in the
+// sandbox, as it does with a key.
+type SignIn struct {
+	// Files are the names of the files of the credential in the folder of
+	// the sign-in, which holds a sign-in while it has each of them.
+	Files []string
+	// Env names the variable by which the CLI finds the folder of its
+	// credential apart from its other files. A command gets it with the
+	// folder of the sign-in.
+	Env string
+	// Home names the variable of the folder of a CLI without Env, which
+	// keeps its credential there with its other files, and HomeDir that
+	// folder in HOME while the variable is not set. A command sees each of
+	// Files there as a symbolic link to the file in the folder of the
+	// sign-in, and the CLI writes a credential that it renews through the
+	// link.
+	Home    string
+	HomeDir string
+	// Args sign the CLI in without a browser on the host: it shows a link
+	// to open in a browser anywhere, and then takes the code that the page
+	// shows, or waits until the code that it shows is entered there.
+	Args []string
+}
+
+// CredentialVars returns the variables by which a step gives a CLI with a
+// sign-in a credential of its own: its key, those of CredentialEnv, and
+// those of FolderVars. A command of a step that sets one gets no sign-in
+// that Dagu keeps.
+func (s *Sandbox) CredentialVars() []string {
+	return slices.Concat([]string{s.KeyEnv}, s.CredentialEnv, s.SignIn.FolderVars())
+}
+
+// FolderVars returns the variables by which the CLI finds the folder of its
+// credential: Env, or else Home and HOME.
+func (in *SignIn) FolderVars() []string {
+	if in.Env != "" {
+		return []string{in.Env}
+	}
+	return []string{in.Home, "HOME"}
 }
 
 // UnattendedOptions returns options, the options of an attempt of a CLI in

@@ -242,7 +242,7 @@ func TestSandboxHelp(t *testing.T) {
 
 	want := []string{"check"}
 	if slices.Contains([]string{"linux/amd64", "linux/arm64", "darwin/arm64"}, goruntime.GOOS+"/"+goruntime.GOARCH) && !upgrade.RunningInContainer() {
-		want = append(want, "ls", "rm", "shell", "stop")
+		want = append(want, "ls", "rm", "shell", "sign-in", "sign-out", "stop")
 	}
 	require.Equal(t, want, offeredCommands(t, harness.NewRunner(t).Run("sandbox", "--help")))
 }
@@ -281,6 +281,25 @@ func TestSandboxCommandsNone(t *testing.T) {
 		result.ExpectExitCode(1)
 		result.ExpectStderrContains("sandbox dev: the sandbox does not exist")
 	}
+}
+
+// A host without sign-ins lists each agent CLI that a person can sign in as
+// not signed in, and a sign-out of one fails. A sign-in of a CLI that Dagu
+// does not sign in fails and names those that it does.
+func TestSandboxSignInsNone(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	env := []string{"DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu")}
+	list := dagu.RunWithEnv(env, "sandbox", "sign-in")
+	list.ExpectExitCode(0)
+	list.ExpectStdout("CLI     SIGNED IN\nclaude  no\ncodex   no\n")
+	signOut := dagu.RunWithEnv(env, "sandbox", "sign-out", "claude")
+	signOut.ExpectExitCode(1)
+	signOut.ExpectStderrContains("claude has no sign-in")
+	unknown := dagu.RunWithEnv(env, "sandbox", "sign-in", "amp")
+	unknown.ExpectExitCode(1)
+	unknown.ExpectStderrContains(`"amp" is no agent CLI that Dagu signs in; these are claude, codex`)
 }
 
 // On an install of Dagu that does not carry the programs of sandboxes, here

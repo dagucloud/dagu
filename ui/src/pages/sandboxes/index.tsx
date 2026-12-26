@@ -71,6 +71,7 @@ import {
   useCreateSandbox,
 } from './paths';
 import { type PendingAction, SandboxActionDialog } from './SandboxActionDialog';
+import { SignIns } from './SignIns';
 import {
   KeptBadge,
   NamespaceBadge,
@@ -93,7 +94,8 @@ export const FIRST_SANDBOX_YAML = `steps:
  * the server show at once, and those of a worker when it answers. It reads
  * them when it opens, when the user refreshes, and after a stop or a
  * deletion, and never polls. On a host where Dagu never starts a sandbox, it
- * offers neither a new sandbox nor the YAML of a first one.
+ * offers neither a new sandbox nor the YAML of a first one. Below, it
+ * lists the sign-ins of agent CLIs of the selected namespace on each host.
  */
 export default function SandboxesPage(): React.ReactElement {
   const { t, ts } = useI18n();
@@ -245,6 +247,14 @@ export default function SandboxesPage(): React.ReactElement {
         />
       )}
       {content}
+      <SignIns
+        remoteNode={remoteNode}
+        namespace={namespacesOn ? selected : ''}
+        serverSupported={supported}
+        serverReady={serverReady}
+        workers={workers}
+        reads={reads}
+      />
       <SandboxActionDialog
         pending={pending}
         remoteNode={remoteNode}

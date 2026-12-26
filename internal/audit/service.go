@@ -36,10 +36,14 @@ func (s *Service) Query(ctx context.Context, filter QueryFilter) (*QueryResult, 
 	return s.store.Query(ctx, filter)
 }
 
-// TerminalSandbox is the named sandbox that a terminal runs its shell in.
+// TerminalSandbox is the sandbox that a terminal runs its shell in: a named
+// one, or one of its own for the sign-in of an agent CLI.
 type TerminalSandbox struct {
 	Namespace string
-	Name      string
+	// Name is the name of a named sandbox, and SignIn the agent CLI of a
+	// sign-in; one of them is set.
+	Name   string
+	SignIn string
 	// Image is what the sandbox is made from if there is none, or empty.
 	Image string
 	// Host is the ID of the host of a worker that has the sandbox, and
@@ -55,8 +59,9 @@ func (s *Service) LogTerminalConnectionStart(ctx context.Context, userID, userna
 	fields := map[string]string{"connection_id": connectionID}
 	if sandbox != nil {
 		fields["namespace"] = sandbox.Namespace
-		fields["sandbox"] = sandbox.Name
-		for key, value := range map[string]string{"image": sandbox.Image, "host": sandbox.Host, "worker": sandbox.Worker} {
+		for key, value := range map[string]string{
+			"sandbox": sandbox.Name, "sign_in": sandbox.SignIn, "image": sandbox.Image, "host": sandbox.Host, "worker": sandbox.Worker,
+		} {
 			if value != "" {
 				fields[key] = value
 			}

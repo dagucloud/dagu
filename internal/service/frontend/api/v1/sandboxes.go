@@ -39,6 +39,12 @@ type SandboxHost interface {
 	// *sandbox.HostError that says what it lacks, or another error when
 	// the check failed.
 	Check(ctx context.Context) error
+	// SignIns returns, for each agent CLI that a person can sign in,
+	// whether it has a sign-in for ns.
+	SignIns(ctx context.Context, ns owner.Namespace) ([]owner.SignIn, error)
+	// SignOut deletes the sign-in of the agent CLI cli for ns. It returns
+	// an error that wraps owner.ErrNotFound when there is none.
+	SignOut(ctx context.Context, ns owner.Namespace, cli string) error
 }
 
 // ServerSandboxHost manages the named sandboxes of the host that the server
@@ -466,16 +472,23 @@ func (a *API) DeleteSandbox(ctx context.Context, request api.DeleteSandboxReques
 }
 
 // auditSandboxAction audits action on the sandbox called name, which err
-// ended, and returns the API error of err. The audit log has an action
-// that was done, and one whose answer the worker lost as of an unknown
-// outcome, since the worker may have done it. Its entry names the host and
-// the worker of a sandbox of a worker.
+// ended, and returns the API error of err, as auditHostAction does.
 func (a *API) auditSandboxAction(ctx context.Context, action, name string, host *string, worker string, err error) error {
+	return a.auditHostAction(ctx, action, map[string]any{"sandbox": name}, host, worker, err,
+		func(err error) error { return sandboxError(name, err) })
+}
+
+// auditHostAction audits action on the sandboxes of a host with details,
+// which err ended, and returns the API error that apiError gives for err.
+// The audit log has an action that was done, and one whose answer the
+// worker lost as of an unknown outcome, since the worker may have done it.
+// Its entry names the host and the worker of an action on the host of a
+// worker.
+func (a *API) auditHostAction(ctx context.Context, action string, details map[string]any, host *string, worker string, err error, apiError func(error) error) error {
 	lost := errors.Is(err, ErrSandboxAnswerLost)
 	if err != nil && !lost {
-		return sandboxError(name, err)
+		return apiError(err)
 	}
-	details := map[string]any{"sandbox": name}
 	if worker != "" {
 		details["host"] = *host
 		details["worker"] = worker
@@ -486,7 +499,7 @@ func (a *API) auditSandboxAction(ctx context.Context, action, name string, host 
 	// A caller that left once the worker had the action is audited too.
 	a.logAudit(context.WithoutCancel(ctx), audit.CategorySandbox, action, details)
 	if lost {
-		return sandboxError(name, err)
+		return apiError(err)
 	}
 	return nil
 }

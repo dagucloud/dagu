@@ -47,20 +47,23 @@ var (
 var shellSignals = []os.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP}
 
 // Sandbox returns the command group that checks this host for sandboxes,
-// and lists, opens, stops, and deletes its named sandboxes (Spec 117,
-// "Commands"). Its summary says that sandboxes are in beta. Where this dagu
-// never starts a sandbox, as on Windows, the group offers check alone, which
-// says why. The other commands are left out of the help there, and still
-// answer as on any host.
+// lists, opens, stops, and deletes its named sandboxes, and signs agent CLIs
+// in for them (Spec 117, "Commands"). Its summary says that sandboxes are in
+// beta. Where this dagu never starts a sandbox, as on Windows, the group
+// offers check alone, which says why. The other commands are left out of
+// the help there, and still answer as on any host.
 func Sandbox() *cobra.Command {
 	cmd := NewCommand(&cobra.Command{
 		Use:   "sandbox",
-		Short: "Check this host for sandboxes, and list, open, stop, and delete them (beta)",
+		Short: "Check this host for sandboxes, manage them, and sign agent CLIs in (beta)",
 		Args:  cobra.NoArgs,
 	}, nil, func(ctx *Context, _ []string) error {
 		return ctx.Command.Help()
 	})
-	manage := []*cobra.Command{sandboxLsCommand(), sandboxShellCommand(), sandboxStopCommand(), sandboxRmCommand()}
+	manage := []*cobra.Command{
+		sandboxLsCommand(), sandboxShellCommand(), sandboxStopCommand(), sandboxRmCommand(),
+		sandboxSignInCommand(), sandboxSignOutCommand(),
+	}
 	if owner.Unsupported() != nil {
 		cmd.Short = "Say whether this host can run sandboxes (beta)"
 		for _, c := range manage {
@@ -77,7 +80,7 @@ func Sandbox() *cobra.Command {
 // takes one that the registry of this host does not hold.
 func findsSandboxNamespace(commandName string) bool {
 	switch commandName {
-	case "sandbox ls", "sandbox shell", "sandbox stop", "sandbox rm":
+	case "sandbox ls", "sandbox shell", "sandbox stop", "sandbox rm", "sandbox sign-in", "sandbox sign-out":
 		return true
 	default:
 		return false
@@ -361,11 +364,11 @@ person opened a shell in it.
 
 The shell finds the agent CLIs that Dagu downloaded on this host, after the
 programs of the image. A command that is the program of an agent CLI whose build
-Dagu knows, such as claude, gets that build when the sandbox lacks the CLI, as a
+Dagu knows, such as copilot, gets that build when the sandbox lacks the CLI, as a
 step does, so that a person can sign the CLI in, also before a step used the
 sandbox:
 
-  dagu sandbox shell dev -- claude`,
+  dagu sandbox shell dev -- copilot`,
 		Args: sandboxShellArgs,
 	}, []commandLineFlag{sandboxImageFlag}, runSandboxShell)
 }
@@ -399,31 +402,42 @@ func runSandboxShell(ctx *Context, args []string) error {
 		return fmt.Errorf("open sandbox %s: %w", sandboxLabel(ctx, ns, false, name), err)
 	}
 	defer func() { _ = sb.Close() }()
-	err = runShell(ctx, sb, args[1:], os.Stdin, os.Stdout, os.Stderr)
-	if exit, ok := errors.AsType[*guest.ExitError](err); ok {
-		// The command told what failed, as on the host.
-		ctx.Command.SilenceErrors = true
-		status := exit.Code
-		if exit.Signal != "" {
-			status = 128 + exit.SignalNumber
-		}
-		return &exitStatusError{code: status, err: err}
-	}
-	return err
+	err = runShell(func(vars []string) (*guest.Cmd, error) {
+		return sb.Shell(ctx, vars, args[1:]...)
+	}, os.Stdin, os.Stdout, os.Stderr)
+	return exitStatusOf(ctx, err)
 }
 
-// runShell runs args, or the shell of root, in sb. It gives the command a
-// terminal when stdin and stdout are terminals, and holds stdin in raw mode
-// until the command ended, and otherwise passes them as they are. It passes
-// on the signals that would end the command on the host.
-func runShell(ctx context.Context, sb *sandboxstep.ShellSandbox, args []string, stdin, stdout, stderr *os.File) error {
+// exitStatusOf returns err, the end of a command in a sandbox that runShell
+// ran, with the exit status of dagu: that of the command, or 128 and the
+// number of the signal that ended it.
+func exitStatusOf(ctx *Context, err error) error {
+	exit, ok := errors.AsType[*guest.ExitError](err)
+	if !ok {
+		return err
+	}
+	// The command told what failed, as on the host.
+	ctx.Command.SilenceErrors = true
+	status := exit.Code
+	if exit.Signal != "" {
+		status = 128 + exit.SignalNumber
+	}
+	return &exitStatusError{code: status, err: err}
+}
+
+// runShell runs the command of a person in a sandbox, which command returns
+// with vars added to its variables. It gives the command a terminal when
+// stdin and stdout are terminals, and holds stdin in raw mode until the
+// command ended, and otherwise passes them as they are. It passes on the
+// signals that would end the command on the host.
+func runShell(command func(vars []string) (*guest.Cmd, error), stdin, stdout, stderr *os.File) error {
 	in, out := int(stdin.Fd()), int(stdout.Fd())
 	tty := term.IsTerminal(in) && term.IsTerminal(out)
 	var vars []string
 	if tty {
 		vars = append(vars, "TERM="+cmp.Or(os.Getenv("TERM"), "xterm-256color"))
 	}
-	cmd, err := sb.Shell(ctx, vars, args...)
+	cmd, err := command(vars)
 	if err != nil {
 		return err
 	}

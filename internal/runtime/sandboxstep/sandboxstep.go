@@ -61,10 +61,14 @@ type Sandbox struct {
 	// is "" for a sandbox of the run.
 	namespace owner.Namespace
 	name      string
-	// host runs the sandbox, and keeps the builds of agent CLIs.
+	// host runs the sandbox, and keeps the builds of agent CLIs and the
+	// sign-ins.
 	host owner.Host
-	// env is the whole environment of a command.
-	env []string
+	// env is the whole environment of a command, and stepEnv the variables
+	// that the DAG gives the step, which env holds after those of the
+	// image.
+	env     []string
+	stepEnv map[string]string
 	// dir is the working directory of the step, and shares are the folders
 	// of the step that a command there sees: dir, the folders of the run,
 	// and the repository of a git worktree.
@@ -144,13 +148,15 @@ func Open(ctx context.Context, log io.Writer, cli string) (_ *Sandbox, err error
 	}
 	img, digest := box.Image()
 	record.Opened(img, digest.String())
+	stepEnv := stepVariables(env.Scope)
 	s := &Sandbox{
 		box:       box,
 		folders:   runtime.SandboxFolders(ctx),
 		namespace: ns,
 		name:      sb.Name,
 		host:      host,
-		env:       commandEnv(box.Env(), stepVariables(env.Scope)),
+		env:       commandEnv(box.Env(), stepEnv),
+		stepEnv:   stepEnv,
 		dir:       env.WorkingDir,
 		shares:    sharesOf(env),
 		early:     early,
@@ -231,10 +237,10 @@ func (s *Sandbox) watch(cmd *guest.Cmd) {
 	}
 }
 
-// SignInCommand returns the command that runs the agent CLI binary in the
+// shellCommand returns the command that runs the agent CLI binary in the
 // sandbox, where a person can sign it in, or "" for a sandbox of the run,
 // which ends with the run. The command runs on the host of Worker.
-func (s *Sandbox) SignInCommand(binary string) string {
+func (s *Sandbox) shellCommand(binary string) string {
 	switch {
 	case s.name == "":
 		return ""

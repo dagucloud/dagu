@@ -301,6 +301,10 @@ type NodeSandbox struct {
 	AllowedBy map[string]string `json:"allowedBy,omitempty"`
 	// Limits names each limit that the sandbox reached: memory or disk.
 	Limits []string `json:"limits,omitempty"`
+	// NotSignedIn names each agent CLI that said that it has no sign-in and
+	// no key, which a person signs in for the namespace on the host of the
+	// sandbox.
+	NotSignedIn []string `json:"notSignedIn,omitempty"`
 }
 
 // Clone returns a copy of s.
@@ -312,6 +316,7 @@ func (s *NodeSandbox) Clone() *NodeSandbox {
 	clone.Refused = slices.Clone(s.Refused)
 	clone.AllowedBy = maps.Clone(s.AllowedBy)
 	clone.Limits = slices.Clone(s.Limits)
+	clone.NotSignedIn = slices.Clone(s.NotSignedIn)
 	return &clone
 }
 

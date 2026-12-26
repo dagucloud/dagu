@@ -17,8 +17,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 )
 
-// SandboxShells lets a session run its shell in a named sandbox of a host
-// (Spec 117, "UI and REST API").
+// SandboxShells lets a session run its shell in a named sandbox of a host,
+// or the sign-in of an agent CLI in a sandbox of its own (Spec 117, "UI and
+// REST API").
 type SandboxShells struct {
 	// Allowed is whether the server lets people write and run DAGs. A shell
 	// runs commands where the steps of DAGs run, as a DAG that a person
@@ -35,20 +36,25 @@ type SandboxShells struct {
 	Namespace func(ctx context.Context, name string) (namespace.Namespace, error)
 }
 
-// Sandboxes opens the named sandboxes of a host for shells.
+// Sandboxes opens the sandboxes of a host for the shells of sessions.
 type Sandboxes interface {
 	// OpenShell opens the sandbox called name of ns for a shell. If there
 	// is none, it makes one from image, or from the default image when
 	// image is empty. It writes what it does meanwhile to log.
 	OpenShell(ctx context.Context, ns namespace.Namespace, name, image string, log io.Writer) (Sandbox, error)
+	// OpenSignIn opens a sandbox of its own, from the default image, whose
+	// shell signs the agent CLI cli in for ns. Close deletes it. It writes
+	// what it does meanwhile to log.
+	OpenSignIn(ctx context.Context, ns namespace.Namespace, cli string, log io.Writer) (Sandbox, error)
 }
 
 // Sandbox is a sandbox that a shell uses until Close.
 type Sandbox interface {
 	// StartShell starts the shell of a person, as "dagu sandbox shell"
-	// does, on a terminal of size, with stdin as its input and stdout as
-	// its output. vars, such as TERM, add to its variables. The shell ends
-	// when ctx does.
+	// does, or the sign-in of the CLI of a sandbox of OpenSignIn, on a
+	// terminal of size, with stdin as its input and stdout as its output.
+	// vars, such as TERM, add to its variables. The shell ends when ctx
+	// does.
 	StartShell(ctx context.Context, vars []string, size guest.TerminalSize, stdin io.Reader, stdout io.Writer) (Shell, error)
 	Close() error
 }
@@ -68,15 +74,19 @@ type Shell interface {
 // sandboxShellTerm names the terminal of the UI, that of xterm.js.
 const sandboxShellTerm = "TERM=xterm-256color"
 
-// sandboxTarget is the named sandbox that a session runs its shell in.
+// sandboxTarget is the sandbox that a session runs its shell in: a named
+// one, or one of its own for the sign-in of an agent CLI.
 type sandboxTarget struct {
 	sandboxes Sandboxes
 	// host is the ID of the host of the sandbox, and worker the worker that
 	// answers for it; both are empty for the host of the server.
 	host, worker string
 	namespace    namespace.Namespace
-	name         string
-	image        string
+	// name is the name of a named sandbox, and image the image to make it
+	// from, or signIn is the agent CLI of a sign-in.
+	name   string
+	image  string
+	signIn string
 }
 
 // sandboxProcess is a shell in a named sandbox. It opens the sandbox and
@@ -138,7 +148,13 @@ func (t *sandboxTarget) start(ctx context.Context, log io.Writer) *sandboxProces
 // open opens the sandbox of t and starts the shell in it, with stdin as its
 // input.
 func (p *sandboxProcess) open(ctx context.Context, t *sandboxTarget, log io.Writer, stdin io.Reader) (Sandbox, error) {
-	box, err := t.sandboxes.OpenShell(ctx, t.namespace, t.name, t.image, log)
+	var box Sandbox
+	var err error
+	if t.signIn != "" {
+		box, err = t.sandboxes.OpenSignIn(ctx, t.namespace, t.signIn, log)
+	} else {
+		box, err = t.sandboxes.OpenShell(ctx, t.namespace, t.name, t.image, log)
+	}
 	if err != nil {
 		return nil, err
 	}

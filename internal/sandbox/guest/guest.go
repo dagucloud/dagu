@@ -76,6 +76,10 @@ var ErrSetupDone = errors.New("the sandbox ran the setup before")
 // command to see at its host path.
 type Share = wire.Share
 
+// Link is a symbolic link that the files of the sandbox have while a command
+// runs.
+type Link = wire.Link
+
 // TerminalSize is the size of a terminal in characters.
 type TerminalSize = wire.TerminalSize
 
@@ -146,6 +150,11 @@ type Cmd struct {
 	// has there. Start fails where the sandbox has a file or a symbolic
 	// link at one.
 	Hidden []string
+	// Links are symbolic links that the files of the sandbox have while the
+	// command runs, where nothing else is: the programs of the sandbox see
+	// them too, but not where a link to a share leads. Start fails at one
+	// in a share or a hidden folder.
+	Links []Link
 	// Services are the ports of 127.0.0.1 of the host at which Dagu serves
 	// the command. The programs of the sandbox reach each at the same port of
 	// their own 127.0.0.1 while the command runs. A port that is taken in the
@@ -298,8 +307,8 @@ func (c *Cmd) start(ctx context.Context) error {
 	end := func() { _ = c.conn.Close() }
 	stopCommand, stopStart := context.AfterFunc(c.ctx, end), context.AfterFunc(ctx, end)
 	err := c.messages.Write(wire.Start{
-		Args: c.Args, Env: lastEntries(c.Env), Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude, Hidden: c.Hidden, Services: c.Services,
-		Terminal: c.Terminal, NoStdin: c.noStdin(), Setup: c.Setup, GitConfig: c.GitConfig,
+		Args: c.Args, Env: lastEntries(c.Env), Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude, Hidden: c.Hidden, Links: c.Links,
+		Services: c.Services, Terminal: c.Terminal, NoStdin: c.noStdin(), Setup: c.Setup, GitConfig: c.GitConfig,
 	})
 	var m wire.Message
 	if err == nil {
