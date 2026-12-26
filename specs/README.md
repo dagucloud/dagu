@@ -6,9 +6,11 @@ Specs are implemented incrementally. A partial implementation must add black-box
 
 ## Status
 
-This table describes conformance status.
-`Not implemented` means the spec documents target conformance behavior.
-It must not be treated as product behavior until implementation catches up.
+This table describes conformance status:
+
+- `Implemented`: Dagu does what the spec says, except for its [known gaps](#known-gaps).
+- `Partially implemented`: the conformance tests cover only a part of the spec, or Dagu lacks a part of it. The known gaps say what Dagu lacks.
+- `Not implemented`: the spec documents target conformance behavior. It must not be treated as product behavior until implementation catches up.
 
 | Spec | Status |
 | --- | --- |
@@ -116,13 +118,40 @@ It must not be treated as product behavior until implementation catches up.
 | [117: Sandboxed Steps](117-sandbox.md) | Implemented, in beta |
 | [118: Step Holds](118-step-hold.md) | Implemented |
 
+## Known gaps
+
+Here, Dagu does not yet do what a spec says. The list is not complete.
+
+| Spec | What Dagu does instead |
+| --- | --- |
+| [002](002-yaml-schema.md), [057](057-redis.md) | In a DAG with `redis` in its root, a step with `run` is taken for a Redis step and fails. |
+| [003](003-value-resolution.md) | A reference without a value in `working_dir` of a step becomes empty. The step can then run in the parent folder. |
+| [007](007-value-resolution-steps.md) | A child run in the process of its parent can read the outputs of the parent's steps. |
+| [013](013-step-run.md) | `dagu validate` accepts `shell_args` without `shell`, and `shell: direct`. The key `default_shell` of the configuration has no effect on a run that `dagu start` starts. |
+| [018](018-parallel-and-foreach.md) | A `parallel` step that reaches its `timeout_sec` ends `partially_succeeded` when a child run has finished, and so does one with a child DAG that does not exist. A `router.route` step in a `foreach` body runs all routes. |
+| [020](020-mcp-server.md) | A failed `resources/read` returns a JSON-RPC error in place of the error object. While namespaces are on, it ignores some wrong parameters. While they are off, it takes parameters only for the lists of DAGs and runs and for the log of a child run. `dagu_read` has none of these gaps. |
+| [023](023-preconditions.md) | With `action: exec`, a command condition is never met. An error in a condition of a step ends the run as `aborted`, and stops independent steps. |
+| [040](040-router-route.md) | With `continue_on`, a value that is no number does not fail a step with a `num:` route. |
+| [059](059-chat-completion.md), [090](090-agent-tools.md), [091](091-agent-node.md), [106](106-dag-outputs.md) | A DAG as a tool does not return the values of `outputs.write` to the model. |
+| [064](064-dry-run-step-checks.md) | `dagu dry` calls the model of a DAG with `type: agent`, and repeats a step with `repeat_policy`. |
+| [077](077-xlsx.md) | A whole number without quotes, such as `1000` in `where`, does not match a text such as `1,000`. The text `"1000"` does. |
+| [083](083-continuous-runs.md) | A step on a worker has no history, and its log has no limit. The log API takes no time parameters. When the timeout of the DAG ends the step, the log lacks the output of the last execution. |
+| [090](090-agent-tools.md) | `tool_for` is an unknown field. Canvas has no slots for the tools of a handler. |
+| [093](093-model-connections.md) | The step status lacks the connection, the effort level and the version of the CLI. The run page does not offer Rotate after `key_rejected`. The Connections page does not name the DAGs that use a connection. |
+| [094](094-ai-gateway.md) | The keys `ai.relay.*` do not exist. |
+| [095](095-mcp-servers.md) | The editor does not warn about tools outside `unattended`. The row of a connection with a fixed token does not list its DAGs. |
+| [098](098-mcp-call.md) | The MCP server gets no `notifications/cancelled`. |
+| [102](102-namespaces.md) | The Namespaces page cannot end the record of a file that runs in place, and does not list the settings to add to the base config. |
+| [107](107-connections.md) | `dagu connection --notifications` does not exist. The editor does not warn when `http.request` or a mail step uses an app with `agent`. |
+| [115](115-mcp-sync-tool.md) | `publish` fails with `unauthorized`, not with `push_off`, while publishing is off. |
+
 **Writing guidelines:**
 
 - Describe observable behavior in a way that cannot be misinterpreted.
 - Write specs as observable contracts, not explanations of implementation.
 - Keep each file focused on one topic.
 - Keep each spec scoped to one owner and explicitly say what it does not define.
-- Keep implementation state in the table above, not in the specs.
+- Keep implementation state in the tables above, not in the specs.
 - Every numbered spec must include a `Scope` section.
 - Name numbered specs with numeric prefixes to show reading order, such as `001-language.md`.
 - Define observable behavior, errors, side effects, and lifecycle effects.
