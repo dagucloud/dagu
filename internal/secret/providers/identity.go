@@ -140,13 +140,14 @@ func (i Identities) provider(ctx context.Context, named ir.Identity) (string, er
 
 // refusal is the error of a provider that gives token's bearer no access. It
 // shows the provider's message on one line, and then what the provider must
-// hold to accept the token. The provider can echo the token, so the message
-// masks it.
+// hold to accept the token and how to find out more. The provider can echo the
+// token, so the message masks it.
 func refusal(token *identity.Token, err error) error {
 	message := strings.Join(strings.Fields(err.Error()), " ")
 	message = masking.NewValueMasker([]string{token.Value}).MaskString(message)
 	message = strings.TrimSuffix(stringutil.TruncUTF8Bytes(message, maxRefusalBytes), ".")
-	return &refusalError{message: message + ". " + token.RequiredTrust(), err: err}
+	return &refusalError{message: message + ". " + token.RequiredTrust() +
+		" To find out more, test the identity with 'dagu identity test', or with Test on the DAG's page.", err: err}
 }
 
 // refusalError shows message in place of err's text, which can hold a token.

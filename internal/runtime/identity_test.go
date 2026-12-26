@@ -325,6 +325,7 @@ func TestIdentityEndsWithAttempt(t *testing.T) {
 			assert.Contains(t, stderr, "identity: aws "+identityRoleARN+
 				" got a token with iss=https://dagu.example.com sub=server:default:team/etl aud=sts.amazonaws.com. If it was refused: The trust policy of")
 			assert.Contains(t, stderr, "identity: vault "+vault.URL+"/jwt/etl ")
+			assert.Equal(t, 1, strings.Count(stderr, "'dagu identity test'"), stderr)
 		})
 	}
 }

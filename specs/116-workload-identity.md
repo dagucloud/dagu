@@ -601,18 +601,24 @@ issuer, with the discovery document `<issuer>/.well-known/openid-configuration`.
   once: after five seconds, or a failure, the run goes on and logs a warning,
   and the next run tries again. For a run on a worker, the coordinator sends the
   keys and logs the warning.
-- A [test of an identity](#testing-an-identity) does the same before it mints.
-  The server then repeats a failed request, as below.
 - A [setup](#setup-documents) does the same before it returns the documents,
   except for Google Cloud and Vault, whose setup holds the keys.
+- A [test of an identity](#testing-an-identity) sends the keys before it mints,
+  whatever Dagu Cloud answered to them before, and says why that failed. When it
+  succeeds, Dagu Cloud serves exactly the published keys. The server then repeats
+  a failed request, as below.
 - The request holds the license ID, the server ID, and the public keys, and is
   authenticated by the license's credentials. It never holds a private key.
 - The server repeats a failed request of its own, with waits that grow to five
   minutes, until Dagu Cloud accepts it. Minting never waits for it.
 - A refusal for the license, the server ID, or the keys is not repeated, nor
   is a request while the server is not connected. The server logs an error,
-  and sends the keys again when it starts, and when they or the license
-  change. No run sends refused keys again.
+  and sends the keys again when it starts, when they or the license change, and
+  for a test of an identity. No run sends refused keys again.
+- The last answer counts. Dagu Cloud stops serving keys that it accepted while
+  the server is not connected or its license is revoked, so a refusal of the
+  same keys replaces their acceptance. A request without an answer changes
+  nothing.
 - Dagu Cloud keeps an issuer for the workspace that published keys under it
   first. It refuses the keys of a server that is connected to another one.
 - Dagu Cloud answers what it serves. When its issuer or keys differ from the
@@ -759,7 +765,7 @@ Both endpoints need the admin role, and return the same state:
 | `serverId` | The server ID |
 | `issuer` | The [issuer](#issuer), also while the server is not connected to Dagu Cloud. Absent when the server ID or `license.cloud_url` gives none |
 | `keys` | The published keys, each with `kid`, `state`, and `createdAt`. A `next` key has `activatableAt`, except while Dagu Cloud lacks the key, and a `retired` one has `retiredAt` |
-| `cloudUpload` | How the published keys stand at [Dagu Cloud](#dagu-cloud): `acknowledgedAt`, when it accepted them, or `error`, why the last upload failed. With neither, the upload is under way. Absent before the first key, and while the server signs no token |
+| `cloudUpload` | How the published keys stand at [Dagu Cloud](#dagu-cloud): `acknowledgedAt`, when it accepted them, unless it refused them since, or `error`, why the last upload failed. With neither, the upload is under way. Absent before the first key, and while the server signs no token |
 | `error` | Why the server signs no token now, such as that it is not [connected](#connection) |
 | `trustBoundary` | The trust boundary, as a sentence |
 
@@ -905,6 +911,14 @@ The answer is 200, also for a trade that fails:
   later, when AWS or Azure, which read the keys at the issuer, refuses the token
   and the key that signs is less than an hour old. No other failure gets this
   note.
+- When the server could not [send its keys](#dagu-cloud) just before, the notes
+  say why instead, whatever the age of the key, and that the provider refuses
+  every token while Dagu Cloud lacks the keys. Dagu Cloud can still have them, as
+  in a short outage. A test of an `oidc` identity, whose token is not traded,
+  also gets this note.
+- Why the keys were not sent can name files of the server, so only an admin reads
+  it, and nobody while an external policy decides. Another caller reads that an
+  admin finds the reason with the same test, or in the server's log.
 - They also say that a Vault token could not be revoked. The test still passes.
 - `dagu identity test` prints the claims and the principal, or the error and the
   trust. It fails when the trade fails, and the error names the
@@ -1014,7 +1028,8 @@ Errors:
 - An identity connection of another provider than the secret's fails the run.
 - When a provider refuses the token, the run fails before its first step. The
   error holds the provider's message and what the trust must hold, with the
-  token's `iss`, `sub`, and `aud`, and never the token. For a `gcp` identity
+  token's `iss`, `sub`, and `aud`, and never the token. It also says that a
+  [test](#testing-an-identity) finds out more. For a `gcp` identity
   without `service_account`, a refused read gives this error too, since Google
   accepts every subject that the pool provider accepts.
 
@@ -1180,9 +1195,10 @@ fails when it needs the managed host.
 - When the process of a step fails, the step's log ends with one line for each
   identity. It names the target, `iss`, `sub`, and `aud`, and says what the
   target must hold to accept the token. Dagu does not know why the process
-  failed, so the line does not say that the target refused. A canceled step
-  has no such line.
-- When the Vault login fails, the line is there too, and the error of the step
+  failed, so the line does not say that the target refused. One more line, for
+  all identities together, says that a [test](#testing-an-identity) finds out why
+  a provider refuses a token. A canceled step has no such lines.
+- When the Vault login fails, the lines are there too, and the error of the step
   has Vault's message.
 
 ### Setup Documents
