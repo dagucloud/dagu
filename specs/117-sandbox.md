@@ -495,9 +495,12 @@ Neither the sandbox nor the working directory keeps a file of them:
   folder where it reads its sessions. They hide what else the CLI keeps in that
   folder, such as the memory that claude keeps of a project, and what a turn adds
   there beside the conversation ends with it.
+  If that folder lies in one that the step shares, Dagu makes it there, and it
+  stays there without files.
 - The skills of an attempt are at `/run/dagu/skills` while the CLI runs, where the
   prompt names them. claude also gets the folder with `--add-dir`, by which it
-  finds them as skills of its own.
+  finds them as skills of its own, but not on a connection, where it loads none
+  of a project on the host either.
 - The installer of skills from GitHub runs on the host. It gets the host, proxy,
   certificate, and npm settings of the Dagu process, not those of the step, whose
   variables are for the sandbox. It installs a skill again for each attempt.

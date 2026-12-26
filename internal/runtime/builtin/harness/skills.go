@@ -110,13 +110,15 @@ func (e *harnessExecutor) skillsDir() (dir, cliDir string, err error) {
 }
 
 // skillInstallerEnvs returns the variables that decide how the skills
-// installer runs on this host. A step in a sandbox decides none: its
-// variables, such as PATH, are for the sandbox.
+// installer runs on this host. A step in a sandbox decides none, since its
+// variables, such as PATH, are for the sandbox: the installer gets those of
+// the Dagu process, with the tools that Dagu provides for it.
 func (e *harnessExecutor) skillInstallerEnvs(ctx context.Context) map[string]string {
 	if e.sandbox == nil {
 		return runtime.AllEnvsMap(ctx)
 	}
-	return runtime.GetEnv(ctx).Scope.Only(cmnvalue.EnvSourceOS, cmnvalue.EnvSourceTools).ToMap()
+	tools := runtime.GetEnv(ctx).Scope.AllBySource(cmnvalue.EnvSourceTools)
+	return cmnvalue.NewEnvScope(nil, true).WithEntries(tools, cmnvalue.EnvSourceTools).ToMap()
 }
 
 // configureSkillProvider checks that the provider of an attempt can take the

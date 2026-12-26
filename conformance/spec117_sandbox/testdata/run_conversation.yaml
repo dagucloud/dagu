@@ -5,7 +5,10 @@ params:
 env:
   - PATH: ${STUBS}:/usr/local/bin:/usr/bin:/bin
 steps:
+  # The CLI has its configuration in a folder that the sandbox shares.
   - id: plan
+    env:
+      - HOME: ${DAG_RUN_WORK_DIR}/home
     action: harness.run
     with: { provider: claude, prompt: Plan the change., conversation: main, skills: [release-notes] }
   - id: implement

@@ -94,7 +94,7 @@ func TestSkillToolsStayOnHost(t *testing.T) {
 	got := stepVariables(scope)
 	assert.Equal(t, "/dag/bin", got["PATH"])
 	assert.NotContains(t, got, tools.EnvManifest)
-	assert.Equal(t, "/node/bin", scope.Only(cmnvalue.EnvSourceOS, cmnvalue.EnvSourceTools).ToMap()["PATH"])
+	assert.Equal(t, "/node/bin", scope.AllBySource(cmnvalue.EnvSourceTools)["PATH"])
 }
 
 // The shared paths come from Dagu. A step, or a .env file that a sandbox

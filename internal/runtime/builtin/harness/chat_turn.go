@@ -337,10 +337,10 @@ func realDir(dir string) (string, error) {
 }
 
 // placeInSandbox is place for a CLI that runs in a sandbox. The files are in a
-// folder of the attempt of files on this host: that of the CLI's config when
-// it holds them, or else a private one, which the CLI finds through the shares
-// that placeInSandbox returns. So the sandbox keeps nothing of the
-// conversation.
+// private folder of the attempt of files on this host, which the CLI finds
+// through the shares that placeInSandbox returns. So the sandbox keeps nothing
+// of the conversation, and no program of it can lead Dagu to another folder of
+// this host with a link.
 func (t *chatTurn) placeInSandbox(ctx context.Context, env []string, workDir string, files *attemptFiles) ([]owner.Share, error) {
 	if t == nil {
 		return nil, nil
@@ -348,9 +348,6 @@ func (t *chatTurn) placeInSandbox(ctx context.Context, env []string, workDir str
 	placement, err := t.adapter.Place(env, workDir)
 	if err != nil {
 		return nil, fmt.Errorf("chat: place the conversation: %w", err)
-	}
-	if attempt := files.holding(placement.Dir); attempt != "" {
-		return nil, t.fill(ctx, agentturn.Files{Dir: placement.Dir, StateDir: placement.StateDir, AttemptDir: attempt})
 	}
 	private, err := files.newDir(files.prefix + "chat-")
 	if err != nil {

@@ -44,6 +44,9 @@ const (
 	endRunTimeout = time.Minute
 	// excludedDirMode is the mode of an excluded folder that Dagu creates.
 	excludedDirMode = 0o750
+	// mountPointMode is the mode of a folder that Dagu creates for a share in
+	// another one.
+	mountPointMode = 0o700
 )
 
 // errNoNamespace fails a sandboxed step of a run on a worker whose
@@ -159,6 +162,9 @@ func (s *Sandbox) command(ctx context.Context, access owner.Access, args []strin
 	access.Shares = slices.Concat(s.shares, access.Shares)
 	for _, path := range s.tools {
 		access.Shares = append(access.Shares, owner.Share{Path: path, ReadOnly: true})
+	}
+	if err := makeMountPoints(s.folders, access.Shares); err != nil {
+		return nil, err
 	}
 	cmd, err := s.box.Command(ctx, access, args[0], args[1:]...)
 	if err != nil {
@@ -694,6 +700,34 @@ func sharesOf(env runtime.Env) []owner.Share {
 		shares = append(shares, owner.Share{Path: path})
 	}
 	return shares
+}
+
+// makeMountPoints makes the folder at which a sandbox finds each folder of
+// shares that comes from another path of this host, when a share above holds
+// it: the sandbox cannot make one there that this host does not have. The path
+// of the share above follows the rule of folders, and no link below it is
+// followed.
+func makeMountPoints(folders sandbox.Folders, shares []owner.Share) error {
+	for _, share := range shares {
+		if share.Source == "" {
+			continue
+		}
+		var above owner.Share
+		var name string
+		for _, other := range shares {
+			rel, err := filepath.Rel(other.Path, share.Path)
+			if err == nil && rel != "." && filepath.IsLocal(rel) && len(other.Path) > len(above.Path) {
+				above, name = other, rel
+			}
+		}
+		if above.Path == "" {
+			continue
+		}
+		if err := folders.MkdirAllIn(cmp.Or(above.Source, above.Path), name, mountPointMode); err != nil {
+			return fmt.Errorf("make the folder %s, at which the sandbox finds %s: %w", share.Path, share.Source, err)
+		}
+	}
+	return nil
 }
 
 // makeExcluded makes each excluded folder of dir that does not exist, and

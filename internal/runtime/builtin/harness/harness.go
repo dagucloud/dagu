@@ -848,6 +848,8 @@ func (e *harnessExecutor) sandboxProgram(ctx context.Context, cfg providerConfig
 // read-only, the files of the host that the prompt names. The caller sets its
 // standard output.
 func (e *harnessExecutor) sandboxCommand(ctx context.Context, at *cliAttempt, program string, args []string, stdin []byte, stderr io.Writer, turn *chatTurn) (*guest.Cmd, error) {
+	// These are the folders of the attempt so far, so not the private one of
+	// the conversation.
 	access := at.access()
 	env := turn.environ(at.environ(e.sandbox.Env()))
 	conversation, err := turn.placeInSandbox(ctx, env, e.workDir, at.files)
