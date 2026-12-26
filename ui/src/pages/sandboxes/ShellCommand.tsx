@@ -58,6 +58,17 @@ export function ShellCommand({
         values={{ node }}
       />
     );
+  } else if (block === 'no-dag-changes') {
+    why = hostName ? (
+      <I18nTemplate
+        text="The web terminal opens no sandbox while this server does not let people write and run DAGs. On the host {host}, run:"
+        values={{ host: hostName }}
+      />
+    ) : (
+      ts(
+        'The web terminal opens no sandbox while this server does not let people write and run DAGs. On the host of this server, run:'
+      )
+    );
   } else {
     why = hostName ? (
       <I18nTemplate
