@@ -370,6 +370,33 @@ func TestShare(t *testing.T) {
 	})
 }
 
+// A folder lies in a shared folder when it is one or is below one, also on
+// a path through a link of the host, and not when it is above one.
+func TestInShared(t *testing.T) {
+	folders, dir := shared(t)
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o750))
+	host := tempDir(t)
+	require.NoError(t, os.Symlink(dir, filepath.Join(host, "project")))
+
+	for path, want := range map[string]bool{
+		dir:                                   true,
+		filepath.Join(dir, "sub"):             true,
+		filepath.Join(host, "project", "sub"): true,
+		filepath.Dir(dir):                     false,
+		host:                                  false,
+	} {
+		got, err := folders.InShared(path)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, path)
+	}
+
+	// A link that a program of a sandbox can have made is not followed.
+	link := filepath.Join(dir, "home")
+	require.NoError(t, os.Symlink(host, link))
+	_, err := folders.InShared(filepath.Join(link, "x"))
+	requireRefused(t, err, link, dir)
+}
+
 // A program of a sandbox swaps a folder of a shared folder with a link to a
 // folder of the host while the host opens a file below it. The host opens
 // the file of the folder, or fails as the folder moves, but never follows
