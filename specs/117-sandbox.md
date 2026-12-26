@@ -184,7 +184,8 @@ wait too, so that it gets its turn. `exclude` and `setup` are not such settings.
 says.
 
 Images are compared as references. A tag that points to another image later
-changes nothing until the sandbox is deleted.
+changes nothing for a sandbox that exists, nor for a new one while the host has
+the image that the tag named before, as [Images](#images) says.
 
 ### Life of a Sandbox
 
