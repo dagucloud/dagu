@@ -85,8 +85,8 @@ type Status struct {
 	// read. It is empty once Dagu Cloud has them, and before the first answer.
 	Error string
 	// NextActivatableAt is from when the server's next key can sign, since
-	// verifiers know it by then. It is zero without a next key, and while Dagu
-	// Cloud lacks that key.
+	// verifiers know it by then. It is zero without a next key, and until Dagu
+	// Cloud took that key.
 	NextActivatableAt time.Time
 }
 
@@ -138,7 +138,7 @@ type answer struct {
 
 // activatableAt returns from when key can sign for issuer: once Dagu Cloud has
 // served it for as long as a verifier may go on using the keys it read before.
-// It returns the zero time while Dagu Cloud lacks key.
+// It returns the zero time until Dagu Cloud took key.
 func (r record) activatableAt(issuer string, key identity.Key) time.Time {
 	since := r.Since[key.ID]
 	if r.Accepted.Issuer != issuer || since.IsZero() {
