@@ -34,7 +34,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
 // The executor of an agent.run step (Spec 091). The step runs as harness.run
@@ -1131,13 +1130,6 @@ func (a *agentHarness) boxedCommand(ctx context.Context, at *agentAttempt, tw io
 	if at.gateway != nil {
 		access.Services = append(access.Services, at.gateway.Port())
 	}
-	if a.driver != nil && a.driver.SystemDir != "" {
-		empty, err := at.files.newDir(at.files.prefix + "system-")
-		if err != nil {
-			return nil, fmt.Errorf("agent.run: make the empty system folder of the CLI: %w", err)
-		}
-		access.Shares = append(access.Shares, owner.Share{Path: a.driver.SystemDir, Source: empty, ReadOnly: true})
-	}
 	cli := sandboxCLI{
 		args: append([]string{a.program}, at.command.Args...), env: at.cliEnv(ctx, a.sandbox.Env()),
 		stdin: at.command.Stdin, dir: at.in.WorkDir, access: access, stderr: tw,
@@ -1145,6 +1137,9 @@ func (a *agentHarness) boxedCommand(ctx context.Context, at *agentAttempt, tw io
 	cmd, err := a.sandboxCommand(ctx, at.files, cli, at.turn)
 	if err != nil {
 		return nil, err
+	}
+	if a.driver != nil && a.driver.SystemDir != "" {
+		cmd.Hidden = []string{a.driver.SystemDir}
 	}
 	cmd.Stdout = at.spool
 	if cmd.Env, err = agentProcessEnv(a.step.Name, cmd.Args, cmd.Env, runSecrets(ctx), at.files.written); err != nil {

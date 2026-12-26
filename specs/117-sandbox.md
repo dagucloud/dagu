@@ -580,9 +580,11 @@ A sandbox changes where the CLI of `agent.run` runs, not what the step grants it
   neither the working directory nor the folders of the run. Dagu looks for the
   CLI of a provider that `agent.run` drives where these folders are not seen,
   so a CLI that only they hold is not found.
-- A CLI that `agent.run` drives finds an empty folder in place of the folder of
-  the system from which it reads settings, rules, hooks, or skills that no option
-  removes. The other commands of the sandbox see the folder as it is.
+- A CLI that `agent.run` drives finds an empty folder that no program can write
+  to in place of the folder of the system from which it reads settings, rules,
+  hooks, or skills that no option removes. The other commands of the sandbox see
+  the folder as it is. A file or a symbolic link at that path fails the step,
+  and the error names the path.
 
   | Provider | Folder |
   | --- | --- |

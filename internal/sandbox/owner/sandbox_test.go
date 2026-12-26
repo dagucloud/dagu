@@ -227,6 +227,37 @@ func TestReadOnlyShare(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(tools, "added"))
 }
 
+// TestHidden checks that a command sees an empty folder that no program can
+// write to at each hidden path, where the sandbox has a folder or nothing,
+// while the other commands see the folder of the sandbox. A file at a
+// hidden path fails the start, and the error names it.
+func TestHidden(t *testing.T) {
+	requireHost(t)
+	sb := open(t, named("hidden"))
+	defer func() { _ = sb.Close() }()
+	mustSh(t, sb, "mkdir -p /etc/hidden && echo kept > /etc/hidden/settings && touch /etc/in-the-way")
+
+	run := func(hidden ...string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		script := `for dir in "$@"; do ls -A "$dir"; touch "$dir/added"; done; true`
+		cmd, err := sb.Command(ctx, owner.Access{}, "/bin/sh", append([]string{"-c", script, "sh"}, hidden...)...)
+		require.NoError(t, err)
+		var out bytes.Buffer
+		cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr, cmd.Hidden = sb.Env(), "/", &out, &out, hidden
+		err = cmd.Run()
+		return out.String(), err
+	}
+	out, err := run("/etc/hidden", "/etc/made")
+	require.NoError(t, err, out)
+	assert.NotContains(t, out, "settings")
+	assert.Equal(t, 2, strings.Count(out, "Read-only file system"), out)
+	assert.Equal(t, "kept\ngone", mustSh(t, sb, "cat /etc/hidden/settings; ls /etc/hidden/added /etc/made 2>/dev/null || echo gone"))
+
+	_, err = run("/etc/in-the-way")
+	assert.ErrorContains(t, err, "/etc/in-the-way is in the way")
+}
+
 // TestServices checks that a program of the sandbox reaches a service of its
 // command on 127.0.0.1 without the network of the sandbox, and no other port
 // of the host.

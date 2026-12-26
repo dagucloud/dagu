@@ -27,6 +27,7 @@ func TestMessagesRoundTrip(t *testing.T) {
 			Args: []string{"sh", "-c", "echo hi"}, Env: []string{"PATH=/bin"}, Dir: "/work",
 			Shares:    []wire.Share{{Name: "1", Path: "/work"}},
 			Exclude:   []string{"node_modules"},
+			Hidden:    []string{"/etc/claude-code"},
 			Services:  []int{1, 65535},
 			Terminal:  &wire.TerminalSize{Rows: 24, Cols: 80},
 			GitConfig: "[user]\n\tname = \"Ann\"\n",
