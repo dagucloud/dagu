@@ -1792,7 +1792,7 @@ export interface paths {
         };
         /**
          * Retrieve collected outputs from a DAG-run
-         * @description Fetches the outputs.json file containing all step outputs collected during the DAG-run execution. Returns the outputs as a JSON object where keys are the output names (converted from UPPER_CASE to camelCase by default, or custom key if specified) and values are the captured output strings. The results that the DAG declares with root outputs are included under their declared names.
+         * @description Fetches the outputs.json file containing all step outputs collected during the DAG-run execution. Returns the outputs as a JSON object where keys are the output names (converted from UPPER_CASE to camelCase by default, or custom key if specified) and values are the captured output strings. The results that the DAG declares with root outputs are included under their declared names when the DAG-run succeeded or partially succeeded.
          */
         get: operations["getDAGRunOutputs"];
         put?: never;
@@ -9862,7 +9862,7 @@ export interface components {
         DAGRunOutputs: {
             metadata: components["schemas"]["OutputsMetadata"];
             /**
-             * @description Collected step outputs as key-value pairs. String-form output names are converted from UPPER_CASE to camelCase; stdout.outputs, outputs.write, and root outputs keys are preserved. A name declared in root outputs holds only its result. Values are strings in this API response. Empty object if no outputs were captured.
+             * @description Collected step outputs as key-value pairs. String-form output names are converted from UPPER_CASE to camelCase; stdout.outputs, outputs.write, and root outputs keys are preserved. In a succeeded or partially succeeded DAG-run, a name declared in root outputs holds only its result, and is absent when the result is missing or masked. Values are strings in this API response. Empty object if no outputs were captured.
              * @example {
              *       "totalCount": "42",
              *       "resultFile": "/path/to/result.txt",
