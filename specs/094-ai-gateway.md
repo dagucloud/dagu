@@ -816,7 +816,7 @@ Each item has a default. The default applies until the owner decides.
 | The path `GET /responses/{id}`, which some OpenAI clients use | Not served |
 | One audit line for each request. The volume can be high | One line for each request. No sampling and no count |
 | Whether Claude Code needs `count_tokens` and `GET /v1/models` through the gateway | Both served |
-| The connection-warming probe `HEAD /api/hello` that the Claude Code documentation says it sends to its base URL | Refused with `path_not_allowed`, as any request outside the list, with its line in the step log |
+| The connection-warming probe `HEAD /api/hello` that the Claude Code documentation says it sends to its base URL | Answered with 404 without a check of its secret, which it does not carry. The step log does not tell of it, since the CLI ignores the answer |
 | A test of the real Claude Code with an API key, before its adapter lands. The measure below used a subscription token, which Spec 093 now forbids | The measure below |
 | A proxy between a worker and the coordinator that buffers or cuts a stream | The idle timeout and the cancel. A deployment with such a proxy tests it |
 | Which JSON-escaped forms of a secret [Answers](#answers) masks | The forms of a value in a JSON string, and in a JSON string inside another one |

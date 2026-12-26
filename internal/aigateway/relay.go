@@ -180,6 +180,11 @@ func (r *Relay) Close() error {
 	return r.closeErr
 }
 
+// warmUpPath is the path of the HEAD request with which Claude Code opens its
+// connection before it needs it. The request carries no secret, and Claude Code
+// ignores the answer, so it is no failure that the step log would tell.
+const warmUpPath = "/api/hello"
+
 // ServeHTTP checks the form, the Host header and the secret of a request,
 // then passes it to the gateway and streams the answer back.
 func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -188,6 +193,10 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer r.open.Done()
+	if req.Method == http.MethodHead && req.URL.Path == warmUpPath {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
 	// A request with no secret can come from any local process, so its
 	// refusal never becomes the reason of the attempt.
 	if failure := r.check(req); failure != nil {
