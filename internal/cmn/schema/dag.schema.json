@@ -387,7 +387,7 @@
     },
     "sandbox": {
       "$ref": "#/definitions/sandbox",
-      "description": "Sandbox (beta) of every run, harness.run, and agent.run step that runs on this host, lifecycle handlers included. A run step of a DAG with ssh or node: required, a step with nodes, and a harness.run or agent.run step whose provider and fallback entries are all remote agents run without it. A step's own sandbox replaces it, and sandbox: false on a step runs it on the host. Not valid in a base config."
+      "description": "Sandbox (beta) of every run, harness.run, and agent.run step that runs on this host, lifecycle handlers included. A run step of a DAG with ssh or node: required, a step with nodes, and a harness.run or agent.run step whose provider and fallback entries are all remote agents run without it. A step with a container, a harness.run or agent.run step whose provider or a fallback entry is an ACP agent, and a harness.run step with managed: true are errors unless they set sandbox: false. A step's own sandbox replaces it, and sandbox: false on a step runs it on the host. Not valid in a base config."
     },
     "tools": {
       "anyOf": [
