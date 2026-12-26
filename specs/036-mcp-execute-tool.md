@@ -72,7 +72,7 @@ details of each step, and `references`:
 - **Chat step**: a step in which a person talks with an AI agent ([Spec
   114](114-agent-conversations.md#chat-steps)).
 - **Run details**: what `dagu_read` returns for a run with `target: run` ([Spec
-  021](021-mcp-read-tool.md#target-contracts)).
+  021](021-mcp-read-tool.md#run-one-run)).
 - **Worker**: a Dagu process that runs steps on another host.
 
 ## Actions
@@ -530,7 +530,7 @@ These fields replace `subscribe`:
 | --- | --- |
 | `completed` | Whether the run has ended |
 | `status`, `statusLabel` | The last status that Dagu read, if it could read one |
-| `run` | The run details, with the status, the error and the outputs, under the rules of [Spec 021](021-mcp-read-tool.md#target-contracts) |
+| `run` | The run details, with the status, the error and the outputs, under the rules of [Spec 021](021-mcp-read-tool.md#run-one-run) |
 | `workerWait` | Only while the run waits for a worker, as after a [decision](#result-of-a-decision) |
 
 **A run that needs a person.** It makes no progress until someone acts. `run` shows for each waiting step its
@@ -613,7 +613,7 @@ read the same text before with `dagu_read` and `target: upgrade`, as `unavailabl
 in progress, another call fails with `conflict` too.
 
 The result has `action`, `references` and `upgrade`. The last one is the state of the upgrade, as `dagu_read`
-with `target: upgrade` returns it ([Spec 021](021-mcp-read-tool.md#target-contracts)). It is usually
+with `target: upgrade` returns it ([Spec 021](021-mcp-read-tool.md#upgrade)). It is usually
 `downloading` at this moment.
 
 **After the call.** The call returns when the upgrade has started. Dagu then downloads and checks the release,

@@ -28,7 +28,7 @@ Other specs define these neighbouring topics:
 | MCP servers for AI steps, and MCP connections with a fixed token | [Spec 095](095-mcp-servers.md) |
 | Connections that use the identity of the server, such as `aws` | [Spec 116](116-workload-identity.md#identity-connections) |
 | Namespaces, and the GitHub accounts of git sync | [Spec 102](102-namespaces.md) |
-| Reading connections with the MCP tool `dagu_read` | [Spec 021](021-mcp-read-tool.md#target-contracts) |
+| Reading connections with the MCP tool `dagu_read` | [Spec 021](021-mcp-read-tool.md#connections) |
 
 ## Goal
 
