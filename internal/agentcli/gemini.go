@@ -55,6 +55,7 @@ func init() {
 			BridgeMissed:  bridgeUnreached,
 			GatewayMissed: gatewayUnreached,
 			ToolCalls:     streamCalls,
+			SystemDir:     "/etc/gemini-cli",
 		},
 		Sandbox: &Sandbox{
 			Unattended:  map[string]any{"yolo": true},

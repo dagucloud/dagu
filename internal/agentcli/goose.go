@@ -53,6 +53,7 @@ func init() {
 		},
 		Agent: &Driver{
 			Preflight: checkGooseWindows,
+			SystemDir: "/etc/goose",
 			Build:     gooseCommand,
 			Read:      parseGooseStream,
 			System:    true,

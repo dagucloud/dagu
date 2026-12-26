@@ -53,6 +53,7 @@ func init() {
 			BridgeMissed:  bridgeUnreached,
 			GatewayMissed: gatewayUnreached,
 			ToolCalls:     streamCalls,
+			SystemDir:     "/etc/factory",
 		},
 		Sandbox: &Sandbox{
 			// droid exec reads but changes nothing without an option, and

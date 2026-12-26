@@ -39,6 +39,7 @@ func init() {
 			Deliver:     copilotDeliver,
 		},
 		Agent: &Driver{
+			SystemDir:     "/etc/github-copilot",
 			Build:         copilotCommand,
 			Read:          parseCopilotStream,
 			Watch:         copilotWatch,
