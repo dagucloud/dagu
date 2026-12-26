@@ -216,10 +216,7 @@ func sandboxSize(value any) (int64, error) {
 type sandboxResolver struct {
 	dag   *ir.DAG
 	named map[string]*ir.Sandbox
-	// inheritConnection reports that a harness.run attempt without a
-	// connection takes llm.connection, as under ai.require_connections.
-	inheritConnection bool
-	errs              ir.ErrorList
+	errs  ir.ErrorList
 }
 
 // resolveSandboxes gives the DAG its sandbox and each step the sandbox that it
@@ -242,11 +239,7 @@ func (s *dagBuildState) resolveSandboxes() {
 		return
 	}
 	steps := sandboxSteps(s.result)
-	r := &sandboxResolver{
-		dag:               s.result,
-		named:             map[string]*ir.Sandbox{},
-		inheritConnection: config.GetConfig(s.ctx.ctx).AI.RequireConnections,
-	}
+	r := &sandboxResolver{dag: s.result, named: map[string]*ir.Sandbox{}}
 	r.describe(sandboxKey, described)
 	for _, ts := range steps {
 		r.describe(ts.path+"."+sandboxKey, ts.step.Sandbox)
@@ -423,10 +416,6 @@ func (r *sandboxResolver) refusal(step *ir.Step) string {
 		return "skills do not support it yet"
 	case step.Chat || step.AskUser || step.Conversation != "":
 		return "chat, ask_user, and conversation do not support it yet"
-	case len(step.HarnessMCPServers) > 0:
-		return "mcp_servers does not support it yet"
-	case len(agentcli.ModelConnections(*step, dag.Harnesses, dag.LLM, r.inheritConnection)) > 0:
-		return "a model connection does not support it yet"
 	default:
 		return ""
 	}

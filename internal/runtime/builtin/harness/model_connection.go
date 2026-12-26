@@ -124,7 +124,8 @@ type modelConnection struct {
 // The relay writes its lines to stepLog and ends with ctx.
 func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg providerConfig, turns *aigateway.TurnLimit, files *attemptFiles, stepLog io.Writer) (*modelConnection, error) {
 	name, adapter := cfg.connection, cfg.cli.Model
-	if adapter.HostCheck != nil {
+	// In a sandbox, the CLI reads the files of the image, not of this host.
+	if adapter.HostCheck != nil && e.sandbox == nil {
 		if err := adapter.HostCheck(); err != nil {
 			return nil, fmt.Errorf("connection %q: %w", name, err)
 		}

@@ -1,0 +1,19 @@
+type: graph
+working_dir: .
+sandbox: { image: mirror.gcr.io/library/alpine:3.22, name: services, network: [] }
+params:
+  - STUBS: ""
+  - MCP_URL: ""
+env:
+  - PATH: ${STUBS}:/usr/local/bin:/usr/bin:/bin
+steps:
+  - id: connection
+    action: harness.run
+    with: { provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Fix the tests. }
+  - id: own_sign_in
+    action: harness.run
+    with:
+      provider: claude
+      prompt: Fix the tests.
+      mcp_servers:
+        - { name: docs, url: "${MCP_URL}", unattended: [search] }

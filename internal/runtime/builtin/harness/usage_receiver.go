@@ -45,6 +45,8 @@ type usageReceiver struct {
 	server    *http.Server
 	// endpoint is the URL of the receiver's logs.
 	endpoint string
+	// port is the port of 127.0.0.1 at which the receiver listens.
+	port int
 	// read counts the events whose usage the receiver recorded.
 	read atomic.Int64
 }
@@ -66,6 +68,7 @@ func startUsageReceiver(ctx context.Context, cfg providerConfig, stepLog io.Writ
 	r := &usageReceiver{
 		cli: cfg.name, telemetry: cfg.cli.Telemetry, meter: meter,
 		endpoint: "http://" + listener.Addr().String() + usageLogsPath,
+		port:     listener.Addr().(*net.TCPAddr).Port,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+usageLogsPath, r.export)

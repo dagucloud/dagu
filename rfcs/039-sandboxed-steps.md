@@ -385,8 +385,8 @@ others need a way to Dagu.
 
 On the host, Dagu serves each attempt of an agent on a port of `127.0.0.1` of its
 own: the model relay, the MCP gateway with the tools of Dagu, and the receiver of
-token usage. Each takes only a secret of that attempt. In a sandbox, the same
-address leads to the same port:
+token usage. The relay and the gateway take only a secret of that attempt. In a
+sandbox, the same address leads to the same port:
 
 ```text
 sandbox                                       host
