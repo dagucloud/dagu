@@ -615,7 +615,7 @@ func (a *agentHarness) closeAttempt(ctx context.Context, at *agentAttempt) {
 }
 
 // execute runs the CLI of at and returns its exit code and the error of its
-// process, or err when it did not start.
+// process, or err as runCLI does.
 func (a *agentHarness) execute(ctx context.Context, at *agentAttempt) (exitCode int, waitErr, err error) {
 	exitCode, waitErr, err = a.runCLI(ctx, at)
 	if at.gateway != nil {
@@ -1018,10 +1018,11 @@ func (a *agentHarness) endAttempt(stepLog io.Writer, failure *executor.AgentErro
 // the sandbox of the step, on the relay of its model connection or on the
 // CLI's own sign-in, with its stdout in its spool, and keeps the tail of its
 // stderr, which goes to its step log, in stderrTail. It returns the exit
-// code and the error of the process, or err when the CLI did not start. The
-// step's timeout or cancel stops the CLI with the exit code 124. It also
-// stops the CLI once it tells that it did not reach one of the watched MCP
-// servers (Spec 091, "Check at start").
+// code and the error of the process, or err when the CLI did not start or
+// ended with no exit status, as when its sandbox ended. The step's timeout
+// or cancel stops the CLI with the exit code 124. It also stops the CLI
+// once it tells that it did not reach one of the watched MCP servers (Spec
+// 091, "Check at start").
 func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode int, waitErr, err error) {
 	if holdsSecret(at.in.WorkDir, runSecrets(ctx)) {
 		return 0, nil, errors.New("agent.run: the working directory holds the value of a secret of the run, which never reaches the CLI")
@@ -1086,7 +1087,15 @@ func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode i
 			stopped = true
 			_ = process.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
 		case waitErr := <-waitDone:
-			at.turn.exit(waitErr, stopped || a.isStopRequested())
+			killed := stopped || a.isStopRequested()
+			at.turn.exit(waitErr, killed)
+			if waitErr != nil && !isExitStatus(waitErr) && !killed && ctx.Err() == nil {
+				// The CLI did not start in the sandbox, or ended with no exit
+				// status, as when its sandbox ended. No exit code tells how
+				// the attempt went, so it fails with the cause, as a failed
+				// start on the host does.
+				return 0, nil, fmt.Errorf("agent.run: %w", waitErr)
+			}
 			return exitCodeFromError(waitErr), waitErr, nil
 		}
 	}

@@ -2103,6 +2103,14 @@ func formatProcessFailure(err error, stderrTail, stdoutTail string) error {
 	}
 }
 
+// isExitStatus reports whether err, the error of the end of a process on
+// the host or in a sandbox, tells how the process exited.
+func isExitStatus(err error) bool {
+	_, onHost := errors.AsType[*exec.ExitError](err)
+	_, inSandbox := errors.AsType[*guest.ExitError](err)
+	return onHost || inSandbox
+}
+
 func exitCodeFromError(err error) int {
 	if err == nil {
 		return 0
