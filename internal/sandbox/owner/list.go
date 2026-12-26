@@ -43,15 +43,17 @@ type Info struct {
 	// the digest of that image.
 	Image  string
 	Digest digest.Digest
+	// CPUs, Memory, and Disk are the sizes with which the sandbox started
+	// last, memory and disk in bytes, or 0 before its first start.
+	CPUs   int
+	Memory int64
+	Disk   int64
 	// Size is the size of the sandbox in bytes as Dagu measured it last, or
 	// 0 before the first measure.
 	Size int64
 	// LastUsed is when a step used the sandbox last, or zero before the
 	// first use.
 	LastUsed time.Time
-	// Kept tells that a person opened a shell in the sandbox, which Dagu
-	// then never deletes by itself.
-	Kept bool
 	// Uses are the steps that use the sandbox now.
 	Uses []Use
 	// Unsaved tells in one line why the kept files of a stopped sandbox
@@ -136,8 +138,8 @@ func readInfo(dir string) (Info, error) {
 		return Info{}, fmt.Errorf("read %s: %w", settingsFile, err)
 	}
 	info := Info{Namespace: Namespace{Name: r.Namespace, Remote: r.RemoteNamespace}, State: StateStopped, Image: r.Image, Digest: r.Digest}
-	if info.Kept, err = present(filepath.Join(dir, keptFile)); err != nil {
-		return Info{}, err
+	if r.Settings != nil {
+		info.CPUs, info.Memory, info.Disk = r.Settings.CPUs, r.Settings.Memory, r.Settings.Disk
 	}
 	switch info.Size, err = readSize(filepath.Join(dir, sizeFile)); {
 	case errors.Is(err, fs.ErrNotExist):
@@ -185,15 +187,6 @@ func readInfo(dir string) (Info, error) {
 		return Info{}, err
 	}
 	return info, nil
-}
-
-// present reports whether the file at path exists.
-func present(path string) (bool, error) {
-	_, err := os.Stat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	return err == nil, err
 }
 
 // readSize reads the size in bytes in the file at path.

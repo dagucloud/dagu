@@ -87,11 +87,16 @@ type shares struct {
 	stage int
 	// fd is root on the stage.
 	fd int
+	// answersRemovals has init answer the removal of the excluded folders
+	// of a view, which the kernel of the VM lets it do, and gVisor not.
+	answersRemovals bool
 	// slots is the folder on the stage, under the empty folder at root,
 	// that holds the slot.
 	slots int
 	// stageMu keeps one view at a time on the stage.
 	stageMu sync.Mutex
+	// trashMu keeps one deletion at a time in the trash of keep.
+	trashMu sync.Mutex
 	// mu guards made and links.
 	mu sync.Mutex
 	// made counts, for each folder, file, and link that init made in its
@@ -431,8 +436,9 @@ func (s *shares) release(v *view) {
 // a program moved them.
 func (s *shares) open(list []wire.Share, dir string, exclude []string, run func() error) ([]int, error) {
 	var copied int
+	var excluded []excludedFolder
 	err := s.enterStage(func() (err error) {
-		copied, err = s.copyStage(list, dir, exclude)
+		copied, excluded, err = s.copyStage(list, dir, exclude)
 		return err
 	})
 	if err != nil {
@@ -440,6 +446,9 @@ func (s *shares) open(list []wire.Share, dir string, exclude []string, run func(
 	}
 	mounts, err := mountTops(copied, list)
 	closeFD(copied)
+	if err == nil && s.answersRemovals && len(excluded) > 0 {
+		err = s.answerRemovals(list, excluded)
+	}
 	if err == nil {
 		err = run()
 	}
@@ -455,25 +464,29 @@ func (s *shares) open(list []wire.Share, dir string, exclude []string, run func(
 // copyStage puts the shares of list and the excluded folders of dir together
 // in the slot, moves the calling thread from the stage to a copy of the
 // stage, its view, and empties the slot of the stage again. It returns the
-// slot of the view as O_PATH.
-func (s *shares) copyStage(list []wire.Share, dir string, exclude []string) (int, error) {
+// slot of the view as O_PATH, and the excluded folders that the view shows.
+func (s *shares) copyStage(list []wire.Share, dir string, exclude []string) (int, []excludedFolder, error) {
 	s.stageMu.Lock()
 	defer s.stageMu.Unlock()
 	slot, err := s.mountSlot()
 	if err != nil {
-		return -1, err
+		return -1, nil, err
 	}
 	defer closeFD(slot)
-	view, copied, err := s.copySlot(slot, list, dir, exclude)
+	excluded, err := s.fill(slot, list, dir, exclude)
 	if err != nil {
-		return -1, errors.Join(err, s.emptySlot(slot))
+		return -1, nil, errors.Join(err, s.emptySlot(slot))
+	}
+	view, copied, err := copySlot(slot)
+	if err != nil {
+		return -1, nil, errors.Join(err, s.emptySlot(slot))
 	}
 	defer closeFD(view)
 	if err := errors.Join(s.emptySlot(slot), unix.Setns(view, unix.CLONE_NEWNS)); err != nil {
 		closeFD(copied)
-		return -1, err
+		return -1, nil, err
 	}
-	return copied, nil
+	return copied, excluded, nil
 }
 
 // mountSlot mounts an empty file system at the slot of the stage, and
@@ -491,13 +504,9 @@ func (s *shares) mountSlot() (int, error) {
 	return slot, nil
 }
 
-// copySlot puts the shares of list and the excluded folders of dir together
-// in slot, and moves the calling thread from the stage to a copy of it. It
+// copySlot moves the calling thread from the stage to a copy of it. It
 // returns the copy, and its slot as O_PATH.
-func (s *shares) copySlot(slot int, list []wire.Share, dir string, exclude []string) (int, int, error) {
-	if err := s.fill(slot, list, dir, exclude); err != nil {
-		return -1, -1, err
-	}
+func copySlot(slot int) (int, int, error) {
 	// The copy has the working directory of the thread at its slot.
 	if err := unix.Fchdir(slot); err != nil {
 		return -1, -1, err
@@ -530,14 +539,14 @@ func (s *shares) emptySlot(slot int) error {
 }
 
 // fill mounts each share of list at its path below slot, as in a view, and
-// at each excluded path of dir the folder that the sandbox keeps for it. It
-// runs on the stage.
-func (s *shares) fill(slot int, list []wire.Share, dir string, exclude []string) error {
+// at each excluded path of dir the folder that the sandbox keeps for it,
+// which it returns. It runs on the stage.
+func (s *shares) fill(slot int, list []wire.Share, dir string, exclude []string) ([]excludedFolder, error) {
 	topShares := tops(list)
 	for _, share := range list {
 		top := slices.ContainsFunc(topShares, func(t wire.Share) bool { return t.Path == share.Path })
 		if err := s.place(slot, share, top); err != nil {
-			return fmt.Errorf("%s: %w", describe(share), err)
+			return nil, fmt.Errorf("%s: %w", describe(share), err)
 		}
 	}
 	return bindExcluded(slot, s.keep, dir, exclude)
@@ -832,13 +841,22 @@ func checkExclude(entry string) error {
 	return nil
 }
 
+// excludedFolder is an excluded path of a view, at which the view shows the
+// folder that the sandbox keeps for it.
+type excludedFolder struct {
+	path string
+	kept fileID
+}
+
 // bindExcluded mounts, at each entry of exclude below dir, which must be a
-// folder, the folder that the sandbox keeps for it below root. It leaves out
-// an entry that is gone: the host found or made each as the command
-// started, and a program of the host or of another step can have removed
-// one since. dir is a path below the folder base, and root one below the
-// root folder. It changes the mount namespace of the calling thread only.
-func bindExcluded(base int, root, dir string, exclude []string) error {
+// folder, the folder that the sandbox keeps for it below root, and returns
+// them. It leaves out an entry that is gone: the host found or made each as
+// the command started, and a program of the host or of another step can
+// have removed one since. dir is a path below the folder base, and root one
+// below the root folder. It changes the mount namespace of the calling
+// thread only.
+func bindExcluded(base int, root, dir string, exclude []string) ([]excludedFolder, error) {
+	var bound []excludedFolder
 	for _, entry := range exclude {
 		p := path.Join(dir, entry)
 		target, _, err := walkDir(base, p, false)
@@ -846,23 +864,27 @@ func bindExcluded(base int, root, dir string, exclude []string) error {
 		case errors.Is(err, unix.ENOENT):
 			continue
 		case errors.Is(err, unix.ELOOP), errors.Is(err, unix.ENOTDIR):
-			return fmt.Errorf("the excluded path %s is a file or a symbolic link", p)
+			return nil, fmt.Errorf("the excluded path %s is a file or a symbolic link", p)
 		case err != nil:
-			return err
+			return nil, err
 		}
 		source, err := openDir(keptAt(root, p), true)
 		if err != nil {
 			closeFD(target)
-			return err
+			return nil, err
 		}
-		err = bind(source, target)
+		kept, _, err := statID(source, "")
+		if err == nil {
+			err = bind(source, target)
+		}
 		closeFD(source)
 		closeFD(target)
 		if err != nil {
-			return fmt.Errorf("exclude %s: %w", p, err)
+			return nil, fmt.Errorf("exclude %s: %w", p, err)
 		}
+		bound = append(bound, excludedFolder{path: p, kept: kept})
 	}
-	return nil
+	return bound, nil
 }
 
 // keptAt returns where the sandbox keeps the excluded folder at the path p
@@ -870,8 +892,14 @@ func bindExcluded(base int, root, dir string, exclude []string) error {
 // command has, in a folder for the folder that holds p, under the name of
 // p.
 func keptAt(root, p string) string {
-	sum := sha256.Sum256([]byte(path.Dir(p)))
-	return path.Join(root, hex.EncodeToString(sum[:]), path.Base(p))
+	return path.Join(root, keptName(path.Dir(p)), path.Base(p))
+}
+
+// keptName is the name of the folder in which the sandbox keeps the excluded
+// folders in the folder dir of the host.
+func keptName(dir string) string {
+	sum := sha256.Sum256([]byte(dir))
+	return hex.EncodeToString(sum[:])
 }
 
 // openDir opens the folder p, an absolute and clean path, as O_PATH. With

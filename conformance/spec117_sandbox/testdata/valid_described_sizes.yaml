@@ -1,0 +1,10 @@
+steps:
+  - id: build
+    sandbox: { name: dev, disk: 40GiB }
+    run: make
+  - id: test
+    sandbox: { name: dev, memory: 2GiB }
+    run: make test
+  - id: lint
+    sandbox: { name: dev }
+    run: make lint

@@ -74,11 +74,12 @@ steps:
 // of its own. A CLI without a sign-in names the command that signs it in,
 // with the ID of the namespace, and the worker on whose host it runs, where
 // the command takes that ID, and the step then gets the sign-in of that
-// namespace. So does the error of a sandbox made from another image name
-// the worker. A stop from the server ends
-// the run and its sandbox on the worker's host. The commands on the
-// worker's host reach the sandbox by the name of the namespace, which the
-// worker's registry does not hold (Spec 117, "Workers").
+// namespace. The error of a sandbox made from another image names the
+// worker too, and the command that deletes the sandbox with the same ID. A
+// stop from the server ends the run and its sandbox on the worker's host.
+// The commands on the worker's host reach the sandbox by the name of the
+// namespace, which the worker's registry does not hold (Spec 117,
+// "Workers").
 func TestSandboxOnWorker(t *testing.T) {
 	t.Parallel()
 
@@ -143,7 +144,7 @@ func TestSandboxOnWorker(t *testing.T) {
 	otherImage := run(1, "--namespace", "team", "other-image")
 	require.Equal(t, "failed", otherImage.Status)
 	require.Contains(t, otherImage.Error, "on the host of the worker spec117-worker: the sandbox tools was made from the image "+alpine)
-	require.Contains(t, otherImage.Error, `"dagu sandbox rm --namespace team tools" deletes it`)
+	require.Contains(t, otherImage.Error, fmt.Sprintf(`"dagu sandbox rm --namespace %s tools" deletes it`, command[1]))
 
 	stop := filepath.Join(t.TempDir(), "stop.yaml")
 	require.NoError(t, os.WriteFile(stop, []byte(stopDAG), 0o600))

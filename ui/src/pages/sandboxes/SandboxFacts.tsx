@@ -59,22 +59,6 @@ export function UnsavedBadge({
   );
 }
 
-/** Marks a sandbox that Dagu never deletes by itself. */
-export function KeptBadge(): React.ReactElement {
-  const { ts } = useI18n();
-  return (
-    <Badge
-      variant="outline"
-      size="sm"
-      title={ts(
-        'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.'
-      )}
-    >
-      {ts('Kept')}
-    </Badge>
-  );
-}
-
 /** Marks the namespace of a sandbox that no longer exists. */
 export function DeletedNamespaceBadge(): React.ReactElement {
   const { ts } = useI18n();

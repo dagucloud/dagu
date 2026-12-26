@@ -59,14 +59,25 @@ func (h *shellHost) Stop(context.Context, owner.Namespace, string) (owner.Ending
 func (h *shellHost) Delete(context.Context, owner.Namespace, string) (owner.Ending, error) {
 	return nil, owner.ErrNotFound
 }
-func (h *shellHost) Check(context.Context) error { return nil }
-func (h *shellHost) Unsupported() error          { return nil }
+func (h *shellHost) Check(context.Context) error   { return nil }
+func (h *shellHost) Unsupported() error            { return nil }
+func (h *shellHost) Limits() (owner.Limits, error) { return owner.Limits{}, nil }
+
+func (h *shellHost) Defaults() (owner.Defaults, error) { return owner.Defaults{}, nil }
 
 func (h *shellHost) SignIns(context.Context, owner.Namespace) ([]owner.SignIn, error) {
 	return nil, nil
 }
 
 func (h *shellHost) SignOut(context.Context, owner.Namespace, string) error { return nil }
+
+func (h *shellHost) Settings(context.Context) (owner.SettingsReport, error) {
+	return owner.SettingsReport{}, nil
+}
+
+func (h *shellHost) SetSettings(context.Context, owner.HostSettings) (owner.SettingsReport, error) {
+	return owner.SettingsReport{}, nil
+}
 
 type shellBox struct {
 	started chan wire.Start

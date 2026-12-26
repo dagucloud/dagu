@@ -1,0 +1,9 @@
+type: graph
+working_dir: .
+steps:
+  - id: one
+    sandbox: { name: conformance-one, image: mirror.gcr.io/library/alpine:3.22, memory: 1GiB }
+    run: sleep 3 && echo one
+  - id: two
+    sandbox: { name: conformance-two, image: mirror.gcr.io/library/alpine:3.22, memory: 1GiB }
+    run: echo two

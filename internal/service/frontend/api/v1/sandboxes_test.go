@@ -45,6 +45,8 @@ import (
 type fakeSandboxHost struct {
 	sandboxes []owner.Info
 	slow      *heldEnding
+	limits    owner.Limits
+	defaults  owner.Defaults
 
 	mu sync.Mutex
 	// actions has "stop namespace/name", "delete namespace/name", or "sign
@@ -52,16 +54,27 @@ type fakeSandboxHost struct {
 	// than the default one.
 	actions  []string
 	signedIn map[string][]string
+	// settings are the settings of the host, and sets what each
+	// SetSettings set.
+	settings owner.SettingsReport
+	sets     []owner.HostSettings
 }
 
 func newFakeSandboxHost(sandboxes ...owner.Info) *fakeSandboxHost {
-	return &fakeSandboxHost{sandboxes: sandboxes, slow: newHeldEnding()}
+	return &fakeSandboxHost{
+		sandboxes: sandboxes, slow: newHeldEnding(), limits: owner.Limits{MaxMemory: 8 << 30},
+		defaults: owner.Defaults{Image: sandbox.DefaultImage, CPUs: sandbox.DefaultCPUs, Memory: sandbox.DefaultMemory, Disk: sandbox.DefaultDisk},
+	}
 }
 
 // serverHostID is the ID of the folder of the sandboxes of the server.
 const serverHostID = "host-of-the-server"
 
 func (h *fakeSandboxHost) ID() (string, error) { return serverHostID, nil }
+
+func (h *fakeSandboxHost) Limits() (owner.Limits, error) { return h.limits, nil }
+
+func (h *fakeSandboxHost) Defaults() (owner.Defaults, error) { return h.defaults, nil }
 
 func (h *fakeSandboxHost) List(context.Context) ([]owner.Info, error) {
 	return slices.Clone(h.sandboxes), nil
@@ -174,6 +187,42 @@ func (h *fakeSandboxHost) SignOut(_ context.Context, ns owner.Namespace, cli str
 
 func (h *fakeSandboxHost) Unsupported() error { return nil }
 
+func (h *fakeSandboxHost) Settings(context.Context) (owner.SettingsReport, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.settings, nil
+}
+
+// SetSettings sets what set gives and returns the rest to its built-in
+// value, as a host does.
+func (h *fakeSandboxHost) SetSettings(_ context.Context, set owner.HostSettings) (owner.SettingsReport, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sets = append(h.sets, set)
+	r := &h.settings
+	r.MaxMemory.Setting = setInUI(set.MaxMemory, r.MaxMemory.Setting)
+	r.MaxCPUs.Setting = setInUI(set.MaxCPUs, r.MaxCPUs.Setting)
+	r.MaxDisk.Setting = setInUI(set.MaxDisk, r.MaxDisk.Setting)
+	r.KeepUnused = setInUI(set.KeepUnused, r.KeepUnused)
+	r.DefaultImage = setInUI(set.DefaultImage, r.DefaultImage)
+	r.DefaultCPUs = setInUI(set.DefaultCPUs, r.DefaultCPUs)
+	r.DefaultMemory = setInUI(set.DefaultMemory, r.DefaultMemory)
+	r.DefaultDisk = setInUI(set.DefaultDisk, r.DefaultDisk)
+	return h.settings, nil
+}
+
+// setInUI returns s with the value v that a person set, or with its
+// built-in value when v is nil. A value of the configuration stays.
+func setInUI[T any](v *T, s owner.Setting[T]) owner.Setting[T] {
+	switch {
+	case s.Source.Kind == owner.SourceEnv || s.Source.Kind == owner.SourceFile:
+		return s
+	case v == nil:
+		return owner.Setting[T]{Value: s.BuiltIn, BuiltIn: s.BuiltIn, Source: owner.SettingSource{Kind: owner.SourceDefault}}
+	}
+	return owner.Setting[T]{Value: *v, BuiltIn: s.BuiltIn, Source: owner.SettingSource{Kind: owner.SourceUI}}
+}
+
 func listedSandboxes(t *testing.T, server test.Server, token string) []api.Sandbox {
 	t.Helper()
 	resp := server.Client().Get("/api/v1/sandboxes").WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
@@ -215,7 +264,7 @@ func TestSandboxes_Actions(t *testing.T) {
 	host := newFakeSandboxHost(
 		owner.Info{
 			Namespace: owner.Namespace{Name: "default"}, Name: "dev", State: owner.StateRunning, Image: "ubuntu:24.04", Digest: "sha256:abc",
-			Size: 2048, LastUsed: lastUsed, Kept: true,
+			Size: 2048, LastUsed: lastUsed, CPUs: 2, Memory: 4 << 30, Disk: 20 << 30,
 			Uses: []owner.Use{{DAG: "etl", Run: ir.DAGRunRef{Name: "etl", ID: "run-1"}, Step: "build"}},
 		},
 		owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "busy", State: owner.StateStopped, Image: "alpine", Digest: "sha256:def", Unsaved: unsaved},
@@ -232,7 +281,7 @@ func TestSandboxes_Actions(t *testing.T) {
 		{Namespace: "default", Name: "busy", State: api.SandboxStateStopped, Image: "alpine", Digest: "sha256:def", Uses: []api.SandboxUse{}, Unsaved: &unsaved},
 		{
 			Namespace: "default", Name: "dev", State: api.SandboxStateRunning, Image: "ubuntu:24.04", Digest: "sha256:abc",
-			Size: 2048, LastUsed: &lastUsed, Kept: true,
+			Size: 2048, LastUsed: &lastUsed, Cpus: new(2), Memory: new(int64(4 << 30)), Disk: new(int64(20 << 30)),
 			Uses: []api.SandboxUse{{DagName: "etl", DagRunName: "etl", DagRunId: "run-1", StepName: "build"}},
 		},
 		{Namespace: "default", Name: "slow", State: api.SandboxStateStopping, Image: "alpine", Digest: "sha256:def", Uses: []api.SandboxUse{}},
@@ -629,6 +678,123 @@ func TestSandboxes_SignIns(t *testing.T) {
 	assert.Equal(t, "claude", details.CLI)
 }
 
+// hostSettings are settings of a host of 16 GiB and 8 CPUs whose
+// configuration sets max_memory by a variable, and which sets nothing else.
+func hostSettings() owner.SettingsReport {
+	builtIn := owner.SettingSource{Kind: owner.SourceDefault}
+	return owner.SettingsReport{
+		MaxMemory: owner.Limit[int64]{
+			Setting: owner.Setting[int64]{Value: 12 << 30, BuiltIn: 8 << 30, Source: owner.SettingSource{Kind: owner.SourceEnv, Name: "DAGU_SANDBOX_MAX_MEMORY"}},
+			Used:    4 << 30, Total: 16 << 30,
+		},
+		MaxCPUs:       owner.Limit[int]{Setting: owner.Setting[int]{Source: builtIn}, Used: 2, Total: 8},
+		MaxDisk:       owner.Limit[int64]{Setting: owner.Setting[int64]{Value: 60 << 30, BuiltIn: 60 << 30, Source: builtIn}, Used: 12 << 30, Total: 500 << 30},
+		KeepUnused:    owner.Setting[time.Duration]{Source: builtIn},
+		DefaultImage:  owner.Setting[string]{Value: "node:26", BuiltIn: "node:26", Source: builtIn},
+		DefaultCPUs:   owner.Setting[int]{Value: 2, BuiltIn: 2, Source: builtIn},
+		DefaultMemory: owner.Setting[int64]{Value: 4 << 30, BuiltIn: 4 << 30, Source: builtIn},
+		DefaultDisk:   owner.Setting[int64]{Value: 20 << 30, BuiltIn: 20 << 30, Source: builtIn},
+	}
+}
+
+// Anyone who sees the sandboxes reads the settings of a host, with where
+// each comes from and, for a limit, what the sandboxes use and what the
+// host has; none limits the CPUs or deletes an unused sandbox here. Only an
+// admin sets them. A value that the configuration sets is refused with its
+// variable, and changes nothing. A save sets every value of the UI at
+// once, and the audit log has the values before and after. A save on the
+// host of a worker goes to that host, and one whose answer was lost is
+// audited as of an unknown outcome.
+func TestSandboxes_Settings(t *testing.T) {
+	t.Parallel()
+	host := newFakeSandboxHost()
+	host.settings = hostSettings()
+	gpu := newFakeSandboxHost()
+	gpu.settings = hostSettings()
+	workers := fakeWorkerSandboxes{
+		hosts: []localapi.WorkerSandboxHost{{ID: "gpu", Name: "gpu-1", Ready: true, Connected: true, Workers: []string{"gpu-1"}}},
+		host:  map[string]localapi.SandboxHost{"gpu": gpu, "lost": lostAnswerHost{newFakeSandboxHost()}},
+	}
+	server := setupBuiltinAuthServerWith(t,
+		test.WithConfigMutator(func(cfg *config.Config) { cfg.Server.Audit.Enabled = true }),
+		test.WithServerOptions(frontend.WithSandboxHost(host), frontend.WithAPIOption(localapi.WithWorkerSandboxes(workers))))
+	admin := getAdminToken(t, server)
+	viewer := createAPIKeyForRole(t, server, admin, "viewer", api.UserRoleViewer)
+
+	builtIn := api.SandboxHostSettingSource{Kind: api.SandboxHostSettingSourceKindDefault}
+	var settings api.SandboxHostSettings
+	server.Client().Get("/api/v1/sandboxes/settings").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &settings)
+	assert.Equal(t, api.SandboxHostSettings{
+		MaxMemory: api.SandboxHostLimit{
+			Value: new(int64(12 << 30)), Default: new(int64(8 << 30)),
+			Source: api.SandboxHostSettingSource{Kind: api.SandboxHostSettingSourceKindEnv, Name: new("DAGU_SANDBOX_MAX_MEMORY")},
+			Used:   4 << 30, Total: 16 << 30,
+		},
+		MaxCpus:       api.SandboxHostLimit{Source: builtIn, Used: 2, Total: 8},
+		MaxDisk:       api.SandboxHostLimit{Value: new(int64(60 << 30)), Default: new(int64(60 << 30)), Source: builtIn, Used: 12 << 30, Total: 500 << 30},
+		KeepUnused:    api.SandboxHostKeepUnused{Source: builtIn},
+		DefaultImage:  api.SandboxHostDefaultImage{Value: "node:26", Default: "node:26", Source: builtIn},
+		DefaultCpus:   api.SandboxHostDefault{Value: 2, Default: 2, Source: builtIn},
+		DefaultMemory: api.SandboxHostDefault{Value: 4 << 30, Default: 4 << 30, Source: builtIn},
+		DefaultDisk:   api.SandboxHostDefault{Value: 20 << 30, Default: 20 << 30, Source: builtIn},
+	}, settings)
+
+	put := func(token, query string, body api.SandboxHostSettingValues, status int) string {
+		return server.Client().Put("/api/v1/sandboxes/settings"+query, body).WithBearerToken(token).ExpectStatus(status).Send(t).Body
+	}
+	fortnight := int64(14 * 24 * 60 * 60)
+	put(viewer, "", api.SandboxHostSettingValues{MaxCpus: new(int64(4))}, http.StatusForbidden)
+	assert.Contains(t, put(admin, "", api.SandboxHostSettingValues{MaxCpus: new(int64(4)), MaxMemory: new(int64(8 << 30))}, http.StatusConflict),
+		"sandbox.max_memory is set by the variable DAGU_SANDBOX_MAX_MEMORY")
+	assert.Contains(t, put(admin, "", api.SandboxHostSettingValues{MaxCpus: new(int64(1 << 40))}, http.StatusBadRequest), "sandbox.max_cpus")
+	assert.Contains(t, put(admin, "", api.SandboxHostSettingValues{KeepUnused: new(int64(-1))}, http.StatusBadRequest),
+		"sandbox.keep_unused must be 0, for never, or more, got -1 seconds")
+	// A misspelled setting returns no other to its default.
+	server.Client().Put("/api/v1/sandboxes/settings", map[string]int{"maxCpu": 4}).WithBearerToken(admin).ExpectStatus(http.StatusBadRequest).Send(t)
+	assert.Empty(t, host.sets)
+
+	saved := api.SandboxHostSettingValues{MaxCpus: new(int64(4)), KeepUnused: &fortnight, DefaultImage: new("python:3.13")}
+	require.NoError(t, json.Unmarshal([]byte(put(admin, "", saved, http.StatusOK)), &settings))
+	ui := api.SandboxHostSettingSource{Kind: api.SandboxHostSettingSourceKindUi}
+	assert.Equal(t, api.SandboxHostLimit{Value: new(int64(4)), Source: ui, Used: 2, Total: 8}, settings.MaxCpus)
+	assert.Equal(t, api.SandboxHostKeepUnused{Value: &fortnight, Source: ui}, settings.KeepUnused)
+	assert.Equal(t, api.SandboxHostDefaultImage{Value: "python:3.13", Default: "node:26", Source: ui}, settings.DefaultImage)
+	// A save leaves out a value that it does not set, which returns it to
+	// its default.
+	put(admin, "", api.SandboxHostSettingValues{MaxCpus: new(int64(8))}, http.StatusOK)
+	assert.Equal(t, []owner.HostSettings{
+		{MaxCPUs: new(4), KeepUnused: new(14 * 24 * time.Hour), DefaultImage: new("python:3.13")},
+		{MaxCPUs: new(8)},
+	}, host.sets)
+
+	put(admin, "?host=gpu", api.SandboxHostSettingValues{DefaultCpus: new(int64(4))}, http.StatusOK)
+	assert.Equal(t, []owner.HostSettings{{DefaultCPUs: new(4)}}, gpu.sets)
+	put(admin, "?host=lost", api.SandboxHostSettingValues{}, http.StatusBadGateway)
+
+	var logs api.AuditLogsResponse
+	server.Client().Get("/api/v1/audit?category=sandbox").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
+	type details struct {
+		Settings         api.SandboxHostSettingValues `json:"settings"`
+		PreviousSettings api.SandboxHostSettingValues `json:"previous_settings"`
+		Host, Worker     string
+		Outcome          string
+	}
+	var audited []details
+	for _, entry := range logs.Entries {
+		require.Equal(t, "sandbox_settings_update", entry.Action)
+		var d details
+		require.NotNil(t, entry.Details)
+		require.NoError(t, json.Unmarshal([]byte(*entry.Details), &d))
+		audited = append(audited, d)
+	}
+	assert.ElementsMatch(t, []details{
+		{Settings: saved},
+		{Settings: api.SandboxHostSettingValues{MaxCpus: new(int64(8))}, PreviousSettings: saved},
+		{Settings: api.SandboxHostSettingValues{DefaultCpus: new(int64(4))}, Host: "gpu", Worker: "worker-of-gpu"},
+		{Host: "lost", Worker: "worker-of-lost", Outcome: "unknown"},
+	}, audited)
+}
+
 // fakeWorkerSandboxes has the hosts of hosts, which it lists with the
 // error unread, each with the sandboxes of host by its ID, and with the
 // worker worker-of-<ID>. A call to the host of the ID silent fails as one
@@ -658,8 +824,9 @@ func (w fakeWorkerSandboxes) Host(_ context.Context, id string) (localapi.Sandbo
 	return host, "worker-of-" + id, nil
 }
 
-// lostAnswerHost is a host whose answer to a deletion is lost, and whose
-// answer of how a stop ended is lost after the sandbox agreed.
+// lostAnswerHost is a host whose answer to a deletion and to a change of
+// its settings is lost, and whose answer of how a stop ended is lost after
+// the sandbox agreed.
 type lostAnswerHost struct{ *fakeSandboxHost }
 
 var errAnswerLost = fmt.Errorf("%w worker-of-lost: connection reset", localapi.ErrSandboxAnswerLost)
@@ -670,6 +837,10 @@ func (lostAnswerHost) Stop(context.Context, owner.Namespace, string) (owner.Endi
 
 func (lostAnswerHost) Delete(context.Context, owner.Namespace, string) (owner.Ending, error) {
 	return nil, errAnswerLost
+}
+
+func (lostAnswerHost) SetSettings(context.Context, owner.HostSettings) (owner.SettingsReport, error) {
+	return owner.SettingsReport{}, errAnswerLost
 }
 
 // lostEnding is an end whose answer is lost.

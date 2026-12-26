@@ -50,6 +50,13 @@ type SandboxHost interface {
 	// SignOut deletes the sign-in of the agent CLI cli for ns. It returns
 	// an error that wraps owner.ErrNotFound when there is none.
 	SignOut(ctx context.Context, ns owner.Namespace, cli string) error
+	// Settings returns the settings of the host.
+	Settings(ctx context.Context) (owner.SettingsReport, error)
+	// SetSettings makes set what a person set on the host, in place of all
+	// set before, and returns the settings then. It returns an error that
+	// wraps owner.ErrSetByConfiguration or owner.ErrInvalidSetting when it
+	// cannot.
+	SetSettings(ctx context.Context, set owner.HostSettings) (owner.SettingsReport, error)
 }
 
 // ServerSandboxHost manages the named sandboxes of the host that the server
@@ -62,6 +69,12 @@ type ServerSandboxHost interface {
 	// Unsupported returns an error when Dagu never starts a sandbox on this
 	// host, whatever the host adds, and nil otherwise.
 	Unsupported() error
+	// Limits returns the limits that bound the sandboxes of the host
+	// together.
+	Limits() (owner.Limits, error)
+	// Defaults returns what a sandbox that Dagu makes on the host gets for
+	// a key that is left out.
+	Defaults() (owner.Defaults, error)
 }
 
 // sandboxesPath is the first segment of the paths of the sandbox endpoints.
@@ -378,8 +391,10 @@ func toSandbox(info owner.Info) api.Sandbox {
 		Image:     info.Image,
 		Digest:    info.Digest.String(),
 		Size:      info.Size,
-		Kept:      info.Kept,
 		Uses:      make([]api.SandboxUse, 0, len(info.Uses)),
+	}
+	if info.CPUs > 0 {
+		s.Cpus, s.Memory, s.Disk = &info.CPUs, &info.Memory, &info.Disk
 	}
 	switch info.State {
 	case owner.StateRunning:

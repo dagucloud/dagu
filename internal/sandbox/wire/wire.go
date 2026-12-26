@@ -136,6 +136,11 @@ const (
 	maxStart = 4 << 20
 	// maxFound bounds Found: a few paths of at most 4 KiB, as Linux allows.
 	maxFound = 64 << 10
+	// MaxForget is the most folders of Forget, and of Forgot.
+	MaxForget = 256
+	// maxForget bounds Forget and Forgot: MaxForget paths of at most 4 KiB,
+	// as Linux allows.
+	maxForget = 4 + MaxForget*(4+4<<10)
 	// maxText bounds the reason of StartFailed.
 	maxText = 1 << 10
 	// maxHost is the length of the longest host name.

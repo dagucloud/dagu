@@ -29,10 +29,6 @@ import (
 
 const sandboxKey = "sandbox"
 
-// minSandboxMemory is the least memory on which a sandbox starts on every
-// host. The VM on a Mac needs it for its kernel and init.
-const minSandboxMemory int64 = 64 << 20
-
 // sandboxFields are the keys that describe a sandbox.
 var sandboxFields = []string{"image", "name", "setup", "exclude", "network", "cpus", "memory", "disk"}
 
@@ -95,7 +91,7 @@ func parseSandbox(value any, forms string) (*ir.Sandbox, string, error) {
 }
 
 func parseSandboxObject(raw map[string]any) (*ir.Sandbox, error) {
-	result := new(ir.DefaultSandbox())
+	result := &ir.Sandbox{}
 	for _, key := range slices.Sorted(maps.Keys(raw)) {
 		if err := setSandboxField(result, key, raw[key]); err != nil {
 			return nil, ir.NewValidationError(sandboxKey+"."+key, nil, err)
@@ -122,8 +118,8 @@ func setSandboxField(result *ir.Sandbox, key string, value any) (err error) {
 	case "cpus":
 		result.CPUs, err = sandboxCPUs(value)
 	case "memory":
-		if result.Memory, err = sandboxSize(value); err == nil && result.Memory < minSandboxMemory {
-			err = fmt.Errorf("must be at least 64MiB, got %v", value)
+		if result.Memory, err = sandboxSize(value); err == nil {
+			err = sandbox.CheckMemory(result.Memory)
 		}
 	case "disk":
 		result.Disk, err = sandboxSize(value)
@@ -216,11 +212,8 @@ func sandboxCPUs(value any) (int, error) {
 		// The type tells "2" and 2.0 from the number 2.
 		return 0, fmt.Errorf("must be a whole number, got %#v of type %T", value, value)
 	}
-	switch {
-	case cpus < 1:
-		return 0, fmt.Errorf("must be at least 1, got %d", cpus)
-	case cpus > math.MaxInt32:
-		return 0, fmt.Errorf("%v is too large", value)
+	if err := sandbox.CheckCPUs(cpus); err != nil {
+		return 0, err
 	}
 	return int(cpus), nil
 }
@@ -271,6 +264,8 @@ func (s *dagBuildState) resolveSandboxes() {
 		}
 		if name != "" {
 			described = r.lookUp(sandboxKey, name)
+		} else {
+			described = r.joined(described)
 		}
 		s.result.Sandbox = described
 	}
@@ -343,18 +338,56 @@ func (r *sandboxResolver) fail(path string, err error) {
 }
 
 // describe records s, the value at path, when it describes a named sandbox.
-// Two descriptions of a name must have the same settings, defaults included,
-// with references as written.
+// The descriptions of a name must agree, as joinSandboxes says, and the name
+// has the sizes that any of them writes.
 func (r *sandboxResolver) describe(path string, s *ir.Sandbox) {
 	if s == nil || s.Name == "" {
 		return
 	}
 	known, ok := r.named[s.Name]
-	if ok && !reflect.DeepEqual(known, s) {
+	if !ok {
+		r.named[s.Name] = new(*s)
+		return
+	}
+	joined, agree := joinSandboxes(*known, *s)
+	if !agree {
 		r.fail(path, fmt.Errorf("the sandbox %q is described two times with different settings; describe it once and name it elsewhere", s.Name))
 		return
 	}
-	r.named[s.Name] = s
+	*known = joined
+}
+
+// joinSandboxes returns what a and b, two descriptions of one name, describe
+// together, and whether they agree: their keys are equal as written, but a
+// size that one leaves out agrees with any, and takes the size of the other.
+func joinSandboxes(a, b ir.Sandbox) (ir.Sandbox, bool) {
+	cpus, cpusAgree := joinSize(a.CPUs, b.CPUs)
+	memory, memoryAgree := joinSize(a.Memory, b.Memory)
+	disk, diskAgree := joinSize(a.Disk, b.Disk)
+	a.CPUs, a.Memory, a.Disk = cpus, memory, disk
+	b.CPUs, b.Memory, b.Disk = cpus, memory, disk
+	return a, cpusAgree && memoryAgree && diskAgree && reflect.DeepEqual(a, b)
+}
+
+// joinSize returns the size that a and b give together, and whether they
+// agree: 0 leaves a size out.
+func joinSize[T int | int64](a, b T) (T, bool) {
+	switch {
+	case a == 0:
+		return b, true
+	case b == 0, a == b:
+		return a, true
+	}
+	return 0, false
+}
+
+// joined returns what the document describes of the sandbox that s
+// describes: for a named one, all its descriptions together.
+func (r *sandboxResolver) joined(s *ir.Sandbox) *ir.Sandbox {
+	if s.Name == "" {
+		return s
+	}
+	return r.named[s.Name]
 }
 
 func (r *sandboxResolver) lookUp(path, name string) *ir.Sandbox {
@@ -383,7 +416,9 @@ func (r *sandboxResolver) resolve(path string, step *ir.Step) {
 	switch {
 	case step.SandboxRef != "":
 		step.Sandbox = r.lookUp(path, step.SandboxRef)
-	case !own:
+	case step.Sandbox != nil:
+		step.Sandbox = r.joined(step.Sandbox)
+	default:
 		step.InheritsSandbox = true
 	}
 }
@@ -524,12 +559,15 @@ func harnessCLIsHaveBuilds(config map[string]any, defs ir.HarnessDefinitions) bo
 func sandboxNamedAfter(dag *ir.DAG) NewStepSandbox {
 	name := strings.Trim(notSandboxNameChars.ReplaceAllString(strings.ToLower(dag.Name), "-"), "-")
 	if sandbox.CheckName(name) != nil {
-		return NewStepSandbox{Value: true, Sandbox: ir.DefaultSandbox()}
+		return NewStepSandbox{Value: true}
 	}
-	described := ir.DefaultSandbox()
-	described.Name = name
-	if other := describedSandbox(dag, name); other != nil && !reflect.DeepEqual(*other, described) {
-		return NewStepSandbox{Value: name, Sandbox: *other}
+	described := ir.Sandbox{Name: name}
+	if other := describedSandbox(dag, name); other != nil {
+		joined, agree := joinSandboxes(*other, described)
+		if !agree {
+			return NewStepSandbox{Value: name, Sandbox: *other}
+		}
+		described = joined
 	}
 	return NewStepSandbox{Value: map[string]any{"name": name}, Sandbox: described}
 }

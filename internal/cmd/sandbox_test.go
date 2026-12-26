@@ -93,8 +93,8 @@ func TestSandboxDeletedNamespace(t *testing.T) {
 	stdout, err = dagu("sandbox", "ls", "--json")
 	require.NoError(t, err)
 	assert.JSONEq(t, `[
-		{"namespace": "team", "name": "dev", "state": "stopped", "image": "alpine", "digest": "", "kept": false, "uses": []},
-		{"namespace": "team", "deletedNamespaceId": "`+deleted.ID+`", "name": "dev", "state": "stopped", "image": "alpine", "digest": "", "kept": false, "uses": []}
+		{"namespace": "team", "name": "dev", "state": "stopped", "image": "alpine", "digest": "", "uses": []},
+		{"namespace": "team", "deletedNamespaceId": "`+deleted.ID+`", "name": "dev", "state": "stopped", "image": "alpine", "digest": "", "uses": []}
 	]`, stdout)
 	stdout, err = dagu("sandbox", "ls", "--namespace", "team")
 	require.NoError(t, err)
@@ -155,7 +155,7 @@ func TestSandboxWorkerNamespace(t *testing.T) {
 	assert.Equal(t, []string{"ops"}, namespacesOf(t, stdout))
 	stdout, err = dagu("sandbox", "ls", "--json")
 	require.NoError(t, err)
-	assert.JSONEq(t, `[{"namespace": "ops", "name": "dev", "state": "stopped", "image": "alpine", "digest": "", "kept": false, "uses": []}]`, stdout)
+	assert.JSONEq(t, `[{"namespace": "ops", "name": "dev", "state": "stopped", "image": "alpine", "digest": "", "uses": []}]`, stdout)
 	stdout, err = dagu("sandbox", "ls", "--namespace", "ops")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ops"}, namespacesOf(t, stdout))
@@ -226,8 +226,9 @@ func TestSandboxCommands(t *testing.T) {
 	}
 }
 
-// ls says why the kept files of a stopped sandbox may lack changes that
-// steps made, as after a save that failed.
+// ls gives the sizes with which a sandbox started last, and says why the
+// kept files of a stopped sandbox may lack changes that steps made, as
+// after a save that failed.
 func TestSandboxLsUnsaved(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no sandbox exists on Windows")
@@ -236,19 +237,20 @@ func TestSandboxLsUnsaved(t *testing.T) {
 	h := newNamespacesHome(t, false)
 	box := filepath.Join(h.home, "data", "sandboxes", "named", "default", "dev")
 	require.NoError(t, os.MkdirAll(box, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(box, "settings.json"), []byte(`{"image":"alpine"}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(box, "settings.json"),
+		[]byte(`{"image":"alpine","settings":{"image":"alpine","cpus":2,"memory":4294967296,"disk":21474836480}}`), 0o600))
 	why := "save the files of the sandbox: no space left on device"
 	require.NoError(t, os.WriteFile(filepath.Join(box, "unsaved"), []byte(why), 0o600))
 	commands := []*cobra.Command{Sandbox()}
 
 	stdout, _, err := h.runDagu(t, commands, "sandbox", "ls")
 	require.NoError(t, err)
-	assert.Equal(t, "NAME  STATE    IMAGE   SIZE  LAST USED\n"+
-		"dev   stopped  alpine  -     -\n"+
+	assert.Equal(t, "NAME  STATE    IMAGE   CPUS  MEMORY  DISK   SIZE  LAST USED\n"+
+		"dev   stopped  alpine  2     4GiB    20GiB  -     -\n"+
 		"\nThe kept files of dev may lack changes that steps made: "+why+".\n", stdout)
 	stdout, _, err = h.runDagu(t, commands, "sandbox", "ls", "--json")
 	require.NoError(t, err)
-	assert.JSONEq(t, `[{"name": "dev", "state": "stopped", "image": "alpine", "digest": "", "kept": false, "uses": [], "unsaved": "`+why+`"}]`, stdout)
+	assert.JSONEq(t, `[{"name": "dev", "state": "stopped", "image": "alpine", "digest": "", "cpus": 2, "memory": 4294967296, "disk": 21474836480, "uses": [], "unsaved": "`+why+`"}]`, stdout)
 }
 
 // dagu sandbox stop and rm wait until the sandbox ended, and say why they

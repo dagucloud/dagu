@@ -82,6 +82,30 @@ steps:
 	assert.Equal(t, []api.MissingSignIn{{Cli: "codex", Step: "fix"}}, signIns.Missing)
 }
 
+// A sandbox that Dagu makes from the default image of a host other than the
+// built-in one can give the CLI what Dagu does not read, and one that a
+// step takes as it is has its own image.
+func TestDAGSignIns_HostImage(t *testing.T) {
+	t.Parallel()
+	host := newFakeSandboxHost(owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "made", Image: sandbox.DefaultImage})
+	host.defaults.Image = "python:3.13"
+	server := test.SetupServer(t, test.WithServerOptions(frontend.WithSandboxHost(host)))
+	dir := server.Config.Paths.DAGsDir
+	for _, tc := range []struct {
+		file, head string
+		missing    bool
+	}{
+		{file: "run", head: "sandbox: true\n"},
+		{file: "new", head: "sandbox: { name: new }\n"},
+		{file: "made", head: "sandbox: { name: made }\n", missing: true},
+		{file: "builtin", head: "sandbox: { image: " + sandbox.DefaultImage + " }\n", missing: true},
+	} {
+		writeDAG(t, dir, tc.file+".yaml", agentDAG(tc.head, "provider: claude"))
+		_, signIns := signInsOf(t, server, tc.file)
+		assert.Equal(t, tc.missing, len(signIns.Missing) > 0, tc.file)
+	}
+}
+
 // A variable that is empty, or that the CLI does not take as its
 // credential, leaves the CLI on its sign-in, as at the run.
 func TestDAGSignIns_NoCredential(t *testing.T) {
@@ -102,15 +126,14 @@ func TestDAGSignIns_NoCredential(t *testing.T) {
 }
 
 // A credential of the CLI that a step may get from any source of the run,
-// and a model connection, serve it without a sign-in. So does a named
-// sandbox in which a person opened a shell, and Dagu says nothing where it
-// cannot tell: of a sandbox of another image, whose variables and files it
-// does not read, and of a .env file whose path only the run resolves.
+// and a model connection, serve it without a sign-in, and Dagu says nothing
+// where it cannot tell: of a sandbox of another image, whose variables and
+// files it does not read, and of a .env file whose path only the run
+// resolves.
 func TestDAGSignIns_Served(t *testing.T) {
 	t.Parallel()
 	ns := owner.Namespace{Name: "default"}
 	host := newFakeSandboxHost(
-		owner.Info{Namespace: ns, Name: "shell", Image: sandbox.DefaultImage, Kept: true},
 		owner.Info{Namespace: ns, Name: "python", Image: "python:3.13"},
 		owner.Info{Namespace: ns, Name: "steps", Image: sandbox.DefaultImage},
 	)
@@ -135,7 +158,6 @@ func TestDAGSignIns_Served(t *testing.T) {
 		{file: "connection", head: "sandbox: true\n", with: "provider: claude, connection: anthropic, model: sonnet", static: true},
 		{file: "image", head: "sandbox: { image: alpine:3.22 }\n", with: "provider: claude", static: true},
 		{file: "name", head: "params:\n  - BOX: dev\nsandbox: { name: \"${BOX}\" }\n", with: "provider: claude", static: true},
-		{file: "kept", head: "sandbox: { name: shell }\n", with: "provider: claude"},
 		{file: "python", head: "sandbox: { name: python }\n", with: "provider: claude"},
 	} {
 		writeDAG(t, dir, tc.file+".yaml", agentDAG(tc.head, tc.with))

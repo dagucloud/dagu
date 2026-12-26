@@ -1,0 +1,10 @@
+type: chain
+working_dir: .
+sandbox: { name: conformance-gone, image: mirror.gcr.io/library/alpine:3.22, exclude: [node_modules] }
+steps:
+  - id: wt
+    working_dir: wt
+    run: ls -A node_modules && touch node_modules/a
+  - id: mnt
+    working_dir: mnt/wt
+    run: ls -A node_modules && touch node_modules/a

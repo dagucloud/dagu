@@ -77,11 +77,20 @@ export default defineMessages({
       'A base config of the workflow runs this step on another host, so it cannot run in a sandbox.',
     'Settings of the workflow': 'Settings of the workflow',
     'Settings of the step {step}': 'Settings of the step {step}',
-    'The defaults ({folders})': 'The defaults ({folders})',
+    'The default of the host (macOS: {folders}; Linux: none)':
+      'The default of the host (macOS: {folders}; Linux: none)',
     'These folders': 'These folders',
     Folders: 'Folders',
     'The sandbox shares every folder of the working directory with the host.':
       'The sandbox shares every folder of the working directory with the host.',
+    'The default of the host that runs the step':
+      'The default of the host that runs the step',
+    Unchanged: 'Unchanged',
+    'Host default': 'Host default',
+    'An empty size keeps the one that the sandbox has. A new sandbox gets the default of the host that runs the step.':
+      'An empty size keeps the one that the sandbox has. A new sandbox gets the default of the host that runs the step.',
+    'An empty size is the default of the host that runs the step.':
+      'An empty size is the default of the host that runs the step.',
   },
   'zh-CN': {
     'Where it runs': '运行位置',
@@ -153,11 +162,19 @@ export default defineMessages({
       '工作流的某个基础配置会在另一台主机上运行此步骤，因此它不能在沙箱中运行。',
     'Settings of the workflow': '工作流的设置',
     'Settings of the step {step}': '步骤 {step} 的设置',
-    'The defaults ({folders})': '默认值（{folders}）',
+    'The default of the host (macOS: {folders}; Linux: none)':
+      '主机的默认值（macOS：{folders}；Linux：无）',
     'These folders': '这些文件夹',
     Folders: '文件夹',
     'The sandbox shares every folder of the working directory with the host.':
       '沙箱与主机共享工作目录中的所有文件夹。',
+    'The default of the host that runs the step': '运行此步骤的主机的默认值',
+    Unchanged: '不变',
+    'Host default': '主机默认值',
+    'An empty size keeps the one that the sandbox has. A new sandbox gets the default of the host that runs the step.':
+      '留空的规格保持沙箱现有的值。新沙箱使用运行此步骤的主机的默认值。',
+    'An empty size is the default of the host that runs the step.':
+      '留空的规格为运行此步骤的主机的默认值。',
   },
   ja: {
     'Where it runs': '実行場所',
@@ -231,11 +248,20 @@ export default defineMessages({
       'ワークフローのベース設定がこのステップを別のホストで実行するため、サンドボックスで実行できません。',
     'Settings of the workflow': 'ワークフローの設定',
     'Settings of the step {step}': 'ステップ {step} の設定',
-    'The defaults ({folders})': '既定値（{folders}）',
+    'The default of the host (macOS: {folders}; Linux: none)':
+      'ホストの既定値（macOS: {folders}、Linux: なし）',
     'These folders': 'これらのフォルダー',
     Folders: 'フォルダー',
     'The sandbox shares every folder of the working directory with the host.':
       'サンドボックスは作業ディレクトリのすべてのフォルダーをホストと共有します。',
+    'The default of the host that runs the step':
+      'ステップを実行するホストの既定値',
+    Unchanged: '変更なし',
+    'Host default': 'ホストの既定値',
+    'An empty size keeps the one that the sandbox has. A new sandbox gets the default of the host that runs the step.':
+      '空欄のサイズは、サンドボックスの今の値のままです。新しいサンドボックスには、ステップを実行するホストの既定値が使われます。',
+    'An empty size is the default of the host that runs the step.':
+      '空欄のサイズには、ステップを実行するホストの既定値が使われます。',
   },
   de: {
     'Where it runs': 'Ausführungsort',
@@ -309,11 +335,20 @@ export default defineMessages({
       'Eine Basiskonfiguration des Workflows führt diesen Schritt auf einem anderen Host aus, daher kann er nicht in einer Sandbox laufen.',
     'Settings of the workflow': 'Einstellungen des Workflows',
     'Settings of the step {step}': 'Einstellungen des Schritts {step}',
-    'The defaults ({folders})': 'Die Standardwerte ({folders})',
+    'The default of the host (macOS: {folders}; Linux: none)':
+      'Der Standardwert des Hosts (macOS: {folders}; Linux: keine)',
     'These folders': 'Diese Ordner',
     Folders: 'Ordner',
     'The sandbox shares every folder of the working directory with the host.':
       'Die Sandbox teilt jeden Ordner des Arbeitsverzeichnisses mit dem Host.',
+    'The default of the host that runs the step':
+      'Standard des Hosts, der den Schritt ausführt',
+    Unchanged: 'Unverändert',
+    'Host default': 'Host-Standard',
+    'An empty size keeps the one that the sandbox has. A new sandbox gets the default of the host that runs the step.':
+      'Eine leere Größe behält die, die die Sandbox hat. Eine neue Sandbox bekommt den Standard des Hosts, der den Schritt ausführt.',
+    'An empty size is the default of the host that runs the step.':
+      'Eine leere Größe ist der Standard des Hosts, der den Schritt ausführt.',
   },
   fr: {
     'Where it runs': 'Lieu d’exécution',
@@ -387,10 +422,19 @@ export default defineMessages({
       'Une configuration de base du workflow exécute cette étape sur un autre hôte, elle ne peut donc pas s’exécuter dans un bac à sable.',
     'Settings of the workflow': 'Réglages du workflow',
     'Settings of the step {step}': 'Réglages de l’étape {step}',
-    'The defaults ({folders})': 'Les valeurs par défaut ({folders})',
+    'The default of the host (macOS: {folders}; Linux: none)':
+      'La valeur par défaut de l’hôte (macOS : {folders} ; Linux : aucun)',
     'These folders': 'Ces dossiers',
     Folders: 'Dossiers',
     'The sandbox shares every folder of the working directory with the host.':
       'Le bac à sable partage chaque dossier du répertoire de travail avec l’hôte.',
+    'The default of the host that runs the step':
+      'Valeur par défaut de l’hôte qui exécute l’étape',
+    Unchanged: 'Inchangée',
+    'Host default': 'Défaut de l’hôte',
+    'An empty size keeps the one that the sandbox has. A new sandbox gets the default of the host that runs the step.':
+      'Une taille vide garde celle du bac à sable. Un nouveau bac à sable reçoit la valeur par défaut de l’hôte qui exécute l’étape.',
+    'An empty size is the default of the host that runs the step.':
+      'Une taille vide prend la valeur par défaut de l’hôte qui exécute l’étape.',
   },
 });

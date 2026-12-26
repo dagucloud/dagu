@@ -54,9 +54,9 @@ import (
 //	    <cli>.pending/<id>/     what the CLI writes while a person signs it
 //	                            in, until Dagu moves the credential to <cli>/
 //	running.lock                held while running/ and waiting/ change
-//	running/<key>               a place among sandbox.max_running, held by
-//	                            the owner of the sandbox whose folder it holds
-//	waiting/<turn>              held by an owner that waits for a place
+//	running/<key>               the share of a sandbox among the limits of
+//	                            the host, held by its owner
+//	waiting/<turn>              held by an owner that waits for a share
 //	disk.lock                   held while Dagu deletes a named sandbox, an
 //	                            image, a build of an agent CLI, a sign-in,
 //	                            or what trash/ holds, and from the check of
@@ -66,6 +66,8 @@ import (
 //	                            deleted
 //	shared/, shared.lock        the list of sandbox.Folders
 //	id                          the ID of this folder, which Host.ID makes
+//	host-settings.json          the settings of the host that a person
+//	                            set, which Host.SetSettings writes
 //
 // The folder of a sandbox:
 //
@@ -80,10 +82,11 @@ import (
 //	               start
 //	unsaved        why the kept files may lack changes of steps, until a
 //	               save keeps them all
-//	kept           there once a person opened a shell in the sandbox,
-//	               which Dagu then never deletes by itself
 //	used           its modification time is the last use of the sandbox
 //	size           the size of the sandbox in bytes, as measured last
+//	excluded       the folders of the host that hold excluded folders of
+//	               commands, for which the sandbox may keep folders of its
+//	               own, each followed by a NUL byte
 //	sandbox/       the files of the sandbox, which its kind keeps
 const (
 	clisDir       = "clis"
@@ -102,16 +105,17 @@ const (
 	stateFile     = "state.json"
 	settingsFile  = "settings.json"
 	unsavedFile   = "unsaved"
-	keptFile      = "kept"
 	usedFile      = "used"
 	sizeFile      = "size"
+	excludedFile  = "excluded"
 	sandboxDir    = "sandbox"
 
-	runningLockFile = "running.lock"
-	runningDir      = "running"
-	waitingDir      = "waiting"
-	diskLockFile    = "disk.lock"
-	idFile          = "id"
+	runningLockFile  = "running.lock"
+	runningDir       = "running"
+	waitingDir       = "waiting"
+	diskLockFile     = "disk.lock"
+	idFile           = "id"
+	hostSettingsFile = "host-settings.json"
 
 	dirMode  = 0o700
 	fileMode = 0o600
@@ -335,7 +339,7 @@ func removeRun(dir string, take func(box string) (release func(), err error)) er
 // first, so that a removal that stops halfway leaves no sandbox, and then
 // its files and what tells of them.
 func removeFiles(dir string) error {
-	for _, name := range []string{settingsFile, unsavedFile, keptFile, usedFile, sizeFile, sandboxDir} {
+	for _, name := range []string{settingsFile, unsavedFile, usedFile, sizeFile, sandboxDir} {
 		if err := sandbox.RemoveAll(filepath.Join(dir, name)); err != nil {
 			return err
 		}

@@ -84,7 +84,7 @@ exit 3
 func TestSandboxAgent(t *testing.T) {
 	t.Parallel()
 
-	h := newSandboxHost(t)
+	h := newSandboxHost(t, smallSandboxes)
 	h.dagu.WriteExecutable("stubs/claude", claudeStub)
 	h.dagu.WriteExecutable("stubs/codex", codexStub)
 
@@ -144,7 +144,7 @@ func TestSandboxAgent(t *testing.T) {
 func TestSandboxAgentBuilds(t *testing.T) {
 	t.Parallel()
 
-	h := newSandboxHost(t)
+	h := newSandboxHost(t, smallSandboxes)
 	h.dagu = h.dagu.WithCommandTimeout(buildsTimeout)
 	steps := h.run(t, 0, "run_agent_builds.yaml")
 
@@ -233,7 +233,7 @@ func TestSandboxBuildSpace(t *testing.T) {
 	awaitStdout(t, held, "ready\n")
 	other := h.dagu.RunWithEnv(full, "sandbox", "shell", "other", "--image", alpine, "--", "true")
 	other.ExpectExitCode(1)
-	other.ExpectStderrContains("sandbox.max_disk is 1.0 MiB")
+	other.ExpectStderrContains("sandbox.max_disk is 1MiB")
 	kept := h.dagu.RunWithEnv(h.env, "sandbox", "shell", "sign-in", "--", "claude", "--version")
 	kept.ExpectExitCode(0)
 	require.NotContains(t, kept.Stderr(), downloadLine)

@@ -21,9 +21,7 @@ import (
 // A sandboxed step fails before its command on a system that runs no
 // sandbox.
 func TestOpenRefusesHost(t *testing.T) {
-	ctx := config.WithConfig(context.Background(), &config.Config{
-		Sandbox: config.SandboxConfig{MaxMemory: 8 << 30},
-	})
+	ctx := config.WithConfig(context.Background(), &config.Config{})
 	step := ir.Step{Name: "build", Sandbox: &ir.Sandbox{Image: "alpine", CPUs: 1, Memory: 1 << 30, Disk: 1 << 30}}
 	ctx = runtime.NewContext(ctx, &ir.DAG{Name: "host"}, "run-1", "")
 	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))

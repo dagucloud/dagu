@@ -76,6 +76,9 @@ func (s *server) serve() error {
 		case wire.LookUp:
 			redial = 0
 			go s.lookUp(conn, m)
+		case wire.Forget:
+			redial = 0
+			go s.forget(conn, m)
 		default:
 			// The host closed the stream that waited, or broke the protocol.
 			if errors.Is(err, wire.ErrProtocol) {

@@ -38,8 +38,8 @@ func TestAnswersWhileStopping(t *testing.T) {
 	require.NoError(t, err)
 
 	var stepLog, shellLog syncBuffer
-	step := askAsync(t.Context(), o, &leaseRequest{Build: "test", Settings: testSettings(), Limits: testLimits}, &stepLog)
-	shell := askAsync(t.Context(), o, &leaseRequest{Build: "test", Settings: testSettings(), Limits: testLimits, Shell: true}, &shellLog)
+	step := askAsync(t.Context(), o, &leaseRequest{Build: "test", Settings: testSettings(), Configured: configured(testLimits), Defaults: testDefaults}, &stepLog)
+	shell := askAsync(t.Context(), o, &leaseRequest{Build: "test", Settings: testSettings(), Configured: configured(testLimits), Defaults: testDefaults, Shell: true}, &shellLog)
 	awaitLog(t, &stepLog, "The sandbox saves its files and stops. The step waits until that is done.")
 	awaitLog(t, &shellLog, "The sandbox saves its files and stops. The shell waits until that is done.")
 	_, err = Stop(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web")
@@ -48,7 +48,7 @@ func TestAnswersWhileStopping(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	var leftLog syncBuffer
-	left := askAsync(ctx, o, &leaseRequest{Build: "test", Settings: testSettings(), Limits: testLimits}, &leftLog)
+	left := askAsync(ctx, o, &leaseRequest{Build: "test", Settings: testSettings(), Configured: configured(testLimits), Defaults: testDefaults}, &leftLog)
 	awaitLog(t, &leftLog, "The step waits until that is done.")
 	cancel()
 	require.ErrorIs(t, receive(t, left), context.Canceled)
@@ -124,7 +124,7 @@ func TestStopWhileStarting(t *testing.T) {
 	k := &fakeKind{holdStart: make(chan struct{})}
 	o := serveKindOwner(t, host, "web", k)
 	ctx, cancel := context.WithCancel(t.Context())
-	step := askAsync(ctx, o, &leaseRequest{Build: "test", Settings: testSettings(), Limits: testLimits}, io.Discard)
+	step := askAsync(ctx, o, &leaseRequest{Build: "test", Settings: testSettings(), Configured: configured(testLimits), Defaults: testDefaults}, io.Discard)
 	require.Eventually(t, func() bool { return doing(o, starting) }, 5*time.Second, 10*time.Millisecond)
 	cancel()
 	require.ErrorIs(t, receive(t, step), context.Canceled)
@@ -167,7 +167,7 @@ func TestAnswersWhileStarting(t *testing.T) {
 	host := tempDir(t)
 	k := &fakeKind{holdStart: make(chan struct{})}
 	o := serveKindOwner(t, host, "web", k)
-	step := askAsync(t.Context(), o, &leaseRequest{Build: "test", Settings: testSettings(), Limits: testLimits}, io.Discard)
+	step := askAsync(t.Context(), o, &leaseRequest{Build: "test", Settings: testSettings(), Configured: configured(testLimits), Defaults: testDefaults}, io.Discard)
 	require.Eventually(t, func() bool { return doing(o, starting) }, 5*time.Second, 10*time.Millisecond)
 
 	_, err := Stop(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web")
@@ -191,7 +191,7 @@ func TestRunEndWhileStopping(t *testing.T) {
 	k := &fakeKind{holdStop: make(chan struct{})}
 	o := serveConfig(t, ownerConfig{
 		Dir: box, Host: host, Namespace: Namespace{Name: "default"}, Images: filepath.Join(host, imagesDir),
-		RunLock: filepath.Join(run, runLockFile), Build: "test", Limits: testLimits,
+		RunLock: filepath.Join(run, runLockFile), Build: "test", Configured: configured(testLimits),
 	}, k)
 	t.Cleanup(k.release)
 	idleAfterUse(t, o)
@@ -227,7 +227,7 @@ func TestFailedStartKeepsSettings(t *testing.T) {
 	require.ErrorContains(t, err, "the disk does not shrink")
 	assert.Equal(t, large, *readRecord(t, o.cfg.Dir).Settings)
 
-	shell := askAsync(t.Context(), o, &leaseRequest{Build: "test", Settings: small, Limits: testLimits, Shell: true}, io.Discard)
+	shell := askAsync(t.Context(), o, &leaseRequest{Build: "test", Settings: small, Configured: configured(testLimits), Defaults: testDefaults, Shell: true}, io.Discard)
 	require.NoError(t, receive(t, shell))
 	assert.Equal(t, large.Disk, k.lastConfig().Disk)
 }
@@ -252,7 +252,7 @@ func TestFailedStartAfterRecord(t *testing.T) {
 	require.ErrorContains(t, err, "the grown disk did not take the place of the old one")
 	assert.Equal(t, testSettings(), *readRecord(t, o.cfg.Dir).Settings)
 
-	shell := askAsync(t.Context(), o, &leaseRequest{Build: "test", Settings: large, Limits: testLimits, Shell: true}, io.Discard)
+	shell := askAsync(t.Context(), o, &leaseRequest{Build: "test", Settings: large, Configured: configured(testLimits), Defaults: testDefaults, Shell: true}, io.Discard)
 	require.NoError(t, receive(t, shell))
 	assert.Equal(t, testSettings().Disk, k.lastConfig().Disk)
 }
@@ -296,7 +296,7 @@ func serveKindOwner(t *testing.T, host, name string, k *fakeKind) *owner {
 	writeBox(t, dir, "default", addImage(t, host, name), 0, time.Now())
 	o := serveConfig(t, ownerConfig{
 		Dir: dir, Host: host, Namespace: Namespace{Name: "default"}, Name: name,
-		Images: filepath.Join(host, imagesDir), Build: "test", Limits: testLimits,
+		Images: filepath.Join(host, imagesDir), Build: "test", Configured: configured(testLimits),
 	}, k)
 	t.Cleanup(k.release)
 	return o

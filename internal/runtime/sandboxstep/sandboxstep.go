@@ -114,9 +114,14 @@ func Open(ctx context.Context, log io.Writer, cli string) (_ *Sandbox, err error
 	if err != nil {
 		return nil, err
 	}
+	host := HostOf(cfg)
+	defaults, err := host.Defaults()
+	if err != nil {
+		return nil, err
+	}
 	record := runtime.SandboxRecordFrom(ctx)
 	record.Asked(sb.Name, sb.Image)
-	login, err := loginFor(ctx, sb.Image)
+	login, err := loginFor(ctx, cmp.Or(sb.Image, defaults.Image))
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +131,6 @@ func Open(ctx context.Context, log io.Writer, cli string) (_ *Sandbox, err error
 	}
 	rCtx := runtime.GetDAGContext(ctx)
 	run := ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID)
-	host := HostOf(cfg)
 	var early *earlyCLI
 	box, err := owner.Open(ctx, host, owner.Request{
 		Namespace: ns,
@@ -134,6 +138,7 @@ func Open(ctx context.Context, log io.Writer, cli string) (_ *Sandbox, err error
 		Attempt:   rCtx.AttemptID,
 		Use:       owner.Use{DAG: rCtx.DAG.Name, Run: cmp.Or(rCtx.RootDAGRun, run), Step: env.Step.Name},
 		Sandbox:   sb,
+		Defaults:  defaults,
 		Login:     login,
 		Log:       log,
 		OnMake: func(image string) {
@@ -206,6 +211,9 @@ func (s *Sandbox) command(ctx context.Context, dir string, access owner.Access, 
 			return nil, err
 		}
 		access.Shares = slices.Concat(s.shares, access.Shares)
+		for _, entry := range excluded {
+			access.Excluded = append(access.Excluded, filepath.Join(dir, entry))
+		}
 		exclude = excluded
 	}
 	for _, path := range s.tools {
@@ -357,14 +365,19 @@ type ShellSandbox struct {
 }
 
 // OpenShell opens the named sandbox of req on host for shells, as
-// owner.OpenShell does, with the login of DOCKER_AUTH_CONFIG for its image.
-// req.Log also gets the notes of its shells.
+// owner.OpenShell does, with the defaults of host and the login of
+// DOCKER_AUTH_CONFIG for its image. req.Log also gets the notes of its
+// shells.
 func OpenShell(ctx context.Context, host owner.Host, req owner.ShellRequest) (*ShellSandbox, error) {
-	login, err := loginFor(ctx, cmp.Or(req.Image, sandbox.DefaultImage))
+	defaults, err := host.Defaults()
 	if err != nil {
 		return nil, err
 	}
-	req.Login = login
+	login, err := loginFor(ctx, cmp.Or(req.Image, defaults.Image))
+	if err != nil {
+		return nil, err
+	}
+	req.Defaults, req.Login = defaults, login
 	box, err := owner.OpenShell(ctx, host, req)
 	if err != nil {
 		return nil, err
@@ -574,8 +587,8 @@ func maskLower(rCtx runtime.Context, text string) string {
 }
 
 // Resolve returns sb with the references of its image and name resolved
-// (Spec 117, "The Field sandbox"). A sandbox of a run without an image gets
-// sandbox.DefaultImage, so that it is the sandbox of a run with that image.
+// (Spec 117, "The Field sandbox"), and without exclude the default of this
+// host.
 func Resolve(ctx context.Context, sb ir.Sandbox) (ir.Sandbox, error) {
 	img, err := runtime.ResolveString(ctx, sb.Image, cmnvalue.WorkflowField("sandbox.image"))
 	if err != nil {
@@ -593,8 +606,8 @@ func Resolve(ctx context.Context, sb ir.Sandbox) (ir.Sandbox, error) {
 			return sb, fmt.Errorf("sandbox.name %q: %w", sb.Name, err)
 		}
 	}
-	if name == "" {
-		img = cmp.Or(img, sandbox.DefaultImage)
+	if sb.Exclude == nil {
+		sb.Exclude = sandbox.DefaultExclude()
 	}
 	sb.Image, sb.Name = img, name
 	return sb, nil
@@ -672,11 +685,17 @@ func HostOf(cfg *config.Config) owner.Host {
 	return owner.Host{
 		Dir:         sandbox.HostDir(cfg.Paths.HostDataDir()),
 		DenyNetwork: cfg.Sandbox.DenyNetwork,
-		MaxRunning:  cfg.Sandbox.MaxRunning,
-		MaxMemory:   cfg.Sandbox.MaxMemory,
-		MaxDisk:     cfg.Sandbox.MaxDisk,
-		KeepUnused:  cfg.Sandbox.KeepUnused,
-		Namespaces:  cfg.NamespacesEnabled,
+		Configured: owner.HostSettings{
+			MaxMemory:     cfg.Sandbox.MaxMemory,
+			MaxCPUs:       cfg.Sandbox.MaxCPUs,
+			MaxDisk:       cfg.Sandbox.MaxDisk,
+			KeepUnused:    cfg.Sandbox.KeepUnused,
+			DefaultImage:  cfg.Sandbox.DefaultImage,
+			DefaultCPUs:   cfg.Sandbox.DefaultCPUs,
+			DefaultMemory: cfg.Sandbox.DefaultMemory,
+			DefaultDisk:   cfg.Sandbox.DefaultDisk,
+		},
+		Namespaces: cfg.NamespacesEnabled,
 	}
 }
 

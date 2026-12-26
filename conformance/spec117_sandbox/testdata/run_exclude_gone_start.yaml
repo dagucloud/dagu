@@ -1,0 +1,5 @@
+working_dir: .
+sandbox: { name: conformance-gone, image: mirror.gcr.io/library/alpine:3.22, exclude: [node_modules] }
+steps:
+  - id: start
+    run: "true"

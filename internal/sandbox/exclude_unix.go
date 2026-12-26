@@ -23,14 +23,6 @@ import (
 )
 
 const (
-	// nodeModules is the folder in which the package managers of Node.js,
-	// such as npm, pnpm, Yarn, and Bun, install the packages of a project,
-	// of the root of a workspace, and of each package of a workspace. Of
-	// the names of exclude, it alone also names such a place where the
-	// folder is missing yet, so that the first install there goes to the
-	// sandbox too. A Python virtual environment, such as .venv, has no file
-	// that is always beside it.
-	nodeModules = "node_modules"
 	packageJSON = "package.json"
 	// pnpmWorkspace marks the root of a pnpm workspace, whose node_modules
 	// holds the packages of every package of the workspace, also where no

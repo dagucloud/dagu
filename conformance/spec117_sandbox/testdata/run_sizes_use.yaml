@@ -1,0 +1,5 @@
+working_dir: .
+sandbox: { name: conformance-sizes, image: mirror.gcr.io/library/alpine:3.22 }
+steps:
+  - id: cpus
+    run: nproc

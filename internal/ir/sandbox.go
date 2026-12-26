@@ -15,28 +15,19 @@ type Sandbox struct {
 	// written, or empty (Spec 117, "Setup").
 	Setup string `json:"setup,omitempty"`
 	// Exclude lists the names and the paths of the folders of the working
-	// directory that are not shared.
-	Exclude []string `json:"exclude,omitempty"`
+	// directory that are not shared. It is nil for the default of the host
+	// that runs the step, and empty for none.
+	Exclude []string `json:"exclude,omitzero"`
 	// Network lists the only destinations that the sandbox reaches. It is nil
 	// for the Internet, and empty for none.
 	Network []string `json:"network,omitzero"`
-	// CPUs is the number of CPUs that the sandbox can use.
-	CPUs int `json:"cpus,omitempty"`
-	// Memory is the memory that the sandbox can use, in bytes.
+	// CPUs, Memory, and Disk are the sizes of the sandbox: the CPUs that it
+	// can use, and the bytes of memory that it can use and of space for what
+	// it writes to its own files. Each is 0 where the description leaves it
+	// out, and a named sandbox then keeps the size that it has.
+	CPUs   int   `json:"cpus,omitempty"`
 	Memory int64 `json:"memory,omitempty"`
-	// Disk is the space for what the sandbox writes to its own files, in bytes.
-	Disk int64 `json:"disk,omitempty"`
-}
-
-// DefaultSandbox returns a sandbox with the defaults of the keys of Spec 117,
-// "The Field sandbox", and without a name and an image.
-func DefaultSandbox() Sandbox {
-	return Sandbox{
-		Exclude: []string{"node_modules", ".venv"},
-		CPUs:    2,
-		Memory:  4 << 30,
-		Disk:    20 << 30,
-	}
+	Disk   int64 `json:"disk,omitempty"`
 }
 
 // Sandboxed reports whether the step runs in a sandbox, its own or the DAG's.

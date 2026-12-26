@@ -43,6 +43,9 @@ type sandboxHostView struct {
 	// lacks. Both are nil when the host did not say.
 	CanRun  *bool                     `json:"canRun,omitempty"`
 	Missing []daguapi.SandboxHostNeed `json:"missing,omitzero"`
+	// Settings are the limits of the host and the defaults of a new
+	// sandbox, nil when the host did not say or never starts a sandbox.
+	Settings *daguapi.SandboxHostSettings `json:"settings,omitempty"`
 	// Sandboxes is nil when the host did not list them, and Error then says
 	// why.
 	Sandboxes []daguapi.Sandbox `json:"sandboxes,omitzero"`
@@ -78,8 +81,9 @@ func (svc *Service) listSandboxes(ctx context.Context) (map[string]any, error) {
 	return data, nil
 }
 
-// readSandboxHost reads the sandboxes of host. It checks what the host lacks
-// unless one of its workers already found that it can run a sandbox.
+// readSandboxHost reads the sandboxes of host, and its settings unless Dagu
+// never starts a sandbox there. It checks what the host lacks unless one of
+// its workers already found that it can run a sandbox.
 func (svc *Service) readSandboxHost(ctx context.Context, host daguapi.SandboxHost) sandboxHostView {
 	view := sandboxHostView{Name: host.Name, Server: host.Server, Connected: host.Connected, Workers: host.Workers}
 	var id *string
@@ -91,14 +95,20 @@ func (svc *Service) readSandboxHost(ctx context.Context, host daguapi.SandboxHos
 		return view
 	}
 
-	var listErr, checkErr error
+	var listErr, checkErr, settingsErr error
 	view.Sandboxes, listErr = svc.sandboxesOf(ctx, id)
-	if host.Ready != nil && *host.Ready {
-		view.CanRun, view.Missing = new(true), []daguapi.SandboxHostNeed{}
-	} else {
-		view.CanRun, view.Missing, checkErr = svc.checkSandboxHost(ctx, id)
+	// A host that one of its workers found ready lacks nothing.
+	check := daguapi.SandboxHostCheck{Supported: true, Missing: []daguapi.SandboxHostNeed{}}
+	if host.Ready == nil || !*host.Ready {
+		check, checkErr = svc.checkSandboxHost(ctx, id)
 	}
-	if err := cmp.Or(listErr, checkErr); err != nil {
+	if checkErr == nil {
+		view.CanRun, view.Missing = new(check.Supported && len(check.Missing) == 0), check.Missing
+		if check.Supported {
+			view.Settings, settingsErr = svc.sandboxSettingsOf(ctx, id)
+		}
+	}
+	if err := cmp.Or(listErr, checkErr, settingsErr); err != nil {
 		view.Error = classifyReadToolError(readInput{Target: readTargetSandboxes}, err).Message
 	}
 	return view
@@ -118,18 +128,33 @@ func (svc *Service) sandboxesOf(ctx context.Context, id *string) ([]daguapi.Sand
 	return list.Sandboxes, nil
 }
 
-// checkSandboxHost returns whether the host called id can run a sandbox, and
-// what it lacks.
-func (svc *Service) checkSandboxHost(ctx context.Context, id *string) (*bool, []daguapi.SandboxHostNeed, error) {
+// checkSandboxHost returns whether Dagu starts sandboxes on the host called
+// id at all, or on the host of the server when id is nil, and what the host
+// lacks to run one.
+func (svc *Service) checkSandboxHost(ctx context.Context, id *string) (daguapi.SandboxHostCheck, error) {
 	resp, err := svc.api.CheckSandboxHost(ctx, daguapi.CheckSandboxHostRequestObject{Params: daguapi.CheckSandboxHostParams{Host: id}})
 	if err != nil {
-		return nil, nil, err
+		return daguapi.SandboxHostCheck{}, err
 	}
 	check, ok := resp.(daguapi.CheckSandboxHost200JSONResponse)
 	if !ok {
-		return nil, nil, fmt.Errorf("unexpected sandbox host check response %T", resp)
+		return daguapi.SandboxHostCheck{}, fmt.Errorf("unexpected sandbox host check response %T", resp)
 	}
-	return new(check.Supported && len(check.Missing) == 0), check.Missing, nil
+	return daguapi.SandboxHostCheck(check), nil
+}
+
+// sandboxSettingsOf returns the settings of the host called id, or of the
+// host of the server when id is nil.
+func (svc *Service) sandboxSettingsOf(ctx context.Context, id *string) (*daguapi.SandboxHostSettings, error) {
+	resp, err := svc.api.GetSandboxSettings(ctx, daguapi.GetSandboxSettingsRequestObject{Params: daguapi.GetSandboxSettingsParams{Host: id}})
+	if err != nil {
+		return nil, err
+	}
+	settings, ok := resp.(daguapi.GetSandboxSettings200JSONResponse)
+	if !ok {
+		return nil, fmt.Errorf("unexpected sandbox settings response %T", resp)
+	}
+	return new(daguapi.SandboxHostSettings(settings)), nil
 }
 
 // isSandboxAction reports whether action acts on a named sandbox.

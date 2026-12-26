@@ -4,6 +4,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -32,8 +33,9 @@ type signInUse struct {
 	cli  *agentcli.CLI
 	step string
 	// sandbox is the name of the sandbox of the step, or "" for a sandbox
-	// of the run.
-	sandbox string
+	// of the run, and image the image that the step names, or "" where it
+	// leaves it out.
+	sandbox, image string
 	// connection tells that a model connection of the step itself serves
 	// the CLI: no fallback of the step runs it so.
 	connection bool
@@ -68,8 +70,8 @@ func (a *API) GetDAGSignIns(ctx context.Context, request api.GetDAGSignInsReques
 // missingSignIns returns the agent CLIs of signInUses to which a run of dag,
 // started without a choice of profile, gives no credential of their own
 // through its .env files and its profiles either, which have no sign-in for
-// the namespace of the run on the host of the server, and whose named
-// sandbox can hold nothing that Dagu does not see.
+// the namespace of the run on the host of the server, and whose sandbox is
+// of the built-in default image, which holds nothing that Dagu does not see.
 func (a *API) missingSignIns(ctx context.Context, fileName string, dag *ir.DAG) ([]api.MissingSignIn, error) {
 	missing := []api.MissingSignIn{}
 	uses := a.signInUses(dag)
@@ -106,14 +108,26 @@ func (a *API) missingSignIns(ctx context.Context, fileName string, dag *ir.DAG) 
 	if err != nil {
 		return nil, fmt.Errorf("read the sign-ins of the host: %w", err)
 	}
-	opaque, err := a.opaqueSandboxes(ctx, ns, uses)
+	images, err := a.sandboxImages(ctx, ns, uses)
 	if err != nil {
 		return nil, fmt.Errorf("read the sandboxes of the host: %w", err)
 	}
+	defaults, err := a.sandboxes.Defaults()
+	if err != nil {
+		return nil, fmt.Errorf("read the settings of the host: %w", err)
+	}
 	for _, use := range uses {
+		// A named sandbox that exists keeps its image, and Dagu makes
+		// another one from the image of the step or the default of the
+		// host. One of another image than the built-in default can give
+		// the CLI what Dagu does not read: its variables and files.
+		image, made := images[use.sandbox]
+		if !made {
+			image = cmp.Or(use.image, defaults.Image)
+		}
 		signedIn := slices.ContainsFunc(signIns, func(in owner.SignIn) bool { return in.CLI == use.cli.Name && in.SignedIn })
 		named := slices.ContainsFunc(missing, func(m api.MissingSignIn) bool { return m.Cli == use.cli.Name })
-		if !signedIn && !named && !slices.Contains(opaque, use.sandbox) {
+		if !signedIn && !named && image == sandbox.DefaultImage {
 			missing = append(missing, api.MissingSignIn{Cli: use.cli.Name, Step: use.step, Connection: use.connection})
 		}
 	}
@@ -123,10 +137,10 @@ func (a *API) missingSignIns(ctx context.Context, fileName string, dag *ir.DAG) 
 // signInUses returns the sandboxed steps of dag that run an agent CLI on
 // the sign-in that Dagu keeps, as far as dag tells without reading a file:
 // those of a run that goes to the host of the server, where Dagu starts
-// sandboxes, in a sandbox of the default image, to whose CLI neither a model
-// connection nor the variables of dag give a credential of its own. Dagu adds
-// the CLI to that image, which gives it no variable, and a worker reads its
-// own .env files.
+// sandboxes, in a sandbox without image or of the built-in default image, to
+// whose CLI neither a model connection nor the variables of dag give a
+// credential of its own. Dagu adds the CLI to that image, which gives it no
+// variable, and a worker reads its own .env files.
 func (a *API) signInUses(dag *ir.DAG) []signInUse {
 	if !a.sandboxesOn() || len(dag.BuildErrors) > 0 || dag.NodeRequired ||
 		dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) ||
@@ -179,6 +193,7 @@ func (a *API) signInUses(dag *ir.DAG) []signInUse {
 					cli:        own.CLI,
 					step:       s.step.Name,
 					sandbox:    box.Name,
+					image:      box.Image,
 					connection: slices.Equal(own.Attempts, []int{0}),
 				})
 			}
@@ -240,12 +255,10 @@ func (a *API) addDefaultProfiles(ctx context.Context, given variables, fileName 
 	return nil
 }
 
-// opaqueSandboxes returns the names of the named sandboxes of uses in ns on
-// the host of the server that can give a CLI what Dagu does not read: one in
-// which a person opened a shell, which can hold a sign-in, and one made from
-// another image than the default, whose variables and files are its own.
-// It reads the sandboxes of the host only when a step of uses names one.
-func (a *API) opaqueSandboxes(ctx context.Context, ns owner.Namespace, uses []signInUse) ([]string, error) {
+// sandboxImages returns the image of each named sandbox of ns on the host
+// of the server, by its name. It reads the sandboxes of the host only when
+// a step of uses names one.
+func (a *API) sandboxImages(ctx context.Context, ns owner.Namespace, uses []signInUse) (map[string]string, error) {
 	if !slices.ContainsFunc(uses, func(use signInUse) bool { return use.sandbox != "" }) {
 		return nil, nil
 	}
@@ -253,13 +266,13 @@ func (a *API) opaqueSandboxes(ctx context.Context, ns owner.Namespace, uses []si
 	if err != nil {
 		return nil, err
 	}
-	var opaque []string
+	images := make(map[string]string)
 	for _, info := range infos {
-		if info.Namespace.ID == ns.ID && (info.Kept || info.Image != sandbox.DefaultImage) {
-			opaque = append(opaque, info.Name)
+		if info.Namespace.ID == ns.ID {
+			images[info.Name] = info.Image
 		}
 	}
-	return opaque, nil
+	return images, nil
 }
 
 // variables are the names of the variables that a run started without a

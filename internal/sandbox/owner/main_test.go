@@ -52,8 +52,12 @@ var (
 	busybox = envOr("DAGU_SANDBOX_TEST_IMAGE2", "mirror.gcr.io/library/busybox:1.37")
 )
 
-// host is the host of every test, which shares its images.
-var host owner.Host
+// host is the host of every test, which shares its images, and defaults
+// are its defaults.
+var (
+	host     owner.Host
+	defaults owner.Defaults
+)
 
 // defaultNamespace is the namespace of the named sandboxes of the tests.
 var defaultNamespace = owner.Namespace{Name: "default"}
@@ -61,7 +65,6 @@ var defaultNamespace = owner.Namespace{Name: "default"}
 func TestMain(m *testing.M) {
 	owner.SetIdleTimeout(testIdle)
 	owner.SetSaveDelay(testSaveDelay)
-	owner.SetDefaultImage(alpine)
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case owner.OwnerCommand:
@@ -94,7 +97,12 @@ func TestMain(m *testing.M) {
 	}
 	// The saves of these tests stay far below the disk limit, so that Dagu
 	// deletes no sandbox for space while a test still needs it.
-	host = owner.Host{Dir: dir, MaxRunning: 4, MaxMemory: 8 << 30, MaxDisk: 16 << 30, KeepUnused: time.Hour}
+	host = owner.Host{Dir: dir, Configured: owner.HostSettings{
+		MaxMemory: new(int64(8 << 30)), MaxDisk: new(int64(16 << 30)), KeepUnused: new(time.Hour), DefaultImage: new(alpine),
+	}}
+	if defaults, err = host.Defaults(); err != nil {
+		panic(err)
+	}
 	code := m.Run()
 	// Owners end once their sandboxes are idle.
 	if err := awaitNoOwner(dir, 2*time.Minute); err != nil {
@@ -122,12 +130,13 @@ func requireHost(t *testing.T) {
 	require.NoError(t, owner.Check(host))
 }
 
-// named returns the request of a step for the sandbox name, with the
-// defaults of Spec 117 but a smaller disk.
+// named returns the request of a step for the sandbox name, with less
+// memory and disk than the defaults.
 func named(name string) owner.Request {
 	return owner.Request{
 		Namespace: defaultNamespace,
 		Sandbox:   ir.Sandbox{Name: name, Image: alpine, CPUs: 2, Memory: 1 << 30, Disk: 256 << 20},
+		Defaults:  defaults,
 		Log:       io.Discard,
 	}
 }

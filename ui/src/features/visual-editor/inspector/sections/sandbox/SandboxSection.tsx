@@ -29,7 +29,6 @@ import { numberOrText } from '../flow/Timing';
 import { SandboxNameField } from './SandboxNameField';
 import {
   choiceEdit,
-  DEFAULT_SANDBOX_IMAGE,
   nameEdit,
   ownerElsewhere,
   readBuiltinNames,
@@ -49,6 +48,13 @@ import { useServerSandboxes } from './useServerSandboxes';
 /** The settings of the fold, which most steps leave at their defaults. */
 const FOLDED = ['exclude', 'cpus', 'memory', 'disk'];
 const SETTINGS = ['image', 'setup', 'network', ...FOLDED];
+
+/**
+ * The excluded folders of a sandbox on macOS without the key exclude, from
+ * which a list starts. On Linux there are none (Spec 117, "The Field
+ * sandbox").
+ */
+const MACOS_EXCLUDE = ['node_modules', '.venv'];
 
 /** The choice that the form shows: one that it offers, or another value. */
 type ShownChoice = SandboxChoice | 'other';
@@ -98,18 +104,6 @@ function otherIssues(
   );
   return issuesUnder(fieldIssues, SANDBOX_KEY).filter(
     (issue) => !owned.has(issue)
-  );
-}
-
-/** The default of each setting, as the schema of the DAG gives it. */
-function settingDefaults(schema: JSONSchema): Record<string, unknown> {
-  const object = schema.definitions?.[SANDBOX_KEY]?.oneOf?.find(
-    (variant) => variant.type === 'object'
-  );
-  return Object.fromEntries(
-    Object.entries(object?.properties ?? {}).flatMap(([key, property]) =>
-      property.default === undefined ? [] : [[key, property.default]]
-    )
   );
 }
 
@@ -365,7 +359,9 @@ function OwnSandbox(
         <SandboxSettings
           {...props}
           named={name !== ''}
-          imagePlaceholder={serverImage ?? DEFAULT_SANDBOX_IMAGE}
+          imagePlaceholder={
+            serverImage ?? ts('The default of the host that runs the step')
+          }
         />
       )}
     </>
@@ -404,7 +400,6 @@ function WrittenValue({ value }: { value: unknown }): ReactElement {
 function SandboxSettings({
   step,
   sandbox,
-  schema,
   locked,
   edit,
   fieldIssues,
@@ -414,8 +409,6 @@ function SandboxSettings({
 }: PartProps & { named: boolean; imagePlaceholder: string }): ReactElement {
   const { ts } = useI18n();
   const object = sandbox.form === 'object' ? sandbox.object : {};
-  const defaults = useMemo(() => settingDefaults(schema), [schema]);
-  const excluded = textList(defaults.exclude) ?? [];
   const set = (setting: string, value: unknown) =>
     edit(settingEdit(step.key, sandbox, setting, value));
   const issuesOf = (setting: string) =>
@@ -431,7 +424,9 @@ function SandboxSettings({
     if (filled) setOpen(true);
   }
   const trimmed = (draft: string) => draft.trim() || undefined;
-  const field = (
+  // A size that the step leaves out is the one that a named sandbox has,
+  // and the default of its host for a new sandbox.
+  const sizeField = (
     setting: string,
     label: string,
     toValue: (draft: string) => unknown
@@ -440,7 +435,7 @@ function SandboxSettings({
       <TextField
         label={<I18nText text={label} />}
         value={shownText(object[setting])}
-        placeholder={shownText(defaults[setting])}
+        placeholder={named ? ts('Unchanged') : ts('Host default')}
         readOnly={locked}
         issues={issuesOf(setting)}
         onCommit={(draft) => set(setting, toValue(draft))}
@@ -514,15 +509,16 @@ function SandboxSettings({
             setting="exclude"
             label="Excluded folders"
             options={{
-              absent: ts('The defaults ({folders})', {
-                folders: excluded.join(', '),
-              }),
+              absent: ts(
+                'The default of the host (macOS: {folders}; Linux: none)',
+                { folders: MACOS_EXCLUDE.join(', ') }
+              ),
               list: ts('These folders'),
               empty: ts('None'),
             }}
             value={object.exclude}
-            start={excluded}
-            // A list without entries leaves the defaults, not every folder
+            start={MACOS_EXCLUDE}
+            // A list without entries leaves the default, not every folder
             // shared.
             cleared={undefined}
             emptyNote="The sandbox shares every folder of the working directory with the host."
@@ -533,10 +529,19 @@ function SandboxSettings({
             issues={issuesOf('exclude')}
             onChange={(value) => set('exclude', value)}
           />
-          <div className="grid grid-cols-3 gap-2">
-            {field('cpus', 'CPUs', numberOrText)}
-            {field('memory', 'Memory', trimmed)}
-            {field('disk', 'Disk', trimmed)}
+          <div className="space-y-0.5">
+            <div className="grid grid-cols-3 gap-2">
+              {sizeField('cpus', 'CPUs', numberOrText)}
+              {sizeField('memory', 'Memory', trimmed)}
+              {sizeField('disk', 'Disk', trimmed)}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {named ? (
+                <I18nText text="An empty size keeps the one that the sandbox has. A new sandbox gets the default of the host that runs the step." />
+              ) : (
+                <I18nText text="An empty size is the default of the host that runs the step." />
+              )}
+            </p>
           </div>
         </div>
       </details>

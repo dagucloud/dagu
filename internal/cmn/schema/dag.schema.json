@@ -1618,7 +1618,7 @@
             "image": {
               "type": "string",
               "minLength": 1,
-              "description": "Reference of the OCI image that holds the sandbox's files, such as node:22. Without it, a named sandbox is used with the image that it has, and a new sandbox is made from node:26. Value references resolve when the step starts."
+              "description": "Reference of the OCI image that holds the sandbox's files, such as node:22. Without it, a named sandbox is used with the image that it has, and a new sandbox is made from the default image of the host, node:26 unless sandbox.default_image sets another. Value references resolve when the step starts."
             },
             "name": {
               "type": "string",
@@ -1634,17 +1634,17 @@
             "exclude": {
               "type": "array",
               "items": { "type": "string", "minLength": 1 },
-              "default": ["node_modules", ".venv"],
-              "description": "Folders of the working directory that are not shared with the host. The sandbox keeps its own at each. A name, such as node_modules, means each folder of that name at any depth, the one at the top, and for node_modules the one beside each pnpm-workspace.yaml and each package.json that declares dependencies or workspaces. A path with a slash, such as ./node_modules or web/build, means that folder only."
+              "description": "Folders of the working directory that are not shared with the host. The sandbox keeps its own at each. A name, such as node_modules, means each folder of that name at any depth, the one at the top, and for node_modules the one beside each pnpm-workspace.yaml and each package.json that declares dependencies or workspaces. A path with a slash, such as ./node_modules or web/build, means that folder only. Without this key, [node_modules, .venv] on macOS, whose packages for macOS do not run in the sandbox, and none on Linux. An empty list means none.",
+              "examples": [["node_modules", ".venv"], ["./node_modules"]]
             },
             "network": {
               "type": "array",
               "items": { "type": "string", "minLength": 1 },
               "description": "The only destinations that the sandbox reaches: a host name, a wildcard such as *.github.io, or an IP address, with an optional port, 443 by default. \"*\" is every public address on every port, and host.internal:PORT is the port of the loopback interface of the host, which needs its port. Without this key, every public address. An empty list means none."
             },
-            "cpus": { "type": "integer", "minimum": 1, "maximum": 2147483647, "default": 2, "description": "CPUs that the sandbox can use." },
-            "memory": { "type": "string", "pattern": "^([1-9][0-9]*GiB|(6[4-9]|[7-9][0-9]|[1-9][0-9]{2,})MiB)$", "default": "4GiB", "description": "Memory that the sandbox can use, at least 64MiB." },
-            "disk": { "$ref": "#/definitions/sandboxSize", "default": "20GiB", "description": "Space for what the sandbox writes to its own files." }
+            "cpus": { "type": "integer", "minimum": 1, "maximum": 2147483647, "description": "CPUs that the sandbox can use. Without it, a named sandbox keeps the number that it has, and a new sandbox gets the default of the host, 2 unless sandbox.default_cpus sets another." },
+            "memory": { "type": "string", "pattern": "^([1-9][0-9]*GiB|(6[4-9]|[7-9][0-9]|[1-9][0-9]{2,})MiB)$", "description": "Memory that the sandbox can use, at least 64MiB. Without it, a named sandbox keeps the memory that it has, and a new sandbox gets the default of the host, 4GiB unless sandbox.default_memory sets another." },
+            "disk": { "$ref": "#/definitions/sandboxSize", "description": "Space for what the sandbox writes to its own files. Without it, a named sandbox keeps the space that it has, and a new sandbox gets the default of the host, 20GiB unless sandbox.default_disk sets another." }
           }
         }
       ]

@@ -4,6 +4,7 @@
 package owner
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"github.com/opencontainers/go-digest"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/clicache"
@@ -45,23 +47,29 @@ import (
 // errNoRoom tells that the space in use is not below max_disk.
 var errNoRoom = errors.New("the space in use on this host is not below sandbox.max_disk")
 
+// cacheExpiry is how long Dagu keeps an image or a build of an agent CLI
+// that no sandbox used. Both are caches, which Dagu downloads again.
+const cacheExpiry = 14 * 24 * time.Hour
+
 // space is the disk space of the sandboxes and the images of a host.
 type space struct {
 	host   string
 	images *image.Store
-	limits limits
-	// ns is the namespace of the step or the shell that needs the space.
-	ns Namespace
+	limits Limits
+	// ns is the namespace of the step or the shell that needs the space,
+	// and namespaces tells that namespaces are on, so that the command
+	// that an error names names it.
+	ns         Namespace
+	namespaces bool
 }
 
 // usage is what takes space on a host.
 type usage struct {
 	images []image.Image
 	builds []clicache.Stored
-	// named holds the named sandboxes that Dagu may delete.
+	// named holds the named sandboxes, the one that a step used the
+	// longest ago first.
 	named []box
-	// kept holds the named sandboxes that only a person deletes.
-	kept []box
 	// needs counts the sandboxes that need each image.
 	needs map[digest.Digest]int
 	total int64
@@ -76,17 +84,21 @@ type box struct {
 }
 
 // diskFullError tells that the space in use stays at or over max_disk
-// after the deletions.
+// after the deletions, which never delete a sandbox.
 type diskFullError struct {
 	used, max int64
 	// newImage tells that the image of the new sandbox stayed, which no
 	// sandbox needs.
 	newImage bool
-	// kept holds the named sandboxes of the namespace that needs the space
-	// that only a person deletes, and others those of other namespaces.
-	// The error names only the former: a deleted namespace has the name of
-	// one created again under its name.
-	kept, others []box
+	// free holds the named sandboxes of the namespace that needs the space
+	// that no step or shell uses, the largest first, and others is the
+	// space of those of other namespaces. The error names only the former:
+	// a deleted namespace has the name of one created again under its name.
+	free   []box
+	others int64
+	// rm is the command that deletes a sandbox of the namespace, but its
+	// name.
+	rm string
 }
 
 func (e *diskFullError) Error() string {
@@ -94,21 +106,18 @@ func (e *diskFullError) Error() string {
 	if e.newImage {
 		images = "each image that neither a sandbox nor the new sandbox needs"
 	}
-	msg := fmt.Sprintf("the images, builds of agent CLIs, and sandboxes of this host take %s, and sandbox.max_disk is %s: Dagu deleted %s, each build of an agent CLI that no step or shell uses, and each stopped named sandbox in which no person opened a shell",
-		formatBytes(e.used), formatBytes(e.max), images)
-	if len(e.kept) > 0 {
-		names := make([]string, len(e.kept))
-		for i, b := range e.kept {
-			names[i] = fmt.Sprintf("%s (%s)", filepath.Base(b.dir), formatBytes(b.size))
+	msg := fmt.Sprintf("the images, builds of agent CLIs, and sandboxes of this host take %s, and %s is %s: Dagu deleted %s and each build of an agent CLI that no step or shell uses, and never deletes a sandbox for space",
+		sandbox.FormatSize(e.used), config.SandboxMaxDiskKey, sandbox.FormatSize(e.max), images)
+	if len(e.free) > 0 {
+		names := make([]string, len(e.free))
+		for i, b := range e.free {
+			names[i] = fmt.Sprintf("%s (%s)", filepath.Base(b.dir), sandbox.FormatSize(b.size))
 		}
-		msg += ". Only a person can delete the named sandboxes of this namespace in which a person opened a shell: " + strings.Join(names, ", ")
+		msg += fmt.Sprintf(". The named sandboxes of this namespace that no step or shell uses are %s. Delete one on the page Sandboxes of the UI, or with %q",
+			strings.Join(names, ", "), e.rm+" "+filepath.Base(e.free[0].dir))
 	}
-	if len(e.others) > 0 {
-		var size int64
-		for _, b := range e.others {
-			size += b.size
-		}
-		msg += ". Named sandboxes of other namespaces in which a person opened a shell, which only a person can delete, take " + formatBytes(size)
+	if e.others > 0 {
+		msg += ". Named sandboxes of other namespaces take " + sandbox.FormatSize(e.others)
 	}
 	return msg
 }
@@ -123,9 +132,11 @@ func withDiskLock(ctx context.Context, host string, fn func() error) error {
 	return fn()
 }
 
-// cleanup deletes what keep_unused allows no longer, and what deletions
-// that did not finish left in trash/. Deletions for space wait until Dagu
-// makes a sandbox or adds an image. The caller holds disk.lock.
+// cleanup deletes the named sandboxes that no step and no shell used for
+// keep_unused, if a person set it, the images and builds of agent CLIs
+// that no sandbox used for cacheExpiry, and what deletions that did not
+// finish left in trash/. Deletions for space wait until Dagu makes a
+// sandbox or adds an image. The caller holds disk.lock.
 func (s space) cleanup(ctx context.Context) error {
 	trash := filepath.Join(s.host, trashDir)
 	if err := sandbox.RemoveAll(trash); err != nil {
@@ -135,7 +146,13 @@ func (s space) cleanup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return s.expire(ctx, u, time.Now().Add(-s.limits.KeepUnused))
+	now := time.Now()
+	if s.limits.KeepUnused > 0 {
+		if err := s.expireBoxes(u, now.Add(-s.limits.KeepUnused)); err != nil {
+			return err
+		}
+	}
+	return s.expireCaches(ctx, u, now.Add(-cacheExpiry))
 }
 
 // usage returns what takes space on the host. The files of the sandbox in
@@ -165,7 +182,7 @@ func (s space) usage(skip string) (*usage, error) {
 		return nil, err
 	}
 	for i, dir := range slices.Concat(named, runs) {
-		b, kept, err := readBox(dir)
+		b, err := readBox(dir)
 		if err != nil {
 			return nil, fmt.Errorf("read the sandbox in %s: %w", dir, err)
 		}
@@ -176,13 +193,8 @@ func (s space) usage(skip string) (*usage, error) {
 			continue
 		}
 		u.total += b.size
-		if i >= len(named) {
+		if i < len(named) {
 			// The end of its run deletes a sandbox of a run.
-			continue
-		}
-		if kept {
-			u.kept = append(u.kept, b)
-		} else {
 			u.named = append(u.named, b)
 		}
 	}
@@ -223,19 +235,19 @@ func boxesIn(dir string) ([]string, error) {
 	return boxes, nil
 }
 
-// readBox returns the sandbox in dir, and whether a person opened a shell
-// in it. A sandbox that was never measured is measured now.
-func readBox(dir string) (box, bool, error) {
+// readBox returns the sandbox in dir. A sandbox that was never measured is
+// measured now.
+func readBox(dir string) (box, error) {
 	b := box{dir: dir, used: lastUse(dir)}
 	data, err := os.ReadFile(filepath.Join(dir, settingsFile)) //nolint:gosec // in the folder of the sandbox
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
-		return box{}, false, err
+		return box{}, err
 	default:
 		var r record
 		if err := json.Unmarshal(data, &r); err != nil {
-			return box{}, false, fmt.Errorf("read %s: %w", settingsFile, err)
+			return box{}, fmt.Errorf("read %s: %w", settingsFile, err)
 		}
 		b.digest = r.Digest
 	}
@@ -244,17 +256,35 @@ func readBox(dir string) (box, bool, error) {
 		b.size, err = sandbox.DiskUsage(dir)
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return box{}, false, err
+		return box{}, err
 	}
-	kept, err := present(filepath.Join(dir, keptFile))
-	return b, kept, err
+	return b, nil
 }
 
-// expire deletes the stopped named sandboxes that no step used since
-// before, then the images that no sandbox needs and none used since
-// before, and the builds of agent CLIs that no step or shell holds and none
-// used since before.
-func (s space) expire(ctx context.Context, u *usage, before time.Time) error {
+// boxInUse reports whether a step or a shell uses the sandbox in dir, or
+// waits for it, as its owner, if one lives, last recorded.
+func boxInUse(dir string) (bool, error) {
+	lives, err := ownerLives(dir)
+	if err != nil || !lives {
+		return false, err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, stateFile)) //nolint:gosec // in the folder of the sandbox
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var s status
+	if err := json.Unmarshal(data, &s); err != nil {
+		return false, fmt.Errorf("read %s: %w", stateFile, err)
+	}
+	return len(s.Uses) > 0 || s.Shells > 0 || s.Waiting > 0, nil
+}
+
+// expireBoxes deletes the stopped named sandboxes that no step and no
+// shell used since before.
+func (s space) expireBoxes(u *usage, before time.Time) error {
 	for _, b := range slices.Clone(u.named) {
 		if !b.used.Before(before) {
 			break
@@ -263,6 +293,13 @@ func (s space) expire(ctx context.Context, u *usage, before time.Time) error {
 			return err
 		}
 	}
+	return nil
+}
+
+// expireCaches deletes the images that no sandbox needs and none used since
+// before, and the builds of agent CLIs that no step or shell holds and none
+// used since before.
+func (s space) expireCaches(ctx context.Context, u *usage, before time.Time) error {
 	for _, img := range slices.Clone(u.images) {
 		if !img.LastUsed.Before(before) {
 			break
@@ -285,9 +322,9 @@ func (s space) expire(ctx context.Context, u *usage, before time.Time) error {
 }
 
 // fit deletes images that no sandbox needs and builds of agent CLIs that no
-// step or shell holds, and then stopped named sandboxes, each in the order
-// of their last use, until the space in use is below max_disk. It never
-// deletes keep, the image of the new sandbox, or "" for none.
+// step or shell holds, in the order of their last use, until the space in
+// use is below max_disk. It never deletes a sandbox, nor keep, the image of
+// the new sandbox, or "" for none.
 func (s space) fit(ctx context.Context, u *usage, keep digest.Digest) error {
 	for u.total >= s.limits.MaxDisk {
 		i := slices.IndexFunc(u.images, func(img image.Image) bool {
@@ -302,10 +339,6 @@ func (s space) fit(ctx context.Context, u *usage, keep digest.Digest) error {
 			if err := s.deleteImage(ctx, u, u.images[i]); err != nil {
 				return err
 			}
-		case len(u.named) > 0:
-			if err := s.deleteBox(u, u.named[0]); err != nil {
-				return err
-			}
 		default:
 			return s.fullError(u, keep)
 		}
@@ -315,15 +348,22 @@ func (s space) fit(ctx context.Context, u *usage, keep digest.Digest) error {
 
 // fullError is the error of fit when the space in use stays at or over
 // max_disk with u, and keep is the image of the new sandbox.
-func (s space) fullError(u *usage, keep digest.Digest) *diskFullError {
-	e := &diskFullError{used: u.total, max: s.limits.MaxDisk, newImage: keep != "" && u.needs[keep] == 0}
-	for _, b := range u.kept {
-		if s.ns.holds(s.host, b.dir) {
-			e.kept = append(e.kept, b)
-		} else {
-			e.others = append(e.others, b)
+func (s space) fullError(u *usage, keep digest.Digest) error {
+	e := &diskFullError{used: u.total, max: s.limits.MaxDisk, newImage: keep != "" && u.needs[keep] == 0, rm: rmCommand(s.ns, s.namespaces)}
+	for _, b := range u.named {
+		if !s.ns.holds(s.host, b.dir) {
+			e.others += b.size
+			continue
+		}
+		inUse, err := boxInUse(b.dir)
+		if err != nil {
+			return fmt.Errorf("read the sandbox in %s: %w", b.dir, err)
+		}
+		if !inUse {
+			e.free = append(e.free, b)
 		}
 	}
+	slices.SortStableFunc(e.free, func(a, b box) int { return cmp.Compare(b.size, a.size) })
 	return e
 }
 
@@ -351,11 +391,10 @@ func (s space) deleteBuild(u *usage, b clicache.Stored) error {
 }
 
 // deleteBox deletes the named sandbox b unless an owner runs, starts, or
-// ends in it, or a person opened a shell in it meanwhile, and leaves it out
-// of u.
+// ends in it, and leaves it out of u.
 func (s space) deleteBox(u *usage, b box) error {
 	u.named = slices.DeleteFunc(u.named, func(n box) bool { return n.dir == b.dir })
-	removed, err := removeFolder(s.host, b.dir, true)
+	removed, err := removeFolder(s.host, b.dir)
 	switch {
 	case errors.Is(err, errFolderGone):
 		// Something besides Dagu removed it, and it takes no space either.
@@ -425,11 +464,15 @@ func checkRoom(ctx context.Context, host Host) error {
 // withUsage runs fn with what takes space on host, for a step or a shell of
 // the namespace ns, while the process holds disk.lock.
 func withUsage(ctx context.Context, host Host, ns Namespace, fn func(space, *usage) error) error {
-	images, err := image.Open(filepath.Join(host.Dir, imagesDir), host.MaxDisk)
+	lim, err := host.Limits()
 	if err != nil {
 		return err
 	}
-	disk := space{host: host.Dir, images: images, limits: host.limits(), ns: ns}
+	images, err := image.Open(filepath.Join(host.Dir, imagesDir), lim.MaxDisk)
+	if err != nil {
+		return err
+	}
+	disk := space{host: host.Dir, images: images, limits: lim, ns: ns, namespaces: host.Namespaces}
 	return withDiskLock(ctx, host.Dir, func() error {
 		u, err := disk.usage("")
 		if err != nil {

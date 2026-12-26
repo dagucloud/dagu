@@ -50,6 +50,8 @@ const (
 	typeSetupWaits
 	typeSetupDone
 	typeSetupNotRecorded
+	typeForget
+	typeForgot
 )
 
 type decoder struct {
@@ -67,6 +69,7 @@ var fromHost = map[msgType]decoder{
 	typeResize:     {"Resize", 4, decodeResize},
 	typeAnswer:     {"Answer", 1, decodeAnswer},
 	typeLookUp:     {"LookUp", maxStart, decodeLookUp},
+	typeForget:     {"Forget", maxForget, decodeForget},
 }
 
 // fromInit are the messages that init sends.
@@ -86,6 +89,7 @@ var fromInit = map[msgType]decoder{
 	typeSetupWaits:       {"SetupWaits", 0, func([]byte) (Message, error) { return SetupWaits{}, nil }},
 	typeSetupDone:        {"SetupDone", 0, func([]byte) (Message, error) { return SetupDone{}, nil }},
 	typeSetupNotRecorded: {"SetupNotRecorded", maxText, decodeSetupNotRecorded},
+	typeForgot:           {"Forgot", maxForget, decodeForgot},
 }
 
 // controlFromHost are the messages that the host sends on the control stream.
@@ -102,12 +106,13 @@ var controlFromInit = map[msgType]decoder{
 
 // fromOwner are the messages that the client of a command receives: those of
 // init, which the owner of the sandbox relays, and Limit, into which it
-// turns OutOfMemory and DiskFull.
+// turns OutOfMemory and DiskFull. Forgot answers the owner alone.
 var fromOwner = func() map[msgType]decoder {
 	types := map[msgType]decoder{typeLimit: {"Limit", 2 + maxText, decodeLimit}}
 	maps.Copy(types, fromInit)
 	delete(types, typeOutOfMemory)
 	delete(types, typeDiskFull)
+	delete(types, typeForgot)
 	return types
 }()
 
@@ -205,6 +210,21 @@ type LookUp struct {
 // not regular or not executable. The session ends after it.
 type Found struct {
 	Paths []string
+}
+
+// Forget asks init to delete the folders that the sandbox keeps for the
+// excluded paths in each of Dirs, folders that the host removed, at
+// absolute and clean paths. The host sends it as the sandbox starts, before
+// any command: no command may see what init deletes. It is the first
+// message of a session instead of Start, and init answers it with Forgot.
+type Forget struct {
+	Dirs []string
+}
+
+// Forgot answers Forget with the folders of its Dirs for which the sandbox
+// keeps nothing now. The session ends after it.
+type Forgot struct {
+	Dirs []string
 }
 
 // Share is a folder or a file that the host makes appear in ShareRoot under
@@ -584,6 +604,63 @@ func decodeFound(p []byte) (Message, error) {
 		return nil, err
 	}
 	return Found{Paths: paths}, nil
+}
+
+// The payload of Forget, and of Forgot, is a list of strings.
+func (m Forget) encode() (msgType, []byte, error) {
+	p, err := encodeDirs(m.Dirs)
+	return typeForget, p, err
+}
+
+func decodeForget(p []byte) (Message, error) {
+	dirs, err := decodeDirs(p)
+	return Forget{Dirs: dirs}, err
+}
+
+func (m Forgot) encode() (msgType, []byte, error) {
+	p, err := encodeDirs(m.Dirs)
+	return typeForgot, p, err
+}
+
+func decodeForgot(p []byte) (Message, error) {
+	dirs, err := decodeDirs(p)
+	return Forgot{Dirs: dirs}, err
+}
+
+func encodeDirs(dirs []string) ([]byte, error) {
+	if err := checkDirs(dirs); err != nil {
+		return nil, err
+	}
+	p := appendStrings(nil, dirs)
+	if len(p) > maxForget {
+		return nil, fmt.Errorf("the folders take %d bytes, over the limit of %d", len(p), maxForget)
+	}
+	return p, nil
+}
+
+func decodeDirs(p []byte) ([]string, error) {
+	f := fields{p: p}
+	dirs := f.strings()
+	switch {
+	case f.err != nil:
+		return nil, f.err
+	case len(f.p) > 0:
+		return nil, fmt.Errorf("%d bytes after the fields", len(f.p))
+	}
+	return dirs, checkDirs(dirs)
+}
+
+// checkDirs returns why dirs are not the folders of Forget, or nil.
+func checkDirs(dirs []string) error {
+	if len(dirs) > MaxForget {
+		return fmt.Errorf("%d folders are over the limit of %d", len(dirs), MaxForget)
+	}
+	for _, dir := range dirs {
+		if !path.IsAbs(dir) || path.Clean(dir) != dir {
+			return fmt.Errorf("%q is not an absolute, clean path", dir)
+		}
+	}
+	return nil
 }
 
 // checkFound returns why paths are not the answer of a LookUp, or nil.

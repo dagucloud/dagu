@@ -77,12 +77,8 @@ import {
   type PendingAction,
   SandboxActionDialog,
 } from '../SandboxActionDialog';
-import {
-  KeptBadge,
-  NamespaceBadge,
-  SandboxUses,
-  StateBadge,
-} from '../SandboxFacts';
+import { NamespaceBadge, SandboxUses, StateBadge } from '../SandboxFacts';
+import { inGiB } from '../settings';
 import { ShellCommand, shellCommand } from '../ShellCommand';
 
 type Sandbox = components['schemas']['Sandbox'];
@@ -225,12 +221,11 @@ function SandboxView({
       : access;
   const live = session !== null && !session.ended;
 
-  // The list shows the sandbox of an open shell running and kept. Until it
-  // does, the page reads it again each time the output of the terminal
-  // pauses, which it does at the prompt of the shell.
+  // The list shows the sandbox of an open shell running. Until it does, the
+  // page reads it again each time the output of the terminal pauses, which
+  // it does at the prompt of the shell.
   const { mutate: reload } = list;
-  const shown =
-    sandbox?.state === SandboxState.running && sandbox.kept === true;
+  const shown = sandbox?.state === SandboxState.running;
   const settle = React.useRef<number | undefined>(undefined);
   React.useEffect(() => () => window.clearTimeout(settle.current), []);
   const onOutput = React.useCallback(() => {
@@ -391,10 +386,7 @@ function SandboxView({
             <div className="flex flex-wrap items-center gap-2">
               <Title className="break-all font-mono">{target.name}</Title>
               {sandbox ? (
-                <>
-                  <StateBadge sandbox={sandbox} />
-                  {sandbox.kept && <KeptBadge />}
-                </>
+                <StateBadge sandbox={sandbox} />
               ) : (
                 <Badge variant="info">{ts('Not created yet')}</Badge>
               )}
@@ -589,6 +581,13 @@ function SandboxDetails({
             {sandbox.digest}
           </span>
         </Detail>
+        <Detail label={ts('CPUs')}>{sandbox.cpus ?? '—'}</Detail>
+        <Detail label={ts('Memory')}>
+          {sandbox.memory === undefined ? '—' : `${inGiB(sandbox.memory)} GiB`}
+        </Detail>
+        <Detail label={ts('Disk')}>
+          {sandbox.disk === undefined ? '—' : `${inGiB(sandbox.disk)} GiB`}
+        </Detail>
         <Detail label={ts('Size')}>
           {sandbox.size > 0 ? formatBytes(sandbox.size) : '—'}
         </Detail>
@@ -681,16 +680,11 @@ function TerminalSection({
     );
   } else {
     body = (
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div>
         <Button size="sm" variant="primary" onClick={onOpen}>
           <SquareTerminal className="h-4 w-4" />
           {ts('Open terminal')}
         </Button>
-        {!sandbox?.kept && (
-          <span className="text-xs text-muted-foreground">
-            {ts('Dagu then keeps this sandbox until a person deletes it.')}
-          </span>
-        )}
       </div>
     );
   }

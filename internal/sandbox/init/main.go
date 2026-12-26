@@ -52,6 +52,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"slices"
@@ -106,9 +107,17 @@ func run() error {
 		return fmt.Errorf("set the host name: %w", err)
 	}
 	s := newServer(dial)
+	s.shares.answersRemovals = guest != nil
 	if err := s.shares.hide(); err != nil {
 		return fmt.Errorf("hide the folder of shares: %w", err)
 	}
+	// A stop can cut short the deletion of what init forgot, which the host
+	// does not ask for again.
+	go func() {
+		if err := s.shares.emptyTrash(); err != nil {
+			log.Printf("delete forgotten excluded folders: %v", err)
+		}
+	}()
 	if err := confineCommands(); err != nil {
 		return fmt.Errorf("keep capabilities from the commands: %w", err)
 	}

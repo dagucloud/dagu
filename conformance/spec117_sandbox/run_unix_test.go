@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,6 +51,11 @@ const (
 	ownerWait = 30 * time.Second
 	// alpine is the image of the sandboxes of these tests.
 	alpine = "mirror.gcr.io/library/alpine:3.22"
+	// smallSandboxes is the environment of a test whose sandboxes run at
+	// once: they get 512MiB unless they say otherwise, so that they fit
+	// together also where half the memory of the host, the default of
+	// sandbox.max_memory, holds a single one of the default memory.
+	smallSandboxes = "DAGU_SANDBOX_DEFAULT_MEMORY=512MiB"
 )
 
 // sandboxHost runs DAGs on this host with one data directory.
@@ -186,7 +192,7 @@ func TestSandboxCommands(t *testing.T) {
 	table.ExpectExitCode(0)
 	rows := tableRows(t, table.Stdout())
 	require.Len(t, rows, 2, table.Stdout())
-	require.Equal(t, []string{"NAME", "STATE", "IMAGE", "SIZE", "LAST", "USED"}, rows[0])
+	require.Equal(t, []string{"NAME", "STATE", "IMAGE", "CPUS", "MEMORY", "DISK", "SIZE", "LAST", "USED"}, rows[0])
 	require.Equal(t, []string{"conformance-tool", "running", alpine}, rows[1][:3])
 
 	ls := h.dagu.RunWithEnv(h.env, "sandbox", "ls", "--json")
@@ -338,7 +344,7 @@ func TestSandboxNamespaces(t *testing.T) {
 	t.Parallel()
 
 	namespaces := t.TempDir()
-	h := newSandboxHost(t, "DAGU_EXPERIMENTAL_NAMESPACES=true", "DAGU_NAMESPACES_DIR="+namespaces)
+	h := newSandboxHost(t, "DAGU_EXPERIMENTAL_NAMESPACES=true", "DAGU_NAMESPACES_DIR="+namespaces, smallSandboxes)
 	h.dagu.RunWithEnv(h.env, "namespace", "create", "team").ExpectExitCode(0)
 	for _, ns := range []string{"default", "team"} {
 		shell := h.dagu.RunWithEnv(h.env, "sandbox", "shell", "--namespace", ns, "--image", alpine, "dev", "--",
@@ -350,7 +356,7 @@ func TestSandboxNamespaces(t *testing.T) {
 	ls.ExpectExitCode(0)
 	rows := tableRows(t, ls.Stdout())
 	require.Len(t, rows, 3, ls.Stdout())
-	require.Equal(t, []string{"NAMESPACE", "NAME", "STATE", "IMAGE", "SIZE", "LAST", "USED"}, rows[0])
+	require.Equal(t, []string{"NAMESPACE", "NAME", "STATE", "IMAGE", "CPUS", "MEMORY", "DISK", "SIZE", "LAST", "USED"}, rows[0])
 	require.Equal(t, []string{"default", "dev", "running", alpine}, rows[1][:4])
 	require.Equal(t, []string{"team", "dev", "running", alpine}, rows[2][:4])
 
@@ -497,6 +503,83 @@ func TestSandboxExcludeClean(t *testing.T) {
 	steps := h.run(t, 0, "run_exclude_clean.yaml")
 	require.Equal(t, "cleaned\n", steps["rebuild"].Stdout)
 	require.NoDirExists(t, h.dagu.ProjectPath("dist"))
+}
+
+// Without exclude, the sandbox keeps node_modules apart from the host's on
+// macOS, whose packages do not run in it, and shares it on Linux, where
+// Dagu makes no folder for the default.
+func TestSandboxExcludeDefault(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	h.dagu.Mkdir("node_modules/a")
+
+	h.run(t, 0, "run_exclude_default.yaml")
+	if runtime.GOOS == "darwin" {
+		require.Equal(t, []string{"a"}, folderNames(t, h.dagu.ProjectPath("node_modules")))
+		return
+	}
+	require.Equal(t, []string{"a", "b"}, folderNames(t, h.dagu.ProjectPath("node_modules")))
+	require.NoDirExists(t, h.dagu.ProjectPath(".venv"))
+}
+
+// On macOS, a command removes an excluded folder, which stays the
+// sandbox's, and a folder that holds nothing but empty ones, the host's
+// with it, but not one where the host keeps packages. On Linux, it can only
+// empty them. The host's packages stay either way.
+func TestSandboxExcludeRemove(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	for _, dir := range []string{"node_modules/a", "wt/node_modules", "pkgs/node_modules/a"} {
+		h.dagu.Mkdir(dir)
+	}
+
+	steps := h.run(t, 0, "run_exclude_remove.yaml")
+	if runtime.GOOS == "darwin" {
+		require.Equal(t, "node_modules: removed\nwt: removed\npkgs: Directory not empty\nnode_modules: []\n", steps["remove"].Stdout)
+		require.NoDirExists(t, h.dagu.ProjectPath("wt"))
+	} else {
+		require.Equal(t, "node_modules: Resource busy\nwt: Resource busy\npkgs: Resource busy\nnode_modules: []\n", steps["remove"].Stdout)
+		require.DirExists(t, h.dagu.ProjectPath("wt/node_modules"))
+	}
+	require.Equal(t, []string{"a"}, folderNames(t, h.dagu.ProjectPath("node_modules")))
+	require.Equal(t, []string{"a"}, folderNames(t, h.dagu.ProjectPath("pkgs/node_modules")))
+}
+
+// A named sandbox deletes what it kept in the excluded folders of a folder
+// that the host removed as it starts next, so that a step in a folder made
+// again at that place finds them empty. On Linux, it keeps them for a
+// removed folder whose nearest folder above on the host is empty, as the
+// mount point of a volume that is not mounted is.
+func TestSandboxExcludeGone(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	folders := []string{"wt", "mnt/wt"}
+	for _, dir := range folders {
+		h.dagu.Mkdir(dir)
+	}
+	steps := h.run(t, 0, "run_exclude_gone.yaml")
+	require.Empty(t, steps["wt"].Stdout)
+	require.Empty(t, steps["mnt"].Stdout)
+
+	for _, dir := range folders {
+		require.NoError(t, os.RemoveAll(h.dagu.ProjectPath(dir)))
+	}
+	h.dagu.RunWithEnv(h.env, "sandbox", "stop", "conformance-gone").ExpectExitCode(0)
+	h.run(t, 0, "run_exclude_gone_start.yaml")
+	for _, dir := range folders {
+		h.dagu.Mkdir(dir)
+	}
+
+	steps = h.run(t, 0, "run_exclude_gone.yaml")
+	require.Empty(t, steps["wt"].Stdout)
+	if runtime.GOOS == "darwin" {
+		require.Empty(t, steps["mnt"].Stdout)
+	} else {
+		require.Equal(t, "a\n", steps["mnt"].Stdout)
+	}
 }
 
 // folderNames returns the names in the folder dir, or nil when it is empty.

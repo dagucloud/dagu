@@ -42,6 +42,7 @@ import {
   sandboxPath,
   type SandboxTarget,
 } from './paths';
+import { inGiB, newSandboxSizes } from './settings';
 import { ShellCommand, shellCommand } from './ShellCommand';
 
 /** What the dialog starts with. */
@@ -60,8 +61,10 @@ export type NewSandboxValues = {
  * which makes the sandbox and opens its terminal. A name that a sandbox of
  * the namespace on the host has is refused, with a link to its page: the
  * dialog reads the sandboxes of the host when it opens and again before
- * onCreate. While the web terminal cannot open the shell, the dialog gives
- * the command that makes the sandbox on its host instead.
+ * onCreate. It shows the defaults with which the host makes the sandbox,
+ * which it reads for each host picked. While the web terminal cannot open
+ * the shell, the dialog gives the command that makes the sandbox on its
+ * host instead.
  */
 export function NewSandboxDialog({
   initial,
@@ -100,9 +103,16 @@ export function NewSandboxDialog({
       ? { revalidateOnMount: true, ...WORKER_HOST_READ }
       : { revalidateOnMount: true }
   );
+  const defaults = useQuery(
+    '/sandboxes/settings',
+    query,
+    host ? WORKER_HOST_READ : undefined
+  ).data;
+  const sizes = defaults && newSandboxSizes(defaults);
   const nameHintId = React.useId();
   const nameId = React.useId();
   const imageId = React.useId();
+  const imageHintId = React.useId();
   const choices = workerHosts(hosts).length > 0 ? hosts : [];
   const picked = hostOf(hosts, host);
   // A worker host is named where the command of the shell runs.
@@ -163,7 +173,7 @@ export function NewSandboxDialog({
             <DialogTitle>{ts('New sandbox')}</DialogTitle>
             <DialogDescription>
               {ts(
-                'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in. It keeps the sandbox until a person deletes it.'
+                'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in.'
               )}
             </DialogDescription>
           </DialogHeader>
@@ -217,15 +227,18 @@ export function NewSandboxDialog({
               id={imageId}
               value={image}
               onChange={(e) => setImage(e.target.value)}
-              placeholder="ubuntu:24.04"
+              placeholder={defaults?.defaultImage.value}
               autoComplete="off"
               spellCheck={false}
+              aria-describedby={imageHintId}
               className="font-mono"
             />
-            <p className="text-xs text-muted-foreground">
-              {ts(
-                'Leave it empty for the default image, with Node.js, Python, git, and a C compiler.'
-              )}
+            <p id={imageHintId} className="text-xs text-muted-foreground">
+              {defaults
+                ? ts('Empty for {image}, the default of this host.', {
+                    image: defaults.defaultImage.value,
+                  })
+                : ts('Empty for the default image of the host.')}
             </p>
           </div>
           {choices.length > 0 && (
@@ -272,6 +285,18 @@ export function NewSandboxDialog({
                 </SelectContent>
               </Select>
             </div>
+          )}
+          {sizes && (
+            <p className="text-xs text-muted-foreground">
+              {ts(
+                'Its sizes are the defaults of this host: CPUs {cpus}, memory {memory} GiB, disk {disk} GiB.',
+                {
+                  cpus: sizes.cpus,
+                  memory: inGiB(sizes.memory),
+                  disk: inGiB(sizes.disk),
+                }
+              )}
+            </p>
           )}
           {access !== null && access !== 'open' && (
             <ShellCommand

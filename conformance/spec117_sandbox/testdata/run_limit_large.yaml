@@ -1,0 +1,9 @@
+type: graph
+working_dir: .
+steps:
+  - id: large
+    sandbox: { image: mirror.gcr.io/library/alpine:3.22, memory: 2GiB }
+    run: echo ran
+  - id: capped
+    sandbox: { name: conformance-capped, image: mirror.gcr.io/library/alpine:3.22 }
+    run: echo ran

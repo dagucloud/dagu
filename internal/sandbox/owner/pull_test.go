@@ -77,7 +77,7 @@ func TestMakingTold(t *testing.T) {
 		if !assert.NoError(t, err) {
 			return
 		}
-		ask := request{Lease: &leaseRequest{Build: "test", Settings: set, Limits: testLimits}}
+		ask := request{Lease: &leaseRequest{Build: "test", Settings: set, Configured: configured(testLimits), Defaults: testDefaults}}
 		box, err := askLease(t.Context(), conn, ask, io.Discard, func(image string) { making <- image })
 		assert.NoError(t, err)
 		leased <- box
@@ -124,7 +124,7 @@ func TestPullEndsWithOwner(t *testing.T) {
 func TestPullOneAtATime(t *testing.T) {
 	host := tempDir(t)
 	lim := testLimits
-	lim.MaxRunning = 2
+	lim.MaxMemory = 2 << 30
 	// Mark both folders as recently used before starting either owner: the
 	// cleanup at the first owner's start deletes a folder with no usedFile.
 	webDir := markBoxUsed(t, host, "web")
@@ -149,26 +149,33 @@ func TestPullOneAtATime(t *testing.T) {
 
 // The turn to download lasts until the sandbox that needs the image is
 // made, so that the space check of the next download, which deletes images
-// that no sandbox needs, keeps that image: with a tight max_disk, a stopped
-// sandbox goes instead, and each image downloads once. The loop of the
-// first owner is held once its pull began, as a slow disk holds the making
-// of its sandbox.
+// that no sandbox needs, keeps that image: with a tight max_disk, an unused
+// image goes instead, although a step used it after the first download,
+// and each image downloads once. The loop of the first owner is held once
+// its pull began, as a slow disk holds the making of its sandbox.
 func TestPullTurnUntilMade(t *testing.T) {
 	host := tempDir(t)
 	lim := testLimits
-	lim.MaxRunning = 2
-	lim.MaxDisk = 10 * mib
+	lim.MaxMemory = 2 << 30
+	unused := addImage(t, host, "unused")
+	ageImage(t, host, unused, time.Now().Add(time.Hour))
 	// Mark both folders as recently used before starting either owner: the
 	// cleanup at the first owner's start deletes a folder with no usedFile.
 	webDir := markBoxUsed(t, host, "web")
 	apiDir := markBoxUsed(t, host, "api")
 	first := serveOwner(t, host, webDir, lim, &fakeKind{})
 	second := serveOwner(t, host, apiDir, lim, &fakeKind{})
-	// The stopped sandbox leaves room for what the folders of the owners
-	// hold, but not for an image too.
+	// The folders of the owners take what their size files say, and not
+	// what the owners write in them meanwhile, so that the space in use
+	// changes by the images alone.
+	for _, o := range []*owner{first, second} {
+		require.NoError(t, os.WriteFile(filepath.Join(o.cfg.Dir, sizeFile), []byte("0"), fileMode))
+	}
+	// The space in use leaves no room for an image beside the unused one,
+	// which is larger than the two that download together.
 	u, err := testSpace(t, host, lim).usage(first.cfg.Dir)
 	require.NoError(t, err)
-	stopped := addBox(t, host, "stopped", digest.FromString("gone"), lim.MaxDisk-u.total-1, time.Now())
+	lim.MaxDisk = u.total + 1
 	refA, releaseA := serveImage(t, "a")
 	refB, releaseB := serveImage(t, "b")
 	releaseB()
@@ -193,34 +200,37 @@ func TestPullTurnUntilMade(t *testing.T) {
 		assert.NoError(t, err)
 		return len(entries)
 	}
-	require.Eventually(t, func() bool { return stored() == 1 }, 5*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return stored() == 2 }, 5*time.Second, 10*time.Millisecond)
 	// A download that waits for its turn checks it every 100ms.
 	assert.Never(t, func() bool { return bytes.Contains(logB.Bytes(), []byte("Dagu pulls "+refB)) },
 		time.Second, 10*time.Millisecond, "the next download began before the sandbox was made")
 
 	resumeA()
 	closeLeases(t, leasedA, leasedB)
-	assert.NoDirExists(t, stopped)
+	assert.NotContains(t, digests(t, testSpace(t, host, lim).images), unused)
 	assert.Equal(t, 2, stored())
 	assert.Equal(t, 1, bytes.Count(logA.Bytes(), []byte("Dagu pulls "+refA)))
 	assert.Equal(t, 1, bytes.Count(logB.Bytes(), []byte("Dagu pulls "+refB)))
 }
 
 // A step whose new image finds no room fails before the download, with the
-// error of the space check as it is: whole, and not as a failed pull.
+// error of the space check as it is: whole, and not as a failed pull. While
+// namespaces are on, the command that it names names the namespace.
 func TestPullFull(t *testing.T) {
 	host := tempDir(t)
-	kept := addBox(t, host, "shell", digest.FromString("gone"), 100*mib, time.Now())
-	require.NoError(t, os.WriteFile(filepath.Join(kept, keptFile), nil, fileMode))
+	addBox(t, host, "shell", digest.FromString("gone"), 100*mib, time.Now())
 	lim := testLimits
 	lim.MaxDisk = 50 * mib
 	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
 	ref, _ := serveImage(t, "x")
+	set := testSettings()
+	set.Image = ref
 
-	err := receive(t, startLease(o, ref, lim, io.Discard)).err
+	ask := &leaseRequest{Build: "test", Settings: set, Configured: configured(lim), Defaults: testDefaults, Namespaces: true}
+	err := receive(t, askAsync(t.Context(), o, ask, io.Discard))
 	require.Error(t, err)
 	assert.True(t, strings.HasPrefix(err.Error(), "the images, builds of agent CLIs, and sandboxes of this host take"), err.Error())
-	assert.Contains(t, err.Error(), "shell (100.0 MiB)")
+	assert.Contains(t, err.Error(), `are shell (100MiB). Delete one on the page Sandboxes of the UI, or with "dagu sandbox rm --namespace default shell"`)
 }
 
 // turnWait is what a step hears whose download waits for its turn.
@@ -245,7 +255,7 @@ type leased struct {
 
 // startLease asks the owner o for a lease of a sandbox of the image ref
 // with lim in the background, and writes to log what its step hears.
-func startLease(o *owner, ref string, lim limits, log io.Writer) <-chan leased {
+func startLease(o *owner, ref string, lim Limits, log io.Writer) <-chan leased {
 	set := testSettings()
 	set.Image = ref
 	c := make(chan leased, 1)

@@ -43,15 +43,22 @@ func (a *API) newStepSandboxes(ctx context.Context, dag *ir.DAG) map[string]api.
 }
 
 // runsCanSandbox reports whether a host where the runs of dag go can run sb
-// now: the host of the server, as its check and its sandbox.max_memory say,
+// now: the host of the server, as its check says and its limits admit sb,
 // or a connected worker that takes the runs of dag and can run a sandbox. A
-// worker does not report its sandbox.max_memory.
+// worker does not report its limits.
 func (a *API) runsCanSandbox(ctx context.Context, dag *ir.DAG, sb ir.Sandbox) (bool, error) {
 	if !dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
-		if !a.sandboxesOn() || sb.Memory > a.config.Sandbox.MaxMemory {
+		if !a.sandboxesOn() {
 			return false, nil
 		}
-		err := a.sandboxes.Check(ctx)
+		lim, err := a.sandboxes.Limits()
+		if err != nil {
+			return false, fmt.Errorf("read the limits of the host: %w", err)
+		}
+		if lim.Admit(sb.CPUs, sb.Memory) != nil {
+			return false, nil
+		}
+		err = a.sandboxes.Check(ctx)
 		if _, lacks := errors.AsType[*sandbox.HostError](err); lacks {
 			return false, nil
 		}

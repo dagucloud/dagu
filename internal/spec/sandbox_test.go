@@ -70,10 +70,7 @@ handler_on:
   exit:
     run: ls
 `)
-	require.Equal(t, &ir.Sandbox{
-		Name: "dev", Image: "node:22", Exclude: []string{"node_modules", ".venv"},
-		CPUs: 2, Memory: 4 << 30, Disk: 20 << 30,
-	}, dag.Sandbox)
+	require.Equal(t, &ir.Sandbox{Name: "dev", Image: "node:22"}, dag.Sandbox)
 	tools := &ir.Sandbox{
 		Name: "tools", Image: "python:3.13", Exclude: []string{"target"}, Network: []string{},
 		CPUs: 4, Memory: 512 << 20, Disk: 1 << 30,
@@ -88,8 +85,8 @@ handler_on:
 	require.True(t, dag.HandlerOn.Exit.InheritsSandbox)
 }
 
-// true is an object without keys, on a DAG and on a step. Without image, the
-// DAG holds none, so that a named sandbox can be used as it is.
+// true is an object without keys, on a DAG and on a step. Without image and
+// sizes, the DAG holds none, so that a named sandbox can be used as it is.
 func TestSandboxWithoutImage(t *testing.T) {
 	t.Parallel()
 
@@ -105,13 +102,45 @@ steps:
     sandbox: true
     run: ls
 `)
-	defaults := &ir.Sandbox{Exclude: []string{"node_modules", ".venv"}, CPUs: 2, Memory: 4 << 30, Disk: 20 << 30}
-	require.Equal(t, defaults, dag.Sandbox)
+	require.Equal(t, &ir.Sandbox{}, dag.Sandbox)
 	require.True(t, dag.Steps[0].InheritsSandbox)
-	named := *defaults
-	named.Name = "dev"
-	require.Equal(t, &named, dag.Steps[1].Sandbox)
-	require.Equal(t, defaults, dag.Steps[2].Sandbox)
+	require.Equal(t, &ir.Sandbox{Name: "dev"}, dag.Steps[1].Sandbox)
+	require.Equal(t, &ir.Sandbox{}, dag.Steps[2].Sandbox)
+}
+
+// A size that a description of a name leaves out agrees with any other
+// description of the name, and every step of the name gets the sizes that
+// one of them writes. Two sizes that differ are refused.
+func TestSandboxSizesOfName(t *testing.T) {
+	t.Parallel()
+
+	dag := loadSandboxed(t, `
+sandbox: { name: dev, cpus: 4 }
+steps:
+  - id: inherits
+    run: ls
+  - id: memory
+    sandbox: { name: dev, memory: 1GiB }
+    run: ls
+  - id: bare
+    sandbox: { name: dev }
+    run: ls
+`)
+	want := &ir.Sandbox{Name: "dev", CPUs: 4, Memory: 1 << 30}
+	require.Equal(t, want, dag.Sandbox)
+	require.Equal(t, want, dag.Steps[1].Sandbox)
+	require.Equal(t, want, dag.Steps[2].Sandbox)
+
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = sandboxDataDir
+	_, err := spec.LoadYAML(config.WithConfig(t.Context(), cfg), []byte(`
+steps:
+  - sandbox: { name: dev, memory: 1GiB }
+    run: ls
+  - sandbox: { name: dev, memory: 2GiB }
+    run: ls
+`))
+	require.ErrorContains(t, err, `the sandbox "dev" is described two times with different settings`)
 }
 
 // An entry of exclude is a name, or a path with no empty or . part, with ./
@@ -451,13 +480,14 @@ func TestNewStepSandboxes(t *testing.T) {
 			want: "daily-report",
 		},
 		"described through a merge key": {
-			yaml: "name: daily-report\nsteps:\n  - <<: { sandbox: { name: daily-report, cpus: 4 } }\n    run: make",
+			yaml: "name: daily-report\nsteps:\n  - <<: { sandbox: { name: daily-report, image: \"python:3.13\" } }\n    run: make",
 			want: "daily-report",
 		},
-		"described in a handler": {
+		// The sizes that the new step leaves out agree.
+		"described with sizes in a handler": {
 			yaml: "name: daily-report\nhandler_on:\n  exit:\n    run: make\n    sandbox: { name: daily-report, memory: 1GiB }\n" +
 				"steps:\n  - run: make",
-			want: "daily-report",
+			want: map[string]any{"name": "daily-report"},
 		},
 		"a name without letters": {
 			yaml: "name: __\nsteps:\n  - run: make",

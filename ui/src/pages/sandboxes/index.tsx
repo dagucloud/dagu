@@ -53,6 +53,7 @@ import {
 import { CopyableBlock } from './CopyableBlock';
 import { HostCheck } from './HostCheck';
 import { HostLoadError } from './HostLoadError';
+import { HostSettingsLine, useHostSettings } from './HostSettings';
 import {
   canMakeOn,
   defaultHost,
@@ -74,7 +75,6 @@ import {
 import { type PendingAction, SandboxActionDialog } from './SandboxActionDialog';
 import { SignIns } from './SignIns';
 import {
-  KeptBadge,
   NamespaceBadge,
   SandboxUses,
   StateBadge,
@@ -136,10 +136,22 @@ export default function SandboxesPage(): React.ReactElement {
     !check.error &&
     (check.data?.missing.length ?? 0) === 0;
   const workerCanMake = workers.some((host) => canMakeOn(host));
+  // While workers have hosts too, each host shows its own settings.
+  const settings = useHostSettings(
+    remoteNode,
+    '',
+    workers.length === 0 && supported === true,
+    list.data
+  );
 
   const refresh = async () => {
     setReads((count) => count + 1);
-    await Promise.all([list.mutate(), check.mutate(), reloadHosts()]);
+    await Promise.all([
+      list.mutate(),
+      check.mutate(),
+      reloadHosts(),
+      settings.mutate(),
+    ]);
   };
 
   const rowsProps = {
@@ -149,6 +161,10 @@ export default function SandboxesPage(): React.ReactElement {
     multiHost: workers.length > 0,
     onAction: setPending,
   };
+  // The host of the server shows its settings only where Dagu starts a
+  // sandbox.
+  const settingsShown = (host: SandboxHost) =>
+    host.connected && (!host.server || supported === true);
   let content: React.ReactNode;
   if (workers.length > 0) {
     content = (
@@ -158,6 +174,7 @@ export default function SandboxesPage(): React.ReactElement {
             key={host.id}
             host={host}
             reads={reads}
+            settingsShown={settingsShown(host)}
             onRetry={() => void reloadHosts()}
             {...rowsProps}
           />
@@ -248,6 +265,20 @@ export default function SandboxesPage(): React.ReactElement {
           }}
           onRetry={() => void reloadHosts()}
         />
+      )}
+      {workers.length === 0 && list.data && (
+        <div className="flex justify-end">
+          <HostSettingsLine
+            remoteNode={remoteNode}
+            host=""
+            settings={settings.data}
+            error={settings.error}
+            onSaved={(saved) =>
+              void settings.mutate(saved, { revalidate: false })
+            }
+            onUnknown={() => void settings.mutate()}
+          />
+        </div>
       )}
       {content}
       <SignIns
@@ -343,11 +374,14 @@ type RowsProps = {
 function HostRows({
   host,
   reads,
+  settingsShown,
   onRetry,
   ...props
 }: RowsProps & {
   host: SandboxHost;
   reads: number;
+  /** Whether the header of the host shows its settings. */
+  settingsShown: boolean;
   onRetry: () => void;
 }): React.ReactElement {
   const { ts } = useI18n();
@@ -358,13 +392,21 @@ function HostRows({
       : null,
     WORKER_HOST_READ
   );
+  const settings = useHostSettings(
+    props.remoteNode,
+    id,
+    settingsShown,
+    list.data
+  );
   const { mutate } = list;
+  const { mutate: readSettings } = settings;
   const readsSeen = React.useRef(reads);
   React.useEffect(() => {
     if (reads === readsSeen.current) return;
     readsSeen.current = reads;
     void mutate();
-  }, [reads, mutate]);
+    void readSettings();
+  }, [reads, mutate, readSettings]);
   const columns = props.namespacesOn ? 8 : 7;
   let body: React.ReactNode;
   if (!host.connected) {
@@ -438,6 +480,21 @@ function HostRows({
             {namesWorkers(host) && (
               <span className="break-all font-normal text-muted-foreground">
                 {host.workers.join(', ')}
+              </span>
+            )}
+            {settingsShown && list.data && (
+              <span className="ml-auto">
+                <HostSettingsLine
+                  remoteNode={props.remoteNode}
+                  host={id}
+                  hostName={host.name}
+                  settings={settings.data}
+                  error={settings.error}
+                  onSaved={(saved) =>
+                    void settings.mutate(saved, { revalidate: false })
+                  }
+                  onUnknown={() => void readSettings()}
+                />
               </span>
             )}
           </span>
@@ -550,7 +607,6 @@ function SandboxRow({
           >
             {sandbox.name}
           </Link>
-          {sandbox.kept && <KeptBadge />}
         </div>
       </TableCell>
       {namespacesOn && (

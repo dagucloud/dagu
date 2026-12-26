@@ -1,0 +1,7 @@
+steps:
+  - id: a
+    sandbox: { name: dev, cpus: 2 }
+    run: ls
+  - id: b
+    sandbox: { name: dev, cpus: 4 }
+    run: ls

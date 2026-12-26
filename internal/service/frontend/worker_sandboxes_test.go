@@ -44,10 +44,11 @@ import (
 // The server reaches the sandboxes of the host of a worker through the
 // coordinator: two workers that share the folder of the sandboxes are one
 // host, named by the first of them, and a worker that manages no sandboxes
-// is no host. A list keeps what the host says of each sandbox and of each
-// sign-in, and a stop, a deletion, a sign-out, or a check that the host
-// refuses fails as it does on the host. A stop returns once the sandbox
-// agreed, and its end, which can come much later, tells how it went.
+// is no host. A list keeps what the host says of each sandbox, of each
+// sign-in, and of its settings, and a stop, a deletion, a sign-out, a check,
+// or a change of the settings that the host refuses fails as it does on the
+// host. A stop returns once the sandbox agreed, and its end, which can come
+// much later, tells how it went.
 func TestWorkerSandboxes(t *testing.T) {
 	t.Parallel()
 	coord := startCoordinator(t)
@@ -55,7 +56,7 @@ func TestWorkerSandboxes(t *testing.T) {
 	listed := []owner.Info{
 		{
 			Namespace: owner.Namespace{ID: "ns-1", Name: "payments", Remote: true}, Name: "dev", State: owner.StateRunning,
-			Image: "alpine", Digest: "sha256:abc", Size: 2048, LastUsed: lastUsed, Kept: true,
+			Image: "alpine", Digest: "sha256:abc", Size: 2048, LastUsed: lastUsed, CPUs: 2, Memory: 4 << 30, Disk: 20 << 30,
 			Uses: []owner.Use{{DAG: "etl", Run: ir.DAGRunRef{Name: "etl", ID: "run-1"}, Step: "build"}},
 		},
 		{Namespace: owner.Namespace{Name: "default"}, Name: "busy", State: owner.StateStopped, Image: "ubuntu", Digest: "sha256:def"},
@@ -109,6 +110,21 @@ func TestWorkerSandboxes(t *testing.T) {
 	require.ErrorIs(t, sandboxes.SignOut(ctx, payments, "goose"), owner.ErrNotFound, "a CLI that no person signs in")
 	require.NoError(t, sandboxes.SignOut(ctx, payments, "claude"))
 	assert.Equal(t, []string{"delete payments@ns-1/dev", "stop default@/slow", "sign out payments@ns-1/claude"}, host.done())
+
+	settings, err := sandboxes.Settings(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, hostSettings(), settings)
+	set := owner.HostSettings{MaxCPUs: new(0), KeepUnused: new(14 * 24 * time.Hour), DefaultImage: new("python:3.13")}
+	settings, err = sandboxes.SetSettings(ctx, set)
+	require.NoError(t, err)
+	assert.Equal(t, owner.SettingSource{Kind: owner.SourceUI}, settings.KeepUnused.Source)
+	assert.Equal(t, 14*24*time.Hour, settings.KeepUnused.Value)
+	assert.Equal(t, []owner.HostSettings{set}, host.sets)
+	_, err = sandboxes.SetSettings(ctx, owner.HostSettings{MaxMemory: new(int64(8 << 30))})
+	require.ErrorIs(t, err, owner.ErrSetByConfiguration)
+	_, err = sandboxes.SetSettings(ctx, owner.HostSettings{DefaultCPUs: new(0)})
+	require.ErrorIs(t, err, owner.ErrInvalidSetting)
+	assert.Equal(t, "invalid setting: sandbox.default_cpus must be 1 or more", err.Error())
 
 	var lacks *sandbox.HostError
 	require.ErrorAs(t, sandboxes.Check(ctx), &lacks)
@@ -404,6 +420,8 @@ type workerHost struct {
 	// actions has "stop namespace@ID/name", "delete namespace@ID/name", or
 	// "sign out namespace@ID/cli".
 	actions []string
+	// sets has what each SetSettings that the host took set.
+	sets []owner.HostSettings
 }
 
 func newWorkerHost(sandboxes ...owner.Info) *workerHost {
@@ -496,6 +514,50 @@ func (h *workerHost) SignOut(_ context.Context, ns owner.Namespace, cli string) 
 		return fmt.Errorf("%w: %s has no sign-in", owner.ErrNotFound, cli)
 	}
 	return fmt.Errorf("%w: %q", owner.ErrNoSignIn, cli)
+}
+
+// Settings returns hostSettings, whose max_memory a variable sets.
+func (h *workerHost) Settings(context.Context) (owner.SettingsReport, error) {
+	return hostSettings(), nil
+}
+
+// SetSettings refuses a max_memory, which a variable sets, and a default of
+// no CPUs, and else returns the settings with keep_unused as set sets it.
+func (h *workerHost) SetSettings(_ context.Context, set owner.HostSettings) (owner.SettingsReport, error) {
+	switch {
+	case set.MaxMemory != nil:
+		return owner.SettingsReport{}, fmt.Errorf("sandbox.max_memory: %w", owner.ErrSetByConfiguration)
+	case set.DefaultCPUs != nil && *set.DefaultCPUs < 1:
+		return owner.SettingsReport{}, fmt.Errorf("%w: sandbox.default_cpus must be 1 or more", owner.ErrInvalidSetting)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sets = append(h.sets, set)
+	report := hostSettings()
+	if set.KeepUnused != nil {
+		report.KeepUnused = owner.Setting[time.Duration]{Value: *set.KeepUnused, Source: owner.SettingSource{Kind: owner.SourceUI}}
+	}
+	return report, nil
+}
+
+// hostSettings are settings of a host whose configuration sets max_memory
+// by a variable, of which a person set default_cpus, and which deletes no
+// unused sandbox.
+func hostSettings() owner.SettingsReport {
+	builtIn := owner.SettingSource{Kind: owner.SourceDefault}
+	return owner.SettingsReport{
+		MaxMemory: owner.Limit[int64]{
+			Setting: owner.Setting[int64]{Value: 12 << 30, BuiltIn: 8 << 30, Source: owner.SettingSource{Kind: owner.SourceEnv, Name: "DAGU_SANDBOX_MAX_MEMORY"}},
+			Used:    4 << 30, Total: 16 << 30,
+		},
+		MaxCPUs:       owner.Limit[int]{Setting: owner.Setting[int]{Source: builtIn}, Used: 2, Total: 8},
+		MaxDisk:       owner.Limit[int64]{Setting: owner.Setting[int64]{Value: 60 << 30, BuiltIn: 60 << 30, Source: builtIn}, Used: 12 << 30, Total: 500 << 30},
+		KeepUnused:    owner.Setting[time.Duration]{Source: builtIn},
+		DefaultImage:  owner.Setting[string]{Value: "node:26", BuiltIn: "node:26", Source: builtIn},
+		DefaultCPUs:   owner.Setting[int]{Value: 4, BuiltIn: 2, Source: owner.SettingSource{Kind: owner.SourceUI}},
+		DefaultMemory: owner.Setting[int64]{Value: 4 << 30, BuiltIn: 4 << 30, Source: builtIn},
+		DefaultDisk:   owner.Setting[int64]{Value: 20 << 30, BuiltIn: 20 << 30, Source: builtIn},
+	}
 }
 
 func (h *workerHost) OpenSignIn(_ context.Context, ns owner.Namespace, cli string, log io.Writer) (worker.TerminalSandbox, error) {

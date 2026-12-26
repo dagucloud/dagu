@@ -41,6 +41,20 @@ func FreeSpace(path string) (uint64, error) {
 	return usage.Free, nil
 }
 
+// FileSystemSize returns the size in bytes of the file system that holds
+// path, or would hold it once created.
+func FileSystemSize(path string) (uint64, error) {
+	existing, err := existingAncestor(path)
+	if err != nil {
+		return 0, err
+	}
+	usage, err := disk.Usage(existing)
+	if err != nil {
+		return 0, err
+	}
+	return usage.Total, nil
+}
+
 // OnNetworkFileSystem reports whether path is on a file system that the
 // operating system reports as remote, such as NFS or SMB. A path that does
 // not exist yet is judged by its nearest existing ancestor.

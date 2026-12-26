@@ -100,6 +100,15 @@ func (h *sandboxHostStub) Check(context.Context) error {
 
 func (h *sandboxHostStub) Unsupported() error { return nil }
 
+func (h *sandboxHostStub) Limits() (owner.Limits, error) { return owner.Limits{}, nil }
+
+func (h *sandboxHostStub) Defaults() (owner.Defaults, error) { return owner.Defaults{}, nil }
+
+// Settings returns settings whose default image is node:26.
+func (h *sandboxHostStub) Settings(context.Context) (owner.SettingsReport, error) {
+	return owner.SettingsReport{DefaultImage: owner.Setting[string]{Value: "node:26", BuiltIn: "node:26"}}, nil
+}
+
 type workerHostStub struct {
 	frontendapi.WorkerSandboxHost
 	host *sandboxHostStub
@@ -135,8 +144,8 @@ func workerHost(id string, ready, connected bool, host *sandboxHostStub) workerH
 	}}
 }
 
-// target=sandboxes shows each host with what it lacks, and a host that does
-// not answer hides none of the others.
+// target=sandboxes shows each host with what it lacks and its settings, and
+// a host that does not answer hides none of the others.
 func TestReadSandboxes(t *testing.T) {
 	t.Parallel()
 	svc := newSandboxService(
@@ -161,17 +170,35 @@ func TestReadSandboxes(t *testing.T) {
 	assert.Equal(t, new(false), server.CanRun)
 	assert.Equal(t, []daguapi.SandboxHostNeed{{What: "KVM", Fix: new("sudo modprobe kvm")}}, server.Missing)
 	assert.Equal(t, []daguapi.Sandbox{}, server.Sandboxes)
+	require.NotNil(t, server.Settings)
+	assert.Equal(t, "node:26", server.Settings.DefaultImage.Value)
 
 	assert.Equal(t, "linux", linux.ID)
 	assert.Equal(t, new(true), linux.CanRun)
 	assert.Equal(t, []daguapi.SandboxHostNeed{}, linux.Missing)
 	require.Len(t, linux.Sandboxes, 1)
 	assert.Equal(t, "dev", linux.Sandboxes[0].Name)
+	require.NotNil(t, linux.Settings)
 
 	assert.Nil(t, lost.Sandboxes)
 	assert.Equal(t, frontendapi.ErrSandboxCallFailed.Error(), lost.Error)
 	assert.Nil(t, off.Sandboxes)
+	assert.Nil(t, off.Settings)
 	assert.NotEmpty(t, off.Error)
+}
+
+// A host where Dagu never starts a sandbox has no settings to show.
+func TestReadSandboxesUnsupported(t *testing.T) {
+	t.Parallel()
+	svc := newSandboxService(frontendapi.WithSandboxHost(&sandboxHostStub{need: &sandbox.HostError{Unsupported: true}}))
+	data, err := svc.listSandboxes(t.Context())
+	require.NoError(t, err)
+	hosts, ok := data["hosts"].([]sandboxHostView)
+	require.True(t, ok)
+	require.Len(t, hosts, 1)
+	assert.Equal(t, new(false), hosts[0].CanRun)
+	assert.Nil(t, hosts[0].Settings)
+	assert.Empty(t, hosts[0].Error)
 }
 
 // A worker that takes the call and never answers holds the read no longer
