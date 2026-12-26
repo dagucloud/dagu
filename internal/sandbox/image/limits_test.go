@@ -191,7 +191,7 @@ func TestLimits(t *testing.T) {
 			// rest until this deadline.
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			_, err := s.Get(ctx, reg.ref("app:1"), PullOptions{})
+			_, _, err := s.Get(ctx, reg.ref("app:1"), PullOptions{})
 			require.ErrorContains(t, err, tt.err)
 			require.NoError(t, ctx.Err(), "the pull waited for the registry")
 			assert.LessOrEqual(t, len(err.Error()), maxMessage)

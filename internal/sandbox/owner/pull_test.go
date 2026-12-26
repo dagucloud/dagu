@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -129,28 +130,109 @@ func TestPullOneAtATime(t *testing.T) {
 	refB, releaseB := serveImage(t, "b")
 	releaseB()
 
-	logs := make([]syncBuffer, 2)
-	leased := make(chan net.Conn, len(logs))
-	for i, o := range []*owner{first, second} {
-		set := testSettings()
-		set.Image = []string{refA, refB}[i]
-		go func() {
-			conn, err := askTestLease(o.cfg.Dir, set, lim, &logs[i])
-			assert.NoError(t, err)
-			leased <- conn
-		}()
-	}
-	waits := "Dagu downloads an image for another sandbox on this host, one image at a time. Dagu waits until that is done."
-	require.Eventually(t, func() bool {
-		return bytes.Contains(logs[0].Bytes(), []byte("Dagu pulls "+refA)) && bytes.Contains(logs[1].Bytes(), []byte(waits))
-	}, 5*time.Second, 10*time.Millisecond)
-	assert.NotContains(t, string(logs[1].Bytes()), "Dagu pulls "+refB)
+	var logA, logB syncBuffer
+	leasedA := startLease(first, refA, lim, &logA)
+	awaitLog(t, &logA, "Dagu pulls "+refA)
+	leasedB := startLease(second, refB, lim, &logB)
+	awaitLog(t, &logB, turnWait)
+	assert.NotContains(t, string(logB.Bytes()), "Dagu pulls "+refB)
 
 	releaseA()
-	for range logs {
-		require.NoError(t, receive(t, leased).Close())
+	closeLeases(t, leasedA, leasedB)
+	assert.Contains(t, string(logB.Bytes()), "Dagu pulls "+refB)
+}
+
+// The turn to download lasts until the sandbox that needs the image is
+// made, so that the space check of the next download, which deletes images
+// that no sandbox needs, keeps that image: with a tight max_disk, a stopped
+// sandbox goes instead, and each image downloads once. The loop of the
+// first owner is held once its pull began, as a slow disk holds the making
+// of its sandbox.
+func TestPullTurnUntilMade(t *testing.T) {
+	host := tempDir(t)
+	lim := testLimits
+	lim.MaxRunning = 2
+	lim.MaxDisk = 10 * mib
+	first := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
+	second := serveOwner(t, host, filepath.Join(host, namedDir, "default", "api"), lim, &fakeKind{})
+	// The stopped sandbox leaves room for what the folders of the owners
+	// hold, but not for an image too.
+	u, err := testSpace(t, host, lim).usage(first.cfg.Dir)
+	require.NoError(t, err)
+	stopped := addBox(t, host, "stopped", digest.FromString("gone"), lim.MaxDisk-u.total-1, time.Now())
+	refA, releaseA := serveImage(t, "a")
+	refB, releaseB := serveImage(t, "b")
+	releaseB()
+
+	var logA, logB syncBuffer
+	leasedA := startLease(first, refA, lim, &logA)
+	awaitLog(t, &logA, "Dagu pulls "+refA)
+	leasedB := startLease(second, refB, lim, &logB)
+	awaitLog(t, &logB, turnWait)
+	held, resume := make(chan struct{}), make(chan struct{})
+	resumeA := sync.OnceFunc(func() { close(resume) })
+	// Runs before the cleanup of the owner, which needs its loop.
+	t.Cleanup(resumeA)
+	go first.do(func() {
+		close(held)
+		<-resume
+	})
+	receive(t, held)
+	releaseA()
+	stored := func() int {
+		entries, err := os.ReadDir(filepath.Join(host, imagesDir, "images"))
+		assert.NoError(t, err)
+		return len(entries)
 	}
-	assert.Contains(t, string(logs[1].Bytes()), "Dagu pulls "+refB)
+	require.Eventually(t, func() bool { return stored() == 1 }, 5*time.Second, 10*time.Millisecond)
+	// A download that waits for its turn checks it every 100ms.
+	assert.Never(t, func() bool { return bytes.Contains(logB.Bytes(), []byte("Dagu pulls "+refB)) },
+		time.Second, 10*time.Millisecond, "the next download began before the sandbox was made")
+
+	resumeA()
+	closeLeases(t, leasedA, leasedB)
+	assert.NoDirExists(t, stopped)
+	assert.Equal(t, 2, stored())
+	assert.Equal(t, 1, bytes.Count(logA.Bytes(), []byte("Dagu pulls "+refA)))
+	assert.Equal(t, 1, bytes.Count(logB.Bytes(), []byte("Dagu pulls "+refB)))
+}
+
+// turnWait is what a step hears whose download waits for its turn.
+const turnWait = "Dagu downloads an image for another sandbox on this host, one image at a time. Dagu waits until that is done."
+
+// leased is how a request for a lease ended.
+type leased struct {
+	conn net.Conn
+	err  error
+}
+
+// startLease asks the owner o for a lease of a sandbox of the image ref
+// with lim in the background, and writes to log what its step hears.
+func startLease(o *owner, ref string, lim limits, log io.Writer) <-chan leased {
+	set := testSettings()
+	set.Image = ref
+	c := make(chan leased, 1)
+	go func() {
+		conn, err := askTestLease(o.cfg.Dir, set, lim, log)
+		c <- leased{conn: conn, err: err}
+	}()
+	return c
+}
+
+// closeLeases waits until each lease is granted, and ends it.
+func closeLeases(t *testing.T, leases ...<-chan leased) {
+	t.Helper()
+	for _, c := range leases {
+		l := receive(t, c)
+		require.NoError(t, l.err)
+		require.NoError(t, l.conn.Close())
+	}
+}
+
+// awaitLog waits until log has text.
+func awaitLog(t *testing.T, log *syncBuffer, text string) {
+	t.Helper()
+	require.Eventually(t, func() bool { return bytes.Contains(log.Bytes(), []byte(text)) }, 5*time.Second, 10*time.Millisecond)
 }
 
 // serveImage serves an image with a file of content from a registry, and

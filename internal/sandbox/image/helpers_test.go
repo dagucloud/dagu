@@ -388,9 +388,27 @@ func openStore(t *testing.T, maxSize int64) (*Store, string) {
 // get pulls ref into s and fails the test on an error.
 func get(t *testing.T, s *Store, ref string) Image {
 	t.Helper()
-	img, err := s.Get(context.Background(), ref, PullOptions{})
+	img, endTurn, err := s.Get(context.Background(), ref, PullOptions{})
 	require.NoError(t, err)
+	require.NoError(t, endTurn())
 	return img
+}
+
+// gotten is how a Get ended: its error, or else the end of its turn.
+type gotten struct {
+	endTurn func() error
+	err     error
+}
+
+// startGet starts a Get of ref into s with opts, and returns where it tells
+// how the Get ended.
+func startGet(ctx context.Context, s *Store, ref string, opts PullOptions) <-chan gotten {
+	c := make(chan gotten, 1)
+	go func() {
+		_, endTurn, err := s.Get(ctx, ref, opts)
+		c <- gotten{endTurn: endTurn, err: err}
+	}()
+	return c
 }
 
 // storedBytes returns the bytes of the blocks that the files in dir have.

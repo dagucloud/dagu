@@ -14,8 +14,9 @@
 //	                            last use of the image
 //	refs/<hash>                 the digest that a reference named last
 //	locks/pull                  held by the pull that downloads an image, from
-//	                            the check of the space until the image is in
-//	                            place, so that one image downloads at a time
+//	                            the check of the space until its caller has
+//	                            recorded the use of the image, so that one
+//	                            image downloads at a time
 //	locks/refs                  held while a record of refs changes, and while
 //	                            an image is deleted
 //	tmp/<lock>                  the work of the holder of locks/<lock>
@@ -184,24 +185,35 @@ func blockSize() int64 {
 // Get returns the image that ref names, for Linux on the host's CPU
 // architecture. It pulls the image only when the store lacks the image that
 // ref named when Get last pulled it, so a tag that moves in the registry
-// changes nothing until that image is deleted. A Get that downloads waits
-// for its turn while another one downloads, also in another process: an
-// image that the store has needs no turn.
-func (s *Store) Get(ctx context.Context, ref string, opts PullOptions) (Image, error) {
+// changes nothing until that image is deleted.
+//
+// One Get downloads at a time, also over processes: a Get that lacks its
+// image waits for its turn while another one has it. The turn lasts after
+// Get returns, until the caller calls endTurn, so that the caller can record
+// its use of the image before the Room of the next download sees the image
+// as unused. An image that the store has needs no turn. Once Get succeeds,
+// the caller calls endTurn once.
+func (s *Store) Get(ctx context.Context, ref string, opts PullOptions) (_ Image, endTurn func() error, _ error) {
 	named, err := parseRef(ref)
 	if err != nil {
-		return Image{}, err
+		return Image{}, nil, err
 	}
 	img, err := s.find(named)
-	if !errors.Is(err, fs.ErrNotExist) {
-		return img, err
+	switch {
+	case err == nil:
+		return img, noTurn, nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return Image{}, nil, err
 	}
-	img, err = s.pull(ctx, named, opts)
+	img, endTurn, err = s.pull(ctx, named, opts)
 	if err != nil {
-		return Image{}, pullError{fmt.Errorf("pull %s: %w", named, err)}
+		return Image{}, nil, pullError{fmt.Errorf("pull %s: %w", named, err)}
 	}
-	return img, nil
+	return img, endTurn, nil
 }
+
+// noTurn ends the turn of a Get that took none.
+func noTurn() error { return nil }
 
 // parseRef returns the reference ref, with the tag latest if it names
 // none.
@@ -255,39 +267,41 @@ func (s *Store) find(named reference.Named) (Image, error) {
 }
 
 // pull stores the image of named, unless the store has it, and records that
-// named names it.
-func (s *Store) pull(ctx context.Context, named reference.Named, opts PullOptions) (Image, error) {
+// named names it. It returns the end of its turn to download.
+func (s *Store) pull(ctx context.Context, named reference.Named, opts PullOptions) (Image, func() error, error) {
 	transport := s.transport
 	if transport == nil {
 		transport = registryTransport()
 	}
 	reg, err := connect(ctx, named, opts.Login, sandbox.BoundSilence(transport, s.silence))
 	if err != nil {
-		return Image{}, err
+		return Image{}, nil, err
 	}
 	remote, err := reg.resolve(ctx, named)
 	if err != nil {
-		return Image{}, err
+		return Image{}, nil, err
 	}
 	img, err := s.load(remote.digest)
+	endTurn := noTurn
 	if errors.Is(err, fs.ErrNotExist) {
-		img, err = s.storeInTurn(ctx, named, reg, remote, opts)
+		img, endTurn, err = s.storeInTurn(ctx, named, reg, remote, opts)
 	}
 	if err != nil {
-		return Image{}, err
+		return Image{}, nil, err
 	}
 	if err := s.setRef(ctx, named, img.Digest); err != nil {
-		return Image{}, err
+		return Image{}, nil, errors.Join(err, endTurn())
 	}
-	return img, nil
+	return img, endTurn, nil
 }
 
 // storeInTurn stores the image remote of named in its turn, unless the Get
-// whose turn came before stored it.
-func (s *Store) storeInTurn(ctx context.Context, named reference.Named, reg *registry, remote *remoteImage, opts PullOptions) (_ Image, err error) {
+// whose turn came before stored it, and returns the end of the turn. A
+// failure ends the turn at once.
+func (s *Store) storeInTurn(ctx context.Context, named reference.Named, reg *registry, remote *remoteImage, opts PullOptions) (_ Image, endTurn func() error, err error) {
 	size := downloadSize(remote.layers)
 	if size > s.maxSize {
-		return Image{}, fmt.Errorf("the layers have more than %d bytes", s.maxSize)
+		return Image{}, nil, fmt.Errorf("the layers have more than %d bytes", s.maxSize)
 	}
 	report := func(waits bool) {
 		if opts.OnPull != nil {
@@ -296,15 +310,20 @@ func (s *Store) storeInTurn(ctx context.Context, named reference.Named, reg *reg
 	}
 	unlock, err := lock(ctx, filepath.Join(s.dir, locksDir, pullLock), func() { report(true) })
 	if err != nil {
-		return Image{}, err
+		return Image{}, nil, err
 	}
-	defer func() { err = errors.Join(err, unlock()) }()
-	if img, err := s.load(remote.digest); !errors.Is(err, fs.ErrNotExist) {
-		return img, err
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, unlock())
+		}
+	}()
+	img, err := s.load(remote.digest)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return img, unlock, err
 	}
 	if opts.Room != nil {
 		if err := opts.Room(ctx); err != nil {
-			return Image{}, err
+			return Image{}, nil, err
 		}
 	}
 	report(false)
@@ -312,7 +331,8 @@ func (s *Store) storeInTurn(ctx context.Context, named reference.Named, reg *reg
 	if opts.OnProgress != nil {
 		progress = sandbox.NewProgress(named.String(), size, opts.OnProgress)
 	}
-	return s.store(ctx, reg, remote, progress)
+	img, err = s.store(ctx, reg, remote, progress)
+	return img, unlock, err
 }
 
 // downloadSize returns the bytes of the layers, or math.MaxInt64 when they

@@ -604,7 +604,9 @@ so the number of runs does not matter.
   the limit, and so again once an image or a build is there. If that is not
   enough, the step fails and names the limit.
 - One image downloads at a time on a host, so that the check before a download
-  counts the images of the downloads before it.
+  counts the images of the downloads before it. The turn lasts until the sandbox
+  that needs the image is made, so that the next check does not take the image
+  for unused. A download waits for the one before it, also of another namespace.
 - A sandbox that a step uses is never deleted, nor a build of a CLI that a
   step or a shell uses.
 - Dagu cleans up when a sandbox process starts or ends. There is no scan while

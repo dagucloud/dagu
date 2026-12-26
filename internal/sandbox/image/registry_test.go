@@ -55,14 +55,15 @@ func TestLogin(t *testing.T) {
 			s, dir := openStore(t, 1<<30)
 
 			for _, wrong := range []Login{{}, {Username: "user", Password: "wrong"}} {
-				_, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{Login: wrong})
+				_, _, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{Login: wrong})
 				require.Error(t, err)
 				assert.Regexp(t, "401 Unauthorized|the registry asks for a login", err.Error())
 			}
 			assert.Zero(t, storedBytes(t, dir))
 
-			img, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{Login: login})
+			img, endTurn, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{Login: login})
 			require.NoError(t, err)
+			require.NoError(t, endTurn())
 			assert.Equal(t, desc.Digest, img.Digest)
 		})
 	}
@@ -145,9 +146,10 @@ func TestLoginOrigin(t *testing.T) {
 			s, _ := openStore(t, 1<<30)
 			s.transport = other.Client().Transport
 
-			_, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{Login: login})
+			_, endTurn, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{Login: login})
 			if tt.err == "" {
 				require.NoError(t, err)
+				require.NoError(t, endTurn())
 			} else {
 				require.ErrorContains(t, err, tt.err)
 			}
@@ -199,7 +201,7 @@ func TestLoopback(t *testing.T) {
 		reg := newTLSRegistry(t)
 		reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", "f"))}})
 		s, _ := openStore(t, 1<<30)
-		_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+		_, _, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
 		var certErr *tls.CertificateVerificationError
 		require.ErrorAs(t, err, &certErr)
 	})
@@ -237,7 +239,7 @@ func TestHTTPSOnly(t *testing.T) {
 			reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", "f"))}})
 			reg.setIntercept(tt.intercept(other))
 			s, _ := openStore(t, 1<<30)
-			_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+			_, _, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
 			require.ErrorContains(t, err, "registries are reached over HTTPS")
 			assert.Zero(t, other.count("/"), "requests to another port")
 			for _, secret := range []string{"alice", "hunter2", "SECRET"} {
@@ -277,7 +279,7 @@ func TestSignedURL(t *testing.T) {
 	})
 	s, _ := openStore(t, 1<<30)
 
-	_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+	_, _, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
 	require.ErrorContains(t, err, "/signed/v2/app/blobs/")
 	require.ErrorContains(t, err, "403 Forbidden")
 	for _, secret := range []string{"alice", "hunter2", "SECRET"} {
@@ -329,7 +331,7 @@ func getRemote(t *testing.T, reg *testRegistry) error {
 	}
 	s, _ := openStore(t, 1<<30)
 	s.transport = transport
-	_, err := s.Get(context.Background(), remoteHost+"/app:1", PullOptions{})
+	_, _, err := s.Get(context.Background(), remoteHost+"/app:1", PullOptions{})
 	return err
 }
 
@@ -379,7 +381,7 @@ func TestSilentRegistry(t *testing.T) {
 			s, dir := openStore(t, 1<<30)
 			s.silence = silence
 
-			_, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{})
+			_, _, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{})
 			require.ErrorContains(t, err, reg.server.Listener.Addr().String()+" sent nothing for 200ms")
 			assert.Zero(t, storedBytes(t, dir))
 		})
@@ -411,8 +413,9 @@ func TestSlowRegistry(t *testing.T) {
 	s.silence = silence
 
 	start := time.Now()
-	img, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+	img, endTurn, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
 	require.NoError(t, err)
+	require.NoError(t, endTurn())
 	assert.Equal(t, image.Digest, img.Digest)
 	assert.Greater(t, time.Since(start), 2*silence)
 }
@@ -444,9 +447,9 @@ func TestPlatform(t *testing.T) {
 	s, _ := openStore(t, 1<<30)
 
 	assert.Equal(t, here.Digest, get(t, s, reg.ref("app:multi")).Digest)
-	_, err := s.Get(context.Background(), reg.ref("app:foreign"), PullOptions{})
+	_, _, err := s.Get(context.Background(), reg.ref("app:foreign"), PullOptions{})
 	require.ErrorContains(t, err, "the image has no build for linux/")
-	_, err = s.Get(context.Background(), reg.ref("app:single"), PullOptions{})
+	_, _, err = s.Get(context.Background(), reg.ref("app:single"), PullOptions{})
 	require.ErrorContains(t, err, "the image is for windows/")
 }
 
@@ -553,7 +556,7 @@ func TestDigests(t *testing.T) {
 				ref = tt.ref(image)
 			}
 			s, dir := openStore(t, 1<<30)
-			_, err := s.Get(context.Background(), reg.ref(ref), PullOptions{})
+			_, _, err := s.Get(context.Background(), reg.ref(ref), PullOptions{})
 			require.ErrorContains(t, err, tt.err)
 			assert.Zero(t, storedBytes(t, dir))
 		})
@@ -619,7 +622,7 @@ func TestDiffID(t *testing.T) {
 				editConfig: tt.editConfig,
 			})
 			s, dir := openStore(t, 1<<30)
-			_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+			_, _, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
 			require.ErrorContains(t, err, tt.err)
 			assert.Zero(t, storedBytes(t, dir))
 		})

@@ -817,9 +817,12 @@ both values. So does `dagu sandbox shell` of a sandbox whose `memory` is over
   error names the limit and the sandboxes of its namespace that only a person can
   delete, and gives the space that those of other namespaces take.
 - Dagu downloads one image at a time on a host. A download takes its turn before
-  the check above and keeps it until the image is stored, so that the check counts
-  the images of the downloads before it. An image that the host has needs no turn.
-  A step or a shell whose download waits for its turn says so in its log at once.
+  the check above, so that the check counts the images of the downloads before it,
+  and keeps it until the sandbox that needs the image is made, so that the next
+  check does not take the image for unused. An image that the host has needs no
+  turn. A step or a shell whose download waits for its turn says so in its log at
+  once, and waits as long as the downloads before it take, also those of other
+  namespaces. Its timeout counts.
 - What Dagu downloads of an image stays on the disk until the image is stored. The
   two together take at most `max_disk`, or the step or the shell fails. Until the
   check before the sandbox is made, which counts the image, the space in use can
