@@ -20,6 +20,7 @@ import type { SSEState } from '@/hooks/useSSE';
 import { DAGContext } from '../../../contexts/DAGContext';
 import { PanelPlacementProvider } from '../../step-details/PanelShell';
 import { NO_ID_MESSAGE } from '@/features/visual-editor/doc/issueMessages';
+import type { VisualEditorValidation } from '@/features/visual-editor';
 import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
 import { NO_CONNECTIONS, type EditorConnections } from '../connectionSchema';
 import DAGSpec from '../DAGSpec';
@@ -259,7 +260,7 @@ vi.mock('../DAGEditorWithDocs', () => ({
 type VisualProps = {
   text: string;
   onTextChange(text: string): void;
-  validation: unknown;
+  validation: VisualEditorValidation | null;
   editable: boolean;
   isDirty: boolean;
   onRevertToSave?(): void;
