@@ -106,6 +106,7 @@ import n24 from './n24';
 import c31 from './c31';
 import sb1 from './sb1';
 import sn1 from './sn1';
+import si1 from './si1';
 
 export const workspaceModules = {
   q2,
@@ -211,6 +212,7 @@ export const workspaceModules = {
   c31,
   sb1,
   sn1,
+  si1,
 } as const;
 
 export const workspaceMessages = {
@@ -318,6 +320,7 @@ export const workspaceMessages = {
     ...c31.en,
     ...sb1.en,
     ...sn1.en,
+    ...si1.en,
   },
   'zh-CN': {
     ...q2['zh-CN'],
@@ -423,6 +426,7 @@ export const workspaceMessages = {
     ...c31['zh-CN'],
     ...sb1['zh-CN'],
     ...sn1['zh-CN'],
+    ...si1['zh-CN'],
   },
   ja: {
     ...q2.ja,
@@ -528,6 +532,7 @@ export const workspaceMessages = {
     ...c31.ja,
     ...sb1.ja,
     ...sn1.ja,
+    ...si1.ja,
   },
   de: {
     ...q2.de,
@@ -633,6 +638,7 @@ export const workspaceMessages = {
     ...c31.de,
     ...sb1.de,
     ...sn1.de,
+    ...si1.de,
   },
   fr: {
     ...q2.fr,
@@ -738,5 +744,6 @@ export const workspaceMessages = {
     ...c31.fr,
     ...sb1.fr,
     ...sn1.fr,
+    ...si1.fr,
   },
 } as const;

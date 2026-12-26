@@ -1667,10 +1667,16 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
       openLauncher: (id) => live.current.openLauncher(id),
       closeLauncher: () => live.current.closeLauncher(),
       toggleYaml: (open) => live.current.toggleYaml(open),
-      openForm: (name) => {
+      openForm: (name, field) => {
         const key = live.current.keyOf(name);
         if (key === null || !live.current.hasForm(key)) return false;
-        live.current.showFormFor(key);
+        if (field === undefined) live.current.showFormFor(key);
+        else
+          live.current.onCommand({
+            kind: 'openInspector',
+            step: key,
+            focus: field,
+          });
         revealSoon(key);
         return true;
       },

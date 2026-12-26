@@ -743,7 +743,12 @@ export interface VisualEditorHandle {
   /** Closes the panel of a launcher, through the guard of its draft. */
   closeLauncher?(): void;
   toggleYaml(open?: boolean): void;
-  openForm(serverStepName: string): boolean;
+  /**
+   * Selects the step and shows its form, on the field `field`, a path
+   * relative to the step (`with.connection`), when given. False when no
+   * node has this server name.
+   */
+  openForm(serverStepName: string, field?: string): boolean;
   /** Selects the step and shows its own YAML in the node view. False when no node has this server name. */
   openYaml(serverStepName: string): boolean;
   copySelection(): string | null; // copyStepsYaml of the selected steps

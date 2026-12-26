@@ -1692,7 +1692,7 @@ function DAGSpec({
         else pendingPanelRef.current = run;
       },
       closeLauncher: () => visual()?.closeLauncher?.(),
-      openForm: (name) => visual()?.openForm(name) ?? false,
+      openForm: (name, field) => visual()?.openForm(name, field) ?? false,
       openYaml: (name) => visual()?.openYaml(name) ?? false,
       copySelection: () => visual()?.copySelection() ?? null,
       paste: (text) => visual()?.paste(text) ?? NO_VISUAL_EDITOR,

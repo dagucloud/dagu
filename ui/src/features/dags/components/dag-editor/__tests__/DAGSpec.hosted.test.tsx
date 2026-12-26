@@ -815,7 +815,7 @@ describe('DAGSpec editor handle', () => {
     handle().addStep({ mode: 'first' });
     handle().openWorkflowPanel(true);
     handle().openLauncher('cron');
-    expect(handle().openForm('extract')).toBe(true);
+    expect(handle().openForm('extract', 'with.filter')).toBe(true);
     expect(handle().openYaml('extract')).toBe(true);
     expect(handle().copySelection()).toBe('steps: []\n');
     expect(handle().paste('x')).toMatchObject({ ok: true, text: 'pasted' });
@@ -831,7 +831,7 @@ describe('DAGSpec editor handle', () => {
     expect(ve.addStep).toHaveBeenCalledWith({ mode: 'first' });
     expect(ve.openWorkflowPanel).toHaveBeenCalledWith(true);
     expect(ve.openLauncher).toHaveBeenCalledWith('cron');
-    expect(ve.openForm).toHaveBeenCalledWith('extract');
+    expect(ve.openForm).toHaveBeenCalledWith('extract', 'with.filter');
     expect(ve.openYaml).toHaveBeenCalledWith('extract');
     expect(ve.paste).toHaveBeenCalledWith('x');
     expect(ve.duplicateSelection).toHaveBeenCalledOnce();
