@@ -16,6 +16,8 @@ import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
 
+const NOTICE_ID = 'dag-name-notice';
+
 export interface DAGNameInputModalProps {
   /** Whether the modal is open */
   isOpen: boolean;
@@ -31,7 +33,7 @@ export interface DAGNameInputModalProps {
   isLoading?: boolean;
   /** Error from the parent component (e.g., server errors) */
   externalError?: string | null;
-  /** What to know before submitting; mounted while the modal is open */
+  /** What to know before submitting; mounted while the modal is open, and may render nothing */
   notice?: ReactNode;
 }
 
@@ -162,6 +164,7 @@ export function DAGNameInputModal({
                   placeholder={modalContent.placeholder}
                   autoFocus
                   disabled={isLoading}
+                  aria-describedby={notice ? NOTICE_ID : undefined}
                 />
               </I18nProps>
             </div>
@@ -170,8 +173,14 @@ export function DAGNameInputModal({
                 {currentError}
               </div>
             )}
-            {notice}
           </div>
+          {notice && (
+            // The name takes the focus with this text. The status is there
+            // while empty, so a screen reader announces text that comes later.
+            <div id={NOTICE_ID} role="status" className="not-empty:pb-4">
+              {notice}
+            </div>
+          )}
           <DialogFooter>
             <Button
               type="button"

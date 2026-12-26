@@ -231,6 +231,26 @@ describe('the rename dialog of a workflow with identities', () => {
     expect(warning()).toBeInTheDocument();
   });
 
+  // The focus is on the name when the dialog opens.
+  it('describes the name with a warning that is there on open', async () => {
+    renderButtons({ identities: [target(aws)] });
+    await openRename();
+    const name = screen.getByLabelText('Workflow name');
+    expect(name).toHaveFocus();
+    expect(name).toHaveAccessibleDescription(/trusts this DAG/);
+  });
+
+  // A screen reader announces only what changes in a status that it knows.
+  it('announces a warning that comes after the dialog opened', async () => {
+    const { rerender } = renderButtons({ identities: [warehouse] });
+    await openRename();
+    const status = screen.getByRole('status');
+    expect(status).toBeEmptyDOMElement();
+    mocks.connections = { data: listOf(dag) };
+    rerender(buttons({ identities: [warehouse] }));
+    expect(status).toHaveTextContent(/trusts this DAG/);
+  });
+
   // No server forwards a request for connections to a remote node.
   it('warns without a request for a connection of a remote node', async () => {
     renderButtons({ remoteNode: 'remote-a', identities: [warehouse] });
