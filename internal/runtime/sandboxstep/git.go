@@ -213,11 +213,11 @@ func worktreeRepository(folders sandbox.Folders, dir string) (string, error) {
 		return "", err
 	}
 	// A program of a sandbox can write only in a folder that Dagu shared
-	// with that sandbox, and each such folder that holds the file must hold
-	// the repository too: then the innermost one holds it. The list is read
-	// after the file: Dagu adds a folder to it before a sandbox gets the
-	// folder.
-	writable, err := folders.SharedFolder(admin)
+	// with that sandbox, and each such folder that holds the file, where
+	// its links lead, must hold the repository too: then the innermost one
+	// holds it. The list is read after the file: Dagu adds a folder to it
+	// before a sandbox gets the folder.
+	writable, err := folders.SharedFolder(backlink)
 	if err != nil {
 		return "", err
 	}

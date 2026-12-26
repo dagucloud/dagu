@@ -202,6 +202,18 @@ func TestWorktreeRepositoryRefuses(t *testing.T) {
 
 		refused(t, wt, "a sandbox can have written "+filepath.Join(wt, "gitdir")+" in "+wt+", a folder that Dagu shared with it, which does not hold "+home)
 	})
+	// The gitdir file is a link of the host to a file in a folder that a
+	// sandbox got, and that sandbox can have written.
+	t.Run("GitdirLinkToSharedFolder", func(t *testing.T) {
+		repo, wt := shop(t)
+		gitdir := filepath.Join(repo, "worktrees", "fix", "gitdir")
+		forged := filepath.Join(wt, "gitdir")
+		writeFile(t, forged, filepath.Join(wt, ".git")+"\n")
+		require.NoError(t, os.Remove(gitdir))
+		require.NoError(t, os.Symlink(forged, gitdir))
+
+		refused(t, wt, "a sandbox can have written "+gitdir+" in "+wt+", a folder that Dagu shared with it, which does not hold "+repo)
+	})
 	t.Run("LinkInSharedFolder", func(t *testing.T) {
 		repo, wt := shop(t)
 		shareFolder(t, folders, repo)

@@ -370,23 +370,28 @@ func TestShare(t *testing.T) {
 	})
 }
 
-// The shared folder of a folder is the innermost shared folder that is it
-// or holds it, also on a path through a link of the host, and none when
-// only folders below it are shared.
+// The shared folder of a file or a folder is the innermost shared folder
+// that is it or holds it, also on a path through a link of the host, at
+// its last name too, and none when only folders below it are shared.
 func TestSharedFolder(t *testing.T) {
 	folders, dir := shared(t)
 	inner := filepath.Join(dir, "a", "inner")
 	require.NoError(t, os.MkdirAll(filepath.Join(inner, "b"), 0o750))
 	share(t, folders, inner)
+	file := filepath.Join(inner, "b", "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
 	host := tempDir(t)
 	require.NoError(t, os.Symlink(dir, filepath.Join(host, "project")))
+	require.NoError(t, os.Symlink(file, filepath.Join(host, "file")))
 
 	for path, want := range map[string]string{
 		dir:                                 dir,
 		filepath.Join(dir, "a"):             dir,
 		inner:                               inner,
 		filepath.Join(inner, "b"):           inner,
+		file:                                inner,
 		filepath.Join(host, "project", "a"): dir,
+		filepath.Join(host, "file"):         inner,
 		filepath.Dir(dir):                   "",
 		host:                                "",
 	} {

@@ -188,19 +188,29 @@ type openOptions struct {
 	strict *fileID
 }
 
-// SharedFolder returns the innermost folder of the list that is the folder
-// at path, an absolute path, or holds it, with its links resolved, or ""
-// when none does. A program of a sandbox that got that folder, or one that
-// holds it, can have written below path. It follows the symbolic links on
-// the path under the rule of OpenFile.
+// SharedFolder returns the innermost folder of the list that is the file
+// or folder at path, an absolute path, or holds it, with its links
+// resolved, or "" when none does. A program of a sandbox that got that
+// folder, or one that holds it, can have written at path. It follows the
+// symbolic links on the path, its last name too, under the rule of
+// OpenFile.
 func (f Folders) SharedFolder(path string) (string, error) {
 	w := f.walker(nil)
 	defer w.close()
-	fd, resolved, err := w.walk(path, openOptions{folder: true})
+	fd, resolved, err := w.walk(path, openOptions{flag: shareFlags})
 	if err != nil {
 		return "", err
 	}
-	w.folders = append(w.folders, folder{fd: fd, path: resolved})
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		_ = unix.Close(fd)
+		return "", &os.PathError{Op: "stat", Path: path, Err: err}
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+		w.folders = append(w.folders, folder{fd: fd, path: resolved})
+	} else {
+		_ = unix.Close(fd)
+	}
 	for _, d := range slices.Backward(w.folders) {
 		shared, _, err := w.listed(d)
 		if err != nil {
