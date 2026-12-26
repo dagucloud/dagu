@@ -19,7 +19,33 @@ const (
 	shareFlags = unix.O_RDONLY | unix.O_NONBLOCK
 )
 
-func devOf(st *unix.Stat_t) uint64 { return uint64(uint32(st.Dev)) } //nolint:gosec // dev_t names a device: the conversion keeps its 32 bits
+// identify returns the identity of the open file fd, and whether it is a
+// folder.
+func identify(fd int) (id fileID, isDir bool, err error) {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return fileID{}, false, err
+	}
+	id, isDir = idOf(&st)
+	return id, isDir, nil
+}
+
+// identifyPath does what identify does for the file at path.
+func identifyPath(path string) (id fileID, isDir bool, err error) {
+	var st unix.Stat_t
+	if err := unix.Stat(path, &st); err != nil {
+		return fileID{}, false, err
+	}
+	id, isDir = idOf(&st)
+	return id, isDir, nil
+}
+
+// idOf leaves the time of birth out: a program can set it on macOS, and APFS
+// gives no inode number twice.
+func idOf(st *unix.Stat_t) (id fileID, isDir bool) {
+	dev := uint64(uint32(st.Dev)) //nolint:gosec // dev_t names a device: the conversion keeps its 32 bits
+	return fileID{dev: dev, ino: st.Ino}, st.Mode&unix.S_IFMT == unix.S_IFDIR
+}
 
 // pathOf returns the one path that the system gives the open file fd, which a
 // walk reached by path: names in another case lead to the same folder, and

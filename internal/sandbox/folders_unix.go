@@ -25,17 +25,21 @@ import (
 
 // The list in the folder of the sandboxes of a host:
 //
-//	shared/<device>-<inode>   the entry of a folder by its identity
-//	shared/p-<hash>           the entry of the same folder by its path
-//	shared.lock               held while a folder is added or the list is
-//	                          swept, and shared while entries are read; it
-//	                          holds the count of the entries
+//	shared/<device>-<inode>-<birth>   the entry of a folder by its identity
+//	shared/p-<hash>                   the entry of the same folder by its
+//	                                  path
+//	shared.lock                       held while a folder is added or the
+//	                                  list is swept, and shared while entries
+//	                                  are read; it holds the count of the
+//	                                  entries
 //
 // Both entries of a folder hold its path, with the links resolved, and the
 // mount point at or above it. The identity finds the folder at whatever
-// path, as below a bind mount or a renamed folder. But a volume that is
-// mounted again, as after a reboot, can have another device number, and some
-// file systems then number their files anew. The path finds the folder then.
+// path, as below a bind mount or a renamed folder. Its time of birth tells it
+// from a later folder, since many file systems give the inode number of a
+// deleted folder to a new one. But a volume that is mounted again, as after a
+// reboot, can have another device number, and some file systems then number
+// their files anew. The path finds the folder then.
 //
 // An entry appears whole, by a rename, before Dagu shares its folder. A
 // lookup of a link takes no lock: it asks only whether an entry of a folder
@@ -63,16 +67,17 @@ type listCount struct {
 	SweepAt int `json:"sweepAt"`
 }
 
-// fileID names a file of the host while it exists.
-type fileID struct{ dev, ino uint64 }
-
-func idOf(st *unix.Stat_t) fileID {
-	return fileID{dev: devOf(st), ino: st.Ino}
+// fileID names a file of the host. born, the time at which the file was made
+// in nanoseconds, tells it from a deleted file that had its inode number. It
+// is 0 where the system does not tell or no file gets the number of another.
+type fileID struct {
+	dev, ino uint64
+	born     int64
 }
 
 // String returns the name of the entry of the folder id.
 func (id fileID) String() string {
-	return strconv.FormatUint(id.dev, 16) + "-" + strconv.FormatUint(id.ino, 16)
+	return strconv.FormatUint(id.dev, 16) + "-" + strconv.FormatUint(id.ino, 16) + "-" + strconv.FormatInt(id.born, 16)
 }
 
 // pathEntry returns the name of the entry of the folder at path.
@@ -97,13 +102,13 @@ func (f Folders) Share(path string) (*os.File, error) {
 		_ = unix.Close(fd)
 		return nil, err
 	}
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
+	id, isDir, err := identify(fd)
+	if err != nil {
 		_ = unix.Close(fd)
 		return nil, &os.PathError{Op: "stat", Path: path, Err: err}
 	}
-	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
-		if err := f.add(idOf(&st), resolved); err != nil {
+	if isDir {
+		if err := f.add(id, resolved); err != nil {
 			_ = unix.Close(fd)
 			return nil, fmt.Errorf("add %s to the folders that Dagu shared with a sandbox: %w", path, err)
 		}
@@ -159,13 +164,11 @@ func (f Folders) MkdirAllIn(dir, name string, perm os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	var st unix.Stat_t
-	err = unix.Fstat(fd, &st)
+	strict, _, err := identify(fd)
 	_ = unix.Close(fd)
 	if err != nil {
 		return &os.PathError{Op: "stat", Path: dir, Err: err}
 	}
-	strict := idOf(&st)
 	fd, _, err = f.open(filepath.Join(dir, name), openOptions{folder: true, mkdir: true, perm: uint32(perm.Perm()), strict: &strict})
 	if err != nil {
 		return err
@@ -368,15 +371,14 @@ func (w *walker) checkLink(name string) (string, error) {
 // listed tells whether the folder d of the walk is a folder of the list,
 // and returns its identity.
 func (w *walker) listed(d folder) (bool, fileID, error) {
-	var st unix.Stat_t
-	if err := unix.Fstat(d.fd, &st); err != nil {
+	id, _, err := identify(d.fd)
+	if err != nil {
 		return false, fileID{}, &os.PathError{Op: "stat", Path: d.path, Err: err}
 	}
 	path, err := pathOf(d.fd, d.path)
 	if err != nil {
 		return false, fileID{}, err
 	}
-	id := idOf(&st)
 	shared, err := w.list.has(id.String(), pathEntry(path))
 	return shared, id, err
 }
@@ -629,17 +631,16 @@ func present(entry string) bool {
 	}
 	path, mount, _ := strings.Cut(string(data), "\x00")
 	byPath := filepath.Base(entry) == pathEntry(path)
-	var st unix.Stat_t
-	err = unix.Stat(path, &st)
+	id, isDir, err := identifyPath(path)
 	switch {
 	case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR):
 		return byPath && !isMountPoint(mount)
 	case err != nil:
 		return true
 	case byPath:
-		return st.Mode&unix.S_IFMT == unix.S_IFDIR
+		return isDir
 	default:
-		return filepath.Base(entry) == idOf(&st).String()
+		return filepath.Base(entry) == id.String()
 	}
 }
 
