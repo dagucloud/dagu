@@ -520,7 +520,7 @@ func (e *harnessExecutor) openSandbox(ctx context.Context) (func(), error) {
 	// The path follows the rule of runtime.SandboxFolders, as for a
 	// sandboxed run step.
 	if err := runtime.SandboxFolders(ctx).MkdirAll(e.workDir, workingDirMode); err != nil {
-		return nil, fmt.Errorf("harness: failed to create working directory: %w", err)
+		return nil, fmt.Errorf("%s: failed to create working directory: %w", e.errorPrefix(), err)
 	}
 	box, err := e.gate.Open(ctx, e.stderrWriter())
 	if err != nil {
@@ -532,6 +532,15 @@ func (e *harnessExecutor) openSandbox(ctx context.Context) (func(), error) {
 		e.skillFiles.close(e.stderrWriter())
 		stepprocess.Close(ctx, box)
 	}, nil
+}
+
+// errorPrefix starts an error of the code that harness.run and agent.run
+// share: agent.run for an agent.run step, and harness otherwise.
+func (e *harnessExecutor) errorPrefix() string {
+	if e.step.AgentRun != nil {
+		return "agent.run"
+	}
+	return "harness"
 }
 
 // setupFailed sets the exit code of a step whose setup failed before an
@@ -858,7 +867,7 @@ func (e *harnessExecutor) sandboxProgram(ctx context.Context, cfg providerConfig
 	case errors.Is(err, stepprocess.ErrStoppedBeforeStart):
 		return "", err
 	case err != nil:
-		return "", fmt.Errorf("harness: %w", err)
+		return "", fmt.Errorf("%s: %w", e.errorPrefix(), err)
 	}
 	return program, nil
 }
@@ -899,7 +908,7 @@ func (e *harnessExecutor) sandboxCommand(ctx context.Context, files *attemptFile
 	}
 	cmd, err := e.sandbox.CommandIn(ctx, cli.dir, access, cli.args)
 	if err != nil {
-		return nil, fmt.Errorf("harness: %w", err)
+		return nil, fmt.Errorf("%s: %w", e.errorPrefix(), err)
 	}
 	cmd.Env = env
 	cmd.Stderr = cli.stderr
