@@ -8,6 +8,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"syscall"
 	"unsafe"
@@ -52,10 +53,7 @@ func confineCommands() error {
 	if err := unix.Capget(&header, &sets[0]); err != nil {
 		return fmt.Errorf("read the capabilities of init: %w", err)
 	}
-	var keep [2]uint32
-	for _, c := range commandCapabilities {
-		keep[c/32] |= 1 << (c % 32)
-	}
+	keep := commandCapabilityBits()
 	for i := range sets {
 		sets[i].Inheritable &= keep[i]
 	}
@@ -64,4 +62,32 @@ func confineCommands() error {
 		return fmt.Errorf("drop capabilities from the inheritable set: %w", errno)
 	}
 	return nil
+}
+
+// helperCapabilities bounds the capabilities of the programs that the kernel
+// starts by itself. A write only takes capabilities away, and needs some that
+// no command has.
+const helperCapabilities = "/proc/sys/kernel/usermodehelper/bset"
+
+// confineKernelHelpers keeps every capability but commandCapabilities from
+// the programs that the kernel starts from now on. A command, as root,
+// chooses such a program, as the one that takes core dumps in
+// /proc/sys/kernel/core_pattern, and the kernel would run it with the
+// capabilities that confineCommands keeps from the command.
+func confineKernelHelpers() error {
+	keep := commandCapabilityBits()
+	if err := os.WriteFile(helperCapabilities, fmt.Appendf(nil, "%d %d", keep[0], keep[1]), 0); err != nil {
+		return fmt.Errorf("drop capabilities from the programs of the kernel: %w", err)
+	}
+	return nil
+}
+
+// commandCapabilityBits returns commandCapabilities as the bits of a set,
+// those of the lower 32 capabilities first.
+func commandCapabilityBits() [2]uint32 {
+	var bits [2]uint32
+	for _, c := range commandCapabilities {
+		bits[c/32] |= 1 << (c % 32)
+	}
+	return bits
 }
