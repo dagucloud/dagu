@@ -472,11 +472,7 @@ func (s *Sandbox) Close() error {
 
 // logRefusal writes a line to the step's log for a refused destination,
 // once for each, for up to runtime.MaxSandboxRefusals destinations, and
-// records it with the entry of the key network that allows it. The host is
-// in lower case, as the DNS of the sandbox gives a name, so a secret in it
-// is masked here whatever its case: the masking of the log and of the run
-// status matches a secret only in its own case. An entry that holds a
-// secret is not recorded, so that the secret does not reach the YAML.
+// records it with the entry of the key network that allows it.
 func (s *Sandbox) logRefusal(r guest.Refusal) {
 	dest := net.JoinHostPort(strings.ToLower(r.Host), strconv.Itoa(r.Port))
 	s.mu.Lock()
@@ -485,13 +481,25 @@ func (s *Sandbox) logRefusal(r guest.Refusal) {
 		return
 	}
 	s.refused[dest] = true
-	dest = maskLower(s.run, dest)
-	_, _ = fmt.Fprintf(s.log, "The sandbox refused a connection to %s: %s\n", dest, r.Reason)
-	entry, _ := sandbox.AllowingEntry(r.Host, r.Port, r.Reason)
-	if maskLower(s.run, entry) != entry {
+	masked, entry := maskRefusal(s.run, dest, sandbox.AllowingEntry(r.Host, r.Port, r.Reason))
+	_, _ = fmt.Fprintf(s.log, "The sandbox refused a connection to %s: %s\n", masked, r.Reason)
+	s.record.Refused(masked, entry)
+}
+
+// maskRefusal returns dest, a refused destination as host:port in lower
+// case, with each secret of the run of rCtx masked in it, and entry, which
+// allows it, or "" where a secret is masked in either. The host is in lower
+// case, as the DNS of the sandbox gives a name, so a secret in it is masked
+// here whatever its case: the masking of the log and of the run status
+// matches a secret only in its own case. The entry goes into the YAML as it
+// is, and one taken from a destination that holds a secret can hold a part
+// of it, such as its host without port 443.
+func maskRefusal(rCtx runtime.Context, dest, entry string) (string, string) {
+	masked := maskLower(rCtx, dest)
+	if masked != dest || maskLower(rCtx, entry) != entry {
 		entry = ""
 	}
-	s.record.Refused(dest, entry)
+	return masked, entry
 }
 
 // maskLower returns text, which is in lower case, with each secret of the

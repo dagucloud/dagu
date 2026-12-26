@@ -103,20 +103,22 @@ func TestMaskNodeSecretsMasksAgentSession(t *testing.T) {
 // The image and the refused destinations of a sandbox are evaluated text,
 // such as registry.example.com/${TOKEN}/img, so a secret reaches persisted
 // status through them. An entry that allows a destination is written into
-// the YAML as it is, so one with a secret is left out.
+// the YAML as it is, so a destination that holds a secret keeps none, also
+// where its entry holds only a part of the secret or none of it.
 func TestMaskNodeSecretsMasksSandbox(t *testing.T) {
 	t.Parallel()
 
-	masker := newStatusSecretMasker([]string{"TOKEN=s3cr3tvalue"})
+	masker := newStatusSecretMasker([]string{"TOKEN=s3cr3tvalue", "DB_ADDR=db.corp-secret.example:443"})
 	require.NotNil(t, masker)
 	sandbox := &ir.NodeSandbox{
 		Name:    "dev",
 		Image:   "registry.example.com/s3cr3tvalue/img",
 		Digest:  "sha256:abc",
-		Refused: []string{"s3cr3tvalue.example.com:443", "pypi.org:443", "s3cr3tvalue.internal:5432"},
+		Refused: []string{"s3cr3tvalue.example.com:443", "pypi.org:443", "db.corp-secret.example:443", "s3cr3tvalue.internal:5432"},
 		AllowedBy: map[string]string{
 			"s3cr3tvalue.example.com:443": "s3cr3tvalue.example.com",
 			"pypi.org:443":                "pypi.org",
+			"db.corp-secret.example:443":  "db.corp-secret.example",
 			"s3cr3tvalue.internal:5432":   "host.internal:5432",
 		},
 		Limits: []string{"memory"},
@@ -126,15 +128,12 @@ func TestMaskNodeSecretsMasksSandbox(t *testing.T) {
 	maskNodeSecrets(masker, node)
 
 	assert.Equal(t, &ir.NodeSandbox{
-		Name:    "dev",
-		Image:   "registry.example.com/*******/img",
-		Digest:  "sha256:abc",
-		Refused: []string{"*******.example.com:443", "pypi.org:443", "*******.internal:5432"},
-		AllowedBy: map[string]string{
-			"pypi.org:443":          "pypi.org",
-			"*******.internal:5432": "host.internal:5432",
-		},
-		Limits: []string{"memory"},
+		Name:      "dev",
+		Image:     "registry.example.com/*******/img",
+		Digest:    "sha256:abc",
+		Refused:   []string{"*******.example.com:443", "pypi.org:443", "*******", "*******.internal:5432"},
+		AllowedBy: map[string]string{"pypi.org:443": "pypi.org"},
+		Limits:    []string{"memory"},
 	}, node.Sandbox)
 	assert.Equal(t, "registry.example.com/s3cr3tvalue/img", sandbox.Image, "the record of the attempt is not modified")
 }

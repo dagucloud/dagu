@@ -4,7 +4,9 @@
 package sandbox_test
 
 import (
+	"errors"
 	"net/netip"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -166,45 +168,79 @@ func TestNetworkCheckAddr(t *testing.T) {
 	}
 }
 
+// The entry that allows a refused connection, for the reason that the checks
+// of network give, as a sandbox makes them. With the entry in network, the
+// connection goes through; one to this host goes through as host.internal.
 func TestAllowingEntry(t *testing.T) {
 	t.Parallel()
 
+	hostAddrs := []netip.Addr{netip.MustParseAddr("192.168.1.5")}
+	open := sandbox.Network{Open: true}
+	listed := sandbox.Network{Allow: destinations(t, sandbox.DefaultPort, "pypi.org", "*.example.com", "host.internal:5432")}
+	denying := sandbox.Network{Open: true, Deny: destinations(t, 0, "8.8.8.8", "host.internal:2375")}
+
 	for _, tc := range []struct {
-		name   string
-		host   string
-		port   int
-		reason error
-		want   string
+		name    string
+		network sandbox.Network
+		host    string
+		addr    string
+		port    int
+		want    string
 	}{
-		{"name not listed", "API.Example.com", 443, sandbox.ErrNotListed, "api.example.com"},
-		{"name on another port", "api.example.com", 8443, sandbox.ErrNotListed, "api.example.com:8443"},
-		{"private address", "10.0.0.5", 5432, sandbox.ErrPrivateAddress, "10.0.0.5:5432"},
-		{"IPv6 address", "2001:DB8::1", 443, sandbox.ErrNotListed, "2001:db8::1"},
-		{"IPv6 address with a port", "fd12::1", 5432, sandbox.ErrPrivateAddress, "[fd12::1]:5432"},
-		{"this host", "db.internal", 5432, sandbox.ErrThisHost, "host.internal:5432"},
-		{"this host on port 443", "192.168.1.5", 443, sandbox.ErrThisHost, "host.internal:443"},
+		{"name not listed", listed, "API.Example.org", "93.184.215.14", 443, "api.example.org"},
+		{"name on another port", listed, "pypi.org", "151.101.0.223", 8443, "pypi.org:8443"},
+		{"wildcard to a private address", listed, "db.example.com", "10.0.0.5", 443, "db.example.com"},
+		{"private address", open, "10.0.0.5", "10.0.0.5", 5432, "10.0.0.5:5432"},
+		{"IPv6 address not listed", listed, "2001:DB8::1", "2001:db8::1", 443, "2001:db8::1"},
+		{"IPv6 address with a port", open, "fd12::1", "fd12::1", 5432, "[fd12::1]:5432"},
+		{"host.internal on another port", listed, "host.internal", "127.0.0.1", 6379, "host.internal:6379"},
+		{"address of this host", open, "192.168.1.5", "192.168.1.5", 443, "host.internal:443"},
+		// Loopback and unspecified addresses lead to this host too.
+		{"name of loopback", open, "docker.example.com", "127.0.0.1", 2375, "host.internal:2375"},
+		{"name of the unspecified address", open, "docker.example.com", "0.0.0.0", 2375, "host.internal:2375"},
+		{"loopback in NAT64", open, "64:ff9b::7f00:1", "64:ff9b::7f00:1", 2375, "host.internal:2375"},
+		{"metadata", open, "169.254.169.254", "169.254.169.254", 80, ""},
+		{"link-local", open, "printer.example.com", "fe80::1", 631, ""},
+		{"multicast", open, "224.0.0.251", "224.0.0.251", 5353, ""},
+		{"denied", denying, "8.8.8.8", "8.8.8.8", 53, ""},
+		{"this host where host.internal is denied", denying, "192.168.1.5", "192.168.1.5", 2375, ""},
+		{"not a host name", listed, "example.org.", "93.184.215.14", 443, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			entry, ok := sandbox.AllowingEntry(tc.host, tc.port, tc.reason)
-			require.True(t, ok)
+			reason := refusal(tc.network, tc.host, tc.addr, tc.port, hostAddrs)
+			require.Error(t, reason)
+			entry := sandbox.AllowingEntry(tc.host, tc.port, reason)
 			require.Equal(t, tc.want, entry)
-			// The entry is one that network accepts, and that names the
-			// destination, or host.internal for this host.
-			destination, err := sandbox.ParseDestination(entry, sandbox.DefaultPort)
-			require.NoError(t, err)
-			host, _ := sandbox.CanonicalHost(tc.host)
-			if tc.reason == sandbox.ErrThisHost {
-				host = sandbox.HostInternal
+			if entry == "" {
+				return
 			}
-			require.True(t, destination.Matches(host, tc.port))
+			// The button writes "*" beside the entry where network is open.
+			allowing := sandbox.Network{Allow: tc.network.Allow, Deny: tc.network.Deny}
+			if tc.network.Open {
+				allowing.Allow = destinations(t, sandbox.DefaultPort, "*")
+			}
+			allowing.Allow = append(slices.Clone(allowing.Allow), destinations(t, sandbox.DefaultPort, entry)...)
+			host, addr := tc.host, tc.addr
+			if errors.Is(reason, sandbox.ErrThisHost) {
+				host, addr = sandbox.HostInternal, "127.0.0.1"
+			}
+			require.NoError(t, refusal(allowing, host, addr, tc.port, hostAddrs))
 		})
 	}
 
-	for _, reason := range []error{sandbox.ErrDenied, sandbox.ErrHostAddress, sandbox.ErrInvalidHost, sandbox.ErrNoAddress} {
-		_, ok := sandbox.AllowingEntry("example.com", 443, reason)
-		require.False(t, ok, reason)
+	require.Empty(t, sandbox.AllowingEntry("example.com", 443, sandbox.ErrNoAddress))
+}
+
+// refusal returns why network refuses a connection to host and port, which
+// resolves to addr, or nil.
+func refusal(network sandbox.Network, host, addr string, port int, hostAddrs []netip.Addr) error {
+	host, err := sandbox.CanonicalHost(host)
+	if err != nil {
+		return err
 	}
-	_, ok := sandbox.AllowingEntry("example.com.", 443, sandbox.ErrNotListed)
-	require.False(t, ok, "a host that is not canonical")
+	if err := network.CheckHost(host, port); err != nil {
+		return err
+	}
+	return network.CheckAddr(host, port, netip.MustParseAddr(addr), hostAddrs)
 }

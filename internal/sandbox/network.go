@@ -102,24 +102,24 @@ func (n Network) CheckAddr(host string, port int, addr netip.Addr, hostAddrs []n
 // AllowingEntry returns the entry of the key network that allows a
 // connection to host and port that a sandbox refused for reason, in the form
 // in which the YAML writes it: without port 443, and with an IPv6 address in
-// brackets when it has a port. A connection to this host is allowed as
-// host.internal on the port. It returns false where no entry removes the
-// reason, as for a cloud metadata address, or one that sandbox.deny_network
-// lists.
-func AllowingEntry(host string, port int, reason error) (string, bool) {
+// brackets when it has a port. A connection to this host, which a loopback or
+// unspecified address leads to too, is allowed as host.internal on the port.
+// It returns "" where no entry removes the reason, as for a cloud metadata
+// address, or one that sandbox.deny_network lists.
+func AllowingEntry(host string, port int, reason error) string {
 	host, err := CanonicalHost(host)
 	switch {
 	case err != nil:
-		return "", false
+		return ""
 	case errors.Is(reason, ErrThisHost):
 		host = HostInternal
 	case !errors.Is(reason, ErrNotListed) && !errors.Is(reason, ErrPrivateAddress):
-		return "", false
+		return ""
 	}
 	if port == DefaultPort && host != HostInternal {
-		return host, true
+		return host
 	}
-	return net.JoinHostPort(host, strconv.Itoa(port)), true
+	return net.JoinHostPort(host, strconv.Itoa(port))
 }
 
 // lists reports whether network names host on port, or stands for every

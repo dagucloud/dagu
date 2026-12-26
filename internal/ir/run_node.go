@@ -317,8 +317,9 @@ func (s *NodeSandbox) Clone() *NodeSandbox {
 
 // MaskNodeSandbox returns a copy of s with mask applied to the text that
 // the step evaluated, which can hold a secret: the name, the image, and the
-// refused destinations. An entry that holds a secret is left out, as it
-// would bring the secret or the mask into the YAML.
+// refused destinations. A destination keeps its entry only where mask
+// changes neither: the entry goes into the YAML as it is, and one taken from
+// a destination that holds a secret can hold a part of it.
 func MaskNodeSandbox(s *NodeSandbox, mask func(string) string) *NodeSandbox {
 	if s == nil {
 		return nil
@@ -331,8 +332,8 @@ func MaskNodeSandbox(s *NodeSandbox, mask func(string) string) *NodeSandbox {
 	}
 	clear(masked.AllowedBy)
 	for destination, entry := range s.AllowedBy {
-		if mask(entry) == entry {
-			masked.AllowedBy[mask(destination)] = entry
+		if mask(destination) == destination && mask(entry) == entry {
+			masked.AllowedBy[destination] = entry
 		}
 	}
 	return masked
