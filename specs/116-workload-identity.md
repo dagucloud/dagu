@@ -1382,6 +1382,12 @@ above in the workspace or the namespace, as reading a connection does.
   step, a handler, or a secret names, with its `name` for a request, the names of
   the steps that get it, and of the secrets read with it. A secret that gets a
   connection of the DAG by its provider is not named there.
+- They have `identityErrorCode` with `not_connected` while the DAG names an
+  identity and the server is not [connected](#connection), and the page of the
+  DAG says so once, above its identities. The field is absent for every other
+  reason. It is absent too while an external policy decides, since the setup
+  needs the right to read connections, and the details do not. Reading the
+  details creates no key, and no server ID for a server that is not connected.
 
 #### Values
 

@@ -532,3 +532,25 @@ func toDAGIdentities(dag *ir.DAG) *[]api.DAGIdentity {
 	}
 	return &identities
 }
+
+// setIdentityErrorCode sets in dags, the details of the DAGs of one file, that
+// their identities get no token while the server is not connected to Dagu Cloud.
+// It creates nothing, and reads the license once, only for a DAG with an identity.
+func (a *API) setIdentityErrorCode(ctx context.Context, dags ...*api.DAGDetails) {
+	dags = slices.DeleteFunc(dags, func(dag *api.DAGDetails) bool { return dag == nil || dag.Identities == nil })
+	if len(dags) == 0 {
+		return
+	}
+	if _, external := a.externalSubject(ctx); external {
+		// The policy allowed the DAG alone. The setup, which tells this too, also
+		// needs the right to read connections.
+		return
+	}
+	// The setup tells why the server cannot know whether it is connected.
+	if connected, err := a.identityProber.Server.Licensed(ctx); err != nil || connected {
+		return
+	}
+	for _, dag := range dags {
+		dag.IdentityErrorCode = new(api.IdentitySetupErrorCodeNotConnected)
+	}
+}
