@@ -376,6 +376,49 @@ func TestAgentRunClaudeBridgeUnreached(t *testing.T) {
 	}
 }
 
+// A CLI that ran and ended with no exit status, as when its sandbox ended,
+// fails the attempt with the kind error, the reason exit, and that cause,
+// whatever its stream says. The stream is kept, and the attempt has its line
+// (Spec 091, "Failure kinds"). On the host, a step log that refuses the
+// stderr of the CLI ends it so.
+func TestAgentRunClaudeLost(t *testing.T) {
+	t.Parallel()
+	stdoutLog := filepath.Join(t.TempDir(), "review.out")
+	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil)
+	run.exec.(executor.StdoutLogAware).SetStdoutLog(stdoutLog)
+	full := errors.New("the step log is full")
+	run.exec.SetStderr(refusingLog{line: "lost", err: full, w: &run.stderr})
+	require.NoError(t, os.WriteFile(filepath.Join(run.out, "stderr"), []byte("lost\n"), 0o600))
+	_, done := run.start(t, run.ctx)
+	run.finish(t, `{"type":"result","subtype":"error_max_turns","is_error":true}`, "0")
+	err := <-done
+
+	agentErr, ok := executor.AsAgentError(err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, ir.AgentKindError, agentErr.Kind)
+	assert.Equal(t, "exit", agentErr.Reason)
+	assert.ErrorIs(t, err, full)
+	assert.Contains(t, run.stderr.String(), "agent: attempt ended error\n")
+	stream, err := os.ReadFile(stdoutLog + agentStreamSuffix)
+	require.NoError(t, err)
+	assert.Contains(t, string(stream), `"subtype":"error_max_turns"`)
+}
+
+// refusingLog is a step log that refuses each write that holds line, as a
+// full disk refuses all, and passes the others to w.
+type refusingLog struct {
+	line string
+	err  error
+	w    io.Writer
+}
+
+func (l refusingLog) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), l.line) {
+		return 0, l.err
+	}
+	return l.w.Write(p)
+}
+
 // The CLI takes at most 64 characters for mcp__dagu__<name>, so a tool name of
 // 54 characters fails the step before its CLI starts, and Dagu does not cut it
 // (Spec 091, "Tool bridge").
