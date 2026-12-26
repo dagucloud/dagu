@@ -56,7 +56,7 @@ func (s *Sandbox) watch(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	memory, disk, err := openUsage(pid, s.paths.overlay)
+	memory, disk, err := openUsage(pid)
 	if err != nil {
 		return err
 	}
@@ -119,13 +119,12 @@ func (s *Sandbox) measureDisk(disk *os.File) {
 }
 
 // openUsage opens the files of the sandbox process pid whose allocated
-// blocks are its memory and what it wrote to its files.
-func openUsage(pid int, overlay string) (memory, disk *os.File, err error) {
-	// The kernel names an open file by its path without symbolic links.
-	overlay, err = filepath.EvalSymlinks(overlay)
-	if err != nil {
-		return nil, nil, err
-	}
+// blocks are its memory and what it wrote to its files. No program of a step
+// runs in the sandbox yet, so no other file that the process holds has such
+// a name. The folder of the file tells nothing: the kernel names it from the
+// root of its mount, as /dagu/... for /data/dagu/... where /data is a disk
+// of its own.
+func openUsage(pid int) (memory, disk *os.File, err error) {
 	fds := filepath.Join("/proc", strconv.Itoa(pid), "fd")
 	entries, err := os.ReadDir(fds)
 	if err != nil {
@@ -139,7 +138,7 @@ func openUsage(pid int, overlay string) (memory, disk *os.File, err error) {
 		switch {
 		case memory == nil && target == memoryFile:
 			memory, err = os.Open(filepath.Join(fds, e.Name())) //nolint:gosec // a file of the sandbox
-		case disk == nil && strings.HasPrefix(target, filepath.Join(overlay, filestorePrefix)):
+		case disk == nil && strings.HasPrefix(filepath.Base(target), filestorePrefix):
 			disk, err = os.Open(filepath.Join(fds, e.Name())) //nolint:gosec // a file of the sandbox
 		}
 		if err != nil {
