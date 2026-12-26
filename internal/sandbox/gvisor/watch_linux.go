@@ -121,6 +121,11 @@ func (s *Sandbox) measureDisk(disk *os.File) {
 // openUsage opens the files of the sandbox process pid whose allocated
 // blocks are its memory and what it wrote to its files.
 func openUsage(pid int, overlay string) (memory, disk *os.File, err error) {
+	// The kernel names an open file by its path without symbolic links.
+	overlay, err = filepath.EvalSymlinks(overlay)
+	if err != nil {
+		return nil, nil, err
+	}
 	fds := filepath.Join("/proc", strconv.Itoa(pid), "fd")
 	entries, err := os.ReadDir(fds)
 	if err != nil {

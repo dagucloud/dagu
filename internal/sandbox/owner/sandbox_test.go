@@ -150,6 +150,23 @@ func TestKeptFiles(t *testing.T) {
 	assert.Equal(t, "kept", mustSh(t, sb, "cat /tmp/file"))
 }
 
+// TestLinkedDir checks that a sandbox starts when a symbolic link leads to
+// the folder of the sandboxes, as when the data directory of Dagu is on
+// another disk.
+func TestLinkedDir(t *testing.T) {
+	requireHost(t)
+	linked := host
+	linked.Dir = filepath.Join(t.TempDir(), "sandboxes")
+	require.NoError(t, os.Symlink(host.Dir, linked.Dir))
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	sb, err := owner.Open(ctx, linked, named("linked-dir"))
+	require.NoError(t, err)
+	defer func() { _ = sb.Close() }()
+
+	assert.Equal(t, "in the sandbox", mustSh(t, sb, "echo in the sandbox"))
+}
+
 // TestSystem checks what programs expect of a Linux system: that they can
 // listen at the host name, and that /tmp and /dev/shm are open to every
 // user.

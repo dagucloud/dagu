@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -38,6 +39,29 @@ func TestStream(t *testing.T) {
 	_, err = io.ReadFull(theirs, got)
 	require.NoError(t, err)
 	assert.Equal(t, "x", string(got), "init got the other end of the stream")
+}
+
+// TestUsageBehindLink checks that the watch finds the files of a sandbox
+// whose folder a symbolic link leads to, as a data directory of Dagu that is
+// on another disk: the kernel names an open file by its path without links.
+func TestUsageBehindLink(t *testing.T) {
+	dir := t.TempDir()
+	overlay, link := filepath.Join(dir, "overlay"), filepath.Join(dir, "link")
+	require.NoError(t, os.Mkdir(overlay, 0o700))
+	require.NoError(t, os.Symlink(overlay, link))
+	// This process holds the files as runsc does.
+	filestore, err := os.CreateTemp(overlay, filestorePrefix+"-*")
+	require.NoError(t, err)
+	defer func() { _ = filestore.Close() }()
+	require.NoError(t, os.Remove(filestore.Name()))
+	fd, err := unix.MemfdCreate("runsc-memory", unix.MFD_CLOEXEC)
+	require.NoError(t, err)
+	defer func() { _ = unix.Close(fd) }()
+
+	memory, disk, err := openUsage(os.Getpid(), link)
+
+	require.NoError(t, err)
+	require.NoError(t, closeAll(memory, disk))
 }
 
 // TestAnswerFailure checks that a sandbox ends, with the reason, when the
