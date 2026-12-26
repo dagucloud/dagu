@@ -3,7 +3,7 @@
 
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { components } from '@/api/v1/schema';
+import { SandboxState, type components } from '@/api/v1/schema';
 import { useNamespaces } from '@/contexts/NamespaceContext';
 import {
   DELETED_NAMESPACE_PARAM,
@@ -83,6 +83,23 @@ export function sandboxesQuery(
   host: string
 ): { remoteNode: string; host?: string } {
   return host ? { remoteNode, host } : { remoteNode };
+}
+
+// How often a list of sandboxes is read again while one of them stops: a
+// stop saves the files of the sandbox first, which can take minutes.
+const STOPPING_READ_MS = 5000;
+
+/**
+ * The refresh interval of a read of the sandboxes whose latest answer is
+ * latest: it reads them again while one of them stops, and never
+ * otherwise. SWR skips the reads while the tab is hidden.
+ */
+export function readWhileStopping(latest?: { sandboxes: Sandbox[] }): number {
+  return latest?.sandboxes.some(
+    (sandbox) => sandbox.state === SandboxState.stopping
+  )
+    ? STOPPING_READ_MS
+    : 0;
 }
 
 /**

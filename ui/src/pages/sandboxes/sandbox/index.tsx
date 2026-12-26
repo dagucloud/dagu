@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
+  AlertTriangle,
   ArrowLeft,
   Box,
   Plus,
@@ -65,6 +66,7 @@ import {
   createRequestOf,
   isSandboxName,
   isSandboxOf,
+  readWhileStopping,
   SANDBOX_HOST_PARAM,
   sandboxesPath,
   sandboxesQuery,
@@ -101,8 +103,8 @@ type TerminalSession = { id: number; image: string; ended: boolean };
  * and deletes it, and opens its terminal. The page opens the terminal only
  * on a click of the person, or at once after the New sandbox dialog of Dagu
  * asked for the sandbox. It reads the sandboxes when it opens, after a stop
- * or a deletion, while a terminal opens, and when the terminal ends; it
- * never polls.
+ * or a deletion, while a terminal opens, when the terminal ends, and every
+ * few seconds while one of them stops; it polls never otherwise.
  */
 export default function SandboxPage(): React.ReactElement {
   const { name = '' } = useParams();
@@ -197,7 +199,10 @@ function SandboxView({
   };
   // A person retries a read that the worker of the host did not answer.
   const retry = target.host ? WORKER_HOST_READ : undefined;
-  const list = useQuery('/sandboxes', query, retry);
+  const list = useQuery('/sandboxes', query, {
+    ...retry,
+    refreshInterval: readWhileStopping,
+  });
   const check = useQuery('/sandboxes/check', query, retry);
   const sandboxes = list.data?.sandboxes ?? [];
   const sandbox = sandboxes.find((item) => isSandboxOf(item, target));
@@ -282,25 +287,29 @@ function SandboxView({
         remoteNode={remoteNode}
         onClose={() => setPending(null)}
         onUnknown={() => void reload()}
-        onDone={(done) => {
+        onDone={(done, ended) => {
           setPending(null);
-          if (done.kind === 'stop') {
+          if (done.kind === 'stop' || !ended) {
+            // A sandbox that still stops, also for a deletion, shows as
+            // stopping.
             void reload();
-            return;
+          } else {
+            // The list never shows the deleted sandbox again, also before
+            // it reads the sandboxes anew.
+            void reload(
+              (data) =>
+                data && {
+                  ...data,
+                  sandboxes: data.sandboxes.filter(
+                    (item) => !isSandboxOf(item, target)
+                  ),
+                },
+              { revalidate: true }
+            );
           }
-          // The list never shows the deleted sandbox again, also before it
-          // reads the sandboxes anew.
-          void reload(
-            (data) =>
-              data && {
-                ...data,
-                sandboxes: data.sandboxes.filter(
-                  (item) => !isSandboxOf(item, target)
-                ),
-              },
-            { revalidate: true }
-          );
-          navigate(sandboxesPath(remoteNode), { replace: true });
+          if (done.kind === 'delete') {
+            navigate(sandboxesPath(remoteNode), { replace: true });
+          }
         }}
       />
       {dialog && (
@@ -444,6 +453,7 @@ function SandboxView({
           )}
         </div>
         {hostCheck}
+        {sandbox?.unsaved && <UnsavedNote reason={sandbox.unsaved} />}
         {sandbox && (
           <SandboxDetails
             sandbox={sandbox}
@@ -488,6 +498,36 @@ function SandboxView({
       {content}
       {dialogs}
     </div>
+  );
+}
+
+/**
+ * Says that the kept files of a stopped sandbox may lack changes that
+ * steps made, and why, as the step that starts it next hears too.
+ */
+function UnsavedNote({ reason }: { reason: string }): React.ReactElement {
+  const { ts } = useI18n();
+  return (
+    <section
+      aria-labelledby="sandbox-unsaved"
+      className="rounded-md border border-warning/30 bg-warning/10 p-3"
+    >
+      <div className="flex min-w-0 items-start gap-2">
+        <AlertTriangle
+          className="mt-0.5 h-4 w-4 shrink-0 text-warning"
+          aria-hidden="true"
+        />
+        <div className="min-w-0 flex-1 text-sm">
+          <h2
+            id="sandbox-unsaved"
+            className="text-sm font-medium text-foreground"
+          >
+            {ts('Its kept files may lack changes that steps made')}
+          </h2>
+          <p className="break-words text-muted-foreground">{reason}</p>
+        </div>
+      </div>
+    </section>
   );
 }
 

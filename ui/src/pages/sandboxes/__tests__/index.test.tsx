@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -241,9 +242,11 @@ describe('SandboxesPage', () => {
     ]);
     renderPage();
 
-    expect(useQueryMock).toHaveBeenCalledWith('/sandboxes', {
-      params: { query: { remoteNode: 'local' } },
-    });
+    expect(useQueryMock).toHaveBeenCalledWith(
+      '/sandboxes',
+      { params: { query: { remoteNode: 'local' } } },
+      expect.anything()
+    );
     const row = screen.getByText('dev').closest('tr') as HTMLElement;
     expect(within(row).getByRole('link', { name: 'dev' })).toHaveAttribute(
       'href',
@@ -258,6 +261,78 @@ describe('SandboxesPage', () => {
     ).toHaveAttribute(
       'href',
       '/dags/etl?remoteNode=local&run=run-1&step=build'
+    );
+  });
+
+  // A stop saves the files of the sandbox first, which can take minutes.
+  // The list reads the sandboxes again only while one of them stops; SWR
+  // skips those reads while the tab is hidden.
+  it('shows a sandbox that stops, and reads the list again until it stopped', () => {
+    const stopping = sandbox('dev', { state: SandboxState.stopping });
+    answer([stopping]);
+    renderPage();
+
+    const row = screen.getByText('dev').closest('tr') as HTMLElement;
+    expect(within(row).getByText('Stopping')).toBeVisible();
+    const config = useQueryMock.mock.calls.find(
+      ([path]) => path === '/sandboxes'
+    )?.[2] as { refreshInterval: (latest?: unknown) => number };
+    expect(config.refreshInterval({ sandboxes: [stopping] })).toBeGreaterThan(
+      0
+    );
+    expect(
+      config.refreshInterval({
+        sandboxes: [
+          sandbox('dev'),
+          sandbox('web', { state: SandboxState.running }),
+        ],
+      })
+    ).toBe(0);
+  });
+
+  it('closes the dialog of a stop that goes on, and reads the list again', async () => {
+    const mutateList = answer([
+      sandbox('dev', { state: SandboxState.running }),
+    ]);
+    const POST = vi.fn().mockResolvedValue({ response: { status: 202 } });
+    useClientMock.mockReturnValue({ POST, DELETE: vi.fn() });
+    renderPage();
+
+    await openActions('dev');
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Stop' }));
+    await userEvent.click(
+      within(
+        screen.getByRole('dialog', { name: 'Stop sandbox dev' })
+      ).getByRole('button', { name: 'Stop' })
+    );
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(mutateList).toHaveBeenCalled();
+    await act(() =>
+      mutateList({
+        sandboxes: [sandbox('dev', { state: SandboxState.stopping })],
+      })
+    );
+    await openActions('dev');
+    expect(screen.getByRole('menuitem', { name: 'Stop' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    );
+    expect(
+      screen.getByRole('menuitem', { name: 'Delete' })
+    ).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('says why the kept files of a stopped sandbox may lack changes', () => {
+    const reason = 'save the files of the sandbox: no space left on device';
+    answer([sandbox('dev', { unsaved: reason })]);
+    renderPage();
+
+    const row = screen.getByText('dev').closest('tr') as HTMLElement;
+    expect(within(row).getByText('Stopped')).toBeVisible();
+    expect(within(row).getByText('May lack changes')).toHaveAttribute(
+      'title',
+      `Its kept files may lack changes that steps made: ${reason}`
     );
   });
 
@@ -381,7 +456,7 @@ describe('SandboxesPage', () => {
 
   it('says that tools and sign-ins go before it deletes a sandbox', async () => {
     const mutateList = answer([sandbox('dev')]);
-    const DELETE = vi.fn().mockResolvedValue({});
+    const DELETE = vi.fn().mockResolvedValue({ response: { status: 204 } });
     useClientMock.mockReturnValue({ DELETE, POST: vi.fn() });
     renderPage();
 
@@ -421,7 +496,7 @@ describe('SandboxesPage', () => {
         state: SandboxState.running,
       }),
     ]);
-    const POST = vi.fn().mockResolvedValue({});
+    const POST = vi.fn().mockResolvedValue({ response: { status: 204 } });
     useClientMock.mockReturnValue({ POST, DELETE: vi.fn() });
     renderPage('local', {
       enabled: true,
