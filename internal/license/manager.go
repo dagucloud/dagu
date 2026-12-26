@@ -264,15 +264,16 @@ func StoredCloudCredentials(store ActivationStore, pubKey ed25519.PublicKey, clo
 	}
 }
 
-// ConnectedToCloud reports whether the server called serverID holds the
-// credentials that Dagu Cloud takes requests with, as store and cfg record
+// ConnectedToCloud reports whether the server whose ID serverID returns holds
+// the credentials that Dagu Cloud takes requests with, as store and cfg record
 // them. A server without a license is not connected, and neither is one with
-// an offline license, which never checks in.
+// an offline license, which never checks in. Neither needs an ID, so serverID,
+// which may create it, is called only for a server with an activation.
 //
 // It fails when the records do not tell: when they cannot be read or verified,
 // when the configured license key is not activated yet, and when the activation
-// is for another server ID, whose requests would not count for serverID.
-func ConnectedToCloud(cfg ManagerConfig, pubKey ed25519.PublicKey, store ActivationStore, serverID string) (bool, error) {
+// is for another server ID, whose requests would not count for this server.
+func ConnectedToCloud(cfg ManagerConfig, pubKey ed25519.PublicKey, store ActivationStore, serverID func() (string, error)) (bool, error) {
 	found, err := Discover(cfg.LicenseDir, cfg.ConfigKey, store)
 	if err != nil {
 		return false, err
@@ -295,10 +296,14 @@ func ConnectedToCloud(cfg ManagerConfig, pubKey ed25519.PublicKey, store Activat
 	if _, err := VerifyTokenLenient(pubKey, ad.Token); err != nil {
 		return false, fmt.Errorf("the license activation does not verify: %w", err)
 	}
-	if ad.ServerID != serverID {
+	id, err := serverID()
+	if err != nil {
+		return false, err
+	}
+	if ad.ServerID != id {
 		return false, fmt.Errorf("the license is activated for the server ID %s, but the server's ID is %s; activate the license again. "+
 			"The server's identity issuer holds its ID, so after a change of the ID, the trust in each cloud has to be set up again",
-			ad.ServerID, serverID)
+			ad.ServerID, id)
 	}
 	return true, nil
 }

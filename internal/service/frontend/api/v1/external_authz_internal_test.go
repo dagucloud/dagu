@@ -30,6 +30,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
@@ -464,6 +465,54 @@ func TestExternalAuthzIdentity(t *testing.T) {
 	}
 }
 
+// The target of an identity connection gets the tokens of the DAGs that use the
+// connection, so setting one also asks for the right to write every DAG of the
+// namespace. Other connections ask only for the right to write connections.
+func TestExternalAuthzIdentityTarget(t *testing.T) {
+	t.Parallel()
+	const (
+		connections = "alice connections.write namespace:default"
+		workflows   = "alice workflows.write namespace:default"
+	)
+	target := &generatedapi.ConnectionIdentity{Address: new("https://vault.example.com")}
+	for name, tc := range map[string]struct {
+		operation string
+		request   any
+		asks      []string
+	}{
+		"CreateIdentity": {
+			"CreateConnection", generatedapi.CreateConnectionRequestObject{Body: &generatedapi.CreateConnectionRequest{Name: "target", Identity: target}},
+			[]string{connections, workflows},
+		},
+		"CreateOther": {
+			"CreateConnection", generatedapi.CreateConnectionRequestObject{Body: &generatedapi.CreateConnectionRequest{Name: "mail"}},
+			[]string{connections},
+		},
+		"UpdateIdentity": {
+			"UpdateConnection", generatedapi.UpdateConnectionRequestObject{Name: "target", Body: &generatedapi.UpdateConnectionRequest{Identity: target}},
+			[]string{connections, workflows},
+		},
+		"UpdateOther": {
+			"UpdateConnection", generatedapi.UpdateConnectionRequestObject{Name: "mail", Body: &generatedapi.UpdateConnectionRequest{}},
+			[]string{connections},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			const path = "/api/v1/connections"
+			route := externalRoute{method: http.MethodPost, pattern: path, operationID: tc.operation, takesNamespace: true, request: tc.request}
+			env := newExternalTestEnv(t, tc.asks...)
+			code, _ := env.serve(t, route, path, "alice")
+			require.Equal(t, http.StatusOK, code)
+			require.Equal(t, tc.asks, env.pdp.questions())
+
+			code, called := newExternalTestEnv(t, tc.asks[:len(tc.asks)-1]...).serve(t, route, path, "alice")
+			require.Equal(t, http.StatusForbidden, code)
+			require.False(t, called)
+		})
+	}
+}
+
 // An operation of a namespace is asked on the namespace the request addresses;
 // one that takes no namespace, or searches every namespace, is asked on the
 // server.
@@ -815,6 +864,24 @@ func TestExternalIdentityKey(t *testing.T) {
 	}, env.pdp.questions(), "a key that exists needs no right to create one")
 }
 
+// The policy lets a caller read a DAG, and was not asked about connections, which
+// the setup that tells whether the server is connected needs.
+func TestExternalDAGIdentityErrorCode(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t, "alice workflows.read workflow:default/nightly")
+	env.api.identityProber = &probe.Prober{Server: identity.Server{
+		Licensed: func(context.Context) (bool, error) { return false, nil },
+	}}
+	codeFor := func(ctx context.Context) *generatedapi.IdentitySetupErrorCode {
+		details := &generatedapi.DAGDetails{Identities: &[]generatedapi.DAGIdentity{{Name: "warehouse"}}}
+		env.api.setIdentityErrorCode(ctx, details)
+		return details.IdentityErrorCode
+	}
+	require.Nil(t, codeFor(asSubject("alice")))
+	require.Equal(t, new(generatedapi.IdentitySetupErrorCodeNotConnected), codeFor(t.Context()))
+	require.Empty(t, env.pdp.questions())
+}
+
 // The policy is asked about a DAG by the name in the request, so a spelling that
 // only a file system without case finds reaches no DAG.
 func TestExternalIdentityDAGSpelling(t *testing.T) {
@@ -922,6 +989,8 @@ func TestExternalOperationsCoverAPI(t *testing.T) {
 					require.Equalf(t, "ListModelChoices", id, "%s is checked on the workflow of a dag query parameter it lacks", id)
 				case scopeIdentityWorkflow:
 					require.Containsf(t, []string{"GetIdentitySetup", "TestIdentity"}, id, "%s is checked on the DAG of an identity it does not take", id)
+				case scopeIdentityTarget:
+					require.Containsf(t, []string{"CreateConnection", "UpdateConnection"}, id, "%s is checked on the target of a connection it does not set", id)
 				case scopeNewWorkflow, scopeRenamedWorkflow, scopeValidatedWorkflow:
 					// These fit any path: they read the namespace or the body.
 				}

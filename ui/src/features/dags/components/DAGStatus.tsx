@@ -322,7 +322,8 @@ function DAGStatus({
 
   const onUpdateStatus = async (
     step: components['schemas']['Step'],
-    status: NodeStatus
+    status: NodeStatus,
+    failureId?: string
   ) => {
     const isSubRun = isSubDAGRun(displayDAGRun);
 
@@ -348,6 +349,7 @@ function DAGStatus({
       },
       body: {
         status,
+        failureId,
       },
     });
     if (error) {
@@ -1126,6 +1128,11 @@ function DAGStatus({
         <StatusUpdateModal
           visible={modal}
           step={selectedStep}
+          failureId={
+            displayDAGRun.nodes?.find((n) => n.step.name === selectedStep?.name)
+              ?.failureId
+          }
+          running={displayDAGRun.status === Status.Running}
           dismissModal={dismissModal}
           onSubmit={onUpdateStatus}
         />

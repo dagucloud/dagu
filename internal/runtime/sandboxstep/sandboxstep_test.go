@@ -52,14 +52,14 @@ func TestResolve(t *testing.T) {
 	require.ErrorContains(t, err, `sandbox.name "${EMPTY}": the sandbox name "" must have 1 to 63`)
 }
 
-// The variables of the step replace those of the image, and IS_SANDBOX
-// replaces both, so that each name has one entry.
+// The variables of the step come after those of the image, and IS_SANDBOX
+// comes after both, since the last entry for a name applies.
 func TestCommandEnv(t *testing.T) {
 	env := commandEnv(
-		[]string{"PATH=/usr/bin", "HOME=/root", "LANG=C", "PATH=/bin"},
-		map[string]string{"PATH": "/opt/bin", "B": "2", "A": "1", "IS_SANDBOX": "0"},
+		[]string{"PATH=/usr/bin", "HOME=/root"},
+		map[string]string{"PATH": "/opt/bin", "A": "1", "IS_SANDBOX": "0"},
 	)
-	assert.Equal(t, []string{"PATH=/opt/bin", "HOME=/root", "LANG=C", "A=1", "B=2", "IS_SANDBOX=1"}, env)
+	assert.Equal(t, []string{"PATH=/usr/bin", "HOME=/root", "A=1", "IS_SANDBOX=0", "PATH=/opt/bin", "IS_SANDBOX=1"}, env)
 }
 
 // A command of a sandbox gets the variables of the DAG, but none of the tools

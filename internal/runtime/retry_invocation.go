@@ -112,6 +112,7 @@ func (p *Plan) retryInvocationContext(
 	predecessors := planPredecessorNodes(p, node)
 	step := node.Step()
 	env := newEnv(ctx, step, stepDAGContext(ctx, step), workingDir, planStepInfos(ctx, predecessors))
+	env.setSubRunIteration(node)
 	if err := addStepVariables(ctx, &env, predecessors); err != nil {
 		return nil, err
 	}

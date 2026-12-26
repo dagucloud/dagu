@@ -252,6 +252,20 @@ func (c *GitClient) Open() error {
 	return nil
 }
 
+// openAt opens the clone and makes it the commit hash, as resetTo does. The
+// error is ErrRepoNotCloned when there is no clone, or one that lacks the
+// commit, as one made again after the commit was synced can.
+func (c *GitClient) openAt(hash string) error {
+	if err := c.Open(); err != nil {
+		return err
+	}
+	err := c.resetTo(hash)
+	if errors.Is(err, plumbing.ErrObjectNotFound) {
+		return ErrRepoNotCloned
+	}
+	return err
+}
+
 // remoteAuth returns the authentication for a fetch or push from the
 // clone. It refuses when the clone's origin is not the configured
 // repository, so no credential goes to a repository the configuration no
@@ -317,89 +331,56 @@ func (c *GitClient) Fetch(ctx context.Context) error {
 	return nil
 }
 
-// Pull pulls updates and resets to the remote branch (hard reset for clean state).
+// Pull fetches the branch and makes the clone the commit that the remote
+// branch points at, as resetTo does. The branch may have been rewritten.
 func (c *GitClient) Pull(ctx context.Context) (*PullResult, error) {
-	if err := c.requireRepo(); err != nil {
-		return nil, err
-	}
-
-	wt, err := c.repo.Worktree()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get worktree: %w", err)
-	}
-
-	auth, err := c.remoteAuth(ctx)
+	previous, err := c.GetHeadCommit()
 	if err != nil {
 		return nil, err
 	}
-
-	// Get current HEAD
-	headRef, err := c.repo.Head()
+	var current string
+	err = c.withFetchedBranch(ctx, "pull", func(remote string) error {
+		current = remote
+		return c.resetTo(remote)
+	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to get HEAD: %w", err)
+		return nil, err
 	}
-
-	result := &PullResult{
-		PreviousCommit: headRef.Hash().String(),
-		CurrentCommit:  headRef.Hash().String(),
-	}
-
-	err = c.pullWorktree(ctx, wt, auth)
-	if err != nil {
-		if err == git.NoErrAlreadyUpToDate {
-			result.AlreadyUpToDate = true
-			return result, nil
-		}
-		if errors.Is(err, plumbing.ErrObjectNotFound) && c.isShallow() {
-			if repairErr := c.repairShallowHistory(ctx, auth); repairErr != nil {
-				return nil, c.wrapAuthError(repairErr, "pull")
-			}
-			err = c.pullWorktree(ctx, wt, auth)
-			if err == git.NoErrAlreadyUpToDate {
-				result.AlreadyUpToDate = true
-				return result, nil
-			}
-		}
-		if err != nil {
-			return nil, c.wrapAuthError(err, "pull")
-		}
-	}
-
-	headRef, err = c.repo.Head()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get HEAD: %w", err)
-	}
-	result.CurrentCommit = headRef.Hash().String()
-
-	return result, nil
+	return &PullResult{CurrentCommit: current, AlreadyUpToDate: current == previous}, nil
 }
 
-func (c *GitClient) pullWorktree(ctx context.Context, wt *git.Worktree, auth transport.AuthMethod) error {
-	clean, err := c.cleanWorktree(wt)
+// resetTo makes the clone hold the commit hash and nothing else: later
+// commits, and files that are not the commit's, are dropped. When the clone
+// lacks the commit, it stays as it is and the error matches
+// plumbing.ErrObjectNotFound.
+func (c *GitClient) resetTo(hash string) error {
+	if err := c.requireRepo(); err != nil {
+		return err
+	}
+	if _, err := c.commitTree(hash); err != nil {
+		return err
+	}
+	head, err := c.GetHeadCommit()
 	if err != nil {
 		return err
 	}
-	if !clean {
-		return git.ErrUnstagedChanges
+	worktree, err := c.repo.Worktree()
+	if err != nil {
+		return fmt.Errorf("failed to get worktree: %w", err)
 	}
-
-	err = wt.PullContext(ctx, &git.PullOptions{
-		Auth:          auth,
-		RemoteName:    "origin",
-		ReferenceName: plumbing.NewBranchReferenceName(c.cfg.Branch),
-		SingleBranch:  true,
-		Force:         true,
-	})
-	if runtime.GOOS != "windows" || !errors.Is(err, git.ErrUnstagedChanges) {
-		return err
+	if head == hash {
+		clean, err := c.cleanWorktree(worktree)
+		if err != nil {
+			return fmt.Errorf("failed to inspect worktree: %w", err)
+		}
+		if clean {
+			return nil
+		}
 	}
-
-	// The worktree was verified before go-git's mode-sensitive reset.
-	head, headErr := c.repo.Head()
-	if headErr != nil {
-		return headErr
+	if err := worktree.Reset(&git.ResetOptions{Mode: git.HardReset, Commit: plumbing.NewHash(hash)}); err != nil {
+		return fmt.Errorf("failed to reset the clone to %s: %w", hash, err)
 	}
-	return wt.Reset(&git.ResetOptions{Mode: git.HardReset, Commit: head.Hash()})
+	return nil
 }
 
 func (c *GitClient) isShallow() bool {
@@ -447,72 +428,86 @@ func (c *GitClient) RemoteHead(ctx context.Context) (string, error) {
 	return "", fmt.Errorf("the remote has no branch %q", c.cfg.Branch)
 }
 
+// withFetchedBranch fetches the branch for operation and calls use with the
+// commit that the remote branch points at. A shallow clone can lack objects
+// that the remote thinks it has, such as a tree that a revert brings back:
+// use then runs again after a fetch of the history that has them.
+func (c *GitClient) withFetchedBranch(ctx context.Context, operation string, use func(remote string) error) error {
+	if err := c.requireRepo(); err != nil {
+		return err
+	}
+	auth, err := c.remoteAuth(ctx)
+	if err != nil {
+		return err
+	}
+	lacksObjects := func(err error) bool {
+		return errors.Is(err, plumbing.ErrObjectNotFound) && c.isShallow()
+	}
+
+	err = c.repo.FetchContext(ctx, &git.FetchOptions{Auth: auth, RemoteName: "origin", Force: true})
+	if lacksObjects(err) {
+		err = c.repairShallowHistory(ctx, auth)
+	}
+	if err != nil && err != git.NoErrAlreadyUpToDate {
+		return c.wrapAuthError(err, operation)
+	}
+
+	run := func() error {
+		remote, err := c.GetRemoteCommit()
+		if err != nil {
+			return err
+		}
+		return use(remote)
+	}
+	err = run()
+	if lacksObjects(err) {
+		if err := c.repairShallowHistory(ctx, auth); err != nil {
+			return c.wrapAuthError(err, operation)
+		}
+		err = run()
+	}
+	return err
+}
+
 // FetchChanges fetches the branch without changing the worktree. It
 // returns the commit the remote branch points at and the repository paths
 // whose files differ between HEAD and that commit.
 func (c *GitClient) FetchChanges(ctx context.Context) (string, []string, error) {
-	if err := c.requireRepo(); err != nil {
-		return "", nil, err
-	}
-	auth, err := c.remoteAuth(ctx)
+	var commit string
+	var paths []string
+	err := c.withFetchedBranch(ctx, "fetch", func(remote string) error {
+		var err error
+		commit = remote
+		paths, err = c.changedPaths(ctx, remote)
+		return err
+	})
 	if err != nil {
 		return "", nil, err
 	}
-	// No depth, so the fetched commits keep their path to HEAD, which a
-	// later pull needs to fast-forward.
-	fetch := func() error {
-		err := c.repo.FetchContext(ctx, &git.FetchOptions{Auth: auth, RemoteName: "origin", Force: true})
-		if err == git.NoErrAlreadyUpToDate {
-			return nil
-		}
-		return err
-	}
-	if err := fetch(); err != nil {
-		if !errors.Is(err, plumbing.ErrObjectNotFound) || !c.isShallow() {
-			return "", nil, c.wrapAuthError(err, "fetch")
-		}
-		if err := c.repairShallowHistory(ctx, auth); err != nil {
-			return "", nil, c.wrapAuthError(err, "fetch")
-		}
-	}
-
-	remote, paths, err := c.changedPaths(ctx)
-	if errors.Is(err, plumbing.ErrObjectNotFound) && c.isShallow() {
-		// The fetch can leave out a tree the remote thinks the shallow
-		// clone has, such as one that a revert brings back.
-		if err := c.repairShallowHistory(ctx, auth); err != nil {
-			return "", nil, c.wrapAuthError(err, "fetch")
-		}
-		remote, paths, err = c.changedPaths(ctx)
-	}
-	return remote, paths, err
+	return commit, paths, nil
 }
 
-// changedPaths returns the commit of the fetched remote branch and the
-// repository paths whose files differ between HEAD and it.
-func (c *GitClient) changedPaths(ctx context.Context) (string, []string, error) {
-	remote, err := c.GetRemoteCommit()
-	if err != nil {
-		return "", nil, err
-	}
+// changedPaths returns the repository paths whose files differ between HEAD
+// and the commit remote.
+func (c *GitClient) changedPaths(ctx context.Context, remote string) ([]string, error) {
 	head, err := c.GetHeadCommit()
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	if remote == head {
-		return remote, nil, nil
+		return nil, nil
 	}
 	headTree, err := c.commitTree(head)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	remoteTree, err := c.commitTree(remote)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	changes, err := object.DiffTreeContext(ctx, headTree, remoteTree)
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to compare HEAD with the remote branch: %w", err)
+		return nil, fmt.Errorf("failed to compare HEAD with the remote branch: %w", err)
 	}
 	seen := make(map[string]struct{}, len(changes))
 	var paths []string
@@ -525,7 +520,7 @@ func (c *GitClient) changedPaths(ctx context.Context) (string, []string, error) 
 			paths = append(paths, name)
 		}
 	}
-	return remote, paths, nil
+	return paths, nil
 }
 
 // commitTree returns the tree of the commit hash.
@@ -543,7 +538,6 @@ func (c *GitClient) commitTree(hash string) (*object.Tree, error) {
 
 // PullResult represents the result of a pull operation.
 type PullResult struct {
-	PreviousCommit  string
 	CurrentCommit   string
 	AlreadyUpToDate bool
 }
@@ -747,29 +741,16 @@ func (c *GitClient) CommitStaged(message string) (string, error) {
 	return commit.String(), nil
 }
 
+// commitAndPush commits what stage stages on HEAD and pushes the commit. A
+// failure leaves the clone at HEAD, which the clone must hold alone before,
+// as resetTo leaves it.
 func (c *GitClient) commitAndPush(ctx context.Context, message string, stage func() error) (string, error) {
-	if err := c.requireRepo(); err != nil {
+	head, err := c.GetHeadCommit()
+	if err != nil {
 		return "", err
 	}
-
-	worktree, err := c.repo.Worktree()
-	if err != nil {
-		return "", fmt.Errorf("failed to get worktree: %w", err)
-	}
-	clean, err := c.cleanWorktree(worktree)
-	if err != nil {
-		return "", fmt.Errorf("failed to inspect worktree: %w", err)
-	}
-	if !clean {
-		return "", errors.New("cannot mutate dirty Git sync clone; pull to reconcile")
-	}
-
-	head, err := c.repo.Head()
-	if err != nil {
-		return "", fmt.Errorf("failed to get HEAD: %w", err)
-	}
 	rollback := func(operationErr error) error {
-		if resetErr := worktree.Reset(&git.ResetOptions{Mode: git.HardReset, Commit: head.Hash()}); resetErr != nil {
+		if resetErr := c.resetTo(head); resetErr != nil {
 			return errors.Join(operationErr, fmt.Errorf("failed to roll back Git mutation: %w", resetErr))
 		}
 		return operationErr

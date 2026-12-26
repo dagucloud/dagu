@@ -1,9 +1,0 @@
-steps:
-  - id: a
-    sandbox: { image: node:22 }
-    action: harness.run
-    with:
-      provider: claude
-      prompt: Fix it.
-      mcp_servers:
-        - connection: docs

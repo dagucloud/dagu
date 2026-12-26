@@ -39,7 +39,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
     // needs no setting (Spec 117).
     terminalEnabled: false,
     sandboxSupported: session.sandboxSupported,
-    permissions: { runDags: session.runDags },
+    permissions: { writeDags: true, runDags: session.runDags },
   }),
 }));
 

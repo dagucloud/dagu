@@ -428,7 +428,11 @@ export function useStepRunActions(
   const openLogs = useCallback((t: StepRunTarget) => dock.openStep(t), [dock]);
 
   const submitStatus = useCallback(
-    async (step: components['schemas']['Step'], status: NodeStatus) => {
+    async (
+      step: components['schemas']['Step'],
+      status: NodeStatus,
+      failureId?: string
+    ) => {
       if (!details) return;
       const sub = isSubDAGRun(details);
       const path = {
@@ -450,14 +454,14 @@ export function useStepRunActions(
                   path: { ...path, subDAGRunId: details.dagRunId },
                   query: { remoteNode },
                 },
-                body: { status },
+                body: { status, failureId },
               }
             )
           : await client.PATCH(
               '/dag-runs/{name}/{dagRunId}/steps/{stepName}/status',
               {
                 params: { path, query: { remoteNode } },
-                body: { status },
+                body: { status, failureId },
               }
             );
         if (error) {
@@ -655,6 +659,8 @@ export function useStepRunActions(
       ? createElement(StatusUpdateModal, {
           visible: true,
           step: statusNode.step,
+          failureId: statusNode.failureId,
+          running: details?.status === Status.Running,
           dismissModal: () => setStatusStep(null),
           onSubmit: submitStatus,
         })

@@ -844,6 +844,12 @@ accepts this server's tokens, and with which settings. It holds no secret.
   usable server ID.
 - The roles are those of Spec 107. Creating or changing an identity connection
   needs manager or above.
+- The target gets the tokens of the DAGs that use the connection. A request that
+  sets one is therefore also a change to those DAGs: it answers 403 on a server
+  whose `write_dags` permission is off or whose DAGs git sync keeps read-only.
+  An external policy is asked for `workflows.write` in the namespace besides
+  `connections.write`. Deleting the connection sends no token anywhere, so it is
+  no change to the DAGs.
 
 #### Connection Commands
 
@@ -1400,6 +1406,12 @@ above in the workspace or the namespace, as reading a connection does.
   step, a handler, or a secret names, with its `name` for a request, the names of
   the steps that get it, and of the secrets read with it. A secret that gets a
   connection of the DAG by its provider is not named there.
+- They have `identityErrorCode` with `not_connected` while the DAG names an
+  identity and the server is not [connected](#connection), and the page of the
+  DAG says so once, above its identities. The field is absent for every other
+  reason. It is absent too while an external policy decides, since the setup
+  needs the right to read connections, and the details do not. Reading the
+  details creates no key, and no server ID on a server without an activation.
 
 #### Values
 

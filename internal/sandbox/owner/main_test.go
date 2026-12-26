@@ -160,7 +160,7 @@ func sh(t *testing.T, sb *owner.Sandbox, script string, shares ...string) (strin
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd, err := sb.Command(ctx, writable(shares), "/bin/sh", "-c", script)
+	cmd, err := sb.Command(ctx, owner.Access{Shares: writable(shares)}, "/bin/sh", "-c", script)
 	if err != nil {
 		return "", err
 	}
@@ -259,7 +259,7 @@ func clientMain() int {
 		return 2
 	}
 	defer func() { _ = sb.Close() }()
-	cmd, err := sb.Command(ctx, nil, "/bin/sh", "-c", c.Script)
+	cmd, err := sb.Command(ctx, owner.Access{}, "/bin/sh", "-c", c.Script)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2

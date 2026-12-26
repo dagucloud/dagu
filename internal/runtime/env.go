@@ -61,6 +61,10 @@ type Env struct {
 	// item by its own, so that a retry finds the item's child runs even when
 	// the item's position has changed. It is empty outside a body.
 	ForeachItemKey string
+	// subRunIteration is the push-back iteration that the child runs of the step
+	// belong to, or 0 when no push-back made them start over. A step of a foreach
+	// body has that of its foreach step.
+	subRunIteration int
 	// ForeachLane tells the item apart from the items that run beside it:
 	// a foreach step runs at most max_concurrent items at a time, each in a
 	// lane, and a lane runs its items one after another. It names the step
@@ -220,6 +224,7 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	scope := rCtx.EnvScope
 	var foreach cmnvalue.Values
 	var foreachItem, foreachItemKey, foreachLane string
+	var subRunIteration int
 	var foreachParentEntries []cmnvalue.EnvEntry
 	if inherited, ok := LookupEnv(ctx); ok {
 		foreach = inherited.Foreach
@@ -231,6 +236,7 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 		// child runs have the IDs they would have on a worker.
 		if inherited.DAGRunID == rCtx.DAGRunID {
 			foreachItemKey = inherited.ForeachItemKey
+			subRunIteration = inherited.subRunIteration
 		}
 	}
 	if scope == nil {
@@ -256,6 +262,7 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 		Foreach:              foreach,
 		ForeachItem:          foreachItem,
 		ForeachItemKey:       foreachItemKey,
+		subRunIteration:      subRunIteration,
 		ForeachLane:          foreachLane,
 		ForeachParentEntries: foreachParentEntries,
 		WorkingDir:           workingDir,
@@ -263,6 +270,13 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	}
 	maps.Copy(env.StepMap, steps)
 	return env
+}
+
+// setSubRunIteration makes the child runs of node those of its latest push-back.
+func (e *Env) setSubRunIteration(node *Node) {
+	if replaced := node.State().ReplacedSubRuns; replaced != nil {
+		e.subRunIteration = replaced.Iteration
+	}
 }
 
 func resolveWorkingDir(ctx context.Context, step ir.Step, rCtx Context, steps map[string]cmnvalue.StepInfo) string {

@@ -257,6 +257,7 @@ func (a *API) validateDAGSpecData(ctx context.Context, name, source string) (*ap
 
 	details := toDAGDetails(dag)
 	a.redactDAGEnvValues(ctx, details)
+	a.setIdentityErrorCode(ctx, details)
 	if details != nil {
 		details.UpcomingRuns, details.ScheduleCoincidences = a.scheduleFires(ctx, name, dag)
 		details.UpcomingRunsHold = a.upcomingRunsHold(ctx, name, dag, details.UpcomingRuns)
@@ -463,6 +464,7 @@ func (a *API) GetDAGSpec(ctx context.Context, request api.GetDAGSpecRequestObjec
 
 	details := toDAGDetails(dag)
 	a.redactDAGEnvValues(ctx, details)
+	a.setIdentityErrorCode(ctx, details)
 	if details != nil {
 		projectionDAG := dag
 		if dag != nil {
@@ -814,11 +816,14 @@ func (a *API) getDAGDetailsData(ctx context.Context, fileName string) (api.GetDA
 	}
 
 	localDAGs := make([]api.LocalDag, 0, len(dag.LocalDAGs))
+	ofFile := []*api.DAGDetails{details}
 	for _, localDAG := range dag.LocalDAGs {
 		local := toLocalDAG(localDAG)
 		a.redactDAGEnvValues(ctx, local.Dag)
 		localDAGs = append(localDAGs, local)
+		ofFile = append(ofFile, local.Dag)
 	}
+	a.setIdentityErrorCode(ctx, ofFile...)
 
 	sort.Slice(localDAGs, func(i, j int) bool {
 		return localDAGs[i].Name < localDAGs[j].Name

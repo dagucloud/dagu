@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
+	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
@@ -130,6 +131,7 @@ handler_on:
 	var details api.GetDAGDetails200JSONResponse
 	server.Client().Get("/api/v1/dags/nightly").WithBearerToken(admin.token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &details)
 	require.NotNil(t, details.Dag.Identities)
+	assert.Nil(t, details.Dag.IdentityErrorCode)
 	identities := *details.Dag.Identities
 	require.Len(t, identities, 3)
 	assert.Equal(t, new(api.ConnectionProviderNameAws), identities[0].Provider)
@@ -562,6 +564,49 @@ func TestIdentitySetupNotConnected(t *testing.T) {
 	assert.Equal(t, new(cloudIssuer(status.ServerId)), setup.Issuer)
 	assert.Nil(t, setup.Cli)
 	assert.Empty(t, status.Keys)
+}
+
+// Each answer from which the page of a DAG takes its identities says that the
+// server is not connected. None of them creates the server's ID.
+func TestDAGIdentityErrorCode(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t)
+	admin := setupClient{server: server, token: getAdminToken(t, server)}
+	viewer := createAPIKeyForRole(t, server, admin.token, "viewer", api.UserRoleViewer)
+	const nightly = awsDAG + "---\nname: child\n" + awsDAG
+	writeDAG(t, server.Config.Paths.DAGsDir, "nightly.yaml", nightly)
+	writeDAG(t, server.Config.Paths.DAGsDir, "plain.yaml", plainDAG)
+
+	get := func(path string, body any) {
+		server.Client().Get("/api/v1/dags/"+path).WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, body)
+	}
+	notConnected := new(api.IdentitySetupErrorCodeNotConnected)
+	var details api.GetDAGDetails200JSONResponse
+	get("nightly", &details)
+	assert.Equal(t, notConnected, details.Dag.IdentityErrorCode)
+	require.Len(t, details.LocalDags, 1)
+	assert.Equal(t, notConnected, details.LocalDags[0].Dag.IdentityErrorCode)
+	var spec api.GetDAGSpec200JSONResponse
+	get("nightly/spec", &spec)
+	assert.Equal(t, notConnected, spec.Dag.IdentityErrorCode)
+	var draft api.ValidateDAGSpec200JSONResponse
+	server.Client().Post("/api/v1/dags/validate", api.ValidateDAGSpecJSONRequestBody{Spec: nightly}).
+		WithBearerToken(admin.token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &draft)
+	assert.Equal(t, notConnected, draft.Dag.IdentityErrorCode)
+
+	var plain api.GetDAGDetails200JSONResponse
+	get("plain", &plain)
+	assert.Nil(t, plain.Dag.IdentityErrorCode)
+	licenseDir := file.LicenseDir(server.Config)
+	assert.False(t, license.HasServerID(licenseDir))
+
+	// An activation that cannot be read does not tell that there is none.
+	require.NoError(t, os.MkdirAll(licenseDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(licenseDir, "activation.json"), []byte("{"), 0o600))
+	var unknown api.GetDAGDetails200JSONResponse
+	get("nightly", &unknown)
+	assert.NotNil(t, unknown.Dag.Identities)
+	assert.Nil(t, unknown.Dag.IdentityErrorCode)
 }
 
 // A server that cannot read its server ID signs nothing and changes no key. Only

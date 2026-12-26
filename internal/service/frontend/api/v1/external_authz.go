@@ -99,6 +99,10 @@ const (
 	// names by dag in its body. For a body that names none, a setup is not
 	// checked, and a test is on the namespace, whose tokens it sends.
 	scopeIdentityWorkflow
+	// scopeIdentityTarget is the namespace whose workflows can send their
+	// tokens to the target of an identity connection. The check applies only
+	// to a request that sets one.
+	scopeIdentityTarget
 )
 
 // externalCheck is one action the PDP must allow on the resource of scope.
@@ -219,10 +223,24 @@ func (a *API) externalResource(ctx context.Context, r *http.Request, request any
 				return externalWorkflow(ctx, *req.Body.Dag, ""), true
 			}
 		}
+	case scopeIdentityTarget:
+		return namespaceResource(), setsIdentityTarget(request)
 	}
 	// A body that names no workflow is asked on its namespace, which only a
 	// grant on every workflow of the namespace allows.
 	return namespaceResource(), true
+}
+
+// setsIdentityTarget reports whether request creates an identity connection or
+// changes the target of one.
+func setsIdentityTarget(request any) bool {
+	switch req := request.(type) {
+	case api.CreateConnectionRequestObject:
+		return req.Body != nil && req.Body.Identity != nil
+	case api.UpdateConnectionRequestObject:
+		return req.Body != nil && req.Body.Identity != nil
+	}
+	return false
 }
 
 // externalSubject returns the subject the hook verified for the request of

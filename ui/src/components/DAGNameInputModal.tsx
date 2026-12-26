@@ -10,11 +10,13 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Pencil, Plus, X } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { DAG_NAME_MAX_LEN, validateDAGName } from '../lib/dag-validation';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
+
+const NOTICE_ID = 'dag-name-notice';
 
 export interface DAGNameInputModalProps {
   /** Whether the modal is open */
@@ -31,6 +33,8 @@ export interface DAGNameInputModalProps {
   isLoading?: boolean;
   /** Error from the parent component (e.g., server errors) */
   externalError?: string | null;
+  /** What to know before submitting; mounted while the modal is open, and may render nothing */
+  notice?: ReactNode;
 }
 
 /**
@@ -45,6 +49,7 @@ export function DAGNameInputModal({
   initialValue = '',
   isLoading = false,
   externalError = null,
+  notice,
 }: DAGNameInputModalProps) {
   const { ts } = useI18n();
   const [name, setName] = useState(initialValue);
@@ -159,6 +164,7 @@ export function DAGNameInputModal({
                   placeholder={modalContent.placeholder}
                   autoFocus
                   disabled={isLoading}
+                  aria-describedby={notice ? NOTICE_ID : undefined}
                 />
               </I18nProps>
             </div>
@@ -168,6 +174,13 @@ export function DAGNameInputModal({
               </div>
             )}
           </div>
+          {notice && (
+            // The name takes the focus with this text. The status is there
+            // while empty, so a screen reader announces text that comes later.
+            <div id={NOTICE_ID} role="status" className="not-empty:pb-4">
+              {notice}
+            </div>
+          )}
           <DialogFooter>
             <Button
               type="button"

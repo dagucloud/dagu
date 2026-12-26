@@ -2202,7 +2202,7 @@ export interface paths {
         head?: never;
         /**
          * Manually update a step's execution status
-         * @description Changes the status of a specific step after the DAG-run is no longer active
+         * @description Changes the status of a specific step after the DAG-run is no longer active. While the DAG-run is running, only a failed step can change, to succeeded, partially succeeded, or skipped. The steps that its failure blocked then go on in the same run. The change is refused with the name of the later step that already used the result, if there is one.
          */
         patch: operations["updateDAGRunStepStatus"];
         trace?: never;
@@ -2733,7 +2733,7 @@ export interface paths {
         head?: never;
         /**
          * Manually update a step's execution status in a sub DAG-run
-         * @description Changes the status of a specific step after the sub DAG-run and its embedded root run are no longer active
+         * @description Changes the status of a specific step after the sub DAG-run and its embedded root run are no longer active. While the sub DAG-run is running, only a failed step can change, as in a root run. A sub DAG-run that waits or has ended is refused while its root run is running.
          */
         patch: operations["updateSubDAGRunStepStatus"];
         trace?: never;
@@ -8872,13 +8872,15 @@ export interface components {
              *     successful (status 4), by name: its output variable, a declared
              *     output, or, when the step declares none, any name read as
              *     ${steps.<id>.outputs.<name>}. Each replaces the stored output of
-             *     the same name; other outputs are kept. A retry passes them to the
-             *     steps that read them. They are stored as given, so they must not
+             *     the same name; other outputs are kept. A retry, or the running
+             *     DAG-run, passes them to the steps that read them. They are stored as given, so they must not
              *     contain secrets.
              *      */
             outputs?: {
                 [key: string]: string;
             };
+            /** @description The failureId of the step. Required while the DAG-run is running, optional after that. A failure that is not the latest result of the step is refused, so an outdated request changes nothing. */
+            failureId?: string;
         };
         /**
          * @description Human-readable status description for the node
@@ -9035,6 +9037,8 @@ export interface components {
             tasks?: components["schemas"]["AgentTask"][];
             /** @description The workload identities that the DAG, its steps, and its handlers name. Absent when they name none. */
             identities?: components["schemas"]["DAGIdentity"][];
+            /** @description Why a run of the DAG would get no identity token now, and fail. It is only ever not_connected. Absent for a DAG without identities, for another reason, which the setup of an identity tells, and while an external authorization policy decides */
+            identityErrorCode?: components["schemas"]["IdentitySetupErrorCode"];
             /**
              * Format: date-time
              * @description Scheduler-aware next planned run time. Pending overdue one-offs remain visible until consumed.
@@ -9851,7 +9855,7 @@ export interface components {
             continuous?: boolean;
             /** @description List of sub DAG-runs associated with this step */
             subRuns?: components["schemas"]["SubDAGRun"][];
-            /** @description List of repeated sub DAG-runs when using repeatPolicy */
+            /** @description Sub DAG-runs of earlier executions of this step: those that a push-back replaced, then those of repeatPolicy */
             subRunsRepeated?: components["schemas"]["SubDAGRun"][];
             nodeRuns?: components["schemas"]["NodeRunCounts"];
             /** @description Error message if the step failed */
@@ -11576,7 +11580,7 @@ export interface components {
             createdAt: string;
             /**
              * Format: date-time
-             * @description From when a next key can be activated. Absent for other keys, and while Dagu Cloud does not have the key
+             * @description From when a next key can be activated. Absent for other keys, and until Dagu Cloud accepted the key
              */
             activatableAt?: string;
             /**
@@ -21255,6 +21259,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The step cannot change now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Generic error response */
             default: {
                 headers: {
@@ -22924,6 +22937,15 @@ export interface operations {
             };
             /** @description DAGRun or step not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The step cannot change now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

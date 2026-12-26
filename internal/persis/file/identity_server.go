@@ -176,15 +176,11 @@ func (s identityUploadState) Save(_ context.Context, data []byte) error {
 // the keys of the server whose ID serverID returns.
 func (s *ServerStores) connectedToCloud(serverID func() (string, error)) func(context.Context) (bool, error) {
 	return func(ctx context.Context) (bool, error) {
-		id, err := serverID()
-		if err != nil {
-			return false, err
-		}
 		pubKey, err := license.PublicKey()
 		if err != nil {
 			return false, err
 		}
 		cfg := license.ManagerConfig{LicenseDir: LicenseDir(s.cfg), ConfigKey: s.cfg.Identity.LicenseKey}
-		return license.ConnectedToCloud(cfg, pubKey, s.LicenseStore(ctx), id)
+		return license.ConnectedToCloud(cfg, pubKey, s.LicenseStore(ctx), serverID)
 	}
 }
