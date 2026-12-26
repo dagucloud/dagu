@@ -112,11 +112,9 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 		}
 	})
 
-	// The timeout only ends a request that hangs. Encoding openapi.json takes
-	// seconds under the race detector on a busy runner.
 	client := &http.Client{
 		Transport: &http.Transport{DisableKeepAlives: true},
-		Timeout:   30 * time.Second,
+		Timeout:   5 * time.Second,
 	}
 	baseURL := "http://" + listener.Addr().String()
 	require.Eventually(t, func() bool {
