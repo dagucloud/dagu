@@ -30,30 +30,32 @@ const (
 	maxLinks = 40
 )
 
-// readExcluded reads the folders that excludedFile records. An entry that a
-// crash cut short lacks its NUL, and is left out of the record, so that the
-// next entry does not continue it.
+// readExcluded reads the folders that excludedFile records, each followed by
+// a NUL.
 func (o *owner) readExcluded() error {
 	o.excluded = map[string]bool{}
-	file := filepath.Join(o.cfg.Dir, excludedFile)
-	data, err := os.ReadFile(file) //nolint:gosec // in the folder of the sandbox
+	data, err := os.ReadFile(filepath.Join(o.cfg.Dir, excludedFile)) //nolint:gosec // in the folder of the sandbox
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("read %s: %w", excludedFile, err)
 	}
-	complete := strings.LastIndexByte(string(data), 0) + 1
-	if complete < len(data) {
-		if err := os.Truncate(file, int64(complete)); err != nil {
-			return fmt.Errorf("remove the cut entry of %s: %w", excludedFile, err)
-		}
-	}
-	entries := strings.Split(string(data[:complete]), "\x00")
+	entries := strings.Split(string(data), "\x00")
 	for _, dir := range entries[:len(entries)-1] {
 		o.excluded[dir] = true
 	}
 	return nil
+}
+
+// writeExcluded replaces excludedFile with the folders of o.excluded at
+// once, so that a failed write or a crash leaves the earlier record whole.
+func (o *owner) writeExcluded() error {
+	var data []byte
+	for _, dir := range slices.Sorted(maps.Keys(o.excluded)) {
+		data = append(append(data, dir...), 0)
+	}
+	return fileutil.WriteFileAtomic(filepath.Join(o.cfg.Dir, excludedFile), data, fileMode)
 }
 
 // recordExcluded records the folders of the host that hold the excluded
@@ -65,32 +67,25 @@ func (o *owner) recordExcluded(excluded []string) error {
 			return fmt.Errorf("the excluded folder %q is not an absolute, clean path", p)
 		}
 	}
-	var dirs []string
-	var added []byte
+	var added []string
 	for _, p := range excluded {
 		dir := path.Dir(p)
 		// The sandbox keeps a folder for dir again, which the record keeps.
 		delete(o.forgotten, dir)
-		if !o.excluded[dir] && !slices.Contains(dirs, dir) {
-			dirs = append(dirs, dir)
-			added = append(append(added, dir...), 0)
+		if !o.excluded[dir] {
+			o.excluded[dir] = true
+			added = append(added, dir)
 		}
 	}
 	if len(added) == 0 {
 		return nil
 	}
-	f, err := os.OpenFile(filepath.Join(o.cfg.Dir, excludedFile), os.O_WRONLY|os.O_APPEND|os.O_CREATE, fileMode)
-	if err == nil {
-		_, err = f.Write(added)
-		err = errors.Join(err, f.Close())
-	}
-	if err != nil {
+	if err := o.writeExcluded(); err != nil {
 		// The next command records them again.
+		for _, dir := range added {
+			delete(o.excluded, dir)
+		}
 		o.log.Printf("record the folders that hold excluded folders: %v", err)
-		return nil
-	}
-	for _, dir := range dirs {
-		o.excluded[dir] = true
 	}
 	return nil
 }
@@ -136,11 +131,7 @@ func (o *owner) dropForgotten() {
 		delete(o.excluded, dir)
 	}
 	clear(o.forgotten)
-	var data []byte
-	for _, dir := range slices.Sorted(maps.Keys(o.excluded)) {
-		data = append(append(data, dir...), 0)
-	}
-	if err := fileutil.WriteFileAtomic(filepath.Join(o.cfg.Dir, excludedFile), data, fileMode); err != nil {
+	if err := o.writeExcluded(); err != nil {
 		o.log.Printf("record the folders that hold excluded folders: %v", err)
 	}
 }
@@ -223,7 +214,7 @@ func isGone(dir string) bool {
 		// The folders of macOS are named in any case.
 		return !strings.EqualFold(above, volumesDir)
 	}
-	f, err := os.Open(above)
+	f, err := os.Open(above) //nolint:gosec // lists a folder of the host and reads no file
 	if err != nil {
 		return false
 	}
