@@ -185,6 +185,9 @@ A command starts in the first directory that is set in this order:
 3. the work directory of the run, a folder for the files of this run. Its path is in
    [`DAG_RUN_WORK_DIR`](017-built-in-run-context.md#files-and-folders).
 
+When a step of the DAG file has the key `dependencies`, the second one does not count. Steps then start in the work
+directory, next to the copies of the files ([Spec 035](035-file-dependencies.md#where-the-files-land)).
+
 ```yaml
 working_dir: /srv/shop
 steps:
