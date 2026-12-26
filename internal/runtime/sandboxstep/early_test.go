@@ -22,7 +22,7 @@ import (
 // the default image, and does not hold the build, which the step may not need.
 func TestFetchEarly(t *testing.T) {
 	host := owner.Host{Dir: t.TempDir()}
-	build, ok := releaseOf("claude").Build(goruntime.GOARCH, agentcli.LibcGNU)
+	build, ok := agentcli.ReleaseOf("claude").Build(goruntime.GOARCH, agentcli.LibcGNU)
 	require.True(t, ok)
 	placeBuild(t, host, "claude", build)
 	fetch := func(binary, image string) *earlyCLI {

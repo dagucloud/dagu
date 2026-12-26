@@ -22,6 +22,8 @@ export type ApiStep = components['schemas']['Step'];
 export type ApiDAGRunDetails = components['schemas']['DAGRunDetails'];
 export type ValidationIssue = components['schemas']['ValidationIssue'];
 export type ReferenceScope = components['schemas']['ReferenceScope'];
+/** The value of the key `sandbox` that the server gives a new step (Spec 117). */
+export type NewStepSandbox = components['schemas']['NewStepSandbox'];
 export type StepOutputs = components['schemas']['StepOutputs'];
 export type NodeStatus = components['schemas']['NodeStatus'];
 export type {
@@ -147,6 +149,7 @@ export interface NewStep {
   run?: string;
   action?: string;
   with?: Record<string, unknown>;
+  sandbox?: NewStepSandbox;
 }
 
 export type DagEditOp =

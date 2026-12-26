@@ -170,8 +170,15 @@ func (a *API) ValidateDAGSpec(ctx context.Context, request api.ValidateDAGSpecRe
 	if request.Body.Name != nil {
 		name = *request.Body.Name
 	}
-	response, _, err := a.validateDAGSpecData(ctx, name, request.Body.Spec)
-	return response, err
+	response, dag, err := a.validateDAGSpecData(ctx, name, request.Body.Spec)
+	if err != nil {
+		return nil, err
+	}
+	// A DAG with errors can lack the defaults that decide the sandbox.
+	if response.Valid {
+		response.NewStepSandboxes = a.newStepSandboxes(ctx, dag)
+	}
+	return response, nil
 }
 
 // ValidateDAGSpecData validates the spec of the DAG called name as dagu

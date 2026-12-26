@@ -310,7 +310,7 @@ func (s *Sandbox) addCLI(ctx context.Context, binary string, libc agentcli.Libc)
 // need it and for a CLI without a build. Of no image but sandbox.DefaultImage is
 // it known before the pull that it lacks the CLI, and which C library it has.
 func fetchEarly(ctx context.Context, host owner.Host, binary, image string, log io.Writer) *earlyCLI {
-	release := releaseOf(binary)
+	release := agentcli.ReleaseOf(binary)
 	if release == nil || image != sandbox.DefaultImage {
 		return nil
 	}
@@ -330,7 +330,7 @@ func fetchEarly(ctx context.Context, host owner.Host, binary, image string, log 
 // host (Spec 117, "Agents"). log gets a line when the download starts.
 // Without such a build, the error says that the sandbox needs the CLI.
 func fetchCLI(ctx context.Context, host owner.Host, ns owner.Namespace, binary string, libc agentcli.Libc, log io.Writer) (*clicache.Held, error) {
-	release := releaseOf(binary)
+	release := agentcli.ReleaseOf(binary)
 	if release == nil {
 		return nil, fmt.Errorf("the CLI %q is not in the sandbox, and Dagu knows no Linux build of it that it could add; install it in the image or in the sandbox", binary)
 	}
@@ -382,7 +382,7 @@ func (s *ShellSandbox) Shell(ctx context.Context, vars []string, args ...string)
 		return nil, err
 	}
 	var cli []string
-	if len(args) > 0 && releaseOf(args[0]) != nil {
+	if len(args) > 0 && agentcli.ReleaseOf(args[0]) != nil {
 		cli = args[:1]
 	}
 	paths, libc, err := lookUp(probe, cli...)
@@ -453,17 +453,6 @@ func (s *ShellSandbox) addCLIs(ctx context.Context, libc agentcli.Libc, missing 
 		add(held)
 	}
 	return dirs, nil
-}
-
-// releaseOf returns the Linux builds that Dagu knows of the agent CLI whose
-// program is binary, or nil.
-func releaseOf(binary string) *agentcli.Release {
-	for _, cli := range agentcli.All() {
-		if cli.Harness.Binary == binary && cli.Sandbox != nil {
-			return cli.Sandbox.Release
-		}
-	}
-	return nil
 }
 
 // releaseCLIs ends the use of the builds of agent CLIs clis.
