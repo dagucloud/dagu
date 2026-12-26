@@ -278,7 +278,8 @@ which name formats.
   `1.5M` is 1.5.
 - Other text is ignored, so `徒歩4分` ("4 minutes on foot") is 4.
 
-**Dates.** The first date in the value counts. It can have these forms:
+**Dates.** One date in the value counts: the first one of a Japanese era, or else the first one with a month, or
+else the first year alone. It can have these forms:
 
 | Date | Forms |
 | --- | --- |
@@ -309,7 +310,11 @@ The bound of `min`, `max`, `from` and `to` is read like a value, so `max: 7,000�
 - **No limit.** A bound that is an empty text, null or an empty list sets no limit. A field with no other bounds
   has no condition.
 
-The last rule lets a parameter turn a condition on. Here, every address passes until a run sets `AREAS`:
+An empty text inside a list is no empty bound. It is a word that every text contains, so `none: [""]` drops every
+row. Write a reference that can be empty without a list, such as `none: ${params.AREAS}`.
+
+The rule about an empty bound lets a parameter turn a condition on. Here, every address passes until a run sets
+`AREAS`:
 
 ```yaml
 params:

@@ -136,6 +136,8 @@ other errors.
 | --- | --- |
 | The file does not exist. | `<name>: workbook not found` |
 | The file has another ending. | `<name>: only .xlsx and .xlsm workbooks are supported; save as .xlsx` |
+| The path is a folder. | `<name>: is a directory` |
+| The file is not a workbook. | `<name>: not a valid .xlsx workbook: <reason>` |
 | The password is missing or wrong. | `<name>: workbook password is missing or incorrect` |
 | The file is protected in another way than the agile or the standard encryption of ECMA-376. | `<name>: workbook encryption is not supported` |
 
@@ -235,9 +237,9 @@ pinned type.
 | `{ ne: Done }` | has another value, or is empty |
 | `{ in: [Open, Late] }` | has one of these values |
 
-Two values that both read as numbers are compared as numbers, so `7` matches the text `"7"`. Here `1,000`, `¥1,000`
-and `1,000円` read as numbers too, but no other [Japanese form](#japanese-text-under-a-pinned-type). All other values
-are compared as text, without the spaces around it.
+Two values that both read as numbers are compared as numbers, so `7` matches the text `"7"`. Here `1,000`, `¥1,000`,
+`1,000円` and full-width digits read as numbers too, but no other [Japanese form](#japanese-text-under-a-pinned-type).
+All other values are compared as text, without the spaces around it.
 
 ### Listing sheets
 
@@ -582,7 +584,8 @@ step tries the next model. It fails when no model is left.
 | The model gets | The model never gets |
 | --- | --- |
 | The `instruction`, and the names and descriptions of the fields | Other sheets, and cells outside `range` |
-| The address of each cell that holds something, and whether it is text, a number, a date, a time or a boolean | Variables of the run |
+| The name of the sheet, and the range that is in use | Variables of the run |
+| The address of each cell that holds something, and whether it is text, a number, a date, a time or a boolean | |
 | Whether the cell is bold or has a fill color, and which cells are merged | Screenshots |
 | The text of each cell, up to 200 characters | |
 
@@ -607,12 +610,14 @@ A supplier sends the same form again and again. With `cache: true`, the default,
 model chose, and reads the next form of this layout without a model. The cache has the addresses of the cells and
 checksums of labels, but no value or text of the form.
 
-The **layout** is which cells hold something, their kinds, their bold and fill, and the merged cells. A **label** is a
-cell whose text names a field, such as "Total". The step uses the cache when all of these are true:
+The **layout** is the name of the sheet, the range in use, which cells hold something, their kinds, their bold and fill,
+and the merged cells. A **label** is a cell whose text names a field, such as "Total". The step uses the cache when all
+of these are true:
 
 - `instruction` and `schema` are the same as before.
-- The form has a layout that the step has seen, or such a layout with some cells left empty. A field whose cell is
-  empty is then null.
+- The form has a layout that the step has seen. A form of the same sheet and range also counts when it fills no cell
+  that was empty in the seen one. Kinds, bold, fill and merged cells can then differ. A field whose cell is empty is
+  null.
 - Each label still has the same text at the same place. The step checks every label that the model named, and the
   nearest text to the left of each field or above it.
 
@@ -738,7 +743,8 @@ Rows without names go by position, from column A. These are lists without `colum
 `header: false`. Set `header: false` for a sheet that has no header row. Otherwise the step takes its first row for the
 header row.
 
-**Look.** Each new cell takes the style of the cell above it, so a column of dates stays a column of dates.
+**Look.** Each new cell takes the style of the cell above it, so a column of dates stays a column of dates. The first
+row below the header row gets no style.
 
 **Result.** The [outputs of a writer](#result-of-a-writer).
 
@@ -873,7 +879,7 @@ drop it. Empty the cell in an earlier step.
 | Case | Example of the message |
 | --- | --- |
 | An address means more than one cell. | `template.xlsx: "A1:B2" is not a single cell` |
-| Two addresses mean the same cell. | `template.xlsx: "B3" and "$B$3" name the same cell Sheet1!B3` |
+| Two addresses mean the same cell. | `template.xlsx: "$B$3" and "B3" name the same cell Sheet1!B3` |
 | A range of `merge` overlaps another merged cell. | `template.xlsx: merge A1:D1 overlaps merged cell Sheet1!B1:E1` |
 | A range of `merge` covers a value outside its top-left cell. | `template.xlsx: merge B10:D10 would discard the value of Sheet1!C10; clear it first` |
 
@@ -1047,10 +1053,11 @@ A date cell that also holds a time of day becomes a date-time, even when its for
 With `cached`, Dagu warns about two cases:
 
 - **No cached value.** A formula that another program wrote may have none. Dagu then calculates it.
-- **A stale value.** The cached value does not match the current cells. The step still returns the cached value, and
-  the warning advises `formulas: calculate`.
+- **A stale value.** The cached value does not match the current cells. The step still returns the cached value, and the
+  warning advises `formulas: calculate`. `xlsx.validate` does not give this warning.
 
-Dagu cannot calculate every function of Excel. Such a formula gives null, with a warning.
+Dagu cannot calculate every function of Excel. Such a formula gives its cached value, also with `calculate`, and without
+a warning. When it has no cached value, it gives null, with a warning.
 
 ### Pinned types
 
@@ -1156,8 +1163,10 @@ the output of an earlier step.
 
 - **Result of a `foreach` step.** `rows` can be the whole output of such a step. The writer then takes what the items
   [collected](018-parallel-and-foreach.md#collect).
-- **Order of the columns.** Rows from an output keep the order of their fields. Rows that are written as YAML in the
-  DAG get their columns in alphabetical order, unless `columns` sets another one.
+- **Order of the columns.** Rows from the outputs of a step, such as `xlsx.read`, and rows that are written as YAML in
+  the DAG get their columns in alphabetical order. For another order, set `columns`, such as
+  `columns: ${steps.read.outputs.headers}`. Rows from JSON text, such as the variable of `output: ROWS`, and rows from
+  `input` keep the order of their fields.
 - **`_row`.** This field is never written to the sheet.
 
 `input` of `xlsx.write` and `xlsx.append` reads the rows from a file instead:
@@ -1212,7 +1221,7 @@ text. To keep `100` as text, write `{ value: "100", type: string }`.
 
 | Field | Meaning |
 | --- | --- |
-| `sheet`, `range` | The smallest block that holds all written cells, with the header row when the step wrote it. For `xlsx.update_rows`, it is the block of all data rows. |
+| `sheet`, `range` | The smallest block that holds all written cells, with the header row when the step wrote it. For `xlsx.update_rows`, it is the block of all data rows. For `xlsx.write_cells`, it covers only the changed cells on the default sheet. |
 | `rows_updated`, `rows_appended` | The number of rows that the step changed, and that it added |
 | `columns_added` | The number of new columns |
 | `cells_changed` | The number of cells with a new value |

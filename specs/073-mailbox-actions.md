@@ -193,9 +193,9 @@ mail_accounts:
 - By default, Dagu asks Microsoft for all mail permissions that the person granted. `scopes` lists the
   permissions to ask for instead. Dagu adds `offline_access` to them.
 - The access tokens that Dagu gets with the refresh token never appear in logs, outputs or the run record.
-- Dagu always uses the refresh token of the configuration. When the provider sends a new one, Dagu does not store
-  it. So you must replace the token before it ends. A connection does not need this, and an
-  [import](107-connections.md#import) turns a refresh token into a connection.
+- Dagu starts with the refresh token of the configuration. When the provider sends a new one, Dagu uses it until the
+  process ends, but does not store it. So you must replace the token in the configuration before it ends. A connection
+  does not need this, and an [import](107-connections.md#import) turns a refresh token into a connection.
 
 ### Mail servers
 
@@ -236,7 +236,7 @@ first. A search changes nothing in the mailbox, so the emails do not become read
 | `from` | A part of the sender's name or address. Upper and lower case do not matter. |
 | `subject` | A part of the subject. Upper and lower case do not matter. |
 | `within` | Finds only emails that arrived in the last `30m`, `24h` or `7d`, for example. |
-| `has_attachments` | `true` finds only emails with an attachment. |
+| `has_attachments` | `true` finds only emails with an attachment. Over IMAP, only files that the email marks as an attachment count. |
 | `save_attachments` | `true` saves the attachments as files. See [Downloading attachments](#downloading-attachments). |
 | `limit` | The most emails to return, from 1 to 50. The default is 20. |
 
@@ -288,7 +288,8 @@ An email in `messages` looks like this:
 - **`date`** is the time at which the email was sent, as the email itself says. The format is RFC 3339.
 - **`text`** is the plain text of the email. When the email has only HTML, Dagu converts it to text. Dagu keeps at
   most 10,000 characters.
-- **`size`** is in bytes. A saved attachment also has `path`.
+- **`size`** is in bytes. A saved attachment also has `path`. Dagu saves at most 25 MiB of an attachment. It cuts a
+  larger one there without an error, and `size` is then the size of the cut file.
 
 **Limit for the outputs.** The emails of one search can take up to 900 KiB, or the `max_output_size` of the DAG less
 64 KiB when that is smaller. Over this limit, Dagu first shortens the texts more. If that is not enough, it leaves
