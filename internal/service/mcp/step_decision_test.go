@@ -372,6 +372,28 @@ func TestRemoteDecisionNeedsApprovalsAndAttempt(t *testing.T) {
 	require.Equal(t, ir.NodeSucceeded, fixture.node(t, "gate_b").Status)
 }
 
+// With remote approvals off, a call from Dagu Cloud can hold a step, but neither
+// release one nor set its status: both let a run go past a person.
+func TestRemoteStepControlNeedsApprovals(t *testing.T) {
+	t.Parallel()
+
+	fixture := newDecisionFixture(t)
+	fixture.svc.remote = &remoteCalls{approvals: func(context.Context) bool { return false }}
+	for action, code := range map[string]string{
+		executeActionHold:      executeErrorConflict, // gate_b has run
+		executeActionRelease:   executeErrorUnauthorized,
+		executeActionSetStatus: executeErrorUnauthorized,
+	} {
+		args := map[string]any{"action": action, "stepName": "gate_b"}
+		if action == executeActionSetStatus {
+			args["status"] = "succeeded"
+		}
+		failed, output := fixture.decide(t, context.Background(), args)
+		require.True(t, failed)
+		require.Equal(t, code, output["code"], action)
+	}
+}
+
 // A server without users of its own still holds a user Dagu Cloud vouches
 // for to their role.
 func TestRemoteViewerCannotDecide(t *testing.T) {
