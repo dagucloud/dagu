@@ -535,7 +535,7 @@ var externalOperations = map[string][]externalCheck{
 	"GetWorkers":             {{extauthz.ActionWorkersRead, scopeServer}},
 	"ListWorkerInvites":      {{extauthz.ActionWorkersRead, scopeServer}},
 	"GetWorkerJoinReadiness": {{extauthz.ActionWorkersRead, scopeServer}},
-	"WatchWorkerScreens":     {{extauthz.ActionWorkersRead, scopeServer}},
+	"WatchWorkerScreens":     {{extauthz.ActionWorkersWatch, scopeServer}},
 
 	"CreateWorkerInvite": {{extauthz.ActionWorkersWrite, scopeServer}},
 	"DeleteWorkerInvite": {{extauthz.ActionWorkersWrite, scopeServer}},
