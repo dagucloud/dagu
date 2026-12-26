@@ -35,7 +35,7 @@ import (
 func TestPullShared(t *testing.T) {
 	host := tempDir(t)
 	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), testLimits, &fakeKind{})
-	ref, release := serveImage(t)
+	ref, release := serveImage(t, "x")
 	set := testSettings()
 	set.Image = ref
 
@@ -66,7 +66,7 @@ func TestPullShared(t *testing.T) {
 func TestMakingTold(t *testing.T) {
 	host := tempDir(t)
 	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), testLimits, &fakeKind{})
-	ref, release := serveImage(t)
+	ref, release := serveImage(t, "x")
 	set := testSettings()
 	set.Image = ref
 
@@ -97,7 +97,7 @@ func TestMakingTold(t *testing.T) {
 func TestPullEndsWithOwner(t *testing.T) {
 	host := tempDir(t)
 	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), testLimits, &fakeKind{})
-	ref, _ := serveImage(t)
+	ref, _ := serveImage(t, "x")
 	set := testSettings()
 	set.Image = ref
 	var log syncBuffer
@@ -116,14 +116,52 @@ func TestPullEndsWithOwner(t *testing.T) {
 	assert.Empty(t, entries)
 }
 
-// serveImage serves an image from a registry, and returns its reference.
-// The registry holds back the end of the layer until release is called.
-func serveImage(t *testing.T) (ref string, release func()) {
+// Two sandboxes that need different new images download them one at a
+// time. The step of the second hears at once that it waits, and gets its
+// sandbox once the first image is in place.
+func TestPullOneAtATime(t *testing.T) {
+	host := tempDir(t)
+	lim := testLimits
+	lim.MaxRunning = 2
+	first := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
+	second := serveOwner(t, host, filepath.Join(host, namedDir, "default", "api"), lim, &fakeKind{})
+	refA, releaseA := serveImage(t, "a")
+	refB, releaseB := serveImage(t, "b")
+	releaseB()
+
+	logs := make([]syncBuffer, 2)
+	leased := make(chan net.Conn, len(logs))
+	for i, o := range []*owner{first, second} {
+		set := testSettings()
+		set.Image = []string{refA, refB}[i]
+		go func() {
+			conn, err := askTestLease(o.cfg.Dir, set, lim, &logs[i])
+			assert.NoError(t, err)
+			leased <- conn
+		}()
+	}
+	waits := "Dagu downloads an image for another sandbox on this host, one image at a time. Dagu waits until that is done."
+	require.Eventually(t, func() bool {
+		return bytes.Contains(logs[0].Bytes(), []byte("Dagu pulls "+refA)) && bytes.Contains(logs[1].Bytes(), []byte(waits))
+	}, 5*time.Second, 10*time.Millisecond)
+	assert.NotContains(t, string(logs[1].Bytes()), "Dagu pulls "+refB)
+
+	releaseA()
+	for range logs {
+		require.NoError(t, receive(t, leased).Close())
+	}
+	assert.Contains(t, string(logs[1].Bytes()), "Dagu pulls "+refB)
+}
+
+// serveImage serves an image with a file of content from a registry, and
+// returns its reference. The registry holds back the end of the layer until
+// release is called.
+func serveImage(t *testing.T, content string) (ref string, release func()) {
 	t.Helper()
 	var files, layer bytes.Buffer
 	w := tar.NewWriter(&files)
-	require.NoError(t, w.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "f", Mode: 0o644, Size: 1}))
-	_, err := io.WriteString(w, "x")
+	require.NoError(t, w.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "f", Mode: 0o644, Size: int64(len(content))}))
+	_, err := io.WriteString(w, content)
 	require.NoError(t, err)
 	require.NoError(t, w.Close())
 	z := gzip.NewWriter(&layer)

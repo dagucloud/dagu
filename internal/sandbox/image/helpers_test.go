@@ -364,6 +364,18 @@ func zstdFrame(t *testing.T, windowLog int, raw []byte) []byte {
 	return append(frame, raw...)
 }
 
+// await returns what c gives, and fails the test when nothing comes soon.
+func await[T any](t *testing.T, c <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-c:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatal("nothing came")
+		panic("unreachable")
+	}
+}
+
 // openStore opens a store in a new directory.
 func openStore(t *testing.T, maxSize int64) (*Store, string) {
 	t.Helper()
