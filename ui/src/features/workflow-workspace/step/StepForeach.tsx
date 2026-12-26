@@ -39,7 +39,9 @@ export function StepForeach({
       onOpenLog={(bodyStep, foreach, stream) =>
         onOpenLogs({
           step: foreach.stepName,
-          stream: stream === Stream.stderr ? 'stderr' : 'stdout',
+          ...(stream && {
+            stream: stream === Stream.stderr ? 'stderr' : 'stdout',
+          }),
           foreach: { item: foreach.item, bodyStep },
           ...(subRun ? { subRun } : {}),
         })

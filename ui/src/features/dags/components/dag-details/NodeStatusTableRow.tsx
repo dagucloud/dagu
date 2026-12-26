@@ -89,11 +89,12 @@ type Props = {
   node: components['schemas']['Node'];
   /** DAG file name */
   name: string;
-  /** Function to open log viewer */
+  /** Opens the log viewer; without a stream, on the one that has content. */
   onViewLog?: (
     stepName: string,
     dagRunId: string,
-    node?: components['schemas']['Node']
+    node?: components['schemas']['Node'],
+    stream?: Stream
   ) => void;
   /** Function called after this row's status update succeeds */
   onNodeStatusUpdated?: (stepName: string, status: NodeStatus) => void;
@@ -516,7 +517,7 @@ function NodeStatusTableRow({
     // which will open the link in a new tab
     if (!(e.metaKey || e.ctrlKey) && onViewLog) {
       e.preventDefault();
-      onViewLog(node.step.name, dagRunId || '', node);
+      onViewLog(node.step.name, dagRunId || '', node, Stream.stdout);
     }
   };
 
@@ -926,8 +927,10 @@ function NodeStatusTableRow({
                             if (!(e.metaKey || e.ctrlKey) && onViewLog) {
                               e.preventDefault();
                               onViewLog(
-                                `${node.step.name}_stderr`,
-                                dagRunId || ''
+                                node.step.name,
+                                dagRunId || '',
+                                node,
+                                Stream.stderr
                               );
                             }
                           }}
@@ -990,13 +993,7 @@ function NodeStatusTableRow({
                 node={node}
                 initialStream={logStream}
                 onOpenFullView={(stream) =>
-                  onViewLog?.(
-                    stream === Stream.stderr
-                      ? `${node.step.name}_stderr`
-                      : node.step.name,
-                    dagRunId || '',
-                    node
-                  )
+                  onViewLog?.(node.step.name, dagRunId || '', node, stream)
                 }
               />
             </TableCell>
@@ -1256,9 +1253,10 @@ function NodeStatusTableRow({
                     if (!(e.metaKey || e.ctrlKey) && onViewLog) {
                       e.preventDefault();
                       onViewLog(
-                        `${node.step.name}_stderr`,
+                        node.step.name,
                         dagRunId || '',
-                        node
+                        node,
+                        Stream.stderr
                       );
                     }
                   }}

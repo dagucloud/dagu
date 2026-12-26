@@ -522,18 +522,15 @@ function DAGStatus({
   const handleViewLog = (
     stepName: string,
     dagRunId: string,
-    node?: components['schemas']['Node']
+    node?: components['schemas']['Node'],
+    stream?: Stream
   ) => {
-    // Check if this is a stderr log (indicated by _stderr suffix)
-    const isStderr = stepName.endsWith('_stderr');
-    const actualStepName = isStderr ? stepName.slice(0, -7) : stepName; // Remove '_stderr' suffix
-
     setLogViewer({
       isOpen: true,
       logType: 'step',
-      stepName: actualStepName,
+      stepName,
       dagRunId: dagRunId || displayDAGRun.dagRunId,
-      stream: isStderr ? Stream.stderr : Stream.stdout,
+      stream,
       node,
     });
   };
@@ -901,9 +898,10 @@ function DAGStatus({
                         className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium hover:bg-muted"
                         onClick={() =>
                           handleViewLog(
-                            `${failedNode.step.name}_stderr`,
+                            failedNode.step.name,
                             displayDAGRun.dagRunId,
-                            failedNode
+                            failedNode,
+                            Stream.stderr
                           )
                         }
                       >
@@ -1146,9 +1144,10 @@ function DAGStatus({
           onClose={closeStepDetails}
           onViewLog={(node, stream) =>
             handleViewLog(
-              stream === 'stderr' ? `${node.step.name}_stderr` : node.step.name,
+              node.step.name,
               displayDAGRun.dagRunId,
-              node
+              node,
+              stream === 'stderr' ? Stream.stderr : Stream.stdout
             )
           }
           onViewBodyStepLog={(bodyStepName, foreach, stream, bodyStepStatus) =>

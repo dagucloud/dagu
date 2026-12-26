@@ -683,7 +683,7 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 		e.exitCode = 1
 		return nil, err
 	}
-	view := newLiveView(ctx, cfg, stderr)
+	view := newLiveView(ctx, cfg, stderr, at.secrets())
 	args = slices.Concat(view.args(), args, turn.args())
 	if at.gateway != nil {
 		args = slices.Concat(at.gateway.args, args)

@@ -19,8 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The step log tells what the agent says and runs while its CLI still runs, on
-// lines that hide a secret also where they are cut, and stdout holds the reply
+// The step log tells what the agent says and runs while its CLI still runs. It
+// hides a secret also where a line is cut or indented. Stdout holds the reply
 // alone, in the form that the CLI writes without its events.
 func TestLiveView(t *testing.T) {
 	t.Parallel()
@@ -37,13 +37,14 @@ say '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","nam
 while [ ! -e '`+seen+`' ]; do sleep 0.05; done
 say '{"type":"user","message":{"content":[{"type":"tool_result","content":"Exit code 1","is_error":true,"tool_use_id":"t1"}]},"session_id":"s"}'
 say '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"a.go"}}]},"parent_tool_use_id":"t0","session_id":"s"}'
+say '{"type":"assistant","message":{"content":[{"type":"text","text":"It holds alpha-key\nbeta-key."}]},"parent_tool_use_id":"t0","session_id":"s"}'
 say '{"type":"assistant","message":{"content":[{"type":"text","text":"All done."}]},"session_id":"s"}'
 say '{"type":"result","subtype":"success","result":"All done.","session_id":"s"}'
 `)
 	step := ir.Step{Name: "agent", ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "claude"}}}
 	ctx := newHarnessTestContext(t, nil, step, "PATH="+filepath.Dir(agent)+":/usr/bin:/bin")
 	env := runtime.GetEnv(ctx)
-	env.Scope = env.Scope.WithEntries(map[string]string{"TOKEN": secret}, cmnvalue.EnvSourceSecret)
+	env.Scope = env.Scope.WithEntries(map[string]string{"TOKEN": secret, "KEY": "alpha-key\nbeta-key"}, cmnvalue.EnvSourceSecret)
 	ctx = runtime.WithEnv(ctx, env)
 
 	cfg, err := resolveProvider(map[string]any{"provider": "claude"}, nil)
@@ -60,9 +61,9 @@ say '{"type":"result","subtype":"success","result":"All done.","session_id":"s"}
 
 	assert.Equal(t, "All done.\n", stdout.String())
 	lines := strings.Split(strings.TrimSuffix(stepLog.String(), "\n"), "\n")
-	require.Len(t, lines, 5, stepLog.String())
+	require.Len(t, lines, 6, stepLog.String())
 	assert.Equal(t, []string{"I run", "the tests."}, lines[:2])
 	assert.True(t, strings.HasPrefix(lines[2], "[Bash] npm test && echo xxx"), lines[2])
 	assert.NotContains(t, lines[2], "hunter2")
-	assert.Equal(t, []string{"[Bash] failed: Exit code 1", "  [Read] a.go"}, lines[3:])
+	assert.Equal(t, []string{"[Bash] failed: Exit code 1", "  [Read] a.go", "  It holds *******."}, lines[3:])
 }

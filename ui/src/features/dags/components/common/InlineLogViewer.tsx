@@ -17,6 +17,8 @@ type InlineLogViewerProps = StepLogSource & {
   live?: boolean;
   /** A few lines high, for a log beside other content. */
   compact?: boolean;
+  /** Told whether the reader is at the end of the log, or reads older lines. */
+  onFollowChange?: (following: boolean) => void;
 };
 
 /** How many lines the viewer shows. */
@@ -30,6 +32,7 @@ export function InlineLogViewer({
   stream,
   live = false,
   compact = false,
+  onFollowChange,
   ...source
 }: InlineLogViewerProps) {
   const {
@@ -81,6 +84,7 @@ export function InlineLogViewer({
             const { scrollTop, scrollHeight, clientHeight } = currentTarget;
             atEnd.current =
               scrollHeight - scrollTop - clientHeight <= END_THRESHOLD_PX;
+            onFollowChange?.(atEnd.current);
           }}
         >
           <pre className="font-mono text-xs text-foreground p-2">

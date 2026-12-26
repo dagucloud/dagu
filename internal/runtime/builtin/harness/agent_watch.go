@@ -73,8 +73,8 @@ func followLines(path string, exited <-chan struct{}, read func(line []byte) boo
 // serversUnreached follows the file at path, the stdout of the running CLI,
 // and reports whether the first line that watch reads as a report of the MCP
 // servers of the CLI does not give each of servers the status connected. It
-// returns false once exited is closed, or after maxInitWatchBytes with no such
-// line.
+// returns false once exited is closed, or after lines of maxInitWatchBytes with
+// no such line.
 func serversUnreached(path string, exited <-chan struct{}, servers []string, watch func(line []byte) (map[string]bool, bool)) bool {
 	unreached, watched := false, 0
 	followLines(path, exited, func(line []byte) bool {

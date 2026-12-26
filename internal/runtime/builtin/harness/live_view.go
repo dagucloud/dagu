@@ -40,13 +40,13 @@ type liveView struct {
 
 // newLiveView returns the live view of an attempt of cfg that writes to
 // stepLog, or nil when its CLI writes no events or the step chooses the form
-// of its stdout.
-func newLiveView(ctx context.Context, cfg providerConfig, stepLog io.Writer) *liveView {
+// of its stdout. It hides secrets, those of the attempt, and those of the run.
+func newLiveView(ctx context.Context, cfg providerConfig, stepLog io.Writer, secrets []string) *liveView {
 	if cfg.cli == nil || !cfg.cli.Live.Applies(cfg.flags) {
 		return nil
 	}
 	return &liveView{
-		live: cfg.cli.Live, stepLog: stepLog, masker: newStepMasker(ctx, runSecrets(ctx)),
+		live: cfg.cli.Live, stepLog: stepLog, masker: newStepMasker(ctx, append(runSecrets(ctx), secrets...)),
 		exited: make(chan struct{}), shown: make(chan struct{}),
 	}
 }
@@ -111,8 +111,10 @@ func (v *liveView) reply(spool *os.File) (*os.File, error) {
 	return text, nil
 }
 
-// show writes activity, after the message that waits.
+// show writes activity, after the message that waits. It hides secrets before
+// it cuts or indents the text, since the step log finds only whole ones.
 func (v *liveView) show(activity agentcli.Activity) {
+	activity.Text = v.masker.MaskString(activity.Text)
 	if activity.Kind == agentcli.ActivityReply && v.message != nil &&
 		strings.TrimSpace(v.message.Text) == strings.TrimSpace(activity.Text) {
 		v.message = nil
@@ -122,11 +124,11 @@ func (v *liveView) show(activity agentcli.Activity) {
 	case agentcli.ActivityMessage:
 		v.message = &activity
 	case agentcli.ActivityCall:
-		v.write(activity, strings.TrimSpace("["+activity.Tool+"] "+v.brief(activity.Text)))
+		v.write(activity, strings.TrimSpace("["+activity.Tool+"] "+brief(activity.Text)))
 	case agentcli.ActivityCallFailed:
-		v.write(activity, strings.TrimSpace("["+activity.Tool+"] failed: "+v.brief(activity.Text)))
+		v.write(activity, strings.TrimSpace("["+activity.Tool+"] failed: "+brief(activity.Text)))
 	case agentcli.ActivityNotice:
-		v.write(activity, v.brief(activity.Text))
+		v.write(activity, brief(activity.Text))
 	case agentcli.ActivityReply:
 	}
 }
@@ -152,10 +154,9 @@ func (v *liveView) write(activity agentcli.Activity, text string) {
 	_, _ = io.WriteString(v.stepLog, text+"\n")
 }
 
-// brief returns text on one line of at most maxActivityRunes characters. It
-// hides secrets before it cuts text, since the step log finds only whole ones.
-func (v *liveView) brief(text string) string {
-	line := []rune(strings.Join(strings.Fields(v.masker.MaskString(text)), " "))
+// brief returns text on one line of at most maxActivityRunes characters.
+func brief(text string) string {
+	line := []rune(strings.Join(strings.Fields(text), " "))
 	if len(line) <= maxActivityRunes {
 		return string(line)
 	}

@@ -5,6 +5,7 @@ package agentcli
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 
@@ -65,23 +66,28 @@ func TestClaudeText(t *testing.T) {
 	}
 	for name, tc := range map[string]struct{ stdout, want string }{
 		"Reply":      {start + result(`"subtype":"success","result":"All done.\n\nTwo lines."`), "All done.\n\nTwo lines.\n"},
+		"LineEnd":    {start + result(`"subtype":"success","result":"All done.\n"`), "All done.\n"},
 		"EmptyReply": {start + result(`"subtype":"success","result":""`), "\n"},
 		"Refused":    {start + result(`"subtype":"success","is_error":true,"api_error_status":401,"result":"Invalid API key"`), "Invalid API key\n"},
 		"MaxTurns": {start + result(`"subtype":"error_max_turns","is_error":true,"errors":["Reached maximum number of turns (2)"]`),
 			"Error: Reached maximum number of turns (2)\n"},
-		"LastReply":    {start + result(`"subtype":"success","result":"one"`) + result(`"subtype":"success","result":"two"`), "two\n"},
-		"Killed":       {start, ""},
-		"NewerEvent":   {start + `{"type":"heartbeat"}` + "\n" + result(`"subtype":"success","result":"ok"`), "ok\n"},
-		"Wrapper":      {"Loading\n\n" + start + result(`"subtype":"success","result":"ok"`), "Loading\n\nok\n"},
-		"WrapperAfter": {start + result(`"subtype":"success","result":"ok"`) + "bye", "bye\nok\n"},
-		"Text":         {"plain\n\n  text", "plain\n\n  text"},
-		"JSONOfOther":  {`{"type":"report","ok":true}` + "\n", `{"type":"report","ok":true}` + "\n"},
-		"Empty":        {"", ""},
+		"FailedStart":    {result(`"subtype":"error_during_execution","is_error":true,"errors":["No conversation found"]`), "Error: No conversation found\n"},
+		"LastReply":      {start + result(`"subtype":"success","result":"one"`) + result(`"subtype":"success","result":"two"`), "two\n"},
+		"Killed":         {start, ""},
+		"NewerEvent":     {start + `{"type":"heartbeat"}` + "\n" + result(`"subtype":"success","result":"ok"`), "ok\n"},
+		"Wrapper":        {"Loading\n\n" + start + result(`"subtype":"success","result":"ok"`), "Loading\n\nok\n"},
+		"WrapperAfter":   {start + result(`"subtype":"success","result":"ok"`) + "bye", "bye\nok\n"},
+		"Text":           {"plain\n\n  text", "plain\n\n  text"},
+		"JSONOfOther":    {`{"type":"report","ok":true}` + "\n", `{"type":"report","ok":true}` + "\n"},
+		"SessionOfOther": {`{"type":"report","session_id":"s"}` + "\n", `{"type":"report","session_id":"s"}` + "\n"},
+		"Empty":          {"", ""},
 	} {
 		var out bytes.Buffer
 		require.NoError(t, claudeText(strings.NewReader(tc.stdout), &out), name)
 		assert.Equal(t, tc.want, out.String(), name)
 	}
+	long := strings.NewReader(strings.Repeat("a", maxStreamLine+1))
+	assert.ErrorContains(t, claudeText(long, io.Discard), "over the limit of 64 MiB", "an output that is not read is an error")
 }
 
 // A step that chooses the form of the stdout of its CLI keeps it.

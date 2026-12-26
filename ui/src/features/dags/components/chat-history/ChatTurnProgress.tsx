@@ -109,6 +109,7 @@ function StreamedReply({ dagRun, stepName }: TurnOutputProps) {
 function TurnLog({ dagRun, stepName }: TurnOutputProps) {
   const { ts } = useI18n();
   const [open, setOpen] = useState(true);
+  const [following, setFollowing] = useState(true);
   const source = {
     dagName: dagRun.name,
     dagRunId: dagRun.dagRunId,
@@ -118,6 +119,7 @@ function TurnLog({ dagRun, stepName }: TurnOutputProps) {
   const stream = useDefaultStream(source, {
     enabled: open,
     live: true,
+    held: !following,
     tail: INLINE_TAIL_LINES,
   });
   return (
@@ -130,7 +132,13 @@ function TurnLog({ dagRun, stepName }: TurnOutputProps) {
       </summary>
       {open && (
         <div className="mt-2">
-          <InlineLogViewer {...source} stream={stream} live compact />
+          <InlineLogViewer
+            {...source}
+            stream={stream}
+            live
+            compact
+            onFollowChange={setFollowing}
+          />
         </div>
       )}
     </details>

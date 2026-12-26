@@ -128,20 +128,21 @@ func (e *claudeEvent) reply() string {
 }
 
 // claudeText is the Text of claude. Without --output-format, claude writes the
-// text of its last result message and a line end.
+// text of its last result message, and a line end when the text has none.
 func claudeText(stdout io.Reader, w io.Writer) error {
 	out := bufio.NewWriter(w)
 	var result *claudeEvent
-	// Every event has a session, and what follows the first one can be a
-	// newer event without.
+	// A stream starts with an event of the system, or with the result of a
+	// start that failed. What follows can be an event of any type.
 	streaming := false
 	// The line end of a plain line comes with the next line, since the last
 	// line can have none, and unended tells that a text waits for one.
 	lineEnd, unended := "", false
+	dropped := false
 	err := eachLine(stdout, func(line []byte) {
 		_, _ = out.WriteString(lineEnd)
 		lineEnd, unended = "", false
-		if event, ok := parseClaudeEvent(line); ok && event.Type != "" && (streaming || event.SessionID != "") {
+		if event, ok := parseClaudeEvent(line); ok && event.Type != "" && (streaming || event.startsStream()) {
 			streaming = true
 			if event.Type == "result" {
 				result = event
@@ -150,7 +151,7 @@ func claudeText(stdout io.Reader, w io.Writer) error {
 		}
 		_, _ = out.Write(line)
 		lineEnd, unended = "\n", len(line) > 0
-	}, func() {})
+	}, func() { dropped = true })
 	if err != nil {
 		return err
 	}
@@ -158,7 +159,19 @@ func claudeText(stdout io.Reader, w io.Writer) error {
 		if unended {
 			_, _ = out.WriteString(lineEnd)
 		}
-		_, _ = out.WriteString(result.reply() + "\n")
+		reply := result.reply()
+		_, _ = out.WriteString(reply)
+		if !strings.HasSuffix(reply, "\n") {
+			_ = out.WriteByte('\n')
+		}
+	} else if dropped {
+		return fmt.Errorf("a line is over the limit of %d MiB", maxStreamLine>>20)
 	}
 	return out.Flush()
+}
+
+// startsStream reports whether e can be the first event of a stream, and not
+// the JSON of another program.
+func (e *claudeEvent) startsStream() bool {
+	return e.SessionID != "" && (e.Type == "system" || e.Type == "result")
 }

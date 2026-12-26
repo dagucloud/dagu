@@ -106,6 +106,9 @@ type Props = {
 type ContentProps = Props & {
   /** Switches the shown stream; absent when the caller owns the stream. */
   onStreamChange?: (stream: Stream) => void;
+  /** Whether a running step shows new output: the state of the LIVE button. */
+  localLiveMode: boolean;
+  setLocalLiveMode: (live: boolean) => void;
 };
 
 /**
@@ -144,11 +147,14 @@ function StepLogStreams(props: Props) {
     setSelectedStream(props.stream);
   }
   const chosenStream = ownsStream ? props.stream : selectedStream;
+  const isActive = isActiveNodeStatus(props.status ?? props.node?.status);
+  const [liveMode, setLiveMode] = useState(isActive);
+  useEffect(() => setLiveMode(isActive), [isActive]);
   const [held, setHeld] = useState(false);
   const defaultStream = useDefaultStream(props, {
     enabled: chosenStream === undefined,
-    live: isActiveNodeStatus(props.status ?? props.node?.status),
-    held,
+    live: isActive && liveMode,
+    held: held || (isActive && !liveMode),
   });
   const stream = chosenStream ?? defaultStream;
   const { onStreamShown, onFollowTailChange } = props;
@@ -172,6 +178,8 @@ function StepLogStreams(props: Props) {
       stream={stream}
       onStreamChange={ownsStream ? undefined : showStream}
       onFollowTailChange={changeFollowTail}
+      localLiveMode={liveMode}
+      setLocalLiveMode={setLiveMode}
     />
   );
 }
@@ -191,6 +199,8 @@ function StepLogContent({
   onStreamChange,
   pageView = true,
   toolbarExtra,
+  localLiveMode,
+  setLocalLiveMode,
 }: ContentProps) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
@@ -211,7 +221,6 @@ function StepLogContent({
   const showNavigation = !controlledFollowTail || navigationOpen;
   const isActive = isActiveNodeStatus(status ?? node?.status);
 
-  const [localLiveMode, setLocalLiveMode] = useState(isActive);
   const [localFollowing, setLocalFollowing] = useState(true);
   const following = followTail ?? localFollowing;
   const liveMode = controlledFollowTail || localLiveMode;
@@ -236,12 +245,6 @@ function StepLogContent({
     setCurrentPage(1);
     setLocalFollowing(true);
   }
-
-  useEffect(() => {
-    if (!isActive) {
-      setLocalLiveMode(false);
-    }
-  }, [isActive]);
 
   const isInitialLoad = useRef(true);
   const navigationTimeoutRef = useRef<NodeJS.Timeout | null>(null);

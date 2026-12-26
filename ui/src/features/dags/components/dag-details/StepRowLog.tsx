@@ -18,7 +18,8 @@ type Props = {
   node: components['schemas']['Node'];
   /** The stream to open with; without it, the one that has content. */
   initialStream?: Stream;
-  onOpenFullView: (stream: Stream) => void;
+  /** Given the stream that the reader chose, if any. */
+  onOpenFullView: (stream?: Stream) => void;
 };
 
 /** The log below a row of the steps table. */
@@ -31,11 +32,13 @@ export function StepRowLog({
   onOpenFullView,
 }: Props) {
   const [chosen, setChosen] = useState(initialStream);
+  const [following, setFollowing] = useState(true);
   const source = { dagName, dagRunId, stepName: node.step.name, dagRun };
   const live = isActiveNodeStatus(node.status);
   const defaultStream = useDefaultStream(source, {
     enabled: chosen === undefined,
     live,
+    held: !following,
     tail: INLINE_TAIL_LINES,
   });
   const stream = chosen ?? defaultStream;
@@ -76,7 +79,7 @@ export function StepRowLog({
           <button
             onClick={(e) => {
               e.stopPropagation();
-              onOpenFullView(stream);
+              onOpenFullView(chosen);
             }}
             className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-primary hover:text-primary transition-colors"
             title="Open in full modal"
@@ -90,7 +93,12 @@ export function StepRowLog({
       </div>
 
       {/* Simple inline log viewer - no controls */}
-      <InlineLogViewer {...source} stream={stream} live={live} />
+      <InlineLogViewer
+        {...source}
+        stream={stream}
+        live={live}
+        onFollowChange={setFollowing}
+      />
     </div>
   );
 }

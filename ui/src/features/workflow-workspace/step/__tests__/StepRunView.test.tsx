@@ -809,7 +809,6 @@ describe('StepRunView facts', () => {
 
     expect(dock.openStep).toHaveBeenCalledWith({
       step: 'each',
-      stream: 'stdout',
       foreach: { item: '1', bodyStep: 'body' },
     });
     expect(screen.queryByTestId('step-log-mount')).not.toBeInTheDocument();

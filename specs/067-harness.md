@@ -517,7 +517,12 @@ Model request failed (429 rate_limit): retry 1 of 10 in 2.4s
 
 The step's stdout holds what it holds without the progress: the text of the
 reply. So `output`, `output_schema`, the next step, and a conversation get the
-same text, and it arrives when the agent ends.
+same text, and it arrives when the agent ends. When the agent ends without a
+reply, as at `--max-turns`, the text is the reason that `claude` gives.
+
+A `fail_on.output` pattern also matches the progress, since it matches the
+step's stderr. To match the reply alone, set `output-format: text`, which turns
+the progress off.
 
 For this, Dagu passes `claude` `--output-format stream-json --verbose` before
 its other arguments and turns the events back into the text. An attempt with an
