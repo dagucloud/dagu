@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package owner
+package platform
 
 import (
 	"context"
@@ -177,7 +177,7 @@ func TestStartDamagedCopy(t *testing.T) {
 		copies:   filepath.Dir(dir),
 		held:     &heldCopy{dir: dir, programs: copyAt(dir), lock: newLock(filepath.Join(dir, useLockFile))},
 	}
-	_, err := k.start(context.Background(), machineConfig{})
+	_, err := k.Start(context.Background(), Config{})
 	require.ErrorContains(t, err, "Dagu makes it again")
-	assert.Equal(t, err, withCheck(k, err))
+	assert.Equal(t, err, WithCheck(k, err))
 }

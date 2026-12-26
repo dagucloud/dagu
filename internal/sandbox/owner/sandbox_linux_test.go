@@ -17,9 +17,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/gvisor"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 )
 
 // What the cases of sandbox_test.go expect of gVisor.
@@ -70,7 +73,7 @@ func guestTests(t *testing.T) string {
 func hostShares(t *testing.T, dir string) int {
 	t.Helper()
 	var pids []int
-	for _, pid := range processes(owner.OwnerCommand) {
+	for _, pid := range processes(ownerwire.Command) {
 		if opensIn(pid, dir) {
 			pids = append(pids, pid)
 		}
@@ -221,7 +224,7 @@ func TestUpgradedPrograms(t *testing.T) {
 	kill9(t, runsc[0])
 	// The owner starts the sandbox again for the next command once it saw
 	// the end, which it then records.
-	eventually(t, 10*time.Second, func() bool { return listed(t, "upgraded").State == owner.StateStopped },
+	eventually(t, 10*time.Second, func() bool { return listed(t, "upgraded").State == storage.StateStopped },
 		"the owner saw the end of the sandbox")
 	mustSh(t, sb, "echo kept > /root/file")
 	closeAndSave(t, sb, dir)
@@ -230,7 +233,7 @@ func TestUpgradedPrograms(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	_, err := owner.Open(ctx, host, req)
+	_, err := client.Open(ctx, host, req)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "this host cannot start a sandbox:\n- dagu runs sandboxes only with the programs of its own release")
 }
@@ -361,7 +364,7 @@ func TestFailedSaveStop(t *testing.T) {
 
 	err := owner.StopAndWait(context.Background(), host, defaultNamespace, "failed-save-stop")
 	require.ErrorContains(t, err, "the sandbox stopped, but Dagu could not save its files")
-	assert.Equal(t, owner.StateStopped, listed(t, "failed-save-stop").State)
+	assert.Equal(t, storage.StateStopped, listed(t, "failed-save-stop").State)
 	eventually(t, time.Minute, func() bool { return len(owners(dir)) == 0 }, "the owner ended")
 	require.NoError(t, os.Remove(saves))
 	require.NoError(t, os.Rename(saves+".away", saves))
@@ -402,7 +405,7 @@ func failSave(t *testing.T, name string) {
 
 // closeAndSave ends the lease of sb on the sandbox in dir, and waits until
 // the idle sandbox saved its files.
-func closeAndSave(t *testing.T, sb *owner.Sandbox, dir string) {
+func closeAndSave(t *testing.T, sb *client.Sandbox, dir string) {
 	t.Helper()
 	link := filepath.Join(dir, "sandbox", "saved")
 	before, _ := os.Readlink(link)

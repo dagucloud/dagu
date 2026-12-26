@@ -3,7 +3,7 @@
 
 //go:build linux || darwin
 
-package owner_test
+package storage_test
 
 import (
 	"context"
@@ -14,8 +14,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 )
+
+// defaultNamespace is the namespace that every host has.
+var defaultNamespace = storage.Namespace{Name: "default"}
 
 // A CLI has a sign-in for a namespace while its folder, which only the user
 // of Dagu can open, holds each file of its credential as a regular file; a
@@ -25,11 +28,11 @@ import (
 // folders.
 func TestSignIns(t *testing.T) {
 	ctx := context.Background()
-	host := owner.Host{Dir: t.TempDir()}
-	ops := owner.Namespace{ID: "0b3a8e0e-6f0b-4c47-9d64-1f1f7c1a2b3c", Name: "ops"}
-	signedIn := func(ns owner.Namespace) map[string]bool {
+	host := storage.Host{Dir: t.TempDir()}
+	ops := storage.Namespace{ID: "0b3a8e0e-6f0b-4c47-9d64-1f1f7c1a2b3c", Name: "ops"}
+	signedIn := func(ns storage.Namespace) map[string]bool {
 		t.Helper()
-		list, err := owner.SignIns(host, ns)
+		list, err := storage.SignIns(host, ns)
 		require.NoError(t, err)
 		got := map[string]bool{}
 		for _, in := range list {
@@ -39,7 +42,7 @@ func TestSignIns(t *testing.T) {
 	}
 	assert.Equal(t, map[string]bool{"claude": false, "codex": false}, signedIn(defaultNamespace))
 
-	claude, err := owner.SignInDir(host, defaultNamespace, "claude")
+	claude, err := storage.SignInDir(host, defaultNamespace, "claude")
 	require.NoError(t, err)
 	info, err := os.Stat(claude)
 	require.NoError(t, err)
@@ -52,25 +55,25 @@ func TestSignIns(t *testing.T) {
 	assert.Equal(t, map[string]bool{"claude": true, "codex": false}, signedIn(defaultNamespace))
 	assert.False(t, signedIn(ops)["claude"], "another namespace")
 
-	require.ErrorIs(t, owner.SignOut(ctx, host, defaultNamespace, "codex"), owner.ErrNotFound)
-	require.NoError(t, owner.SignOut(ctx, host, defaultNamespace, "claude"))
+	require.ErrorIs(t, storage.SignOut(ctx, host, defaultNamespace, "codex"), storage.ErrNotFound)
+	require.NoError(t, storage.SignOut(ctx, host, defaultNamespace, "claude"))
 	assert.NoDirExists(t, claude)
-	codex, err := owner.SignInDir(host, defaultNamespace, "codex")
+	codex, err := storage.SignInDir(host, defaultNamespace, "codex")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(codex, "auth.json.lock"), nil, 0o600))
-	require.ErrorIs(t, owner.SignOut(ctx, host, defaultNamespace, "codex"), owner.ErrNotFound)
+	require.ErrorIs(t, storage.SignOut(ctx, host, defaultNamespace, "codex"), storage.ErrNotFound)
 	assert.NoDirExists(t, codex, "sign-out deletes a folder without a sign-in too")
-	_, err = owner.SignInDir(host, defaultNamespace, "gemini")
-	require.ErrorIs(t, err, owner.ErrNoSignIn)
-	require.ErrorIs(t, owner.SignOut(ctx, host, defaultNamespace, "goose"), owner.ErrNoSignIn)
+	_, err = storage.SignInDir(host, defaultNamespace, "gemini")
+	require.ErrorIs(t, err, storage.ErrNoSignIn)
+	require.ErrorIs(t, storage.SignOut(ctx, host, defaultNamespace, "goose"), storage.ErrNoSignIn)
 
-	codex, err = owner.SignInDir(host, ops, "codex")
+	codex, err = storage.SignInDir(host, ops, "codex")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(codex, "auth.json"), []byte("{}"), 0o600))
 	assert.True(t, signedIn(ops)["codex"])
-	require.NoError(t, owner.DeleteSignIns(ctx, host, ops))
+	require.NoError(t, storage.DeleteSignIns(ctx, host, ops))
 	assert.NoDirExists(t, filepath.Join(host.Dir, "sign-ins", ops.ID))
-	require.NoError(t, owner.DeleteSignIns(ctx, host, ops), "a namespace without sign-ins")
+	require.NoError(t, storage.DeleteSignIns(ctx, host, ops), "a namespace without sign-ins")
 }
 
 // A pending sign-in starts in an empty folder of its own. Its end puts the
@@ -80,21 +83,21 @@ func TestSignIns(t *testing.T) {
 // sign-in as it was. A sign-out meanwhile leaves it nothing to keep. Each
 // end deletes the folder.
 func TestPendingSignIn(t *testing.T) {
-	host := owner.Host{Dir: t.TempDir()}
-	start := func() *owner.PendingSignIn {
+	host := storage.Host{Dir: t.TempDir()}
+	start := func() *storage.PendingSignIn {
 		t.Helper()
-		pending, err := owner.StartSignIn(host, defaultNamespace, "codex")
+		pending, err := storage.StartSignIn(host, defaultNamespace, "codex")
 		require.NoError(t, err)
 		entries, err := os.ReadDir(pending.Dir)
 		require.NoError(t, err)
 		require.Empty(t, entries)
 		return pending
 	}
-	write := func(pending *owner.PendingSignIn, credential string) {
+	write := func(pending *storage.PendingSignIn, credential string) {
 		t.Helper()
 		require.NoError(t, os.WriteFile(filepath.Join(pending.Dir, "auth.json"), []byte(credential), 0o600))
 	}
-	end := func(pending *owner.PendingSignIn) bool {
+	end := func(pending *storage.PendingSignIn) bool {
 		t.Helper()
 		signedIn, err := pending.End()
 		require.NoError(t, err)
@@ -133,10 +136,10 @@ func TestPendingSignIn(t *testing.T) {
 
 	signedOut := start()
 	write(signedOut, "signed out")
-	require.NoError(t, owner.SignOut(context.Background(), host, defaultNamespace, "codex"))
+	require.NoError(t, storage.SignOut(context.Background(), host, defaultNamespace, "codex"))
 	assert.False(t, end(signedOut))
 	assert.NoDirExists(t, dir)
 
-	_, err = owner.StartSignIn(host, defaultNamespace, "gemini")
-	require.ErrorIs(t, err, owner.ErrNoSignIn)
+	_, err = storage.StartSignIn(host, defaultNamespace, "gemini")
+	require.ErrorIs(t, err, storage.ErrNoSignIn)
 }

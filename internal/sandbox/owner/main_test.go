@@ -24,8 +24,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 )
 
 // The tests of this package run real sandboxes; the documentation of the
@@ -53,10 +56,10 @@ var (
 )
 
 // host is the host of every test, which shares its images.
-var host owner.Host
+var host storage.Host
 
 // defaultNamespace is the namespace of the named sandboxes of the tests.
-var defaultNamespace = owner.Namespace{Name: "default"}
+var defaultNamespace = storage.Namespace{Name: "default"}
 
 func TestMain(m *testing.M) {
 	owner.SetIdleTimeout(testIdle)
@@ -64,7 +67,7 @@ func TestMain(m *testing.M) {
 	owner.SetDefaultImage(alpine)
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case owner.OwnerCommand:
+		case ownerwire.Command:
 			if err := owner.Serve(os.Stdin, os.Stdout); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
@@ -73,7 +76,7 @@ func TestMain(m *testing.M) {
 		case clientMode:
 			os.Exit(clientMain())
 		case checkMode:
-			if err := owner.Check(owner.Host{Dir: os.Args[2]}); err != nil {
+			if err := client.Check(storage.Host{Dir: os.Args[2]}); err != nil {
 				fmt.Println(err)
 				os.Exit(1)
 			}
@@ -94,7 +97,7 @@ func TestMain(m *testing.M) {
 	}
 	// The saves of these tests stay far below the disk limit, so that Dagu
 	// deletes no sandbox for space while a test still needs it.
-	host = owner.Host{Dir: dir, MaxRunning: 4, MaxMemory: 8 << 30, MaxDisk: 16 << 30, KeepUnused: time.Hour}
+	host = storage.Host{Dir: dir, MaxRunning: 4, MaxMemory: 8 << 30, MaxDisk: 16 << 30, KeepUnused: time.Hour}
 	code := m.Run()
 	// Owners end once their sandboxes are idle.
 	if err := awaitNoOwner(dir, 2*time.Minute); err != nil {
@@ -119,13 +122,13 @@ func requireHost(t *testing.T) {
 	if os.Getenv("DAGU_SANDBOX_TEST") == "" {
 		t.Skip("set DAGU_SANDBOX_TEST to run real sandboxes")
 	}
-	require.NoError(t, owner.Check(host))
+	require.NoError(t, client.Check(host))
 }
 
 // named returns the request of a step for the sandbox name, with the
 // defaults of Spec 117 but a smaller disk.
-func named(name string) owner.Request {
-	return owner.Request{
+func named(name string) client.Request {
+	return client.Request{
 		Namespace: defaultNamespace,
 		Sandbox:   ir.Sandbox{Name: name, Image: alpine, CPUs: 2, Memory: 1 << 30, Disk: 256 << 20},
 		Log:       io.Discard,
@@ -137,30 +140,30 @@ func namedDir(name string) string {
 	return filepath.Join(host.Dir, "named", "default", name)
 }
 
-func open(t *testing.T, req owner.Request) *owner.Sandbox {
+func open(t *testing.T, req client.Request) *client.Sandbox {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	sb, err := owner.Open(ctx, host, req)
+	sb, err := client.Open(ctx, host, req)
 	require.NoError(t, err)
 	return sb
 }
 
 // writable returns the shares of paths that a command can change.
-func writable(paths []string) []owner.Share {
-	shares := make([]owner.Share, len(paths))
+func writable(paths []string) []client.Share {
+	shares := make([]client.Share, len(paths))
 	for i, path := range paths {
-		shares[i] = owner.Share{Path: path}
+		shares[i] = client.Share{Path: path}
 	}
 	return shares
 }
 
 // sh runs script with /bin/sh in sb, and returns its output.
-func sh(t *testing.T, sb *owner.Sandbox, script string, shares ...string) (string, error) {
+func sh(t *testing.T, sb *client.Sandbox, script string, shares ...string) (string, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd, err := sb.Command(ctx, owner.Access{Shares: writable(shares)}, "/bin/sh", "-c", script)
+	cmd, err := sb.Command(ctx, client.Access{Shares: writable(shares)}, "/bin/sh", "-c", script)
 	if err != nil {
 		return "", err
 	}
@@ -176,7 +179,7 @@ func sh(t *testing.T, sb *owner.Sandbox, script string, shares ...string) (strin
 
 // mustSh runs script, which must succeed, and returns its output without
 // the final newline.
-func mustSh(t *testing.T, sb *owner.Sandbox, script string, shares ...string) string {
+func mustSh(t *testing.T, sb *client.Sandbox, script string, shares ...string) string {
 	t.Helper()
 	out, err := sh(t, sb, script, shares...)
 	require.NoError(t, err, out)
@@ -199,7 +202,7 @@ func awaitNoOwner(dir string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
 		var left []int
-		for _, pid := range processes(owner.OwnerCommand) {
+		for _, pid := range processes(ownerwire.Command) {
 			if opensIn(pid, dir) {
 				left = append(left, pid)
 			}
@@ -214,20 +217,20 @@ func awaitNoOwner(dir string, timeout time.Duration) error {
 	}
 }
 
-// client is the configuration of a test binary in clientMode.
-type client struct {
-	Host    owner.Host
-	Request owner.Request
+// clientConfig is the configuration of a test binary in clientMode.
+type clientConfig struct {
+	Host    storage.Host
+	Request client.Request
 	Script  string
 }
 
 // startClient runs the test binary as a step's Dagu process that runs
 // script in the sandbox of req on h, and returns once the script printed
 // its first line.
-func startClient(t *testing.T, h owner.Host, req owner.Request, script string) *exec.Cmd {
+func startClient(t *testing.T, h storage.Host, req client.Request, script string) *exec.Cmd {
 	t.Helper()
 	req.Log = nil
-	config, err := json.Marshal(client{Host: h, Request: req, Script: script})
+	config, err := json.Marshal(clientConfig{Host: h, Request: req, Script: script})
 	require.NoError(t, err)
 	cmd := exec.Command(os.Args[0], clientMode)
 	cmd.Stdin = bytes.NewReader(config)
@@ -246,20 +249,20 @@ func startClient(t *testing.T, h owner.Host, req owner.Request, script string) *
 }
 
 func clientMain() int {
-	var c client
+	var c clientConfig
 	if err := json.NewDecoder(os.Stdin).Decode(&c); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
 	c.Request.Log = os.Stderr
 	ctx := context.Background()
-	sb, err := owner.Open(ctx, c.Host, c.Request)
+	sb, err := client.Open(ctx, c.Host, c.Request)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
 	defer func() { _ = sb.Close() }()
-	cmd, err := sb.Command(ctx, owner.Access{}, "/bin/sh", "-c", c.Script)
+	cmd, err := sb.Command(ctx, client.Access{}, "/bin/sh", "-c", c.Script)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2

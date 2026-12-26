@@ -3,7 +3,7 @@
 
 //go:build linux || darwin
 
-package owner_test
+package storage_test
 
 import (
 	"sync"
@@ -12,14 +12,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 )
 
 // The processes that share a folder of sandboxes get one ID for it, also
 // when they ask at once, and keep it; another folder has another ID.
 func TestHostID(t *testing.T) {
 	t.Parallel()
-	shared := owner.Host{Dir: t.TempDir()}
+	shared := storage.Host{Dir: t.TempDir()}
 	ids := make([]string, 8)
 	var wg sync.WaitGroup
 	for i := range ids {
@@ -33,11 +33,11 @@ func TestHostID(t *testing.T) {
 	for _, id := range ids {
 		assert.Equal(t, ids[0], id)
 	}
-	again, err := owner.Host{Dir: shared.Dir, MaxRunning: 1}.ID()
+	again, err := storage.Host{Dir: shared.Dir, MaxRunning: 1}.ID()
 	require.NoError(t, err)
 	assert.Equal(t, ids[0], again)
 
-	other, err := owner.Host{Dir: t.TempDir()}.ID()
+	other, err := storage.Host{Dir: t.TempDir()}.ID()
 	require.NoError(t, err)
 	assert.NotEqual(t, ids[0], other)
 }

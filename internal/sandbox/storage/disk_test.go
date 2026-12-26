@@ -3,7 +3,7 @@
 
 //go:build linux || darwin
 
-package owner
+package storage
 
 import (
 	"context"
@@ -51,13 +51,13 @@ func TestCleanupExpires(t *testing.T) {
 	holdBuild(t, host, buildHeld, old)
 
 	s := testSpace(t, host, testLimits)
-	require.NoError(t, withDiskLock(context.Background(), host, func() error { return s.cleanup(context.Background()) }))
+	require.NoError(t, s.Cleanup(context.Background()))
 
 	assert.NoDirExists(t, unused)
 	for _, dir := range []string{kept, inUse, recent, run} {
 		assert.DirExists(t, dir)
 	}
-	assert.ElementsMatch(t, []digest.Digest{imgKept, imgRun, imgNew}, digests(t, s.images))
+	assert.ElementsMatch(t, []digest.Digest{imgKept, imgRun, imgNew}, digests(t, s.Images))
 	assert.ElementsMatch(t, []string{buildHeld, buildNew}, builds(t, host))
 }
 
@@ -75,19 +75,19 @@ func TestFit(t *testing.T) {
 	older := addBox(t, host, "older", imgB, 10*mib, now.Add(-2*time.Minute))
 	newer := addBox(t, host, "newer", imgB, 10*mib, now.Add(-time.Minute))
 	s := testSpace(t, host, testLimits)
-	images := imageSizes(t, s.images)
-	u, err := s.usage("")
+	images := imageSizes(t, s.Images)
+	u, err := s.Usage(Box{})
 	require.NoError(t, err)
 	require.Equal(t, images[imgA]+images[imgB]+images[imgNew]+20*mib, u.total)
 
 	// Without imgA and the older sandbox, the space in use is below.
-	s.limits.MaxDisk = images[imgB] + images[imgNew] + 10*mib + 1
-	require.NoError(t, s.fit(context.Background(), u, imgNew))
+	s.Limits.MaxDisk = images[imgB] + images[imgNew] + 10*mib + 1
+	require.NoError(t, s.Fit(context.Background(), u, imgNew))
 
-	assert.ElementsMatch(t, []digest.Digest{imgB, imgNew}, digests(t, s.images))
+	assert.ElementsMatch(t, []digest.Digest{imgB, imgNew}, digests(t, s.Images))
 	assert.NoDirExists(t, older)
 	assert.DirExists(t, newer)
-	assert.Equal(t, s.limits.MaxDisk-1, u.total)
+	assert.Equal(t, s.Limits.MaxDisk-1, u.total)
 }
 
 // Images that no sandbox needs and builds of agent CLIs go together, in the
@@ -104,24 +104,24 @@ func TestFitBuilds(t *testing.T) {
 	imgB := addImage(t, host, "b")
 	ageImage(t, host, imgB, now.Add(-time.Minute))
 	s := testSpace(t, host, testLimits)
-	u, err := s.usage("")
+	u, err := s.Usage(Box{})
 	require.NoError(t, err)
 	sizes := map[string]int64{}
 	for _, b := range u.builds {
 		sizes[b.SHA256] = b.Size
 	}
-	images := imageSizes(t, s.images)
+	images := imageSizes(t, s.Images)
 	total := sizes[held] + sizes[buildA] + images[imgA] + sizes[buildB] + images[imgB]
 	require.Equal(t, total, u.total)
 
 	// Without the build and the image used the longest ago but for the held
 	// build, the space in use is below.
-	s.limits.MaxDisk = total - sizes[buildA] - images[imgA] + 1
-	require.NoError(t, s.fit(context.Background(), u, ""))
+	s.Limits.MaxDisk = total - sizes[buildA] - images[imgA] + 1
+	require.NoError(t, s.Fit(context.Background(), u, ""))
 
-	assert.Equal(t, []digest.Digest{imgB}, digests(t, s.images))
+	assert.Equal(t, []digest.Digest{imgB}, digests(t, s.Images))
 	assert.ElementsMatch(t, []string{held, buildB}, builds(t, host))
-	assert.Equal(t, s.limits.MaxDisk-1, u.total)
+	assert.Equal(t, s.Limits.MaxDisk-1, u.total)
 }
 
 // When the space in use stays over max_disk, the error names the limit and
@@ -140,62 +140,24 @@ func TestFitFull(t *testing.T) {
 	lim := testLimits
 	lim.MaxDisk = 50 * mib
 	s := testSpace(t, host, lim)
-	s.ns = created
-	u, err := s.usage("")
+	s.Namespace = created
+	u, err := s.Usage(Box{})
 	require.NoError(t, err)
 
-	err = s.fit(context.Background(), u, imgNew)
+	err = s.Fit(context.Background(), u, imgNew)
 	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB: Dagu deleted each image that neither a sandbox nor the new sandbox needs, each build of an agent CLI that no step or shell uses, and each stopped named sandbox in which no person opened a shell. "+
 		"Only a person can delete the named sandboxes of this namespace in which a person opened a shell: shell (100.0 MiB). "+
 		"Named sandboxes of other namespaces in which a person opened a shell, which only a person can delete, take 60.0 MiB")
-	assert.ElementsMatch(t, []digest.Digest{img, imgNew}, digests(t, s.images))
+	assert.ElementsMatch(t, []digest.Digest{img, imgNew}, digests(t, s.Images))
 
-	s.ns = Namespace{Name: "default"}
-	err = s.fit(context.Background(), u, img)
+	s.Namespace = Namespace{Name: "default"}
+	err = s.Fit(context.Background(), u, img)
 	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB: Dagu deleted each image that no sandbox needs, each build of an agent CLI that no step or shell uses, and each stopped named sandbox in which no person opened a shell. "+
 		"Named sandboxes of other namespaces in which a person opened a shell, which only a person can delete, take 160.0 MiB")
 	assert.NotContains(t, err.Error(), "shell (")
 	assert.DirExists(t, ownKept)
 	assert.DirExists(t, otherKept)
-	assert.Equal(t, []digest.Digest{img}, digests(t, s.images))
-}
-
-// A step that makes a sandbox first brings the space in use below
-// max_disk. The stored image of the step stays, although no sandbox needs
-// it and a step used it the longest ago.
-func TestMakeFits(t *testing.T) {
-	host := tempDir(t)
-	imgOld, imgNew := addImage(t, host, "old"), addImage(t, host, "new")
-	ageImage(t, host, imgOld, time.Now().Add(-time.Minute))
-	ageImage(t, host, imgNew, time.Now().Add(-30*time.Minute))
-	idle := addBox(t, host, "idle", imgOld, 10*mib, time.Now())
-	lim := testLimits
-	lim.MaxDisk = imageSizes(t, testSpace(t, host, lim).images)[imgNew] + 1
-	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
-
-	conn, err := askTestLease(o.cfg.Dir, imageSettings(imgNew), lim, io.Discard)
-	require.NoError(t, err)
-	require.NoError(t, conn.Close())
-	assert.NoDirExists(t, idle)
-	assert.Equal(t, []digest.Digest{imgNew}, digests(t, testSpace(t, host, lim).images))
-}
-
-// When the space in use stays over max_disk, the step that makes a sandbox
-// fails, and its error names the limit and the sandboxes that only a person
-// can delete.
-func TestMakeFull(t *testing.T) {
-	host := tempDir(t)
-	img := addImage(t, host, "a")
-	kept := addBox(t, host, "shell", img, 100*mib, time.Now())
-	require.NoError(t, os.WriteFile(filepath.Join(kept, keptFile), nil, fileMode))
-	lim := testLimits
-	lim.MaxDisk = 50 * mib
-	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
-
-	_, err := askTestLease(o.cfg.Dir, imageSettings(img), lim, io.Discard)
-	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB")
-	require.ErrorContains(t, err, "Only a person can delete the named sandboxes of this namespace in which a person opened a shell: shell (100.0 MiB)")
-	assert.NoFileExists(t, filepath.Join(o.cfg.Dir, settingsFile), "no sandbox was made")
+	assert.Equal(t, []digest.Digest{img}, digests(t, s.Images))
 }
 
 // Before Dagu downloads a build of an agent CLI, it brings the space in
@@ -206,13 +168,13 @@ func TestFetchCLI(t *testing.T) {
 	addBuild(t, host, "old", time.Now().Add(-time.Minute))
 	img := addImage(t, host, "a")
 	h := Host{Dir: host, MaxRunning: 1, MaxMemory: 1 << 30, KeepUnused: time.Hour}
-	h.MaxDisk = imageSizes(t, testSpace(t, host, testLimits).images)[img] + 1
+	h.MaxDisk = imageSizes(t, testSpace(t, host, testLimits).Images)[img] + 1
 
 	b := agentcli.Build{URL: "http://localhost/agent", SHA256: digest.FromString("new").Encoded()}
 	_, err := FetchCLI(context.Background(), h, Namespace{Name: "default"}, "agent", "1.0", b, io.Discard)
 	require.ErrorContains(t, err, "is not an HTTPS address")
 	assert.Empty(t, builds(t, host))
-	assert.Equal(t, []digest.Digest{img}, digests(t, testSpace(t, host, testLimits).images))
+	assert.Equal(t, []digest.Digest{img}, digests(t, testSpace(t, host, testLimits).Images))
 }
 
 // A build that a step may not need takes no space from anything else on the
@@ -227,65 +189,16 @@ func TestPrefetchCLI(t *testing.T) {
 	b := agentcli.Build{URL: "http://localhost/agent", SHA256: digest.FromString("new").Encoded()}
 	require.ErrorIs(t, PrefetchCLI(context.Background(), h, "agent", "1.0", b, io.Discard), errNoRoom)
 	assert.Equal(t, []string{old}, builds(t, host))
-	assert.ElementsMatch(t, []digest.Digest{img, unused}, digests(t, testSpace(t, host, testLimits).images))
+	assert.ElementsMatch(t, []digest.Digest{img, unused}, digests(t, testSpace(t, host, testLimits).Images))
 	assert.DirExists(t, stopped)
 }
 
-// An owner that starts deletes the named sandboxes unused for keep_unused,
-// and none for space, since it makes no sandbox.
-func TestCleanupAtStart(t *testing.T) {
-	host := tempDir(t)
-	img := addImage(t, host, "a")
-	old := addBox(t, host, "old", img, mib, time.Now().Add(-2*time.Hour))
-	recent := addBox(t, host, "recent", img, 100*mib, time.Now())
-	lim := testLimits
-	lim.MaxDisk = mib
-	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
-
-	receive(t, o.cleaned)
-	assert.NoDirExists(t, old)
-	assert.DirExists(t, recent)
-}
-
-// The size of a running sandbox counts what it wrote beyond its folder, as
-// gVisor writes to a file that it unlinked, and goes back once it stopped.
-func TestMeasureRunning(t *testing.T) {
-	interval := measureInterval
-	t.Cleanup(func() { measureInterval = interval })
-	measureInterval = 10 * time.Millisecond
-	host := tempDir(t)
-	img := addImage(t, host, "a")
-	o := serveTestOwner(t, host, "web", img)
-	o.kind.(*fakeKind).scratch = 100 * mib
-	size := func() (int64, error) { return readSize(filepath.Join(o.cfg.Dir, sizeFile)) }
-
-	conn, err := askTestLease(o.cfg.Dir, testSettings(), testLimits, io.Discard)
-	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		n, err := size()
-		return err == nil && n >= 100*mib
-	}, 5*time.Second, 10*time.Millisecond)
-	require.NoError(t, (&Sandbox{lease: conn}).Close())
-	require.NoError(t, StopAndWait(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web"))
-	n, err := size()
-	require.NoError(t, err)
-	assert.Less(t, n, int64(100*mib))
-}
-
-// imageSettings returns the settings of a sandbox of the stored image d,
-// which needs no pull.
-func imageSettings(d digest.Digest) settings {
-	set := testSettings()
-	set.Image = "test@" + d.String()
-	return set
-}
-
 // testSpace returns the space of host with lim.
-func testSpace(t *testing.T, host string, lim limits) space {
+func testSpace(t *testing.T, host string, lim Limits) Space {
 	t.Helper()
 	images, err := image.Open(filepath.Join(host, imagesDir), lim.MaxDisk)
 	require.NoError(t, err)
-	return space{host: host, images: images, limits: lim}
+	return Space{Dir: host, Images: images, Limits: lim}
 }
 
 // addImage adds an image to the store of host, as a pull leaves it, and
@@ -320,8 +233,9 @@ func addBox(t *testing.T, host, name string, d digest.Digest, size int64, used t
 // opened a shell, and returns its folder.
 func addKeptBox(t *testing.T, host string, ns Namespace, name string, d digest.Digest, size int64) string {
 	t.Helper()
-	dir, err := namedPath(Host{Dir: host}, ns, name)
+	box, err := Host{Dir: host}.Named(ns, name)
 	require.NoError(t, err)
+	dir := box.Dir
 	writeBox(t, dir, ns.Name, d, size, time.Now())
 	require.NoError(t, os.WriteFile(filepath.Join(dir, keptFile), nil, fileMode))
 	return dir
@@ -334,7 +248,7 @@ func writeBox(t *testing.T, dir, ns string, d digest.Digest, size int64, used ti
 	t.Helper()
 	require.NoError(t, os.MkdirAll(dir, dirMode))
 	set := testSettings()
-	data, err := json.Marshal(record{Image: set.Image, Digest: d, Settings: &set, Namespace: ns})
+	data, err := json.Marshal(Record{Image: set.Image, Digest: d, Settings: &set, Namespace: ns})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, settingsFile), data, fileMode))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, sizeFile), []byte(strconv.FormatInt(size, 10)), fileMode))

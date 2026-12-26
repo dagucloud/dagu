@@ -24,8 +24,9 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 )
 
 // TestOwnerDir checks that the owner, which outlives the process of the
@@ -70,7 +71,7 @@ func TestRunNotSaved(t *testing.T) {
 	req.Run, req.Attempt = ir.DAGRunRef{Name: "dag", ID: "run-1"}, "attempt-1"
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	sb, err := owner.Open(ctx, fresh, req)
+	sb, err := client.Open(ctx, fresh, req)
 	require.NoError(t, err)
 	boxes, err := filepath.Glob(filepath.Join(fresh.Dir, "runs", "*", "*", "sandbox"))
 	require.NoError(t, err)
@@ -78,11 +79,11 @@ func TestRunNotSaved(t *testing.T) {
 	began := watchSaves(t, filepath.Dir(boxes[0]))
 	mustSh(t, sb, "echo one > /root/file")
 	require.NoError(t, sb.Close())
-	sb, err = owner.Open(ctx, fresh, req)
+	sb, err = client.Open(ctx, fresh, req)
 	require.NoError(t, err)
 	mustSh(t, sb, "echo two > /root/file")
 	require.NoError(t, sb.Close())
-	require.NoError(t, owner.EndRun(ctx, fresh, req.Namespace, req.Run, req.Attempt))
+	require.NoError(t, storage.EndRun(ctx, fresh, req.Namespace, req.Run, req.Attempt))
 	assert.False(t, began(), "the sandbox of the run was saved")
 }
 

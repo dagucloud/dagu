@@ -1,30 +1,23 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package owner
+package client
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net"
 	"os"
-	"path/filepath"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 )
 
-var (
-	// ErrInUse is the error of a stop or a deletion of a sandbox that a step
-	// or a shell uses, or waits for.
-	ErrInUse = errors.New("the sandbox is in use")
-	// ErrNotFound is the error of a stop or a deletion of a sandbox that
-	// does not exist.
-	ErrNotFound = errors.New("the sandbox does not exist")
-)
+// ErrInUse is the error of a stop or a deletion of a sandbox that a step or
+// a shell uses, or waits for.
+var ErrInUse = errors.New("the sandbox is in use")
 
 // Ending is a stop or a deletion of a sandbox that its owner agreed to,
 // which goes on whatever its caller does.
@@ -73,15 +66,15 @@ func (e *ending) Wait(ctx context.Context) error {
 // saves the files first and can take minutes. It fails with ErrInUse when
 // a step or a shell uses the sandbox, or waits for it, as its owner
 // decides, so that no step that asks at the same moment loses it.
-func Stop(ctx context.Context, host Host, ns Namespace, name string) (Ending, error) {
-	dir, err := namedPath(host, ns, name)
+func Stop(ctx context.Context, host storage.Host, ns storage.Namespace, name string) (Ending, error) {
+	box, err := host.Named(ns, name)
 	if err != nil {
 		return nil, err
 	}
 	for attempts := 0; attempts < maxAttempts; {
-		conn, err := dial(dir)
+		conn, err := box.Dial()
 		if err != nil {
-			running, err := ownerLives(dir)
+			running, err := box.OwnerLives()
 			switch {
 			case err != nil:
 				return nil, err
@@ -92,27 +85,27 @@ func Stop(ctx context.Context, host Host, ns Namespace, name string) (Ending, er
 				}
 				continue
 			}
-			if err := exists(dir); err != nil {
+			if err := box.Exists(); err != nil {
 				return nil, err
 			}
 			return endedWith(nil), nil
 		}
-		done, err := askStop(ctx, conn, stopRequest{})
+		done, err := askStop(ctx, conn, ownerwire.StopRequest{})
 		switch {
 		case errors.Is(err, errGone):
 			attempts++
 		case err != nil:
 			return nil, err
 		case done == nil:
-			return endingOf(func() error { return awaitStop(dir, conn) }), nil
+			return endingOf(func() error { return awaitStop(box, conn) }), nil
 		case done.InUse != "":
 			return nil, fmt.Errorf("%w: %s", ErrInUse, done.InUse)
 		default:
-			return nil, ErrNotFound
+			return nil, storage.ErrNotFound
 		}
 	}
 	return nil, fmt.Errorf("the owner of the sandbox in %s ended %d times before it answered; see %s",
-		dir, maxAttempts, filepath.Join(dir, logFile))
+		box.Dir, maxAttempts, box.LogFile())
 }
 
 // Delete deletes the sandbox name of ns with its files. It returns once
@@ -121,15 +114,15 @@ func Stop(ctx context.Context, host Host, ns Namespace, name string) (Ending, er
 // deletion. It fails with ErrInUse when a step or a shell uses the
 // sandbox, or waits for it, as its owner decides. A step that asks after
 // the owner decided makes a new sandbox.
-func Delete(ctx context.Context, host Host, ns Namespace, name string) (Ending, error) {
-	dir, err := namedPath(host, ns, name)
+func Delete(ctx context.Context, host storage.Host, ns storage.Namespace, name string) (Ending, error) {
+	box, err := host.Named(ns, name)
 	if err != nil {
 		return nil, err
 	}
 	for attempts := 0; attempts < maxAttempts; {
-		conn, err := dial(dir)
+		conn, err := box.Dial()
 		if err != nil {
-			removal, err := removeIdle(ctx, host, dir, false)
+			removal, err := removeIdle(ctx, host, box, false)
 			switch {
 			case err != nil:
 				return nil, err
@@ -138,7 +131,7 @@ func Delete(ctx context.Context, host Host, ns Namespace, name string) (Ending, 
 			}
 			continue
 		}
-		done, err := askStop(ctx, conn, stopRequest{Delete: true})
+		done, err := askStop(ctx, conn, ownerwire.StopRequest{Delete: true})
 		switch {
 		case errors.Is(err, errGone):
 			attempts++
@@ -149,15 +142,15 @@ func Delete(ctx context.Context, host Host, ns Namespace, name string) (Ending, 
 			// left the rest of its folder.
 			ctx := context.WithoutCancel(ctx)
 			return endingOf(func() error {
-				if err := awaitStop(dir, conn); err != nil {
+				if err := awaitStop(box, conn); err != nil {
 					return err
 				}
 				for {
 					// A step that asked after the deletion made a new sandbox.
-					if conn, err := dial(dir); err == nil {
+					if conn, err := box.Dial(); err == nil {
 						return conn.Close()
 					}
-					removal, err := removeIdle(ctx, host, dir, true)
+					removal, err := removeIdle(ctx, host, box, true)
 					switch {
 					case err != nil:
 						return err
@@ -172,60 +165,43 @@ func Delete(ctx context.Context, host Host, ns Namespace, name string) (Ending, 
 		// The owner held no sandbox, and ended.
 	}
 	return nil, fmt.Errorf("the owner of the sandbox in %s ended %d times before it answered; see %s",
-		dir, maxAttempts, filepath.Join(dir, logFile))
+		box.Dir, maxAttempts, box.LogFile())
 }
 
-// removeIdle moves the folder of the sandbox in dir to trash/ while no
+// removeIdle moves the folder of the sandbox in box to trash/ while no
 // owner runs in it, and returns the Ending of the removal of its files
-// from there, which holds disk.lock as removeFolder does. It fails with
-// ErrNotFound when the folder held no sandbox, unless an owner deleted its
-// files already. It waits a moment and returns nil while an owner starts
-// or ends.
-func removeIdle(ctx context.Context, host Host, dir string, deleted bool) (Ending, error) {
-	// Without the folder of the sandbox, nothing is left to delete, and
-	// disk.lock would make the folder of the host.
-	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		return noFolder(deleted)
-	} else if err != nil {
-		return nil, err
-	}
-	unlock, err := lockWait(ctx, newLock(filepath.Join(host.Dir, diskLockFile)))
-	if err != nil {
-		return nil, err
-	}
-	trashed, found, err := trashFolder(host.Dir, dir, false)
-	if err == nil && trashed != "" && (found || deleted) {
-		// The files of a sandbox in which steps installed tools can take
-		// longer to remove than a caller waits.
-		return endingOf(func() error {
-			defer unlock()
-			return removeTrashed(trashed)
-		}), nil
-	}
-	if err == nil && trashed != "" {
-		// A folder without a sandbox holds only what an owner keeps beside
-		// one.
-		if err = removeTrashed(trashed); err == nil {
-			err = ErrNotFound
-		}
-	}
-	unlock()
+// from there, which holds disk.lock as the deletions for space do. It
+// fails with storage.ErrNotFound when the folder held no sandbox, unless
+// an owner deleted its files already. It waits a moment and returns nil
+// while an owner starts or ends.
+func removeIdle(ctx context.Context, host storage.Host, box storage.Box, deleted bool) (Ending, error) {
+	trashed, found, err := host.Trash(ctx, box)
 	switch {
-	case errors.Is(err, errFolderGone):
+	case errors.Is(err, storage.ErrFolderGone):
 		return noFolder(deleted)
 	case err != nil:
 		return nil, err
+	case trashed == nil:
+		// An owner starts, or ends after a deletion.
+		return nil, pause(ctx)
+	case found || deleted:
+		// The files of a sandbox in which steps installed tools can take
+		// longer to remove than a caller waits.
+		return endingOf(trashed.Remove), nil
 	}
-	// An owner starts, or ends after a deletion.
-	return nil, pause(ctx)
+	// A folder without a sandbox holds only what an owner keeps beside one.
+	if err := trashed.Remove(); err != nil {
+		return nil, err
+	}
+	return nil, storage.ErrNotFound
 }
 
 // noFolder returns the Ending of a deletion that found no folder: one that
-// ended once an owner deleted the files of the sandbox, and ErrNotFound
-// otherwise.
+// ended once an owner deleted the files of the sandbox, and
+// storage.ErrNotFound otherwise.
 func noFolder(deleted bool) (Ending, error) {
 	if !deleted {
-		return nil, ErrNotFound
+		return nil, storage.ErrNotFound
 	}
 	return endedWith(nil), nil
 }
@@ -234,9 +210,9 @@ func noFolder(deleted bool) (Ending, error) {
 // how it refused. Once it agreed, conn brings how the stop or the deletion
 // went, which awaitStop reads. It returns errGone when the owner ended
 // before it answered, and waits for the answer until ctx ends, and at most
-// requestTimeout: the owner answers at once.
-func askStop(ctx context.Context, conn net.Conn, req stopRequest) (*stopped, error) {
-	if err := conn.SetDeadline(time.Now().Add(requestTimeout)); err != nil {
+// ownerwire.RequestTimeout: the owner answers at once.
+func askStop(ctx context.Context, conn net.Conn, req ownerwire.StopRequest) (*ownerwire.Stopped, error) {
+	if err := conn.SetDeadline(time.Now().Add(ownerwire.RequestTimeout)); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
@@ -247,10 +223,10 @@ func askStop(ctx context.Context, conn net.Conn, req stopRequest) (*stopped, err
 		defer close(interrupted)
 		_ = conn.SetDeadline(time.Now())
 	})
-	var rep reply
-	err := writeFrame(conn, request{Stop: &req})
+	var rep ownerwire.Reply
+	err := ownerwire.WriteFrame(conn, ownerwire.Request{Stop: &req})
 	if err == nil {
-		err = readFrame(conn, &rep)
+		err = ownerwire.ReadFrame(conn, &rep)
 	}
 	if !stop() {
 		<-interrupted
@@ -262,7 +238,7 @@ func askStop(ctx context.Context, conn net.Conn, req stopRequest) (*stopped, err
 	switch {
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		_ = conn.Close()
-		return nil, fmt.Errorf("the owner of the sandbox did not answer within %s", requestTimeout)
+		return nil, fmt.Errorf("the owner of the sandbox did not answer within %s", ownerwire.RequestTimeout)
 	case err != nil:
 		_ = conn.Close()
 		return nil, errGone
@@ -277,119 +253,32 @@ func askStop(ctx context.Context, conn net.Conn, req stopRequest) (*stopped, err
 }
 
 // awaitStop reads how the stop or the deletion that the owner of the
-// sandbox in dir agreed to over conn went, which it tells once it ended.
-// A stop fails with ErrNotFound once a deletion took its place.
-func awaitStop(dir string, conn net.Conn) error {
+// sandbox in box agreed to over conn went, which it tells once it ended.
+// A stop fails with storage.ErrNotFound once a deletion took its place.
+func awaitStop(box storage.Box, conn net.Conn) error {
 	defer func() { _ = conn.Close() }()
-	var rep reply
-	if err := readFrame(conn, &rep); err != nil {
-		return fmt.Errorf("the owner of the sandbox ended before it told how the sandbox ended; see %s", filepath.Join(dir, logFile))
+	var rep ownerwire.Reply
+	if err := ownerwire.ReadFrame(conn, &rep); err != nil {
+		return fmt.Errorf("the owner of the sandbox ended before it told how the sandbox ended; see %s", box.LogFile())
 	}
 	switch {
 	case rep.Stopped != nil && rep.Stopped.Missing:
-		return ErrNotFound
+		return storage.ErrNotFound
 	case rep.Stopped != nil:
 		return nil
 	}
 	return errors.New(rep.Error)
 }
 
-// removeFolder removes the folder of the sandbox in dir as trashFolder
-// moves it, and reports whether it held a sandbox. It returns nil when it
-// removed nothing. The caller holds disk.lock.
-func removeFolder(host, dir string, spareKept bool) (*bool, error) {
-	trashed, found, err := trashFolder(host, dir, spareKept)
-	if err != nil || trashed == "" {
-		return nil, err
-	}
-	if err := removeTrashed(trashed); err != nil {
-		return nil, err
-	}
-	return &found, nil
-}
-
-// trashFolder moves the folder of the sandbox in dir to trash/ of host
-// while no owner runs, starts, or ends in it, and returns where it moved
-// to, and whether it held a sandbox. With spareKept, it leaves a sandbox
-// in which a person opened a shell. It returns "" when it moved nothing,
-// and errFolderGone when there is no folder. It moves the folder while it
-// holds the start lock and the lock of the owner: a process that waits for
-// either lock then finds that the folder moved, and a removal that stops
-// halfway leaves no part of a sandbox in its place. The caller holds
-// disk.lock, under which a cleanup empties trash/.
-func trashFolder(host, dir string, spareKept bool) (string, bool, error) {
-	unlock, err := tryStart(dir)
-	if err != nil || unlock == nil {
-		return "", false, err
-	}
-	defer unlock()
-	if conn, err := dial(dir); err == nil {
-		return "", false, conn.Close()
-	}
-	lock := ownerLock(dir)
-	free, err := lock.TryLock()
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return "", false, err
-	case !free:
-		return "", false, nil
-	default:
-		defer func() { _ = lock.Unlock() }()
-	}
-	if spareKept {
-		if kept, err := present(filepath.Join(dir, keptFile)); err != nil || kept {
-			return "", false, err
-		}
-	}
-	err = exists(dir)
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		return "", false, err
-	}
-	found := err == nil
-	trash := filepath.Join(host, trashDir)
-	if err := os.MkdirAll(trash, dirMode); err != nil {
-		return "", false, err
-	}
-	trashed := filepath.Join(trash, rand.Text())
-	if err := os.Rename(dir, trashed); err != nil {
-		return "", false, err
-	}
-	return trashed, found, nil
-}
-
-// removeTrashed removes the folder of a deleted sandbox that trashFolder
-// moved to trashed.
-func removeTrashed(trashed string) error {
-	if err := sandbox.RemoveAll(trashed); err != nil {
-		return fmt.Errorf("remove the files of the deleted sandbox: %w", err)
-	}
-	return nil
-}
-
-// exists returns nil when the folder dir holds a sandbox, and ErrNotFound
-// otherwise.
-func exists(dir string) error {
-	_, err := os.Stat(filepath.Join(dir, settingsFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return ErrNotFound
-	}
-	return err
-}
-
-// foundIf returns nil when found, and ErrNotFound otherwise.
-func foundIf(found bool) error {
-	if found {
-		return nil
-	}
-	return ErrNotFound
-}
+// pausePoll is how long a stop or a deletion waits for an owner that
+// starts or ends before it looks again.
+const pausePoll = 50 * time.Millisecond
 
 // pause waits a moment, for an owner that starts or ends, until ctx is
 // done.
 func pause(ctx context.Context) error {
 	select {
-	case <-time.After(lockPoll):
+	case <-time.After(pausePoll):
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()

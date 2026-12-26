@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package owner
+package platform
 
 import (
 	"context"
@@ -29,6 +29,6 @@ func TestStartOtherPrograms(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("another release"), 0o700)) //nolint:gosec // a program of the test
 	}
 	k := vmKind{programs: programs}
-	_, err = k.start(context.Background(), machineConfig{Programs: "the stamp of the programs that the dagu that asked verified"})
+	_, err = k.Start(context.Background(), Config{Programs: "the stamp of the programs that the dagu that asked verified"})
 	require.ErrorContains(t, err, "dagu runs sandboxes only with the programs of its own release")
 }

@@ -19,8 +19,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
 // What the cases of sandbox_test.go expect of the VM on a Mac.
@@ -50,7 +50,7 @@ var (
 // closeAndSave ends the lease of sb on the sandbox in dir, and waits until
 // the idle sandbox saved its files: the owner then removes its record of
 // what the kept files lack.
-func closeAndSave(t *testing.T, sb *owner.Sandbox, dir string) {
+func closeAndSave(t *testing.T, sb *client.Sandbox, dir string) {
 	t.Helper()
 	require.FileExists(t, filepath.Join(dir, "unsaved"))
 	require.NoError(t, sb.Close())
@@ -326,7 +326,7 @@ func TestUnmountableDisk(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	_, err := owner.Open(ctx, host, req)
+	_, err := client.Open(ctx, host, req)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "which stay for a later start")
 	assert.Contains(t, err.Error(), "mount /dev/vdb on /disk: structure needs cleaning")

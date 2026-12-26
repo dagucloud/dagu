@@ -1,10 +1,16 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package owner
+// Package platform is what differs between the systems that run
+// sandboxes: gVisor on Linux, and a virtual machine of package vm on macOS.
+// Its Kind checks what a host lacks to run sandboxes, verifies that the
+// programs that run them are those of the release of this dagu, runs the
+// owner of a sandbox, and starts a sandbox as a Machine.
+package platform
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -13,30 +19,31 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v2/internal/upgrade"
 )
 
-// kind is what differs between the kinds of sandboxes: gVisor on Linux,
+// Kind is what differs between the kinds of sandboxes: gVisor on Linux,
 // and a virtual machine on macOS. Everything else of an owner is the same
 // for each kind.
-type kind interface {
-	// check returns what this host lacks to start a sandbox, and how to add
+type Kind interface {
+	// Check returns what this host lacks to start a sandbox, and how to add
 	// it, or nil.
-	check() error
-	// ownerCmd returns the command that runs an owner, of the build of this
+	Check() error
+	// OwnerCmd returns the command that runs an owner, of the build of this
 	// process, in a process of its own that outlives this one.
-	ownerCmd() *exec.Cmd
-	// build returns the identity of the build of this process.
-	build() (string, error)
-	// verify checks that the programs that run sandboxes are those of the
+	OwnerCmd() *exec.Cmd
+	// Build returns the identity of the build of this process.
+	Build() (string, error)
+	// Verify checks that the programs that run sandboxes are those of the
 	// release of this process, and returns their stamp, which changes when
 	// one of them does. It does not read programs that still have the
 	// stamp known, or the one of the last check of this process.
-	verify(known string) (string, error)
-	// start starts a sandbox with the files that it kept in its folder, and
+	Verify(known string) (string, error)
+	// Start starts a sandbox with the files that it kept in its folder, and
 	// with programs of the release of this process, which it checks first,
 	// since an upgrade can replace those beside dagu while an owner of the
 	// release before runs.
-	start(ctx context.Context, cfg machineConfig) (machine, error)
+	Start(ctx context.Context, cfg Config) (Machine, error)
 }
 
 // errInContainer is the error of each sandbox of a Dagu in a container.
@@ -45,17 +52,40 @@ var errInContainer = &sandbox.HostError{Missing: []sandbox.Need{{
 	Fix:  "Run the sandboxed steps with Dagu installed on a Linux host or a Mac, as the server or as a worker.",
 }}, Unsupported: true}
 
-// newKind returns the kind of the sandboxes in the folder host. Where
-// Unsupported refuses, as in a container, it looks at nothing else.
-func newKind(host string) (kind, error) {
+// Find returns the kind of the sandboxes of this host, which keeps copies
+// of the programs that run them in the folder copies, Host.Programs of
+// package storage. Where Unsupported refuses, as in a container, it looks
+// at nothing else.
+func Find(copies string) (Kind, error) {
 	if err := Unsupported(); err != nil {
 		return nil, err
 	}
-	return systemKind(host)
+	return systemKind(copies)
 }
 
-// machineConfig describes a sandbox to start.
-type machineConfig struct {
+// Unsupported returns a *sandbox.HostError when this dagu never starts a
+// sandbox on this host, whatever the host adds: in a container (Spec 117,
+// "Hosts"), and on a system or CPU without sandboxes, as on Windows.
+// Otherwise it returns nil. Unlike Check, it starts no program and reads no
+// file, and only looks for the marks of a container.
+func Unsupported() error {
+	if upgrade.RunningInContainer() {
+		return errInContainer
+	}
+	return unsupported()
+}
+
+// WithCheck returns err, which a sandbox or its owner failed with, joined
+// with what the host lacks to run them, if anything.
+func WithCheck(k Kind, err error) error {
+	if check := k.Check(); check != nil {
+		return errors.Join(err, check)
+	}
+	return err
+}
+
+// Config describes a sandbox to start.
+type Config struct {
 	// Dir is the folder that keeps the files of the sandbox.
 	Dir string
 	// RootFS is the EROFS file of its image.
@@ -76,11 +106,11 @@ type machineConfig struct {
 	// OnLimit is called when the sandbox reaches its memory limit, before
 	// Dagu kills a process or the sandbox for it. No call comes once the
 	// sandbox ended.
-	OnLimit func(limit)
+	OnLimit func(Limit)
 }
 
-// limit tells that a sandbox reached its memory limit.
-type limit struct {
+// Limit tells that a sandbox reached its memory limit.
+type Limit struct {
 	// Group is the process group in the sandbox of the process that Dagu
 	// kills, or 0.
 	Group int
@@ -90,8 +120,8 @@ type limit struct {
 	Text  string
 }
 
-// machine is a running sandbox. Its methods can be called at the same time.
-type machine interface {
+// Machine is a running sandbox. Its methods can be called at the same time.
+type Machine interface {
 	// Accept returns the next stream that init opened to the host. It fails
 	// once the sandbox ends. When it cannot give init the stream, the
 	// sandbox ends, and Err tells why.

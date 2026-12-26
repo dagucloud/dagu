@@ -3,7 +3,7 @@
 
 //go:build linux || darwin
 
-package owner
+package platform
 
 import (
 	"errors"

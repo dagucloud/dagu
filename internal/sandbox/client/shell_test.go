@@ -3,7 +3,7 @@
 
 //go:build linux || darwin
 
-package owner
+package client
 
 import (
 	"testing"

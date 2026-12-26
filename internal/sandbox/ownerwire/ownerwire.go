@@ -1,25 +1,66 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package owner
+// Package ownerwire is the protocol between a dagu that uses a sandbox and
+// the owner of the sandbox: how a dagu starts an owner, and the messages
+// over the socket of the owner.
+package ownerwire
 
 import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
-	"slices"
 	"time"
 
 	"github.com/opencontainers/go-digest"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
 
+// Command is the hidden command of dagu that runs an owner. The owner reads
+// a Config on its standard input, and prints ReadyLine once it takes
+// connections, or why it cannot.
+const Command = "sandbox-owner"
+
+// ReadyLine is what an owner prints once it takes connections.
+const ReadyLine = "ready"
+
+// RequestTimeout bounds the wait of the owner for the request of a client,
+// and the wait of a client for an answer that the owner gives at once.
+const RequestTimeout = 10 * time.Second
+
+// Config is what an owner reads on its standard input. What the
+// configuration of dagu sets comes with each lease instead, since it can
+// change while an owner runs.
+type Config struct {
+	// Dir is the folder of the sandbox.
+	Dir string `json:"dir"`
+	// Host is the folder of the sandboxes of the host, Host.Dir.
+	Host string `json:"host"`
+	// Namespace is the namespace of the sandbox, and Name the name of a
+	// named sandbox, which is empty for a sandbox of a run.
+	Namespace storage.Namespace `json:"namespace"`
+	Name      string            `json:"name,omitempty"`
+	// Images is the folder of the image store.
+	Images string `json:"images"`
+	// RunLock is the lock that the process of the DAG run that owns the
+	// sandbox holds shared while the run lasts. It is empty for a named
+	// sandbox.
+	RunLock string `json:"runLock,omitempty"`
+	// Build is the build of dagu of the process that starts the owner,
+	// which the owner must run.
+	Build string `json:"build"`
+	// Limits are those of the process that starts the owner, until a lease
+	// brings others.
+	Limits storage.Limits `json:"limits"`
+}
+
 // A connection to the owner starts with a request, as a frame: the length
 // of its JSON in four bytes in big-endian order, and the JSON. The owner
-// answers with frames of reply:
+// answers with frames of Reply:
 //
 //	lease:   notes, then ready, retired, or an error. The lease lasts
 //	         until the client closes the connection.
@@ -31,70 +72,71 @@ import (
 //	         error once it stopped the sandbox and ended.
 const maxFrame = 1 << 20
 
-// request is the first frame of a connection to the owner.
-type request struct {
-	Lease   *leaseRequest   `json:"lease,omitempty"`
-	Session *sessionRequest `json:"session,omitempty"`
-	Stop    *stopRequest    `json:"stop,omitempty"`
+// Request is the first frame of a connection to the owner.
+type Request struct {
+	Lease   *LeaseRequest   `json:"lease,omitempty"`
+	Session *SessionRequest `json:"session,omitempty"`
+	Stop    *StopRequest    `json:"stop,omitempty"`
 }
 
-// leaseRequest asks to use the sandbox with settings.
-type leaseRequest struct {
+// LeaseRequest asks to use the sandbox with settings.
+type LeaseRequest struct {
 	// Build is the Go build ID of the dagu that asks. An owner of another
 	// build retires.
 	Build string `json:"build"`
 	// Programs is the stamp of the programs of sandboxes, which the dagu
 	// that asks verified.
-	Programs string      `json:"programs"`
-	Settings settings    `json:"settings"`
-	Login    image.Login `json:"login"`
+	Programs string           `json:"programs"`
+	Settings storage.Settings `json:"settings"`
+	Login    image.Login      `json:"login"`
 	// Limits are those of the configuration of the dagu that asks.
-	Limits limits `json:"limits"`
+	Limits storage.Limits `json:"limits"`
 	// Namespaces tells that namespaces are on, so that a command that an
 	// error names names the namespace of the sandbox.
 	Namespaces bool `json:"namespaces,omitempty"`
 	// Use is the step that asks, and is zero for a shell.
-	Use Use `json:"use"`
+	Use storage.Use `json:"use"`
 	// Shell asks for the sandbox with the settings that it has, but Deny of
 	// Settings, and marks it kept. Settings are those of a sandbox that the
 	// owner makes.
 	Shell bool `json:"shell,omitempty"`
 }
 
-// limits are the keys of the configuration that bound the sandboxes of a
-// host (Spec 117, "Configuration"). They come with each lease, since the
-// configuration can change while an owner runs.
-type limits struct {
-	MaxRunning int   `json:"maxRunning"`
-	MaxMemory  int64 `json:"maxMemory"`
-	// MaxDisk also bounds a pull of an image.
-	MaxDisk    int64         `json:"maxDisk"`
-	KeepUnused time.Duration `json:"keepUnused"`
+// SessionRequest asks to run a command in the sandbox of a lease, which
+// sees the folders and files of the host of Shares, and reaches the ports
+// of 127.0.0.1 of the host of Services.
+type SessionRequest struct {
+	Lease    string  `json:"lease"`
+	Shares   []Share `json:"shares"`
+	Services []int   `json:"services,omitempty"`
 }
 
-// sessionRequest asks to run a command in the sandbox of a lease, which
-// has the access to the host of Access.
-type sessionRequest struct {
-	Lease string `json:"lease"`
-	Access
+// Share is a folder or a file of the host that a command sees at Path, an
+// absolute path.
+type Share struct {
+	Path string `json:"path"`
+	// Source is its absolute path on the host, or "" for Path.
+	Source string `json:"source,omitempty"`
+	// ReadOnly keeps the programs of the sandbox from changing it.
+	ReadOnly bool `json:"readOnly,omitempty"`
 }
 
-// stopRequest asks to stop the sandbox, and with Delete to delete its
+// StopRequest asks to stop the sandbox, and with Delete to delete its
 // files, unless it is in use: for a person, or for a step of another
 // sandbox that needs its place among sandbox.max_running.
-type stopRequest struct {
+type StopRequest struct {
 	Delete bool `json:"delete,omitempty"`
 }
 
-// reply is a frame of the owner. One field is set.
-type reply struct {
+// Reply is a frame of the owner. One field is set.
+type Reply struct {
 	// Note is a line for the log of the step.
 	Note string `json:"note,omitempty"`
 	// Making is the image from which the owner begins to make a new sandbox
 	// for the lease, before it has the image.
 	Making string `json:"making,omitempty"`
 	// Ready grants a lease.
-	Ready *ready `json:"ready,omitempty"`
+	Ready *Ready `json:"ready,omitempty"`
 	// Retired tells that the owner runs another build of dagu, and ends
 	// when the sandbox is idle.
 	Retired bool `json:"retired,omitempty"`
@@ -105,12 +147,12 @@ type reply struct {
 	// went.
 	Stopping bool `json:"stopping,omitempty"`
 	// Stopped answers a stop request.
-	Stopped *stopped `json:"stopped,omitempty"`
+	Stopped *Stopped `json:"stopped,omitempty"`
 	Error   string   `json:"error,omitempty"`
 }
 
-// stopped answers a stop request.
-type stopped struct {
+// Stopped answers a stop request.
+type Stopped struct {
 	// InUse tells what uses the sandbox, or waits for it, which the owner
 	// therefore left as it was. It is empty when the owner stopped it.
 	InUse string `json:"inUse,omitempty"`
@@ -118,8 +160,8 @@ type stopped struct {
 	Missing bool `json:"missing,omitempty"`
 }
 
-// ready is a granted lease.
-type ready struct {
+// Ready is a granted lease.
+type Ready struct {
 	Lease string `json:"lease"`
 	// Env holds the variables of the image.
 	Env []string `json:"env"`
@@ -128,25 +170,8 @@ type ready struct {
 	Digest digest.Digest `json:"digest"`
 }
 
-// settings are what a sandbox is made or restarted with. A sandbox keeps
-// the image of its Image from when it was made.
-type settings struct {
-	Image string `json:"image"`
-	// Network is the key network, sorted, or nil for the Internet.
-	Network []string `json:"network"`
-	// Deny is sandbox.deny_network of the host, sorted.
-	Deny   []string `json:"deny"`
-	CPUs   int      `json:"cpus"`
-	Memory int64    `json:"memory"`
-	Disk   int64    `json:"disk"`
-}
-
-func (s settings) equal(o settings) bool {
-	return s.Image == o.Image && (s.Network == nil) == (o.Network == nil) && slices.Equal(s.Network, o.Network) &&
-		slices.Equal(s.Deny, o.Deny) && s.CPUs == o.CPUs && s.Memory == o.Memory && s.Disk == o.Disk
-}
-
-func writeFrame(w io.Writer, v any) error {
+// WriteFrame writes v as a frame.
+func WriteFrame(w io.Writer, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -158,8 +183,8 @@ func writeFrame(w io.Writer, v any) error {
 	return err
 }
 
-// readFrame reads a frame into v. It reads no byte past the frame.
-func readFrame(r io.Reader, v any) error {
+// ReadFrame reads a frame into v. It reads no byte past the frame.
+func ReadFrame(r io.Reader, v any) error {
 	var size [4]byte
 	if _, err := io.ReadFull(r, size[:]); err != nil {
 		return err
