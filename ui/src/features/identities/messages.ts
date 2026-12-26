@@ -64,6 +64,8 @@ export const identityMessages = defineMessages({
       'Any service that accepts OIDC tokens.',
     'Remove {name}? DAGs that use it will fail to start. The provider keeps trusting this server until you remove the trust there.':
       'Remove {name}? DAGs that use it will fail to start. The provider keeps trusting this server until you remove the trust there.',
+    'A provider that trusts this DAG by its file name will refuse it after the rename. Set up trust again in Workflow > Overview > Identities, and remove the old trust from the provider.':
+      'A provider that trusts this DAG by its file name will refuse it after the rename. Set up trust again in Workflow > Overview > Identities, and remove the old trust from the provider.',
     'Role ARN': 'Role ARN',
     'The setup creates it if it does not exist.':
       'The setup creates it if it does not exist.',
@@ -158,6 +160,8 @@ export const identityMessages = defineMessages({
     'Any service that accepts OIDC tokens.': '任何接受 OIDC 令牌的服务。',
     'Remove {name}? DAGs that use it will fail to start. The provider keeps trusting this server until you remove the trust there.':
       '移除 {name}？使用它的 DAG 将无法启动。在你到提供方处移除信任之前，提供方会继续信任此服务器。',
+    'A provider that trusts this DAG by its file name will refuse it after the rename. Set up trust again in Workflow > Overview > Identities, and remove the old trust from the provider.':
+      '按文件名信任此 DAG 的提供方，会在重命名后拒绝它。请在“工作流 > 概览 > 身份”中重新设置信任，并到提供方处移除旧的信任。',
     'Role ARN': '角色 ARN',
     'The setup creates it if it does not exist.': '如果不存在，设置会创建它。',
     Region: '区域',
@@ -252,6 +256,8 @@ export const identityMessages = defineMessages({
       'OIDC トークンを受け入れる任意のサービス。',
     'Remove {name}? DAGs that use it will fail to start. The provider keeps trusting this server until you remove the trust there.':
       '{name} を削除しますか？使用している DAG は開始できなくなります。信頼はプロバイダー側で取り除くまで残ります。',
+    'A provider that trusts this DAG by its file name will refuse it after the rename. Set up trust again in Workflow > Overview > Identities, and remove the old trust from the provider.':
+      'この DAG をファイル名で信頼しているプロバイダーは、名前の変更後にこの DAG を拒否します。「ワークフロー > 概要 > アイデンティティ」で信頼を設定し直し、プロバイダー側の古い信頼を取り除いてください。',
     'Role ARN': 'ロールの ARN',
     'The setup creates it if it does not exist.':
       '存在しない場合は、セットアップが作成します。',
@@ -352,6 +358,8 @@ export const identityMessages = defineMessages({
       'Jeder Dienst, der OIDC-Tokens akzeptiert.',
     'Remove {name}? DAGs that use it will fail to start. The provider keeps trusting this server until you remove the trust there.':
       '{name} entfernen? DAGs, die es verwenden, starten nicht mehr. Der Anbieter vertraut diesem Server, bis Sie das Vertrauen dort entfernen.',
+    'A provider that trusts this DAG by its file name will refuse it after the rename. Set up trust again in Workflow > Overview > Identities, and remove the old trust from the provider.':
+      'Ein Anbieter, der diesem DAG anhand des Dateinamens vertraut, lehnt ihn nach dem Umbenennen ab. Richten Sie das Vertrauen unter Ablauf > Übersicht > Identitäten neu ein, und entfernen Sie das alte beim Anbieter.',
     'Role ARN': 'ARN der Rolle',
     'The setup creates it if it does not exist.':
       'Die Einrichtung erstellt sie, falls sie fehlt.',
@@ -450,6 +458,8 @@ export const identityMessages = defineMessages({
       'Tout service qui accepte des jetons OIDC.',
     'Remove {name}? DAGs that use it will fail to start. The provider keeps trusting this server until you remove the trust there.':
       'Supprimer {name}\u00a0? Les DAG qui l’utilisent ne démarreront plus. Le fournisseur fait confiance à ce serveur tant que vous ne retirez pas la confiance chez lui.',
+    'A provider that trusts this DAG by its file name will refuse it after the rename. Set up trust again in Workflow > Overview > Identities, and remove the old trust from the provider.':
+      'Un fournisseur qui fait confiance à ce DAG d’après son nom de fichier le refusera après le renommage. Configurez de nouveau la confiance dans Workflow > Vue d’ensemble > Identités, et retirez l’ancienne chez le fournisseur.',
     'Role ARN': 'ARN du rôle',
     'The setup creates it if it does not exist.':
       'La configuration le crée s’il n’existe pas.',

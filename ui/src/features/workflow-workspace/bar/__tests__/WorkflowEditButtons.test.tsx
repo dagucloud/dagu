@@ -5,30 +5,72 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  ConnectionIdentityScope,
+  ConnectionProviderName,
+  type components,
+} from '@/api/v1/schema';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
+import type { DAGPageData } from '../../contracts';
+import {
+  WorkspaceDataContext,
+  type WorkspaceDataValue,
+} from '../../data/context';
 import {
   WorkflowDeleteButton,
   WorkflowRenameButton,
 } from '../WorkflowEditButtons';
 
-const mocks = vi.hoisted(() => ({ canWrite: true }));
+type DAGIdentity = components['schemas']['DAGIdentity'];
+
+const mocks = vi.hoisted(() => ({
+  canWrite: true,
+  query: vi.fn(),
+  connections: {} as { data?: unknown; error?: unknown },
+}));
 
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWriteForWorkspace: () => mocks.canWrite,
 }));
 vi.mock('@/hooks/api', () => ({
   useClient: () => ({ POST: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() }),
+  useQuery: (path: string, init: unknown) => {
+    if (init === null) return {};
+    mocks.query(path, init);
+    return mocks.connections;
+  },
 }));
 vi.mock('@/components/ui/error-modal', () => ({
   useErrorModal: () => ({ showError: vi.fn() }),
 }));
 
-function renderButtons() {
+function renderButtons({
+  remoteNode = 'local',
+  identities,
+  localIdentities,
+}: {
+  remoteNode?: string;
+  identities?: DAGIdentity[];
+  /** Those of a DAG defined in the same file. */
+  localIdentities?: DAGIdentity[];
+} = {}) {
+  const dagData = {
+    dag: { name: 'etl', identities },
+    localDags: [
+      { name: 'load', errors: [], dag: { identities: localIdentities } },
+    ],
+  } as unknown as DAGPageData;
   return render(
     <MemoryRouter initialEntries={['/dags/etl']}>
-      <RemoteNodeProvider remoteNode="remote-a">
-        <WorkflowRenameButton fileName="etl" workspaceName="ops" />
-        <WorkflowDeleteButton fileName="etl" workspaceName="ops" />
+      <RemoteNodeProvider remoteNode={remoteNode}>
+        <WorkspaceDataContext.Provider
+          value={
+            { dagData, workspaceName: 'ops', remoteNode } as WorkspaceDataValue
+          }
+        >
+          <WorkflowRenameButton fileName="etl" workspaceName="ops" />
+          <WorkflowDeleteButton fileName="etl" workspaceName="ops" />
+        </WorkspaceDataContext.Provider>
       </RemoteNodeProvider>
     </MemoryRouter>
   );
@@ -36,6 +78,8 @@ function renderButtons() {
 
 beforeEach(() => {
   mocks.canWrite = true;
+  mocks.query.mockReset();
+  mocks.connections = {};
 });
 
 describe('WorkflowRenameButton and WorkflowDeleteButton', () => {
@@ -92,5 +136,95 @@ describe('WorkflowRenameButton and WorkflowDeleteButton', () => {
     renderButtons();
     expect(screen.queryByRole('button', { name: 'Rename' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+  });
+});
+
+describe('the rename dialog of a workflow with identities', () => {
+  const use = { ofDag: true, steps: [], secrets: [] };
+  const target = (
+    provider: ConnectionProviderName,
+    scope?: ConnectionIdentityScope
+  ): DAGIdentity => ({ ...use, name: provider, provider, identity: { scope } });
+  const warehouse: DAGIdentity = {
+    ...use,
+    name: 'warehouse',
+    connection: 'warehouse',
+  };
+  const { aws, azure } = ConnectionProviderName;
+  const { dag, namespace } = ConnectionIdentityScope;
+
+  async function openRename() {
+    await userEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    await screen.findByRole('dialog', { name: 'Rename workflow' });
+  }
+  const warning = () => screen.queryByText(/trusts this DAG by its file name/);
+
+  // Without a scope, that of azure is the namespace and that of others the DAG.
+  it.each([
+    { name: 'the default of aws', identity: target(aws), warns: true },
+    { name: 'the default of azure', identity: target(azure), warns: false },
+    { name: 'dag', identity: target(azure, dag), warns: true },
+    { name: 'namespace', identity: target(aws, namespace), warns: false },
+  ])(
+    'warns only if the sub names the file: scope $name',
+    async ({ identity, warns }) => {
+      renderButtons({ identities: [identity] });
+      await openRename();
+      expect(warning() !== null).toBe(warns);
+      expect(screen.getByRole('button', { name: 'Rename' })).toBeEnabled();
+      expect(mocks.query).not.toHaveBeenCalled();
+    }
+  );
+
+  it('warns for the identity of a DAG defined in the same file', async () => {
+    renderButtons({ localIdentities: [target(aws)] });
+    await openRename();
+    expect(warning()).toBeInTheDocument();
+  });
+
+  it('shows no warning and sends no request without an identity', async () => {
+    renderButtons();
+    await openRename();
+    expect(warning()).toBeNull();
+    expect(mocks.query).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { scope: dag, warns: true },
+    { scope: namespace, warns: false },
+  ])(
+    'reads the scope $scope of a connection once the dialog opens',
+    async ({ scope, warns }) => {
+      mocks.connections = {
+        data: {
+          connections: [
+            { name: 'other', provider: aws, identity: { scope: dag } },
+            { name: 'warehouse', provider: aws, identity: { scope } },
+          ],
+        },
+      };
+      renderButtons({ identities: [warehouse] });
+      expect(mocks.query).not.toHaveBeenCalled();
+      await openRename();
+      expect(mocks.query).toHaveBeenCalledWith('/connections', {
+        params: { query: { workspace: 'ops', remoteNode: 'local' } },
+      });
+      expect(warning() !== null).toBe(warns);
+    }
+  );
+
+  it('warns if the connection cannot be read', async () => {
+    mocks.connections = { error: { message: 'no access' } };
+    renderButtons({ identities: [warehouse] });
+    await openRename();
+    expect(warning()).toBeInTheDocument();
+  });
+
+  // No server forwards a request for connections to a remote node.
+  it('warns without a request for a connection of a remote node', async () => {
+    renderButtons({ remoteNode: 'remote-a', identities: [warehouse] });
+    await openRename();
+    expect(warning()).toBeInTheDocument();
+    expect(mocks.query).not.toHaveBeenCalled();
   });
 });
