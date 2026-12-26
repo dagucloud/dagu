@@ -145,10 +145,14 @@ func TestWindowsManagedProcessStopKillsPreJobChild(t *testing.T) {
 			waitDone := make(chan error, 1)
 			waitStarted := false
 			waitDoneReceived := false
+			var root treeProcess
 			var children []treeProcess
 			t.Cleanup(func() {
 				if !waitDoneReceived {
 					_ = killProcessTree(pid)
+				}
+				if root.handle != 0 {
+					_ = windows.CloseHandle(root.handle)
 				}
 				for _, child := range children {
 					_ = terminateProcess(child.pid)
@@ -166,8 +170,7 @@ func TestWindowsManagedProcessStopKillsPreJobChild(t *testing.T) {
 				}
 			})
 
-			root := openTreeProcess(t, pid, "cmd.exe")
-			t.Cleanup(func() { _ = windows.CloseHandle(root.handle) })
+			root = openTreeProcess(t, pid, "cmd.exe")
 
 			deadline := time.Now().Add(5 * time.Second)
 			for {
