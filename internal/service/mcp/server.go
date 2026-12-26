@@ -68,7 +68,8 @@ type topicWatcher func(api *frontendapi.API, topic string) (*sse.TopicWatch, err
 
 // remoteCalls is what the server that takes calls from Dagu Cloud checks.
 type remoteCalls struct {
-	// approvals reports whether calls may decide steps waiting for a person.
+	// approvals reports whether calls may decide steps waiting for a person,
+	// release held steps, and set the status of a step.
 	approvals func(context.Context) bool
 }
 
@@ -131,7 +132,8 @@ func newSessionlessHandler(server *mcpsdk.Server) http.Handler {
 // NewCloudHandler returns the stateless MCP handler for the calls Dagu Cloud
 // carries to this server. It offers no resource subscriptions. It decides a
 // step waiting for a person only while approvals reports true, and only for
-// the attempt the call names. watchTopic opens the live-update topics that
+// the attempt the call names. Releasing a held step and setting the status of
+// a step need approvals too. watchTopic opens the live-update topics that
 // dagu_watch waits on.
 func NewCloudHandler(api *frontendapi.API, approvals func(context.Context) bool, watchTopic func(*frontendapi.API, string) (*sse.TopicWatch, error)) http.Handler {
 	return newCloudHandler(newServer(api, &remoteCalls{approvals: approvals}, watchTopic))

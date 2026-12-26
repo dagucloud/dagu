@@ -43,7 +43,8 @@ type Status struct {
 	Level config.RemoteAccessLevel
 	// LevelConfigured means configuration fixes Level.
 	LevelConfigured bool
-	// Approvals lets calls decide steps waiting for a person.
+	// Approvals lets calls decide steps waiting for a person, release held
+	// steps, and set the status of a step.
 	Approvals bool
 	// ApprovalsConfigured means configuration fixes Approvals.
 	ApprovalsConfigured bool
@@ -98,8 +99,8 @@ func (s *Settings) Status(ctx context.Context) (Status, error) {
 	return status, nil
 }
 
-// Set chooses the highest role calls get, whether they may decide steps
-// waiting for a person, or both, in one change; nil leaves either as it is.
+// Set chooses the highest role calls get, what Status.Approvals allows them, or
+// both, in one change; nil leaves either as it is.
 // It fails, changing nothing, with ErrConfigured when configuration fixes a
 // setting it was given, and with ErrUnknownLevel for an unknown level.
 func (s *Settings) Set(ctx context.Context, level *config.RemoteAccessLevel, approvals *bool) error {

@@ -294,9 +294,10 @@ type CloudConfig struct {
 	// administrator chooses it; until then it is off.
 	RemoteAccess RemoteAccessLevel
 	// RemoteApprovals lets those calls approve, reject, or push back steps
-	// waiting for a person, and send messages to waiting chat steps or end
-	// their chats. Nil means it is not set, and an administrator
-	// chooses it; until then they cannot.
+	// waiting for a person, send messages to waiting chat steps or end
+	// their chats, release held steps, and set the status of a step. Nil
+	// means it is not set, and an administrator chooses it; until then they
+	// cannot.
 	RemoteApprovals *bool
 	// RunKey is a run key from Dagu Console. With it, a top-level run
 	// reports itself to Dagu Console as a job run. Empty reports nothing.

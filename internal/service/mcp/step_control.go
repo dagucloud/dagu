@@ -183,7 +183,7 @@ func (svc *Service) requireReadOutputs(ctx context.Context, input executeInput, 
 	return &executeToolError{
 		Code: executeErrorInvalidToolInput,
 		Message: "Nothing changed: the workflow reads outputs of step " + input.StepName + " that have no value: " +
-			strings.Join(reads, "; ") + ". Pass them in outputs, or an empty string for one that is not needed.",
+			strings.Join(reads, "; ") + ". Pass them in outputs. For one that is not needed, pass an empty string, or null as text when its json is true.",
 		Field:   executeFieldOutputs,
 		Details: map[string]any{"outputs": missing},
 	}

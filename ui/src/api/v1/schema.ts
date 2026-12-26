@@ -4964,7 +4964,7 @@ export interface paths {
         get: operations["getLicenseRemoteAccess"];
         /**
          * Choose how far calls from Dagu Cloud may go on this server
-         * @description Sets the highest role calls from Dagu Cloud get on this server, whether they may decide steps waiting for a person, or both. Changes apply at once; off closes the connection and ends the calls in flight. Admin only.
+         * @description Sets the highest role calls from Dagu Cloud get on this server, whether they may decide steps waiting for a person, release held steps, and set the status of a step, or both. Changes apply at once; off closes the connection and ends the calls in flight. Admin only.
          */
         put: operations["updateLicenseRemoteAccess"];
         post?: never;
@@ -11683,7 +11683,7 @@ export interface components {
             level: components["schemas"]["LicenseRemoteAccessLevel"];
             /** @description Whether cloud.remote_access in the configuration fixes the level */
             levelConfigured: boolean;
-            /** @description Whether calls from Dagu Cloud may approve, reject, or push back steps waiting for a person */
+            /** @description Whether calls from Dagu Cloud may approve, reject, or push back steps waiting for a person, release held steps, and set the status of a step */
             approvals: boolean;
             /** @description Whether cloud.remote_approvals in the configuration fixes approvals */
             approvalsConfigured: boolean;
@@ -30793,7 +30793,7 @@ export interface operations {
             content: {
                 "application/json": {
                     level?: components["schemas"]["LicenseRemoteAccessLevel"];
-                    /** @description Whether calls from Dagu Cloud may approve, reject, or push back steps waiting for a person */
+                    /** @description Whether calls from Dagu Cloud may approve, reject, or push back steps waiting for a person, release held steps, and set the status of a step */
                     approvals?: boolean;
                 };
             };
