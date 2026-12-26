@@ -482,7 +482,8 @@ then resumes the run:
 - When the resume fails, it tries again, with longer and longer waits. After six failures, it gives up and logs an
   error. The action stays stored, and a person can continue the run with `dagu retry`.
 - An action never resumes its run twice.
-- It does the same after an approval, a push-back, a rejection in a child run, and an answer to a
+- It does the same after an approval, a push-back, a rejection in a child run, the release of a
+  [held step](118-step-hold.md), and an answer to a
   [managed OpenCode session](#questions-of-a-managed-opencode-session).
 
 Without a scheduler, and for a run of a library DAG, a person continues the run with `dagu retry`. For a child

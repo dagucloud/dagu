@@ -201,8 +201,8 @@ ran. An operator can run them with a backfill.
   1,000 in total.
 - **New slots can get lost.** In a minute in which the scheduler queues a missed slot, it starts no other run of this DAG.
   A slot that comes due in this minute never runs, and does not count as missed. This matters for a DAG that runs every
-  few minutes. After an outage of 30 minutes, a DAG that runs every minute makes up for 30 slots, and loses
-  about as many new ones.
+  few minutes. After an outage of 30 minutes, a DAG that runs every minute makes up for 30 slots, and loses about as many
+  new ones.
 - The trigger type of these runs is `catchup`.
 - While another run of the DAG is active, `overlap_policy` decides. With the default, `skip`, the missed slot is dropped.
 - When a scheduler stops in the middle of a catch-up, the next one goes on with the slots that are left, within the same
