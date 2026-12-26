@@ -238,6 +238,7 @@ function fakeVisualHandle(): VisualEditorHandle {
     openYaml: vi.fn(() => true),
     copySelection: vi.fn(() => 'steps: []\n'),
     paste: vi.fn(() => ({ ok: true as const, text: 'pasted', edits: [] })),
+    edit: vi.fn(() => ({ ok: true as const, text: 'edited', edits: [] })),
     duplicateSelection: vi.fn(() => ({
       ok: true as const,
       text: 'duplicated',

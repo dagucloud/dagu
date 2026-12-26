@@ -7,8 +7,16 @@ import type {
   DagDocModel,
   DagEditOp,
   JSONSchema,
+  SandboxPlace,
   StepKey,
 } from '../../../contracts';
+import {
+  dagFieldShared,
+  dagValueMerged,
+  sameNetworkEntry,
+  stepFieldsInYaml,
+  stepValueMerged,
+} from '../../../doc';
 import {
   builtinActionNames,
   builtinStepTypes,
@@ -21,6 +29,7 @@ import { isPlainObject } from '../../paramsForm';
 // Sandbox a Step Uses".
 
 export const SANDBOX_KEY = 'sandbox';
+const NETWORK_KEY = 'network';
 
 /**
  * The image of a sandbox whose description names none, when Dagu makes it
@@ -66,9 +75,9 @@ export type SandboxOwner =
   | { kind: 'dag' }
   /**
    * key is that of the step or handler that holds the object, also for
-   * an object in its foreach body.
+   * an object in its foreach body, which is at path from the step.
    */
-  | { kind: 'step'; key: StepKey; label: string };
+  | { kind: 'step'; key: StepKey; label: string; path: (string | number)[] };
 
 /** What the document of a DAG tells of its sandboxes. */
 export interface WorkflowSandboxes {
@@ -104,17 +113,28 @@ export function workflowSandboxes(
   const walking = new Set<Record<string, unknown>>();
   for (const step of [...model.steps, ...model.handlers]) {
     const key = step.key;
-    const walk = (item: Record<string, unknown>, label: string) => {
+    const walk = (
+      item: Record<string, unknown>,
+      label: string,
+      path: (string | number)[]
+    ) => {
       if (walking.has(item)) return;
       walking.add(item);
-      visit(item[SANDBOX_KEY], { kind: 'step', key, label });
+      visit(item[SANDBOX_KEY], { kind: 'step', key, label, path });
       const body = isPlainObject(item.foreach) ? item.foreach.steps : null;
-      for (const entry of Array.isArray(body) ? body : []) {
-        if (isPlainObject(entry)) walk(entry, stepLabel(entry) ?? label);
-      }
+      (Array.isArray(body) ? body : []).forEach((entry: unknown, i) => {
+        if (isPlainObject(entry)) {
+          walk(entry, stepLabel(entry) ?? label, [
+            ...path,
+            'foreach',
+            'steps',
+            i,
+          ]);
+        }
+      });
       walking.delete(item);
     };
-    walk(step.value, step.explicitName ?? step.id ?? key);
+    walk(step.value, step.explicitName ?? step.id ?? key, []);
   }
   const described =
     value === true || typeof value === 'string' || isPlainObject(value);
@@ -424,4 +444,145 @@ export function nameEdit(
   return sandbox.form === 'object'
     ? settingEdit(key, sandbox, 'name', name)
     : setSandbox(key, { name });
+}
+
+/** The places that describe the sandbox of a step, with their lists. */
+export interface NetworkPlace {
+  place: SandboxPlace;
+  /** The key network as written; undefined where the sandbox has none. */
+  network: readonly string[] | undefined;
+}
+
+/**
+ * Where the entries of the key network of the sandbox of a step are
+ * written (Spec 117, "Which Sandbox a Step Uses"):
+ *
+ * - places: each place that describes the sandbox. A named sandbox has as
+ *   many as the document describes it, which must stay equal.
+ * - shared: a place shares YAML through an anchor, alias or merge key.
+ * - unreadable: a place writes network in a form other than a list of
+ *   texts.
+ * - action: the custom action of the step decides its sandbox.
+ * - elsewhere: the document does not describe the sandbox of the step.
+ */
+export type NetworkPlaces =
+  | { kind: 'places'; places: NetworkPlace[] }
+  | { kind: 'shared' | 'unreadable' | 'action' | 'elsewhere' };
+
+const ELSEWHERE: NetworkPlaces = { kind: 'elsewhere' };
+const DAG_PLACE: SandboxPlace = { kind: 'dag' };
+
+/**
+ * Reads where the step with key, of the document of model, has the
+ * entries of the network of its sandbox. builtins and serverStep tell, as
+ * for `sandboxFit`, whether a step without the key sandbox takes that of
+ * the DAG.
+ */
+export function networkPlaces(
+  model: DagDocModel,
+  key: StepKey,
+  builtins: BuiltinNames,
+  serverStep: ApiStep | undefined
+): NetworkPlaces {
+  const text = model.sanitizedText ?? model.text;
+  const dag = dagValueMerged(text) ?? {};
+  const step = stepValueMerged(text, key);
+  if (!step) return ELSEWHERE;
+  const workflow = workflowSandboxes(model, dag);
+  // The places that describe a value of the key sandbox written at place.
+  const describing = (value: unknown, place: SandboxPlace): SandboxPlace[] => {
+    if (value === true) return [place];
+    const name = isPlainObject(value) ? value.name : value;
+    if (typeof name === 'string' && isSandboxName(name)) {
+      return (workflow.owners.get(name) ?? []).map(placeOf);
+    }
+    return isPlainObject(value) ? [place] : [];
+  };
+  let places: SandboxPlace[] = [];
+  switch (readStepSandbox(step).form) {
+    case 'object':
+    case 'true':
+    case 'name':
+      places = describing(step[SANDBOX_KEY], { kind: 'step', key, path: [] });
+      break;
+    case 'absent': {
+      const fit = sandboxFit(step, dag, builtins, serverStep).kind;
+      if (fit === 'unknown') return { kind: 'action' };
+      if (fit !== 'refused') places = describing(dag[SANDBOX_KEY], DAG_PLACE);
+      break;
+    }
+  }
+  if (places.length === 0) return ELSEWHERE;
+  const read: NetworkPlace[] = [];
+  for (const place of places) {
+    if (sharedAt(text, place)) return { kind: 'shared' };
+    const sandbox = sandboxAt(text, dag, place);
+    const network = isPlainObject(sandbox) ? sandbox.network : undefined;
+    if (network !== undefined && textList(network) === null) {
+      return { kind: 'unreadable' };
+    }
+    read.push({ place, network: textList(network) ?? undefined });
+  }
+  return { kind: 'places', places: read };
+}
+
+/** Whether each place writes an entry equal to entry. */
+export function entryWritten(
+  places: readonly NetworkPlace[],
+  entry: string
+): boolean {
+  return places.every(
+    ({ network }) =>
+      network?.some((item) => sameNetworkEntry(item, entry)) ?? false
+  );
+}
+
+/** The edit that adds entry to the network of the sandbox at places. */
+export function allowEdit(
+  places: readonly NetworkPlace[],
+  entry: string
+): DagEditOp {
+  return {
+    kind: 'addSandboxNetworkEntry',
+    places: places.map(({ place }) => place),
+    entry,
+  };
+}
+
+function placeOf(owner: SandboxOwner): SandboxPlace {
+  return owner.kind === 'dag'
+    ? DAG_PLACE
+    : { kind: 'step', key: owner.key, path: owner.path };
+}
+
+function sharedAt(text: string, place: SandboxPlace): boolean {
+  const path = [SANDBOX_KEY, NETWORK_KEY];
+  return place.kind === 'dag'
+    ? dagFieldShared(text, path)
+    : (stepFieldsInYaml(text, place.key, [[...place.path, ...path]])[0]
+        ?.shared ?? false);
+}
+
+/** The value of the key sandbox at place, with the merge keys applied. */
+function sandboxAt(
+  text: string,
+  dag: Record<string, unknown>,
+  place: SandboxPlace
+): unknown {
+  if (place.kind === 'dag') return dag[SANDBOX_KEY];
+  let value: unknown = stepValueMerged(text, place.key);
+  for (const part of place.path) {
+    value =
+      isPlainObject(value) || Array.isArray(value)
+        ? (value as Record<string | number, unknown>)[part]
+        : undefined;
+  }
+  return isPlainObject(value) ? value[SANDBOX_KEY] : undefined;
+}
+
+function textList(value: unknown): string[] | null {
+  return Array.isArray(value) &&
+    value.every((item): item is string => typeof item === 'string')
+    ? value
+    : null;
 }

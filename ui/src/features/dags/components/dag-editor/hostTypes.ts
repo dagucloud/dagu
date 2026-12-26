@@ -61,6 +61,11 @@ export interface WorkspaceEditorHandle extends VisualEditorHandle {
    * shows it: the saved one while a draft is not checked or does not build.
    */
   getDag(): DAGDetails | undefined;
+  /**
+   * Calls listener after each change of what getBuffer or getDag gives,
+   * until the returned call.
+   */
+  subscribe(listener: () => void): () => void;
   /** Same as the Copy button over the YAML editor. */
   copyYaml(): Promise<void>;
 }

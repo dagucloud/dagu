@@ -1622,6 +1622,10 @@ function DAGSpec({
     setSectionOpen,
     closeSection,
   };
+  const listenersRef = React.useRef(new Set<() => void>());
+  React.useEffect(() => {
+    for (const listener of listenersRef.current) listener();
+  }, [currentValue, serverSpec, visualValidation.dag]);
   const editorHandle = React.useMemo<WorkspaceEditorHandle>(() => {
     const source = () => handleSourceRef.current;
     const visual = () => visualHandleRef.current;
@@ -1640,6 +1644,13 @@ function DAGSpec({
       isDirty: () => source().dirty,
       getBuffer: () => source().buffer,
       getDag: () => source().dag,
+      subscribe: (listener) => {
+        const listeners = listenersRef.current;
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
       copyYaml: () => source().copySpec(source().buffer),
       toggleYaml: (open) => {
         // The visual editor also closes its own panels, as its YAML button does.
@@ -1681,6 +1692,7 @@ function DAGSpec({
       openYaml: (name) => visual()?.openYaml(name) ?? false,
       copySelection: () => visual()?.copySelection() ?? null,
       paste: (text) => visual()?.paste(text) ?? NO_VISUAL_EDITOR,
+      edit: (op) => visual()?.edit(op) ?? NO_VISUAL_EDITOR,
       duplicateSelection: () =>
         visual()?.duplicateSelection() ?? NO_VISUAL_EDITOR,
       undo: () => visual()?.undo(),

@@ -1,16 +1,18 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeStatus, SandboxLimit, type components } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
+import { applyEdit } from '@/features/visual-editor/doc';
 import { useQuery } from '@/hooks/api';
 import { node } from '../../data/__tests__/fixtures';
 import { StepSandbox } from '../StepSandbox';
+import type { NetworkEditor } from '../useSandboxNetwork';
 
 vi.mock('@/hooks/api', () => ({ useQuery: vi.fn() }));
 const session = vi.hoisted(() => ({ admin: true, sandboxSupported: true }));
@@ -88,6 +90,54 @@ function renderSandbox(
     </MemoryRouter>
   );
 }
+
+// An editor of text that applies each edit as the visual editor does, and
+// tells its subscribers of each change of the text.
+function fakeEditor(initial: string) {
+  let text = initial;
+  const listeners = new Set<() => void>();
+  const set = (next: string) => {
+    text = next;
+    act(() => listeners.forEach((listener) => listener()));
+  };
+  const editor: NetworkEditor = {
+    getBuffer: () => text,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getDag: () => undefined,
+    edit: (op) => {
+      const result = applyEdit(text, op);
+      if (result.ok) set(result.text);
+      return result;
+    },
+  };
+  return { editor, text: () => text, set };
+}
+
+// Renders the step fix with sandbox, whose details edit the document of
+// editor.
+function renderWithEditor(sandbox: NodeSandbox, editor: NetworkEditor | null) {
+  render(
+    <MemoryRouter>
+      <RemoteNodeProvider remoteNode="local">
+        <StepSandbox node={node('fix')} sandbox={sandbox} editor={editor} />
+      </RemoteNodeProvider>
+    </MemoryRouter>
+  );
+}
+
+const REFUSED: NodeSandbox = {
+  name: 'dev',
+  refused: ['169.254.169.254:80', 'api.example.com:443', '192.168.1.5:5432'],
+  allowedBy: {
+    'api.example.com:443': 'api.example.com',
+    '192.168.1.5:5432': 'host.internal:5432',
+  },
+};
 
 describe('StepSandbox', () => {
   beforeEach(() => {
@@ -252,6 +302,87 @@ describe('StepSandbox', () => {
       'href',
       '/sandboxes/dev?remoteNode=local&host=host-of-gpu&namespace=payments'
     );
+  });
+
+  // The metadata address has no entry that allows it. The host is reached
+  // as host.internal, which the row names.
+  it('adds the entry of a refused destination to the YAML, as one edit that undo takes back', async () => {
+    const before = `steps:
+  - name: fix
+    sandbox:
+      name: dev # shared with the tests
+    run: npm test
+`;
+    const doc = fakeEditor(before);
+    renderWithEditor(REFUSED, doc.editor);
+
+    const rows = screen.getAllByRole('listitem');
+    expect(within(rows[0]!).queryByRole('button')).toBeNull();
+    expect(within(rows[2]!).getByText('→ host.internal:5432')).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Allow api.example.com' })
+    );
+    expect(doc.text()).toBe(`steps:
+  - name: fix
+    sandbox:
+      name: dev # shared with the tests
+      network:
+        - "*"
+        - api.example.com
+    run: npm test
+`);
+    expect(within(rows[1]!).getByText('In the YAML')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Allow host.internal:5432' })
+    ).toBeVisible();
+
+    doc.set(before);
+    expect(
+      screen.getByRole('button', { name: 'Allow api.example.com' })
+    ).toBeVisible();
+  });
+
+  it('says that an entry is in the YAML before a click', () => {
+    const doc = fakeEditor(`sandbox:
+  name: dev
+  network: ["*", "API.example.com:443"]
+steps:
+  - name: fix
+    run: npm test
+`);
+    renderWithEditor(REFUSED, doc.editor);
+
+    expect(screen.getByText('In the YAML')).toBeVisible();
+    expect(screen.getAllByRole('button', { name: /^Allow/ })).toHaveLength(1);
+  });
+
+  it('offers no entry without an editor, or where the YAML does not describe the sandbox', () => {
+    renderWithEditor(REFUSED, null);
+    expect(screen.queryByRole('button', { name: /^Allow/ })).toBeNull();
+
+    renderWithEditor(
+      REFUSED,
+      fakeEditor(`steps:
+  - name: fix
+    action: run-tests
+`).editor
+    );
+    renderWithEditor(
+      REFUSED,
+      fakeEditor(`steps:
+  - name: other
+    run: npm test
+`).editor
+    );
+    expect(screen.queryByRole('button', { name: /^Allow/ })).toBeNull();
+    expect(
+      screen.getByText('The action of this step decides its sandbox.')
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        'This workflow does not describe the sandbox of this step.'
+      )
+    ).toBeVisible();
   });
 
   it('offers no sandbox for a step that succeeded, ran no harness, or to another user', () => {
