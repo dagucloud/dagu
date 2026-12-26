@@ -487,13 +487,29 @@ of the connection and the credentials of the servers stay on the host.
   does not look for it. It does not look for one in the sandbox either, where the
   image and earlier steps decide what is there.
 
+`chat`, `ask_user`, and `conversation` ([Spec 114](114-agent-conversations.md))
+and `skills` ([Spec 067](067-harness.md#skills)) work in a sandbox as on the host.
+Neither the sandbox nor the working directory keeps a file of them:
+
+- The files of a conversation are in the sandbox only while the CLI runs, in the
+  folder where it reads its sessions. They hide what else the CLI keeps in that
+  folder, such as the memory that claude keeps of a project, and what a turn adds
+  there beside the conversation ends with it.
+  If that folder lies in one that the step shares, Dagu makes it there, and it
+  stays there without files.
+- The skills of an attempt are at `/run/dagu/skills` while the CLI runs, where the
+  prompt names them. claude also gets the folder with `--add-dir`, by which it
+  finds them as skills of its own, but not on a connection, where it loads none
+  of a project on the host either.
+- The installer of skills from GitHub runs on the host. It gets the host, proxy,
+  certificate, and npm settings of the Dagu process, not those of the step, whose
+  variables are for the sandbox. It installs a skill again for each attempt.
+
 `fallback` entries run in the same sandbox. These steps cannot have a sandbox:
 
 - a step whose provider or a `fallback` entry is an ACP agent
 - a step whose provider or a `fallback` entry sets `managed: true`, which runs
   OpenCode in the managed server of the host
-- a step with `skills`, which Dagu installs on the host
-- a step with `chat`, `ask_user`, or `conversation`
 
 ### Images
 
@@ -952,6 +968,8 @@ Cases for conformance tests:
 | A step connects to `169.254.169.254`, a private address, and the host | Each is refused, and the log names it |
 | `network: []` | Every connection is refused |
 | An agent with `network: []` uses a model connection and `mcp_servers` | It reaches both, and the key of the connection is not in the sandbox |
+| Two steps in a sandbox name one conversation, and the agent of the second asks the person | It knows the turns of the first, and its next turn has the answer. The sandbox keeps no file of the conversation |
+| A step in a sandbox has `skills` | The agent reads them, and the working directory gets none |
 | `network: ["host.internal:5432"]`, and the host listens on port 5432 of its loopback | The step connects to it at `host.internal`, and to nothing else |
 | A second DAG uses the name with another image | Its step fails and names both images; what the first installed is still there |
 | A second DAG uses the name without `image` | Its step runs in the sandbox that is there |

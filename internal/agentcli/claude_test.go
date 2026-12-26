@@ -244,25 +244,16 @@ func TestClaudeSessionState(t *testing.T) {
 // The sessions of a working directory are under projects/ of the config
 // directory that the environment of the CLI names, or of .claude in its
 // home directory, in the folder that CLAUDE_CODE_PROJECT_DIR_NAME names or
-// else in that of the directory. The CLI runs in the directory with its
-// symbolic links resolved, the path that names the folder.
+// else in that of the directory.
 func TestClaudeConversationPlace(t *testing.T) {
 	t.Parallel()
 	conv := registry["claude"].Conversation
-	work, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	want := Placement{Dir: filepath.Join("/config", "projects", claudeProjectFolder(work)), WorkDir: work, StateDir: "/config"}
+	const work = "/srv/my project"
+	want := Placement{Dir: filepath.Join("/config", "projects", "-srv-my-project"), StateDir: "/config"}
 
 	place, err := conv.Place([]string{"CLAUDE_CONFIG_DIR=/old", "CLAUDE_CONFIG_DIR=/config"}, work)
 	require.NoError(t, err)
 	assert.Equal(t, want, place)
-
-	link := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(work, link); err == nil {
-		place, err = conv.Place([]string{"CLAUDE_CONFIG_DIR=/config"}, link)
-		require.NoError(t, err)
-		assert.Equal(t, want, place)
-	}
 
 	place, err = conv.Place([]string{homeEnv() + "=/home/dagu"}, work)
 	require.NoError(t, err)

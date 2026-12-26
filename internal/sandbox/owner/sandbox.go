@@ -293,10 +293,12 @@ func (s *Sandbox) Image() (string, digest.Digest) {
 	return s.image, s.digest
 }
 
-// Share is a folder or a file of the host that a command sees at its
-// absolute path, as it is on the host.
+// Share is a folder or a file of the host that a command sees at Path, an
+// absolute path.
 type Share struct {
 	Path string `json:"path"`
+	// Source is its absolute path on the host, or "" for Path.
+	Source string `json:"source,omitempty"`
 	// ReadOnly keeps the programs of the sandbox from changing it.
 	ReadOnly bool `json:"readOnly,omitempty"`
 }

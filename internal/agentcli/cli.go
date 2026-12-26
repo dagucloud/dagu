@@ -53,6 +53,9 @@ type SkillAgent struct {
 	// Root is the project folder where the installer puts the skills of the
 	// agent, or "" for .agents, the folder that most agents read.
 	Root string
+	// DirOption is the option of the CLI that names another folder than the
+	// working directory from whose Root it reads skills, or "" for none.
+	DirOption string
 }
 
 // registry holds every defined CLI by name.

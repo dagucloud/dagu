@@ -3223,7 +3223,7 @@ func stepRetryError(err error) error {
 		return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: refusal.Error()}
 	}
 	if errors.Is(err, rerun.ErrPending) {
-		return &Error{HTTPStatus: http.StatusBadGateway, Code: api.ErrorCodeBadGateway, Message: err.Error()}
+		return &Error{HTTPStatus: http.StatusGatewayTimeout, Code: api.ErrorCodeTimeout, Message: err.Error()}
 	}
 	return err
 }

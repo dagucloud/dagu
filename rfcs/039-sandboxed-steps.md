@@ -378,8 +378,9 @@ refuse to work as root that they are in a sandbox. The entrypoint is ignored.
 
 Everything that an agent step can have on the host, it can have in a sandbox:
 model connections, MCP servers, `ask_user`, chats, conversations, skills, and the
-report of its token usage. Skills are files, which the sandbox sees read-only. The
-others need a way to Dagu.
+report of its token usage. Skills and conversations are files. Each attempt gets
+copies of its own, at the paths where the CLI looks for them, and the sandbox keeps
+none. The others need a way to Dagu.
 
 #### The way to Dagu
 
@@ -825,8 +826,9 @@ Phases:
    uses an API key or a sign-in in its named sandbox. Done.
 2. Everything that works on the host. These do not depend on each other, but for
    the first two:
-   - the way to Dagu, with model connections and token usage
-   - then MCP servers, `ask_user`, chats, conversations, skills, and `agent.run`
+   - the way to Dagu, with model connections, token usage, MCP servers, `ask_user`,
+     chats, conversations, and skills. Done.
+   - then `agent.run`
    - one sign-in for each host
    - `setup`
    - git: the name and email address, and worktrees

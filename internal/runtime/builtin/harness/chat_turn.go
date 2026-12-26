@@ -25,6 +25,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
 // A turn of a chat step on this host (RFC 040 "Turns"):
@@ -217,8 +219,12 @@ func (t *chatTurn) exit(waitErr error, killed bool) {
 	if t == nil || killed {
 		return
 	}
-	exitErr, ok := errors.AsType[*exec.ExitError](waitErr)
-	t.exited = waitErr == nil || ok && exitErr.ExitCode() >= 0
+	t.exited = waitErr == nil
+	if err, ok := errors.AsType[*exec.ExitError](waitErr); ok {
+		t.exited = err.ExitCode() >= 0
+	} else if err, ok := errors.AsType[*guest.ExitError](waitErr); ok {
+		t.exited = err.Code >= 0
+	}
 }
 
 // readReply reads the reply of a harness.run turn from stdout, the stdout
@@ -306,28 +312,85 @@ func (t *chatTurn) place(ctx context.Context, env []string, workDir string, file
 	if t == nil {
 		return workDir, nil
 	}
+	if t.adapter.RealWorkDir {
+		var err error
+		if workDir, err = realDir(workDir); err != nil {
+			return "", fmt.Errorf("chat: resolve the working directory: %w", err)
+		}
+	}
 	placement, err := t.adapter.Place(env, workDir)
 	if err != nil {
 		return "", fmt.Errorf("chat: place the conversation: %w", err)
 	}
-	if t.placed, err = agentturn.NewJournal(config.GetConfig(ctx).Paths.HostDataDir()).Begin(ctx, agentturn.Files{
-		CLI: t.cli, Conversation: t.turn.ID, Dir: placement.Dir, StateDir: placement.StateDir,
-		AttemptDir: files.holding(placement.Dir),
-	}); err != nil {
-		return "", fmt.Errorf("chat: %w", err)
+	return workDir, t.fill(ctx, agentturn.Files{
+		Dir: placement.Dir, StateDir: placement.StateDir, AttemptDir: files.holding(placement.Dir),
+	})
+}
+
+// realDir returns the absolute path of dir with every symbolic link resolved.
+func realDir(dir string) (string, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
 	}
-	t.dir = placement.Dir
+	return filepath.EvalSymlinks(dir)
+}
+
+// placeInSandbox is place for a CLI that runs in a sandbox. The files are in a
+// private folder of the attempt of files on this host, which the CLI finds
+// through the shares that placeInSandbox returns. So the sandbox keeps nothing
+// of the conversation, and no program of it can lead Dagu to another folder of
+// this host with a link.
+func (t *chatTurn) placeInSandbox(ctx context.Context, env []string, workDir string, files *attemptFiles) ([]owner.Share, error) {
+	if t == nil {
+		return nil, nil
+	}
+	placement, err := t.adapter.Place(env, workDir)
+	if err != nil {
+		return nil, fmt.Errorf("chat: place the conversation: %w", err)
+	}
+	private, err := files.newDir(files.prefix + "chat-")
+	if err != nil {
+		return nil, fmt.Errorf("chat: make the folder of the conversation: %w", err)
+	}
+	dir := filepath.Join(private, "conversation")
+	if err := t.fill(ctx, agentturn.Files{Dir: dir, AttemptDir: private}); err != nil {
+		return nil, err
+	}
+	shares := []owner.Share{{Path: placement.Dir, Source: dir}}
+	if t.adapter.Discard == nil {
+		return shares, nil
+	}
+	for _, name := range t.adapter.Discard(t.turn.ID) {
+		state := filepath.Join(private, "state", filepath.FromSlash(name))
+		if err := os.MkdirAll(state, 0o700); err != nil {
+			return nil, fmt.Errorf("chat: make the folder of the state of the turn: %w", err)
+		}
+		shares = append(shares, owner.Share{Path: filepath.Join(placement.StateDir, filepath.FromSlash(name)), Source: state})
+	}
+	return shares, nil
+}
+
+// fill records files, the folders of the turn, in the journal of the turns,
+// and puts the files of the head in files.Dir.
+func (t *chatTurn) fill(ctx context.Context, files agentturn.Files) error {
+	files.CLI, files.Conversation = t.cli, t.turn.ID
+	var err error
+	if t.placed, err = agentturn.NewJournal(config.GetConfig(ctx).Paths.HostDataDir()).Begin(ctx, files); err != nil {
+		return fmt.Errorf("chat: %w", err)
+	}
+	t.dir = files.Dir
 	root, err := os.OpenRoot(t.dir)
 	if err != nil {
-		return "", fmt.Errorf("chat: open the folder of the conversation: %w", err)
+		return fmt.Errorf("chat: open the folder of the conversation: %w", err)
 	}
 	defer func() { _ = root.Close() }()
 	if _, err := t.conv.ReadFiles(ctx, func(file dagrun.ConversationFile, data io.Reader) error {
 		return writeConversationFile(root, file.Name, data)
 	}); err != nil {
-		return "", fmt.Errorf("chat: place the conversation: %w", err)
+		return fmt.Errorf("chat: place the conversation: %w", err)
 	}
-	return placement.WorkDir, nil
+	return nil
 }
 
 // checkRootWorkspace applies dagrun.CheckTurnWorkspace to a turn of the

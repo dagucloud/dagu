@@ -384,17 +384,16 @@ and a step on a worker gets their files as
 [Spec 091](091-agent-node.md#the-contract) states.
 
 Every provider a step with skills may run, fallbacks included, must run on the
-host: not in a container, not on a node target, not as a remote ACP agent, and
-not as managed OpenCode. An `opencode` step that does not set `managed: true`
-runs the local CLI. A skill of the skills directory works with any such
-provider, an entry of `harnesses` included. A skill from GitHub also needs one
-of the built-in CLI providers `amp`, `claude`, `cline`, `codex`, `copilot`,
-`cursor`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode`, `pi` or
-`qwen`. When skills are declared, `with.cd` (codex), `with.workspace`
+host or in a sandbox: not in a container, not on a node target, not as a remote
+ACP agent, and not as managed OpenCode. An `opencode` step that does not set
+`managed: true` runs the local CLI. A skill of the skills directory works with
+any such provider, an entry of `harnesses` included. A skill from GitHub also
+needs one of the built-in CLI providers `amp`, `claude`, `cline`, `codex`,
+`copilot`, `cursor`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode`,
+`pi` or `qwen`. When skills are declared, `with.cd` (codex), `with.workspace`
 (cursor) and `with.cwd` (omp) must name the step's working directory, and
-`args` cannot hold `--cd`, `--workspace` or `--cwd` of those CLIs, or a
-short option, such as `-C`, since Dagu cannot tell which option a short
-option names.
+`args` cannot hold `--cd`, `--workspace` or `--cwd` of those CLIs, or a short
+option, such as `-C`, since Dagu cannot tell which option a short option names.
 
 Before each provider attempt, Dagu puts every skill in the step's working
 directory, under the skills folder of a project folder: the folder where the
@@ -428,6 +427,9 @@ settings of the step's environment, not workflow variables or secrets. Unless
 the DAG declares `nodejs/node` among its `tools`, Dagu adds Node.js for the
 installer and puts it on the `PATH` of the steps that declare skills from
 GitHub only.
+
+A step in a sandbox gets its skills in a folder of the attempt, not in the
+working directory, as [Spec 117](117-sandbox.md#agents) defines.
 
 ### MCP servers
 

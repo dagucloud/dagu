@@ -28,11 +28,11 @@ import (
 // returns the reply.
 func (r liveRun) setHold(t *testing.T, childRunID, step string, held bool, want int) string {
 	t.Helper()
-	body := api.SetStepHoldRequest{Hold: &held}
+	run := r.url()
 	if childRunID != "" {
-		body.SubDAGRunId = &childRunID
+		run += "/sub-dag-runs/" + childRunID
 	}
-	return r.server.Client().Put(r.url()+"/steps/"+step+"/hold", body).ExpectStatus(want).Send(t).Body
+	return r.server.Client().Put(run+"/steps/"+step+"/hold", api.SetStepHoldRequest{Hold: &held}).ExpectStatus(want).Send(t).Body
 }
 
 // awaitChild waits until step runs in the child run of call, and returns the ID

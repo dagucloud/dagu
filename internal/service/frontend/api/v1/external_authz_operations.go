@@ -241,6 +241,7 @@ var externalOperations = map[string][]externalCheck{
 	"PushBackSubDAGRunStep":                {{extauthz.ActionRunsUpdate, scopeRun}},
 	"SendSubDAGRunStepMessage":             {{extauthz.ActionRunsUpdate, scopeRun}},
 	"EndSubDAGRunStepChat":                 {{extauthz.ActionRunsUpdate, scopeRun}},
+	"SetSubDAGRunStepHold":                 {{extauthz.ActionRunsUpdate, scopeRun}},
 	"UpdateSubDAGRunStepStatus":            {{extauthz.ActionRunsUpdate, scopeRun}},
 	"RespondSubDAGRunStepAgentInteraction": {{extauthz.ActionRunsUpdate, scopeRun}},
 	"RestartSubDAGRunStepAgentSession":     {{extauthz.ActionRunsUpdate, scopeRun}},
@@ -534,7 +535,7 @@ var externalOperations = map[string][]externalCheck{
 	"GetWorkers":             {{extauthz.ActionWorkersRead, scopeServer}},
 	"ListWorkerInvites":      {{extauthz.ActionWorkersRead, scopeServer}},
 	"GetWorkerJoinReadiness": {{extauthz.ActionWorkersRead, scopeServer}},
-	"WatchWorkerScreens":     {{extauthz.ActionWorkersRead, scopeServer}},
+	"WatchWorkerScreens":     {{extauthz.ActionWorkersWatch, scopeServer}},
 
 	"CreateWorkerInvite": {{extauthz.ActionWorkersWrite, scopeServer}},
 	"DeleteWorkerInvite": {{extauthz.ActionWorkersWrite, scopeServer}},

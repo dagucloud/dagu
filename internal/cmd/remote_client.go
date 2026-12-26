@@ -228,7 +228,7 @@ func (c *remoteClient) getSubDAGRunDetails(ctx context.Context, name, dagRunID, 
 	var out struct {
 		DagRunDetails api.DAGRunDetails `json:"dagRunDetails"`
 	}
-	path := dagRunPath(name, dagRunID) + "/sub-dag-runs/" + url.PathEscape(subDAGRunID)
+	path := dagRunPath(name, dagRunID) + subDAGRunPath(subDAGRunID)
 	if err := c.do(ctx, http.MethodGet, path, nil, &out, nil); err != nil {
 		return nil, err
 	}
@@ -247,8 +247,14 @@ func (c *remoteClient) retryDAGRun(ctx context.Context, name, dagRunID string, b
 	return c.do(ctx, http.MethodPost, dagRunPath(name, dagRunID)+"/retry", body, nil, nil)
 }
 
-func (c *remoteClient) setStepHold(ctx context.Context, name, dagRunID, stepName string, body api.SetStepHoldRequest) error {
-	return c.do(ctx, http.MethodPut, dagRunPath(name, dagRunID)+"/steps/"+url.PathEscape(stepName)+"/hold", body, nil, nil)
+// setStepHold holds or releases a step of the DAG-run, or, unless subDAGRunID is
+// empty, of that sub DAG-run of it.
+func (c *remoteClient) setStepHold(ctx context.Context, name, dagRunID, subDAGRunID, stepName string, held bool) error {
+	path := dagRunPath(name, dagRunID)
+	if subDAGRunID != "" {
+		path += subDAGRunPath(subDAGRunID)
+	}
+	return c.do(ctx, http.MethodPut, path+"/steps/"+url.PathEscape(stepName)+"/hold", api.SetStepHoldRequest{Hold: &held}, nil, nil)
 }
 
 func (c *remoteClient) rescheduleDAGRun(ctx context.Context, name, dagRunID string, body api.RescheduleDAGRunJSONBody) (*api.RescheduleDAGRun200JSONResponse, error) {
@@ -280,6 +286,11 @@ func (c *remoteClient) listQueueItems(ctx context.Context, queueName string, lim
 
 func dagRunPath(name, dagRunID string) string {
 	return "/dag-runs/" + url.PathEscape(name) + "/" + url.PathEscape(dagRunID)
+}
+
+// subDAGRunPath is the path of a sub DAG-run below that of its root DAG-run.
+func subDAGRunPath(subDAGRunID string) string {
+	return "/sub-dag-runs/" + url.PathEscape(subDAGRunID)
 }
 
 func (c *remoteClient) do(ctx context.Context, method, path string, body any, out any, query map[string]string) error {

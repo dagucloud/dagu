@@ -115,8 +115,6 @@ func TestAccessTablesMatchHandlers(t *testing.T) {
 	require.NoError(t, err)
 	operations := apiOperations(spec)
 	pathParams := strings.NewReplacer("{fileName}", "demo", "{name}", "demo", "{dagRunId}", "run-1", "{", "", "}", "")
-	// These read, though their method is POST.
-	posted := []string{"WatchWorkerScreens"}
 
 	for _, granted := range [][]config.Permission{
 		{config.PermissionWriteDAGs, config.PermissionRunDAGs},
@@ -171,7 +169,7 @@ func TestAccessTablesMatchHandlers(t *testing.T) {
 					send(op.method, target+"&remoteNode=edge", op.body)
 					assert.Falsef(t, forwarded.Load(), "%s is refused to a %s here and forwarded to a remote node", op.id, role)
 
-					if role == api.UserRoleViewer && op.method != http.MethodGet && !slices.Contains(posted, op.id) {
+					if role == api.UserRoleViewer && op.method != http.MethodGet {
 						actions := apiv1.ExternalActionsForTest(spec, op.id)
 						assert.Truef(t, slices.ContainsFunc(actions, changes), "%s is refused to a viewer here and asked as %v", op.id, actions)
 					}

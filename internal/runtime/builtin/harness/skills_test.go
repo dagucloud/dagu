@@ -21,6 +21,7 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
 	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 	"github.com/stretchr/testify/require"
 )
@@ -461,6 +462,22 @@ func TestSkillInstallerEnv(t *testing.T) {
 		"HOME=/home/dagu", "https_proxy=http://proxy:3128", "npm_config_registry=https://npm.example",
 		"PATH=/opt/node/bin" + sep + "/usr/bin", "DISABLE_TELEMETRY=1", "DO_NOT_TRACK=1",
 	}, skillInstallerEnv(envs, "/opt/node/bin"))
+}
+
+// The installer of the skills of a sandboxed step runs on this host, so it
+// gets the settings of the Dagu process and the Node.js of Dagu, and not the
+// variables of the step.
+func TestSandboxSkillInstallerEnvs(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://host-proxy:3128")
+	dag := &ir.DAG{Name: "skills", Env: []string{"HTTPS_PROXY=http://dag-proxy:3128", "PATH=/dag/bin", "FROM_DAG=1"}}
+	ctx := runtime.NewContext(context.Background(), dag, "run-1", "", runtime.WithToolEnvs("PATH=/node/bin"))
+	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "agent"}))
+
+	e := &harnessExecutor{sandbox: &sandboxstep.Sandbox{}}
+	envs := e.skillInstallerEnvs(ctx)
+	require.Equal(t, "http://host-proxy:3128", envs["HTTPS_PROXY"])
+	require.Equal(t, "/node/bin", envs["PATH"])
+	require.NotContains(t, envs, "FROM_DAG")
 }
 
 func TestSkillWorkingDirectory(t *testing.T) {

@@ -236,6 +236,8 @@ Rules:
   only. The first turn starts a session, and each later turn resumes it.
   `agent.run` leaves out `--no-session-persistence` and `--ephemeral`;
   `harness.run` passes the options of the turn after its own arguments.
+- A turn in a [sandbox](117-sandbox.md#agents) follows the same rules. Its
+  files are in the sandbox only while the CLI runs.
 - A turn whose CLI exits on its own, with success or failure, is kept: Dagu
   stores what the CLI appended to each file and each file it rewrote, and
   the turn's record. A turn whose CLI Dagu ended keeps nothing, whatever its
@@ -671,7 +673,7 @@ Rules:
   cannot take now, with the reason. A message is pending until its turn ends,
   also while no worker is up for it.
 - A `POST` that a running run does not answer within seven seconds fails with
-  `502`. The run can still take the action, so a person checks the step first.
+  `504`. The run can still take the action, so a person checks the step first.
 - A `POST` whose run needs a worker that is not up, while no scheduler runs to
   resume the run later, fails with `503` and changes nothing.
 - A `POST` to a step that is not a chat step fails with `400`. So does a

@@ -81,6 +81,12 @@ func (h sandboxHost) run(t *testing.T, code int, file string, params ...string) 
 	}
 	result := h.dagu.RunWithEnv(h.env, args...)
 	require.Equal(t, code, result.ExitCode(), "stdout:\n%s\nstderr:\n%s", result.Stdout(), result.Stderr())
+	return h.steps(t, file)
+}
+
+// steps returns the steps of the latest run of file by name.
+func (h sandboxHost) steps(t *testing.T, file string) map[string]step {
+	t.Helper()
 
 	status := h.dagu.RunWithEnv(h.env, "status", "--format", "json", file)
 	status.ExpectExitCode(0)

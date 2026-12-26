@@ -247,7 +247,14 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	if len(rCtx.HarnessSkillToolEnvs) > 0 && step.ExecutorConfig.Type == "harness" &&
 		step.Container == nil && step.Nodes == nil {
 		raw := step.ExecutorConfig.Config["skills"]
-		if skills, err := ir.ParseHarnessSkills(raw); ir.IsHarnessSkillsRef(raw) || err == nil && len(skills) > 0 {
+		skills, err := ir.ParseHarnessSkills(raw)
+		switch {
+		case !ir.IsHarnessSkillsRef(raw) && (err != nil || len(skills) == 0):
+		case step.Sandboxed():
+			// The installer of the skills runs on this host, and the CLI in
+			// the sandbox gets none of the host's tools.
+			scope = scope.WithEntries(rCtx.HarnessSkillToolEnvs, cmnvalue.EnvSourceTools)
+		default:
 			scope = withInferredSkillToolEnvs(scope, rCtx.HarnessSkillToolEnvs)
 		}
 	}

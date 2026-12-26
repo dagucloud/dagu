@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/chatstep"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/spf13/cobra"
@@ -81,8 +80,7 @@ func runSetHold(ctx *Context, dagArg string, held bool, deps chatDeps) error {
 		if err != nil {
 			return err
 		}
-		body := api.SetStepHoldRequest{Hold: &held, SubDAGRunId: stringPtrOrNil(subRunID)}
-		if err := ctx.Remote.setStepHold(ctx, dag.Dag.Name, runID, stepName, body); err != nil {
+		if err := ctx.Remote.setStepHold(ctx, dag.Dag.Name, runID, subRunID, stepName, held); err != nil {
 			return err
 		}
 		_, err = fmt.Fprintln(ctx.Command.OutOrStdout(), outcome+".")

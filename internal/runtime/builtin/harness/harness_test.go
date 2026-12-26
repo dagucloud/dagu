@@ -2942,7 +2942,6 @@ func TestSandboxedProviders(t *testing.T) {
 		{"ACP agent", map[string]any{"provider": "agent"}, `the ACP agent "agent" cannot run in a sandbox`},
 		{"ACP agent as fallback", map[string]any{"provider": "claude", "fallback": []any{map[string]any{"provider": "agent"}}}, `the ACP agent "agent" cannot run in a sandbox`},
 		{"managed OpenCode", map[string]any{"provider": "opencode", "managed": true}, "managed OpenCode cannot run in a sandbox"},
-		{"skills", map[string]any{"provider": "claude", "skills": []any{"owner/repo"}}, "skills cannot reach a sandbox"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

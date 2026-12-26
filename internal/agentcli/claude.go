@@ -25,7 +25,7 @@ func init() {
 	define(CLI{
 		Name:       "claude",
 		Harness:    claudeHarness,
-		SkillAgent: &SkillAgent{ID: "claude-code", Root: ".claude"},
+		SkillAgent: &SkillAgent{ID: "claude-code", Root: ".claude", DirOption: "--add-dir"},
 		Model: &ModelAdapter{
 			Protocols: []connection.Protocol{connection.ProtocolAnthropicMessages},
 			Aliases:   []string{"fable", "haiku", "opus", "sonnet"},
@@ -57,11 +57,12 @@ func init() {
 			ToolCalls:     streamCalls,
 		},
 		Conversation: &Conversation{
-			NewID:   derivedConversationID,
-			Place:   claudeConversationPlace,
-			Files:   claudeConversationFiles,
-			Discard: claudeSessionState,
-			Args:    claudeTurnArgs,
+			NewID:       derivedConversationID,
+			Place:       claudeConversationPlace,
+			RealWorkDir: true,
+			Files:       claudeConversationFiles,
+			Discard:     claudeSessionState,
+			Args:        claudeTurnArgs,
 			// --resume-session-at rewinds the session, --from-pr and
 			// --teleport resume another one, and --cloud,
 			// --environment, and --bg run one away from the files of the
@@ -491,26 +492,17 @@ func claudeTurnArgs(turn Turn) []string {
 // claudeConversationPlace places the sessions in the config directory that
 // env gives claude, CLAUDE_CONFIG_DIR or .claude in the home directory,
 // under projects/ in the folder that CLAUDE_CODE_PROJECT_DIR_NAME of env
-// names, or else in the folder of workDir. The CLI runs in workDir with
-// every symbolic link resolved, the form after which claude names the
-// folder, so the name does not depend on how claude resolves a path.
+// names, or else in the folder of workDir.
 func claudeConversationPlace(env []string, workDir string) (Placement, error) {
 	config, err := configDir(env, claudeConfigDirEnv, claudeHomeConfigDir)
 	if err != nil {
 		return Placement{}, fmt.Errorf("find the config directory of claude: %w", err)
 	}
-	dir, err := filepath.Abs(workDir)
-	if err != nil {
-		return Placement{}, err
-	}
-	if dir, err = filepath.EvalSymlinks(dir); err != nil {
-		return Placement{}, fmt.Errorf("resolve the working directory of claude: %w", err)
-	}
 	folder := envValue(env, claudeProjectDirNameEnv)
 	if !claudeProjectDirName(folder) {
-		folder = claudeProjectFolder(dir)
+		folder = claudeProjectFolder(workDir)
 	}
-	return Placement{Dir: filepath.Join(config, claudeProjectsDir, folder), WorkDir: dir, StateDir: config}, nil
+	return Placement{Dir: filepath.Join(config, claudeProjectsDir, folder), StateDir: config}, nil
 }
 
 // claudeProjectDirName reports whether claude takes name, the value of
