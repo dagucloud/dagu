@@ -81,5 +81,5 @@ func TestSandboxGit(t *testing.T) {
 
 	require.Equal(t, "succeeded", steps["linked_config"].Status, steps["linked_config"].Stderr)
 	require.Contains(t, steps["linked_config"].Stderr,
-		"Commits in the sandbox can lack the name and email address of git on this host: open /etc/gitconfig: too many levels of symbolic links\n")
+		"Commits in the sandbox can lack the name and email address of git on this host: /etc/gitconfig is a symbolic link\n")
 }

@@ -72,7 +72,7 @@ func TestKeepGitConfigRefuses(t *testing.T) {
 		require.NoError(t, os.WriteFile(target, []byte("[core]\n"), 0o644))
 		require.NoError(t, os.Symlink(target, system))
 
-		require.ErrorIs(t, g.keep("[user]\n"), unix.ELOOP)
+		require.EqualError(t, g.keep("[user]\n"), "/etc/gitconfig is a symbolic link")
 		requireFile(t, target, "[core]\n", 0o644)
 	})
 	t.Run("EtcLink", func(t *testing.T) {

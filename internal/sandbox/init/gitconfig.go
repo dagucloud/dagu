@@ -126,10 +126,13 @@ func included(config []byte) bool {
 // maxGitConfig bytes.
 func readGitConfig(dir int, p string) ([]byte, uint32, error) {
 	fd, err := unix.Openat(dir, path.Base(p), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if errors.Is(err, unix.ENOENT) {
+	switch {
+	case errors.Is(err, unix.ENOENT):
 		return nil, gitConfigMode, nil
-	}
-	if err != nil {
+	case errors.Is(err, unix.ELOOP):
+		// O_NOFOLLOW refuses the link with the error of a loop of links.
+		return nil, 0, fmt.Errorf("%s is a symbolic link", p)
+	case err != nil:
 		return nil, 0, &os.PathError{Op: "open", Path: p, Err: err}
 	}
 	f := os.NewFile(uintptr(fd), p)

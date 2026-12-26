@@ -58,7 +58,7 @@ func TestMessagesRoundTrip(t *testing.T) {
 		wire.SetupDone{},
 		wire.SetupNotRecorded{Reason: "write the files of the sandbox to its disk: input/output error"},
 		wire.Started{Pid: 12},
-		wire.Started{Pid: 13, GitConfigErr: "open /etc/gitconfig: too many levels of symbolic links"},
+		wire.Started{Pid: 13, GitConfigErr: "/etc/gitconfig is a symbolic link"},
 		wire.StartFailed{Reason: `"bash" is not in the PATH of the command`},
 		wire.Stdout("out"),
 		wire.Stderr("err"),

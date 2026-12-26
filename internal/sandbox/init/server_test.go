@@ -221,7 +221,7 @@ func TestGitConfigNotKept(t *testing.T) {
 	var reasons []string
 	cmd.GitConfigFailed = func(reason string) { reasons = append(reasons, reason) }
 	require.NoError(t, cmd.Run())
-	assert.Equal(t, []string{"open /etc/gitconfig: too many levels of symbolic links"}, reasons)
+	assert.Equal(t, []string{"/etc/gitconfig is a symbolic link"}, reasons)
 }
 
 // TestLookUp checks that init finds a name in the PATH, and a path, absolute

@@ -104,7 +104,7 @@ func TestRun(t *testing.T) {
 func TestGitConfigFailed(t *testing.T) {
 	t.Parallel()
 
-	const reason = "open /etc/gitconfig: too many levels of symbolic links"
+	const reason = "/etc/gitconfig is a symbolic link"
 	cmd, init := session(t, context.Background(), "true")
 	cmd.GitConfig = "[user]\n\tname = Ann\n"
 	var reasons []string
