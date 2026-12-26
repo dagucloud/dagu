@@ -840,8 +840,8 @@ accepts this server's tokens, and with which settings. It holds no secret.
   sets one is therefore also a change to those DAGs: it answers 403 on a server
   whose `write_dags` permission is off or whose DAGs git sync keeps read-only.
   An external policy is asked for `workflows.write` in the namespace besides
-  `connections.write`. Deleting the connection sends no token anywhere and needs
-  neither.
+  `connections.write`. Deleting the connection sends no token anywhere, so it is
+  no change to the DAGs.
 
 #### Connection Commands
 
