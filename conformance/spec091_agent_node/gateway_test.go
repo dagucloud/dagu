@@ -178,7 +178,8 @@ func TestHarnessRunMCPGateway(t *testing.T) {
 
 	for n := 1; n <= 2; n++ {
 		args := p.argv(n)
-		end := slices.Index(args, "-p")
+		// The allowed tools run up to the next flag.
+		end := 4 + slices.IndexFunc(args[4:], func(arg string) bool { return strings.HasPrefix(arg, "-") })
 		require.Equal(t, 6, end, "the MCP flags go before every other argument in %q", args)
 		require.Equal(t, "--strict-mcp-config", args[0])
 		require.Equal(t, "--mcp-config", args[1])

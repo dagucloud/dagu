@@ -238,7 +238,7 @@ steps:
 	log, err := os.ReadFile(migrate.Stdout)
 	require.NoError(t, err)
 	require.Equal(t, "migrate\nmigrate\n", string(log))
-	require.Contains(t, f.runChatCommand("show", run.DAGRunID), `"result":"reply 2"`)
+	require.Contains(t, f.runChatCommand("show", run.DAGRunID), "assistant:\nreply 2\n")
 	f.runChatCommand("end", run.DAGRunID)
 	waitForSteps(map[string]ir.NodeStatus{"deploy": ir.NodeSucceeded})
 
@@ -380,7 +380,7 @@ steps:
 			waitForStep("plan", is(ir.NodeWaiting))
 			f.runChatCommand("send", run.DAGRunID, inChild, "Ship it.")
 			waitForStep("plan", func(node *ir.Node) bool {
-				return node.Status == ir.NodeWaiting && strings.Contains(f.runChatCommand("show", run.DAGRunID, inChild), `"result":"reply 2"`)
+				return node.Status == ir.NodeWaiting && strings.Contains(f.runChatCommand("show", run.DAGRunID, inChild), "assistant:\nreply 2\n")
 			})
 			f.runChatCommand("end", run.DAGRunID, inChild)
 
@@ -558,7 +558,7 @@ steps:
 			f.runStepCommand(cmd.Hold(), run.DAGRunID, "deploy", inChild)
 			f.runChatCommand("send", run.DAGRunID, inChild, "Ship it.")
 			second := waitForStep(childID, ir.Waiting, "plan", func(*ir.Node) bool {
-				return strings.Contains(f.runChatCommand("show", run.DAGRunID, inChild), `"result":"reply 2"`)
+				return strings.Contains(f.runChatCommand("show", run.DAGRunID, inChild), "assistant:\nreply 2\n")
 			})
 			require.NotEqual(t, first.AttemptID, second.AttemptID)
 			answers := 5
