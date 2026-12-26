@@ -265,7 +265,7 @@ branch, and `force_delete_branch` never discards uncommitted changes.
 Dagu never removes a worktree by itself. When a step fails, a later `git.worktree.remove` step that depends on it does
 not run. The worktree then stays, and a person can look at the files.
 
-To remove the worktree in every case, use the [handler](013-step-run.md#handler-for-each-status) `exit`, which runs at
+To remove the worktree also when a step fails, use the [handler](013-step-run.md#handler-for-each-status) `exit`, which runs at
 the end of the run:
 
 ```yaml
@@ -289,7 +289,8 @@ branch stays with its commits, and `force` discards everything that was not comm
 
 A step of these actions can also fail halfway:
 
-- **`git.worktree.add`** can leave the new branch and the worktree behind. The next try uses them.
+- **`git.worktree.add`** can leave the new branch and the worktree behind. The next try uses them. The step then has no
+  outputs, so the handler above cannot find the worktree. It can when both actions have the same fixed `path`.
 - **`git.worktree.remove`** deletes the folder first. When it then cannot delete the branch, the step fails, and the
   folder is gone.
 

@@ -167,6 +167,9 @@ steps:
     run: ./build.sh "$VERSION"
 ```
 
+This does not help for a command that runs in a container or over SSH, or in another shell such as `fish`
+([Spec 003](003-value-resolution.md#shell-commands)).
+
 `dagu validate` warns when a command contains the output of a step that calls a model
 ([Spec 067](067-harness.md#model-output-in-shell-commands)).
 

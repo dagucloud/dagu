@@ -410,6 +410,10 @@ steps:
     run: ./notify.sh "$MESSAGE"
 ```
 
+This does not help for a command that runs in a container or over SSH, or in another shell such as `fish`. There, Dagu
+writes the value of `$MESSAGE` into the command too ([Spec 006](006-value-resolution-env.md#plain-variables-in-run)).
+Use only values there that [their declaration limits](005-value-resolution-params.md#values-in-a-shell-command).
+
 ### Params of a child run
 
 When a reference stands in a param of a child run, the child gets the whole value, with its quotes, backslashes and
@@ -644,9 +648,9 @@ DAG declares at least one parameter by name, and `<name>` is none of these:
 
 The notice is then a defect, and it suggests a declared name that is similar.
 
-The notice is runtime-only when the DAG can take other names:
+In these cases, the notice is runtime-only:
 
-- It declares no parameter by name.
+- The DAG declares no parameter by name.
 - Its parameters come from a schema in another file, or from a schema that allows other properties, has
   `patternProperties` or combines several schemas.
 

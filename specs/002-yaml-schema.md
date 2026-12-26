@@ -92,7 +92,7 @@ already breaks the same rule ([Spec 022](022-mcp-change-tool.md#older-dags-that-
 
 The names of fields are in `snake_case`. Upper and lower case matter: `Steps` is not `steps`. A document can have the
 root fields below, and any other one is an [error](#unknown-fields-and-names). Only `steps` is required, and `name` in
-a later document.
+a later document. A DAG with `type: agent` also needs [`tasks` and `llm`](032-agent-dag.md#keys).
 
 **Description of the DAG**
 

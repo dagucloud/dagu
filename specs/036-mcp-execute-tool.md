@@ -216,8 +216,8 @@ warning.
 }
 ```
 
-The run can still be ending when the call returns. With `wait: true`, the call returns after the run has
-ended.
+The run can still be ending when the call returns. With `wait: true`, the call waits until the run has ended,
+but not longer than [the longest wait](#waiting-for-the-result). `completed` tells whether the run has ended.
 
 ## Retrying a run
 

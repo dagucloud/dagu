@@ -419,8 +419,8 @@ Dagu does not know how much text a model can read. When a model can read less th
 `max_context_tokens` below its limit, with room for the reply.
 
 A provider can still refuse a request as too long. Dagu then shortens all results, also the newest ones, and sends the
-request once more. When that does not help, the model has failed, and the next one in the
-[list of models](#list-of-models) follows.
+request once more. When that does not help, or there is nothing to shorten, the model has failed, and the next one in
+the [list of models](#list-of-models) follows.
 
 The value `0` turns a limit off:
 
@@ -428,7 +428,7 @@ The value `0` turns a limit off:
 | --- | --- |
 | `observation_max_bytes` | The model gets each new result in full. |
 | `max_context_tokens` | Dagu shortens results only after a provider refused a request as too long. |
-| `observation_keep_recent` | Dagu never shortens old results. |
+| `observation_keep_recent` | Dagu never shortens old results, also not after a provider refused a request as too long. |
 
 A value below 0 is a validation error, and so is one of these three keys outside the `llm` block of a DAG with
 `type: agent`.
