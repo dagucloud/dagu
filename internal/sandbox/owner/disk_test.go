@@ -141,8 +141,9 @@ func TestFitBuilds(t *testing.T) {
 // uses, the largest first, and how to delete one, and gives the space of
 // those of other namespaces, also of a deleted namespace of the same name:
 // its name would lead a person to the sandbox of the namespace created
-// again under it. The image of the new sandbox stays, and the error tells
-// so when no sandbox needs it.
+// again under it. The command names a namespace of runs of a worker by its
+// ID. The image of the new sandbox stays, and the error tells so when no
+// sandbox needs it.
 func TestFitFull(t *testing.T) {
 	host := tempDir(t)
 	img, imgNew := addImage(t, host, "a"), addImage(t, host, "new")
@@ -166,6 +167,10 @@ func TestFitFull(t *testing.T) {
 		`Delete one on the page Sandboxes of the UI, or with "dagu sandbox rm --namespace payments large". `+
 		"Named sandboxes of other namespaces take 60MiB")
 	assert.ElementsMatch(t, []digest.Digest{img, imgNew}, digests(t, s.images))
+
+	s.ns = Namespace{ID: deleted.ID, Name: deleted.Name, Remote: true}
+	err = s.fit(context.Background(), u, imgNew)
+	require.ErrorContains(t, err, `or with "dagu sandbox rm --namespace 0b6d1a3e-5c1f-4e7a-9d0b-2f8c1e6a7b3d shell"`)
 
 	s.ns, s.namespaces = Namespace{Name: "default"}, false
 	err = s.fit(context.Background(), u, img)

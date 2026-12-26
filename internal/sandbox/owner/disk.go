@@ -349,10 +349,7 @@ func (s space) fit(ctx context.Context, u *usage, keep digest.Digest) error {
 // fullError is the error of fit when the space in use stays at or over
 // max_disk with u, and keep is the image of the new sandbox.
 func (s space) fullError(u *usage, keep digest.Digest) error {
-	e := &diskFullError{used: u.total, max: s.limits.MaxDisk, newImage: keep != "" && u.needs[keep] == 0, rm: "dagu sandbox rm"}
-	if s.namespaces {
-		e.rm += " --namespace " + s.ns.Name
-	}
+	e := &diskFullError{used: u.total, max: s.limits.MaxDisk, newImage: keep != "" && u.needs[keep] == 0, rm: rmCommand(s.ns, s.namespaces)}
 	for _, b := range u.named {
 		if !s.ns.holds(s.host, b.dir) {
 			e.others += b.size

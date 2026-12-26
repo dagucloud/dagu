@@ -679,15 +679,25 @@ func (o *owner) wanted(l *lease) (settings, error) {
 }
 
 // otherImage is the error of the lease l of the image want, which the
-// sandbox was not made from. It names the command that deletes the sandbox,
-// with its namespace while namespaces are on.
+// sandbox was not made from. It names the command that deletes the sandbox.
 func (o *owner) otherImage(l *lease, want string) error {
-	rm := "dagu sandbox rm " + o.cfg.Name
-	if l.req.Namespaces {
-		rm = "dagu sandbox rm --namespace " + o.cfg.Namespace.Name + " " + o.cfg.Name
-	}
+	rm := rmCommand(o.cfg.Namespace, l.req.Namespaces) + " " + o.cfg.Name
 	return fmt.Errorf("the sandbox %s was made from the image %s, not %s. Dagu does not replace a sandbox for another image; %q deletes it, and the next step makes it from its own image",
 		o.cfg.Name, o.record.Image, want, rm)
+}
+
+// rmCommand returns the command that deletes a sandbox of ns, but its
+// name, with the namespace while namespaces are on. A namespace of runs of
+// a worker that the host does not hold goes by its ID, since several of
+// them can share a name.
+func rmCommand(ns Namespace, namespaces bool) string {
+	switch {
+	case !namespaces:
+		return "dagu sandbox rm"
+	case ns.Remote:
+		return "dagu sandbox rm --namespace " + ns.ID
+	}
+	return "dagu sandbox rm --namespace " + ns.Name
 }
 
 // tellWaiting tells the lease l, and those behind it in the queue, why they
