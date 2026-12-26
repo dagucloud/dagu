@@ -1,0 +1,8 @@
+type: chain
+working_dir: .
+sandbox: { image: mirror.gcr.io/library/alpine:3.22 }
+steps:
+  - id: build
+    run: mkdir -p dist/cjs && echo '{"type":"commonjs"}' > dist/cjs/package.json
+  - id: rebuild
+    run: rm -rf dist && echo cleaned

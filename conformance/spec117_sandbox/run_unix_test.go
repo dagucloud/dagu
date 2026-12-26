@@ -401,19 +401,24 @@ func TestSandboxOfRun(t *testing.T) {
 	}
 }
 
+// withDependencies is a package.json that declares dependencies, beside
+// which an install makes node_modules.
+const withDependencies = `{"dependencies": {"esbuild": "^0.25.0"}}`
+
 // An excluded folder of the working directory is the sandbox's own: the host
 // keeps its files, which the step finds nowhere in the sandbox, and the next
 // step sees what the sandbox wrote. node_modules names such a folder at any
-// depth, also beside a package.json that has none on the host yet, where
-// Dagu makes an empty one. A step in web sees the same web/node_modules.
+// depth, also beside a package.json that declares dependencies and has none
+// on the host yet, where Dagu makes an empty one. A step in web sees the
+// same web/node_modules.
 func TestSandboxExclude(t *testing.T) {
 	t.Parallel()
 
 	h := newSandboxHost(t)
 	h.dagu.Mkdir("node_modules/a")
 	h.dagu.Mkdir("web/node_modules/a")
-	h.dagu.WriteFile("web/package.json", "{}")
-	h.dagu.WriteFile("api/package.json", "{}")
+	h.dagu.WriteFile("web/package.json", withDependencies)
+	h.dagu.WriteFile("api/package.json", withDependencies)
 
 	steps := h.run(t, 0, "run_exclude.yaml")
 	require.Empty(t, steps["write"].Stdout)
@@ -444,10 +449,10 @@ func TestSandboxExcludePackages(t *testing.T) {
 
 	const packages = 300
 	h := newSandboxHost(t)
-	h.dagu.WriteFile("package.json", "{}")
+	h.dagu.WriteFile("package.json", withDependencies)
 	for i := range packages {
 		pkg := fmt.Sprintf("packages/p%03d", i)
-		h.dagu.WriteFile(pkg+"/package.json", "{}")
+		h.dagu.WriteFile(pkg+"/package.json", withDependencies)
 		h.dagu.WriteFile(pkg+"/src/index.js", "")
 	}
 
@@ -466,7 +471,7 @@ func TestSandboxExcludeLink(t *testing.T) {
 	t.Parallel()
 
 	h := newSandboxHost(t)
-	h.dagu.WriteFile("web/package.json", "{}")
+	h.dagu.WriteFile("web/package.json", withDependencies)
 	target := t.TempDir()
 	require.NoError(t, os.Symlink(target, h.dagu.ProjectPath("web/node_modules")))
 
@@ -474,6 +479,18 @@ func TestSandboxExcludeLink(t *testing.T) {
 	require.Equal(t, "failed", steps["install"].Status)
 	require.Contains(t, steps["install"].Error, h.dagu.ProjectPath("web/node_modules")+" is a symbolic link, not a folder")
 	require.Nil(t, folderNames(t, target))
+}
+
+// A package.json that declares no dependencies, as a build writes into its
+// output to set the module type, gets no excluded folder, so that a later
+// step can remove the output.
+func TestSandboxExcludeClean(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	steps := h.run(t, 0, "run_exclude_clean.yaml")
+	require.Equal(t, "cleaned\n", steps["rebuild"].Stdout)
+	require.NoDirExists(t, h.dagu.ProjectPath("dist"))
 }
 
 // folderNames returns the names in the folder dir, or nil when it is empty.

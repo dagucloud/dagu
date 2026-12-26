@@ -21,8 +21,11 @@ import (
 // defaultExclude is the default of exclude (Spec 117, "The Field sandbox").
 var defaultExclude = []string{"node_modules", ".venv"}
 
-// makeTree makes below dir an empty file at each of paths that ends in
-// package.json, and a folder at each other one.
+// withDependencies is a package.json that declares dependencies.
+const withDependencies = `{"name": "web", "dependencies": {"esbuild": "^0.25.0"}}`
+
+// makeTree makes below dir a package.json that declares dependencies at
+// each of paths that ends in package.json, and a folder at each other one.
 func makeTree(t *testing.T, dir string, paths ...string) {
 	t.Helper()
 	for _, p := range paths {
@@ -31,9 +34,22 @@ func makeTree(t *testing.T, dir string, paths ...string) {
 			require.NoError(t, os.MkdirAll(p, 0o750))
 			continue
 		}
-		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
-		require.NoError(t, os.WriteFile(p, nil, 0o600))
+		writeFile(t, p, withDependencies)
 	}
+}
+
+// writeFile writes the file p, and the folders on the way to it.
+func writeFile(t *testing.T, p, content string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
+	require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
+}
+
+// chmod sets the mode of the folder p until the test ends.
+func chmod(t *testing.T, p string, mode os.FileMode) {
+	t.Helper()
+	require.NoError(t, os.Chmod(p, mode))
+	t.Cleanup(func() { _ = os.Chmod(p, 0o700) })
 }
 
 func TestExcluded(t *testing.T) {
@@ -45,7 +61,8 @@ func TestExcluded(t *testing.T) {
 
 	// A name names each folder of that name below the working directory,
 	// the place at the top, and for node_modules the place beside each
-	// package.json. The look does not enter excluded folders or .git.
+	// package.json that declares dependencies. The look does not enter
+	// excluded folders or .git.
 	t.Run("NamesFoldersAtAnyDepth", func(t *testing.T) {
 		dir := tempDir(t)
 		makeTree(t, dir,
@@ -68,6 +85,35 @@ func TestExcluded(t *testing.T) {
 			assert.NoDirExists(t, filepath.Join(dir, absent))
 		}
 	})
+	// Only a package.json that declares dependencies gets a place: one
+	// that a build writes to set the module type of its output does not,
+	// so that a later step can remove the output.
+	t.Run("PlacesOnlyBesideDependencies", func(t *testing.T) {
+		dir, outside := tempDir(t), tempDir(t)
+		for p, content := range map[string]string{
+			"dev/package.json":        `{"devDependencies": {"vitest": "^3.0.0"}}`,
+			"peer/package.json":       `{"peerDependencies": {"react": "^19.0.0"}}`,
+			"dist/cjs/package.json":   `{"type": "commonjs"}`,
+			"empty/package.json":      `{"dependencies": {}}`,
+			"invalid/package.json":    `{"dependencies": {`,
+			"fixture/package.json":    `{"name": "fixture"}`,
+			"unreadable/package.json": withDependencies,
+		} {
+			writeFile(t, filepath.Join(dir, p), content)
+		}
+		// A link beside a package.json that declares none is shared.
+		require.NoError(t, os.Symlink(outside, filepath.Join(dir, "fixture", "node_modules")))
+		if os.Geteuid() != 0 {
+			chmod(t, filepath.Join(dir, "unreadable", "package.json"), 0)
+		}
+
+		got, err := excluded(t, dir, "node_modules")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"dev/node_modules", "node_modules", "peer/node_modules", "unreadable/node_modules"}, got)
+		for _, absent := range []string{"dist/cjs/node_modules", "empty/node_modules", "invalid/node_modules"} {
+			assert.NoDirExists(t, filepath.Join(dir, absent))
+		}
+	})
 	// An entry with a slash names one path, which is made where missing.
 	t.Run("PathNamesOneFolder", func(t *testing.T) {
 		dir := tempDir(t)
@@ -78,8 +124,8 @@ func TestExcluded(t *testing.T) {
 		assert.Equal(t, []string{"node_modules", "web/build/cache"}, got)
 		assert.DirExists(t, filepath.Join(dir, "web", "build", "cache"))
 	})
-	// A path in a folder that another entry names is the sandbox's with
-	// that folder, and the host's folder stays as it is.
+	// A path in an excluded folder is the sandbox's with that folder, and
+	// the host's folder stays as it is.
 	t.Run("LeavesOutPathInExcludedFolder", func(t *testing.T) {
 		dir := tempDir(t)
 		makeTree(t, dir, "node_modules", "web/node_modules")
@@ -89,6 +135,19 @@ func TestExcluded(t *testing.T) {
 		assert.Equal(t, []string{"node_modules", "out", "web/node_modules"}, got)
 		for _, absent := range []string{"node_modules/.cache", "web/node_modules/.cache", "out/gen"} {
 			assert.NoDirExists(t, filepath.Join(dir, absent))
+		}
+	})
+	// A name names only the folders that it finds or makes, so a path below
+	// a folder of that name that is missing names a folder of its own.
+	t.Run("KeepsPathBelowMissingFolderOfName", func(t *testing.T) {
+		dir := tempDir(t)
+		makeTree(t, dir, "web", "tools")
+
+		got, err := excluded(t, dir, "build", "web/build/cache", "node_modules", "tools/node_modules/.cache")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"build", "node_modules", "tools/node_modules/.cache", "web/build/cache"}, got)
+		for _, made := range []string{"web/build/cache", "tools/node_modules/.cache"} {
+			assert.DirExists(t, filepath.Join(dir, made))
 		}
 	})
 	// A link is never followed: one named node_modules elsewhere than a
@@ -157,21 +216,40 @@ func TestExcluded(t *testing.T) {
 		requireRefused(t, err, link, shop)
 	})
 	// A folder that Dagu may not read is not looked through, and one that
-	// it may not write to gets no folder: no program writes there.
+	// it may not write to gets no folder.
 	t.Run("LeavesOutFoldersOutOfReach", func(t *testing.T) {
 		if os.Geteuid() == 0 {
 			t.Skip("root reads and writes every folder")
 		}
 		dir := tempDir(t)
 		makeTree(t, dir, "locked/node_modules", "readonly/package.json", "web/package.json")
-		for name, mode := range map[string]os.FileMode{"locked": 0, "readonly": 0o500} {
-			require.NoError(t, os.Chmod(filepath.Join(dir, name), mode))
-			t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, name), 0o700) })
-		}
+		chmod(t, filepath.Join(dir, "locked"), 0)
+		chmod(t, filepath.Join(dir, "readonly"), 0o500)
 
 		got, err := excluded(t, dir, "node_modules")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"node_modules", "web/node_modules"}, got)
+	})
+	// A folder that an entry with a slash names is excluded when it exists,
+	// also where Dagu may not read it or the folder that holds it. One that
+	// Dagu cannot reach fails the look.
+	t.Run("ExcludesPathsThatDaguMayNotRead", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root reads every folder")
+		}
+		dir := tempDir(t)
+		makeTree(t, dir, "node_modules", "web/node_modules", "api/node_modules")
+		chmod(t, filepath.Join(dir, "node_modules"), 0)
+		// Search and write, but no read.
+		chmod(t, filepath.Join(dir, "web"), 0o300)
+
+		got, err := excluded(t, dir, "./node_modules", "web/node_modules")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"node_modules", "web/node_modules"}, got)
+
+		chmod(t, filepath.Join(dir, "api"), 0o600)
+		_, err = excluded(t, dir, "api/node_modules")
+		require.ErrorContains(t, err, "reach the excluded folder "+filepath.Join(dir, "api", "node_modules")+": permission denied")
 	})
 	t.Run("StopsWithItsContext", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
