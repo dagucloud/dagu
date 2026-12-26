@@ -16,8 +16,9 @@ import (
 
 // conversationStub is a CLI of the provider claude that keeps its sessions
 // where claude does, and tells how many turns the session of its options had.
-// It reads the skills that its prompt and its --add-dir name, and connects to
-// its MCP server, by which it asks the person when its prompt says so.
+// It reads the skills that its prompt and its --add-dir name, connects to its
+// MCP server, by which it asks the person when its prompt says so, and writes
+// the event of a command.
 const conversationStub = `#!/bin/sh
 prompt=$(cat)
 while [ $# -gt 0 ]; do
@@ -47,12 +48,14 @@ if [ -n "$config" ]; then
 		--header "Accept: application/json, text/event-stream" \
 		--post-data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":$method}" "$url"
 fi
+echo '{"type":"assistant","session_id":"s","message":{"content":[{"type":"tool_use","id":"t","name":"Bash","input":{"command":"make test"}}]}}'
 `
 
 // Steps in a sandbox continue one conversation, and the agent of the second
 // asks the person, whose answer is its next turn. The agent finds its skills
-// at the folder that its prompt names, not in the project. Neither the
-// project nor the sandbox keeps a file of the conversation or of the skills.
+// at the folder that its prompt names, not in the project, and what it runs is
+// in the step's stderr. Neither the project nor the sandbox keeps a file of the
+// conversation or of the skills.
 func TestSandboxConversation(t *testing.T) {
 	t.Parallel()
 
@@ -72,6 +75,8 @@ func TestSandboxConversation(t *testing.T) {
 	steps := h.steps(t, file)
 	require.Contains(t, steps["plan"].Stdout, "turn 1\n")
 	require.Equal(t, 2, strings.Count(steps["plan"].Stdout, skill), steps["plan"].Stdout)
+	require.Contains(t, steps["plan"].Stderr, "[Bash] make test\n")
+	require.NotContains(t, steps["plan"].Stdout, "make test")
 	require.Equal(t, "waiting", steps["implement"].Status, steps["implement"].Error)
 
 	shown := h.dagu.RunWithEnv(h.env, "chat", "show", "--run-id="+runID, "--step=implement", file)

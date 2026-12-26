@@ -34,6 +34,12 @@ func init() {
 			Environ:   claudeEnvironment,
 		},
 		Telemetry: &Telemetry{Environ: claudeTelemetryEnviron, Usage: claudeRequestUsage},
+		Live: &Live{
+			Args:       claudeStreamArgs,
+			Format:     Refusal{"outputformat"},
+			Activities: claudeActivities,
+			Text:       claudeText,
+		},
 		MCP: &MCP{
 			Prefix:      mcpToolPrefix,
 			MaxToolName: 64,
@@ -354,7 +360,7 @@ const claudeSkillsDir = "skills"
 // of a conversation keeps its session, with the arguments of its turn in
 // place of --no-session-persistence.
 func claudeCommand(in Input) (Command, error) {
-	args := append(slices.Clone(in.Args), "-p", "--output-format", "stream-json", "--verbose")
+	args := slices.Concat(in.Args, []string{"-p"}, claudeStreamArgs)
 	if in.Turn != nil {
 		args = append(args, claudeTurnArgs(*in.Turn)...)
 	} else {

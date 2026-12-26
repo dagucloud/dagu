@@ -181,6 +181,10 @@ func (g localGateway) Transport(step string, conn *connection.Connection, protoc
 	return g.local.Transport(step, conn, protocol, stepLog)
 }
 
+// claudeLiveArgs are the arguments, one on each line, with which claude writes
+// its events in a step that does not choose the form of its stdout.
+const claudeLiveArgs = "--output-format\nstream-json\n--verbose\n"
+
 // newClaudeRun prepares the step with config in a run whose environment
 // holds a provider key, other credentials of the CLI, and a config
 // directory of the user. allowedModels bounds the connection.
@@ -399,7 +403,7 @@ func TestClaudeConnection(t *testing.T) {
 	assert.NotEqual(t, "/home/user/.claude", configDir)
 	assert.Empty(t, run.file(t, "config"), "the config directory holds no login and no settings")
 	args := run.file(t, "args")
-	assert.Equal(t, "-p\n--model\nclaude-sonnet-4-6\n--setting-sources\nuser\n", args)
+	assert.Equal(t, claudeLiveArgs+"-p\n--model\nclaude-sonnet-4-6\n--setting-sources\nuser\n", args)
 	assert.Equal(t, "Review.", run.file(t, "stdin"))
 	assert.NotContains(t, args, secret)
 
@@ -534,7 +538,7 @@ func TestClaudeTakesLLMConnectionUnderPolicy(t *testing.T) {
 	require.NoError(t, err)
 	env, done := run.start(t, run.ctx)
 	assert.True(t, strings.HasPrefix(env["ANTHROPIC_BASE_URL"], "http://127.0.0.1:"), env["ANTHROPIC_BASE_URL"])
-	assert.Equal(t, "-p\n--model\nclaude-sonnet-4-6\n--setting-sources\nuser\n", run.file(t, "args"))
+	assert.Equal(t, claudeLiveArgs+"-p\n--model\nclaude-sonnet-4-6\n--setting-sources\nuser\n", run.file(t, "args"))
 	resp := message(t, env, "claude-sonnet-4-6")
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)

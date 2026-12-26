@@ -17,11 +17,20 @@ import (
 // Spec 091 reads the stream of `claude --output-format stream-json`: one JSON
 // object for each line. Dagu ignores a line that is not JSON.
 
+// claudeStreamArgs make claude -p write the stream, which it refuses without
+// --verbose.
+var claudeStreamArgs = []string{"--output-format", "stream-json", "--verbose"}
+
 // claudeEvent is the part of a stream object that Dagu reads.
 type claudeEvent struct {
 	Type    string `json:"type"`
 	Subtype string `json:"subtype"`
-	// Error is the error of an assistant message.
+	// SessionID is the session of the event.
+	SessionID string `json:"session_id"`
+	// ParentToolUseID is the ID of the call that started the subagent of a
+	// message, or "" for a message of the agent itself.
+	ParentToolUseID string `json:"parent_tool_use_id"`
+	// Error is the error of an assistant message or of a model request.
 	Error   string `json:"error"`
 	Message struct {
 		Content json.RawMessage `json:"content"`
@@ -30,6 +39,16 @@ type claudeEvent struct {
 	IsError        bool    `json:"is_error"`
 	Result         *string `json:"result"`
 	APIErrorStatus *int    `json:"api_error_status"`
+	// Errors tell why the attempt ended with no result.
+	Errors []string `json:"errors"`
+
+	// Attempt, MaxRetries, RetryDelayMS, and ErrorStatus are those of the
+	// event system/api_retry, whose Error is the class of the failure. The
+	// status is 0 when the request got no answer.
+	Attempt      int     `json:"attempt"`
+	MaxRetries   int     `json:"max_retries"`
+	RetryDelayMS float64 `json:"retry_delay_ms"`
+	ErrorStatus  int     `json:"error_status"`
 
 	// StructuredOutput is the typed result of a step with output_schema,
 	// as the CLI wrote it.
@@ -123,19 +142,40 @@ func claudeWatch(line []byte) (map[string]bool, bool) {
 // result. It is not a tool call of the agent.
 const claudeStructuredOutputTool = "StructuredOutput"
 
+// claudeBlock is the part of a block of the content of a message that Dagu
+// reads.
+type claudeBlock struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+	// ID, Name, and Input are those of the call of a tool_use block.
+	ID    string          `json:"id"`
+	Name  string          `json:"name"`
+	Input json.RawMessage `json:"input"`
+	// ToolUseID is the ID of the call whose result a tool_result block holds,
+	// Content the result, a string or blocks, and IsError tells that the call
+	// failed.
+	ToolUseID string          `json:"tool_use_id"`
+	Content   json.RawMessage `json:"content"`
+	IsError   bool            `json:"is_error"`
+}
+
+// claudeBlocks returns the blocks of content, the content of a message or of
+// a tool result, or nil when it holds none. A field of an unexpected type
+// stays at its zero value.
+func claudeBlocks(content json.RawMessage) []claudeBlock {
+	if len(content) == 0 || content[0] != '[' {
+		return nil
+	}
+	var blocks []claudeBlock
+	if err := json.Unmarshal(content, &blocks); err != nil && !errors.As(err, new(*json.UnmarshalTypeError)) {
+		return nil
+	}
+	return blocks
+}
+
 // readToolUses adds the tool_use blocks of an assistant message in order.
 func (s *claudeStream) readToolUses(content json.RawMessage) {
-	if len(content) == 0 || content[0] != '[' {
-		return
-	}
-	var blocks []struct {
-		Type string `json:"type"`
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal(content, &blocks); err != nil {
-		return
-	}
-	for _, block := range blocks {
+	for _, block := range claudeBlocks(content) {
 		if block.Type == "tool_use" && block.Name != claudeStructuredOutputTool {
 			s.toolCalls = append(s.toolCalls, claudeCallName(block.Name))
 		}
@@ -145,10 +185,8 @@ func (s *claudeStream) readToolUses(content json.RawMessage) {
 // claudeCallName returns the name of a tool call as the output tool_calls
 // lists it (Spec 091, "Typed result").
 func claudeCallName(name string) string {
-	for _, server := range []string{mcpToolPrefix(BridgeServer), mcpToolPrefix(GatewayServer)} {
-		if tool, ok := strings.CutPrefix(name, server); ok && tool != "" {
-			return tool
-		}
+	if tool, ok := claudeLoopbackTool(name); ok {
+		return tool
 	}
 	switch name {
 	case "Read", "Write", "Edit":
@@ -160,6 +198,17 @@ func claudeCallName(name string) string {
 	default:
 		return name
 	}
+}
+
+// claudeLoopbackTool returns the name that the tool name has at the loopback
+// MCP server of Dagu that serves it, or false for a tool of no such server.
+func claudeLoopbackTool(name string) (string, bool) {
+	for _, server := range []string{mcpToolPrefix(BridgeServer), mcpToolPrefix(GatewayServer)} {
+		if tool, ok := strings.CutPrefix(name, server); ok && tool != "" {
+			return tool, true
+		}
+	}
+	return "", false
 }
 
 // parseClaudeStream is the Parse of claude: stdout is the whole stream of

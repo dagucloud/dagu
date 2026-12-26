@@ -167,7 +167,8 @@ steps:
       args: ["--max-turns", "5", "--verbose"]
 ```
 
-runs `claude -p --model sonnet --max-turns 5 --verbose` with
+runs `claude -p --model sonnet --max-turns 5 --verbose`, after the arguments
+of [Live progress](#live-progress), with
 `Summarize the open issues.` on stdin. `claude` reads its prompt from stdin,
 then `with.stdin` after a blank line, so a prompt is never read as an
 option or a subcommand. With `--input-format` other than `text`, as a key
@@ -490,9 +491,49 @@ not need the coordinator, as Spec 095
 A `Retry-After` hold of a connection lasts across the step's `fallback`
 attempts, as Spec 095 [Limits](095-mcp-servers.md#limits) states.
 
+### Live progress
+
+While `claude` runs, the step's stderr tells what its agent says and does, as
+it happens:
+
+```text
+I look at the tests first.
+[Bash] npm test
+[Bash] failed: Exit code 1 3 tests failed
+Model request failed (429 rate_limit): retry 1 of 10 in 2.4s
+[Edit] /src/parser.ts
+[github/create_issue] {"title":"Flaky parser test"}
+```
+
+- Each message of the agent is there as written, except the reply, with which
+  the agent ends and which goes to stdout alone.
+- Each call of a tool is one line: the name of the tool in brackets, then what
+  the call does, such as its command or its file, or else its input. A tool of
+  an MCP server is `server/tool`. A failed call has a second line with the
+  reason. A line longer than 300 characters after the name is cut.
+- What a subagent says and does is indented.
+- A model request that the CLI sends again is one line, with the reason.
+- Secrets are hidden as in every log of a step.
+
+The step's stdout holds what it holds without the progress: the text of the
+reply. So `output`, `output_schema`, the next step, and a conversation get the
+same text, and it arrives when the agent ends.
+
+For this, Dagu passes `claude` `--output-format stream-json --verbose` before
+its other arguments and turns the events back into the text. An attempt with an
+`output-format` of its own, as a key or in `args`, keeps it: its stdout is what
+the CLI writes, and its stderr has no progress. The same holds for an attempt
+with a one-letter option in `args`, which Dagu cannot read. A CLI that writes no
+events, such as a wrapper that prints a text of its own, keeps its stdout as it
+is.
+
+Other providers and a step in a container have no such lines: their stderr is
+that of the CLI. `codex` writes its own progress there.
+
 ### Result
 
-A harness step captures the provider process's stdout and stderr. A declared
+A harness step captures the provider process's stdout and stderr, with the
+exception of [Live progress](#live-progress). A declared
 `output: NAME` makes stdout available to downstream steps, following
 [Spec 012: Step Outputs](012-step-outputs.md).
 
