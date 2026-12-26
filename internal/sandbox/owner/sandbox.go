@@ -114,7 +114,7 @@ type Request struct {
 	// OnMake, when set, is called when Dagu begins to make a new sandbox for
 	// the step from image, before it has the image. It is called before Open
 	// returns, and again when Open has to begin anew.
-	OnMake func(image string)
+	OnMake func(image string) `json:"-"`
 }
 
 // Use is a step that uses a sandbox.
