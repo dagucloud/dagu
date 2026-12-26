@@ -247,7 +247,7 @@ These rules also apply:
 
 - The step never maximizes a window that the person left in front.
 - The wait does not count for the `timeout` of the operation. After one hour of waiting, the operation fails.
-- `idle: 0` turns off the waiting and the skipping.
+- `idle: 0` turns off the waiting. The step still skips actions when their window has changed.
 - In a Remote Desktop session on Windows, the step does not wait unless `idle` is set, since the connection itself
   looks like a person.
 
@@ -522,9 +522,9 @@ request. The tokens of all these requests count.
 
 - **Generic mode.** A turn also has up to 80 elements of the window. When these are all of them, the turn has no
   screenshot, unless the model asks for one.
-- **Masks.** Declared secrets with four or more characters are masked in the elements. In the elements of a turn, the
-  values of variables appear as `%name%`. Screenshots are not masked, and neither are other values in the elements of
-  an `extract`.
+- **Masks.** Declared secrets with four or more characters are masked in the elements. In the values of the
+  elements of a turn, the values of variables appear as `%name%`. In their names and other texts, only declared
+  secrets are masked. Screenshots are not masked, and neither are other values in the elements of an `extract`.
 - **Nothing is sent** by a replay, an exact check, a check of a value, an outline, or an `extract` that reads
   without the model.
 
@@ -535,7 +535,8 @@ request. The tokens of all these requests count.
 `variables` gives names to values. A name has letters, digits and `_`, and does not begin with a digit. An act uses
 a value as `%name%`, and in the same way the answer to an earlier `ask`. Any other name in an act fails validation.
 
-- **What the model sees.** The model sees only `%name%`. When it types this text, the step types the value.
+- **What the model sees.** In an act, the model sees only `%name%`. When it types this text, the step types the
+  value.
 - **`visible`.** This list names the variables whose values the model can see. The model needs the value to find
   or choose it on the screen, for example an item of a list. Never list a secret.
 - **Fields that show their text.** A value in such a field appears in later screenshots. These go to the model,
@@ -587,7 +588,7 @@ An act fails in these cases:
 | --- | --- |
 | The model reports that it cannot do the task. | `the model could not complete the task: ...` |
 | The model answers three times in a row without an action or a report. Dagu reminds it each time. | `the model stopped without reporting the task done: ...` |
-| The model repeats earlier actions in three turns while the screen stays the same. | `the model kept acting for 3 rounds without changing the screen` |
+| The model repeats earlier actions in three turns while the screen stays the same. | `the model kept acting for 4 rounds without changing the screen` |
 | The model acts again after the last action was used. | `the task needed more than max_actions (50) actions` |
 | Two turns in a row have more actions than are left. | `the model kept sending batches larger than the actions left (max_actions 50)` |
 | The provider wants a person to confirm an action, and `on_confirmation` is `fail`. | `the model provider asks a person to confirm the next actions (...); ...` |
@@ -699,7 +700,9 @@ A replay repeats a turn by its elements when it can, and otherwise by the look o
 - When the window of the application is not in front, the replay brings it to the front.
 - An open dialog of the application can block the window. The replay then stops with a miss that quotes the
   dialog, unless a [handler](#screens-that-come-up-sometimes) closes it.
-- After the last turn, the replay checks that the window looks as it did at the end of the recording.
+- After the last turn, a replay by elements checks that the application is in front, and that the elements which
+  the act used last are still there. It checks up to three of them. Any other replay checks that the window looks
+  as it did at the end of the recording.
 
 A turn that was recorded on the [whole screen](#what-a-screenshot-shows) cannot be replayed by its look when the
 step now sees only the windows of its applications. The model then does the act again.
@@ -786,7 +789,7 @@ Each step is one of these:
 | `scroll: {on, dy}` | Scrolls an element by this many steps of a mouse wheel. A positive number scrolls down. |
 | `wait` | Pauses for a time, such as `1s`. |
 
-- Pinned steps run before the recording of the host. With `ai: every_run`, they do not run.
+- Pinned steps replace the recording of the host for this act. With `ai: every_run`, they do not run.
 - Each step looks for its element for the time in `find_within`. `input: direct` also applies.
 - When all steps run, the act is complete without a model. Dagu does not check the screen afterwards, so add an
   `expect`.
@@ -879,7 +882,7 @@ or wide, and they are not masked.
 | --- | --- |
 | `on_failure` | The default. The screen when the step fails |
 | `final` | The screen when the step fails or ends |
-| `each` | The screen after every operation, and as for `final` |
+| `each` | The screen after every operation except `outline`, `ask` and skipped ones, and as for `final` |
 | `never` | Only the screenshots of `screenshot` operations |
 
 - A step that fails takes no screenshot while another step holds the desktop, or before a person has allowed it
@@ -992,6 +995,8 @@ the DAG to a suitable host with `worker_selector`.
 When the screen locks during a step, or a Remote Desktop session disconnects, the next operation that looks at the
 screen fails.
 
+On Linux, Dagu does not notice a locked screen, and a missing display fails the step at once.
+
 ## Commands
 
 Run these commands on the host of the computer steps, as the same user and in the same session.
@@ -1025,7 +1030,7 @@ step. On macOS, the list and `--match` work without the permission Screen Record
 | --- | --- |
 | `--limit` | The most elements to list. The default is 400. |
 | `--at-pointer` | Shows only the element under the pointer. `--after 3s` first gives time to move the pointer. |
-| `--watch` | Shows the element under the pointer each time it changes, until the command is stopped. With `--format json`, each change is one line. |
+| `--watch` | Shows the element under the pointer each time it changes, until the command is stopped or its standard input closes. With `--format json`, each change is one line. |
 | `--match` | Shows the elements that a selector matches. The selector is JSON, and `-` reads it from the standard input. The command succeeds only when exactly one element matches. |
 | `--format json` | Prints JSON. |
 
@@ -1033,8 +1038,8 @@ The JSON of an element has the [fields above](#elements). It also has `bounds`, 
 `path` in the window, `disabled`, `placeholder` for the hint in an empty field, and for a window the `app`. A list
 has `window`, `elements`, `count` and `truncated`. The result of `--match` has `window`, `matches` and `count`.
 
-A command that fails exits with 1 and prints `error`, with a `code` and a `message`. `--match` also prints the
-matches. The code is one of `dagu computer check`, or one of these:
+A command that fails exits with 1. With `--format json`, it prints `error`, with a `code` and a `message`.
+`--match` also prints the matches. The code is one of `dagu computer check`, or one of these:
 
 | `code` | Meaning |
 | --- | --- |
@@ -1089,7 +1094,7 @@ The timeline has one event for each operation. The log of the step also lists ea
 | --- | --- |
 | `position` | The place of the operation in `do`, from 1 |
 | `status` | `completed`, `failed`, `skipped`, `waiting`, `cache-hit` for a full replay, or `healed` for a replay that the model finished |
-| `via` | How the operation ran: `element` or `screen` for a replay, `model`, or `exact` for an exact check or a check of a value. Absent for an operation that decides nothing, such as `launch`. |
+| `via` | How the operation ran: `element` or `screen` for a replay, `model`, or `exact` for an exact check, a check of a value or an `outline`. Absent for an operation that decides nothing, such as `launch`. |
 | `durationMs`, `tokens` | The time and the tokens that the operation used |
 
 While a step waits, the timeline has an event with the status `waiting`. Its name says why:

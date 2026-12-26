@@ -433,7 +433,8 @@ recordings, which is faster and costs no tokens. An `extract` and a statement ar
   typed a variable, the recording has the name of the variable, not its value.
 - **Place.** The host that ran the step keeps its recordings, for each DAG and step. Hosts do not share them. A
   DAG that relies on recordings has to run on the same worker each time.
-- **Time.** Dagu stores new recordings only when the whole step succeeds.
+- **Time.** Dagu stores new recordings when the whole step succeeds. With a [write gate](#write-gate), it also does
+  so when a rehearsal stops at a write, and when a person skips the step there.
 
 A new step has no recordings. [`dagu browser session export`](079-browser-session.md#the-first-run) can store
 them before its first run.
@@ -545,13 +546,16 @@ cannot weaken them:
 | `browser.trusted_cas` | None | See [Trusted server authorities](#trusted-server-authorities). |
 | `browser.write_gate`, `browser.write_policy` | `DAGU_BROWSER_WRITE_GATE`, `DAGU_BROWSER_WRITE_POLICY` | See [Write gate](#write-gate). |
 
+**Write policy.** `browser.write_policy` applies only to steps. A browser session takes its policy from the option
+[`--write-policy`](079-browser-session.md#write-gate).
+
 **Sandbox.** The sandbox of Chrome does not work everywhere, for example in some containers. A browser step never
 drops it silently. With the sandbox on, the step fails before a browser starts when `CI` is set, or when Dagu runs
 as root on Linux.
 
 **Open browsers.** `browser.max_open` counts the browsers of steps, of steps that wait for a person, and of browser
-sessions. One more browser waits until another closes, within the time limit of its step. The step reports that
-it waits.
+sessions. One more browser waits until another closes, within the time limit of its step. The step reports that it
+waits. `dagu browser session open` also waits, but without a time limit and without a message.
 
 Dagu processes with the same `browser.slots_dir` count together. The default is the folder `dagu/browser-slots`
 in the cache directory of the user. So several Dagu instances of one user on one host share the count.
@@ -853,9 +857,11 @@ describes. The person has these answers:
 - The step log lists the writes that the gate sent or blocked. The artifact `write-gate.json` has them in detail,
   without secrets.
 - A write that a page sends in the background to another site, such as analytics or an error report, is blocked but
-  does not stop the step. To make it stop the step, list its host under `writes`.
+  does not stop the step. To make it stop the step, list its host under `writes`. Beacons of the browser and
+  well-known services, such as Google Analytics and Sentry, never stop the step.
 - WebSocket connections of a page are blocked in every mode except `off`. A site that needs them does not work
-  behind the gate.
+  behind the gate. Dagu cannot block a WebSocket that a service worker or a shared worker of the site opens. The
+  step log then says that the site cannot be rehearsed.
 
 ### Write policy
 

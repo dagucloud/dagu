@@ -95,7 +95,7 @@ All commands start with `dagu browser session`:
 - Every command prints one JSON object, except `describe --format text` and `export --format yaml`, which print
   text.
 - A command that fails exits with 1. Its object then has the field `error`, with a [`code`](#errors) and a
-  `message`.
+  `message`. Only a wrong or missing option gives a plain message without JSON.
 
 ### `list`
 
@@ -417,6 +417,10 @@ It warns about these cases:
   opened it.
 - The step has an upload. Its files are those of the session, until the author names the files that each run
   uploads.
+- An operation other than an act or an upload with `into` sent a write. Nobody can approve this write, so the
+  mode `record` blocks it in the step.
+- An instruction contains `$`, or an old recording does not note a variable. The first run may then ask the
+  model.
 
 ## Lifetime
 
@@ -492,8 +496,9 @@ person to approve, so that the step can later send them in the mode `record`.
 
 When a person works in the browser of a session, the gate would block their writes too. `gate` changes that:
 
-- `gate --person <page> <ID>` lets the browser send the writes of this page, and still reports them. The page is
-  its ID in the list that the browser serves under `/json/list` at `cdp_url`.
+- `gate --person <page> <ID>` lets the browser send the writes of this page, and still reports them. Writes of a
+  frame inside the page stay blocked. The page is its ID in the list that the browser serves under `/json/list`
+  at `cdp_url`.
 - `gate --guard <ID>` goes back to the mode of the session.
 
 ## Errors
