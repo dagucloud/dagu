@@ -90,6 +90,9 @@ type stopRequest struct {
 type reply struct {
 	// Note is a line for the log of the step.
 	Note string `json:"note,omitempty"`
+	// Making is the image from which the owner begins to make a new sandbox
+	// for the lease, before it has the image.
+	Making string `json:"making,omitempty"`
 	// Ready grants a lease.
 	Ready *ready `json:"ready,omitempty"`
 	// Retired tells that the owner runs another build of dagu, and ends

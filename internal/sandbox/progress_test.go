@@ -21,13 +21,13 @@ func TestProgress(t *testing.T) {
 		reports   int
 		first     string
 	}{
-		"slow":    {mib, 19, "Dagu downloaded 20MiB of 400MiB."},
-		"fast":    {20 * mib, 3, "Dagu downloaded 100MiB of 400MiB."},
+		"slow":    {mib, 19, "Dagu downloaded 20MiB of the 400MiB of node:26."},
+		"fast":    {20 * mib, 3, "Dagu downloaded 100MiB of the 400MiB of node:26."},
 		"instant": {400 * mib, 0, ""},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			var reports []string
-			p := NewProgress(400*mib, func(text string) { reports = append(reports, text) })
+			p := NewProgress("node:26", 400*mib, func(text string) { reports = append(reports, text) })
 			for done := 0; done < 400*mib; done += tc.perSecond {
 				time.Sleep(time.Second)
 				_, _ = p.Write(make([]byte, tc.perSecond))

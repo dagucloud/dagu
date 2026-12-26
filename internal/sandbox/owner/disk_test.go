@@ -215,6 +215,22 @@ func TestFetchCLI(t *testing.T) {
 	assert.Equal(t, []digest.Digest{img}, digests(t, testSpace(t, host, testLimits).images))
 }
 
+// A build that a step may not need takes no space from anything else on the
+// host, also not from what Dagu deletes for one that the step needs.
+func TestPrefetchCLI(t *testing.T) {
+	host := tempDir(t)
+	old := addBuild(t, host, "old", time.Now().Add(-time.Minute))
+	img, unused := addImage(t, host, "a"), addImage(t, host, "unused")
+	stopped := addBox(t, host, "stopped", img, mib, time.Now())
+	h := Host{Dir: host, MaxRunning: 1, MaxMemory: 1 << 30, MaxDisk: mib, KeepUnused: time.Hour}
+
+	b := agentcli.Build{URL: "http://localhost/agent", SHA256: digest.FromString("new").Encoded()}
+	require.ErrorIs(t, PrefetchCLI(context.Background(), h, "agent", "1.0", b, io.Discard), errNoRoom)
+	assert.Equal(t, []string{old}, builds(t, host))
+	assert.ElementsMatch(t, []digest.Digest{img, unused}, digests(t, testSpace(t, host, testLimits).images))
+	assert.DirExists(t, stopped)
+}
+
 // An owner that starts deletes the named sandboxes unused for keep_unused,
 // and none for space, since it makes no sandbox.
 func TestCleanupAtStart(t *testing.T) {

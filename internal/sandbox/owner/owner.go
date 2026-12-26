@@ -504,6 +504,7 @@ func (o *owner) advance() {
 				o.refuse(l, err)
 				continue
 			}
+			o.reply(l, reply{Making: want.Image})
 			// The sandbox is made, and this continues, once it ends.
 			o.startPull(&pull{lease: l, want: want, disk: disk})
 			return

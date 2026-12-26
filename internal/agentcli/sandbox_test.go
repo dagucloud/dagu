@@ -88,9 +88,10 @@ func TestReleaseBuild(t *testing.T) {
 }
 
 // Each release that Dagu pins has an HTTPS build with a SHA-256 for each
-// architecture of Dagu's sandboxes, on every C library.
+// architecture of Dagu's sandboxes, on every C library. Only a static build
+// runs without one.
 func TestReleases(t *testing.T) {
-	for _, name := range []string{"claude", "codex", "goose"} {
+	for name, static := range map[string]bool{"claude": false, "codex": true, "copilot": false, "goose": true, "opencode": false} {
 		cli, ok := Lookup(name)
 		require.True(t, ok, name)
 		release := cli.Sandbox.Release
@@ -99,9 +100,8 @@ func TestReleases(t *testing.T) {
 		for _, arch := range []string{"amd64", "arm64"} {
 			for _, libc := range []Libc{LibcNone, LibcGNU, LibcMusl} {
 				b, ok := release.Build(arch, libc)
-				if libc == LibcNone && name == "claude" {
-					// Claude Code has no static build.
-					require.False(t, ok)
+				if libc == LibcNone && !static {
+					require.False(t, ok, "%s %s", name, arch)
 					continue
 				}
 				require.True(t, ok, "%s %s %q", name, arch, libc)

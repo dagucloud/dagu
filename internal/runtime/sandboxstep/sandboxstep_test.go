@@ -258,7 +258,7 @@ func TestOpenOnWorker(t *testing.T) {
 	ctx = runtime.NewContext(ctx, &ir.DAG{Name: "build", Env: []string{"EMPTY="}}, "run-1", "", runtime.WithWorkerID("gpu-1"))
 	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "test", Sandbox: &ir.Sandbox{Name: "${EMPTY}"}}))
 
-	_, err := Open(ctx, io.Discard)
+	_, err := Open(ctx, io.Discard, nil)
 	assert.EqualError(t, err, `on the host of the worker gpu-1: sandbox.name "${EMPTY}": `+sandbox.CheckName("").Error())
 }
 

@@ -27,7 +27,7 @@ const (
 	// build of a CLI.
 	downloadLine = "Dagu downloads "
 	// buildsTimeout is the budget of a run that pulls node:26 and downloads
-	// four builds of CLIs, about 1.3 GB in all.
+	// the builds of CLIs of run_agent_builds.yaml, about 2 GB in all.
 	buildsTimeout = 8 * time.Minute
 	// node is the image with glibc of the run with the builds of CLIs.
 	node = "mirror.gcr.io/library/node:26"
@@ -145,7 +145,9 @@ func TestSandboxAgentBuilds(t *testing.T) {
 		"claude_again": "2.1.353 (Claude Code)",
 		"claude_musl":  "2.1.353 (Claude Code)",
 		"codex":        "codex-cli-exec 0.180.0",
+		"copilot":      "GitHub Copilot CLI 1.0.129",
 		"goose":        "Usage: goose run",
+		"opencode":     "2.6.7",
 	} {
 		s := steps[name]
 		require.Equal(t, "succeeded", s.Status, "%s: %s", name, s.Error)

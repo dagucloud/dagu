@@ -265,7 +265,7 @@ func askTestLease(dir string, set settings, lim limits, log io.Writer) (net.Conn
 		return nil, err
 	}
 	ask := request{Lease: &leaseRequest{Build: "test", Settings: set, Limits: lim}}
-	box, err := askLease(context.Background(), conn, ask, log)
+	box, err := askLease(context.Background(), conn, ask, log, nil)
 	if err != nil {
 		return nil, err
 	}

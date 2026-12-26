@@ -225,12 +225,12 @@ func (g *Gate) Do(ctx context.Context, f func(context.Context) error) error {
 }
 
 // Open opens the sandbox of the step of ctx, or returns
-// ErrStoppedBeforeStart once a stop came. log gets the lines of the step's
-// log about the sandbox.
-func (g *Gate) Open(ctx context.Context, log io.Writer) (*sandboxstep.Sandbox, error) {
+// ErrStoppedBeforeStart once a stop came. log and agent are those of
+// sandboxstep.Open.
+func (g *Gate) Open(ctx context.Context, log io.Writer, agent *sandboxstep.Agent) (*sandboxstep.Sandbox, error) {
 	var box *sandboxstep.Sandbox
 	err := g.Do(ctx, func(ctx context.Context) (err error) {
-		box, err = sandboxstep.Open(ctx, log)
+		box, err = sandboxstep.Open(ctx, log, agent)
 		return err
 	})
 	if errors.Is(err, ErrStoppedBeforeStart) && box != nil {

@@ -61,6 +61,37 @@ func TestPullShared(t *testing.T) {
 	}
 }
 
+// A step hears that Dagu makes a sandbox for it, and from which image, while
+// the pull still runs. A step that uses the sandbox later does not.
+func TestMakingTold(t *testing.T) {
+	host := tempDir(t)
+	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), testLimits, &fakeKind{})
+	ref, release := serveImage(t)
+	set := testSettings()
+	set.Image = ref
+
+	making, leased := make(chan string, 2), make(chan *Sandbox, 1)
+	lease := func() {
+		conn, err := dial(o.cfg.Dir)
+		if !assert.NoError(t, err) {
+			return
+		}
+		ask := request{Lease: &leaseRequest{Build: "test", Settings: set, Limits: testLimits}}
+		box, err := askLease(t.Context(), conn, ask, io.Discard, func(image string) { making <- image })
+		assert.NoError(t, err)
+		leased <- box
+	}
+	go lease()
+	assert.Equal(t, ref, receive(t, making))
+	assert.Empty(t, leased)
+	release()
+	require.NoError(t, receive(t, leased).lease.Close())
+
+	go lease()
+	require.NoError(t, receive(t, leased).lease.Close())
+	assert.Empty(t, making)
+}
+
 // A run that ends during the pull of its sandbox, as one that a person
 // stops, ends the pull, which leaves nothing of the image.
 func TestPullEndsWithOwner(t *testing.T) {

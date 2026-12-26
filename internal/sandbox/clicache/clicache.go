@@ -141,7 +141,7 @@ func fetchLocked(ctx context.Context, dir, folder, name, version string, b agent
 		return nil, err
 	}
 	_, _ = fmt.Fprintf(log, "Dagu downloads %s %s for the sandbox, once for this host: %s\n", name, version, b.URL)
-	held, err := download(ctx, dir, folder, name, b, log)
+	held, err := download(ctx, dir, folder, name, version, b, log)
 	if err != nil {
 		return nil, fmt.Errorf("download %s from %s: %w", name, b.URL, err)
 	}
@@ -366,16 +366,17 @@ func atPath(lock *flock.Flock) (bool, error) {
 	return os.SameFile(held, current), nil
 }
 
-// download downloads b, checks its digest, and puts its program at name in
-// folder, a new folder of dir, which it holds.
-func download(ctx context.Context, dir, folder, name string, b agentcli.Build, log io.Writer) (*Held, error) {
+// download downloads b, the build of the CLI name at version, checks its
+// digest, and puts its program at name in folder, a new folder of dir, which
+// it holds.
+func download(ctx context.Context, dir, folder, name, version string, b agentcli.Build, log io.Writer) (*Held, error) {
 	work, err := os.MkdirTemp(dir, filepath.Base(folder)+tmpSuffix)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(work) }()
 	file := filepath.Join(work, "download")
-	if err := fetch(ctx, b.URL, file, b.SHA256, log); err != nil {
+	if err := fetch(ctx, name+" "+version, b.URL, file, b.SHA256, log); err != nil {
 		return nil, err
 	}
 	stage := filepath.Join(work, "build")
@@ -411,10 +412,10 @@ func download(ctx context.Context, dir, folder, name string, b agentcli.Build, l
 	return held, nil
 }
 
-// fetch writes what url serves to the new file path, executable as it can
-// be the program, and fails unless its SHA-256 is want, in hex. log gets
-// lines that tell how far it is.
-func fetch(ctx context.Context, url, path, want string, log io.Writer) error {
+// fetch writes the build what, which url serves, to the new file path,
+// executable as it can be the program, and fails unless its SHA-256 is want,
+// in hex. log gets lines that tell how far it is.
+func fetch(ctx context.Context, what, url, path, want string, log io.Writer) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -435,7 +436,7 @@ func fetch(ctx context.Context, url, path, want string, log io.Writer) error {
 		return err
 	}
 	hash := sha256.New()
-	progress := sandbox.NewProgress(resp.ContentLength, func(text string) { _, _ = fmt.Fprintln(log, text) })
+	progress := sandbox.NewProgress(what, resp.ContentLength, func(text string) { _, _ = fmt.Fprintln(log, text) })
 	n, err := io.Copy(io.MultiWriter(f, hash, progress), io.LimitReader(resp.Body, maxBuild+1))
 	if err = errors.Join(err, fileutil.Sync(f), f.Close()); err != nil {
 		return err

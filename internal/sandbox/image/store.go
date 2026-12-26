@@ -290,7 +290,7 @@ func (s *Store) pull(ctx context.Context, named reference.Named, opts PullOption
 		report(false)
 		progress := io.Discard
 		if opts.OnProgress != nil {
-			progress = sandbox.NewProgress(size, opts.OnProgress)
+			progress = sandbox.NewProgress(named.String(), size, opts.OnProgress)
 		}
 		img, err = s.store(ctx, reg, remote, progress)
 	}
