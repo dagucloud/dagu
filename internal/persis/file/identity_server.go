@@ -127,7 +127,8 @@ func (s *ServerStores) uploadKeysForRun(ctx context.Context) {
 		logger.Warn(ctx, "Dagu Cloud was not sent the server's identity keys", tag.Error(err))
 		return
 	}
-	uploader.UploadForRun(ctx)
+	// UploadForRun logs its failure itself.
+	_ = uploader.UploadForRun(ctx)
 }
 
 // IdentityProber returns what tests an identity with the tokens of

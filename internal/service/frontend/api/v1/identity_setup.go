@@ -436,8 +436,9 @@ func (a *API) setUpIdentity(ctx context.Context, id namedIdentity, resp *api.Get
 	}
 	if len(keys) > 0 && a.identityUploader != nil {
 		if !holdsKeys {
-			// The provider reads the keys at the issuer.
-			a.identityUploader.UploadForRun(ctx)
+			// The provider reads the keys at the issuer. UploadForRun logs its
+			// failure itself.
+			_ = a.identityUploader.UploadForRun(ctx)
 		}
 		a.identityUploader.KeysChanged()
 	}
@@ -455,18 +456,25 @@ func (a *API) setUpIdentity(ctx context.Context, id namedIdentity, resp *api.Get
 }
 
 // cannotSign logs cause, why the server cannot sign a token, and returns it for
-// an admin. It can name files of the server, so another caller gets
-// errCannotSign, as does everyone while an external policy, which knows no
-// admin, decides. Every caller learns that the server is not connected.
+// a caller who may read it, and errCannotSign for another one. Every caller
+// learns that the server is not connected.
 func (a *API) cannotSign(ctx context.Context, cause error) error {
 	if errors.Is(cause, identity.ErrNotConnected) {
 		return identity.ErrNotConnected
 	}
 	logger.Warn(ctx, "The server cannot sign identity tokens", tag.Error(cause))
-	if _, external := a.externalSubject(ctx); external || a.requireAdmin(ctx) != nil {
+	if !a.readsServerErrors(ctx) {
 		return errCannotSign
 	}
 	return cause
+}
+
+// readsServerErrors reports whether the caller may read an error that can name
+// files of the server. That is an admin, and nobody while an external policy,
+// which knows no admin, decides.
+func (a *API) readsServerErrors(ctx context.Context) bool {
+	_, external := a.externalSubject(ctx)
+	return !external && a.requireAdmin(ctx) == nil
 }
 
 // createIdentityKey creates the server's first key for a caller who may create

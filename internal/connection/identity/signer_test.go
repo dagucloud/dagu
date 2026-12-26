@@ -379,9 +379,10 @@ func TestSignerUploadsKeys(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f, cloud := newSigner(t), &fakeCloud{issuer: issuer, hang: true}
-		f.UploadKeys = cloudidentity.New(cloudidentity.Config{
+		uploader := cloudidentity.New(cloudidentity.Config{
 			Server: connectedServer(), Keys: f.store, Cloud: cloud, State: filemonitor.NewStateStore(filepath.Join(t.TempDir(), "state.json")),
-		}).UploadForRun
+		})
+		f.UploadKeys = func(ctx context.Context) { _ = uploader.UploadForRun(ctx) }
 		path := filepath.Join(f.DAGsDir, "daily.yaml")
 
 		require.Error(t, f.admit(t, load(t, path, "steps:\n  - {run: ls, identity: gone}\n")))

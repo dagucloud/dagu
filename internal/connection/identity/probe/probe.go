@@ -68,6 +68,10 @@ type Result struct {
 	// Failure says why the trade failed, in the provider's words when it
 	// answered. It is empty when the provider accepted the token.
 	Failure string
+	// CloudLacksKey reports that the provider refused the token and fetches the
+	// keys from Dagu Cloud, which did not have the one that signed it. That is
+	// then the likely cause.
+	CloudLacksKey bool
 	// Notes are what a person needs to read the result, each a sentence or
 	// more.
 	Notes []string
@@ -108,7 +112,10 @@ func (p Prober) Test(ctx context.Context, req Request) (*Result, error) {
 	if err := p.trade(ctx, token, result); err != nil {
 		result.Failure = err.Error()
 		if errors.Is(err, exchange.ErrRefused) && !setup.HoldsKeys(token.Target.Provider) {
-			result.Notes = append(result.Notes, p.newKeyNotes(ctx)...)
+			result.CloudLacksKey = token.CloudLacksKey
+			if !token.CloudLacksKey {
+				result.Notes = append(result.Notes, p.newKeyNotes(ctx)...)
+			}
 		}
 	}
 	return result, nil

@@ -320,7 +320,8 @@ func TestTestRefused(t *testing.T) {
 }
 
 // Only a provider that reads the keys at the issuer, and refuses the token
-// itself, may lack its key. No other failure gets the note of a new key.
+// itself, may lack its key. No other failure gets the note of a new key, and none
+// does while Dagu Cloud itself lacks the key.
 func TestTestNewKeyNote(t *testing.T) {
 	t.Parallel()
 	reply := func(status int, body string) func(http.ResponseWriter) {
@@ -373,14 +374,22 @@ func TestTestNewKeyNote(t *testing.T) {
 				defer denied.Close()
 				prober.Clouds.Endpoints.GoogleIAMCredentials = denied.URL
 			}
-			result, err := prober.Test(t.Context(), probe.Request{Target: tt.target, Name: "target", DAG: nightly})
+			request := probe.Request{Target: tt.target, Name: "target", DAG: nightly}
+			result, err := prober.Test(t.Context(), request)
 			require.NoError(t, err)
 			require.NotEmpty(t, result.Failure)
+			assert.False(t, result.CloudLacksKey)
 			notes := strings.Join(result.Notes, "\n")
 			assert.Equal(t, tt.noted, strings.Contains(notes, newKey), result.Failure)
 			// The command would break every token in use.
 			assert.NotContains(t, notes, "rotate")
 			assert.NotContains(t, result.Failure, "blocked")
+
+			prober.Server.CloudLacksKey = func(context.Context, string, string) bool { return true }
+			result, err = prober.Test(t.Context(), request)
+			require.NoError(t, err)
+			assert.Equal(t, tt.noted, result.CloudLacksKey, result.Failure)
+			assert.NotContains(t, strings.Join(result.Notes, "\n"), newKey)
 		})
 	}
 }

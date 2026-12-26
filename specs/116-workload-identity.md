@@ -617,8 +617,9 @@ issuer, with the discovery document `<issuer>/.well-known/openid-configuration`.
 - Dagu Cloud lacks a key that is not among those that it last accepted for the
   issuer. It goes on serving these after it refused others, so it can lack a
   `next` key and have the one that signs. A verifier that fetches the keys
-  refuses every token that a missing key signed. The
-  [log of a step](#logs-and-records) names that as the likely cause.
+  refuses every token that a missing key signed. A
+  [test of an identity](#testing-an-identity) and the
+  [log of a step](#logs-and-records) name that as the likely cause.
 - Dagu Cloud keeps an issuer for the workspace that published keys under it
   first. It refuses the keys of a server that is connected to another one.
 - Dagu Cloud answers what it serves. When its issuer or keys differ from the
@@ -911,6 +912,11 @@ The answer is 200, also for a trade that fails:
   later, when AWS or Azure, which read the keys at the issuer, refuses the token
   and the key that signs is less than an hour old. No other failure gets this
   note.
+- In place of that, whatever the age of the key, they name as the likely cause
+  that Dagu Cloud [lacks the key](#dagu-cloud). An admin also reads why the last
+  upload failed. That can name files of the server, so another caller, and
+  everyone while an external policy decides, reads that an admin finds the
+  reason with `dagu identity show`.
 - They also say that a Vault token could not be revoked. The test still passes.
 - `dagu identity test` prints the claims and the principal, or the error and the
   trust. It fails when the trade fails, and the error names the

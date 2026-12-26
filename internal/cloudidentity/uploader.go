@@ -231,14 +231,14 @@ func (u *Uploader) Run(ctx context.Context) {
 // UploadForRun sends the keys before a run, or a test or a setup of an identity,
 // needs them at the server's issuer. It creates the first key if there is none.
 // It returns within a few seconds, and logs a failure as a warning, since the
-// caller goes on without the upload. While the server cannot sign a token, it
-// does nothing.
-func (u *Uploader) UploadForRun(ctx context.Context) {
+// caller goes on without the upload. The error is that failure. While the server
+// cannot sign a token, it does nothing.
+func (u *Uploader) UploadForRun(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
 	if _, err := u.cfg.Server.Issuer(ctx); err != nil {
 		// Minting fails for the same reason, and reports it.
-		return
+		return nil
 	}
 	_, err := identity.EnsureKeys(ctx, u.cfg.Keys, time.Now())
 	if err == nil {
@@ -247,6 +247,7 @@ func (u *Uploader) UploadForRun(ctx context.Context) {
 	if err != nil {
 		logger.Warn(ctx, "Dagu Cloud does not have the server's identity keys, so clouds may refuse its tokens", tag.Error(err))
 	}
+	return err
 }
 
 // LacksKey reports whether the keys that Dagu Cloud last took for issuer, by the

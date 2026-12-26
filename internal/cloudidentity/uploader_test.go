@@ -277,7 +277,7 @@ func (s *server) start() (uploader *cloudidentity.Uploader, stop func()) {
 
 // runStarts uploads as another process does at the start of a run.
 func (s *server) runStarts() {
-	cloudidentity.New(s.config()).UploadForRun(s.logged())
+	_ = cloudidentity.New(s.config()).UploadForRun(s.logged())
 }
 
 func (s *server) logged() context.Context {
