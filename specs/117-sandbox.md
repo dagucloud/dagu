@@ -12,7 +12,7 @@ This spec defines:
 - the field `sandbox` of a DAG and of a step, and which steps it applies to
 - which steps share a sandbox, and how long one lives
 - what a sandboxed command sees of the host: files, environment, and network
-- how an agent CLI of `harness.run` runs in a sandbox
+- how an agent CLI of `harness.run` and of `agent.run` runs in a sandbox
 - the limits that an operator sets, and how disk space is bounded
 - the commands of `dagu sandbox`
 - how the UI and the REST API show and manage sandboxes, of the host of the
@@ -20,7 +20,6 @@ This spec defines:
 
 This spec does not define:
 
-- `sandbox` on `agent.run`, which is an error until a later version of this spec
 - the field `container`
 - sandboxes where Dagu runs in a container
 
@@ -112,10 +111,10 @@ steps:
 
 ### Which Steps Run in a Sandbox
 
-`sandbox` on a step is valid for a step with `run` and for `harness.run`, when
-the step runs on the host that runs the DAG. A `run` step here is also one of
-the other forms of a command: `action: exec`, `command`, `script`, and
-`exec`.
+`sandbox` on a step is valid for a step with `run`, for `harness.run`, and for
+`agent.run`, when the step runs on the host that runs the DAG. A `run` step here
+is also one of the other forms of a command: `action: exec`, `command`,
+`script`, and `exec`.
 
 `sandbox` on a DAG is the default of these steps, lifecycle handlers and the
 steps of `foreach` included. A step's own `sandbox` replaces it whole. These
@@ -124,11 +123,11 @@ steps run as without it:
 - other actions
 - a step with `nodes`
 - a `run` step of a DAG with `ssh`, or with `node: required`
-- a `harness.run` step whose provider and `fallback` entries are all remote
-  agents
+- a `harness.run` or `agent.run` step whose provider and `fallback` entries are
+  all remote agents
 
-An `agent.run` step, a step with a `container`, and a `harness.run` step that
-[Agents](#agents) excludes cannot run in the sandbox of the DAG. They are errors
+A step with a `container`, and a `harness.run` or `agent.run` step that
+[Agents](#agents) excludes, cannot run in the sandbox of the DAG. They are errors
 unless the step sets `sandbox: false`, so that none runs on the host unnoticed.
 
 The `run` steps of a run that is bound to an SSH node run on the node, outside
@@ -468,7 +467,7 @@ A `run` step uses the shell that Spec 014 and Spec 015 choose, and looks for it 
 the sandbox. A shell that the image lacks fails the step, and the error names it.
 Without a chosen shell, it is `/bin/sh`. `dagu dry` looks on the host neither for
 the shell and the commands of a sandboxed `run` step, nor for the CLI of a
-sandboxed `harness.run` step.
+sandboxed `harness.run` or `agent.run` step.
 
 The command of a step without `stdin` reads `/dev/null`, as on the host.
 
@@ -531,16 +530,16 @@ looked up as a fully qualified name: the search domains of the host do not apply
 
 ### Agents
 
-A `harness.run` step runs the CLI of its provider in the sandbox. Dagu looks for
-the CLI in the sandbox, in the `PATH` of the step. If it is not there and the
-vendor publishes a Linux build that Dagu knows, Dagu downloads that build once
-for the host, checks it against the digest that Dagu has for it, and shares it
-with the sandbox read-only. The step's log tells of the download as of the pull of
-an [image](#images). In a sandbox with musl, such as one of Alpine, Dagu
-takes the build for musl or a static one. Otherwise the step fails and names the
-CLI. The CLI of the host is never used. Dagu knows the builds of Claude Code,
-Codex, and goose. On Linux, a build shared read-only needs Linux 5.12 or later;
-on an older kernel the step fails and says so.
+A `harness.run` or `agent.run` step runs the CLI of its provider in the sandbox.
+Dagu looks for the CLI in the sandbox, in the `PATH` of the step. If it is not
+there and the vendor publishes a Linux build that Dagu knows, Dagu downloads
+that build once for the host, checks it against the digest that Dagu has for it,
+and shares it with the sandbox read-only. The step's log tells of the download
+as of the pull of an [image](#images). In a sandbox with musl, such as one of
+Alpine, Dagu takes the build for musl or a static one. Otherwise the step fails
+and names the CLI. The CLI of the host is never used. Dagu knows the builds of
+Claude Code, Codex, and goose. On Linux, a build shared read-only needs Linux
+5.12 or later; on an older kernel the step fails and says so.
 
 The CLI finds its API key in the variables of the step. Dagu copies no sign-in and
 no configuration of the host's CLI into the sandbox. A person signs a CLI in with
@@ -563,11 +562,43 @@ Without `network`, an agent can send what it can read to any public address: the
 working directory, and the variables and secrets of its step.
 
 Dagu sets `IS_SANDBOX=1`, by which a CLI can learn that it may work as root.
-The sandbox protects the host, so a CLI that asks before it acts gets the options
-with which it works without asking, below the options of the step. A step that
-sets an option of the CLI about what it may do without asking, or one that can set
-that, such as a file of settings, gets none of them. Nor does a step of the
-provider `amp`, `deepseek`, `goose`, or `omp`.
+The sandbox protects the host, so a CLI of `harness.run` that asks before it acts
+gets the options with which it works without asking, below the options of the
+step. A step that sets an option of the CLI about what it may do without asking,
+or one that can set that, such as a file of settings, gets none of them. Nor does
+a step of the provider `amp`, `deepseek`, `goose`, or `omp`.
+
+A sandbox changes where the CLI of `agent.run` runs, not what the step grants it
+([Spec 091](091-agent-node.md)):
+
+- The CLI gets none of the options with which a CLI of `harness.run` works
+  without asking.
+- A variable of the step that holds the value of a secret of the run does not
+  reach the CLI, as on the host.
+- A CLI that `agent.run` drives without a built-in tool runs in an empty folder,
+  as on the host, and does not see the working directory of the step. Dagu looks
+  for the CLI of a provider that `agent.run` drives outside the working
+  directory, so a CLI that only the working directory holds is not found.
+- A CLI that `agent.run` drives finds an empty folder in place of the folder of
+  the system from which it reads settings, rules, hooks, or skills that no option
+  removes. The other commands of the sandbox see the folder as it is.
+
+  | Provider | Folder |
+  | --- | --- |
+  | `claude` | `/etc/claude-code` |
+  | `codex` | `/etc/codex` |
+  | `copilot` | `/etc/github-copilot` |
+  | `droid` | `/etc/factory` |
+  | `gemini` | `/etc/gemini-cli` |
+  | `goose` | `/etc/goose` |
+  | `kilo` | `/etc/kilo` |
+  | `opencode` | `/etc/opencode` |
+
+- Spec 091 fails a step while the host has such a configuration of the system.
+  The CLI in the sandbox does not read the host's, so Dagu does not look for it.
+- A program of the sandbox can change the CLI itself, as an earlier step or a
+  step of another DAG that uses the same name can. A step that must not depend on
+  them needs a sandbox of its own.
 
 When Claude Code, Codex, or Gemini says that it has no sign-in and no key, the
 error of the step names the variable in which the CLI finds its key, and
@@ -614,8 +645,8 @@ Neither the sandbox nor the working directory keeps a file of them:
 `fallback` entries run in the same sandbox. These steps cannot have a sandbox:
 
 - a step whose provider or a `fallback` entry is an ACP agent
-- a step whose provider or a `fallback` entry sets `managed: true`, which runs
-  OpenCode in the managed server of the host
+- a `harness.run` step whose provider or a `fallback` entry sets
+  `managed: true`, which runs OpenCode in the managed server of the host
 
 ### Images
 
@@ -984,7 +1015,7 @@ The sandboxes of the hosts of workers:
   ends in a slash
 - an entry of `network` that is not `"*"` or a literal host name, wildcard, or
   address, or has a port out of range, and `host.internal` without a port
-- `sandbox` on `agent.run`, and on a step that [Agents](#agents) excludes
+- `sandbox` on a step that [Agents](#agents) excludes
 
 These fail the step before its command runs. The error gives the reason:
 
@@ -1129,6 +1160,26 @@ steps:
       prompt: Fix issue 13 and commit the fix.
 ```
 
+A review in the sandbox of the DAG, on a model connection. The agent reads the
+working directory and runs the tests, and nothing else, as on the host:
+
+```yaml
+working_dir: ~/src/shop
+sandbox: { name: dev, image: node:22, network: [] }
+steps:
+  - id: review
+    action: agent.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Review the last commit.
+      tools:
+        builtin:
+          read: true
+          shell: { allow: ["npm test"] }
+```
+
 A sandbox for one run, which reaches one site, in the folder of the DAG:
 
 ```yaml
@@ -1162,6 +1213,9 @@ Cases for conformance tests:
 | An agent with `network: []` uses a model connection and `mcp_servers` | It reaches both, and the key of the connection is not in the sandbox |
 | Two steps in a sandbox name one conversation, and the agent of the second asks the person | It knows the turns of the first, and its next turn has the answer. The sandbox keeps no file of the conversation |
 | A step in a sandbox has `skills` | The agent reads them, and the working directory gets none |
+| An `agent.run` step without a built-in tool in the sandbox of the DAG | Its CLI runs there without the options to work without asking and without the secrets of the run, sees neither the working directory nor the folder of the system of the CLI, and reaches its model and the tools of the bridge |
+| An `agent.run` step with a built-in tool in a sandbox | Its CLI runs in the working directory |
+| The working directory alone holds the CLI of an `agent.run` step | The step fails and names the CLI |
 | `network: ["host.internal:5432"]`, and the host listens on port 5432 of its loopback | The step connects to it at `host.internal`, and to nothing else |
 | A second DAG uses the name with another image | Its step fails and names both images; what the first installed is still there |
 | A second DAG uses the name without `image` | Its step runs in the sandbox that is there |

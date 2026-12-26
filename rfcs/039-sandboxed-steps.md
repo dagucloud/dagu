@@ -63,9 +63,9 @@ image. On a Mac it also needs Docker Desktop or a replacement.
 
 ## Goals
 
-1. An agent runs with full freedom inside a sandbox, and cannot reach the host
-   beyond the step's working directory and the repository of a
-   [git worktree](#git).
+1. An agent runs with full freedom inside a sandbox, or with what its
+   `agent.run` step grants, and cannot reach the host beyond the step's working
+   directory and the repository of a [git worktree](#git).
 2. Steps and DAGs share a sandbox by name.
 3. A sandbox works on an ordinary Linux server and on a Mac, with no Docker
    daemon and no hardware virtualization on Linux.
@@ -400,6 +400,11 @@ refuse to work as root that they are in a sandbox. The entrypoint is ignored.
   version that the adapter supports, and adds it to the sandbox read-only.
 - A CLI with no such build must be in the image or installed in the sandbox. The
   step fails and says so.
+
+A sandbox changes where the CLI of `agent.run` runs, not what the step grants
+it (RFC 041): it gets no option to work without asking, and finds the folder in
+which its system configures it empty, since the image and other steps decide
+what is there.
 
 Everything that an agent step can have on the host, it can have in a sandbox:
 model connections, MCP servers, `ask_user`, chats, conversations, skills, and the
