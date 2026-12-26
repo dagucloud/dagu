@@ -577,9 +577,10 @@ A sandbox changes where the CLI of `agent.run` runs, not what the step grants it
   reach the CLI, as on the host.
 - A CLI that `agent.run` drives without a built-in tool runs in an empty folder,
   as on the host, and sees none of the folders of the step of [Files](#files):
-  neither the working directory nor the folders of the run. Dagu looks for the
-  CLI of a provider that `agent.run` drives where these folders are not seen,
-  so a CLI that only they hold is not found.
+  not the working directory, the folders of the run, or the repository of a
+  [git worktree](#git). Dagu looks for the CLI of a provider that `agent.run`
+  drives where these folders are not seen, so a CLI that only they hold is not
+  found.
 - A CLI that `agent.run` drives finds an empty folder that no program can write
   to in place of the folder of the system from which it reads settings, rules,
   hooks, or skills that no option removes. The other commands of the sandbox see
