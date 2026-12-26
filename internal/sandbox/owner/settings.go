@@ -329,8 +329,8 @@ func defaultMaxMemory() (int64, error) {
 	return max((half+gib/2)/gib*gib, leastDefaultMaxMemory), nil
 }
 
-// UsageInfo is what the sandboxes of a host take of its limits.
-type UsageInfo struct {
+// hostUsage is what the sandboxes of a host take of its limits.
+type hostUsage struct {
 	// Memory, in bytes, and CPUs are what the sandboxes that run or start
 	// hold.
 	Memory int64
@@ -340,25 +340,25 @@ type UsageInfo struct {
 	Disk int64
 }
 
-// Usage returns what the sandboxes of h take of its limits, from the sizes
-// that Dagu recorded. It measures no folder: a sandbox that Dagu has not
-// measured yet counts nothing.
-func Usage(ctx context.Context, h Host) (UsageInfo, error) {
+// readHostUsage returns what the sandboxes of h take of its limits, from
+// the sizes that Dagu recorded. It measures no folder: a sandbox that Dagu
+// has not measured yet counts nothing.
+func readHostUsage(ctx context.Context, h Host) (hostUsage, error) {
 	if _, err := os.Stat(h.Dir); errors.Is(err, fs.ErrNotExist) {
-		return UsageInfo{}, nil
+		return hostUsage{}, nil
 	} else if err != nil {
-		return UsageInfo{}, err
+		return hostUsage{}, err
 	}
 	running, err := runningShares(ctx, h.Dir)
 	if err != nil {
-		return UsageInfo{}, err
+		return hostUsage{}, err
 	}
 	held := sum(running)
 	disk, err := recordedDisk(h)
 	if err != nil {
-		return UsageInfo{}, err
+		return hostUsage{}, err
 	}
-	return UsageInfo{Memory: held.Memory, CPUs: held.CPUs, Disk: disk}, nil
+	return hostUsage{Memory: held.Memory, CPUs: held.CPUs, Disk: disk}, nil
 }
 
 // recordedDisk returns the space of the images, builds of agent CLIs, and

@@ -79,7 +79,7 @@ func ReportSettings(ctx context.Context, h Host, sources map[string]config.Value
 	if err != nil {
 		return SettingsReport{}, err
 	}
-	use, err := Usage(ctx, h)
+	use, err := readHostUsage(ctx, h)
 	if err != nil {
 		return SettingsReport{}, err
 	}

@@ -88,11 +88,11 @@ func TestUsage(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = slot.release() }()
 
-	u, err := Usage(t.Context(), h)
+	u, err := readHostUsage(t.Context(), h)
 	require.NoError(t, err)
 	builds, err := clicache.List(filepath.Join(dir, clisDir))
 	require.NoError(t, err)
 	require.Len(t, builds, 1)
 	images := imageSizes(t, testSpace(t, dir, testLimits).images)[img]
-	assert.Equal(t, UsageInfo{Memory: 1 << 30, CPUs: 2, Disk: images + builds[0].Size + 100*mib}, u)
+	assert.Equal(t, hostUsage{Memory: 1 << 30, CPUs: 2, Disk: images + builds[0].Size + 100*mib}, u)
 }
