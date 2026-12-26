@@ -49,6 +49,7 @@ func ValidateSteps(dag *ir.DAG) error {
 	resolveStepDependencies(dag)
 	resolveForeachStepDependencies(dag.Steps)
 	validateDependenciesExist(dag, stepNames, &errs)
+	validateAcyclicDependencies(dag, &errs)
 	inferStepOutputDependencies(dag, &errs)
 	validateConversationSteps(dag, &errs)
 	validateApprovalRewindTargets(dag, stepNames, &errs)
@@ -76,6 +77,47 @@ func ValidateSteps(dag *ir.DAG) error {
 		return nil
 	}
 	return errs
+}
+
+// validateAcyclicDependencies reports the first cycle that the depends entries
+// form. A graph with a cycle cannot execute. Cycles that an inferred
+// dependency would close are reported where the dependency is inferred.
+func validateAcyclicDependencies(dag *ir.DAG, errs *ir.ErrorList) {
+	depends := make(map[string][]string, len(dag.Steps))
+	for _, step := range dag.Steps {
+		depends[step.Name] = step.Depends
+	}
+
+	const visiting, done = 1, 2
+	state := make(map[string]int, len(dag.Steps))
+	var path []string
+	var visit func(name string) []string
+	visit = func(name string) []string {
+		switch state[name] {
+		case done:
+			return nil
+		case visiting:
+			return append(slices.Clone(path[slices.Index(path, name):]), name)
+		}
+		state[name] = visiting
+		path = append(path, name)
+		for _, dep := range depends[name] {
+			if cycle := visit(dep); cycle != nil {
+				return cycle
+			}
+		}
+		path = path[:len(path)-1]
+		state[name] = done
+		return nil
+	}
+
+	for _, step := range dag.Steps {
+		if cycle := visit(step.Name); cycle != nil {
+			*errs = append(*errs, ir.NewValidationError("steps."+cycle[0]+".depends", nil,
+				fmt.Errorf("cyclic dependency: %s", strings.Join(cycle, " -> "))))
+			return
+		}
+	}
 }
 
 func validateBuildSteps(dag *ir.DAG, errs *ir.ErrorList) {
