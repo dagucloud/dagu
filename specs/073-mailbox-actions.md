@@ -133,8 +133,8 @@ mail_accounts:
     password: ${BILLING_MAIL_PASSWORD}
 ```
 
-Do not write `${env.BILLING_MAIL_PASSWORD}`. In `mail_accounts`, only `${NAME}` and `$NAME` get a value. Any
-other reference stays as text ([Spec 003](003-value-resolution.md#dag-level-fields)), so the sign-in fails.
+`${env.BILLING_MAIL_PASSWORD}` means the same. [Spec 003](003-value-resolution.md#dag-level-fields) defines which
+references `mail_accounts` takes.
 
 - The variable must belong to the DAG, such as a secret or an entry of its `env`. The `env` of a step does not
   count.
