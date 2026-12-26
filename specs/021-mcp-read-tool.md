@@ -738,7 +738,7 @@ Upper and lower case make no difference in `name`. `data` has these fields:
 | `kind` | string | `ssh` or `worker` |
 | `labels` | array | Its labels |
 | `disabled` | boolean | Whether runs keep off the node |
-| `online`, `lastSeenAt` | boolean, string | Only for a worker: whether it is connected, and when Dagu last heard from it |
+| `online`, `lastSeenAt` | boolean, string | Only for a worker: whether it is online, and the time that [Spec 088](088-node-inventory.md#json-output) defines for `last_seen_at` |
 | `inventory` | object | Only for an SSH host: `id` and `name` of its inventory |
 | `port`, `timeout` | number, string | Only for an SSH host |
 | `auth` | object | Only for an SSH host: how Dagu signs in |
