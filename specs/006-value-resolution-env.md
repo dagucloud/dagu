@@ -395,7 +395,7 @@ A variable without a value has different results too:
 
 Dagu leaves `$NAME` and `${NAME}` in the command for the shell. So the shell decides about quotes, defaults such as
 `${NAME:-default}`, and all its other forms. This holds for `sh`, `bash`, `zsh`, `ksh`, `ash`, `dash` and `nix-shell`,
-on the host and in a [sandbox](117-sandbox.md). A command in `condition` of a precondition follows the same rule.
+on the host and in a [sandbox](117-sandbox.md).
 
 In these cases, Dagu replaces a plain variable in `run` itself:
 

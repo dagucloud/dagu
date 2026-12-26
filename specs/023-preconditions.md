@@ -241,22 +241,21 @@ A condition without `expected` is a command. Its exit code decides:
 steps:
   - id: report
     preconditions:
-      - condition: test -f orders.csv && grep -q "$REGION" orders.csv
-    env:
-      REGION: ${params.region}
+      - condition: test -f orders.csv && grep -q complete status.txt
     run: ./report.sh
 ```
 
-The text works as in [`run`](013-step-run.md#references-and-shell-syntax-in-run). Dagu replaces references such as
-`${params.region}`, and leaves `$REGION`, `$( )`, `&&` and pipes to the shell.
+The command gets the same [shell](013-step-run.md#shell-selection) as `run`. Dagu replaces references such as
+`${params.region}`, and leaves `$( )`, `&&` and pipes to the shell.
 
 - **Mistakes look like "no".** Dagu cannot tell a misspelled command from a command that answers "no". Both skip the
   step. With `negate: true`, both let it run. When a failing command must be an error, use
   [`eval`](#comparing-the-output-of-a-command).
 - **A missing `expected`.** `condition: ${params.enabled}` alone does not compare anything. It runs the value of the
   parameter as a command, and an empty value counts as met.
-- **Values from outside.** The shell can run a part of an inserted value as code. Pass such a value through `env`, as in
-  the example.
+- **Values from outside.** The shell can run a part of a value as code. So use only values that cannot hold anything
+  unexpected, such as a number or a parameter with `enum`. Compare any other value [with `expected`](#expected-value), or
+  check it in a step with `run`.
 - **Output.** Dagu ignores what the command prints. It is not in the log of the step, and it is not an output. The
   `until` condition of a `harness.run` step is an exception ([Spec 075](075-repeat-policy.md#failed-check-output)).
 
