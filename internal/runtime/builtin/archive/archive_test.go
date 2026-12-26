@@ -487,3 +487,41 @@ func TestExtractStripCleansNames(t *testing.T) {
 	requireContent(t, filepath.Join(dest, "two.txt"), "two")
 	requireContent(t, filepath.Join(dest, "three.txt"), "three")
 }
+
+// The filters select archive entries even when the directory they match
+// is absent from the extracted path.
+func TestExtractFiltersArchivePaths(t *testing.T) {
+	t.Parallel()
+
+	for _, format := range testArchiveFormats {
+		for _, tc := range []struct {
+			name string
+			opts map[string]any
+			want string
+		}{
+			{"Strip", map[string]any{"strip_components": 1, "include": []string{"release/**/*.txt"}}, "docs/readme.txt"},
+			{"Flatten", map[string]any{"preserve_paths": false, "exclude": []string{"drafts/**"}}, "readme.txt"},
+		} {
+			t.Run(format+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				dir := t.TempDir()
+				source := filepath.Join(dir, "bundle."+format)
+				dest := filepath.Join(dir, "out")
+				writeTestArchive(t, source, format, []archiveEntry{
+					{name: "./release/docs/readme.txt", body: "published"},
+					{name: "drafts/docs/notes.txt", body: "draft"},
+				})
+
+				result, err := extractTestArchiveWith(t, source, dest, tc.opts)
+				if err != nil {
+					t.Fatalf("extract: %v", err)
+				}
+				if result.FilesExtracted != 1 || result.FilesSkipped != 1 {
+					t.Fatalf("extracted %d, skipped %d, want 1 each", result.FilesExtracted, result.FilesSkipped)
+				}
+				requireContent(t, filepath.Join(dest, tc.want), "published")
+			})
+		}
+	}
+}
