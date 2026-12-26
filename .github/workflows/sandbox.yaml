@@ -165,4 +165,4 @@ jobs:
         run: >-
           go test -count=1 -run '^(TestStartOtherPrograms|TestProgramsFix)$'
           -ldflags "-X ${VM_PACKAGE}.helperSHA256=${NO_FILE} -X ${VM_PACKAGE}.initrdSHA256=${NO_FILE}"
-          ./internal/sandbox/owner/
+          ./internal/sandbox/platform/
