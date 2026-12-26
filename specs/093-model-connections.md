@@ -663,5 +663,5 @@ The messages name the connection and the reason:
 ```text
 codex cannot use connection "anthropic-main": it serves anthropic-messages, and codex needs openai-responses
 connection "anthropic-main": key_rejected: the provider rejected the key; a manager can rotate it on the Connections page
-connection "openai-team": model_not_allowed: model "gpt-5" is not in allowed_models
+connection "openai-team": model_not_allowed: model "gpt-5" is not in allowed_models of connection "openai-team"
 ```
