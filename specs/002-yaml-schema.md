@@ -285,7 +285,7 @@ Accepted root fields:
 | `preconditions` | No | Workflow start conditions. |
 | `retry_policy` | No | Workflow retry policy. |
 | `timeout_sec` | No | Workflow timeout in seconds. |
-| `delay_sec` | No | Workflow start delay in seconds. |
+| `delay_sec` | No | Seconds that a run waits after the start of each step before it starts the next one. The first step starts at once. |
 | `max_active_steps` | No | Maximum concurrently running steps. |
 | `max_clean_up_time_sec` | No | Cleanup timeout in seconds. |
 | `max_output_size` | No | Maximum captured output size. |

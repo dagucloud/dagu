@@ -566,6 +566,24 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	}
 	// The restored steps of a retry can block steps before anything runs.
 	graph := plan.runGraph(ctx)
+	// starts reports whether node, taken from the queue with retry, still
+	// starts. A decision can hold it, settle it, or run a step before it again.
+	starts := func(node *Node, retry *queuedStepRetry) bool {
+		return node.State().Status == ir.NodeNotStarted && (retry != nil || graph.state[node.id].ready)
+	}
+	// idle reports whether no node runs and none that is queued still starts.
+	running := 0
+	idle := func() bool {
+		if running > 0 {
+			return false
+		}
+		for node, retry := range queued {
+			if starts(node, retry) {
+				return false
+			}
+		}
+		return true
+	}
 	plan.showBlocked(graph.order)
 
 	// Find initial ready nodes
@@ -577,7 +595,8 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	}
 
 	var wg sync.WaitGroup
-	running := 0
+	// pauseCh is nil, or fires once the delay after the last start passed.
+	var pauseCh <-chan time.Time
 
 	// Event loop
 	ctxDoneCh := ctx.Done()
@@ -591,24 +610,25 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 		// Only accept new nodes if:
 		// 1. Not canceled
 		// 2. maxActiveRuns is non-positive (unlimited) OR running < maxActiveRuns
-		if !r.isCanceled() && (r.maxActiveRuns <= 0 || running < r.maxActiveRuns) {
+		// 3. The delay after the last start passed
+		if !r.isCanceled() && (r.maxActiveRuns <= 0 || running < r.maxActiveRuns) && pauseCh == nil {
 			activeReadyCh = readyCh
 		}
 
 		// Check for Wait condition: no running nodes, no ready nodes, and waiting for manual completion.
 		nodeStates := plan.NodeStates()
-		if running == 0 && len(readyCh) == 0 && nodeStates.HasWaiting {
+		if nodeStates.HasWaiting && idle() {
 			logger.Info(ctx, "DAG entering wait status - waiting for human input")
 			break
 		}
-		if running == 0 && len(readyCh) == 0 && nodeStates.HasRetrying {
+		if nodeStates.HasRetrying && idle() {
 			logger.Info(ctx, "DAG pending step retry - returning control to parent scheduler")
 			break
 		}
 
 		// Deadlock detection: if no nodes are running, no nodes are ready, and the graph is not finished,
 		// then we are stuck (nodes are waiting for dependencies that will never be satisfied).
-		if running == 0 && len(activeReadyCh) == 0 && !plan.CheckFinished() {
+		if idle() && !plan.CheckFinished() {
 			r.setLastError(ErrDeadlockDetected)
 			logger.Error(ctx, "Deadlock detected: no runnable nodes remaining")
 			break
@@ -619,9 +639,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			retry := queued[node]
 			delete(queued, node)
 			logger.Debug(ctx, "Processing ready node", tag.Step(node.Name()))
-			// Double check status - must be NotStarted to proceed. A decision can
-			// also run a step before it again.
-			if node.State().Status != ir.NodeNotStarted || retry == nil && !graph.state[node.id].ready {
+			if !starts(node, retry) {
 				continue
 			}
 
@@ -701,9 +719,10 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				r.runNodeExecution(ctx, plan, n, progressCh)
 			}(node)
 
-			if r.delay > 0 {
-				waitForExecution(ctx, r.delay)
-			}
+			pauseCh = r.pauseAfterStart(ctx)
+
+		case <-pauseCh:
+			pauseCh = nil
 
 		case node := <-doneCh:
 			logger.Debug(ctx, "Node execution finished", tag.Step(node.Name()))
@@ -725,7 +744,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 
 		case <-ctxDoneCh:
 			r.recordDeadline(ctx)
-			ctxDoneCh = nil
+			ctxDoneCh, pauseCh = nil, nil
 		}
 	}
 
@@ -2840,10 +2859,25 @@ func LifecycleHandler(ctx context.Context) ir.HandlerType {
 	return kind
 }
 
+// skipsWaits reports whether the run of ctx skips waits.
+func skipsWaits(ctx context.Context) bool {
+	skip, _ := ctx.Value(skipWaitsKey{}).(bool)
+	return skip
+}
+
+// pauseAfterStart returns a channel that fires once the next step may start
+// after the start of one, or nil when it may start at once, as once ctx ended.
+func (r *Runner) pauseAfterStart(ctx context.Context) <-chan time.Time {
+	if r.delay <= 0 || skipsWaits(ctx) || ctx.Err() != nil {
+		return nil
+	}
+	return time.After(r.delay)
+}
+
 // waitForExecution waits for duration before the next execution, or not at
 // all when the run skips waits. It reports false when ctx ends first.
 func waitForExecution(ctx context.Context, duration time.Duration) bool {
-	if skip, _ := ctx.Value(skipWaitsKey{}).(bool); skip {
+	if skipsWaits(ctx) {
 		return ctx.Err() == nil
 	}
 	timer := time.NewTimer(duration)

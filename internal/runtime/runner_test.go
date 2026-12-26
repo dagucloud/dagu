@@ -4213,6 +4213,76 @@ func TestRunner_RepeatForcedStopAfterCommand(t *testing.T) {
 	result.assertNodeStatus(t, "1", ir.NodeSucceeded)
 }
 
+// A run waits its delay after each start of a step before it starts the next.
+func TestRunnerDelay(t *testing.T) {
+	t.Parallel()
+
+	// Both steps are ready at once, so the second is queued during the wait.
+	newSteps := func() []ir.Step {
+		return []ir.Step{
+			newStep("first", withExecutorType(succeedExecutorType)),
+			newStep("second", withExecutorType(succeedExecutorType)),
+		}
+	}
+
+	t.Run("BetweenStarts", func(t *testing.T) {
+		t.Parallel()
+		const delay = 300 * time.Millisecond
+		r := setupRunner(t, withTimeout(time.Minute), withDelay(delay))
+
+		start := time.Now()
+		r.newPlan(t, newSteps()...).assertRun(t, ir.Succeeded)
+
+		assert.GreaterOrEqual(t, time.Since(start), delay)
+	})
+
+	// The timeout of the run ends the wait.
+	t.Run("EndsWithTimeout", func(t *testing.T) {
+		t.Parallel()
+		const delay = 30 * time.Second
+		r := setupRunner(t, withTimeout(platformTestDuration(time.Second, 3*time.Second)), withDelay(delay))
+
+		start := time.Now()
+		result := r.newPlan(t, newSteps()...).assertRun(t, ir.Failed)
+
+		assert.Less(t, time.Since(start), delay)
+		result.assertNodeStatus(t, "first", ir.NodeSucceeded)
+		result.assertNodeStatus(t, "second", ir.NodeAborted)
+	})
+
+	// The wait holds up neither the answer to a person nor what follows from
+	// it: with the last step that can start on hold, the run waits for them.
+	t.Run("AnswersCommands", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t, withDelay(time.Hour))
+		steps := append(newSteps(), newStep("third", withDepends("second"), withExecutorType(succeedExecutorType)))
+		p := r.newPlan(t, steps...)
+		ctx, stop := context.WithCancel(r.Context)
+		ctx = runtime.NewContext(ctx, &ir.DAG{Name: "delay", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
+		done := make(chan error, 1)
+		go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
+		defer func() {
+			r.runner.RequestStop(p.Plan)
+			stop()
+		}()
+		require.Eventually(t, func() bool { return p.GetNodeByName("first").Status() == ir.NodeSucceeded }, 10*time.Second, 10*time.Millisecond)
+
+		hold, err := dagrun.NewHoldCommand(dagrun.Target{Step: "second"}, true, "alice", time.Now())
+		require.NoError(t, err)
+		answer, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		require.NoError(t, r.runner.AnswerCommand(answer, p.Plan, hold))
+
+		assert.NotNil(t, p.GetNodeByName("second").State().Hold)
+		select {
+		case <-done:
+			assert.Equal(t, ir.Waiting, r.runner.Status(ctx, p.Plan))
+		case <-time.After(10 * time.Second):
+			t.Fatal("the run waits for its delay")
+		}
+	})
+}
+
 // TestRunner_SkipWaits gives each skipped wait an hour, so a run that ends
 // within runBound skipped it. The run timeout ends a run that waits, so a
 // regression fails instead of hanging. The waits are the runner's, so the
