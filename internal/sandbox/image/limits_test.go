@@ -90,12 +90,19 @@ func TestLimits(t *testing.T) {
 			// the layer.
 			name:  "image",
 			image: testImage{layers: []testLayer{layerOf(many...)}},
-			err:   fmt.Sprintf("the image takes more than %d bytes", limit),
+			err:   fmt.Sprintf("the layers and the image take more than %d bytes", limit),
+		},
+		{
+			// The layer and the image each take less than the limit, and
+			// both more. A pull has both on the disk at once.
+			name:  "layers and image",
+			image: testImage{layers: []testLayer{layerOf(file("random", string(randomBytes(t, limit*3/5))))}},
+			err:   fmt.Sprintf("the layers and the image take more than %d bytes", limit),
 		},
 		{
 			name:  "sparse file",
 			image: testImage{layers: []testLayer{{raw: sparseLayer("huge", math.MaxInt64)}}},
-			err:   fmt.Sprintf("the image takes more than %d bytes", limit),
+			err:   fmt.Sprintf("the layers and the image take more than %d bytes", limit),
 		},
 		{
 			// The error quotes the name, which tar allows to be about 1 MiB.

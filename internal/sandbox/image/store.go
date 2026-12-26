@@ -123,9 +123,10 @@ type refRecord struct {
 }
 
 // Open returns the store in dir, and makes the directory if it is missing.
-// A pull downloads at most maxSize bytes, its layers hold at most maxSize
-// bytes uncompressed, and the file system of the image it stores takes at
-// most maxSize bytes. Open fails on Windows, where sandboxes do not run.
+// What a pull downloads and the file system of the image that it stores take
+// at most maxSize bytes together, as both are in dir until the pull ends. The
+// layers hold at most maxSize bytes uncompressed. Open fails on Windows,
+// where sandboxes do not run.
 func Open(dir string, maxSize int64) (*Store, error) {
 	if runtime.GOOS == "windows" {
 		// A store removes lock files that it holds open, which Windows
@@ -322,7 +323,7 @@ func (s *Store) store(ctx context.Context, reg *registry, remote *remoteImage) (
 		}
 		layers[i] = layer{path: path, mediaType: d.MediaType, digest: d.Digest, diffID: remote.config.RootFS.DiffIDs[i]}
 	}
-	if err := s.writeImage(ctx, work, layers, remote.config.Config.Env); err != nil {
+	if err := s.writeImage(ctx, work, layers, downloadSize(remote.layers), remote.config.Config.Env); err != nil {
 		return Image{}, err
 	}
 	for _, l := range layers {
@@ -349,12 +350,13 @@ func download(ctx context.Context, reg *registry, d ocispec.Descriptor, path str
 }
 
 // writeImage writes the files and the config of an image to dir, durably.
-func (s *Store) writeImage(ctx context.Context, dir string, layers []layer, env []string) error {
+// Its layers have layersSize bytes.
+func (s *Store) writeImage(ctx context.Context, dir string, layers []layer, layersSize int64, env []string) error {
 	f, err := os.OpenFile(filepath.Join(dir, rootFSFile), os.O_RDWR|os.O_CREATE|os.O_EXCL, fileMode) //nolint:gosec // path is built from the store's own layout
 	if err != nil {
 		return err
 	}
-	err = writeRootFS(ctx, f, layers, s.blockSize, s.maxSize)
+	err = writeRootFS(ctx, f, layers, s.blockSize, layersSize, s.maxSize)
 	if err == nil {
 		err = fileutil.Sync(f)
 	}
