@@ -57,8 +57,8 @@ image. On a Mac it also needs Docker Desktop or a replacement.
 3. **Reuse is the point of a name.** What a step installs stays for the next.
 4. **Results live on the host**, in the working directory. What a sandbox holds
    can be made again, but for what a person did in it, such as a sign-in. Dagu
-   deletes a sandbox to free space, never because a DAG asks for another image,
-   and never one in which a person opened a shell.
+   deletes a named sandbox by itself only after a time that a person sets,
+   never to free space, and never because a DAG asks for another image.
 5. **Fail closed.** Dagu never runs a sandboxed step outside a sandbox.
 
 ## Goals
@@ -190,12 +190,12 @@ keep the disk differs.
 
 | Key | Required | Meaning |
 | --- | --- | --- |
-| `image` | No | An OCI image reference: the sandbox's file system. Without it, a named sandbox is used as it is, and a new one is made from `node:26`, which has the tools that agents use most |
+| `image` | No | An OCI image reference: the sandbox's file system. Without it, a named sandbox is used as it is, and a new one is made from the default image of the host, `node:26` unless set, which has the tools that agents use most |
 | `name` | No | The sandbox to share |
 | `setup` | No | A script that installs tools in the sandbox, [once](#setup) |
 | `exclude` | No | Folders of the working directory that are not shared. The sandbox has its own at that path. The default is `[node_modules, .venv]`, at any depth, on macOS, and none on Linux |
 | `network` | No | The only destinations that the sandbox can reach. Without it, the Internet |
-| `cpus`, `memory`, `disk` | No | Limits of the sandbox. The defaults are 2, `4GiB`, and `20GiB` |
+| `cpus`, `memory`, `disk` | No | Limits of the sandbox. Without one, a named sandbox keeps the one it has, and a new one gets the default of the host: 2, `4GiB`, and `20GiB` unless set |
 
 The root key is the default of the steps that can run in a sandbox: commands,
 scripts, `harness.run`, and `agent.run`, in lifecycle handlers too. Other
@@ -269,7 +269,7 @@ A sandbox without a name runs it in each run.
 | --- | --- | --- |
 | Running | A step uses it, and one minute longer | Memory and disk |
 | Stopped | It is idle | Disk |
-| Deleted | A person deletes it. If no person ever opened a shell in it, also when it was not used for `keep_unused`, or space is short | Nothing |
+| Deleted | A person deletes it, or no step and no shell used it for `keep_unused`, if a person set it | Nothing |
 
 A stop keeps the disk, not the processes. When a step ends, Dagu ends its
 processes as on the host. A process that detached itself lives until the sandbox
@@ -636,15 +636,18 @@ A host keeps images, the builds of CLIs that Dagu adds, and what each named
 sandbox wrote. A failed run leaves nothing behind but its files on the host,
 so the number of runs does not matter.
 
-- A sandbox that no step used for `keep_unused` is deleted, and so is an image
-  or a build of a CLI that no sandbox uses for that long.
-- A sandbox in which a person opened a shell stays until a person deletes it. Their
-  number grows with what people do, not with runs.
+- A named sandbox holds what its author set up, which only the author can judge.
+  Dagu deletes one by itself only when a person set `keep_unused`, which is off
+  by default: then one that no step and no shell used for that long. Their
+  number grows with the names that people use, not with runs.
+- Images and builds of CLIs are caches. One that no sandbox used for 14 days is
+  deleted.
 - `max_disk` limits all of it together. Before Dagu adds an image, a build of a
-  CLI, or a sandbox, it deletes unused images and builds and then stopped
-  sandboxes, those unused the longest first, until the space in use is below
-  the limit, and so again once an image or a build is there. If that is not
-  enough, the step fails and names the limit.
+  CLI, or a sandbox, it deletes unused images and builds, those unused the
+  longest first, until the space in use is below the limit, and so again once
+  an image or a build is there. If that is not enough, the step fails, and
+  names the limit and the unused sandboxes of its namespace, the largest
+  first, with the command that deletes one.
 - One image downloads at a time on a host, so that the check before a download
   counts the images of the downloads before it. The turn lasts until the sandbox
   that needs the image is made, so that the next check does not take the image
@@ -658,22 +661,37 @@ A running sandbox can still grow to its own `disk`, so `max_disk` can be passed
 until the next cleanup. A download can pass it by what it wrote, until the check
 once it is there.
 
-### Host limits
+### Host settings
 
 ```yaml
 # Dagu configuration. Every key is optional.
 sandbox:
-  max_running: 4        # sandboxes at once on this host
-  max_memory: 8GiB      # for one sandbox
+  max_memory: 16GiB     # of the sandboxes that run, together; half the host's
+  max_cpus: 0           # of the sandboxes that run, together; 0 for no limit
   max_disk: 60GiB       # images, builds of CLIs, and sandboxes together
-  keep_unused: 336h
+  keep_unused: 0        # 0 for never
+  default_image: node:26
+  default_cpus: 2
+  default_memory: 4GiB
+  default_disk: 20GiB
   deny_network: ["*.internal"]
 ```
 
-A step that asks for more memory than `max_memory` fails, with the key and the
-limit. `deny_network` wins over the DAG's list, and applies to the name and to
-each address that it resolves to. When `max_running` sandboxes run, a step
-that needs another stops an idle one, or waits.
+Sandboxes differ in size, so a number of them is no measure of a host: the
+limits count the memory and the CPUs that the running sandboxes hold. A step
+whose sandbox does not fit stops idle sandboxes, those idle the longest first,
+or waits in turn, so that small ones do not starve a large one. A sandbox that
+alone is over a limit fails before its command, with the size, the limit, and
+its key. `deny_network` wins over the DAG's list, and applies to the name and
+to each address that it resolves to.
+
+The defaults count only when Dagu makes a sandbox, and their `cpus` and
+`memory` never pass the limits, so that a DAG without sizes runs on a laptop
+and on a large server. Each key has a variable, and all but `deny_network` can
+be set in the UI as well, for each host apart: a laptop and a large server
+need different ones. The UI writes one small file in the folder of the
+sandboxes of the host, which every Dagu process of the host reads, so a value
+set there needs no restart.
 
 ### Workers
 
@@ -881,7 +899,7 @@ its place.
   which grows with what was installed. The first use of an image also downloads
   and unpacks it, which can take minutes on a slow network.
 - **Memory.** What the steps use, up to `memory` for each sandbox.
-  `max_running` bounds the total. A stopped sandbox holds none. On a Mac, a VM
+  `max_memory` bounds the total. A stopped sandbox holds none. On a Mac, a VM
   holds the most that its steps used until it stops, because it returns no
   memory that its guest freed. So an idle sandbox stops after one minute, and
   the next step starts it again in under a second.
@@ -951,8 +969,8 @@ in gVisor, or network disks.
 - With `network`, an unlisted host and another port of a listed one are
   refused.
 - Many failing runs do not grow the disk use of the host's sandboxes.
-- With `max_disk` reached, a new image removes unused ones, no sandbox in use, and
-  none in which a person opened a shell.
+- With `max_disk` reached, a new image removes unused images and builds, and no
+  sandbox.
 - Two DAGs that use one name with different images do not change each other's
   sandbox.
 - A person signs a CLI in from the browser, in a sandbox that no step used before,
