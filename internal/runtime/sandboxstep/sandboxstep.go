@@ -119,10 +119,6 @@ func Open(ctx context.Context, log io.Writer, cli string) (_ *Sandbox, err error
 	if err != nil {
 		return nil, err
 	}
-	if sb.Name == "" {
-		// The image is part of what a sandbox of the run is.
-		sb.Image = cmp.Or(sb.Image, defaults.Image)
-	}
 	record := runtime.SandboxRecordFrom(ctx)
 	record.Asked(sb.Name, sb.Image)
 	login, err := loginFor(ctx, cmp.Or(sb.Image, defaults.Image))

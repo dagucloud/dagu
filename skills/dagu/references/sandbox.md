@@ -50,7 +50,7 @@ steps:
 ## Which Sandbox A Step Uses
 
 - With a `name`, a step uses the sandbox of that name. It stops after one idle minute and keeps its files, installed tools included, across steps, runs, and stops. Dagu never deletes it by itself, unless the host sets `sandbox.keep_unused`: then once no step and no shell used it for that long.
-- Without a `name`, a step uses a sandbox of its run, which Dagu deletes when the run ends. Steps of the run whose sandbox objects are equal, with the defaults of the host filled in, share it.
+- Without a `name`, a step uses a sandbox of its run, which Dagu deletes when the run ends. Steps of the run whose sandbox objects are equal share it. What they leave out is the default of the host when Dagu makes the sandbox.
 - A named sandbox keeps the image that it was made from. A step without `image` uses it as it is. A step with another `image` fails and names `dagu sandbox rm NAME`.
 - A step without `cpus`, `memory`, or `disk` takes a named sandbox with the one that it has; only a new sandbox gets the default of the host. A step that writes another restarts the sandbox with it once the sandbox is idle. In one DAG, a size that one description of a name leaves out agrees with any other; sizes that are written must be equal.
 - Steps that share a sandbox can run at once, and see each other's processes and files.

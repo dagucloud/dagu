@@ -6,7 +6,6 @@ package owner
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -90,9 +89,10 @@ type Request struct {
 	// Use is the step, which List shows while it uses the sandbox.
 	Use Use
 	// Sandbox is the sandbox of the step, with its values resolved. A key
-	// that it leaves out of a named sandbox is the one that the sandbox
-	// has, and of a sandbox that Dagu makes, or one without a name, the
-	// one of Defaults.
+	// that it leaves out is the one that the sandbox has, or the one of
+	// Defaults for a sandbox that Dagu makes. Steps of a run whose Sandbox
+	// is equal share a sandbox without a name, so that a change of the
+	// defaults during the run leaves them in the sandbox that they share.
 	Sandbox ir.Sandbox
 	// Defaults are the defaults of the host, as Host.Defaults returns them
 	// once for the step, so that its login is the one of the image that
@@ -149,15 +149,6 @@ func open(ctx context.Context, host Host, req Request, shell bool) (*Sandbox, er
 	k, err := newKind(host.Dir)
 	if err != nil {
 		return nil, err
-	}
-	if req.Sandbox.Name == "" {
-		// Steps of a run share a sandbox without a name when their
-		// descriptions are equal once the defaults are filled in.
-		d := req.Defaults
-		req.Sandbox.Image = cmp.Or(req.Sandbox.Image, d.Image)
-		req.Sandbox.CPUs = cmp.Or(req.Sandbox.CPUs, d.CPUs)
-		req.Sandbox.Memory = cmp.Or(req.Sandbox.Memory, d.Memory)
-		req.Sandbox.Disk = cmp.Or(req.Sandbox.Disk, d.Disk)
 	}
 	set, err := settingsOf(req.Sandbox, host)
 	if err != nil {

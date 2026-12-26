@@ -764,6 +764,35 @@ func TestRunSandbox(t *testing.T) {
 	assert.Empty(t, sandboxProcesses(filepath.Join(runs, entries[0].Name())))
 }
 
+// TestRunSandboxDefaults checks that steps of a run whose sandboxes are
+// written alike share one, also when the defaults of the host change
+// between them: the next step finds what the first wrote, in the image
+// that the sandbox was made from.
+func TestRunSandboxDefaults(t *testing.T) {
+	requireHost(t)
+	ctx := context.Background()
+	req := owner.Request{
+		Namespace: defaultNamespace,
+		Run:       ir.DAGRunRef{Name: "dag", ID: "defaults"},
+		Attempt:   "attempt-1",
+		// The step leaves out image and cpus.
+		Sandbox:  ir.Sandbox{Memory: 1 << 30, Disk: 256 << 20},
+		Defaults: defaults,
+		Log:      io.Discard,
+	}
+	defer func() { require.NoError(t, owner.EndRun(ctx, host, req.Namespace, req.Run, req.Attempt)) }()
+	sb := open(t, req)
+	mustSh(t, sb, "echo first > /root/file")
+	require.NoError(t, sb.Close())
+
+	req.Defaults.Image, req.Defaults.CPUs = busybox, defaults.CPUs+1
+	sb = open(t, req)
+	defer func() { _ = sb.Close() }()
+	assert.Equal(t, "first", mustSh(t, sb, "cat /root/file"))
+	image, _ := sb.Image()
+	assert.Equal(t, alpine, image)
+}
+
 // TestMemoryLimit checks that a process that takes the sandbox over its
 // memory is killed, that the error of its command names the limit, and
 // that the sandbox ends when files in memory, which no kill frees, keep it

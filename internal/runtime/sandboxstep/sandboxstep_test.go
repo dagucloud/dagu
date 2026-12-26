@@ -32,9 +32,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/tools"
 )
 
-// A sandbox without an image keeps none: the defaults of the host give a
-// sandbox of a run one when its step starts, and a named one is used as it
-// is. Without exclude, a sandbox has the default of this host, and an empty
+// A sandbox without an image keeps none: the defaults of the host give one
+// to a sandbox that Dagu makes, and one that exists is used as it is.
+// Without exclude, a sandbox has the default of this host, and an empty
 // exclude stays empty. An image or a name that resolves to nothing fails.
 func TestResolve(t *testing.T) {
 	dag := &ir.DAG{Name: "resolve", Env: []string{"EMPTY="}}
