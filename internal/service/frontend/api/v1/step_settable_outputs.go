@@ -21,14 +21,14 @@ import (
 // GetDAGRunStepSettableOutputs lists the outputs that an update of the status
 // of a step can set.
 func (a *API) GetDAGRunStepSettableOutputs(ctx context.Context, request api.GetDAGRunStepSettableOutputsRequestObject) (api.GetDAGRunStepSettableOutputsResponseObject, error) {
-	attempt, node, notFound, err := a.findVisibleStep(ctx, request.Name, request.DagRunId, request.StepName)
+	step, notFound, err := a.findVisibleStep(ctx, request.Name, request.DagRunId, request.StepName)
 	if err != nil {
 		return nil, err
 	}
 	if notFound != "" {
 		return api.GetDAGRunStepSettableOutputs404JSONResponse{Code: api.ErrorCodeNotFound, Message: notFound}, nil
 	}
-	outputs, err := settableOutputs(ctx, attempt, node)
+	outputs, err := settableOutputs(ctx, step.attempt, step.node)
 	if err != nil {
 		return nil, err
 	}

@@ -26,28 +26,35 @@ const maxStepOutputBytes = 65536
 // The runtime masks secret values before it persists them; this handler never
 // changes them.
 func (a *API) GetDAGRunStepOutputs(ctx context.Context, request api.GetDAGRunStepOutputsRequestObject) (api.GetDAGRunStepOutputsResponseObject, error) {
-	_, node, notFound, err := a.findVisibleStep(ctx, request.Name, request.DagRunId, request.StepName)
+	step, notFound, err := a.findVisibleStep(ctx, request.Name, request.DagRunId, request.StepName)
 	if err != nil {
 		return nil, err
 	}
 	if notFound != "" {
 		return api.GetDAGRunStepOutputs404JSONResponse{Code: api.ErrorCodeNotFound, Message: notFound}, nil
 	}
-	return api.GetDAGRunStepOutputs200JSONResponse(toStepOutputs(node)), nil
+	return api.GetDAGRunStepOutputs200JSONResponse(toStepOutputs(step.node)), nil
 }
 
-// findVisibleStep returns the attempt of a DAG-run that the user can see and
-// the node of the step that ref names. notFound tells what does not exist.
-func (a *API) findVisibleStep(ctx context.Context, name, dagRunID, ref string) (attempt dagrun.Attempt, node *ir.Node, notFound string, err error) {
-	attempt, notFound, err = a.findVisibleAttempt(ctx, name, dagRunID)
+// attemptStep is the node of a step in an attempt of a DAG-run.
+type attemptStep struct {
+	attempt dagrun.Attempt
+	node    *ir.Node
+}
+
+// findVisibleStep returns the step that ref names in the latest attempt of a
+// DAG-run that the user can see. notFound tells what does not exist.
+func (a *API) findVisibleStep(ctx context.Context, name, dagRunID, ref string) (step attemptStep, notFound string, err error) {
+	attempt, notFound, err := a.findVisibleAttempt(ctx, name, dagRunID)
 	if err != nil || notFound != "" {
-		return nil, nil, notFound, err
+		return attemptStep{}, notFound, err
 	}
 
 	status, err := attempt.ReadStatus(ctx)
 	if err != nil {
-		return nil, nil, "", fmt.Errorf("error reading dag-run status: %w", err)
+		return attemptStep{}, "", fmt.Errorf("error reading dag-run status: %w", err)
 	}
+	var node *ir.Node
 	if status != nil {
 		// The details of a running run come from its live status, which can show a
 		// step as finished before the saved status does. A live status can also be
@@ -58,9 +65,9 @@ func (a *API) findVisibleStep(ctx context.Context, name, dagRunID, ref string) (
 		node = findStepOutputsNode(status, ref)
 	}
 	if node == nil {
-		return nil, nil, fmt.Sprintf("step %s not found in dag-run of DAG %s", ref, name), nil
+		return attemptStep{}, fmt.Sprintf("step %s not found in dag-run of DAG %s", ref, name), nil
 	}
-	return attempt, node, "", nil
+	return attemptStep{attempt: attempt, node: node}, "", nil
 }
 
 // findStepOutputsNode resolves ref in this order: top-level step name,
