@@ -6,6 +6,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -550,4 +552,35 @@ func TestBindExcluded(t *testing.T) {
 	require.NoError(t, unix.Unmount(filepath.Join(work, "node_modules"), 0))
 	require.NoError(t, bindExcluded(root, keep, work, []string{"node_modules"}))
 	assert.FileExists(t, filepath.Join(work, "node_modules", "left"))
+}
+
+// TestBindExcludedByPath checks that the sandbox keeps one folder for each
+// excluded path, which a command finds whatever its working directory. The
+// folder at the top of a working directory lies where a sandbox that kept
+// the excluded folders of each working directory apart kept it, so that it
+// keeps its files.
+func TestBindExcludedByPath(t *testing.T) {
+	if !inPrivateMounts(t) {
+		return
+	}
+	dir := fileSystem(t)
+	keep, root := filepath.Join(dir, "keep"), rootDir(t)
+	work := filepath.Join(dir, "work")
+	web := filepath.Join(work, "web")
+	for _, dir := range []string{work, web} {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "node_modules"), 0o755))
+	}
+	sum := sha256.Sum256([]byte(work))
+	kept := filepath.Join(keep, hex.EncodeToString(sum[:]), "node_modules")
+	require.NoError(t, os.MkdirAll(kept, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(kept, "kept"), nil, 0o600))
+
+	require.NoError(t, bindExcluded(root, keep, work, []string{"node_modules", "web/node_modules"}))
+	assert.FileExists(t, filepath.Join(work, "node_modules", "kept"))
+	require.NoError(t, os.WriteFile(filepath.Join(web, "node_modules", "left"), nil, 0o600))
+	require.NoError(t, unix.Unmount(filepath.Join(web, "node_modules"), 0))
+	require.NoError(t, unix.Unmount(filepath.Join(work, "node_modules"), 0))
+
+	require.NoError(t, bindExcluded(root, keep, web, []string{"node_modules"}))
+	assert.FileExists(t, filepath.Join(web, "node_modules", "left"))
 }

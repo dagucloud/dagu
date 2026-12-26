@@ -27,7 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
 
-// excludeRoot keeps the excluded folders of each working directory.
+// excludeRoot keeps the excluded folders, as keptAt places them.
 const excludeRoot = "/.dagu/exclude"
 
 // stageArg is the argument with which init starts a copy of itself that
@@ -76,8 +76,7 @@ const slotName = "slot"
 type shares struct {
 	// root is the folder in which the host shares each under its name.
 	root string
-	// keep is the folder in which the sandbox keeps the excluded folders of
-	// each working directory.
+	// keep is the folder in which the sandbox keeps the excluded folders.
 	keep string
 	// stage is the mount namespace in which init puts the mounts of a view
 	// together.
@@ -680,17 +679,16 @@ func checkExclude(entry string) error {
 // below the folder base, and root one below the root folder. It changes the
 // mount namespace of the calling thread only.
 func bindExcluded(base int, root, dir string, exclude []string) error {
-	sum := sha256.Sum256([]byte(dir))
-	keep := path.Join(root, hex.EncodeToString(sum[:]))
 	for _, entry := range exclude {
-		target, _, err := walkDir(base, path.Join(dir, entry), false)
+		p := path.Join(dir, entry)
+		target, _, err := walkDir(base, p, false)
 		if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
-			return fmt.Errorf("the excluded path %s is a file or a symbolic link", path.Join(dir, entry))
+			return fmt.Errorf("the excluded path %s is a file or a symbolic link", p)
 		}
 		if err != nil {
 			return err
 		}
-		source, err := openDir(path.Join(keep, entry), true)
+		source, err := openDir(keptAt(root, p), true)
 		if err != nil {
 			closeFD(target)
 			return err
@@ -699,10 +697,19 @@ func bindExcluded(base int, root, dir string, exclude []string) error {
 		closeFD(source)
 		closeFD(target)
 		if err != nil {
-			return fmt.Errorf("exclude %s: %w", path.Join(dir, entry), err)
+			return fmt.Errorf("exclude %s: %w", p, err)
 		}
 	}
 	return nil
+}
+
+// keptAt returns where the sandbox keeps the excluded folder at the path p
+// below root: one folder for each path, whatever working directory a
+// command has, in a folder for the folder that holds p, under the name of
+// p.
+func keptAt(root, p string) string {
+	sum := sha256.Sum256([]byte(path.Dir(p)))
+	return path.Join(root, hex.EncodeToString(sum[:]), path.Base(p))
 }
 
 // openDir opens the folder p, an absolute and clean path, as O_PATH. With
