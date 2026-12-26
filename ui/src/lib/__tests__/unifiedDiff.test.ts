@@ -91,8 +91,8 @@ describe('parseUnifiedDiff', () => {
       ['context', ' ', 6, 7, ''],
       ['context', ' ', 7, 8, ''],
     ]);
-    expect(hunk!.lines.at(-1)!.oldLine).toBe(12);
-    expect(hunk!.lines.at(-1)!.newLine).toBe(14);
+    const last = hunk!.lines[hunk!.lines.length - 1]!;
+    expect([last.oldLine, last.newLine]).toEqual([12, 14]);
   });
 
   it('keeps the note of a line without a newline at the end', () => {
@@ -189,7 +189,7 @@ describe('parseUnifiedDiff', () => {
     expect(lines.map((line) => line.signs + line.text)).toEqual(
       fixture('conflict.diff').trimEnd().split('\n').slice(5)
     );
-    expect(lines.at(-1)!.newLine).toBe(13);
+    expect(lines[lines.length - 1]!.newLine).toBe(13);
     expect([file!.added, file!.removed]).toEqual([5, 0]);
   });
 
@@ -251,7 +251,7 @@ describe('parseUnifiedDiff', () => {
 
   it('reads a text whose lines end in CR LF as one whose lines end in LF', () => {
     const text = fixture('git-diff.diff');
-    expect(parse(text.replaceAll('\n', '\r\n'))).toEqual(parse(text));
+    expect(parse(text.split('\n').join('\r\n'))).toEqual(parse(text));
   });
 
   it('keeps a CR that ends a line of a file', () => {
@@ -260,6 +260,19 @@ describe('parseUnifiedDiff', () => {
       'one\r',
       'one',
     ]);
+  });
+
+  // A reading that tries each space in turn as the one between the names
+  // takes longer than the timeout of the test for each of these lines: a
+  // quoted one of 40,000 characters, and bare ones as long as the largest
+  // preview, 2 MiB.
+  it('reads a long header line that names no path in linear time', () => {
+    const quoted = `"${'x '.repeat(20_000)}`;
+    const bare = 'x '.repeat(1024 * 1024);
+    for (const rest of [quoted, bare, `a/${bare}`]) {
+      const [file] = filesOf(parse(`diff --git ${rest}\n`));
+      expect(file!.newPath).toBe(rest);
+    }
   });
 
   it('finds no diff in other text', () => {

@@ -149,7 +149,8 @@ describe('DiffArtifactPreview', () => {
     await user.click(within(list).getByText('src/app.py'));
     expect(appHeader).toHaveAttribute('aria-expanded', 'true');
     expect(appHeader).toHaveFocus();
-    expect(scrollIntoView.mock.contexts.at(-1)).toContainElement(appHeader);
+    const { contexts } = scrollIntoView.mock;
+    expect(contexts[contexts.length - 1]).toContainElement(appHeader);
     scrollIntoView.mockRestore();
   });
 

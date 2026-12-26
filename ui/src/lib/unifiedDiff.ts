@@ -414,32 +414,79 @@ function lineName(rest: string): string | null {
 }
 
 // The path of "diff --git a/path b/path". Git writes the path twice, each
-// time with a prefix, a/ and b/ by default and none with --no-prefix, and
-// quotes it when it has special characters. It may hold spaces, so each
-// space is tried as the one between the two. Two names that differ, as
-// those of a rename do, give null: the headers of a rename or a copy name
-// them.
+// time with a prefix, a/ and b/ by default and none with --no-prefix. It
+// quotes a name that holds a quote or a special character, so a name that
+// it leaves bare holds no quote. Two names that differ, as those of a rename
+// do, give null: the headers of a rename or a copy name them.
 function gitHeaderPath(rest: string): string | null {
-  for (let at = rest.indexOf(' '); at !== -1; at = rest.indexOf(' ', at + 1)) {
-    const a = wholeName(rest.slice(0, at));
-    const b = wholeName(rest.slice(at + 1));
-    if (a === null || b === null) {
-      continue;
+  if (rest.startsWith('"')) {
+    const a = readQuoted(rest, 0);
+    if (!a || rest[a.end] !== ' ') {
+      return null;
     }
-    if (a === b) {
-      return a;
+    const b = wholeName(rest.slice(a.end + 1));
+    return b === null ? null : samePath(a.value, b);
+  }
+  const quote = rest.indexOf(' "');
+  if (quote !== -1) {
+    const b = wholeName(rest.slice(quote + 1));
+    return b === null ? null : samePath(rest.slice(0, quote), b);
+  }
+  return bareHeaderPath(rest);
+}
+
+// The path of two bare names, either of which may hold spaces. Without
+// prefixes the names are alike, so the space between them is the one in the
+// middle. With prefixes they are alike past the first slash of each, so
+// those parts are as long. That holds at one space at most: the part before
+// a later space is longer, and the part after it no longer.
+function bareHeaderPath(rest: string): string | null {
+  const middle = (rest.length - 1) / 2;
+  const half = rest.slice(0, middle);
+  if (rest[middle] === ' ' && half === rest.slice(middle + 1)) {
+    return half;
+  }
+  const slashA = rest.indexOf('/');
+  if (slashA <= 0) {
+    return null;
+  }
+  let slashB = slashA;
+  for (
+    let space = rest.indexOf(' ', slashA + 2);
+    space !== -1;
+    space = rest.indexOf(' ', space + 1)
+  ) {
+    if (slashB <= space) {
+      slashB = rest.indexOf('/', space + 1);
+      if (slashB === -1) {
+        return null;
+      }
     }
-    const pathA = a.slice(a.indexOf('/') + 1);
-    if (
-      a.indexOf('/') > 0 &&
-      b.indexOf('/') > 0 &&
-      pathA !== '' &&
-      pathA === b.slice(b.indexOf('/') + 1)
-    ) {
-      return pathA;
+    const lengthA = space - slashA - 1;
+    const lengthB = rest.length - slashB - 1;
+    if (slashB > space + 1 && lengthA >= lengthB) {
+      const pathA = rest.slice(slashA + 1, space);
+      return lengthA === lengthB && pathA === rest.slice(slashB + 1)
+        ? pathA
+        : null;
     }
   }
   return null;
+}
+
+// The path that two names share: the same name, or the same past the first
+// slash of each, which ends its prefix.
+function samePath(a: string, b: string): string | null {
+  if (a === b) {
+    return a;
+  }
+  const pathA = a.slice(a.indexOf('/') + 1);
+  return a.indexOf('/') > 0 &&
+    b.indexOf('/') > 0 &&
+    pathA !== '' &&
+    pathA === b.slice(b.indexOf('/') + 1)
+    ? pathA
+    : null;
 }
 
 // A name that is all of text: quoted, or as it is. Null for text that opens
