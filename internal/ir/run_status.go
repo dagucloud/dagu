@@ -70,6 +70,7 @@ func InitialStatus(dag *DAG) DAGRunStatus {
 		FinishedAt:           stringutil.FormatTime(time.Time{}),
 		Preconditions:        conditionResults(dag.Preconditions),
 		Labels:               dag.Labels.Strings(),
+		DAGOutputs:           dag.Outputs,
 	}
 }
 
@@ -458,6 +459,10 @@ type DAGRunStatus struct {
 	// ReusedInputs records, for each skipped step of a selected-steps run,
 	// where its carried outputs come from. The order is the DAG step order.
 	ReusedInputs []ReusedInput `json:"reusedInputs,omitempty"`
+
+	// DAGOutputs is the root outputs declaration of the DAG that the run ran
+	// (Spec 106), from which Results builds the results of the run.
+	DAGOutputs map[string]DAGOutput `json:"dagOutputs,omitempty"`
 }
 
 // CommandVerdict is what became of a command sent to a DAG-run.

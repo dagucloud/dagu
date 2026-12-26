@@ -742,7 +742,7 @@
     },
     "outputs": {
       "type": "object",
-      "description": "Named results of the DAG, each mapped to one declared step output (Spec 106). A value is exactly one step output reference, either ${<step id>.outputs.<name>} or ${steps.<step id>.outputs.<name>}. The step must be a top-level step that declares the output. The results are read from a succeeded or partially succeeded run.",
+      "description": "Named results of the DAG, each mapped to one declared step output (Spec 106). A value is exactly one step output reference, either ${<step id>.outputs.<name>} or ${steps.<step id>.outputs.<name>}. The step must be a top-level step that declares the output. The results of a succeeded or partially succeeded run are part of its outputs, which parent DAGs, the API, the web UI, and MCP clients read.",
       "propertyNames": {
         "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
       },

@@ -177,6 +177,17 @@ Rules:
 - For `type: json`, the emitted value must be valid JSON.
 - Dagu captures declared outputs only after the command itself succeeds.
 
-Declared step outputs are different from DAG or remote action outputs. To publish caller-visible DAG/action outputs, use `stdout.outputs` or `action: outputs.write`.
+Declared step outputs are different from DAG or remote action outputs. To publish caller-visible DAG/action outputs, map them in root `outputs:`, or use `stdout.outputs` or `action: outputs.write`.
+
+Root `outputs:` names the results of a DAG. Each value is exactly one output of a top-level step:
+
+```yaml
+outputs:
+  image: ${steps.build.outputs.image_tag}
+```
+
+- A parent DAG reads a result as `${<step_id>.outputs.image}` on the step that runs this DAG. The REST API, the run's **Outputs** tab, and `dagu_read` return it too.
+- Only a succeeded or partially succeeded run has results. A result is left out when its step published nothing or when secret masking changed the value.
+- A declared name holds only its result, never a value that a step publishes under the same name.
 
 In a `type: build` workflow, an `outputs:` entry may declare `path` instead of a value `type`. The owning step writes to `${outputs.<name>}`, and `${steps.<step_id>.outputs.<name>}` publishes the final path only after commit or reuse. See `references/build.md`.

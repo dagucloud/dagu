@@ -84,6 +84,7 @@ func (d *DAG) NodeStepChild(stepName string) (*DAG, error) {
 	child.SSH, child.Container = nil, nil
 	child.WorkerSelector, child.ForceLocal = nil, false
 	child.HandlerOn = HandlerOn{}
+	child.Outputs = nil
 	// A command step names no connection, so the child declares only those of
 	// the identities of the DAG's secrets, which stay with the child.
 	child.Connections = d.identityConnections()

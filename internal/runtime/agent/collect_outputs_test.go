@@ -36,7 +36,7 @@ func TestCollectOutputsUsesCanonicalStringOutputValue(t *testing.T) {
 		require.NoError(t, err)
 
 		a := &Agent{plan: plan, runner: runtime.New(&runtime.Config{})}
-		assert.Equal(t, map[string]string{"result": "canonical"}, a.collectOutputs(context.Background()))
+		assert.Equal(t, map[string]string{"result": "canonical"}, a.collectOutputs(context.Background(), &ir.DAGRunStatus{}))
 	})
 
 	t.Run("FallsBackToLegacyOutputVariables", func(t *testing.T) {
@@ -56,7 +56,7 @@ func TestCollectOutputsUsesCanonicalStringOutputValue(t *testing.T) {
 		require.NoError(t, err)
 
 		a := &Agent{plan: plan, runner: runtime.New(&runtime.Config{})}
-		assert.Equal(t, map[string]string{"result": "legacy"}, a.collectOutputs(context.Background()))
+		assert.Equal(t, map[string]string{"result": "legacy"}, a.collectOutputs(context.Background(), &ir.DAGRunStatus{}))
 	})
 
 	t.Run("IncludesPublishedOutputs", func(t *testing.T) {
@@ -77,6 +77,6 @@ func TestCollectOutputsUsesCanonicalStringOutputValue(t *testing.T) {
 		assert.Equal(t, map[string]string{
 			"messageId": "msg-123",
 			"accepted":  "true",
-		}, a.collectOutputs(context.Background()))
+		}, a.collectOutputs(context.Background(), &ir.DAGRunStatus{}))
 	})
 }

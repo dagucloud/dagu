@@ -43,9 +43,9 @@ type dagExecutor struct {
 }
 
 // declaredChildOutputs returns the outputs a child run published explicitly,
-// through `outputs.write` or `stdout.outputs`. It returns nil when the child
-// published nothing that way, so a step whose child only sets flat `output:`
-// variables keeps reporting through the child run itself.
+// through `outputs.write`, `stdout.outputs`, or the root `outputs` of its DAG. It
+// returns nil when the child published nothing that way, so a step whose child
+// only sets flat `output:` variables keeps reporting through the child run itself.
 func declaredChildOutputs(result *ir.RunStatus) map[string]any {
 	if result == nil || len(result.OutputValues) == 0 {
 		return nil

@@ -5,6 +5,7 @@ package agent_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
@@ -34,7 +35,8 @@ func (p *lastStatusPusher) Push(_ context.Context, status ir.DAGRunStatus) error
 // The coordinator records a worker run's outputs from the nodes of the final
 // status the worker pushes. Those outputs equal the outputs.json that the
 // same run writes where it runs, a secret-valued output included, so a run's
-// outputs read and are masked the same on a worker as on the server.
+// outputs read and are masked the same on a worker as on the server. A result
+// that the DAG declares is left out when it holds a secret.
 func TestPushedStatusYieldsTheRunOutputs(t *testing.T) {
 	t.Parallel()
 	th := test.Setup(t)
@@ -46,7 +48,17 @@ secrets:
   - name: API_TOKEN
     provider: file
     key: `+secretFile+`
+outputs:
+  version: ${build.outputs.tag}
+  leaked: ${build.outputs.token}
 steps:
+  - id: build
+    run: |
+      echo "tag=v1" >> "$DAGU_OUTPUT_FILE"
+      echo "token=${API_TOKEN}" >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: tag
+      - name: token
   - name: token
     run: echo "Token is ${API_TOKEN}"
     output: RESPONSE
@@ -61,6 +73,8 @@ steps:
 	local := dag.ReadOutputs(t)
 	require.Contains(t, local["response"], "*******")
 	require.NotContains(t, local["response"], secretValue)
+	require.Equal(t, "v1", local["version"])
+	require.NotContains(t, local, "leaked")
 
 	pusher.mu.Lock()
 	final := pusher.status
@@ -70,5 +84,37 @@ steps:
 	for _, node := range final.NodesInRunOrder() {
 		nodes = append(nodes, transform.ToNode(node).NodeData())
 	}
-	assert.Equal(t, local, runtime.RunOutputs(nodes))
+	assert.Equal(t, local, runtime.RunOutputs(nodes, &final))
+}
+
+type failingFinalizer struct{}
+
+func (failingFinalizer) Finalize(context.Context, string, string) error {
+	return errors.New("storage unavailable")
+}
+
+// A run whose steps succeed but whose artifacts cannot be saved fails. Its parent
+// reads the outcome from Status, so Status must not report the success of the
+// steps, which would give the failed run results.
+func TestStatusOfUnsavedRun(t *testing.T) {
+	t.Parallel()
+	th := test.Setup(t)
+
+	dag := th.DAG(t, `
+outputs:
+  version: ${build.outputs.tag}
+steps:
+  - id: build
+    run: echo "tag=v1" >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: tag
+`)
+	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{
+		ArtifactDir:       t.TempDir(),
+		ArtifactFinalizer: failingFinalizer{},
+	}))
+	dagAgent.RunError(t)
+
+	status := dagAgent.Status(dagAgent.Context)
+	require.Empty(t, status.Results())
 }

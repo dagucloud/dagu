@@ -58,3 +58,13 @@ func TestRunWithDAGOutputs(t *testing.T) {
 	result.ExpectExitCode(0)
 	dagu.ExpectFileContent("result.out", "done")
 }
+
+// A parent reads the results of a child by name.
+func TestParentReadsResults(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("start", "parent.yaml")
+	result.ExpectExitCode(0)
+	dagu.ExpectFileContent("result.out", `12 {"ok":true}`)
+}

@@ -1852,6 +1852,7 @@ func (h *Handler) writeInitialStatus(ctx context.Context, attempt dagrun.Attempt
 		AutoRetryMaxInterval: initial.AutoRetryMaxInterval,
 		// Every step's model usage is recorded from the start.
 		ModelUsageRecorded: true,
+		DAGOutputs:         initial.DAGOutputs,
 	}
 	if task.ParentDagRunId != "" {
 		initialStatus.Parent = ir.NewDAGRunRef(task.ParentDagRunName, task.ParentDagRunId)
@@ -3774,6 +3775,9 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	dagRunStatus.A2AContextKey = latestStatus.A2AContextKey
 	if dagRunStatus.TriggerSubject == nil {
 		dagRunStatus.TriggerSubject = latestStatus.TriggerSubject
+	}
+	if dagRunStatus.DAGOutputs == nil {
+		dagRunStatus.DAGOutputs = latestStatus.DAGOutputs
 	}
 	// A worker started without a queued status does not know when the
 	// coordinator queued the run while it waited for a worker.
