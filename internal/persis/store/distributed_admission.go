@@ -243,9 +243,6 @@ func (s *DispatchTaskStore) BindAdmission(ctx context.Context, req dispatch.Disp
 		if err != nil {
 			return err
 		}
-		if attemptPayload.ReservationToken != req.ReservationToken {
-			return dispatch.ErrDispatchAdmissionConflict
-		}
 		if attemptPayload.QueueName != req.Task.QueueName ||
 			attemptPayload.Namespace != req.Task.Namespace ||
 			attemptPayload.AttemptKey != req.Task.AttemptKey ||
@@ -535,6 +532,9 @@ func (s *DispatchTaskStore) admissionAttemptExists(ctx context.Context, attemptK
 	return err == nil || errors.Is(err, persis.ErrCorrupt)
 }
 
+// loadAdmissionAttemptByToken loads the attempt that token reserved. A token
+// can outlive its attempt record, and does not reach a later reservation of
+// the same attempt.
 func (s *DispatchTaskStore) loadAdmissionAttemptByToken(
 	ctx context.Context,
 	token string,
@@ -564,6 +564,9 @@ func (s *DispatchTaskStore) loadAdmissionAttemptByToken(
 	attemptPayload, err := dispatchAdmissionAttemptPayloadFromRecord(attemptRec)
 	if err != nil {
 		return nil, dispatchAdmissionAttemptPayload{}, err
+	}
+	if attemptPayload.ReservationToken != token {
+		return nil, dispatchAdmissionAttemptPayload{}, dispatch.ErrDispatchAdmissionConflict
 	}
 	return attemptRec, attemptPayload, nil
 }

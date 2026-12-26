@@ -761,3 +761,25 @@ func TestDispatchAdmissionStore_CorruptAttemptCountsOnce(t *testing.T) {
 	require.NoError(t, next.err)
 	assert.True(t, next.decision.Reserved)
 }
+
+// Finalizing an attempt that cannot be read leaves its token behind. That
+// token does not release a later reservation of the same attempt.
+func TestDispatchAdmissionStore_OldTokenKeepsNewReservation(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stores, overwrite := newFileAdmissionStores(t)
+	s := stores.first
+	req := dispatchAdmissionRequest("queue-a", "attempt-key-a", "attempt-a", 2)
+	first := reserveAdmission(ctx, s, req)
+	require.NoError(t, first.err)
+	require.True(t, first.decision.Reserved)
+	overwrite("attempts", "{")
+	require.NoError(t, s.FinalizeAdmissionAttempt(ctx, "attempt-key-a"))
+
+	second := reserveAdmission(ctx, s, req)
+	require.NoError(t, second.err)
+	require.True(t, second.decision.Reserved)
+	require.ErrorIs(t, s.ReleaseAdmissionToken(ctx, first.decision.ReservationToken), dispatch.ErrDispatchAdmissionConflict)
+	require.NoError(t, s.ReleaseAdmissionToken(ctx, second.decision.ReservationToken), "the new reservation is gone")
+}
