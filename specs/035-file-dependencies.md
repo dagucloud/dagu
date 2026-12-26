@@ -132,7 +132,7 @@ A run gets files only from its source folder. Dagu refuses a declaration for the
 | The source folder itself | `.` and `**`. Name its files and folders instead. |
 | Symbolic link | Every link, also one inside a declared folder |
 | Special file | For example a socket or a pipe, also one inside a declared folder |
-| Git data | `.git` and everything in it, also when a pattern such as `*` matches it. Inside a declared folder, `.git` is no error, and Dagu leaves it out. |
+| Git data | `.git` at the top of the source folder and everything in it, also when a pattern such as `*` matches it. Inside a declared folder, `.git` is no error, and Dagu leaves it out. |
 | No match | A path or a pattern that matches no file and no folder |
 | Invalid pattern | For example `[` |
 

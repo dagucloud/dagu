@@ -100,7 +100,8 @@ an empty list:
 ### References to a secret that the step does not get
 
 A field cannot refer to a secret that its step does not get. This is a validation error, which names the field, the
-step and the secret:
+step and the secret. Only a reference to a field of a JSON secret, such as `${TOKEN.key}`, is not an error. It gets no
+value.
 
 ```text
 field 'steps[0].run': step "test" refers to the secret "GIT_TOKEN", which it does not get; add GIT_TOKEN to the secrets of the step
@@ -164,8 +165,8 @@ registry_auths:
 - `password` and `auth` are a string or `{ secret: <ref> }`. [Spec 042](042-ssh-run.md#credentials) defines the rules
   for `<ref>`, and the same form for SSH connections. Anything else is a validation error.
 - Dagu reads the value when the run starts, and masks it. No step gets it as a variable.
-- A credential in the DAG replaces the one that the base config has for the same registry, whatever the form of
-  either.
+- For the same registry, `password` of the DAG replaces `password` of the base config, and `auth` replaces `auth`,
+  whatever the form of either. Use the same key in both, because Dagu uses only one of the two when a login has both.
 
 ### Secrets of a runtime profile
 

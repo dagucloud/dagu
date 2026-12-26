@@ -267,6 +267,8 @@ The command gets the same [shell](013-step-run.md#shell-selection) as `run`. Dag
 | Directory | The [working directory](013-step-run.md#working-directory) of the step | The directory of a step without its own `working_dir` |
 | Variables | The [environment variables](006-value-resolution-env.md) that the step gets | The variables of the run, but none that belong to a step |
 
+- **A new directory.** Dagu creates a missing `working_dir` of a step only after the conditions. Until then, a command
+  check in it is not met.
 - **Containers and other hosts.** The command runs on the host of the run, even when the step runs in a container, in a
   [sandbox](117-sandbox.md) or over SSH.
 - **`action: exec`** uses no shell. In such a step, the whole text is the path of one program, and Dagu starts it
@@ -383,7 +385,8 @@ These are errors:
 - a command in `eval` that exits with a code other than 0, or that takes longer than a few seconds
 - with `num:`, a value that is not a number
 - with `num:`, a reference that gives no number, or has no value
-- a command that cannot start because its [working directory](013-step-run.md#working-directory) cannot be used
+- a command in `eval` that cannot start, for example because its [working directory](013-step-run.md#working-directory)
+  does not exist
 
 Everything else that is not a match is "not met". This includes a command check whose command fails or does not exist.
 

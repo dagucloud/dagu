@@ -121,8 +121,8 @@ line that fails depends on its interpreter:
 
 | Interpreter | After a line that fails |
 | --- | --- |
-| A Unix-like shell or `nix-shell`, without `with.shell` | The script stops, and the step fails. Dagu starts the shell with the option `-e`. |
-| A Unix-like shell or `nix-shell` from `with.shell` | The script goes on, and its last line decides. |
+| A Unix-like shell, without `with.shell` | The script stops, and the step fails. Dagu starts the shell with the option `-e`. |
+| A Unix-like shell from `with.shell`, and `nix-shell` in every case | The script goes on, and its last line decides. |
 | A shell from the first line of the script, such as `#!/bin/bash` | The script goes on, and its last line decides. |
 | Python | An error that the script does not handle ends it, and the step fails. |
 | PowerShell and `cmd` | See [Scripts on Windows](#scripts-on-windows). |

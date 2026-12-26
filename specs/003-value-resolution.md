@@ -25,9 +25,9 @@ When `deploy` starts, its command is `./deploy.sh staging` and the text that `bu
 
 | Reference | Value | Where it works | Spec |
 | --- | --- | --- | --- |
-| `${consts.<name>}` | A constant of the DAG | Every field that can hold references | [004](004-value-resolution-consts.md) |
-| `${params.<name>}` | A parameter of the run | Everywhere except in `consts` | [005](005-value-resolution-params.md) |
-| `${params}` | All parameters, as JSON | Everywhere except in `consts` | [005](005-value-resolution-params.md) |
+| `${consts.<name>}` | A constant of the DAG | Fields that can hold references, with a few [exceptions](#dag-level-fields) | [004](004-value-resolution-consts.md) |
+| `${params.<name>}` | A parameter of the run | The same, but not in `consts` | [005](005-value-resolution-params.md) |
+| `${params}` | All parameters, as JSON | The same, but not in `consts` and not in `eval` of a parameter | [005](005-value-resolution-params.md) |
 | `${env.<NAME>}` | An environment variable | Everywhere except in `consts` | [006](006-value-resolution-env.md) |
 | `$NAME`, `${NAME}` | An environment variable, in the form that shells use | Most fields. In `run`, the shell replaces it. | [006](006-value-resolution-env.md) |
 | `${NAME.<field>}` | A field of a variable that holds JSON | Where `${NAME}` works, and in `run` | [Below](#fields-of-json-variables) |
@@ -185,7 +185,7 @@ the field. The moment decides which references have a value:
 | `consts` | Dagu loads the file | Constants listed above the entry |
 | `queue` and `worker_selector` of the DAG | Before the run starts | `consts`, `params`, `env` |
 | `params[].eval` | The run starts | `consts`, parameters listed above, `context`, `dates` |
-| Other DAG-level fields | After the parameters have their values, and before the first step | `consts`, `params`, `env`, `context`, `dates`, `node` |
+| Other DAG-level fields | After the parameters have their values, and before the first step | `consts`, `params`, `env`, `context`, `dates`, `node`. [Some fields](#dag-level-fields) take fewer. |
 | Fields of a step | The step starts | The same, and the outputs of the steps that it depends on |
 | The key and the steps of a `foreach` | For each item | The same as for a step, and `foreach` |
 | Output fields of a step | The step has ended | The same as for the step |
@@ -213,13 +213,20 @@ A field that this spec does not name keeps its text as written, unless the spec 
 | `consts` | Each text value |
 | `params` | Only `eval` |
 | `env` | Each value, in every form of `env` |
-| `dotenv` | Each path |
-| `shell`, `shell_args`, `working_dir` | The whole text |
+| `dotenv` | Each path, but no `context` and no `dates` |
+| `shell`, `shell_args` | The whole text, but no `context` and no output of a step. The same holds in `with` of a step. |
+| `working_dir` | The whole text |
 | `preconditions` | `condition`, `eval`, and the number of a `num:` comparison in `expected` |
 | `container`, `sandbox`, `ssh` | See [Containers, sandboxes and SSH](#containers-sandboxes-and-ssh) |
 | `queue`, `worker_selector` | See [Queue and worker selector](#queue-and-worker-selector) |
 | `llm` | See [Steps that call a model](#steps-that-call-a-model) |
-| `smtp`, `mail_accounts`, `error_mail`, `info_mail`, `wait_mail`, `s3`, `registry_auths` | The text values, but no output of a step. The `secret` of a credential takes no reference. |
+| `kubernetes`, `redis` | Each text, like `with` of the steps that use them |
+| `smtp`, `mail_accounts` in a mail step | The text values, but no output of a step |
+| `error_mail`, `info_mail`, `wait_mail`, `s3`, `registry_auths`, `otel`, and `smtp` for mails about the run | The text values, but only environment variables and secrets. The `secret` of a credential takes no reference. |
+| `log_dir`, `artifacts.dir` | Only `$NAME` and `${NAME}`, with the variables of the Dagu process |
+
+Where only environment variables work, a parameter or a constant needs a variable. Set it in `env`, such as
+`BUCKET: ${params.bucket}`, and refer to the variable.
 
 The number of a `num:` comparison must be one whole reference, such as `num:>=${params.limit}`. All other text in
 `expected` stays as written. [Spec 023](023-preconditions.md#expected-value) defines the comparison.
@@ -370,7 +377,7 @@ also true for the values that a step takes from the `llm` settings of the DAG. T
 - **Other control fields**: `retry_policy` of the DAG, and `continue_on`, `mail_on_error` and `signal_on_stop` of a
   step.
 - **`outputs`** of the DAG ([Spec 106](106-dag-outputs.md)).
-- **`tools`** and **`kubernetes`** of the DAG.
+- **`tools`** of the DAG.
 
 ## String insertion
 
@@ -423,6 +430,7 @@ The text form can hold several params, such as `params: "${params.region} mode=f
 
 - An item without a name, such as `${params.region}`, can give several params. Dagu reads its value as params when the
   item itself contains no space, tab, line break or double quote. To keep the value whole, give the item a name.
+  Quotes around the item do not help.
 - Double quotes around an item mark where it starts and ends. They are not a part of the value.
 
 A plain variable can have a default that contains a space, such as `${NAME:-a b}`. The result is not defined when the
@@ -512,7 +520,8 @@ The words after the dot, such as `output`, are the properties of a step. A longe
 
 - A step can read only the steps that it depends on, directly or through other steps. A short reference does not add
   the dependency, while `${steps.<id>.outputs.<name>}` does ([Spec 007](007-value-resolution-steps.md)).
-- A handler can read every step. The handler `init` cannot, because it runs before the steps.
+- A handler can read every step. The handler `init` cannot, because it runs before the steps. There, `exit_code` is
+  `0`, and the other references stay as text.
 - When the reference cannot read a step, it reads a JSON variable with the name `<id>`. Without such a variable, the
   text stays as it is.
 
@@ -654,4 +663,4 @@ In these cases, the notice is runtime-only:
 - Its parameters come from a schema in another file, or from a schema that allows other properties, has
   `patternProperties` or combines several schemas.
 
-A reference in `eval` of a parameter also gets a runtime-only notice.
+A reference in `eval` of a parameter gets no notice.

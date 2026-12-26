@@ -73,7 +73,8 @@ steps:
 ```
 
 - **A script with one line.** In `run: |`, the text ends with a line break. So it is a script, even with a single line.
-- **Entries of a list** are texts, numbers or booleans. Dagu ignores empty entries.
+- **Entries of a list** are texts, numbers or booleans. Dagu ignores an entry with an empty text, such as `""`. An entry
+  without a value is an error.
 - **A colon in an entry.** YAML reads `- echo status: ok` as a map. Dagu turns a map with one key and a simple value
   back into the text `echo status: ok`.
 
@@ -82,9 +83,9 @@ These are validation errors:
 - a `run` that is neither a text nor a list
 - a text or a list that is empty or has only spaces
 - an entry that is a list, a map with several keys, or a map that contains another map or a list
-- an entry that contains a line break
 
-Validation runs nothing. It does not check whether a command exists.
+Validation runs nothing. It does not check whether a command exists. An entry of a list that contains a line break fails
+the step when it starts.
 
 A step cannot have both `run` and `action`. To start a program without a shell, use `action: exec`:
 
@@ -136,8 +137,8 @@ In a step with `run`, `with` takes only these keys:
 Any other key is a validation error, and so is `shell_args` without `shell`.
 
 The name `direct` stands for no shell at all, so a step with `run` cannot use it. It is a validation error in
-`with.shell` and in `shell` of the DAG. When it is the default shell of the host, the step fails before the command
-starts.
+`with.shell` and in `shell` of the DAG. When it is the default shell of the host, a script fails before it starts. A
+command then runs without a shell, as one program with its arguments.
 
 ## References and shell syntax in `run`
 
@@ -273,15 +274,15 @@ A run that waits for a person has the status `waiting`. A run that a person reje
 | --- | --- |
 | A step failed, and `continue_on` does not cover it. | `failed` |
 | A step failed, every failure is covered, and no step succeeded. | `failed` |
-| The timeout of the DAG left a step `aborted`. | `failed` |
+| The timeout of the DAG left a step `aborted`. | `failed`, or `aborted` when the run then waited for a [held step](118-step-hold.md#time-limits) |
 | A step is `aborted` for another reason. | `aborted` |
 | A step failed or partially succeeded, and every failure is covered. | `partially_succeeded` |
 | None of these. | `succeeded` |
 
 - **`mark_success`** in `continue_on` turns a covered failure into a success. The step is then `succeeded`, and does not
   count as failed.
-- **Exceptions.** Some failures never become a success, such as a timeout of the step. The step stays `failed`. When it
-  is the only failed step, the run is `failed` too.
+- **Exceptions.** Some failures never become a success, such as a timeout of the step. With `mark_success`, the step
+  then stays `failed`. When no other step failed, the run is `failed` too.
 - **Agent DAGs.** In a DAG with `type: agent`, an `aborted` step does not decide the status. The agent decides whether
   the work is done ([Spec 032](032-agent-dag.md#terminal-status)).
 
@@ -474,6 +475,7 @@ changed steps. `refusedSteps` has the same order, and these fields:
 | `changes` | What [changed](#changed-steps). Empty for `unavailable`. |
 | `changedParams` | The names of the changed parameters, when Dagu knows them |
 | `unavailable` | Only for `unavailable`: why the run cannot give the step |
+| `startedAt`, `finishedAt` | The times of the step in the source run, if known |
 | `message` | The part of the message about this step |
 
 `unavailable` has one of these values:
@@ -525,10 +527,8 @@ The response has these fields:
 | `missing` | The steps that a selected step depends on and that get no outputs |
 | `profile` | The runtime profile that the run would use. Empty for none. |
 
-Both lists have the order of the DAG. An entry of `carried` has the fields of a refused step, with two differences:
-
-- `status` can also be `unchanged`. The entry then has no `message`.
-- `startedAt` and `finishedAt` are the times of the step in the source run, if known.
+Both lists have the order of the DAG. An entry of `carried` has the fields of a refused step. Its `status` can also be
+`unchanged`. The entry then has no `message`.
 
 A request that the start would refuse for another reason fails in the same way.
 
@@ -659,7 +659,8 @@ While the run exists:
 - It is not in the list of runs, the history or the latest run of its DAG, the queues, the counters of the dashboard,
   the list of artifacts, or the events. It does not count for the retention of the history.
 - It creates no event, so no notification rule or incident policy reacts to it.
-- It cannot be retried, rescheduled or edited. Such a request fails with HTTP 409.
+- Through the API, it cannot be retried, rescheduled or edited. Such a request fails with HTTP 409. The command
+  `dagu retry` does not refuse it.
 
 The audit log keeps the start, marked as `ephemeral`.
 
@@ -719,7 +720,7 @@ handler follow from it too.
 | Field | Meaning |
 | --- | --- |
 | `status` | Required. `4` for `succeeded`, `6` for `partially_succeeded` or `5` for `skipped`. |
-| `failureId` | Required. The failure that this request replaces, from the step in the run details. |
+| `failureId` | Required while the run is running. The failure that this request replaces, from the step in the run details. |
 | `outputs` | Outputs that the step publishes, by name. Only with the status `4`. An output without a value here keeps its stored value. See [which ones](#outputs-that-can-be-set). |
 
 `failureId` must be the latest result of the step. So a repeated or an outdated request changes nothing.
@@ -739,7 +740,7 @@ These answers mean that the request did not succeed:
 
 | HTTP status | Cause | Effect |
 | --- | --- | --- |
-| 400 | The step is a human task. Or the request has `outputs` that the step cannot publish, or that do not go with the status. | Nothing changes. |
+| 400 | The step is a human task, or the run is `waiting`. Or the request has `outputs` that the step cannot publish, or that do not go with the status. | Nothing changes. |
 | 404 | The run or the step does not exist. | Nothing changes. |
 | 409 | The run refuses the request. `message` tells why. This also happens when the run, its worker or the coordinator has an older version that does not know the request. | Nothing changes. |
 | 504 | The run did not answer in time. | The run can still set the status. Read the run before you try again. |

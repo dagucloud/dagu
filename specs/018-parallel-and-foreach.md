@@ -174,7 +174,7 @@ Without `separator`, Dagu decides from the text how to split it. The first row t
 | Is a JSON array | Each entry |
 | Is a JSON object | The whole object, as one item |
 | Has several lines | Each line |
-| Has parts in double quotes, such as `"New York" Oslo` | Each quoted part, and each word outside the quotes |
+| Has parts in double quotes with spaces between the parts, such as `"New York" Oslo` | Each quoted part, and each word outside the quotes |
 | Contains tabs, pipes, semicolons or commas | The parts between the most frequent of these characters |
 | Anything else | Each word |
 
@@ -219,7 +219,8 @@ They work in these fields of the step, and in no others:
 - `with.params`
 - `worker_selector`, so each item can go to another worker
 
-**With `with.params`**, the child run gets exactly these parameters. Name each part of the item that it needs:
+**With `with.params`**, the child run gets exactly these parameters. Name each part of the item that it needs. The
+variable `ITEM` also has the whole item.
 
 ```yaml
 steps:
@@ -309,8 +310,8 @@ holds:
 | --- | --- |
 | `summary.total` | The number of child runs |
 | `summary.succeeded` | Those that succeeded or partially succeeded |
-| `summary.failed` | All others |
-| `results` | Each child run, in the order of the items. Equal items have one entry, at the place of the first. The entry of a failed child run has the variables that it set before it failed. |
+| `summary.failed` | Those that started and did not succeed. A child run that could not start counts only in `total`. |
+| `results` | Each child run that started, in the order of the items. Equal items have one entry, at the place of the first. The entry of a failed child run has the variables that it set before it failed. |
 | `results[].outputValues` | The values that the child run published in other ways, such as with [`outputs.write`](050-outputs.md). It is absent when there are none. |
 | `outputs` | The variables that the steps of each succeeded child run set with `output: <NAME>` |
 
@@ -496,9 +497,12 @@ and `preconditions` are added to those of the step.
 
 [Spec 103](103-step-secrets.md#step-scope) defines which secrets a body step gets.
 
-**Child runs.** A body step can start child runs, also with `parallel`. Each item gets child runs of its own, even
-when the DAG and the parameters are the same. A child run does not get `env` of the `foreach` step or the output
-variables. Pass them as parameters or with [`pass_env`](006-value-resolution-env.md#the-key-pass_env).
+**Child runs.** A body step can start child runs, also with `parallel`. Each item gets child runs of its own, even when
+the DAG and the parameters are the same.
+
+To give a child run `env` of the `foreach` step or an output variable, pass the value as a parameter or with
+[`pass_env`](006-value-resolution-env.md#the-key-pass_env). Without that, a child run on a worker does not have these
+values. A child run in the process of its parent sees them as variables, and they win over the root `env` of its DAG.
 
 **A loop in a loop.** A body step can have `foreach` too. The inner body reads only the inner item. To use the outer
 item there, put it into `env` of the inner `foreach` step.
@@ -517,8 +521,8 @@ These are validation errors in a body:
 | A step with `nodes` that does not start a child run | [Spec 089](089-node-targeting.md#rules-for-these-steps) |
 | The input and output files of a build step | [Spec 033](033-build-workflows.md) |
 
-A body cannot wait for a person. When a body step has an `approval`, or its child run waits for one, the item fails. Put
-the approval before or after the `foreach` step, or use `parallel`.
+A body cannot wait for a person. When a body step has an `approval` or runs an `ask`, or its child run waits for a
+person, the item fails. Put the approval before or after the `foreach` step, or use `parallel`.
 
 ### `collect`
 

@@ -90,9 +90,10 @@ already breaks the same rule ([Spec 022](022-mcp-change-tool.md#older-dags-that-
 
 ## Root fields
 
-The names of fields are in `snake_case`. Upper and lower case matter: `Steps` is not `steps`. A document can have the
-root fields below, and any other one is an [error](#unknown-fields-and-names). Only `steps` is required, and `name` in
-a later document. A DAG with `type: agent` also needs [`tasks` and `llm`](032-agent-dag.md#keys).
+The names of fields are in `snake_case`. Write field names in lower case, as the tables show them. Dagu refuses
+`Steps`, but it does not notice every other spelling with capital letters. A document can have the root fields below,
+and any other one is an [error](#unknown-fields-and-names). Only `steps` is required, and `name` in a later document.
+A DAG with `type: agent` also needs [`tasks` and `llm`](032-agent-dag.md#keys).
 
 **Description of the DAG**
 
@@ -245,7 +246,8 @@ as DAGs, by the rules that `dagu test` also uses.
 
 - the files at the top of the directory whose names end in `.yaml` or `.yml`
 - with `dag_discovery.recursive` in the configuration, also those in its folders, at any depth
-- the files of the child DAGs that these DAGs call, and of their child DAGs, wherever they are
+- the files of the child DAGs that these DAGs call, and of their child DAGs, wherever they are. A call in the body of
+  a `foreach` step does not count.
 
 **It skips:**
 
@@ -260,6 +262,7 @@ as DAGs, by the rules that `dagu test` also uses.
 - the folders `skills` and `workspaces` at the top of the directory
 - the folders that `dag_discovery.skip_directories` names
 - the DAGs directory of another namespace, and the library
+- the folder of the published [A2A agents](111-a2a-agents.md)
 
 A child DAG that has no file, or whose name holds a reference, is not an error. Its run can still fail. A child file
 that Dagu cannot read is an error of the DAG that calls it.
@@ -308,7 +311,7 @@ All of this goes to stderr. Stdout stays empty.
 
 A file gets a warning for:
 
-- each deprecated field or notation, with what replaces it
+- most deprecated fields and notations, with what replaces them. There is no warning for `tags`.
 - each reference that is a mistake in every run, such as the name of a constant that does not exist
   ([Spec 003](003-value-resolution.md#notices))
 - a `schedule` in a DAG of the library, because the scheduler never runs these DAGs

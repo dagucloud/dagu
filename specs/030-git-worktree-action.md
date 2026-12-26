@@ -82,7 +82,7 @@ them. A bare repository, which has no main checkout, works too. Its own folder i
 | --- | --- | --- |
 | `branch` | string | The branch to check out. Without it, Dagu creates a branch and chooses its name. |
 | `create_branch` | boolean | Create `branch` when it does not exist. The default is `false`. |
-| `base` | string | Where a new branch starts. The default is `HEAD`. |
+| `base` | string | Where a new branch starts. The default is the commit that is checked out. |
 | `path` | string | The folder of the worktree. The default is `<repository root>.worktrees/<branch>`. |
 
 `branch`, `base` and `path` can hold references.
@@ -140,7 +140,7 @@ Dagu looks for `base` in this order, and takes the first match:
 3. a branch of the remote `origin`, written without `origin/`
 4. a tag
 
-Other forms, such as `HEAD~1` or `origin/main`, do not work. The step fails when it finds no commit.
+Other forms, such as `HEAD`, `HEAD~1` or `origin/main`, do not work. The step fails when it finds no commit.
 
 ### Which folder it gets
 

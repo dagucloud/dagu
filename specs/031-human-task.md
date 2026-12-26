@@ -365,7 +365,7 @@ run and its open tasks become `aborted`, and no later step runs. A retry of the 
 The steps that depend on the task wait. All other steps go on. Once only open tasks are left:
 
 - The run gets the status `waiting`, and its process ends. It uses no worker.
-- A `dagu start` in the foreground ends with the exit code `0`.
+- A `dagu start` in the foreground ends with the exit code `0`, or with `1` when another step has failed.
 
 ### When nobody answers
 
@@ -391,7 +391,7 @@ DAG cannot limit a task to certain people.
 The command `dagu human-task` checks no role. Whoever can use it on the files of the Dagu server can answer.
 
 The run records who completed a task or pushed it back: the signed-in user, or the operating system user of
-the command.
+the command. On a server without sign-in, an answer through the API or the web UI has no name.
 
 ### Where to see open tasks
 
@@ -617,7 +617,7 @@ POST /api/v1/dag-runs/deploy/release-1/human-tasks/review/complete?expectedItera
 | `alreadyCompleted`, `alreadyPushedBack` | `true` when the same answer was given before |
 | `queued` | `true` when this request queued the run |
 | `resumeRequested` | `true` when the run goes on, also when it was running or another request had queued it |
-| `remainingWaitingSteps` | Only after `complete`: how many steps still wait for a person |
+| `remainingWaitingSteps` | Only after `complete`: how many steps still wait, also those on [hold](118-step-hold.md) |
 | `rewindTo`, `iteration` | Only after `push-back`: the step that runs again first, and the new iteration |
 
 ### JSON input

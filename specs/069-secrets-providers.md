@@ -87,8 +87,9 @@ An entry has either `provider` and `key`, or `ref`. `options` goes only with a p
 
 - A name has letters, digits and `_`, and does not start with a digit.
 - It appears only once in the list.
-- It does not start with `DAGU_`, and is not a variable that Dagu sets for a run, such as `DAG_NAME`
-  ([Spec 017](017-built-in-run-context.md)).
+- It does not start with `DAGU_`, and is not a variable that Dagu sets for every run or step, such as
+  `DAG_NAME` ([Spec 017](017-built-in-run-context.md)). Do not use the name of a variable that only some runs
+  have, such as `WEBHOOK_PAYLOAD` or `DAG_FAILED_STEPS`, since the value of Dagu replaces the secret there.
 
 ### Values of `key` and `options`
 
@@ -178,6 +179,7 @@ folders, in this order:
 
 1. the `working_dir` of the DAG
 2. the folder of the DAG file
+3. the current folder of the Dagu process
 
 There are no options.
 
@@ -360,8 +362,8 @@ These mistakes fail `dagu validate`, and the run does not start. The error names
 Validation does not check whether the provider exists, or whether it accepts `key` and `options`. Such a
 mistake fails the run when it starts, and so does a value that Dagu cannot read.
 
-The run then fails before its first step. No step and no handler runs. The error names the secret and the
-provider, and gives the cause:
+The run then fails before its first step. No step and no handler runs. The error gives the cause, and in most
+cases names the secret and the provider:
 
 | Cause in the error | Meaning |
 | --- | --- |

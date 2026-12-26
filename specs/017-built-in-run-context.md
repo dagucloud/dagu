@@ -418,6 +418,8 @@ everything that a step can read:
 | `paths.step_stdout_file`, `paths.step_stderr_file`, `pushback` | No | Not in early fields | No |
 | `paths.step_output_file` | No | Only in `run`, `with` and `output` | Only in `run`, `with` and `output` |
 
+- **Some fields of the DAG** cannot read these values as references, such as `shell`, `dotenv`, `s3` and `error_mail`.
+  [Spec 003](003-value-resolution.md#dag-level-fields) lists them.
 - **Early fields** are `env`, `working_dir`, `stdout`, `stderr` and the numbers in `retry_policy` and `repeat_policy`.
   Dagu reads them before it prepares the files of the step. A program of the step can still read the variables, such
   as `DAG_PUSHBACK_ITERATION`.

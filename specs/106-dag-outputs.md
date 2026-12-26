@@ -199,7 +199,8 @@ These rules apply to collected outputs:
   `{"n":1}` for an object.
 - **Variables.** The API, the web UI and an MCP client show a variable `ORDER_COUNT` as `orderCount`. A parent DAG
   reads it as `${CHILD.outputs.ORDER_COUNT}` when the step that starts the child run has `output: CHILD`.
-- **Equal names.** When several steps publish the same name, the step that comes last in the run wins.
+- **Equal names.** When several steps publish the same name, the step that is last in the DAG file wins, in whatever
+  order they ran. A handler wins over the steps.
 - **Secrets.** Dagu masks a secret in a value. It does not leave the value out.
 - **Failed runs.** A run that failed has collected outputs too. But a parent DAG cannot read them with
   `${steps.<id>.outputs.<name>}`.
