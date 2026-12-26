@@ -230,38 +230,20 @@ func (s *Sandbox) Image() (string, digest.Digest) {
 
 // Share is a folder or a file of the host that a command sees at Path, an
 // absolute path.
-type Share struct {
-	Path string `json:"path"`
-	// Source is its absolute path on the host, or "" for Path.
-	Source string `json:"source,omitempty"`
-	// ReadOnly keeps the programs of the sandbox from changing it.
-	ReadOnly bool `json:"readOnly,omitempty"`
-}
+type Share = ownerwire.Share
 
 // Access is what a command of a sandbox reaches of the host, besides the
 // network that its sandbox has.
 type Access struct {
 	// Shares are the folders and files of the host that the command sees.
-	Shares []Share `json:"shares"`
+	Shares []Share
 	// Services are the ports of 127.0.0.1 at which the caller serves the
 	// command, such as the relay of its model. The programs of the sandbox
 	// reach each at the same port of their own 127.0.0.1, whatever the key
 	// network says, and only while the command runs. Those of other commands
 	// reach them too, so a service that must know its command asks for a
 	// secret.
-	Services []int `json:"services,omitempty"`
-}
-
-// sharesOf returns shares as the owner reads them.
-func sharesOf(shares []Share) []ownerwire.Share {
-	if shares == nil {
-		return nil
-	}
-	out := make([]ownerwire.Share, len(shares))
-	for i, share := range shares {
-		out[i] = ownerwire.Share(share)
-	}
-	return out
+	Services []int
 }
 
 // Command returns a command of the sandbox that runs name with arg, and has
@@ -290,7 +272,7 @@ func (s *Sandbox) session(ctx context.Context, access Access) (net.Conn, []guest
 	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	ask := ownerwire.SessionRequest{Lease: s.id, Shares: sharesOf(access.Shares), Services: access.Services}
+	ask := ownerwire.SessionRequest{Lease: s.id, Shares: access.Shares, Services: access.Services}
 	if err := ownerwire.WriteFrame(conn, ownerwire.Request{Session: &ask}); err != nil {
 		_ = conn.Close()
 		return nil, nil, ctxErr(ctx, fmt.Errorf("reach the owner of the sandbox: %w", err))
