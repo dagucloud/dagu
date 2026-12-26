@@ -30,6 +30,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
@@ -861,6 +862,24 @@ func TestExternalIdentityKey(t *testing.T) {
 		"bob connections.write namespace:default",
 		"alice connections.write namespace:default",
 	}, env.pdp.questions(), "a key that exists needs no right to create one")
+}
+
+// The policy lets a caller read a DAG, and was not asked about connections, which
+// the setup that tells whether the server is connected needs.
+func TestExternalDAGIdentityErrorCode(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t, "alice workflows.read workflow:default/nightly")
+	env.api.identityProber = &probe.Prober{Server: identity.Server{
+		Licensed: func(context.Context) (bool, error) { return false, nil },
+	}}
+	codeFor := func(ctx context.Context) *generatedapi.IdentitySetupErrorCode {
+		details := &generatedapi.DAGDetails{Identities: &[]generatedapi.DAGIdentity{{Name: "warehouse"}}}
+		env.api.setIdentityErrorCode(ctx, details)
+		return details.IdentityErrorCode
+	}
+	require.Nil(t, codeFor(asSubject("alice")))
+	require.Equal(t, new(generatedapi.IdentitySetupErrorCodeNotConnected), codeFor(t.Context()))
+	require.Empty(t, env.pdp.questions())
 }
 
 // The policy is asked about a DAG by the name in the request, so a spelling that
