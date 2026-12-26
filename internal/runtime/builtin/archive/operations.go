@@ -128,7 +128,7 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 		default:
 		}
 
-		rel, sanitizeErr := sanitizeArchivePath(file.NameInArchive, e.cfg.StripComponents, preservePaths)
+		entry, rel, sanitizeErr := sanitizeArchivePath(file.NameInArchive, e.cfg.StripComponents, preservePaths)
 		if sanitizeErr != nil {
 			return sanitizeErr
 		}
@@ -141,8 +141,7 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 			return nil
 		}
 
-		slashed := filepath.ToSlash(rel)
-		if !matchesFilters(slashed, e.cfg.Include, e.cfg.Exclude) {
+		if !matchesFilters(entry, e.cfg.Include, e.cfg.Exclude) {
 			res.FilesSkipped++
 			return nil
 		}
@@ -268,7 +267,7 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 // TAR hard-link targets are archive-root-relative, not relative to the link's
 // directory. Apply the same path options to the target as to entry names.
 func (e *executorImpl) extractHardlink(root *os.Root, name, linkname string) error {
-	target, err := sanitizeArchivePath(linkname, e.cfg.StripComponents, e.cfg.PreservePaths)
+	_, target, err := sanitizeArchivePath(linkname, e.cfg.StripComponents, e.cfg.PreservePaths)
 	if err != nil {
 		return fmt.Errorf("%w: invalid hard link target %q", ErrCorrupted, linkname)
 	}
