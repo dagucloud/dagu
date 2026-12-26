@@ -976,6 +976,9 @@ export const baseFrench = {
   'Renamed file': 'Fichier renommé',
   'Copied file': 'Fichier copié',
   'Binary file': 'Fichier binaire',
+  Executable: 'Exécutable',
+  'Symbolic link': 'Lien symbolique',
+  Submodule: 'Sous-module',
   'Inputs:': 'Entrées\u00a0:',
   'Inspect step': 'Inspecter l’étape',
   'Interactive shell connection to local server as':

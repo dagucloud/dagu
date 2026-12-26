@@ -3,7 +3,8 @@
 
 /**
  * Reads a unified diff: the output of git diff, git show, and git
- * format-patch, the combined diff of a merge included, and of diff -u.
+ * format-patch, the combined diff of a merge included, and of diff -u, and
+ * quotes a path of one as git does, for a person to read.
  *
  * @module lib/unifiedDiff
  */
@@ -32,8 +33,15 @@ export interface FileDiff {
   /** The path after the change, without a prefix such as b/; null for a deleted file. */
   newPath: string | null;
   change: FileChange;
-  /** The modes before and after a change of mode, such as 100644 and 100755. */
-  modeChange: { from: string; to: string } | null;
+  /**
+   * The mode of the file before the change as git writes it, such as 100644,
+   * 100755 for an executable, or 120000 for a symbolic link; null where the
+   * diff gives none. In a combined diff, the modes of the parents with commas
+   * between them, or the one mode that they share.
+   */
+  oldMode: string | null;
+  /** The mode of the file after the change; null where the diff gives none. */
+  newMode: string | null;
   /** Whether the diff says only that a binary file changed. */
   binary: boolean;
   /**
@@ -234,7 +242,7 @@ function readGitFile(reader: LineReader, gitHeader: string): FileDiff {
           : copied
             ? 'copied'
             : 'modified',
-    modeChange: modeChange(headers),
+    ...modesOf(headers),
     binary,
     ...hunks,
   });
@@ -249,7 +257,8 @@ function readPlainFile(reader: LineReader): FileDiff {
     newPath,
     change:
       oldPath === null ? 'added' : newPath === null ? 'deleted' : 'modified',
-    modeChange: null,
+    oldMode: null,
+    newMode: null,
     binary: false,
     ...readHunks(reader, 1),
   });
@@ -267,17 +276,33 @@ function fileDiff(file: Omit<FileDiff, 'added' | 'removed'>): FileDiff {
   return { ...file, added, removed };
 }
 
-function modeChange(
+// The modes that the extended headers of a file give. The index line of a
+// file whose mode stays ends with that mode.
+function modesOf(
   headers: Map<ExtendedHeader, string>
-): FileDiff['modeChange'] {
-  const from = headers.get('old mode ');
-  const to = headers.get('new mode ');
-  if (from !== undefined && to !== undefined) {
-    return { from, to };
-  }
-  // "mode 100644,100644..100755": the parents, then the result.
+): Pick<FileDiff, 'oldMode' | 'newMode'> {
+  const kept = /^\S+ ([0-7]+)$/.exec(headers.get('index ') ?? '')?.[1] ?? null;
+  // "mode 100644,100644..100755" in a combined diff: the parents, then the
+  // result.
   const combined = /^(.+)\.\.(.+)$/.exec(headers.get('mode ') ?? '');
-  return combined ? { from: combined[1]!, to: combined[2]! } : null;
+  const oldModes =
+    headers.get('old mode ') ??
+    headers.get('deleted file mode ') ??
+    combined?.[1];
+  return {
+    oldMode: oldModes === undefined ? kept : sharedMode(oldModes),
+    newMode:
+      headers.get('new mode ') ??
+      headers.get('new file mode ') ??
+      combined?.[2] ??
+      kept,
+  };
+}
+
+// The modes of the parents in a combined diff, or the one that they share.
+function sharedMode(modes: string): string {
+  const [first, ...others] = modes.split(',');
+  return others.every((mode) => mode === first) ? first! : modes;
 }
 
 // "literal 18" or "delta 16" and the lines of its data, which an empty line
@@ -540,4 +565,35 @@ function readQuoted(
     at += octal ? 3 : 1;
   }
   return null;
+}
+
+// The characters that git escapes in a name, and those beyond ASCII that do
+// not show as themselves: controls, formats such as U+202E, which turns the
+// direction of text, and the separators of lines and paragraphs.
+const MUST_ESCAPE = /["\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+const ESCAPE_NAMES = new Map(
+  Object.entries(ESCAPES).map(([name, code]) => [
+    String.fromCharCode(code),
+    name,
+  ])
+);
+
+/**
+ * A path as a person can read it: as it is, or in quotes with the escapes
+ * of git when it holds a quote, a backslash, or a character that does not
+ * show as itself, such as a tab or U+202E. Other characters beyond ASCII
+ * show as themselves.
+ */
+export function quotePath(path: string): string {
+  const escaped = path.replace(MUST_ESCAPE, (char) => {
+    const name = ESCAPE_NAMES.get(char);
+    if (name !== undefined) {
+      return `\\${name}`;
+    }
+    return Array.from(
+      encoder.encode(char),
+      (byte) => `\\${byte.toString(8).padStart(3, '0')}`
+    ).join('');
+  });
+  return escaped === path ? path : `"${escaped}"`;
 }

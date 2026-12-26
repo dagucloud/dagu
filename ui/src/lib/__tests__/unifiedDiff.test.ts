@@ -8,6 +8,7 @@ import {
   type DiffLine,
   type FileDiff,
   parseUnifiedDiff,
+  quotePath,
   type UnifiedDiff,
 } from '../unifiedDiff';
 
@@ -109,8 +110,51 @@ describe('parseUnifiedDiff', () => {
 
   it('reads a change of mode, which has no hunk', () => {
     const file = fileAt(parse(fixture('git-diff.diff')), 'build.sh');
-    expect(file.modeChange).toEqual({ from: '100644', to: '100755' });
+    expect([file.oldMode, file.newMode]).toEqual(['100644', '100755']);
     expect(file.hunks).toEqual([]);
+  });
+
+  it('reads the mode of a file that keeps it, is new, or is deleted', () => {
+    expect(
+      filesOf(parse(fixture('modes.diff'))).map((file) => [
+        file.oldPath ?? file.newPath,
+        file.change,
+        file.oldMode,
+        file.newMode,
+      ])
+    ).toEqual([
+      // A file that becomes a link is deleted, and the link is new.
+      ['config', 'deleted', '100644', null],
+      ['config', 'added', null, '120000'],
+      ['deploy.sh', 'added', null, '100755'],
+      ['lib', 'added', null, '160000'],
+      ['old.sh', 'deleted', '100755', null],
+      ['passwd', 'added', null, '120000'],
+      ['run.sh', 'modified', '100755', '100755'],
+    ]);
+  });
+
+  it('reads the modes of the parents of a merge as one where they agree', () => {
+    expect(
+      filesOf(parse(fixture('merge-modes.diff'))).map((file) => [
+        file.oldPath,
+        file.change,
+        file.oldMode,
+        file.newMode,
+      ])
+    ).toEqual([
+      ['gone.txt', 'deleted', '100644', null],
+      ['run.sh', 'modified', '100644', '100755'],
+    ]);
+    const [, run] = filesOf(
+      parse(
+        fixture('merge-modes.diff').replace(
+          'mode 100644,100644..100755',
+          'mode 100644,100755..100755'
+        )
+      )
+    );
+    expect([run!.oldMode, run!.newMode]).toEqual(['100644,100755', '100755']);
   });
 
   it('reads a copy', () => {
@@ -273,6 +317,22 @@ describe('parseUnifiedDiff', () => {
       const [file] = filesOf(parse(`diff --git ${rest}\n`));
       expect(file!.newPath).toBe(rest);
     }
+  });
+
+  it('quotes a path that holds a character that does not show as itself', () => {
+    expect(
+      filesOf(parse(fixture('names.diff'))).map((file) =>
+        quotePath(file.newPath!)
+      )
+    ).toEqual([
+      // U+202E, which would show the name as "invoiceexe.pdf".
+      '"invoice\\342\\200\\256fdp.exe"',
+      '"line\\nbreak.txt"',
+      '"say \\"hi\\".txt"',
+      'two  spaces.txt',
+    ]);
+    expect(quotePath('café.txt')).toBe('café.txt');
+    expect(quotePath('tab\there.txt')).toBe('"tab\\there.txt"');
   });
 
   it('finds no diff in other text', () => {

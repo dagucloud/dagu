@@ -957,6 +957,9 @@ export const baseJapanese = {
   'Renamed file': '名前が変わったファイル',
   'Copied file': 'コピーされたファイル',
   'Binary file': 'バイナリファイル',
+  Executable: '実行可能',
+  'Symbolic link': 'シンボリックリンク',
+  Submodule: 'サブモジュール',
   'Inputs:': '入力:',
   'Inspect step': 'ステップを検査',
   'Interactive shell connection to local server as':

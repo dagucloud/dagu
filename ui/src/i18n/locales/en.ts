@@ -946,6 +946,9 @@ export const baseEnglish = {
   'Renamed file': 'Renamed file',
   'Copied file': 'Copied file',
   'Binary file': 'Binary file',
+  Executable: 'Executable',
+  'Symbolic link': 'Symbolic link',
+  Submodule: 'Submodule',
   'Inputs:': 'Inputs:',
   'Inspect step': 'Inspect step',
   'Interactive shell connection to local server as':

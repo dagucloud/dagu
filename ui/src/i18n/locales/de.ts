@@ -967,6 +967,9 @@ export const baseGerman = {
   'Renamed file': 'Umbenannte Datei',
   'Copied file': 'Kopierte Datei',
   'Binary file': 'Binärdatei',
+  Executable: 'Ausführbar',
+  'Symbolic link': 'Symbolischer Link',
+  Submodule: 'Submodul',
   'Inputs:': 'Eingaben:',
   'Inspect step': 'Schritt ansehen',
   'Interactive shell connection to local server as':

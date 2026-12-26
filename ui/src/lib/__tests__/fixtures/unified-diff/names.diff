@@ -1,0 +1,28 @@
+diff --git "a/invoice\342\200\256fdp.exe" "b/invoice\342\200\256fdp.exe"
+new file mode 100644
+index 0000000..e86802d
+--- /dev/null
++++ "b/invoice\342\200\256fdp.exe"
+@@ -0,0 +1 @@
++MZ
+diff --git "a/line\nbreak.txt" "b/line\nbreak.txt"
+new file mode 100644
+index 0000000..a999a0c
+--- /dev/null
++++ "b/line\nbreak.txt"
+@@ -0,0 +1 @@
++line
+diff --git "a/say \"hi\".txt" "b/say \"hi\".txt"
+new file mode 100644
+index 0000000..bca70f3
+--- /dev/null
++++ "b/say \"hi\".txt"	
+@@ -0,0 +1 @@
++q
+diff --git a/two  spaces.txt b/two  spaces.txt
+new file mode 100644
+index 0000000..f719efd
+--- /dev/null
++++ b/two  spaces.txt	
+@@ -0,0 +1 @@
++two

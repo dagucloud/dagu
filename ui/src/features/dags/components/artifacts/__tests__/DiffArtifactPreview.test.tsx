@@ -154,6 +154,80 @@ describe('DiffArtifactPreview', () => {
     scrollIntoView.mockRestore();
   });
 
+  it('shows the mode of a file that is no regular one, or that changes', () => {
+    renderDiff(
+      [
+        'diff --git a/passwd b/passwd',
+        'new file mode 120000',
+        'index 0000000..3594e94',
+        '--- /dev/null',
+        '+++ b/passwd',
+        '@@ -0,0 +1 @@',
+        '+/etc/passwd',
+        '\\ No newline at end of file',
+        'diff --git a/deploy.sh b/deploy.sh',
+        'new file mode 100755',
+        'index 0000000..227c13b',
+        '--- /dev/null',
+        '+++ b/deploy.sh',
+        '@@ -0,0 +1 @@',
+        '+echo deploy',
+        'diff --git a/lib b/lib',
+        'new file mode 160000',
+        'index 0000000..752f1b7',
+        '--- /dev/null',
+        '+++ b/lib',
+        '@@ -0,0 +1 @@',
+        '+Subproject commit 752f1b7691ae79d5569d5969142fd9779cd63e7e',
+        'diff --git a/build.sh b/build.sh',
+        'old mode 100644',
+        'new mode 100755',
+        'diff --git a/notes.txt b/notes.txt',
+        'new file mode 100644',
+        'index 0000000..e69de29',
+      ].join('\n')
+    );
+    const list = screen.getByRole('navigation', { name: '5 changed files' });
+    expect(
+      within(list)
+        .getAllByRole('button')
+        .map((button) => button.textContent)
+    ).toEqual([
+      'passwd New file Symbolic link +1 −0',
+      'deploy.sh New file Executable +1 −0',
+      'lib New file Submodule +1 −0',
+      'build.sh 100644 → 100755 +0 −0',
+      'notes.txt New file +0 −0',
+    ]);
+  });
+
+  it('shows a path with the escapes of git where it does not show as itself', () => {
+    renderDiff(
+      [
+        'diff --git "a/invoice\\342\\200\\256fdp.exe" "b/invoice\\342\\200\\256fdp.exe"',
+        'new file mode 100644',
+        'index 0000000..e86802d',
+        'diff --git "a/line\\nbreak.txt" "b/line\\nbreak.txt"',
+        'new file mode 100644',
+        'index 0000000..a999a0c',
+        'diff --git "a/caf\\303\\251.txt" "b/caf\\303\\251.txt"',
+        'new file mode 100644',
+        'index 0000000..572eb43',
+      ].join('\n')
+    );
+    const list = screen.getByRole('navigation', { name: '3 changed files' });
+    expect(
+      within(list)
+        .getAllByRole('button')
+        .map((button) => button.textContent)
+    ).toEqual([
+      '"invoice\\342\\200\\256fdp.exe" New file +0 −0',
+      '"line\\nbreak.txt" New file +0 −0',
+      'café.txt New file +0 −0',
+    ]);
+    expect(header('"invoice\\342\\200\\256fdp.exe"')).toBeInTheDocument();
+  });
+
   it('has nothing to fold in a file without lines', () => {
     renderDiff(threeFiles);
     for (const path of ['old.md → new.md', 'logo.png']) {

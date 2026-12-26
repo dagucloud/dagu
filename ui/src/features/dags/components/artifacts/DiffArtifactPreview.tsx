@@ -4,11 +4,12 @@
 import { Badge } from '@/components/ui/badge';
 import { diffLineVariables } from '@/features/visual-editor/run/diffStyles';
 import { useI18n } from '@/i18n/I18nProvider';
-import type {
-  DiffLine,
-  FileChange,
-  FileDiff,
-  UnifiedDiff,
+import {
+  type DiffLine,
+  type FileChange,
+  type FileDiff,
+  quotePath,
+  type UnifiedDiff,
 } from '@/lib/unifiedDiff';
 import { cn } from '@/lib/utils';
 import { ChevronRight } from 'lucide-react';
@@ -28,9 +29,10 @@ const OPEN_ROWS = 10_000;
 
 /**
  * A diff artifact as a diff. Each file shows its path, what happened to it,
- * the counts of its added and removed lines, and its hunks, which fold. A
- * diff of several files starts with a list of them that leads to each.
- * Lines between the files, such as the message of a patch, show as they are.
+ * its mode where that is no regular one or changes, the counts of its added
+ * and removed lines, and its hunks, which fold. A diff of several files
+ * starts with a list of them that leads to each. Lines between the files,
+ * such as the message of a patch, show as they are.
  */
 export function DiffArtifactPreview({ diff }: Props) {
   const baseId = useId();
@@ -112,8 +114,8 @@ function foldedAtFirst(files: FilePart[]): Set<number> {
 function filePath(file: FileDiff): string {
   const { oldPath, newPath } = file;
   return oldPath !== null && newPath !== null && oldPath !== newPath
-    ? `${oldPath} → ${newPath}`
-    : (newPath ?? oldPath ?? '');
+    ? `${quotePath(oldPath)} → ${quotePath(newPath)}`
+    : quotePath(newPath ?? oldPath ?? '');
 }
 
 function FileList({
@@ -226,12 +228,26 @@ const CHANGE_BADGES: Record<
   copied: { text: 'Copied file', variant: 'info' },
 };
 
-// The path of a file, what happened to it, and the counts of its lines.
+const REGULAR_MODE = '100644';
+// The kinds of the files that are no regular ones, by their modes.
+const MODE_KINDS = new Map([
+  ['100755', 'Executable'],
+  ['120000', 'Symbolic link'],
+  ['160000', 'Submodule'],
+]);
+
+// The path of a file, what happened to it, its mode where that is no
+// regular one or changes, and the counts of its lines.
 function FileSummary({ file }: { file: FileDiff }) {
   const { ts } = useI18n();
   const change = file.change === 'modified' ? null : CHANGE_BADGES[file.change];
+  const { oldMode, newMode } = file;
+  const mode = newMode ?? oldMode;
   const parts = [
-    <span key="path" className="min-w-0 flex-1 break-all font-mono">
+    <span
+      key="path"
+      className="min-w-0 flex-1 break-all whitespace-pre-wrap font-mono"
+    >
       {filePath(file)}
     </span>,
   ];
@@ -242,10 +258,17 @@ function FileSummary({ file }: { file: FileDiff }) {
       </Badge>
     );
   }
-  if (file.modeChange) {
+  if (oldMode !== null && newMode !== null && oldMode !== newMode) {
     parts.push(
       <Badge key="mode" variant="outline" className="font-mono">
-        {file.modeChange.from} → {file.modeChange.to}
+        {oldMode} → {newMode}
+      </Badge>
+    );
+  } else if (mode !== null && mode !== REGULAR_MODE) {
+    const kind = MODE_KINDS.get(mode);
+    parts.push(
+      <Badge key="mode" variant="outline" className={cn(!kind && 'font-mono')}>
+        {kind ? ts(kind) : mode}
       </Badge>
     );
   }

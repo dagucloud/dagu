@@ -956,10 +956,14 @@ commands of the same name:
   shows as a diff wherever the UI shows artifacts, the task of a person
   included. Dagu makes no diff itself.
   - Each file shows its path, whether it is new, deleted, renamed, copied, or
-    binary, a change of its mode, the counts of its added and removed lines,
-    and its hunks with the numbers of their lines on both sides. A combined
-    diff of a merge numbers the lines of the result only. A sign marks each
-    added and removed line, besides its colour.
+    binary, whether it is a symbolic link, an executable, or a submodule, a
+    change of its mode, the counts of its added and removed lines, and its
+    hunks with the numbers of their lines on both sides. A combined diff of a
+    merge numbers the lines of the result only. A sign marks each added and
+    removed line, besides its colour.
+  - A path shows each of its spaces. A path with a quote, a backslash, or a
+    character that does not show as itself, such as a tab or one that turns
+    the direction of text, shows in quotes with the escapes of git.
   - A diff of several files starts with a list of them, which leads to each.
     A file folds. Files start open until they hold 10,000 lines together, and
     a file that would pass that starts folded.
@@ -1277,6 +1281,7 @@ Cases for conformance tests:
 | A person opens a shell in a sandbox that does not exist | It is made, and is still there after `keep_unused` |
 | A step sets an output and writes an artifact | A later step on the host reads both |
 | A step saves the output of `git diff` as the artifact `changes.diff` | The UI shows each file with its path, the counts of its lines, and its hunks, and Raw shows the text |
+| A saved diff adds a symbolic link, and a file whose name holds U+202E | The UI marks the link as one, and shows the name in quotes with U+202E escaped |
 | Two runs of a DAG use a named sandbox with `setup`, which stops between them | The script runs in the first run only, and the log of its step says so |
 | Two DAGs use one name with different `setup` | Each script runs once, and each DAG finds what both installed |
 | Two steps of one `setup` start at once | The script runs once, and the log of the other step says that it waits |

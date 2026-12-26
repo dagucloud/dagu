@@ -931,6 +931,9 @@ export const baseChinese = {
   'Renamed file': '已重命名的文件',
   'Copied file': '已复制的文件',
   'Binary file': '二进制文件',
+  Executable: '可执行',
+  'Symbolic link': '符号链接',
+  Submodule: '子模块',
   'Inputs:': '输入：',
   'Inspect step': '检查步骤',
   'Interactive shell connection to local server as':

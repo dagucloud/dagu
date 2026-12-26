@@ -191,6 +191,20 @@ steps:
         similarity index 100%
         rename from old.md
         rename to new.md
+        diff --git a/passwd b/passwd
+        new file mode 120000
+        index 0000000..3594e94
+        --- /dev/null
+        +++ b/passwd
+        @@ -0,0 +1 @@
+        +/etc/passwd
+        \\ No newline at end of file
+        diff --git "a/invoice\\342\\200\\256fdp.exe" "b/invoice\\342\\200\\256fdp.exe"
+        new file mode 100644
+        index 0000000..e86802d
+        diff --git a/two  spaces.txt b/two  spaces.txt
+        new file mode 100644
+        index 0000000..e69de29
 `
   );
   await waitForDAGAvailable(request, token, fileName);
@@ -206,11 +220,20 @@ steps:
     name: 'changes.diff',
     exact: true,
   });
-  const files = preview.getByRole('navigation', { name: '2 changed files' });
+  const files = preview.getByRole('navigation', { name: '5 changed files' });
   await expect(files.getByRole('button')).toHaveText([
     'app.py +1 −1',
     'old.md → new.md Renamed file +0 −0',
+    'passwd New file Symbolic link +1 −0',
+    // U+202E, which would show the name as "invoiceexe.pdf".
+    '"invoice\\342\\200\\256fdp.exe" New file +0 −0',
+    'two  spaces.txt New file +0 −0',
   ]);
+  // Matching text collapses spaces, and the text as it shows keeps them.
+  const twoSpaces = files.getByText('two  spaces.txt', { exact: true });
+  expect(await twoSpaces.evaluate((path) => path.innerText)).toBe(
+    'two  spaces.txt'
+  );
   // The header of the file, which the list leads to, folds it.
   const file = (expanded: boolean) =>
     preview.getByRole('button', { name: 'app.py +1 −1', expanded });
