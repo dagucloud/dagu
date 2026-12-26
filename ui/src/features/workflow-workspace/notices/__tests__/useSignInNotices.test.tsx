@@ -6,6 +6,7 @@ import userEvent from '@/test/userEvent';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { components } from '@/api/v1/schema';
 import { useQuery } from '@/hooks/api';
+import type { ShellAccess } from '@/pages/sandboxes/access';
 import type { SignInTarget } from '@/pages/sandboxes/useSignIns';
 import type { DAGPageData, WorkspaceRunValue } from '../../contracts';
 import {
@@ -18,9 +19,15 @@ vi.mock('@/hooks/api', () => ({ useQuery: vi.fn() }));
 vi.mock('@/contexts/NamespaceContext', () => ({
   useRequestNamespace: () => 'payments',
 }));
-const session = vi.hoisted(() => ({ canRunDags: true }));
+const session = vi.hoisted(() => ({
+  canRunDags: true,
+  shellAccess: 'open' as ShellAccess,
+}));
 vi.mock('../../data/useWorkspacePermissions', () => ({
   useWorkspacePermissions: () => session,
+}));
+vi.mock('@/pages/sandboxes/access', () => ({
+  useShellAccess: () => session.shellAccess,
 }));
 // The editor holds the text of doc, and tells its listeners when an edit
 // changes it.
@@ -83,9 +90,11 @@ function Lines() {
       {notices.map((notice) => (
         <div key={notice.id}>
           <span>{notice.message}</span>
-          <button type="button" onClick={() => notice.action?.run()}>
-            {notice.action?.label}
-          </button>
+          {notice.action && (
+            <button type="button" onClick={() => notice.action?.run()}>
+              {notice.action.label}
+            </button>
+          )}
           {notice.secondaryAction && (
             <button type="button" onClick={notice.secondaryAction.run}>
               {notice.secondaryAction.label}
@@ -157,6 +166,7 @@ function reads(): unknown[] {
 describe('useSignInNotices', () => {
   beforeEach(() => {
     session.canRunDags = true;
+    session.shellAccess = 'open';
     editor.state = { editable: true, hasVisualEditor: true, frozen: false };
     editor.doc.text = DOCUMENT;
     answer = {
@@ -245,6 +255,22 @@ describe('useSignInNotices', () => {
     expect(reads()).toEqual(expect.arrayContaining([null]));
     expect(reads().filter((init) => init !== null)).toEqual([]);
     expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+  });
+
+  // An operator can run the workflow, but only an admin signs a CLI in.
+  it('offers the sign-in only to a person who may sign a CLI in', () => {
+    session.shellAccess = null;
+    renderLines({ sandboxSignIns: true });
+
+    expect(
+      screen.getByText(
+        'claude has no model connection, API key, or sign-in on build-1.'
+      )
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+    expect(
+      screen.getAllByRole('button', { name: 'Use a connection' })
+    ).toHaveLength(2);
   });
 
   // A connection of the step does not serve a CLI that a fallback of the

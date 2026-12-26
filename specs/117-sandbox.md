@@ -1031,8 +1031,8 @@ commands of the same name:
   server without a model connection, a credential of its own, or a sign-in for
   the namespace. A step gives the CLI a credential of its own through its own
   variables, as [Agents](#agents) says. The line names the CLI and the host,
-  once for each, and offers the sign-in. It shows to a person who can run the
-  DAG, and does not stop the run.
+  once for each, and offers the sign-in to a person who may sign a CLI in. It
+  shows to a person who can run the DAG, and does not stop the run.
 - The line names a CLI only where Dagu can tell before the run that the step
   gets none of these. The variables of a step are those that a run started
   without a choice gives it: of the DAG and its base configs, its params, the

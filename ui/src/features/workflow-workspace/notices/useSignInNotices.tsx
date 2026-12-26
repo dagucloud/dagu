@@ -9,6 +9,7 @@ import {
 } from '@/features/visual-editor/doc';
 import { useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
+import { useShellAccess } from '@/pages/sandboxes/access';
 import { SignInDialog } from '@/pages/sandboxes/SignInDialog';
 import type { SignInTarget } from '@/pages/sandboxes/useSignIns';
 import { useWorkspaceEditor } from '../canvas/WorkspaceEditorContext';
@@ -36,12 +37,13 @@ const NO_FORMS: ReadonlySet<string> = new Set();
  * model connection, a credential of its own, or a sign-in on the host of
  * the server, one for each CLI, for a person who can run it, with the
  * dialog that signs a CLI in (Spec 117, "UI and REST API"). The line
- * describes the saved workflow. It offers the model connection of its step
- * where that connection serves the CLI, the YAML in the editor, unsaved
- * changes included, gives the step a form that takes one, and the editor
- * can open it. The sign-ins are read when the page opens, again when the
- * saved workflow changes or the dialog closes, and never for a workflow
- * whose details tell that no step can lack one.
+ * describes the saved workflow. It offers the sign-in to a person who may
+ * sign a CLI in, and the model connection of its step where that connection
+ * serves the CLI, the YAML in the editor, unsaved changes included, gives
+ * the step a form that takes one, and the editor can open it. The sign-ins
+ * are read when the page opens, again when the saved workflow changes or
+ * the dialog closes, and never for a workflow whose details tell that no
+ * step can lack one.
  */
 export function useSignInNotices(): {
   notices: WorkspaceNotice[];
@@ -52,6 +54,7 @@ export function useSignInNotices(): {
     useWorkspaceData('useSignInNotices');
   const namespace = useRequestNamespace();
   const { canRunDags } = useWorkspacePermissions();
+  const maySignIn = useShellAccess(remoteNode, namespace) !== null;
   const enabled = !!dagData.sandboxSignIns && canRunDags;
   const { data, mutate } = useQuery(
     '/dags/{fileName}/sign-ins',
@@ -88,10 +91,12 @@ export function useSignInNotices(): {
         '{cli} has no model connection, API key, or sign-in on {host}.',
         { cli, host: data.host }
       ),
-      action: {
-        label: ts('Sign in'),
-        run: () => setTarget({ remoteNode, host: '', namespace, cli }),
-      },
+      action: maySignIn
+        ? {
+            label: ts('Sign in'),
+            run: () => setTarget({ remoteNode, host: '', namespace, cli }),
+          }
+        : undefined,
       secondaryAction:
         connection && editor && forms.has(step)
           ? {
@@ -101,7 +106,7 @@ export function useSignInNotices(): {
           : undefined,
       priority: RUN_NOTICE_PRIORITY['sign-in'],
     }));
-  }, [enabled, data, ts, remoteNode, namespace, editor, forms]);
+  }, [enabled, data, ts, maySignIn, remoteNode, namespace, editor, forms]);
 
   // A closed dialog reads the sign-ins again, also when it gave the command
   // of the sign-in, which a person runs where the dialog cannot see it.
