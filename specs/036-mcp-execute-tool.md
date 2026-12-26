@@ -97,8 +97,9 @@ details of each step, and `references`:
 | `delete_sandbox` | Deletes a named sandbox and its files. |
 
 An action needs the same rights as in the REST API: the role `admin` for `add_worker`, `upgrade` and
-`delete_sandbox`, and the right to run DAGs for every other action. Without them, the call fails with
-`unauthorized` and changes nothing.
+`delete_sandbox`, and the right to run DAGs for every other action. A start with `spec` also needs the right to
+change DAGs, since it runs YAML that nobody has stored. Without these rights, the call fails with `unauthorized` and
+changes nothing.
 
 ## Parameters
 
