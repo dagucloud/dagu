@@ -61,6 +61,13 @@ export function canChangeStepStatus(
         ? node.retryRefusal
         : 'Only a failed step can be set by hand while its run is running.';
     if (reason) return { ok: false, reason };
+    if (node.step.router) {
+      return {
+        ok: false,
+        reason:
+          'This router failed to choose its next steps, so it cannot be set by hand while its run is running.',
+      };
+    }
   }
   return { ok: true };
 }

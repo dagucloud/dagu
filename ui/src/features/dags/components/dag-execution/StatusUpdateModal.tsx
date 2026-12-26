@@ -28,7 +28,7 @@ type Props = {
   dismissModal: () => void;
   /** Step to update status for */
   step?: components['schemas']['Step'];
-  /** The failure that the update replaces, if the step has failed */
+  /** The failure that the step ended with. An update of a running run names it. */
   failureId?: string;
   /** Whether the run is running, so that the step can only succeed */
   running?: boolean;
@@ -56,10 +56,12 @@ function StatusUpdateModal({
   const successButtonRef = React.useRef<HTMLButtonElement>(null);
   const failedButtonRef = React.useRef<HTMLButtonElement>(null);
   const [submitting, setSubmitting] = React.useState(false);
-  // Refreshing the run must never retarget an open dialog.
-  const [opened, setOpened] = React.useState({ visible, failureId });
+  // Refreshing the run must never retarget an open dialog. In a run that has ended,
+  // an update replaces any result, also one that the page has not read again yet.
+  const target = { visible, failureId: running ? failureId : undefined };
+  const [opened, setOpened] = React.useState(target);
   if (opened.visible !== visible) {
-    setOpened({ visible, failureId });
+    setOpened(target);
   }
 
   // Don't render if no step is provided

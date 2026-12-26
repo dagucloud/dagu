@@ -15,6 +15,7 @@ function renderModal(onSubmit = vi.fn()) {
     <StatusUpdateModal
       visible
       step={step}
+      failureId="attempt.1"
       dismissModal={dismissModal}
       onSubmit={onSubmit}
     />

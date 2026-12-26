@@ -69,6 +69,11 @@ describe('canChangeStepStatus', () => {
     expect(
       canChangeStepStatus(run, { ...failed, retryRefusal }, { runDags: true })
     ).toEqual({ ok: false, reason: retryRefusal });
+    const router = { ...failed.step, router: { value: 'x', routes: [] } };
+    expect(
+      canChangeStepStatus(run, { ...failed, step: router }, { runDags: true })
+        .reason
+    ).toContain('This router failed to choose its next steps');
   });
 
   // parity:chg-history-status-gate

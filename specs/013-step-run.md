@@ -540,7 +540,7 @@ These rules hold for a step of any kind.
 
 - A human task, a build step, a failed `router.route` step, a step of an agent DAG, and a lifecycle handler cannot be set. Nor can a step that already waits to run again.
 
-- The step can be in the root run or in a sub DAG-run of any depth that is running, also when a worker runs it. A step of a sub DAG-run that waits or has ended is refused until the root run ends.
+- The step can be in the root run or in a sub DAG-run of any depth that is running, also when a worker runs it. A step of a sub DAG-run that waits or has ended, or that is below a step that repeats, is refused until the root run ends.
 
 - A run, a worker, or a coordinator of a version that does not know this request refuses it.
 
