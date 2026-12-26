@@ -28,11 +28,7 @@ func TestHeldCLIs(t *testing.T) {
 	release := releaseOf("claude")
 	build, ok := release.Build(goruntime.GOARCH, agentcli.LibcMusl)
 	require.True(t, ok)
-	// The build is in place, as a download leaves it in the folder of the
-	// builds of the host, so that none is downloaded.
-	clis := filepath.Join(host.Dir, "clis")
-	require.NoError(t, os.MkdirAll(filepath.Join(clis, build.SHA256), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(clis, build.SHA256, "claude"), nil, 0o755)) //nolint:gosec // a program of the test
+	placeBuild(t, host, "claude", build)
 
 	step := &Sandbox{host: host, log: io.Discard}
 	program, err := step.addCLI(context.Background(), "claude", release, agentcli.LibcMusl)
@@ -43,18 +39,31 @@ func TestHeldCLIs(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{filepath.Dir(program)}, dirs)
 
-	remove := func() bool {
-		t.Helper()
-		stored, err := clicache.List(clis)
-		require.NoError(t, err)
-		require.Len(t, stored, 1)
-		gone, err := clicache.Remove(clis, stored[0])
-		require.NoError(t, err)
-		return gone
-	}
 	for _, held := range [][]*clicache.Held{step.clis, shell.clis} {
-		require.False(t, remove())
+		require.False(t, removeBuild(t, host))
 		require.NoError(t, releaseCLIs(held))
 	}
-	require.True(t, remove())
+	require.True(t, removeBuild(t, host))
+}
+
+// placeBuild puts build, a build of the CLI name, in place on host, as a
+// download leaves it, so that none is downloaded.
+func placeBuild(t *testing.T, host owner.Host, name string, build agentcli.Build) {
+	t.Helper()
+	folder := filepath.Join(host.Dir, "clis", build.SHA256)
+	require.NoError(t, os.MkdirAll(folder, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, name), nil, 0o755)) //nolint:gosec // a program of the test
+}
+
+// removeBuild deletes the only build on host unless a step or a shell holds
+// it, and reports whether it is gone.
+func removeBuild(t *testing.T, host owner.Host) bool {
+	t.Helper()
+	clis := filepath.Join(host.Dir, "clis")
+	stored, err := clicache.List(clis)
+	require.NoError(t, err)
+	require.Len(t, stored, 1)
+	gone, err := clicache.Remove(clis, stored[0])
+	require.NoError(t, err)
+	return gone
 }

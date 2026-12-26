@@ -542,6 +542,13 @@ Claude Code, Codex, GitHub Copilot CLI, goose, and OpenCode. On Linux, a build
 shared read-only needs Linux 5.12 or later; on an older kernel the step fails and
 says so.
 
+When Dagu makes a sandbox from `node:26`, the image of a sandbox without `image`,
+for a `harness.run` or `agent.run` step, it downloads the build of the step's first
+CLI while it pulls the image. That image has none of these CLIs. If the step then
+finds the CLI in the sandbox after all, as one that `setup` installed, the download
+ends. For another image, which can have the CLI, the download starts once the sandbox
+runs.
+
 The CLI finds its API key in the variables of the step. Dagu copies no sign-in and
 no configuration of the host's CLI into the sandbox. A person signs a CLI in with
 [`dagu sandbox shell NAME -- CLI`](#commands), such as
@@ -668,9 +675,9 @@ that the reference named last. It checks the content against its digest. It runs
 program of the image on the host.
 
 The step's log names the reference and the digest when a sandbox is made. It says
-that a pull is running, and from time to time how much of it is downloaded. Each
-step that waits for the sandbox says so, not only the one that came first. A step
-whose image another sandbox pulls says that it waits for that.
+that a pull is running, and from time to time how much of the image is downloaded.
+Each step that waits for the sandbox says so, not only the one that came first. A
+step whose image another sandbox pulls says that it waits for that.
 
 ### Hosts
 

@@ -111,6 +111,10 @@ type Request struct {
 	// Log gets the lines that the log of the step shows about the sandbox:
 	// a pull, a new sandbox, a restart, and kept files that were lost.
 	Log io.Writer
+	// OnMake, when set, is called when Dagu begins to make a new sandbox for
+	// the step from image, before it has the image. It is called before Open
+	// returns, and again when Open has to begin anew.
+	OnMake func(image string)
 }
 
 // Use is a step that uses a sandbox.
@@ -200,7 +204,7 @@ func open(ctx context.Context, host Host, req Request, shell bool) (*Sandbox, er
 			}
 			continue
 		}
-		box, err := askLease(ctx, conn, ask, req.Log)
+		box, err := askLease(ctx, conn, ask, req.Log, req.OnMake)
 		switch {
 		case err == nil:
 			box.dir, box.log = dir, req.Log
@@ -235,8 +239,8 @@ var (
 
 // askLease sends ask over conn, and waits for the lease. It returns errGone
 // when the owner ended before it answered, and errRetired when it runs
-// another build of dagu.
-func askLease(ctx context.Context, conn net.Conn, ask request, log io.Writer) (*Sandbox, error) {
+// another build of dagu. log and onMake are those of Request.
+func askLease(ctx context.Context, conn net.Conn, ask request, log io.Writer, onMake func(image string)) (*Sandbox, error) {
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	if err := writeFrame(conn, ask); err != nil {
@@ -252,6 +256,10 @@ func askLease(ctx context.Context, conn net.Conn, ask request, log io.Writer) (*
 		switch {
 		case rep.Note != "":
 			_, _ = fmt.Fprintln(log, rep.Note)
+		case rep.Making != "":
+			if onMake != nil {
+				onMake(rep.Making)
+			}
 		case rep.Ready != nil:
 			if !stop() {
 				_ = conn.Close()
