@@ -66,9 +66,13 @@ const (
 	tmpSuffix = ".tmp-"
 )
 
-// client downloads builds. It has no timeout of its own: the context of a
-// fetch bounds it.
-var client = &http.Client{CheckRedirect: httpsRedirect}
+// transport reaches the servers of builds, and maxSilence is how long one
+// may send nothing before a download fails. A download has no other bound:
+// the context of a fetch bounds it.
+var (
+	transport  = http.DefaultTransport
+	maxSilence = sandbox.MaxSilence
+)
 
 // Held is a build in place that a step or a shell uses. No removal takes it
 // away until Release.
@@ -423,6 +427,7 @@ func fetch(ctx context.Context, what, url, path, want string, log io.Writer) err
 	if req.URL.Scheme != "https" {
 		return fmt.Errorf("%s is not an HTTPS address", url)
 	}
+	client := &http.Client{Transport: sandbox.BoundSilence(transport, maxSilence), CheckRedirect: httpsRedirect}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

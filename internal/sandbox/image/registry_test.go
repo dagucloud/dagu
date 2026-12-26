@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -330,6 +331,90 @@ func getRemote(t *testing.T, reg *testRegistry) error {
 	s.transport = transport
 	_, err := s.Get(context.Background(), remoteHost+"/app:1", PullOptions{})
 	return err
+}
+
+// A registry that sends nothing for the bound of the store fails the pull,
+// whichever request waits for it: the token, the manifest, the config, or a
+// layer, for the answer or within the layer. The error names the registry,
+// and the pull leaves nothing behind.
+func TestSilentRegistry(t *testing.T) {
+	const silence = 200 * time.Millisecond
+	tests := []struct {
+		name string
+		// path is a part of the path of the request that gets no answer,
+		// which the registry gets once the pull has its token.
+		path func(reg *testRegistry, image ocispec.Descriptor) string
+		// partial tells that the registry sends part of the body first.
+		partial bool
+	}{
+		{name: "token", path: func(*testRegistry, ocispec.Descriptor) string { return "/token" }},
+		{name: "manifest", path: func(*testRegistry, ocispec.Descriptor) string { return "/manifests/" }},
+		{name: "config", path: func(reg *testRegistry, image ocispec.Descriptor) string {
+			return reg.manifest(image).Config.Digest.String()
+		}},
+		{name: "layer", path: func(reg *testRegistry, image ocispec.Descriptor) string {
+			return reg.layers(image)[0].Digest.String()
+		}},
+		{name: "within the layer", partial: true, path: func(reg *testRegistry, image ocispec.Descriptor) string {
+			return reg.layers(image)[0].Digest.String()
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reg := newTestRegistry(t)
+			image := reg.push("private/app", "1", testImage{layers: []testLayer{layerOf(file("f", string(randomBytes(t, 100000))))}})
+			silent, guard := tt.path(reg, image), tokenGuard(Login{})(reg)
+			reg.setIntercept(func(w http.ResponseWriter, r *http.Request) bool {
+				granted := r.URL.Path == "/token" || r.Header.Get("Authorization") != ""
+				if !granted || !strings.Contains(r.URL.Path, silent) {
+					return guard(w, r)
+				}
+				if tt.partial {
+					_, _ = w.Write(make([]byte, 1000))
+					w.(http.Flusher).Flush()
+				}
+				<-r.Context().Done()
+				return true
+			})
+			s, dir := openStore(t, 1<<30)
+			s.silence = silence
+
+			_, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{})
+			require.ErrorContains(t, err, reg.server.Listener.Addr().String()+" sent nothing for 200ms")
+			assert.Zero(t, storedBytes(t, dir))
+		})
+	}
+}
+
+// A registry that answers late and sends a layer slowly, but never stays
+// silent for the bound of the store, serves a pull that takes longer than
+// the bound.
+func TestSlowRegistry(t *testing.T) {
+	const silence = 500 * time.Millisecond
+	reg := newTestRegistry(t)
+	image := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", string(randomBytes(t, 100000))))}})
+	layer := reg.layers(image)[0].Digest
+	blob := reg.blob(layer)
+	reg.setIntercept(func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, layer.String()) {
+			return false
+		}
+		const parts = 15
+		for i := range parts {
+			time.Sleep(silence / 5)
+			_, _ = w.Write(blob[i*len(blob)/parts : (i+1)*len(blob)/parts])
+			w.(http.Flusher).Flush()
+		}
+		return true
+	})
+	s, _ := openStore(t, 1<<30)
+	s.silence = silence
+
+	start := time.Now()
+	img, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, image.Digest, img.Digest)
+	assert.Greater(t, time.Since(start), 2*silence)
 }
 
 func TestIsLoopback(t *testing.T) {

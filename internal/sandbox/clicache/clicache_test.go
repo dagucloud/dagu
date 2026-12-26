@@ -19,6 +19,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,7 +36,7 @@ const program = "#!/bin/sh\necho agent\n"
 func server(t *testing.T, files map[string][]byte) (url string, requests *atomic.Int32) {
 	t.Helper()
 	requests = &atomic.Int32{}
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	url = serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		data, ok := files[r.URL.Path]
 		if !ok {
@@ -44,13 +45,18 @@ func server(t *testing.T, files map[string][]byte) (url string, requests *atomic
 		}
 		_, _ = w.Write(data)
 	}))
+	return url, requests
+}
+
+// serve serves h over HTTPS, and makes the cache trust it.
+func serve(t *testing.T, h http.Handler) string {
+	t.Helper()
+	srv := httptest.NewTLSServer(h)
 	t.Cleanup(srv.Close)
-	trusted := srv.Client()
-	trusted.CheckRedirect = httpsRedirect
-	saved := client
-	client = trusted
-	t.Cleanup(func() { client = saved })
-	return srv.URL, requests
+	saved := transport
+	transport = srv.Client().Transport
+	t.Cleanup(func() { transport = saved })
+	return srv.URL
 }
 
 func digest(data []byte) string {
@@ -165,6 +171,27 @@ func TestFetchWaits(t *testing.T) {
 	require.NoError(t, <-waited)
 	require.NoError(t, held.Release())
 	require.Equal(t, int32(1), requests.Load())
+}
+
+// A server that sends nothing for maxSilence within a build fails its
+// download, and the error names the server. Nothing stays in the cache.
+func TestFetchSilent(t *testing.T) {
+	url := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, program[:4])
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	saved := maxSilence
+	maxSilence = 100 * time.Millisecond
+	t.Cleanup(func() { maxSilence = saved })
+	dir := t.TempDir()
+	b := agentcli.Build{URL: url + "/agent", SHA256: digest([]byte(program))}
+
+	_, err := Fetch(context.Background(), dir, "agent", "1.0", b, noRoom, io.Discard)
+	require.ErrorContains(t, err, strings.TrimPrefix(url, "https://")+" sent nothing for 100ms")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Empty(t, entries)
 }
 
 // Find gives the program of a build once it is in place, and downloads

@@ -73,6 +73,8 @@ type Store struct {
 	blockSize int64
 	// transport reaches registries, and is registryTransport if nil.
 	transport http.RoundTripper
+	// silence is how long a registry may send nothing before a pull fails.
+	silence time.Duration
 }
 
 // Image is an image in a store.
@@ -156,7 +158,7 @@ func Open(dir string, maxSize int64) (*Store, error) {
 			return nil, err
 		}
 	}
-	return &Store{dir: dir, maxSize: maxSize, blockSize: blockSize()}, nil
+	return &Store{dir: dir, maxSize: maxSize, blockSize: blockSize(), silence: sandbox.MaxSilence}, nil
 }
 
 // blockSize returns the block size of the images. gVisor reads an image
@@ -259,7 +261,7 @@ func (s *Store) pull(ctx context.Context, named reference.Named, opts PullOption
 	if transport == nil {
 		transport = registryTransport()
 	}
-	reg, err := connect(ctx, named, opts.Login, transport)
+	reg, err := connect(ctx, named, opts.Login, sandbox.BoundSilence(transport, s.silence))
 	if err != nil {
 		return Image{}, err
 	}
