@@ -579,9 +579,9 @@ namespace has it:
 - A step that gives the CLI a credential of its own, in its own variables, gets no
   credential. Variables of the image do not count. The variables are:
   - Claude Code: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
-    `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_PROFILE`, a choice of another provider of
-    the model (`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`,
-    `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CODE_USE_MANTLE`,
+    `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_PROFILE`, `ANTHROPIC_FEDERATION_RULE_ID`,
+    a choice of another provider of the model (`CLAUDE_CODE_USE_BEDROCK`,
+    `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CODE_USE_MANTLE`,
     `CLAUDE_CODE_USE_ANTHROPIC_AWS`, `CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD`), and
     `CLAUDE_SECURESTORAGE_CONFIG_DIR`
   - Codex: `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`, `CODEX_HOME`, and `HOME`
