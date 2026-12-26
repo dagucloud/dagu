@@ -522,8 +522,7 @@ func (e *harnessExecutor) openSandbox(ctx context.Context) (func(), error) {
 	if err := runtime.SandboxFolders(ctx).MkdirAll(e.workDir, workingDirMode); err != nil {
 		return nil, fmt.Errorf("%s: failed to create working directory: %w", e.errorPrefix(), err)
 	}
-	agent := e.configs[0].sandboxAgent()
-	box, err := e.gate.Open(ctx, e.stderrWriter(), &agent)
+	box, err := e.gate.Open(ctx, e.stderrWriter(), e.configs[0].binaryName())
 	if err != nil {
 		return nil, err
 	}
@@ -857,7 +856,7 @@ func startHost(ctx context.Context, cmd *exec.Cmd, turn *chatTurn) func() (stepp
 func (e *harnessExecutor) sandboxProgram(ctx context.Context, cfg providerConfig, dir string) (string, error) {
 	var program string
 	err := e.gate.Do(ctx, func(ctx context.Context) (err error) {
-		program, err = e.sandbox.AgentCLI(ctx, dir, cfg.sandboxAgent())
+		program, err = e.sandbox.AgentCLI(ctx, dir, cfg.binaryName())
 		return err
 	})
 	switch {
@@ -1946,15 +1945,6 @@ func (cfg providerConfig) invocation() agentcli.Invocation {
 
 func (cfg providerConfig) binaryName() string {
 	return cfg.invocation().Binary
-}
-
-// sandboxAgent returns the CLI of the attempt for the sandbox of its step.
-func (cfg providerConfig) sandboxAgent() sandboxstep.Agent {
-	agent := sandboxstep.Agent{Binary: cfg.binaryName()}
-	if cfg.cli != nil && cfg.cli.Sandbox != nil {
-		agent.Release = cfg.cli.Sandbox.Release
-	}
-	return agent
 }
 
 func (cfg providerConfig) buildInvocation(prompt, script string) ([]string, []byte, error) {

@@ -53,15 +53,6 @@ const (
 // coordinator did not name the namespace of the run.
 var errNoNamespace = errors.New("the coordinator did not name the namespace of this run, which a sandboxed step on a worker needs: a coordinator of an older release names none, so upgrade it, and one of this release names none while it cannot read the namespace from its registry")
 
-// Agent is an agent CLI that a step runs in its sandbox.
-type Agent struct {
-	// Binary is the program of the CLI.
-	Binary string
-	// Release is the vendor's Linux build that Dagu adds to a sandbox that
-	// lacks the CLI, or nil when Dagu adds none.
-	Release *agentcli.Release
-}
-
 // Sandbox is the sandbox of one attempt of a step.
 type Sandbox struct {
 	box     *owner.Sandbox
@@ -107,10 +98,10 @@ type Sandbox struct {
 // Open opens the sandbox of the step of ctx, its own or the DAG's, for one
 // attempt of the step, and runs its setup unless the sandbox ran it before.
 // The working directory of the step must exist. log gets the lines of the
-// step's log about the sandbox, and the output of the setup. agent is the CLI
-// that the step runs first in the sandbox, or nil for none. An error of a run
-// on a worker names the worker.
-func Open(ctx context.Context, log io.Writer, agent *Agent) (_ *Sandbox, err error) {
+// step's log about the sandbox, and the output of the setup. cli is the program
+// of the agent CLI that the step runs first in the sandbox, or empty for none.
+// An error of a run on a worker names the worker.
+func Open(ctx context.Context, log io.Writer, cli string) (_ *Sandbox, err error) {
 	defer func() { err = onWorker(runtime.GetDAGContext(ctx), err) }()
 	log = &lockedWriter{w: log}
 	cfg := config.GetConfig(ctx)
@@ -143,7 +134,7 @@ func Open(ctx context.Context, log io.Writer, agent *Agent) (_ *Sandbox, err err
 		Log:       log,
 		OnMake: func(image string) {
 			if early == nil {
-				early = fetchEarly(ctx, host, agent, image, log)
+				early = fetchEarly(ctx, host, cli, image, log)
 			}
 		},
 	})
@@ -264,23 +255,23 @@ func (s *Sandbox) Worker() string {
 }
 
 // AgentCLI returns the program by which a command of the step in dir runs
-// agent (Spec 117, "Agents"): the path at which a command in dir finds its
-// binary in its PATH, and otherwise the path of the build of its release for
-// the sandbox, which Dagu downloads once for the host and adds to the
-// sandbox read-only for the later commands of the step. Without a build,
+// the agent CLI binary (Spec 117, "Agents"): the path at which a command in
+// dir finds it in its PATH, and otherwise the path of the build that Dagu
+// knows of it for the sandbox, which Dagu downloads once for the host and adds
+// to the sandbox read-only for the later commands of the step. Without a build,
 // the step needs the CLI in the sandbox, and the error says so. dir is the
 // working directory of the step, or the root folder for a CLI that runs in
 // a folder of its own, where it sees no folder of the step. An error of a
 // run on a worker names the worker.
-func (s *Sandbox) AgentCLI(ctx context.Context, dir string, agent Agent) (_ string, err error) {
+func (s *Sandbox) AgentCLI(ctx context.Context, dir, binary string) (_ string, err error) {
 	defer func() { err = onWorker(s.run, err) }()
-	cmd, err := s.command(ctx, dir, owner.Access{}, []string{agent.Binary})
+	cmd, err := s.command(ctx, dir, owner.Access{}, []string{binary})
 	if err != nil {
 		return "", err
 	}
-	paths, libc, err := lookUp(cmd, agent.Binary)
+	paths, libc, err := lookUp(cmd, binary)
 	if err != nil {
-		return "", fmt.Errorf("look for %s in the sandbox: %w", agent.Binary, err)
+		return "", fmt.Errorf("look for %s in the sandbox: %w", binary, err)
 	}
 	if paths[0] != "" {
 		// The setup installed the CLI, or a folder that the step shares has it.
@@ -290,14 +281,14 @@ func (s *Sandbox) AgentCLI(ctx context.Context, dir string, agent Agent) (_ stri
 	if err := s.early.wait(ctx); err != nil {
 		return "", err
 	}
-	return s.addCLI(ctx, agent.Binary, agent.Release, libc)
+	return s.addCLI(ctx, binary, libc)
 }
 
-// addCLI holds for the step the build of release of the agent CLI binary
-// for its sandbox with libc, which lacks the CLI, adds it to the sandbox
-// for the later commands of the step, and returns its program.
-func (s *Sandbox) addCLI(ctx context.Context, binary string, release *agentcli.Release, libc agentcli.Libc) (string, error) {
-	cli, err := fetchCLI(ctx, s.host, s.namespace, binary, release, libc, s.log)
+// addCLI holds for the step the build of the agent CLI binary for its
+// sandbox with libc, which lacks the CLI, adds it to the sandbox for the
+// later commands of the step, and returns its program.
+func (s *Sandbox) addCLI(ctx context.Context, binary string, libc agentcli.Libc) (string, error) {
+	cli, err := fetchCLI(ctx, s.host, s.namespace, binary, libc, s.log)
 	if err != nil {
 		return "", err
 	}
@@ -308,31 +299,32 @@ func (s *Sandbox) addCLI(ctx context.Context, binary string, release *agentcli.R
 	return cli.Program, nil
 }
 
-// fetchEarly starts to download the build of agent for the sandbox that Dagu
-// makes from image, or returns nil for a sandbox that may not need it. Of no
-// image but sandbox.DefaultImage is it known before the pull that it lacks the
-// CLI, and which C library it has.
-func fetchEarly(ctx context.Context, host owner.Host, agent *Agent, image string, log io.Writer) *earlyCLI {
-	if agent == nil || agent.Release == nil || image != sandbox.DefaultImage {
+// fetchEarly starts to download the build of the agent CLI binary for the
+// sandbox that Dagu makes from image, or returns nil for a sandbox that may not
+// need it and for a CLI without a build. Of no image but sandbox.DefaultImage is
+// it known before the pull that it lacks the CLI, and which C library it has.
+func fetchEarly(ctx context.Context, host owner.Host, binary, image string, log io.Writer) *earlyCLI {
+	release := releaseOf(binary)
+	if release == nil || image != sandbox.DefaultImage {
 		return nil
 	}
-	build, ok := agent.Release.Build(goruntime.GOARCH, defaultImageLibc)
+	build, ok := release.Build(goruntime.GOARCH, defaultImageLibc)
 	if !ok {
 		return nil
 	}
 	return startEarlyCLI(ctx, func(ctx context.Context) {
 		// AgentCLI fetches the build when it is not in place, so its error
 		// tells of what lasts.
-		_ = owner.PrefetchCLI(ctx, host, agent.Binary, agent.Release.Version, build, log)
+		_ = owner.PrefetchCLI(ctx, host, binary, release.Version, build, log)
 	})
 }
 
-// fetchCLI returns the build of release of the agent CLI binary for a
-// sandbox of the namespace ns with libc that lacks the CLI, which Dagu
-// downloads once for host (Spec 117, "Agents"). log gets a line when the
-// download starts. Without such a build, the error says that the sandbox
-// needs the CLI.
-func fetchCLI(ctx context.Context, host owner.Host, ns owner.Namespace, binary string, release *agentcli.Release, libc agentcli.Libc, log io.Writer) (*clicache.Held, error) {
+// fetchCLI returns the build of the agent CLI binary for a sandbox of the
+// namespace ns with libc that lacks the CLI, which Dagu downloads once for
+// host (Spec 117, "Agents"). log gets a line when the download starts.
+// Without such a build, the error says that the sandbox needs the CLI.
+func fetchCLI(ctx context.Context, host owner.Host, ns owner.Namespace, binary string, libc agentcli.Libc, log io.Writer) (*clicache.Held, error) {
+	release := releaseOf(binary)
 	if release == nil {
 		return nil, fmt.Errorf("the CLI %q is not in the sandbox, and Dagu knows no Linux build of it that it could add; install it in the image or in the sandbox", binary)
 	}
@@ -448,7 +440,7 @@ func (s *ShellSandbox) addCLIs(ctx context.Context, libc agentcli.Libc, missing 
 		}
 	}
 	if missing != "" {
-		held, err := fetchCLI(ctx, s.host, s.namespace, missing, releaseOf(missing), libc, s.log)
+		held, err := fetchCLI(ctx, s.host, s.namespace, missing, libc, s.log)
 		if err != nil {
 			return nil, err
 		}

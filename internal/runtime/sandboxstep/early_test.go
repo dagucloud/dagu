@@ -22,19 +22,18 @@ import (
 // the default image, and does not hold the build, which the step may not need.
 func TestFetchEarly(t *testing.T) {
 	host := owner.Host{Dir: t.TempDir()}
-	claude := &Agent{Binary: "claude", Release: releaseOf("claude")}
-	build, ok := claude.Release.Build(goruntime.GOARCH, agentcli.LibcGNU)
+	build, ok := releaseOf("claude").Build(goruntime.GOARCH, agentcli.LibcGNU)
 	require.True(t, ok)
 	placeBuild(t, host, "claude", build)
-	fetch := func(agent *Agent, image string) *earlyCLI {
-		return fetchEarly(context.Background(), host, agent, image, io.Discard)
+	fetch := func(binary, image string) *earlyCLI {
+		return fetchEarly(context.Background(), host, binary, image, io.Discard)
 	}
 
-	require.Nil(t, fetch(claude, "alpine:3.22"))
-	require.Nil(t, fetch(nil, sandbox.DefaultImage))
-	require.Nil(t, fetch(&Agent{Binary: "omp"}, sandbox.DefaultImage))
+	require.Nil(t, fetch("claude", "alpine:3.22"))
+	require.Nil(t, fetch("", sandbox.DefaultImage))
+	require.Nil(t, fetch("omp", sandbox.DefaultImage))
 
-	early := fetch(claude, sandbox.DefaultImage)
+	early := fetch("claude", sandbox.DefaultImage)
 	require.NotNil(t, early)
 	require.NoError(t, early.wait(context.Background()))
 	require.True(t, removeBuild(t, host))

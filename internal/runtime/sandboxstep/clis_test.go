@@ -31,7 +31,7 @@ func TestHeldCLIs(t *testing.T) {
 	placeBuild(t, host, "claude", build)
 
 	step := &Sandbox{host: host, log: io.Discard}
-	program, err := step.addCLI(context.Background(), "claude", release, agentcli.LibcMusl)
+	program, err := step.addCLI(context.Background(), "claude", agentcli.LibcMusl)
 	require.NoError(t, err)
 	require.Equal(t, []string{filepath.Dir(program)}, step.tools)
 	shell := &ShellSandbox{host: host, log: io.Discard}

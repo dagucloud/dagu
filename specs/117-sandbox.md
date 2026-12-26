@@ -544,6 +544,11 @@ Claude Code, Codex, GitHub Copilot CLI, goose, and OpenCode. On Linux, a build
 shared read-only needs Linux 5.12 or later; on an older kernel the step fails and
 says so.
 
+The program decides, not the provider: an entry of
+[`harnesses`](067-harness.md) whose `binary` is `claude`, `codex`, `copilot`,
+`goose`, or `opencode` gets the build too. One whose `binary` is a path gets none,
+since it names a file of the sandbox.
+
 When Dagu makes a sandbox from `node:26`, the image of a sandbox without `image`,
 for a `harness.run` or `agent.run` step, it downloads the build of the step's first
 CLI while it pulls the image. That image has none of these CLIs. If the step then
