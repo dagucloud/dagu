@@ -67,6 +67,7 @@ func TestRun(t *testing.T) {
 	cmd.Env = []string{"PATH=/image", "HOME=/root", "PATH=/bin"}
 	cmd.Shares = []guest.Share{{Name: "1", Path: "/work"}}
 	cmd.Exclude = []string{"node_modules"}
+	cmd.GitConfig = "[user]\n\tname = Ann\n"
 	cmd.Stdin = strings.NewReader("input")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -78,6 +79,7 @@ func TestRun(t *testing.T) {
 		assert.Equal(t, wire.Start{
 			Args: []string{"cat", "-"}, Env: []string{"HOME=/root", "PATH=/bin"}, Dir: "/work",
 			Shares: []wire.Share{{Name: "1", Path: "/work"}}, Exclude: []string{"node_modules"},
+			GitConfig: "[user]\n\tname = Ann\n",
 		}, start)
 		assert.Equal(t, wire.Stdin("input"), init.read())
 		assert.Equal(t, wire.CloseStdin{}, init.read())

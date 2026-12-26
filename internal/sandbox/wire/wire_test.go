@@ -25,10 +25,11 @@ func TestMessagesRoundTrip(t *testing.T) {
 	fromHost := []wire.Message{
 		wire.Start{
 			Args: []string{"sh", "-c", "echo hi"}, Env: []string{"PATH=/bin"}, Dir: "/work",
-			Shares:   []wire.Share{{Name: "1", Path: "/work"}},
-			Exclude:  []string{"node_modules"},
-			Services: []int{1, 65535},
-			Terminal: &wire.TerminalSize{Rows: 24, Cols: 80},
+			Shares:    []wire.Share{{Name: "1", Path: "/work"}},
+			Exclude:   []string{"node_modules"},
+			Services:  []int{1, 65535},
+			Terminal:  &wire.TerminalSize{Rows: 24, Cols: 80},
+			GitConfig: "[user]\n\tname = \"Ann\"\n",
 		},
 		// Linux takes any bytes but NUL, and so does Start.
 		wire.Start{
@@ -202,14 +203,15 @@ func TestInitReaderRefuses(t *testing.T) {
 	require.NoError(t, wire.NewWriter(&valid).Write(wire.Start{Args: []string{"true"}, Dir: "/"}))
 	start, payload := valid.Bytes()[0], valid.Bytes()[5:]
 	for name, stream := range map[string][]byte{
-		// Six empty lists and strings, no terminal, and no setup.
-		"no command":                frame(start, make([]byte, 29)),
+		// Six empty lists and strings, no terminal, input, no setup, and no
+		// configuration of git.
+		"no command":                frame(start, make([]byte, 34)),
 		"a list over the payload":   frame(start, slices.Concat(binary.BigEndian.AppendUint32(nil, 1<<30), payload[4:])),
 		"a payload that ends early": frame(start, payload[:len(payload)-3]),
 		"bytes after the fields":    frame(start, slices.Concat(payload, []byte{0})),
-		"a terminal of no size":     frame(start, slices.Concat(payload[:len(payload)-5], []byte{1, 0, 0, 0, 0}, payload[len(payload)-4:])),
-		"a setup that is a path": frame(start, slices.Concat(payload[:len(payload)-4],
-			binary.BigEndian.AppendUint32(nil, 64), []byte(strings.Repeat("../", 21)+"x"))),
+		"a terminal of no size":     frame(start, slices.Concat(payload[:len(payload)-10], []byte{1, 0, 0, 0, 0}, payload[len(payload)-9:])),
+		"a setup that is a path": frame(start, slices.Concat(payload[:len(payload)-8],
+			binary.BigEndian.AppendUint32(nil, 64), []byte(strings.Repeat("../", 21)+"x"), payload[len(payload)-4:])),
 	} {
 		_, err := wire.NewInitReader(bytes.NewReader(stream)).Read()
 		assert.ErrorIs(t, err, wire.ErrProtocol, name)

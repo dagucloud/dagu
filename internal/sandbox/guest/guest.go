@@ -149,6 +149,10 @@ type Cmd struct {
 	// Terminal, if set, gives the command a terminal of this size, which is
 	// its standard input, output, and error. Stdout then gets all output.
 	Terminal *TerminalSize
+	// GitConfig, if not empty, is a configuration of git that ranks below
+	// every other one in the sandbox, for the command and those that start
+	// after it (Spec 117, "Git").
+	GitConfig string
 	// Stdin is the input of the command. When it is nil, the command reads
 	// /dev/null, as in os/exec, and a terminal gets the end of the input. A
 	// read that fails ends the input, and Wait reports the failure. Wait does
@@ -286,7 +290,7 @@ func (c *Cmd) start(ctx context.Context) error {
 	stopCommand, stopStart := context.AfterFunc(c.ctx, end), context.AfterFunc(ctx, end)
 	err := c.messages.Write(wire.Start{
 		Args: c.Args, Env: lastEntries(c.Env), Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude, Services: c.Services, Terminal: c.Terminal,
-		NoStdin: c.noStdin(), Setup: c.Setup,
+		NoStdin: c.noStdin(), Setup: c.Setup, GitConfig: c.GitConfig,
 	})
 	var m wire.Message
 	if err == nil {

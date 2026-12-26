@@ -44,6 +44,7 @@ type server struct {
 	// limits watches the limits of the VM on a Mac, and is nil in gVisor,
 	// whose host watches them.
 	limits *limits
+	git    *gitConfig
 }
 
 func newServer(dial func(wire.Kind) (net.Conn, error)) *server {
@@ -53,6 +54,7 @@ func newServer(dial func(wire.Kind) (net.Conn, error)) *server {
 		shares:    newShares(wire.ShareRoot, excludeRoot),
 		listeners: &listeners{set: map[*listener]struct{}{}},
 		setups:    newSetups(setupRoot),
+		git:       &gitConfig{root: "/"},
 	}
 }
 
@@ -173,6 +175,12 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 		}
 		// A setup that did not start passes the turn on when run returns.
 		defer func() { _ = turn.end(false) }()
+	}
+	if start.GitConfig != "" {
+		// A command whose configuration init cannot keep runs without it.
+		if err := s.git.keep(start.GitConfig); err != nil {
+			log.Printf("keep the configuration of git of the host: %v", err)
+		}
 	}
 	services, err := listenServices(s.dial, start.Services)
 	if err != nil {

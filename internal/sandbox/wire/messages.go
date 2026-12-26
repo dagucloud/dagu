@@ -151,6 +151,11 @@ type Start struct {
 	// sends Exit. A name that init cannot record leaves the setup to run
 	// again, and init sends SetupNotRecorded before Exit.
 	Setup string
+	// GitConfig, if not empty, is a configuration of git that ranks below
+	// every other one in the sandbox. Init keeps it before the command
+	// starts, for the command and those after it, in a file that
+	// /etc/gitconfig includes before its own values.
+	GitConfig string
 }
 
 // setupNameLength is the length of the name of a setup.
@@ -430,8 +435,8 @@ func reasonOf(code byte) (error, error) {
 // four bytes and its bytes, a list is its length in four bytes and its items,
 // a share is its name and its path, a service is its port in two bytes, the
 // terminal is a byte of 0 for none, or 1 and its rows and columns in two
-// bytes each, whether there is no input is a byte of 0 or 1, and the setup is
-// a string.
+// bytes each, whether there is no input is a byte of 0 or 1, and the setup
+// and the configuration of git are strings.
 func (m Start) encode() (msgType, []byte, error) {
 	if err := checkSetup(m.Setup); err != nil {
 		return 0, nil, err
@@ -461,6 +466,7 @@ func (m Start) encode() (msgType, []byte, error) {
 		p = append(p, 0)
 	}
 	p = appendString(p, m.Setup)
+	p = appendString(p, m.GitConfig)
 	if len(p) > maxStart {
 		return 0, nil, fmt.Errorf("the command, its environment, and its folders take %d bytes, over the limit of %d", len(p), maxStart)
 	}
@@ -481,6 +487,7 @@ func decodeStart(p []byte) (Message, error) {
 		m.NoStdin = noStdin[0] != 0
 	}
 	m.Setup = f.string()
+	m.GitConfig = f.string()
 	switch {
 	case f.err != nil:
 		return nil, f.err
