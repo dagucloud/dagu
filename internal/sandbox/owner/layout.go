@@ -47,9 +47,10 @@ import (
 //	runs/<run>/                 the sandboxes of a DAG run
 //	    run.lock                held shared by the process of the run
 //	    <settings>/             a sandbox of the run
-//	sign-ins/<namespace>/<cli>/ the credential with which a person signed
-//	                            the agent CLI cli in for the steps of a
-//	                            namespace, named as in named/, and its locks
+//	sign-ins/<namespace>/       the sign-ins of a namespace, named as in named/
+//	    <cli>/                  the credential with which a person signed
+//	                            the agent CLI cli in for the steps of the
+//	                            namespace, and its locks
 //	    <cli>.pending/<id>/     what the CLI writes while a person signs it
 //	                            in, until Dagu moves the credential to <cli>/
 //	running.lock                held while running/ and waiting/ change
