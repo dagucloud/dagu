@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -320,4 +322,15 @@ func login(ctx context.Context, t *testing.T, server *harness.Process, api strin
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// requireNoRunSandbox waits until the host of h holds no sandbox of a run,
+// such as that of a sign-in, which Dagu deletes once its CLI ended.
+func (h sandboxHost) requireNoRunSandbox(t *testing.T) {
+	t.Helper()
+	runs := filepath.Join(h.dataDir(), "sandboxes", "runs")
+	require.Eventually(t, func() bool {
+		left, err := os.ReadDir(runs)
+		return err == nil && len(left) == 0
+	}, ownerWait, 100*time.Millisecond, "a sandbox of a run is left on the host")
 }

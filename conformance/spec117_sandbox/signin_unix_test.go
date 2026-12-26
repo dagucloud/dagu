@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -97,15 +96,4 @@ func signIn(t *testing.T, data, ns, cli, name string) {
 	dir := filepath.Join(data, "sandboxes", "sign-ins", ns, cli)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(cli+" of the namespace\n"), 0o600))
-}
-
-// requireNoRunSandbox waits until the host of h holds no sandbox of a run,
-// such as that of a sign-in, which Dagu deletes once its CLI ended.
-func (h sandboxHost) requireNoRunSandbox(t *testing.T) {
-	t.Helper()
-	runs := filepath.Join(h.dataDir(), "sandboxes", "runs")
-	require.Eventually(t, func() bool {
-		left, err := os.ReadDir(runs)
-		return err == nil && len(left) == 0
-	}, ownerWait, 100*time.Millisecond, "a sandbox of a run is left on the host")
 }
