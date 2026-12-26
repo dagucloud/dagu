@@ -167,6 +167,29 @@ func TestClock(t *testing.T) {
 	assert.WithinRange(t, now, before.Add(-tolerance), after.Add(tolerance))
 }
 
+// TestKernelHelper checks that a program that the kernel starts, such as the
+// one that takes a core dump, which root of the sandbox chooses, has only the
+// capabilities of a command. With those of init, it could unmount what hides
+// an excluded folder of the Mac.
+func TestKernelHelper(t *testing.T) {
+	requireHost(t)
+	sb := open(t, named("kernel-helper"))
+	defer func() { _ = sb.Close() }()
+	command := mustSh(t, sb, "grep CapEff /proc/self/status")
+
+	mustSh(t, sb, `
+cat > /root/dump <<'EOF'
+#!/bin/sh
+grep CapEff /proc/self/status > /root/writing && mv /root/writing /root/capabilities
+EOF
+chmod +x /root/dump
+echo '|/root/dump' > /proc/sys/kernel/core_pattern
+sh -c 'kill -SEGV $$'
+for _ in $(seq 100); do test -e /root/capabilities && break; sleep 0.1; done`)
+
+	assert.Equal(t, command, mustSh(t, sb, "cat /root/capabilities"))
+}
+
 // TestHostSockets checks that a command cannot reach a process of the host
 // through a shared folder, by a Unix socket or a named pipe, whether it was
 // there when the folder was shared or came later. In the VM, a named pipe of
