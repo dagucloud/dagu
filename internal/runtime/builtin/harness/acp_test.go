@@ -30,6 +30,10 @@ import (
 // acpTestStreamChunks is how many text chunks the stream fixture mode emits.
 const acpTestStreamChunks = 50
 
+// acpTestProcessWait bounds each wait on a test agent process, which can
+// start or stop slowly on a busy runner.
+const acpTestProcessWait = 30 * time.Second
+
 // TestACPAgent provides an independent JSON-RPC peer to check SDK wire behavior.
 func TestACPAgent(_ *testing.T) {
 	marker := -1
@@ -711,12 +715,12 @@ func TestACPStopDuringSetup(t *testing.T) {
 	require.Eventually(t, func() bool {
 		_, err := os.Stat(filepath.Join(e.workDir, "loading"))
 		return err == nil
-	}, 30*time.Second, 10*time.Millisecond)
+	}, acpTestProcessWait, 10*time.Millisecond)
 	require.NoError(t, e.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)))
 	select {
 	case err := <-done:
 		require.Error(t, err)
-	case <-time.After(30 * time.Second):
+	case <-time.After(acpTestProcessWait):
 		t.Fatal("ACP setup did not stop")
 	}
 	require.NoFileExists(t, filepath.Join(e.workDir, "prompted"))
@@ -752,12 +756,12 @@ func TestACPSessionCancel(t *testing.T) {
 	require.Eventually(t, func() bool {
 		_, err := os.Stat(filepath.Join(e.workDir, "prompted"))
 		return err == nil
-	}, 30*time.Second, 10*time.Millisecond)
+	}, acpTestProcessWait, 10*time.Millisecond)
 	require.NoError(t, e.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)))
 	select {
 	case err := <-done:
 		require.ErrorIs(t, err, context.Canceled)
-	case <-time.After(30 * time.Second):
+	case <-time.After(acpTestProcessWait):
 		t.Fatal("ACP process did not stop")
 	}
 	require.FileExists(t, filepath.Join(e.workDir, "loaded"))
@@ -912,13 +916,13 @@ func TestACPStop(t *testing.T) {
 			require.Eventually(t, func() bool {
 				_, err := os.Stat(filepath.Join(e.workDir, "prompted"))
 				return err == nil
-			}, 30*time.Second, 10*time.Millisecond)
+			}, acpTestProcessWait, 10*time.Millisecond)
 			require.NoError(t, e.Stop(tc.intent))
 			select {
 			case err := <-done:
 				require.ErrorIs(t, err, context.Canceled)
 				require.Equal(t, tc.exitCode, e.ExitCode())
-			case <-time.After(30 * time.Second):
+			case <-time.After(acpTestProcessWait):
 				t.Fatal("ACP process did not stop")
 			}
 			if tc.graceful {
