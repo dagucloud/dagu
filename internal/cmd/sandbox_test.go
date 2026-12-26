@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
@@ -223,13 +226,63 @@ func TestSandboxCommands(t *testing.T) {
 	}
 }
 
+// ls says why the kept files of a stopped sandbox may lack changes that
+// steps made, as after a save that failed.
+func TestSandboxLsUnsaved(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no sandbox exists on Windows")
+	}
+	t.Parallel()
+	h := newNamespacesHome(t, false)
+	box := filepath.Join(h.home, "data", "sandboxes", "named", "default", "dev")
+	require.NoError(t, os.MkdirAll(box, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(box, "settings.json"), []byte(`{"image":"alpine"}`), 0o600))
+	why := "save the files of the sandbox: no space left on device"
+	require.NoError(t, os.WriteFile(filepath.Join(box, "unsaved"), []byte(why), 0o600))
+	commands := []*cobra.Command{Sandbox()}
+
+	stdout, _, err := h.runDagu(t, commands, "sandbox", "ls")
+	require.NoError(t, err)
+	assert.Equal(t, "NAME  STATE    IMAGE   SIZE  LAST USED\n"+
+		"dev   stopped  alpine  -     -\n"+
+		"\nThe kept files of dev may lack changes that steps made: "+why+".\n", stdout)
+	stdout, _, err = h.runDagu(t, commands, "sandbox", "ls", "--json")
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"name": "dev", "state": "stopped", "image": "alpine", "digest": "", "kept": false, "uses": [], "unsaved": "`+why+`"}]`, stdout)
+}
+
+// dagu sandbox stop and rm wait until the sandbox ended, and say why they
+// wait once that takes a moment.
+func TestAwaitSandboxEnd(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var log bytes.Buffer
+		require.NoError(t, awaitSandboxEnd(t.Context(), endingAfter(0), &log, "Sandbox dev saves its files and stops."))
+		assert.Empty(t, log.String())
+		require.NoError(t, awaitSandboxEnd(t.Context(), endingAfter(time.Minute), &log, "Sandbox dev saves its files and stops."))
+		assert.Equal(t, "Sandbox dev saves its files and stops.\n", log.String())
+	})
+}
+
+// endingAfter is the end of a sandbox that comes after its time.
+type endingAfter time.Duration
+
+func (e endingAfter) Wait(ctx context.Context) error {
+	select {
+	case <-time.After(time.Duration(e)):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // makeSandbox makes the folder of a stopped sandbox name of the namespace
 // ns, other than the default one, in the home of h, and returns it.
 func makeSandbox(t *testing.T, h namespacesHome, ns owner.Namespace, name string) string {
 	t.Helper()
 	box := filepath.Join(h.home, "data", "sandboxes", "named", ns.ID, name)
 	require.NoError(t, os.MkdirAll(box, 0o700))
-	record := fmt.Sprintf(`{"settings":{"image":"alpine"},"namespace":%q,"remoteNamespace":%t}`, ns.Name, ns.Remote)
+	record := fmt.Sprintf(`{"image":"alpine","namespace":%q,"remoteNamespace":%t}`, ns.Name, ns.Remote)
 	require.NoError(t, os.WriteFile(filepath.Join(box, "settings.json"), []byte(record), 0o600))
 	return box
 }

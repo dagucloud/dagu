@@ -69,6 +69,7 @@ import {
   sandboxPath,
   targetOf,
   useCreateSandbox,
+  useSandboxes,
 } from './paths';
 import { type PendingAction, SandboxActionDialog } from './SandboxActionDialog';
 import { SignIns } from './SignIns';
@@ -77,6 +78,7 @@ import {
   NamespaceBadge,
   SandboxUses,
   StateBadge,
+  UnsavedBadge,
 } from './SandboxFacts';
 
 type Sandbox = components['schemas']['Sandbox'];
@@ -92,10 +94,11 @@ export const FIRST_SANDBOX_YAML = `steps:
  * to run one, and makes, stops, and deletes them. While workers manage the
  * sandboxes of their hosts too, it lists those of each host apart: those of
  * the server show at once, and those of a worker when it answers. It reads
- * them when it opens, when the user refreshes, and after a stop or a
- * deletion, and never polls. On a host where Dagu never starts a sandbox, it
- * offers neither a new sandbox nor the YAML of a first one. Below, it
- * lists the sign-ins of agent CLIs of the selected namespace on each host.
+ * them when it opens, when the user refreshes, after a stop or a deletion,
+ * and every few seconds while one of them stops, and polls never otherwise.
+ * On a host where Dagu never starts a sandbox, it offers neither a new
+ * sandbox nor the YAML of a first one. Below, it lists the sign-ins of
+ * agent CLIs of the selected namespace on each host.
  */
 export default function SandboxesPage(): React.ReactElement {
   const { t, ts } = useI18n();
@@ -122,7 +125,7 @@ export default function SandboxesPage(): React.ReactElement {
   }, [setTitle, t]);
 
   const query = { params: { query: { remoteNode } } };
-  const list = useQuery('/sandboxes', query);
+  const list = useSandboxes(query);
   const check = useQuery('/sandboxes/check', query);
   const sandboxes = list.data?.sandboxes ?? [];
   const supported = useHostSupported(remoteNode, '', check.data?.supported);
@@ -349,8 +352,7 @@ function HostRows({
 }): React.ReactElement {
   const { ts } = useI18n();
   const id = hostID(host);
-  const list = useQuery(
-    '/sandboxes',
+  const list = useSandboxes(
     host.connected
       ? { params: { query: sandboxesQuery(props.remoteNode, id) } }
       : null,
@@ -560,7 +562,10 @@ function SandboxRow({
         </TableCell>
       )}
       <TableCell>
-        <StateBadge sandbox={sandbox} />
+        <div className="flex flex-col items-start gap-1">
+          <StateBadge sandbox={sandbox} />
+          <UnsavedBadge sandbox={sandbox} />
+        </div>
       </TableCell>
       <TableCell className="whitespace-normal">
         <span className="break-words font-mono" title={sandbox.digest}>

@@ -26,9 +26,9 @@ import (
 //	session: notes, then the shares, or an error. The connection then
 //	         carries the session of package wire, which the owner relays.
 //	stop:    stopped, with what uses the sandbox, which the owner then
-//	         leaves as it is; or stopping, before the owner stops
-//	         anything, and then stopped or an error once the owner
-//	         stopped the sandbox and ended.
+//	         leaves as it is, or with missing, once the owner ended; or
+//	         stopping, once the owner agreed, and then stopped or an
+//	         error once it stopped the sandbox and ended.
 const maxFrame = 1 << 20
 
 // request is the first frame of a connection to the owner.
@@ -100,8 +100,9 @@ type reply struct {
 	Retired bool `json:"retired,omitempty"`
 	// Shares accepts a session, with the shares of its command.
 	Shares *[]wire.Share `json:"shares,omitempty"`
-	// Stopping tells that the owner stops the sandbox, since the client
-	// still waits, and tells next how the stop went.
+	// Stopping tells that the owner agreed to stop the sandbox, which it
+	// then does whatever the client does, and tells next how the stop
+	// went.
 	Stopping bool `json:"stopping,omitempty"`
 	// Stopped answers a stop request.
 	Stopped *stopped `json:"stopped,omitempty"`

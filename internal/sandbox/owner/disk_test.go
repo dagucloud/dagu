@@ -265,10 +265,8 @@ func TestMeasureRunning(t *testing.T) {
 		n, err := size()
 		return err == nil && n >= 100*mib
 	}, 5*time.Second, 10*time.Millisecond)
-	require.NoError(t, conn.Close())
-	stopped := make(chan error, 1)
-	o.do(func() { stopped <- o.stop() })
-	require.NoError(t, receive(t, stopped))
+	require.NoError(t, (&Sandbox{lease: conn}).Close())
+	require.NoError(t, StopAndWait(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web"))
 	n, err := size()
 	require.NoError(t, err)
 	assert.Less(t, n, int64(100*mib))
@@ -335,7 +333,8 @@ func addKeptBox(t *testing.T, host string, ns Namespace, name string, d digest.D
 func writeBox(t *testing.T, dir, ns string, d digest.Digest, size int64, used time.Time) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(dir, dirMode))
-	data, err := json.Marshal(record{Settings: testSettings(), Digest: d, Namespace: ns})
+	set := testSettings()
+	data, err := json.Marshal(record{Image: set.Image, Digest: d, Settings: &set, Namespace: ns})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, settingsFile), data, fileMode))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, sizeFile), []byte(strconv.FormatInt(size, 10)), fileMode))

@@ -37,12 +37,14 @@ import (
 )
 
 // fakeSandboxHost is a host with the sandboxes of sandboxes, of which the
-// one called busy is in use. Like a file system that ignores case, as on
+// one called busy is in use, and the one called slow agrees to a stop or a
+// deletion that ends with slow. Like a file system that ignores case, as on
 // macOS, a stop or a deletion finds a sandbox by any spelling of its name.
 // Its agent CLIs are claude and codex, which have a sign-in for
 // the namespaces that signedIn gives, by the key of namespaceKey.
 type fakeSandboxHost struct {
 	sandboxes []owner.Info
+	slow      *heldEnding
 
 	mu sync.Mutex
 	// actions has "stop namespace/name", "delete namespace/name", or "sign
@@ -53,7 +55,7 @@ type fakeSandboxHost struct {
 }
 
 func newFakeSandboxHost(sandboxes ...owner.Info) *fakeSandboxHost {
-	return &fakeSandboxHost{sandboxes: sandboxes}
+	return &fakeSandboxHost{sandboxes: sandboxes, slow: newHeldEnding()}
 }
 
 // serverHostID is the ID of the folder of the sandboxes of the server.
@@ -65,27 +67,57 @@ func (h *fakeSandboxHost) List(context.Context) ([]owner.Info, error) {
 	return slices.Clone(h.sandboxes), nil
 }
 
-func (h *fakeSandboxHost) Stop(_ context.Context, ns owner.Namespace, name string) error {
+func (h *fakeSandboxHost) Stop(_ context.Context, ns owner.Namespace, name string) (owner.Ending, error) {
 	return h.act("stop", ns, name)
 }
 
-func (h *fakeSandboxHost) Delete(_ context.Context, ns owner.Namespace, name string) error {
+func (h *fakeSandboxHost) Delete(_ context.Context, ns owner.Namespace, name string) (owner.Ending, error) {
 	return h.act("delete", ns, name)
 }
 
-func (h *fakeSandboxHost) act(action string, ns owner.Namespace, name string) error {
+func (h *fakeSandboxHost) act(action string, ns owner.Namespace, name string) (owner.Ending, error) {
 	if !slices.ContainsFunc(h.sandboxes, func(s owner.Info) bool {
 		return s.Namespace == ns && strings.EqualFold(s.Name, name)
 	}) {
-		return owner.ErrNotFound
+		return nil, owner.ErrNotFound
 	}
 	if name == "busy" {
-		return fmt.Errorf("%w: a step of etl runs in it", owner.ErrInUse)
+		return nil, fmt.Errorf("%w: a step of etl runs in it", owner.ErrInUse)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.actions = append(h.actions, action+" "+namespaceKey(ns)+"/"+name)
-	return nil
+	if name == "slow" {
+		return h.slow, nil
+	}
+	ended := newHeldEnding()
+	ended.end(nil)
+	return ended, nil
+}
+
+// heldEnding is an end of a sandbox that comes once end is called.
+type heldEnding struct {
+	done chan struct{}
+	err  error
+}
+
+func newHeldEnding() *heldEnding {
+	return &heldEnding{done: make(chan struct{})}
+}
+
+// end ends it with err.
+func (e *heldEnding) end(err error) {
+	e.err = err
+	close(e.done)
+}
+
+func (e *heldEnding) Wait(ctx context.Context) error {
+	select {
+	case <-e.done:
+		return e.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // namespaceKey names ns as actions of fakeSandboxHost do.
@@ -172,33 +204,38 @@ func TestSandboxes_NoHost(t *testing.T) {
 // The list shows each sandbox, by name, the host check says what is missing
 // and how to add it, a viewer may only look, an operator may stop, and only
 // an admin may delete. A sandbox in use or missing refuses either, and no
-// one stops a sandbox while the server does not let DAGs run. The audit log
-// records each stop and deletion.
+// one stops a sandbox while the server does not let DAGs run. A stop or a
+// deletion answers 204 once it ended, and 202 while it goes on past the
+// wait. The audit log records each stop and deletion that the sandbox
+// agreed to.
 func TestSandboxes_Actions(t *testing.T) {
 	t.Parallel()
 	lastUsed := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	unsaved := "save the files of the sandbox: no space left on device"
 	host := newFakeSandboxHost(
 		owner.Info{
 			Namespace: owner.Namespace{Name: "default"}, Name: "dev", State: owner.StateRunning, Image: "ubuntu:24.04", Digest: "sha256:abc",
 			Size: 2048, LastUsed: lastUsed, Kept: true,
 			Uses: []owner.Use{{DAG: "etl", Run: ir.DAGRunRef{Name: "etl", ID: "run-1"}, Step: "build"}},
 		},
-		owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "busy", Image: "alpine", Digest: "sha256:def"},
+		owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "busy", State: owner.StateStopped, Image: "alpine", Digest: "sha256:def", Unsaved: unsaved},
+		owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "slow", State: owner.StateStopping, Image: "alpine", Digest: "sha256:def"},
 	)
 	server := setupBuiltinAuthServerWith(t,
 		test.WithConfigMutator(func(cfg *config.Config) { cfg.Server.Audit.Enabled = true }),
-		test.WithServerOptions(frontend.WithSandboxHost(host)))
+		test.WithServerOptions(frontend.WithSandboxHost(host), frontend.WithAPIOption(localapi.WithSandboxEndWaitForTest(50*time.Millisecond))))
 	admin := getAdminToken(t, server)
 	viewer := createAPIKeyForRole(t, server, admin, "viewer", api.UserRoleViewer)
 	operator := createAPIKeyForRole(t, server, admin, "operator", api.UserRoleOperator)
 
 	assert.Equal(t, []api.Sandbox{
-		{Namespace: "default", Name: "busy", State: api.SandboxStateStopped, Image: "alpine", Digest: "sha256:def", Uses: []api.SandboxUse{}},
+		{Namespace: "default", Name: "busy", State: api.SandboxStateStopped, Image: "alpine", Digest: "sha256:def", Uses: []api.SandboxUse{}, Unsaved: &unsaved},
 		{
 			Namespace: "default", Name: "dev", State: api.SandboxStateRunning, Image: "ubuntu:24.04", Digest: "sha256:abc",
 			Size: 2048, LastUsed: &lastUsed, Kept: true,
 			Uses: []api.SandboxUse{{DagName: "etl", DagRunName: "etl", DagRunId: "run-1", StepName: "build"}},
 		},
+		{Namespace: "default", Name: "slow", State: api.SandboxStateStopping, Image: "alpine", Digest: "sha256:def", Uses: []api.SandboxUse{}},
 	}, listedSandboxes(t, server, viewer))
 
 	resp := server.Client().Get("/api/v1/sandboxes/check").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t)
@@ -215,12 +252,15 @@ func TestSandboxes_Actions(t *testing.T) {
 	server.Client().Delete("/api/v1/sandboxes/default/gone").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
 	server.Client().Delete("/api/v1/sandboxes/default/Bad_Name").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
 	server.Client().Delete("/api/v1/sandboxes/default/dev").WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
+	server.Client().Post("/api/v1/sandboxes/default/slow/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusAccepted).Send(t)
+	server.Client().Delete("/api/v1/sandboxes/default/slow").WithBearerToken(admin).ExpectStatus(http.StatusAccepted).Send(t)
+	host.slow.end(nil)
 	// Every sandbox is in the default namespace while namespaces are off.
 	server.Client().Delete("/api/v1/sandboxes/payments/dev").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
 	server.Config.Server.Permissions[config.PermissionRunDAGs] = false
 	server.Client().Post("/api/v1/sandboxes/default/dev/stop", nil).WithBearerToken(admin).ExpectStatus(http.StatusForbidden).Send(t)
 
-	assert.Equal(t, []string{"stop default/dev", "delete default/dev"}, host.done())
+	assert.Equal(t, []string{"stop default/dev", "delete default/dev", "stop default/slow", "delete default/slow"}, host.done())
 
 	var logs api.AuditLogsResponse
 	server.Client().Get("/api/v1/audit?category=sandbox").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
@@ -233,7 +273,89 @@ func TestSandboxes_Actions(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(*entry.Details), &details))
 		audited = append(audited, entry.Action+" "+details.Sandbox)
 	}
-	assert.ElementsMatch(t, []string{"sandbox_stop dev", "sandbox_delete dev"}, audited)
+	assert.ElementsMatch(t, []string{"sandbox_stop dev", "sandbox_delete dev", "sandbox_stop slow", "sandbox_delete slow"}, audited)
+}
+
+// A deletion goes on after its answer 202, and the log of the server has
+// the error of an end that fails then, which no caller hears.
+func TestSandboxes_EndAfterAnswer(t *testing.T) {
+	t.Parallel()
+	host := newFakeSandboxHost(owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "slow", State: owner.StateStopped})
+	server := setupBuiltinAuthServerWith(t, test.WithCaptureLoggingOutput(),
+		test.WithServerOptions(frontend.WithSandboxHost(host), frontend.WithAPIOption(localapi.WithSandboxEndWaitForTest(50*time.Millisecond))))
+	admin := getAdminToken(t, server)
+
+	server.Client().Delete("/api/v1/sandboxes/default/slow").WithBearerToken(admin).ExpectStatus(http.StatusAccepted).Send(t)
+	host.slow.end(errors.New("remove the files of the deleted sandbox: permission denied"))
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		var failed []string
+		for line := range strings.Lines(server.LoggingOutput.String()) {
+			if strings.Contains(line, "level=ERROR") {
+				failed = append(failed, line)
+			}
+		}
+		if assert.Len(c, failed, 1) {
+			assert.Contains(c, failed[0], `msg="A stop or a deletion of a sandbox failed after its caller stopped waiting" operation=sandbox_delete namespace=default name=slow err="remove the files of the deleted sandbox: permission denied"`)
+		}
+	}, 5*time.Second, 20*time.Millisecond)
+}
+
+// heldHost is a host whose sandboxes agree to a stop once release closes,
+// and that closes held when a stop waits for it.
+type heldHost struct {
+	*fakeSandboxHost
+	held, release chan struct{}
+}
+
+func (h heldHost) Stop(ctx context.Context, ns owner.Namespace, name string) (owner.Ending, error) {
+	close(h.held)
+	<-h.release
+	return h.fakeSandboxHost.Stop(ctx, ns, name)
+}
+
+// A stop that the sandbox agrees to after its caller left happens, and the
+// audit log has it.
+func TestSandboxes_CallerLeft(t *testing.T) {
+	t.Parallel()
+	host := heldHost{
+		fakeSandboxHost: newFakeSandboxHost(owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "dev", State: owner.StateRunning}),
+		held:            make(chan struct{}),
+		release:         make(chan struct{}),
+	}
+	server := setupBuiltinAuthServerWith(t,
+		test.WithConfigMutator(func(cfg *config.Config) { cfg.Server.Audit.Enabled = true }),
+		test.WithServerOptions(frontend.WithSandboxHost(host)))
+	admin := getAdminToken(t, server)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	url := fmt.Sprintf("http://%s:%d/api/v1/sandboxes/default/dev/stop", server.Config.Server.Host, server.Config.Server.Port)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+admin)
+	left := make(chan error, 1)
+	go func() {
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		left <- err
+	}()
+	<-host.held
+	cancel()
+	require.ErrorIs(t, <-left, context.Canceled)
+	close(host.release)
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		var logs api.AuditLogsResponse
+		server.Client().Get("/api/v1/audit?category=sandbox").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
+		var actions []string
+		for _, entry := range logs.Entries {
+			actions = append(actions, entry.Action)
+		}
+		assert.Equal(c, []string{"sandbox_stop"}, actions)
+	}, 5*time.Second, 20*time.Millisecond)
+	assert.Equal(t, []string{"stop default/dev"}, host.done())
 }
 
 // The host check fails, rather than lists a need, when it cannot tell what
@@ -536,12 +658,24 @@ func (w fakeWorkerSandboxes) Host(_ context.Context, id string) (localapi.Sandbo
 	return host, "worker-of-" + id, nil
 }
 
-// lostAnswerHost is a host whose answer to a deletion is lost.
+// lostAnswerHost is a host whose answer to a deletion is lost, and whose
+// answer of how a stop ended is lost after the sandbox agreed.
 type lostAnswerHost struct{ *fakeSandboxHost }
 
-func (lostAnswerHost) Delete(context.Context, owner.Namespace, string) error {
-	return fmt.Errorf("%w worker-of-lost: connection reset", localapi.ErrSandboxAnswerLost)
+var errAnswerLost = fmt.Errorf("%w worker-of-lost: connection reset", localapi.ErrSandboxAnswerLost)
+
+func (lostAnswerHost) Stop(context.Context, owner.Namespace, string) (owner.Ending, error) {
+	return lostEnding{}, nil
 }
+
+func (lostAnswerHost) Delete(context.Context, owner.Namespace, string) (owner.Ending, error) {
+	return nil, errAnswerLost
+}
+
+// lostEnding is an end whose answer is lost.
+type lostEnding struct{}
+
+func (lostEnding) Wait(context.Context) error { return errAnswerLost }
 
 // The hosts list the host of the server first, then those of workers, and
 // a host of workers that share the folder of the server is the server's.
@@ -553,7 +687,8 @@ func (lostAnswerHost) Delete(context.Context, owner.Namespace, string) error {
 // worker that does not answer, a host whose workers are not connected, an
 // answer that is lost, and a host that no worker reports each fail as
 // such. The audit log has a deletion whose answer was lost, whose outcome
-// is unknown.
+// is unknown. A stop that the sandbox agreed to answers 202 when the answer
+// of its end is lost or does not come within the wait.
 func TestSandboxes_Workers(t *testing.T) {
 	t.Parallel()
 	server := newFakeSandboxHost()
@@ -570,7 +705,8 @@ func TestSandboxes_Workers(t *testing.T) {
 	}
 	srv, admin := setupNamespaceDAGsServerWith(t, func(cfg *config.Config) {
 		cfg.Server.Audit.Enabled = true
-	}, test.WithServerOptions(frontend.WithSandboxHost(server), frontend.WithAPIOption(localapi.WithWorkerSandboxes(workers))))
+	}, test.WithServerOptions(frontend.WithSandboxHost(server), frontend.WithAPIOption(localapi.WithWorkerSandboxes(workers)),
+		frontend.WithAPIOption(localapi.WithSandboxEndWaitForTest(50*time.Millisecond))))
 	registered, err := namespaceregistry.New(srv.Config.Paths.DataDir).Get(srv.Context, "payments")
 	require.NoError(t, err)
 	payments := owner.Namespace{ID: registered.ID, Name: registered.Name}
@@ -579,6 +715,7 @@ func TestSandboxes_Workers(t *testing.T) {
 	worker.sandboxes = []owner.Info{
 		{Namespace: payments, Name: "dev"},
 		{Namespace: payments, Name: "busy"},
+		{Namespace: payments, Name: "slow"},
 		{Namespace: deleted, Name: "dev"},
 		{Namespace: hostOnly, Name: "dev"},
 	}
@@ -619,21 +756,26 @@ func TestSandboxes_Workers(t *testing.T) {
 		"ops/dev of the deleted namespace " + deleted.ID,
 		"payments/busy",
 		"payments/dev",
+		"payments/slow",
 	}, list(admin))
-	assert.Equal(t, []string{"payments/busy", "payments/dev"}, list(viewer))
+	assert.Equal(t, []string{"payments/busy", "payments/dev", "payments/slow"}, list(viewer))
 
 	resp := srv.Client().Post("/api/v1/sandboxes/payments/busy/stop?host=gpu", nil).WithBearerToken(operator).ExpectStatus(http.StatusConflict).Send(t)
 	assert.Contains(t, resp.Body, "a step of etl runs in it")
 	srv.Client().Post("/api/v1/sandboxes/payments/dev/stop?host=gpu", nil).WithBearerToken(operator).ExpectStatus(http.StatusNoContent).Send(t)
 	srv.Client().Post("/api/v1/sandboxes/"+hostOnly.ID+"/dev/stop?host=gpu", nil).WithBearerToken(operator).ExpectStatus(http.StatusNotFound).Send(t)
 	srv.Client().Delete("/api/v1/sandboxes/" + hostOnly.ID + "/dev?host=gpu").WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
-	assert.Equal(t, []string{"stop " + namespaceKey(payments) + "/dev", "delete " + namespaceKey(hostOnly) + "/dev"}, worker.done())
+	srv.Client().Post("/api/v1/sandboxes/payments/slow/stop?host=gpu", nil).WithBearerToken(operator).ExpectStatus(http.StatusAccepted).Send(t)
+	assert.Equal(t, []string{
+		"stop " + namespaceKey(payments) + "/dev", "delete " + namespaceKey(hostOnly) + "/dev", "stop " + namespaceKey(payments) + "/slow",
+	}, worker.done())
 	assert.Empty(t, server.done())
 
 	srv.Client().Get("/api/v1/sandboxes?host=silent").WithBearerToken(admin).ExpectStatus(http.StatusGatewayTimeout).Send(t)
 	srv.Client().Get("/api/v1/sandboxes/check?host=silent").WithBearerToken(admin).ExpectStatus(http.StatusGatewayTimeout).Send(t)
 	srv.Client().Get("/api/v1/sandboxes?host=offline").WithBearerToken(admin).ExpectStatus(http.StatusServiceUnavailable).Send(t)
 	srv.Client().Delete("/api/v1/sandboxes/default/dev?host=lost").WithBearerToken(admin).ExpectStatus(http.StatusBadGateway).Send(t)
+	srv.Client().Post("/api/v1/sandboxes/default/dev/stop?host=lost", nil).WithBearerToken(admin).ExpectStatus(http.StatusAccepted).Send(t)
 	srv.Client().Get("/api/v1/sandboxes?host=gone").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
 
 	var logs api.AuditLogsResponse
@@ -650,7 +792,9 @@ func TestSandboxes_Workers(t *testing.T) {
 	assert.ElementsMatch(t, []string{
 		"sandbox_stop dev on gpu by worker-of-gpu",
 		"sandbox_delete dev on gpu by worker-of-gpu",
+		"sandbox_stop slow on gpu by worker-of-gpu",
 		"sandbox_delete dev on lost by worker-of-lost unknown",
+		"sandbox_stop dev on lost by worker-of-lost",
 	}, audited)
 }
 

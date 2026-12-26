@@ -60,6 +60,30 @@ func TestStartAfterDiscard(t *testing.T) {
 	}
 }
 
+// TestFailedGrowKeepsDisk checks that a start that grows the disk and then
+// fails leaves the disk as it was, which the settings of the last start
+// still start: the disk grows on a clone, which replaces it only once the
+// VM started. It starts no VM.
+func TestFailedGrowKeepsDisk(t *testing.T) {
+	const size = 256 << 20
+	dir := t.TempDir()
+	sb, err := os.ReadFile("testdata/superblock.bin")
+	require.NoError(t, err)
+	f, err := os.Create(filepath.Join(dir, diskFile))
+	require.NoError(t, err)
+	require.NoError(t, f.Truncate(size))
+	_, err = f.WriteAt(sb, superblockOffset)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	_, err = Start(context.Background(), Config{Programs: failingPrograms(t), Dir: dir, CPUs: 1, Memory: 64 << 20, Disk: 2 * size, Log: io.Discard})
+	require.ErrorContains(t, err, "no VM here")
+	info, err := os.Stat(filepath.Join(dir, diskFile))
+	require.NoError(t, err)
+	assert.Equal(t, int64(size), info.Size())
+	assert.NoFileExists(t, filepath.Join(dir, grownDiskFile))
+}
+
 // failingPrograms opens programs that this build pins until the test ends,
 // whose helper fails at once and says "no VM here".
 func failingPrograms(t *testing.T) *Opened {

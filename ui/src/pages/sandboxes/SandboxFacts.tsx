@@ -11,17 +11,50 @@ import { namespaceLink } from '@/lib/namespace';
 
 type Sandbox = components['schemas']['Sandbox'];
 
-/** Whether the sandbox runs or is stopped. */
+/** Whether the sandbox runs, stops, or is stopped. */
 export function StateBadge({
   sandbox,
 }: {
   sandbox: Sandbox;
 }): React.ReactElement {
   const { ts } = useI18n();
-  const running = sandbox.state === SandboxState.running;
+  switch (sandbox.state) {
+    case SandboxState.running:
+      return <Badge variant="success">{ts('Running')}</Badge>;
+    case SandboxState.stopping:
+      return (
+        <Badge
+          variant="info"
+          title={ts('It saves its files and stops, which can take minutes.')}
+        >
+          {ts('Stopping')}
+        </Badge>
+      );
+    case SandboxState.stopped:
+      return <Badge>{ts('Stopped')}</Badge>;
+  }
+}
+
+/**
+ * Marks a stopped sandbox whose kept files may lack changes that steps
+ * made, as after a save that failed, with why.
+ */
+export function UnsavedBadge({
+  sandbox,
+}: {
+  sandbox: Sandbox;
+}): React.ReactElement | null {
+  const { ts } = useI18n();
+  if (!sandbox.unsaved) return null;
   return (
-    <Badge variant={running ? 'success' : 'default'}>
-      {running ? ts('Running') : ts('Stopped')}
+    <Badge
+      variant="warning"
+      size="sm"
+      title={ts('Its kept files may lack changes that steps made: {reason}', {
+        reason: sandbox.unsaved,
+      })}
+    >
+      {ts('May lack changes')}
     </Badge>
   );
 }

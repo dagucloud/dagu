@@ -319,12 +319,18 @@ Rules:
 
 - `stop_sandbox` and `delete_sandbox` do what stop and delete of the REST API
   do, with the same rights ([Spec 117](117-sandbox.md) §UI and REST API), and
-  each that was done is in the audit log as there.
+  each that Dagu agreed to is in the audit log as there. `ended` is false
+  when Dagu did not see the sandbox end within 10 seconds, or the answer of
+  the worker that it ended was lost. The stop or the deletion goes on, or
+  ended unseen, as [Spec 117](117-sandbox.md) §Life of a Sandbox says:
+  `dagu_read` `target=sandboxes` shows the sandbox of a stop as stopping
+  until it stopped, and then `unsaved` if its save failed, and a deleted
+  sandbox is no longer listed once Dagu removed its record.
 - A sandbox that a step or a shell uses fails with `conflict`, and nothing
   changes.
 - On the host of a worker, a call that the worker did not take, or whose
-  answer was lost, fails with `resource_unavailable`, and `message` says
-  which. The outcome of a lost answer is unknown.
+  answer whether Dagu agreed was lost, fails with `resource_unavailable`, and
+  `message` says which. The outcome of such a lost answer is unknown.
 
 ### Upgrade
 
@@ -385,8 +391,8 @@ Structured output rules:
   `upgrade`, the upgrade state that `dagu_read` `target=upgrade` returns,
   as it is when the call returns: usually `state` `downloading`, or
   `failed` when the upgrade already failed. The output of `stop_sandbox` and
-  `delete_sandbox` has `action`, `name`, `references`, and `host` when the
-  input has it.
+  `delete_sandbox` has `action`, `name`, `ended`, `references`, and `host`
+  when the input has it.
 - When a run is identified, output has `runUri` and `logsUri` with canonical
   `dagu://runs/...` URIs.
 - Without `wait`, execution output for an identified run has `subscribe`

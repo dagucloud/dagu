@@ -4,6 +4,7 @@
 package owner
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -46,4 +47,24 @@ func LeaseAsBuild(host Host, dir, build string, sb ir.Sandbox) (bool, error) {
 		return false, errors.New(rep.Error)
 	}
 	return rep.Retired, nil
+}
+
+// StopAndWait stops the sandbox name of ns, as Stop does, and waits until
+// it stopped.
+func StopAndWait(ctx context.Context, host Host, ns Namespace, name string) error {
+	e, err := Stop(ctx, host, ns, name)
+	if err != nil {
+		return err
+	}
+	return e.Wait(ctx)
+}
+
+// DeleteAndWait deletes the sandbox name of ns, as Delete does, and waits
+// until it was deleted.
+func DeleteAndWait(ctx context.Context, host Host, ns Namespace, name string) error {
+	e, err := Delete(ctx, host, ns, name)
+	if err != nil {
+		return err
+	}
+	return e.Wait(ctx)
 }

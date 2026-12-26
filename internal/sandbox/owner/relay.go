@@ -65,7 +65,8 @@ type session struct {
 
 // startSession shares what the command of req needs, and relays its
 // session. Its replies go out within requestTimeout, so that a client that
-// does not read holds the loop no longer.
+// does not read holds the loop no longer. A command waits while the
+// sandbox starts or ends, and starts it again once it ended.
 func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 	_ = conn.SetWriteDeadline(time.Now().Add(requestTimeout))
 	fail := func(err error) {
@@ -73,23 +74,35 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 		_ = conn.Close()
 	}
 	l, ok := o.leases[req.Lease]
-	if !ok {
+	if !ok || o.exit != nil {
 		fail(errLeaseEnded)
 		return
 	}
-	if o.ending() {
-		// The command waits for the end of the sandbox, and starts it again.
-		m := o.machine
-		go func() {
-			<-m.Done()
-			o.do(func() { o.startSession(conn, req) })
-		}()
+	switch {
+	case o.ending():
+		o.retrySession(conn, req, o.machine.Done())
 		return
-	}
-	// The sandbox may have ended since the lease began. It keeps its place
-	// while a step uses it.
-	if err := o.run(func(text string) { _ = writeFrame(conn, reply{Note: text}) }); err != nil {
-		fail(err)
+	case o.task != nil && (o.task.what != saving || !o.running()):
+		// A save of a sandbox that ended tells first what it kept.
+		o.retrySession(conn, req, o.task.done)
+		return
+	case !o.running():
+		// The sandbox ended since the lease began. It keeps its place while
+		// a step uses it.
+		note := func(text string) {
+			_ = conn.SetWriteDeadline(time.Now().Add(requestTimeout))
+			_ = writeFrame(conn, reply{Note: text})
+		}
+		err := o.beginStart(*o.record.Settings, note, func(err error) {
+			if err != nil {
+				fail(err)
+				return
+			}
+			o.startSession(conn, req)
+		})
+		if err != nil {
+			fail(err)
+		}
 		return
 	}
 	s := &session{
@@ -118,10 +131,21 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 	o.sessions[s] = struct{}{}
 	o.mu.Unlock()
 	var saving <-chan struct{}
-	if o.saving != nil {
-		saving = o.saving.done
+	if o.task != nil {
+		saving = o.task.done
 	}
 	go o.relay(s, o.machine, o.streams, saving, o.atLimit)
+}
+
+// retrySession starts the session of req again once after is closed, or
+// closes conn if the owner ended.
+func (o *owner) retrySession(conn net.Conn, req *sessionRequest, after <-chan struct{}) {
+	go func() {
+		<-after
+		if !o.do(func() { o.startSession(conn, req) }) {
+			_ = conn.Close()
+		}
+	}()
 }
 
 // share shares the folder or file of s with the sandbox, until the returned

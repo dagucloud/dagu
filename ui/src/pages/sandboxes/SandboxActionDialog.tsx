@@ -12,6 +12,9 @@ import { pathNamespace, sandboxesQuery } from './paths';
 
 type Sandbox = components['schemas']['Sandbox'];
 
+// The status of the answer to a stop or a deletion that goes on.
+const STILL_STOPPING = 202;
+
 /**
  * A stop or a deletion that the user asked for and has not confirmed, of a
  * sandbox of host: the ID of the host of a worker, or empty for the
@@ -29,7 +32,9 @@ export type PendingAction = {
  * Asks before a stop or a deletion, and sends it once. When the answer of
  * the worker was lost, the dialog says that the outcome is unknown, never
  * sends it again, and has the page read the sandboxes again with onUnknown.
- * When no worker got it, the dialog says that nothing changed.
+ * When no worker got it, the dialog says that nothing changed. A stop or a
+ * deletion that the sandbox agreed to but that goes on, while it saves its
+ * files, is done for the dialog too.
  */
 export function SandboxActionDialog({
   pending,
@@ -41,8 +46,11 @@ export function SandboxActionDialog({
   pending: PendingAction | null;
   remoteNode: string;
   onClose: () => void;
-  /** Called once the server did what pending asks. */
-  onDone: (done: PendingAction) => void;
+  /**
+   * Called once the server did what pending asks, with ended false while
+   * the sandbox still stops.
+   */
+  onDone: (done: PendingAction, ended: boolean) => void;
   onUnknown: () => void;
 }): React.ReactElement {
   const { ts } = useI18n();
@@ -68,6 +76,7 @@ export function SandboxActionDialog({
       },
       query: sandboxesQuery(remoteNode, pending.host),
     };
+    let ended: boolean;
     try {
       const { error: apiError, response } =
         pending.kind === 'stop'
@@ -95,13 +104,14 @@ export function SandboxActionDialog({
         );
         return;
       }
+      ended = response.status !== STILL_STOPPING;
     } catch (err) {
       setError(getQueryErrorMessage(err, ts('The request failed.')));
       return;
     } finally {
       setSubmitting(false);
     }
-    onDone(pending);
+    onDone(pending, ended);
   };
 
   const name = pending?.sandbox.name ?? '';

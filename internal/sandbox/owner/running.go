@@ -28,10 +28,10 @@ import (
 // The host releases the lock of a file when its process ends, also when it
 // is killed, and a file whose lock nobody holds counts no more. Both folders
 // change only under running.lock. An owner holds a place while its sandbox
-// runs, or while a step uses or waits for it. The owner whose turn is first
-// asks the idle sandbox that a step used the longest ago to stop, and the
-// owners take the places that come free in the order of their turns, so that
-// no step starves.
+// starts or runs, or while a step uses or waits for it. The owner whose
+// turn is first asks the idle sandbox that a step used the longest ago to
+// stop, and the owners take the places that come free in the order of
+// their turns, so that no step starves.
 
 // slotPoll is how often an owner that waits for a place looks again.
 const slotPoll = 250 * time.Millisecond
@@ -216,8 +216,9 @@ func stopIdlest(used map[string]time.Time) string {
 
 // evict asks the owner of the sandbox in dir to stop it and end, for a
 // step of another sandbox that needs its place, and returns nil once the
-// owner agreed. The owner refuses while the sandbox is in use. evict gives
-// up after requestTimeout, and the owner then stops nothing.
+// owner agreed, or ended as it held no sandbox. The owner refuses while the
+// sandbox is in use. evict gives up after requestTimeout, and the owner
+// then stops nothing.
 func evict(dir string) error {
 	conn, err := dial(dir)
 	if err != nil {
@@ -235,7 +236,7 @@ func evict(dir string) error {
 		return err
 	}
 	switch {
-	case rep.Stopping:
+	case rep.Stopping, rep.Stopped != nil && rep.Stopped.Missing:
 		return nil
 	case rep.Stopped != nil:
 		return fmt.Errorf("%w: %s", ErrInUse, rep.Stopped.InUse)
@@ -314,13 +315,13 @@ func (o *owner) slotTaken(slot *held, err error) {
 }
 
 // settleSlot cancels the wait for a place once no step waits for the
-// sandbox, and frees the place once the sandbox does not run and no step
-// uses or waits for it.
+// sandbox, and frees the place once the sandbox neither runs nor starts,
+// and no step uses or waits for it.
 func (o *owner) settleSlot() {
 	if o.taking != nil && len(o.queue) == 0 {
 		o.taking()
 	}
-	if o.slot != nil && o.machine == nil && !o.inUse() {
+	if o.slot != nil && o.machine == nil && o.task == nil && !o.inUse() {
 		o.releaseSlot()
 	}
 }

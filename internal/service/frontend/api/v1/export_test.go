@@ -33,6 +33,12 @@ func NextRunProjectionForTest(ctx context.Context, a *API) func(*ir.DAG, time.Ti
 	return a.nextRunProjection(ctx)
 }
 
+// WithSandboxEndWaitForTest sets how long a stop or a deletion of a
+// sandbox waits for its end before it answers that the end goes on.
+func WithSandboxEndWaitForTest(wait time.Duration) APIOption {
+	return func(a *API) { a.sandboxEndWait = wait }
+}
+
 // WithServiceDAGsClockForTest sets the clock that decides when the service
 // DAG list reads the DAG directory again.
 func WithServiceDAGsClockForTest(now func() time.Time) APIOption {

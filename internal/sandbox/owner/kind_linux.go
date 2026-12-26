@@ -136,7 +136,7 @@ func (k *gvisorKind) start(ctx context.Context, cfg machineConfig) (machine, err
 	} else if err := k.held.check(); err != nil {
 		return nil, fmt.Errorf("%w; %s", err, remakeCopy)
 	}
-	return gvisor.Start(ctx, gvisor.Config{
+	m, err := gvisor.Start(ctx, gvisor.Config{
 		Programs: gvisor.Programs{Dir: k.held.dir},
 		Dir:      cfg.Dir,
 		RootFS:   cfg.RootFS,
@@ -148,6 +148,16 @@ func (k *gvisorKind) start(ctx context.Context, cfg machineConfig) (machine, err
 			cfg.OnLimit(limit{Group: l.Group, Ended: l.Ended, Text: l.Text})
 		},
 	})
+	if err != nil {
+		return nil, err
+	}
+	// gvisor.Start keeps nothing in the folder that only these settings
+	// start with, so Started follows it.
+	if err := cfg.Started(); err != nil {
+		m.Kill()
+		return nil, err
+	}
+	return m, nil
 }
 
 // copied is a copy of the programs, which no install of dagu changes.

@@ -3069,7 +3069,7 @@ export interface paths {
         put?: never;
         /**
          * Stop a named sandbox
-         * @description Stops the sandbox and keeps its files, as dagu sandbox stop does. Needs the right to run the DAGs of the namespace, or of every namespace for a namespace that no longer exists or that only the registry of the host of a worker holds. The audit log records it. On the host of a worker, 503 and 504 say that the server could not call the worker or that the worker did not answer, so that nothing ran; 502 says that its answer was lost, so that the outcome is unknown.
+         * @description Stops the sandbox and keeps its files, as dagu sandbox stop does. The sandbox saves its files first, which can take minutes: once Dagu agreed to stop it, it stops whatever the caller does. The answer waits at most 10 seconds for the stop: 204 when the sandbox stopped, and 202 when Dagu agreed but did not see it stop. Needs the right to run the DAGs of the namespace, or of every namespace for a namespace that no longer exists or that only the registry of the host of a worker holds. The audit log records each stop that Dagu agreed to. On the host of a worker, 503 and 504 say that the server could not call the worker or that the worker did not take the call, so that nothing ran; 502 says that the worker took it, but its answer whether Dagu agreed was lost or did not come within 10 seconds, so that the outcome is unknown.
          */
         post: operations["stopSandbox"];
         delete?: never;
@@ -3090,7 +3090,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a named sandbox
-         * @description Deletes the sandbox and its files, the tools installed in it and sign-ins included, as dagu sandbox rm does. The next step that names it makes it anew. Needs the role admin, in every namespace for a namespace that no longer exists or that only the registry of the host of a worker holds. The audit log records it. On the host of a worker, 503 and 504 say that the server could not call the worker or that the worker did not answer, so that nothing ran; 502 says that its answer was lost, so that the outcome is unknown.
+         * @description Deletes the sandbox and its files, the tools installed in it and sign-ins included, as dagu sandbox rm does. The next step that names it makes it anew. Once Dagu agreed to delete it, the deletion goes on whatever the caller does. The answer waits at most 10 seconds for the deletion: 204 when the sandbox is deleted, and 202 when Dagu agreed but did not see the deletion end. Needs the role admin, in every namespace for a namespace that no longer exists or that only the registry of the host of a worker holds. The audit log records each deletion that Dagu agreed to. On the host of a worker, 503 and 504 say that the server could not call the worker or that the worker did not take the call, so that nothing ran; 502 says that the worker took it, but its answer whether Dagu agreed was lost or did not come within 10 seconds, so that the outcome is unknown.
          */
         delete: operations["deleteSandbox"];
         options?: never;
@@ -10225,9 +10225,11 @@ export interface components {
             kept: boolean;
             /** @description The steps that use the sandbox now */
             uses: components["schemas"]["SandboxUse"][];
+            /** @description Set only for a stopped sandbox whose kept files may lack changes that steps made, as when its last save failed: why, in one line. The step that starts the sandbox next hears it in full */
+            unsaved?: string;
         };
         /**
-         * @description running while the sandbox runs, in use or idle, and stopped otherwise
+         * @description running while the sandbox runs, in use or idle, stopping while it saves its files and stops, and stopped otherwise
          * @enum {string}
          */
         SandboxState: SandboxState;
@@ -23971,6 +23973,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Dagu agreed to stop the sandbox, but did not see it stop within 10 seconds, as while it saves its files, or the answer of the worker that it stopped was lost. The stop goes on, or ended unseen: the sandboxes show the sandbox stopping until it stopped, and then unsaved if its save failed. The log of the server, or of the worker on the host of a worker, has the error of a stop that fails */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The sandbox stopped, or was stopped already */
             204: {
                 headers: {
@@ -24035,6 +24044,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Dagu agreed to delete the sandbox, but did not see the deletion end within 10 seconds, or the answer of the worker that it ended was lost. The deletion goes on, or ended unseen. It removes the record of the sandbox first: until then the sandboxes show the sandbox stopping, and after it they no longer list it, also when the removal of its other files fails. A deletion that cannot remove the record leaves the sandbox stopped. The log of the server, or of the worker on the host of a worker, has the error of a deletion that fails */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The sandbox is deleted */
             204: {
                 headers: {
@@ -37533,6 +37549,7 @@ export enum SandboxLimit {
 }
 export enum SandboxState {
     running = "running",
+    stopping = "stopping",
     stopped = "stopped"
 }
 export enum NodeMCPConnectionFailure {

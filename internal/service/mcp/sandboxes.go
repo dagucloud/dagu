@@ -163,24 +163,36 @@ func (svc *Service) actOnSandbox(ctx context.Context, input executeInput) (*mcps
 	}
 
 	var message string
-	var err error
+	ended := true
 	if input.Action == executeActionStopSandbox {
-		message = "The sandbox is stopped and keeps its files."
-		_, err = svc.api.StopSandbox(ctx, daguapi.StopSandboxRequestObject{
+		resp, err := svc.api.StopSandbox(ctx, daguapi.StopSandboxRequestObject{
 			Namespace: ns, Name: input.Name, Params: daguapi.StopSandboxParams{Host: host},
 		})
+		if err != nil {
+			return nil, nil, err
+		}
+		message = "The sandbox is stopped and keeps its files."
+		if _, ok := resp.(daguapi.StopSandbox202Response); ok {
+			ended = false
+			message = "Dagu agreed to stop the sandbox but did not see it stop: it saves its files first, and the stop may go on after this call. Read dagu_read target=sandboxes later to see whether it stopped, and unsaved if its save failed."
+		}
 	} else {
-		message = "The sandbox is deleted. The next step that names it makes it anew."
-		_, err = svc.api.DeleteSandbox(ctx, daguapi.DeleteSandboxRequestObject{
+		resp, err := svc.api.DeleteSandbox(ctx, daguapi.DeleteSandboxRequestObject{
 			Namespace: ns, Name: input.Name, Params: daguapi.DeleteSandboxParams{Host: host},
 		})
-	}
-	if err != nil {
-		return nil, nil, err
+		if err != nil {
+			return nil, nil, err
+		}
+		message = "The sandbox is deleted. The next step that names it makes it anew."
+		if _, ok := resp.(daguapi.DeleteSandbox202Response); ok {
+			ended = false
+			message = "Dagu agreed to delete the sandbox but did not see the deletion end, which may go on after this call. The sandbox leaves dagu_read target=sandboxes once Dagu removed its record, also if the removal of its files fails after that, which only the log of the server, or of the worker, shows. The next step that names it makes it anew."
+		}
 	}
 	output := map[string]any{
 		"action":     input.Action,
 		"name":       input.Name,
+		"ended":      ended,
 		"references": defaultReferenceURIs(),
 	}
 	if input.Host != "" {

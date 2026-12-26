@@ -142,6 +142,14 @@ export const sandboxMessages = defineMessages({
       'This deletes the credential of {cli}. Agent steps that used it run without it until a person signs {cli} in again.',
     'The step ran on the host of the worker {worker}, which this server cannot reach now. On that host, run the command that the error of the step names.':
       'The step ran on the host of the worker {worker}, which this server cannot reach now. On that host, run the command that the error of the step names.',
+    Stopping: 'Stopping',
+    'It saves its files and stops, which can take minutes.':
+      'It saves its files and stops, which can take minutes.',
+    'May lack changes': 'May lack changes',
+    'Its kept files may lack changes that steps made: {reason}':
+      'Its kept files may lack changes that steps made: {reason}',
+    'Its kept files may lack changes that steps made':
+      'Its kept files may lack changes that steps made',
   },
   'zh-CN': {
     Beta: 'Beta',
@@ -275,6 +283,14 @@ export const sandboxMessages = defineMessages({
       '这会删除 {cli} 的凭据。使用过它的 Agent 步骤在有人重新登录 {cli} 之前将在没有它的情况下运行。',
     'The step ran on the host of the worker {worker}, which this server cannot reach now. On that host, run the command that the error of the step names.':
       '该步骤在 Worker {worker} 的主机上运行，此服务器目前无法连接到它。请在该主机上运行步骤错误中给出的命令。',
+    Stopping: '正在停止',
+    'It saves its files and stops, which can take minutes.':
+      '它正在保存文件并停止，这可能需要几分钟。',
+    'May lack changes': '可能缺少更改',
+    'Its kept files may lack changes that steps made: {reason}':
+      '它保留的文件可能缺少步骤所做的更改：{reason}',
+    'Its kept files may lack changes that steps made':
+      '它保留的文件可能缺少步骤所做的更改',
   },
   ja: {
     Beta: 'ベータ',
@@ -417,6 +433,14 @@ export const sandboxMessages = defineMessages({
       '{cli} の認証情報を削除します。それを使っていたエージェントステップは、再度 {cli} にサインインするまで、それなしで実行されます。',
     'The step ran on the host of the worker {worker}, which this server cannot reach now. On that host, run the command that the error of the step names.':
       'ステップはワーカー {worker} のホストで実行されましたが、このサーバーは現在そのワーカーに接続できません。そのホストで、ステップのエラーに示されたコマンドを実行してください。',
+    Stopping: '停止中',
+    'It saves its files and stops, which can take minutes.':
+      'ファイルを保存してから停止します。数分かかることがあります。',
+    'May lack changes': '変更が欠けている可能性',
+    'Its kept files may lack changes that steps made: {reason}':
+      '保持されたファイルには、ステップによる変更が欠けている可能性があります：{reason}',
+    'Its kept files may lack changes that steps made':
+      '保持されたファイルには、ステップによる変更が欠けている可能性があります',
   },
   de: {
     Beta: 'Beta',
@@ -559,6 +583,14 @@ export const sandboxMessages = defineMessages({
       'Dies löscht die Zugangsdaten von {cli}. Agent-Schritte, die sie nutzten, laufen ohne sie, bis eine Person {cli} wieder anmeldet.',
     'The step ran on the host of the worker {worker}, which this server cannot reach now. On that host, run the command that the error of the step names.':
       'Der Schritt lief auf dem Host des Workers {worker}, den dieser Server gerade nicht erreicht. Führen Sie auf diesem Host den Befehl aus, den der Fehler des Schritts nennt.',
+    Stopping: 'Wird gestoppt',
+    'It saves its files and stops, which can take minutes.':
+      'Sie speichert ihre Dateien und stoppt, was Minuten dauern kann.',
+    'May lack changes': 'Änderungen fehlen evtl.',
+    'Its kept files may lack changes that steps made: {reason}':
+      'Ihren behaltenen Dateien fehlen möglicherweise Änderungen von Schritten: {reason}',
+    'Its kept files may lack changes that steps made':
+      'Ihren behaltenen Dateien fehlen möglicherweise Änderungen von Schritten',
   },
   fr: {
     Beta: 'Bêta',
@@ -699,5 +731,13 @@ export const sandboxMessages = defineMessages({
       'Cela supprime les identifiants de {cli}. Les étapes d’agent qui s’en servaient s’exécutent sans eux jusqu’à ce qu’une personne connecte {cli} de nouveau.',
     'The step ran on the host of the worker {worker}, which this server cannot reach now. On that host, run the command that the error of the step names.':
       'L’étape s’est exécutée sur l’hôte du Worker {worker}, que ce serveur ne peut pas joindre pour l’instant. Sur cet hôte, exécutez la commande que donne l’erreur de l’étape.',
+    Stopping: 'Arrêt en cours',
+    'It saves its files and stops, which can take minutes.':
+      'Il enregistre ses fichiers et s’arrête, ce qui peut prendre des minutes.',
+    'May lack changes': 'Modifications peut-être manquantes',
+    'Its kept files may lack changes that steps made: {reason}':
+      'Il peut manquer à ses fichiers conservés des modifications faites par des étapes\u00a0: {reason}',
+    'Its kept files may lack changes that steps made':
+      'Il peut manquer à ses fichiers conservés des modifications faites par des étapes',
   },
 });

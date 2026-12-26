@@ -32,11 +32,11 @@ func (h sandboxHost) List(ctx context.Context) ([]owner.Info, error) {
 	return owner.List(ctx, h.host)
 }
 
-func (h sandboxHost) Stop(ctx context.Context, ns owner.Namespace, name string) error {
+func (h sandboxHost) Stop(ctx context.Context, ns owner.Namespace, name string) (owner.Ending, error) {
 	return owner.Stop(ctx, h.host, ns, name)
 }
 
-func (h sandboxHost) Delete(ctx context.Context, ns owner.Namespace, name string) error {
+func (h sandboxHost) Delete(ctx context.Context, ns owner.Namespace, name string) (owner.Ending, error) {
 	return owner.Delete(ctx, h.host, ns, name)
 }
 
