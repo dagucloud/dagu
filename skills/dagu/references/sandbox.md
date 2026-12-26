@@ -12,7 +12,7 @@ secrets:
   - name: CODEX_API_KEY
     provider: env
     key: CODEX_API_KEY
-sandbox: { name: dev, image: node:22 }   # the default of every run and harness.run step
+sandbox: { name: dev }   # the default of every run and harness.run step
 steps:
   - id: fix
     secrets: [CODEX_API_KEY]
@@ -58,7 +58,6 @@ steps:
 ```yaml
 sandbox:
   name: dev
-  image: node:22
   setup: |
     apt-get update
     apt-get install -y ripgrep
@@ -105,7 +104,7 @@ secrets:
     key: SHOP_TOKEN
 steps:
   - id: fix
-    sandbox: { name: dev, image: node:22 }
+    sandbox: { name: dev }
     secrets: [CODEX_API_KEY]
     action: harness.run
     with:

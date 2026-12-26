@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,8 @@ import (
 	"github.com/coder/websocket"
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	terminalpkg "github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
@@ -97,6 +100,66 @@ func TestTerminal_ServerShutdownDoesNotEmitTimeoutError(t *testing.T) {
 	for _, msg := range errorMessages {
 		assert.NotContains(t, strings.ToLower(msg), "i/o timeout")
 	}
+}
+
+// The audit log has the start and the end of a session, of a shell of the
+// host or of a sandbox, and nothing that a person types in it, also the
+// answer to a prompt that shows nothing, such as one for an API key.
+func TestTerminal_AuditLogOmitsInput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("PTY-backed terminal sessions are unsupported on Windows")
+	}
+	audited := []test.HelperOption{
+		test.WithConfigMutator(func(cfg *config.Config) { cfg.Server.Audit.Enabled = true }),
+		test.WithServerOptions(frontend.WithLicenseManager(license.NewTestManager(license.FeatureAudit))),
+	}
+
+	t.Run("Host", func(t *testing.T) {
+		server, token := setupTerminalServer(t, 1, audited...)
+		conn := mustDialTerminal(t, server, token)
+		waitForTerminalSessionReady(t, conn)
+		assertInputNotAudited(t, server, token, conn)
+	})
+
+	t.Run("Sandbox", func(t *testing.T) {
+		host := &shellHost{opened: make(chan string, 1), box: newShellBox()}
+		server, token := setupSandboxTerminalServer(t, host, audited...)
+		conn := mustDialTerminalWith(t, server, url.Values{"token": {token}, "sandbox": {"dev"}})
+		receive(t, host.box.started)
+		assertInputNotAudited(t, server, token, conn)
+	})
+}
+
+// assertInputNotAudited types a command that prompts for a key and the key
+// into the shell of conn, ends the shell, and checks the audit log of server.
+func assertInputNotAudited(t *testing.T, server test.Server, token string, conn *websocket.Conn) {
+	t.Helper()
+	typed := []string{"printf 'API key: '; stty -echo; read key; stty echo", "sk-typed-4f9a1c"}
+	for _, line := range typed {
+		sendInput(t, conn, line+"\r")
+	}
+	sendInput(t, conn, "exit\r")
+	readTerminalUntilClose(t, conn)
+
+	// The server logs the end of the session after it closes the socket.
+	var logs api.AuditLogsResponse
+	require.Eventually(t, func() bool {
+		server.Client().Get("/api/v1/audit").WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
+		return slices.ContainsFunc(logs.Entries, func(entry api.AuditEntry) bool { return entry.Action == "connection_end" })
+	}, terminalTestTimeout(5*time.Second), 50*time.Millisecond, "the end of the session is not in the audit log")
+
+	var terminal []string
+	for _, entry := range logs.Entries {
+		raw, err := json.Marshal(entry)
+		require.NoError(t, err)
+		for _, line := range typed {
+			assert.NotContains(t, string(raw), line)
+		}
+		if entry.Category == "terminal" {
+			terminal = append(terminal, entry.Action)
+		}
+	}
+	assert.ElementsMatch(t, []string{"connection_start", "connection_end"}, terminal)
 }
 
 // setupTerminalServer starts a server whose web terminal runs a shell on its

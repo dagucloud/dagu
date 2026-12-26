@@ -407,6 +407,39 @@ func TestSharedFolder(t *testing.T) {
 	requireRefused(t, err, link, dir)
 }
 
+// Many file systems give the inode number of a deleted folder to the next new
+// one. A new folder is not the shared one that had its number.
+func TestSharedFolderDeleted(t *testing.T) {
+	root := tempDir(t)
+	folders := sandbox.NewFolders(tempDir(t))
+	inode := func(path string) uint64 {
+		var st unix.Stat_t
+		require.NoError(t, unix.Stat(path, &st))
+		return st.Ino
+	}
+	gone := filepath.Join(root, "gone")
+	require.NoError(t, os.Mkdir(gone, 0o750))
+	number := inode(gone)
+	share(t, folders, gone)
+	require.NoError(t, os.Remove(gone))
+	// Linux takes the time of birth from a clock that ticks each 10 ms at the
+	// slowest.
+	time.Sleep(20 * time.Millisecond)
+
+	for i := range 100 {
+		dir := filepath.Join(root, fmt.Sprintf("new%d", i))
+		require.NoError(t, os.Mkdir(dir, 0o750))
+		if inode(dir) != number {
+			continue
+		}
+		got, err := folders.SharedFolder(dir)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+		return
+	}
+	t.Skip("this file system did not give the inode number to a new folder")
+}
+
 // A program of a sandbox swaps a folder of a shared folder with a link to a
 // folder of the host while the host opens a file below it. The host opens
 // the file of the folder, or fails as the folder moves, but never follows

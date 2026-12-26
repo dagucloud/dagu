@@ -882,7 +882,6 @@ export const baseJapanese = {
   'Hide events': 'イベントを非表示',
   History: '履歴',
   'Connection: {id}': '接続: {id}',
-  'Command: {command}': 'コマンド: {command}',
   'N/A': 'なし',
   '{key}: {count} item': '{key}: {count} 件',
   '{key}: {count} items': '{key}: {count} 件',

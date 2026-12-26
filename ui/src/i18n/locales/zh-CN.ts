@@ -858,7 +858,6 @@ export const baseChinese = {
   'Hide events': '隐藏事件',
   History: '历史',
   'Connection: {id}': '连接：{id}',
-  'Command: {command}': '命令：{command}',
   'N/A': '无',
   '{key}: {count} item': '{key}：{count} 项',
   '{key}: {count} items': '{key}：{count} 项',

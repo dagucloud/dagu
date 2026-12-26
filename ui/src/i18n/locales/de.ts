@@ -895,7 +895,6 @@ export const baseGerman = {
   'Hide events': 'Ereignisse ausblenden',
   History: 'Verlauf',
   'Connection: {id}': 'Verbindung: {id}',
-  'Command: {command}': 'Befehl: {command}',
   'N/A': 'k. A.',
   '{key}: {count} item': '{key}: {count} Eintrag',
   '{key}: {count} items': '{key}: {count} Einträge',

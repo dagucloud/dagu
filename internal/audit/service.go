@@ -69,18 +69,6 @@ func (s *Service) LogTerminalConnectionStart(ctx context.Context, userID, userna
 	return s.Log(ctx, entry)
 }
 
-// LogTerminalCommand logs a command executed in a terminal connection.
-func (s *Service) LogTerminalCommand(ctx context.Context, userID, username, connectionID, command, ipAddress string) error {
-	details, _ := json.Marshal(map[string]string{
-		"connection_id": connectionID,
-		"command":       command,
-	})
-	entry := NewEntry(CategoryTerminal, "command", userID, username).
-		WithDetails(string(details)).
-		WithIPAddress(ipAddress)
-	return s.Log(ctx, entry)
-}
-
 // LogTerminalConnectionEnd logs the end of a terminal connection.
 func (s *Service) LogTerminalConnectionEnd(ctx context.Context, userID, username, connectionID, reason, ipAddress string) error {
 	details, _ := json.Marshal(map[string]string{
