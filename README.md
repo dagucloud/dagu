@@ -933,7 +933,7 @@ The table lists the most common commands. The binary ships 36 in total, includin
 | `DAGU_KEY_FILE` | - | TLS private key |
 | `DAGU_CORS_ALLOWED_ORIGINS` | - | Comma-separated list of allowed CORS origins (e.g. `https://app.example.com`). When unset, cross-origin browser access is disabled. Exact origins enable credentials. An explicit `*` allows every origin without credentials and emits a security warning. |
 | `DAGU_IP_ACCESS_ALLOWED_IPS` | - | Comma-separated IPv4/IPv6 addresses and CIDR ranges allowed to reach the HTTP server. Empty disables filtering. |
-| `DAGU_IP_ACCESS_TRUSTED_PROXIES` | - | Comma-separated proxy addresses and CIDR ranges permitted to supply forwarded client IP headers. Empty trusts loopback peers alone. |
+| `DAGU_IP_ACCESS_TRUSTED_PROXIES` | - | Comma-separated proxy addresses and CIDR ranges permitted to supply forwarded client IP headers. |
 | `DAGU_PUBLIC_URL` | - | External Web UI URL, base path included, used in generated links, including notification and incident DAG-run links and A2A agent URLs |
 | `DAGU_SERVER_METRICS` | `private` | Metrics endpoint access: `private` or `public` |
 | `DAGU_TERMINAL_ENABLED` | `false` | Let an admin open a shell on the server's host, with the rights of Dagu, in the web terminal. A shell in a sandbox needs no setting |
@@ -954,18 +954,21 @@ ip_access:
     - 10.42.0.0/16
 ```
 
-The client of a request is its direct peer, unless the peer is a trusted proxy:
-an address in `trusted_proxies`, or a loopback address when the list is empty.
+The client of a request is its direct peer, unless the peer is a trusted proxy.
 Then the client is the rightmost `X-Forwarded-For` address that is not a
 trusted proxy, or `X-Real-IP` when the request has no `X-Forwarded-For`. Other
-forwarding headers, such as `True-Client-IP`, do not count. The limit on failed
-sign-ins, the audit log, and the allowlist use this address, but the allowlist
-checks the direct peer when `trusted_proxies` is empty. The proxy must append
-the client's address to `X-Forwarded-For` or set the header to it: behind a
-proxy that sets only `X-Real-IP`, an `X-Forwarded-For` that the client sends
-decides its address. The limit on failed sign-ins does not count a client at a
-loopback address, so a proxy on the same host that forwards no client address
-leaves sign-ins unlimited. Keep trusted proxy ranges narrow.
+forwarding headers, such as `True-Client-IP`, do not count. The allowlist
+trusts the proxies in `trusted_proxies`, and checks the direct peer when the
+list is empty. The limit on failed sign-ins and the audit log also trust
+loopback addresses, so a proxy on the same host need not be listed. The proxy
+must append the client's address to `X-Forwarded-For` or set the header to it:
+behind a proxy that sets only `X-Real-IP`, an `X-Forwarded-For` that the
+client sends decides its address. The limit on failed sign-ins does not count
+a request from a loopback address that carries neither `X-Forwarded-For` nor
+`X-Real-IP`, so a proxy on the same host that forwards no client address
+leaves sign-ins unlimited. A trusted proxy, and so any host in a listed range,
+can name any client, and each address that it names has a sign-in limit of its
+own: keep trusted proxy ranges narrow.
 Proxy authentication (`auth.proxy`) accepts identity headers only from
 `trusted_proxies`, or only from loopback peers when the list is empty.
 
