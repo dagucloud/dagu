@@ -239,7 +239,11 @@ export function SettingsDialog({
           </fieldset>
           <fieldset className="space-y-2" disabled={saving}>
             <legend className="mb-1 font-medium">{ts('Deletion')}</legend>
-            {field('keepUnused', ts('Delete an unused sandbox after'))}
+            <div className="grid grid-cols-3 gap-3">
+              <div className="col-span-3 sm:col-span-2">
+                {field('keepUnused', ts('Delete an unused sandbox after'))}
+              </div>
+            </div>
           </fieldset>
           {error && (
             <p role="alert" className="text-xs text-destructive">
@@ -361,8 +365,18 @@ function SettingField({
             : 'break-words text-xs text-muted-foreground'
         }
       >
-        {invalidText || hint}
+        {invalidText || breakable(hint)}
       </p>
     </div>
   );
+}
+
+/**
+ * text with a place to break the line after each _ and /, so that the name
+ * of a variable or the path of a file wraps there in a narrow field.
+ */
+function breakable(text: string): React.ReactNode[] {
+  return text
+    .split(/([_/])/)
+    .flatMap((part, i) => (i % 2 === 1 ? [part, <wbr key={i} />] : [part]));
 }
