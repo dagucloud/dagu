@@ -337,9 +337,13 @@ An agent can write that file, and could name any folder of the host in it for th
 next step. So Dagu shares a repository only if the repository itself lists the
 worktree: the file must name `<repository>/worktrees/<id>`, and the file `gitdir`
 there must name the `.git` file of the working directory. Dagu takes `<repository>` from that path
-alone, and never follows the file `commondir` beside it. If the two do not agree,
-nothing more is shared, and the step's log says why. A submodule has no such
-file, and is not shared.
+alone, and never follows the file `commondir` beside it. An agent can write the
+file `gitdir` too when it lies in a folder that Dagu shared: with the working
+directory `~/worktrees/x`, both files would give the next step the home folder.
+So that file counts only if it lies in no folder that Dagu shared with a sandbox,
+or if the repository lies in one too, which gives the sandbox nothing new. If the
+two do not agree, nothing more is shared, and the step's log says why. A
+submodule has no such file, and is not shared.
 
 A working directory below the top of a repository does not get its `.git`. Git
 would take every file outside the working directory for a deleted one.
@@ -774,7 +778,7 @@ its place.
 | `setup` fails | The step fails with its output, before its command runs. The next step runs it again |
 | An agent has no connection, key, or sign-in | The step fails, and the error and the UI say how to sign in |
 | The port of an attempt is taken in the sandbox | The step fails before its command runs, and names the port. A retry gets another one |
-| A worktree and its repository do not name each other | The repository is not shared, and the log says why. Git fails as without it |
+| A worktree and its repository do not name each other, or a sandbox can have written the file of the repository | The repository is not shared, and the log says why. Git fails as without it |
 | A stop or a timeout of a step | The processes of that step end after the usual grace period. The sandbox and its other steps go on |
 | The host restarts | Sandboxes are stopped. One that is killed instead comes back as [Keeping the disk](#life-of-a-named-sandbox) says: a VM as after a power loss, gVisor as last saved |
 
@@ -908,7 +912,8 @@ in gVisor, or network disks.
   without a name. A `run` step in the same sandbox does not find it.
 - A worker that never ran a DAG with `setup` runs it with no step by a person.
 - Two agents commit in two worktrees of one repository at once. With a `.git` file
-  that names another folder of the host, that folder is not shared.
+  that names another folder of the host, that folder is not shared, nor with a
+  `gitdir` file that a sandbox wrote.
 - On a Mac, `npm install` in a package below the working directory leaves the
   host's `node_modules` of that package unchanged.
 

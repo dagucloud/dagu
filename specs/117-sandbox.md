@@ -22,6 +22,7 @@ Implemented so far:
 - On Linux and on macOS, `harness.run` steps run their CLI in their sandbox:
   [Agents](#agents), and its errors.
 - On Linux and on macOS, [Setup](#setup), and its errors.
+- On Linux and on macOS, [Git](#git).
 - `dagu dry` does not look for the shell and the commands of a sandboxed `run`
   step, nor the CLI of a sandboxed `harness.run` step, on the host.
 - [UI and REST API](#ui-and-rest-api), for the host of the server and the hosts
@@ -322,6 +323,8 @@ These are shared too, each at its host path:
   read-only, as in a container, where no other shared folder holds them, and
   the folder where a tool keeps its login writable
 - the file of the step's script, in a folder of its own
+- the repository of a worktree, and a file of the name and email address of git
+  on the host, read-only, in a folder of its own, as [Git](#git) says
 
 These are the folders that Dagu made for the run and the step. A variable of the
 same name that a step or a `dotenv` file sets does not change what is shared.
@@ -431,11 +434,50 @@ host does not let it write in the folder that holds the place. If a place is a f
 or a symbolic link, or Dagu may not reach the folder of a path, the step fails. A
 folder that is removed while a command starts is left out for that command.
 
+#### Git
+
+Commits in a sandbox have the name and email address of git on the host: its
+`user.name` and `user.email`, as git reads them for the user that runs Dagu outside
+a repository, from the configuration of the user and of the system. The command
+gets `GIT_CONFIG_SYSTEM`, which names a read-only file of these values that ends by
+including `/etc/gitconfig` of the sandbox. So they rank below every other
+configuration of git in the sandbox: `/etc/gitconfig`, that of the user, that of
+the repository, and the options of a command. A value that the host lacks is not
+there, and a host with neither, or without git, adds no file and no variable.
+Neither does a step whose image or whose own variables set `GIT_CONFIG_SYSTEM`:
+the command keeps that value. `git config --system` writes to the file, and fails.
+Git older than 2.32 reads `/etc/gitconfig` instead, and its commits do not get the
+values of the host. If git on the host cannot read its configuration, the step
+runs without them, and its log says why.
+
+If the working directory of the step is a linked worktree, the command also sees
+its repository, such as the folder `.git` of the main worktree, at the path that
+the worktree names, and can write in it. The step's log names it. Dagu shares it
+only if the repository lists the worktree:
+
+- The file `.git` of the working directory holds `gitdir:` and a path
+  `<repository>/worktrees/<id>`.
+- The file `gitdir` in that folder names the file `.git` of the working
+  directory. Either path can be relative, as git writes it, and lead through
+  symbolic links of the host.
+- No sandbox can have written the file `gitdir`: it lies in no folder that Dagu
+  shared with a sandbox before, in any run, or the repository lies in one too.
+
+Dagu follows the paths under the rule of symbolic links of [Files](#files). It takes
+the repository from the path in `.git` alone, and never follows the file
+`commondir`. Otherwise the step runs without the repository, and its log says
+why. A submodule and a working directory below the top of a repository do not get
+the repository that holds them, and git there fails as without one. The command
+does not see the other worktrees of the repository. Git takes them for deleted
+ones, and `git worktree prune` in the sandbox removes the repository's records of
+them, unless `git worktree lock` keeps them.
+
 ### Environment and User
 
 The command gets, each replacing the one before:
 
-1. the variables of the image, with `HOME` set to `/root` if the image sets none
+1. the variables of the image, with `HOME` set to `/root` and
+   `GIT_CONFIG_SYSTEM` as [Git](#git) says if the image sets none
 2. the variables that the DAG gives to the step: `env`, `dotenv`, `secrets`, and
    params
 3. the built-in variables of Spec 017
@@ -980,6 +1022,9 @@ These fail the step before its command runs. The error gives the reason:
   for it, or cannot download the build, or the build fails its check
 - the `setup` of the sandbox fails, as [Setup](#setup) says
 
+If the repository of a worktree is not shared, or git on the host cannot read the
+name and email address, the step runs, and its log says why, as [Git](#git) says.
+
 If a sandbox ends while steps run in it, those steps fail, and their error says so.
 `retry_policy` applies. The next step that needs the sandbox starts it again.
 
@@ -1067,6 +1112,36 @@ steps:
     run: rg TODO src
 ```
 
+Two agents work on one repository at once, each in a worktree of its own branch,
+in one sandbox. Each commits with the name and email address of git on the host:
+
+```yaml
+type: graph
+working_dir: ~/src/shop
+sandbox: { name: dev }
+steps:
+  - id: tree_a
+    action: git.worktree.add
+    with: { branch: fix-a, create_branch: true }
+  - id: tree_b
+    action: git.worktree.add
+    with: { branch: fix-b, create_branch: true }
+  - id: fix_a
+    depends: tree_a
+    working_dir: ${steps.tree_a.outputs.path}
+    action: harness.run
+    with:
+      provider: claude
+      prompt: Fix issue 12 and commit the fix.
+  - id: fix_b
+    depends: tree_b
+    working_dir: ${steps.tree_b.outputs.path}
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Fix issue 13 and commit the fix.
+```
+
 A sandbox for one run, which reaches one site, in the folder of the DAG:
 
 ```yaml
@@ -1118,6 +1193,11 @@ Cases for conformance tests:
 | `dagu sandbox rm`, then a step with `setup` | The script runs again |
 | Two runs use a sandbox without a name with `setup` | The script runs in each |
 | `setup: ""` | `dagu validate` fails, and says to remove the key |
+| The host's git has a name and email address; a step commits, then with a name in `/etc/gitconfig`, then with one of the repository | Each commit has the host's values, but those that a configuration above them sets |
+| The step sets `GIT_CONFIG_SYSTEM` | `git config` gets no value of the host |
+| Two steps commit at once, each in a worktree that `git.worktree.add` made | Both succeed; each log names the repository |
+| A step writes `.git` to name a folder of the host; the next step runs there | The folder is not visible, and the log says why |
+| A step writes `.git` and `gitdir` in `<folder>/worktrees/<id>`; the next step runs there | `<folder>` is not visible, and the log says why |
 | A command exits with 3 | The step fails with exit code 3 |
 | `dagu sandbox rm` of a sandbox in use | Fails, and the step goes on |
 | Dagu runs in a container | The step fails and says why, and its command left no trace |
