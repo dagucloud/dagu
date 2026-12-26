@@ -19,8 +19,8 @@ export default defineMessages({
       'A sandbox is a Linux environment that sees only the working directory of the step.',
     'This server cannot run a sandbox, so a worker that can must run this workflow.':
       'This server cannot run a sandbox, so a worker that can must run this workflow.',
-    'Only run and harness.run steps can run in a sandbox.':
-      'Only run and harness.run steps can run in a sandbox.',
+    'Only run, harness.run, and agent.run steps can run in a sandbox.':
+      'Only run, harness.run, and agent.run steps can run in a sandbox.',
     'Run on the host': 'Run on the host',
     'Remove the sandbox': 'Remove the sandbox',
     'No name': 'No name',
@@ -95,8 +95,8 @@ export default defineMessages({
       '沙箱是一个只能看到该步骤工作目录的 Linux 环境。',
     'This server cannot run a sandbox, so a worker that can must run this workflow.':
       '此服务器无法运行沙箱，因此必须由能运行沙箱的 Worker 运行此工作流。',
-    'Only run and harness.run steps can run in a sandbox.':
-      '只有 run 和 harness.run 步骤可以在沙箱中运行。',
+    'Only run, harness.run, and agent.run steps can run in a sandbox.':
+      '只有 run、harness.run 和 agent.run 步骤可以在沙箱中运行。',
     'Run on the host': '在主机上运行',
     'Remove the sandbox': '移除沙箱',
     'No name': '无名称',
@@ -173,8 +173,8 @@ export default defineMessages({
       'サンドボックスは、ステップの作業ディレクトリだけが見える Linux 環境です。',
     'This server cannot run a sandbox, so a worker that can must run this workflow.':
       'このサーバーはサンドボックスを実行できないため、実行できるワーカーがこのワークフローを実行する必要があります。',
-    'Only run and harness.run steps can run in a sandbox.':
-      'サンドボックスで実行できるのは run と harness.run のステップだけです。',
+    'Only run, harness.run, and agent.run steps can run in a sandbox.':
+      'サンドボックスで実行できるのは run、harness.run、agent.run のステップだけです。',
     'Run on the host': 'ホストで実行',
     'Remove the sandbox': 'サンドボックスを外す',
     'No name': '名前なし',
@@ -251,8 +251,8 @@ export default defineMessages({
       'Eine Sandbox ist eine Linux-Umgebung, die nur das Arbeitsverzeichnis des Schritts sieht.',
     'This server cannot run a sandbox, so a worker that can must run this workflow.':
       'Dieser Server kann keine Sandbox ausführen, daher muss ein Worker, der das kann, diesen Workflow ausführen.',
-    'Only run and harness.run steps can run in a sandbox.':
-      'Nur run- und harness.run-Schritte können in einer Sandbox laufen.',
+    'Only run, harness.run, and agent.run steps can run in a sandbox.':
+      'Nur run-, harness.run- und agent.run-Schritte können in einer Sandbox laufen.',
     'Run on the host': 'Auf dem Host ausführen',
     'Remove the sandbox': 'Sandbox entfernen',
     'No name': 'Kein Name',
@@ -329,8 +329,8 @@ export default defineMessages({
       'Un bac à sable est un environnement Linux qui ne voit que le répertoire de travail de l’étape.',
     'This server cannot run a sandbox, so a worker that can must run this workflow.':
       'Ce serveur ne peut pas exécuter de bac à sable, donc un Worker qui le peut doit exécuter ce workflow.',
-    'Only run and harness.run steps can run in a sandbox.':
-      'Seules les étapes run et harness.run peuvent s’exécuter dans un bac à sable.',
+    'Only run, harness.run, and agent.run steps can run in a sandbox.':
+      'Seules les étapes run, harness.run et agent.run peuvent s’exécuter dans un bac à sable.',
     'Run on the host': 'Exécuter sur l’hôte',
     'Remove the sandbox': 'Retirer le bac à sable',
     'No name': 'Sans nom',

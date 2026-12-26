@@ -53,6 +53,7 @@ func init() {
 		},
 		Agent: &Driver{
 			Preflight: checkGooseWindows,
+			SystemDir: gooseSystemDir,
 			Build:     gooseCommand,
 			Read:      parseGooseStream,
 			System:    true,
@@ -194,9 +195,11 @@ const (
 	// gooseCallCeilingSec is the time limit of goose for a request to a
 	// loopback MCP server with no CallTimeout: one year.
 	gooseCallCeilingSec = 365 * 24 * 60 * 60
-	// gooseSystemConfig is the configuration of the system that goose reads
-	// on Linux and macOS, whatever its GOOSE_PATH_ROOT.
-	gooseSystemConfig = "/etc/goose/config.yaml"
+	// gooseSystemDir is the folder of the configuration of the system that
+	// goose reads on Linux and macOS, whatever its GOOSE_PATH_ROOT, and
+	// gooseSystemConfig that configuration.
+	gooseSystemDir    = "/etc/goose"
+	gooseSystemConfig = gooseSystemDir + "/config.yaml"
 )
 
 // gooseTools are the built-in tools of goose: the tools of its platform

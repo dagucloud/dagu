@@ -56,6 +56,7 @@ func init() {
 			BridgeMissed:  bridgeUnreached,
 			GatewayMissed: gatewayUnreached,
 			ToolCalls:     streamCalls,
+			SystemDir:     openCodeSystemDir,
 		},
 		Sandbox: &Sandbox{
 			Unattended: map[string]any{"auto": true},
@@ -465,6 +466,10 @@ type openCodeServer struct {
 	} `json:"timeout"`
 }
 
+// openCodeSystemDir is the folder of the configuration of the system that
+// opencode reads on Linux.
+const openCodeSystemDir = "/etc/opencode"
+
 // openCodeHostConfigs returns the folder of the configuration of the system
 // that opencode reads on this OS, and the files of its managed preferences
 // on macOS. opencode loads them after the configs of the attempt, so they
@@ -481,7 +486,7 @@ func openCodeHostConfigs() []string {
 		drive := filepath.VolumeName(cmp.Or(os.Getenv("SystemRoot"), `C:\Windows`))
 		return []string{filepath.Join(drive+`\`, "ProgramData", "opencode")}
 	}
-	return []string{"/etc/opencode"}
+	return []string{openCodeSystemDir}
 }
 
 // openCodePolicyKey and openCodePolicyValue name the registry value of a

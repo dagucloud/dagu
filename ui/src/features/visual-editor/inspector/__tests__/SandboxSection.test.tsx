@@ -369,7 +369,9 @@ describe.skipIf(!realSchema)('Where it runs', () => {
     const view = setup(text, { fieldIssues: { sandbox: [refused] } });
 
     expect(
-      screen.getByText('Only run and harness.run steps can run in a sandbox.')
+      screen.getByText(
+        'Only run, harness.run, and agent.run steps can run in a sandbox.'
+      )
     ).toBeVisible();
     expect(
       screen.queryByRole('combobox', { name: 'Where it runs' })
@@ -468,11 +470,15 @@ describe.skipIf(!realSchema)('Where it runs', () => {
     expect(screen.queryByRole('button', { name: 'Clear the name' })).toBeNull();
   });
 
-  // The forms of a command and of a harness step that the server sandboxes.
+  // The forms of a command and of an agent step that the server sandboxes.
   it.each([
     [
       'a harness.run step',
       ['action: harness.run', 'with: { provider: claude, prompt: hi }'],
+    ],
+    [
+      'an agent.run step',
+      ['action: agent.run', 'with: { provider: codex, prompt: hi }'],
     ],
     ['an exec step', ['action: exec', 'with: { command: ls }']],
     [
@@ -496,19 +502,19 @@ describe.skipIf(!realSchema)('Where it runs', () => {
       'redis.hset',
       ['action: redis.hset'],
       [],
-      'Only run and harness.run steps can run in a sandbox.',
+      'Only run, harness.run, and agent.run steps can run in a sandbox.',
     ],
     [
       'a remote action',
       ['action: checkout@v1'],
       [],
-      'Only run and harness.run steps can run in a sandbox.',
+      'Only run, harness.run, and agent.run steps can run in a sandbox.',
     ],
     [
       'a legacy http step',
       ['type: http', 'command: GET https://example.com'],
       [],
-      'Only run and harness.run steps can run in a sandbox.',
+      'Only run, harness.run, and agent.run steps can run in a sandbox.',
     ],
     [
       'a step with nodes',
@@ -537,6 +543,15 @@ describe.skipIf(!realSchema)('Where it runs', () => {
     [
       'a harness.run step of a remote agent',
       ['action: harness.run', 'with: { provider: remote, prompt: hi }'],
+      [
+        'harnesses:',
+        '  remote: { protocol: acp, transport: websocket, url: wss://agent.example.com, cwd: /work }',
+      ],
+      'Its provider or a fallback entry is a remote agent, which runs on another host, so it cannot run in a sandbox.',
+    ],
+    [
+      'an agent.run step of a remote agent',
+      ['action: agent.run', 'with: { provider: remote, prompt: hi }'],
       [
         'harnesses:',
         '  remote: { protocol: acp, transport: websocket, url: wss://agent.example.com, cwd: /work }',
@@ -593,6 +608,25 @@ describe.skipIf(!realSchema)('Where it runs', () => {
     expect(
       screen.queryByRole('combobox', { name: 'Where it runs' })
     ).toBeNull();
+  });
+
+  // The harness block of the DAG gives an agent.run step no provider and no
+  // fallback.
+  it('offers the sandbox of the DAG to agent.run under a remote fallback of the DAG', () => {
+    setup(
+      dagOf(
+        ['action: agent.run', 'with: { provider: codex, prompt: hi }'],
+        [
+          'sandbox: { name: work }',
+          'harness: { provider: claude, fallback: [{ provider: remote }] }',
+          'harnesses:',
+          '  remote: { protocol: acp, transport: websocket, url: wss://agent.example.com, cwd: /work }',
+        ]
+      ),
+      { serverStep: { name: 'build', dagSandboxDefault: true } }
+    );
+
+    expect(labels(whereItRuns())[0]).toBe("In the workflow's sandbox (work)");
   });
 
   // A transport of the DAG takes no step that names its type.
@@ -784,7 +818,9 @@ describe.skipIf(!realSchema)('Where it runs', () => {
     );
 
     expect(
-      screen.getByText('Only run and harness.run steps can run in a sandbox.')
+      screen.getByText(
+        'Only run, harness.run, and agent.run steps can run in a sandbox.'
+      )
     ).toBeVisible();
   });
 });

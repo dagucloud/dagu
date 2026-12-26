@@ -217,25 +217,33 @@ func (s *shares) setStage() error {
 }
 
 // enter calls run in a new view, where it sees each share of list at its
-// path, and at each excluded path of dir, which must lie in a share, the
+// path, an empty folder that no program can write to at each path of
+// hidden, and at each excluded path of dir, which must lie in a share, the
 // folder that the sandbox keeps for it there. A process that run starts
 // stays in the view. A share at the path of a share above it that shows
 // the same folder already gets no mount of its own. The view lasts until
 // leave, unless enter fails.
-func (s *shares) enter(list []wire.Share, dir string, exclude []string, run func() error) (*view, error) {
+func (s *shares) enter(list []wire.Share, hidden []string, dir string, exclude []string, run func() error) (*view, error) {
 	for _, share := range list {
 		if err := checkShare(share); err != nil {
 			return nil, err
 		}
 	}
-	// A share above another one comes first, so that the other is found
-	// through it.
-	list = slices.SortedFunc(slices.Values(list), func(a, b wire.Share) int { return strings.Compare(a.Path, b.Path) })
 	for _, entry := range exclude {
 		if p := path.Join(dir, entry); !slices.ContainsFunc(list, func(share wire.Share) bool { return isAtOrBelow(p, share.Path) }) {
 			return nil, fmt.Errorf("the excluded path %s lies in no share", p)
 		}
 	}
+	for _, p := range hidden {
+		if err := wire.CheckSharePath(p); err != nil {
+			return nil, fmt.Errorf("the host hid %q: %w", p, err)
+		}
+		list = append(list, hiddenShare(p))
+	}
+	// A share above another one comes first, so that the other is found
+	// through it, and a hidden folder after a share at its path, which it
+	// hides.
+	list = slices.SortedStableFunc(slices.Values(list), func(a, b wire.Share) int { return strings.Compare(a.Path, b.Path) })
 	v := newView()
 	if err := s.prepare(v, list); err != nil {
 		s.release(v)
@@ -288,27 +296,32 @@ func (s *shares) prepare(v *view, list []wire.Share) error {
 	defer s.mu.Unlock()
 	for _, share := range tops(list) {
 		if err := s.makeMountPoint(v, share); err != nil {
-			return fmt.Errorf("share %s: %w", share.Path, err)
+			return fmt.Errorf("%s: %w", describe(share), err)
 		}
 	}
 	return nil
 }
 
 // makeMountPoint makes the mount point of share, of the kind of what the
-// host shares, and the folders on the way to it. s.mu is held.
+// host shares, or a folder for a hidden one, and the folders on the way to
+// it. s.mu is held.
 func (s *shares) makeMountPoint(v *view, share wire.Share) error {
-	source, st, err := openSource(s.fd, s.root, share)
-	if err != nil {
-		return err
+	kind := uint32(unix.S_IFDIR)
+	if !isHidden(share) {
+		source, st, err := openSource(s.fd, s.root, share)
+		if err != nil {
+			return err
+		}
+		closeFD(source)
+		kind = fileType(st)
 	}
-	closeFD(source)
 	root, err := openDir("/", false)
 	if err != nil {
 		return err
 	}
 	defer closeFD(root)
 	defer s.hold(v, share.Path)
-	made, err := makePath(root, share.Path, fileType(st))
+	made, err := makePath(root, share.Path, kind)
 	for _, p := range made {
 		s.record(p)
 	}
@@ -464,7 +477,7 @@ func (s *shares) fill(slot int, list []wire.Share, dir string, exclude []string)
 	for _, share := range list {
 		top := slices.ContainsFunc(topShares, func(t wire.Share) bool { return t.Path == share.Path })
 		if err := s.place(slot, share, top); err != nil {
-			return fmt.Errorf("share %s: %w", share.Path, err)
+			return fmt.Errorf("%s: %w", describe(share), err)
 		}
 	}
 	return bindExcluded(slot, s.keep, dir, exclude)
@@ -474,6 +487,9 @@ func (s *shares) fill(slot int, list []wire.Share, dir string, exclude []string)
 // already. For a share that no share above it holds, it makes the mount
 // point and the folders on the way to it first.
 func (s *shares) place(slot int, share wire.Share, top bool) error {
+	if isHidden(share) {
+		return hideAt(slot, share.Path, top)
+	}
 	source, st, err := openSource(s.fd, s.root, share)
 	if err != nil {
 		return err
@@ -505,7 +521,7 @@ func mountTops(copied int, list []wire.Share) ([]int, error) {
 	for _, share := range tops(list) {
 		fd, err := mountCopied(copied, root, share.Path)
 		if err != nil {
-			return mounts, fmt.Errorf("share %s: %w", share.Path, err)
+			return mounts, fmt.Errorf("%s: %w", describe(share), err)
 		}
 		if fd >= 0 {
 			mounts = append(mounts, fd)
@@ -540,6 +556,39 @@ func tops(list []wire.Share) []wire.Share {
 		}
 	}
 	return tops
+}
+
+// hiddenShare is the share of a view at which a command sees an empty
+// folder that no program can write to. It has no name, which each share of
+// the host has.
+func hiddenShare(p string) wire.Share { return wire.Share{Path: p} }
+
+// isHidden reports whether share is a hidden folder.
+func isHidden(share wire.Share) bool { return share.Name == "" }
+
+// describe names share in an error.
+func describe(share wire.Share) string {
+	if isHidden(share) {
+		return "hide " + share.Path
+	}
+	return "share " + share.Path
+}
+
+// hideAt mounts, at the folder p below slot, an empty folder that no
+// program can write to. For a path that no share above it holds, it makes
+// the folder and the folders on the way to it first.
+func hideAt(slot int, p string, top bool) error {
+	if top {
+		if _, err := makePath(slot, p, unix.S_IFDIR); err != nil {
+			return err
+		}
+	}
+	fd, _, err := walkDir(slot, p, false)
+	if err != nil {
+		return err
+	}
+	defer closeFD(fd)
+	return coverEmpty(fd)
 }
 
 func checkShare(share wire.Share) error {
@@ -578,7 +627,7 @@ func bindAt(source int, st unix.Stat_t, base int, p string) (int, error) {
 		return -1, nil
 	}
 	if fileType(shown) != fileType(st) {
-		return -1, fmt.Errorf("%s is in the way of the share: %w", p, kindError(fileType(shown)))
+		return -1, fmt.Errorf("%s is in the way: %w", p, kindError(fileType(shown)))
 	}
 	if err := bind(source, target); err != nil {
 		return -1, err

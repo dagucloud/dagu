@@ -66,12 +66,12 @@ A step of a driven provider runs as the section of its provider states: the comm
 the adapter of the CLI on the relay of the attempt, the built-in tools of `tools.builtin`, the text
 result, the [typed result](#typed-result) of `output_schema`, `max_tool_iterations` in the CLI or
 in the relay of the attempt, `tool_calls`, the token counts, the stream file, and the [failure
-kinds](#failure-kinds) with the exit codes 75 and 77 and no retry of `auth_required`. A step fails
-before its CLI starts on a host with a configuration of its CLI that the attempt cannot override,
-when the section of its provider names such a configuration. Every step runs its CLI in the folder
-of [Working directory](#working-directory). A step on a worker runs as [`agent.run` on a
-worker](#agentrun-on-a-worker) states, and fails before its CLI starts when the coordinator that
-sent the run does not run `agent.run` on a worker.
+kinds](#failure-kinds) with the exit codes 75 and 77 and no retry of `auth_required`. A step on
+the host fails before its CLI starts on a host with a configuration of its CLI that the attempt
+cannot override, when the section of its provider names such a configuration. Every step runs its
+CLI in the folder of [Working directory](#working-directory), on the host or in its sandbox. A
+step on a worker runs as [`agent.run` on a worker](#agentrun-on-a-worker) states, and fails before
+its CLI starts when the coordinator that sent the run does not run `agent.run` on a worker.
 
 A step with `fallback` makes an attempt with each entry in turn after a failed attempt, as
 [Fallback](#fallback) states. A step with `output_schema` gets its typed result from every
@@ -483,6 +483,12 @@ A driven provider runs its CLI in a new, empty folder of the attempt, which Dagu
 attempt, so no file of the working directory of the step reaches the agent. A step that turns on
 a built-in tool runs the CLI in the working directory of the step, where its tools work. A text or ACP agent runs in the working directory of the step, as `harness.run` runs it.
 
+A step with a sandbox, its own or that of its DAG, runs its CLI in the sandbox, in the same folder,
+as [Spec 117](117-sandbox.md#agents) states. A check of the host before the CLI starts, which the
+section of a provider names, applies only to a CLI on the host: a CLI in a sandbox reads no
+configuration of the host, and a driven one finds the folder of the configuration of its system
+empty.
+
 ## Skills
 
 The `skills` key of `agent.run` is a list of skill names. [Spec 096](096-skills.md) defines the
@@ -672,7 +678,10 @@ Each attempt has one kind: `ok`, `auth_required`, `rate_limited` or `error`. Dag
 `agent: attempt ended <kind>` to stderr for each failed attempt of the CLI. A failure before the CLI
 starts, such as a failed start check, writes no such line. A failure of the kind `error` has a
 reason. The reason `command` is a command that Dagu cannot build for the attempt, and the reason
-`exit` an exit code of the CLI other than 0 for which the provider gives no other reason.
+`exit` an exit code of the CLI other than 0 for which the provider gives no other reason. A CLI that
+started and ended with no exit status, as when its sandbox ended, fails the attempt with the reason
+`exit`, and the error gives the cause. No reason of the provider, the check at start, or the relay
+replaces it. Dagu keeps the stream of that CLI.
 
 The step exit code is 77 for `auth_required` and 75 for `rate_limited`. For `error` it is the
 process exit code, or 1. A workflow can select these codes with `continue_on` and `retry_policy`.

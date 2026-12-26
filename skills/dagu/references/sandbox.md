@@ -73,10 +73,10 @@ sandbox:
 ## Which Steps Run In One
 
 - `run` steps and `harness.run` steps take `sandbox`. The DAG's `sandbox` is their default, lifecycle handlers and the steps of `foreach` included.
-- In a DAG with `sandbox`, `dagu validate` refuses a step with `container`, and a step of a coding agent that cannot have a sandbox, unless the step sets `sandbox: false`, so that none runs on the host unnoticed. Every other action runs as without it.
+- In a DAG with `sandbox`, `dagu validate` refuses a step with `container`, and a step of a coding agent that cannot have a sandbox, unless the step sets `sandbox: false`, so that none runs on the host unnoticed. An action that runs neither a command nor a coding agent, such as `http.request`, runs as without it.
 - The DAG's `sandbox` leaves out, without an error, the steps that run on another host: steps with `nodes`; `run` steps of a DAG with `ssh` or `node: required`, and of a run bound to an SSH node; and `harness.run` steps whose providers are all remote agents. They run there, outside any sandbox. `sandbox` on such a step itself is an error.
 - `sandbox` and `container` do not go together on a step or on a DAG, and a DAG with `container` has no sandboxed step.
-- A `harness.run` step cannot have a sandbox with an ACP agent or `managed: true`. `agent.run` cannot have one.
+- A `harness.run` step cannot have a sandbox with an ACP agent or `managed: true`.
 - A run with a sandboxed step goes only to a worker whose host can run a sandbox, and its sandboxes are on that host. `dagu sandbox check` on the worker's host says what it lacks.
 - Preconditions, `repeat_policy` conditions, command substitution, and `params[].eval` run on the host. A child DAG does not take the sandbox of its parent.
 

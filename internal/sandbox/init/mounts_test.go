@@ -50,8 +50,8 @@ func TestOpenDirFollowsNoLink(t *testing.T) {
 	assert.DirExists(t, filepath.Join(dir, "real", "a", "b"))
 }
 
-// TestSharesRefuse checks the shares that init refuses before it mounts
-// anything.
+// TestSharesRefuse checks the shares and the hidden folders that init
+// refuses before it mounts anything.
 func TestSharesRefuse(t *testing.T) {
 	dir := tempDir(t)
 	s := openShares(t, filepath.Join(dir, "shares"))
@@ -81,13 +81,20 @@ func TestSharesRefuse(t *testing.T) {
 		{Name: "link", Path: work},
 		{Name: "1", Path: filepath.Join(dir, "link", "work")},
 	} {
-		_, err := s.enter([]wire.Share{share}, "", nil, func() error {
+		_, err := s.enter([]wire.Share{share}, nil, "", nil, func() error {
 			t.Errorf("%+v: the command started", share)
 			return errors.New("started")
 		})
 		assert.Error(t, err, "%+v", share)
 	}
-	_, err := s.enter([]wire.Share{{Name: "1", Path: work}}, dir, []string{"elsewhere"}, func() error {
+	for _, p := range []string{"etc", work + "/", "/", "/.dagu/shares", "/proc/1"} {
+		_, err := s.enter(nil, []string{p}, "", nil, func() error {
+			t.Errorf("%s: the command started", p)
+			return errors.New("started")
+		})
+		assert.ErrorContains(t, err, "the host hid", p)
+	}
+	_, err := s.enter([]wire.Share{{Name: "1", Path: work}}, nil, dir, []string{"elsewhere"}, func() error {
 		t.Error("the command with an excluded path in no share started")
 		return errors.New("started")
 	})
@@ -294,7 +301,7 @@ func TestShares(t *testing.T) {
 		{Name: "output1", Path: output},
 		{Name: "file1/file", Path: inFolder},
 	}
-	v, err := s.enter(list, "", nil, func() error {
+	v, err := s.enter(list, nil, "", nil, func() error {
 		assert.FileExists(t, filepath.Join(work, "old"))
 		assertContent(t, output, "old")
 		assert.NoError(t, os.WriteFile(inFolder, []byte("written"), 0o600))
@@ -312,6 +319,52 @@ func TestShares(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, names, "a command without shares sees the folder of shares")
 	assert.NoFileExists(t, filepath.Join(work, "old"), "a command without shares sees one")
+}
+
+// TestHidden checks that a command sees an empty folder that no program can
+// write to at each hidden path: over a folder of the sandbox, over a share
+// at that path, and where the sandbox has nothing. Once the command ended,
+// the folder of the sandbox shows its files again, and the folder that init
+// made is gone. A file or a symbolic link at a hidden path fails the view.
+func TestHidden(t *testing.T) {
+	if !inPrivateMounts(t) {
+		return
+	}
+	root := fileSystem(t)
+	s, host := hiddenShares(t, filepath.Join(root, "shares"))
+	require.NoError(t, os.Mkdir(host("1"), 0o755))
+	require.NoError(t, os.WriteFile(host("1/settings"), []byte("shared"), 0o600))
+	sandbox := filepath.Join(root, "sandbox")
+	system, shared, made := filepath.Join(sandbox, "system"), filepath.Join(sandbox, "shared"), filepath.Join(sandbox, "made")
+	require.NoError(t, os.MkdirAll(system, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(system, "settings"), []byte("system"), 0o600))
+
+	hidden := []string{system, shared, made}
+	v, err := s.enter([]wire.Share{{Name: "1", Path: shared}}, hidden, "", nil, func() error {
+		for _, p := range hidden {
+			names, err := os.ReadDir(p)
+			assert.NoError(t, err, p)
+			assert.Empty(t, names, p)
+			assert.ErrorIs(t, os.WriteFile(filepath.Join(p, "added"), nil, 0o600), unix.EROFS, p)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	s.leave(v)
+	assertContent(t, filepath.Join(system, "settings"), "system")
+	assertContent(t, host("1/settings"), "shared")
+	assert.NoDirExists(t, made, "the folder that init made outlived the command")
+
+	file, link := filepath.Join(sandbox, "file"), filepath.Join(sandbox, "link")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	require.NoError(t, os.Symlink(system, link))
+	for _, p := range []string{file, link} {
+		_, err := s.enter(nil, []string{p}, "", nil, func() error {
+			t.Errorf("%s: the command started", p)
+			return errors.New("started")
+		})
+		assert.ErrorContains(t, err, p+" is in the way", p)
+	}
 }
 
 // TestSharesEnd checks that the shares of a command end with it, the
@@ -336,7 +389,7 @@ func TestSharesEnd(t *testing.T) {
 	start := func(list []wire.Share) (*view, func(p string) string) {
 		t.Helper()
 		var p *proc
-		v, err := s.enter(list, "", nil, func() (err error) {
+		v, err := s.enter(list, nil, "", nil, func() (err error) {
 			p, err = testServer.procs.start(func() (int, error) {
 				return syscall.ForkExec(sh, []string{"sh", "-c", "exec 3<" + filepath.Join(work, "file") + " && exec sleep 1000"},
 					&syscall.ProcAttr{Sys: &syscall.SysProcAttr{Setpgid: true}})
@@ -399,7 +452,7 @@ func TestExcludedAfterEnd(t *testing.T) {
 			require.NoError(t, os.MkdirAll(work, 0o755))
 		}
 		var p *proc
-		v, err := s.enter([]wire.Share{{Name: "1", Path: work}}, work, []string{"node_modules"}, func() (err error) {
+		v, err := s.enter([]wire.Share{{Name: "1", Path: work}}, nil, work, []string{"node_modules"}, func() (err error) {
 			p, err = testServer.procs.start(func() (int, error) {
 				return syscall.ForkExec(sh, []string{"sh", "-c", "exec sleep 1000"},
 					&syscall.ProcAttr{Dir: work, Sys: &syscall.SysProcAttr{Setpgid: true}})
@@ -443,7 +496,7 @@ func TestExcludedHeldOutside(t *testing.T) {
 	require.NoError(t, err)
 	var p *proc
 	var viewNS string
-	v, err := s.enter([]wire.Share{{Name: "1", Path: work}}, work, []string{"node_modules"}, func() error {
+	v, err := s.enter([]wire.Share{{Name: "1", Path: work}}, nil, work, []string{"node_modules"}, func() error {
 		var err error
 		if viewNS, err = os.Readlink("/proc/thread-self/ns/mnt"); err != nil {
 			return err
@@ -510,7 +563,7 @@ func TestSharesRemoved(t *testing.T) {
 		}
 		require.NoError(t, s.onStage(func() error { return unix.Mount(removed, host(name), "", unix.MS_BIND, "") }))
 		require.NoError(t, os.Remove(removed))
-		_, err := s.enter([]wire.Share{{Name: name, Path: filepath.Join(sandbox, "work", name)}}, "", nil, func() error {
+		_, err := s.enter([]wire.Share{{Name: name, Path: filepath.Join(sandbox, "work", name)}}, nil, "", nil, func() error {
 			t.Error("the command started")
 			return errors.New("started")
 		})

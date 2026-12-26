@@ -130,6 +130,11 @@ type Start struct {
 	// Exclude are folders of Dir, as relative paths, at which the command
 	// sees a folder of the sandbox instead of the shared one.
 	Exclude []string
+	// Hidden are absolute paths at which the command sees an empty folder
+	// that no program can write to, instead of what the sandbox or a share
+	// has there. Init makes a missing folder as it makes the path of a
+	// share, and fails the start where a file or a symbolic link is.
+	Hidden []string
 	// Services are the ports of 127.0.0.1 of the host at which Dagu serves
 	// the command. Init listens at the same ports of 127.0.0.1 in the sandbox
 	// from before the command starts until it ended, and carries each
@@ -451,6 +456,7 @@ func (m Start) encode() (msgType, []byte, error) {
 	p = appendString(p, m.Dir)
 	p = appendShares(p, m.Shares)
 	p = appendStrings(p, m.Exclude)
+	p = appendStrings(p, m.Hidden)
 	p = binary.BigEndian.AppendUint32(p, uint32(len(m.Services))) //nolint:gosec // maxStart bounds the payload.
 	for _, port := range m.Services {
 		if err := checkPort(port); err != nil {
@@ -479,7 +485,10 @@ func (m Start) encode() (msgType, []byte, error) {
 
 func decodeStart(p []byte) (Message, error) {
 	f := fields{p: p}
-	m := Start{Args: f.strings(), Env: f.strings(), Dir: f.string(), Shares: f.shares(), Exclude: f.strings(), Services: f.ports()}
+	m := Start{
+		Args: f.strings(), Env: f.strings(), Dir: f.string(), Shares: f.shares(), Exclude: f.strings(), Hidden: f.strings(),
+		Services: f.ports(),
+	}
 	if terminal := f.take(1); len(terminal) == 1 && terminal[0] != 0 {
 		size := f.take(4)
 		if terminal[0] != 1 || len(size) != 4 {

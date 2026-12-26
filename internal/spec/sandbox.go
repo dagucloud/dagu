@@ -389,13 +389,13 @@ func (r *sandboxResolver) resolve(path string, step *ir.Step) {
 
 // DefaultSandboxApplies reports whether a sandbox of the DAG is the default of
 // the step, whether the DAG has one or not: one that runs a command or an agent
-// on the host that runs the DAG. A step with a container and an agent.run step
-// count as such, so that they are errors unless they set sandbox: false.
+// on the host that runs the DAG. A step with a container counts as such, so
+// that it is an error unless it sets sandbox: false.
 func DefaultSandboxApplies(dag *ir.DAG, step *ir.Step) bool {
 	switch {
 	case step.Nodes != nil, step.HumanTask != nil:
 		return false
-	case step.Container != nil, step.AgentRun != nil:
+	case step.Container != nil:
 		return true
 	case step.ExecutorConfig.Type == "harness":
 		return !harnessRunsRemotely(step.ExecutorConfig.Config, dag.Harnesses)
@@ -416,12 +416,10 @@ func (r *sandboxResolver) refusal(step *ir.Step) string {
 		return "it runs in the container of the DAG"
 	case step.Nodes != nil:
 		return "a step with nodes runs on other hosts"
-	case step.AgentRun != nil:
-		return "agent.run does not support it yet"
 	case step.ExecutorConfig.Type == "ssh":
 		return "it runs its command over SSH on another host"
 	case !harness && !command:
-		return fmt.Sprintf("only run and harness.run steps can, not action %q", ActionName(step))
+		return fmt.Sprintf("only run, harness.run, and agent.run steps can, not action %q", ActionName(step))
 	case command && dag.NodeRequired:
 		return "it runs on the node that the run is bound to"
 	case command:

@@ -62,7 +62,10 @@ type Sandbox struct {
 	// host runs the sandbox, and keeps the builds of agent CLIs.
 	host owner.Host
 	// env is the whole environment of a command.
-	env    []string
+	env []string
+	// dir is the working directory of the step, and shares are the folders
+	// of the step that a command there sees: dir, the folders of the run,
+	// and the repository of a git worktree.
 	dir    string
 	shares []owner.Share
 	// tools are the folders of the programs that Dagu added to the
@@ -156,23 +159,34 @@ func Open(ctx context.Context, log io.Writer) (_ *Sandbox, err error) {
 func (s *Sandbox) Env() []string { return slices.Clone(s.env) }
 
 // Command returns a command of the sandbox that runs args in the working
-// directory of the step, with the variables of Env. Besides the paths that every
-// command of the step sees, it reaches access of the host, at absolute paths.
-// The command has the sandbox's own folder at each excluded folder that
-// Command finds in the working directory, as sandbox.Folders.Excluded does.
-// An error of a run on a worker names the worker.
-func (s *Sandbox) Command(ctx context.Context, access owner.Access, args []string) (_ *guest.Cmd, err error) {
-	defer func() { err = onWorker(s.run, err) }()
-	return s.command(ctx, access, args)
+// directory of the step, with the variables of Env. Besides the folders of
+// the step, it reaches access of the host, at absolute paths. The command
+// has the sandbox's own folder at each excluded folder that Command finds in
+// the working directory, as sandbox.Folders.Excluded does. An error of a run
+// on a worker names the worker.
+func (s *Sandbox) Command(ctx context.Context, access owner.Access, args []string) (*guest.Cmd, error) {
+	return s.CommandIn(ctx, s.dir, access, args)
 }
 
-// command is Command, whose error does not name the worker.
-func (s *Sandbox) command(ctx context.Context, access owner.Access, args []string) (*guest.Cmd, error) {
-	excluded, err := s.folders.Excluded(ctx, s.dir, s.exclude)
-	if err != nil {
-		return nil, err
+// CommandIn is Command for a command that runs in dir. A command in another
+// folder than the working directory of the step sees none of the folders of
+// the step, and access shares dir.
+func (s *Sandbox) CommandIn(ctx context.Context, dir string, access owner.Access, args []string) (_ *guest.Cmd, err error) {
+	defer func() { err = onWorker(s.run, err) }()
+	return s.command(ctx, dir, access, args)
+}
+
+// command is CommandIn, whose error does not name the worker.
+func (s *Sandbox) command(ctx context.Context, dir string, access owner.Access, args []string) (*guest.Cmd, error) {
+	var exclude []string
+	if dir == s.dir {
+		excluded, err := s.folders.Excluded(ctx, s.dir, s.exclude)
+		if err != nil {
+			return nil, err
+		}
+		access.Shares = slices.Concat(s.shares, access.Shares)
+		exclude = excluded
 	}
-	access.Shares = slices.Concat(s.shares, access.Shares)
 	for _, path := range s.tools {
 		access.Shares = append(access.Shares, owner.Share{Path: path, ReadOnly: true})
 	}
@@ -184,8 +198,8 @@ func (s *Sandbox) command(ctx context.Context, access owner.Access, args []strin
 		return nil, err
 	}
 	cmd.Env = s.Env()
-	cmd.Dir = s.dir
-	cmd.Exclude = excluded
+	cmd.Dir = dir
+	cmd.Exclude = exclude
 	giveGitConfig(cmd, s.gitConfig, s.log)
 	s.watch(cmd)
 	return cmd, nil
@@ -225,16 +239,18 @@ func (s *Sandbox) Worker() string {
 	return ""
 }
 
-// AgentCLI returns the program by which a command of the step runs the
-// agent CLI binary (Spec 117, "Agents"): binary itself when a command of the
-// step finds it in its PATH, and otherwise the path of the build of
-// release for the sandbox, which Dagu downloads once for the host and adds
-// to the sandbox read-only for the later commands of the step. Without a
-// build, the step needs the CLI in the sandbox, and the error says so. An
-// error of a run on a worker names the worker.
-func (s *Sandbox) AgentCLI(ctx context.Context, binary string, release *agentcli.Release) (_ string, err error) {
+// AgentCLI returns the program by which a command of the step in dir runs
+// the agent CLI binary (Spec 117, "Agents"): the path at which a command in
+// dir finds it in its PATH, and otherwise the path of the build of release
+// for the sandbox, which Dagu downloads once for the host and adds to the
+// sandbox read-only for the later commands of the step. Without a build,
+// the step needs the CLI in the sandbox, and the error says so. dir is the
+// working directory of the step, or the root folder for a CLI that runs in
+// a folder of its own, where it sees no folder of the step. An error of a
+// run on a worker names the worker.
+func (s *Sandbox) AgentCLI(ctx context.Context, dir, binary string, release *agentcli.Release) (_ string, err error) {
 	defer func() { err = onWorker(s.run, err) }()
-	cmd, err := s.command(ctx, owner.Access{}, []string{binary})
+	cmd, err := s.command(ctx, dir, owner.Access{}, []string{binary})
 	if err != nil {
 		return "", err
 	}
@@ -243,7 +259,7 @@ func (s *Sandbox) AgentCLI(ctx context.Context, binary string, release *agentcli
 		return "", fmt.Errorf("look for %s in the sandbox: %w", binary, err)
 	}
 	if paths[0] != "" {
-		return binary, nil
+		return paths[0], nil
 	}
 	return s.addCLI(ctx, binary, release, libc)
 }
@@ -699,12 +715,12 @@ func commandEnv(imageEnv []string, stepEnv map[string]string) []string {
 	return append(env, owner.SandboxVariable+"=1")
 }
 
-// sharesOf returns what every command of the step sees of the host (Spec
-// 117, "Files"): its working directory, the folders of the run's artifacts
-// and work, the folder of its output file, and the folders of the files of
-// its identities, that of the attempt read-only, as in a container (Spec
-// 116, "Containers"). Each comes from Dagu, and none from a variable, which
-// a step can set.
+// sharesOf returns what a command of the step in its working directory sees
+// of the host (Spec 117, "Files"): that folder, the folders of the run's
+// artifacts and work, the folder of its output file, and the folders of the
+// files of its identities, that of the attempt read-only, as in a container
+// (Spec 116, "Containers"). Each comes from Dagu, and none from a variable,
+// which a step can set.
 func sharesOf(env runtime.Env) []owner.Share {
 	paths := []string{env.WorkingDir}
 	for _, dir := range []string{env.RunArtifactDir, env.RunWorkDir} {

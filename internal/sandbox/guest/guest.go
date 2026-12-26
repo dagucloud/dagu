@@ -141,6 +141,11 @@ type Cmd struct {
 	// Start fails at one that is a file or a symbolic link, and leaves out
 	// one that is gone.
 	Exclude []string
+	// Hidden are absolute paths at which the command sees an empty folder
+	// that no program can write to, instead of what the sandbox or a share
+	// has there. Start fails where the sandbox has a file or a symbolic
+	// link at one.
+	Hidden []string
 	// Services are the ports of 127.0.0.1 of the host at which Dagu serves
 	// the command. The programs of the sandbox reach each at the same port of
 	// their own 127.0.0.1 while the command runs. A port that is taken in the
@@ -293,8 +298,8 @@ func (c *Cmd) start(ctx context.Context) error {
 	end := func() { _ = c.conn.Close() }
 	stopCommand, stopStart := context.AfterFunc(c.ctx, end), context.AfterFunc(ctx, end)
 	err := c.messages.Write(wire.Start{
-		Args: c.Args, Env: lastEntries(c.Env), Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude, Services: c.Services, Terminal: c.Terminal,
-		NoStdin: c.noStdin(), Setup: c.Setup, GitConfig: c.GitConfig,
+		Args: c.Args, Env: lastEntries(c.Env), Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude, Hidden: c.Hidden, Services: c.Services,
+		Terminal: c.Terminal, NoStdin: c.noStdin(), Setup: c.Setup, GitConfig: c.GitConfig,
 	})
 	var m wire.Message
 	if err == nil {

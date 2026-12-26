@@ -53,6 +53,7 @@ func init() {
 		},
 		Agent: &Driver{
 			Preflight:     checkCodexSkills,
+			SystemDir:     codexSystemDir,
 			Build:         codexCommand,
 			Read:          parseCodexStream,
 			System:        true,
@@ -274,6 +275,10 @@ var codexServerAuthEnv = map[string]string{BridgeServer: "TOOL_BRIDGE_AUTH", Gat
 // codexCallCeilingSec is the time limit of the CLI for one call of a tool
 // of a loopback MCP server with no CallTimeout: one year.
 const codexCallCeilingSec = 365 * 24 * 60 * 60
+
+// codexSystemDir is the folder of the system from which codex loads its
+// configuration, rules, hooks and skills on Linux and macOS.
+const codexSystemDir = "/etc/codex"
 
 // checkCodexHost is the HostCheck of codex: a configuration of the host
 // that codex reads beside its arguments can add an MCP server, a hook or a

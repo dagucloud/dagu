@@ -299,6 +299,32 @@ func sandboxedSteps(dagDir, stepDir string) string {
 	return yaml
 }
 
+// The sandbox of the DAG is the default of an agent.run step, which can also
+// have its own, unless every agent of the step runs on another host.
+func TestSandboxAgentRun(t *testing.T) {
+	t.Parallel()
+
+	dag := loadSandboxed(t, `
+harnesses:
+  remote: { protocol: acp, transport: websocket, url: "wss://agent.example.com/acp", cwd: /work }
+sandbox: { name: dev }
+steps:
+  - id: inherits
+    action: agent.run
+    with: { provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review. }
+  - id: own
+    sandbox: { name: tools }
+    action: agent.run
+    with: { provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review. }
+  - id: remote
+    action: agent.run
+    with: { provider: remote, prompt: Review. }
+`)
+	require.True(t, dag.Steps[0].InheritsSandbox)
+	require.Equal(t, "tools", dag.Steps[1].Sandbox.Name)
+	require.False(t, dag.Steps[2].Sandboxed())
+}
+
 // An entry of harnesses named opencode replaces the built-in CLI, so managed
 // is an option of the entry, and the step can have a sandbox.
 func TestSandboxHarnessNamedOpenCode(t *testing.T) {

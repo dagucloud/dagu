@@ -42,8 +42,8 @@ const (
 // --mcp-config, its working directory, its stdin, the listing of the config directory that
 // $CONFIG_ENV names, and its environment to $OUT, prints $OUT/init when
 // there is one and then writes $OUT/init.done, then waits until $OUT/exit
-// holds its exit code. It prints $OUT/stream, when there is one, before it
-// exits.
+// holds its exit code. It prints $OUT/stream, when there is one, and
+// $OUT/stderr to its stderr, when there is one, before it exits.
 const fakeCLI = `#!/bin/sh
 printf '%s\n' "$@" > "$OUT/args"
 pwd > "$OUT/pwd"
@@ -54,6 +54,7 @@ env > "$OUT/env.tmp" && mv "$OUT/env.tmp" "$OUT/env"
 if [ -f "$OUT/init" ]; then cat "$OUT/init"; : > "$OUT/init.done"; fi
 while [ ! -f "$OUT/exit" ]; do sleep 0.05; done
 if [ -f "$OUT/stream" ]; then cat "$OUT/stream"; fi
+if [ -f "$OUT/stderr" ]; then cat "$OUT/stderr" >&2; fi
 exit "$(cat "$OUT/exit")"
 `
 

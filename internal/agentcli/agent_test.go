@@ -26,3 +26,18 @@ func TestEachLineLimit(t *testing.T) {
 	assert.Equal(t, []int{maxStreamLine, len("end")}, lines)
 	assert.Equal(t, 1, drops)
 }
+
+// Each driven CLI has the system folder of the table of Spec 117, "Agents",
+// which it finds empty in a sandbox, and the others none.
+func TestSystemDir(t *testing.T) {
+	t.Parallel()
+	want := map[string]string{
+		"claude": "/etc/claude-code", "codex": "/etc/codex", "copilot": "/etc/github-copilot", "droid": "/etc/factory",
+		"gemini": "/etc/gemini-cli", "goose": "/etc/goose", "kilo": "/etc/kilo", "opencode": "/etc/opencode",
+	}
+	for _, cli := range All() {
+		if cli.Agent != nil {
+			assert.Equal(t, want[cli.Name], cli.Agent.SystemDir, cli.Name)
+		}
+	}
+}

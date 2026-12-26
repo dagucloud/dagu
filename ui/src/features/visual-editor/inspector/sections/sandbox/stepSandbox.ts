@@ -177,8 +177,8 @@ export function readBuiltinNames(schema: JSONSchema): BuiltinNames {
  * Whether a step can run in a sandbox, by the rules of Spec 117, "Which
  * Steps Run in a Sandbox":
  *
- * - fits: a run or harness.run step on the host that runs the DAG; the
- *   sandbox of the DAG is its default.
+ * - fits: a run, harness.run, or agent.run step on the host that runs the
+ *   DAG; the sandbox of the DAG is its default.
  * - refused: a step that cannot have one, which runs as without the
  *   sandbox of the DAG or fails with it; reason says why.
  * - unknown: a step of a custom action or of a legacy definition, whose
@@ -188,7 +188,7 @@ export function readBuiltinNames(schema: JSONSchema): BuiltinNames {
  *   another host.
  *
  * The validation of the DAG reports what this leaves out: the rules of the
- * agents of a harness.run step.
+ * agents of a harness.run or agent.run step.
  */
 export type SandboxFit =
   | { kind: 'fits' }
@@ -204,7 +204,7 @@ const refused = (reason: string): SandboxFit => ({ kind: 'refused', reason });
 
 /** The reasons of a refusal, as the form shows them. */
 const REASON = {
-  action: 'Only run and harness.run steps can run in a sandbox.',
+  action: 'Only run, harness.run, and agent.run steps can run in a sandbox.',
   container: 'A step with a container cannot run in a sandbox.',
   dagContainer:
     'The steps of a workflow with a container cannot run in a sandbox.',
@@ -242,7 +242,8 @@ export function sandboxFit(
   const runs = whatStepRuns(step, builtins);
   if (runs === 'custom') return UNKNOWN;
   if (runs === 'other') return refused(REASON.action);
-  if (runs === 'harness' && reachesRemoteAgent(step, dag)) {
+  const agent = runs === 'harness' || runs === 'agentRun';
+  if (agent && reachesRemoteAgent(step, dag, runs === 'harness')) {
     return refused(REASON.remoteAgent);
   }
   // A transport of the DAG or of a base config takes a command step that
@@ -253,7 +254,7 @@ export function sandboxFit(
     if (isSet(dag.ssh) || type === 'ssh') return refused(REASON.ssh);
     if (isSet(dag.redis) || type === 'redis') return refused(REASON.redis);
   }
-  if (runs !== 'harness' && dag.node === BOUND_NODE) {
+  if (!agent && dag.node === BOUND_NODE) {
     return refused(REASON.boundNode);
   }
   switch (built?.dagSandboxDefault) {
@@ -268,6 +269,7 @@ export function sandboxFit(
 
 const EXEC_ACTION = 'exec';
 const HARNESS_ACTION = 'harness.run';
+const AGENT_RUN_ACTION = 'agent.run';
 const HARNESS_TYPE = 'harness';
 const COMMAND_TYPES = ['command', 'shell'];
 const COMMAND_KEYS = ['run', 'command', 'script', 'exec'];
@@ -275,17 +277,25 @@ const OTHER_KEYS = ['call', 'parallel', 'foreach'];
 
 /**
  * What a step runs, by its action, its legacy type, or its keys: a
- * command, with or without a type that names it; a harness; something
- * else; or what a custom action or legacy definition expands to.
+ * command, with or without a type that names it; a harness; an agent.run
+ * step; something else; or what a custom action or legacy definition
+ * expands to.
  */
 function whatStepRuns(
   step: Record<string, unknown>,
   builtins: BuiltinNames
-): 'inferredCommand' | 'typedCommand' | 'harness' | 'other' | 'custom' {
+):
+  | 'inferredCommand'
+  | 'typedCommand'
+  | 'harness'
+  | 'agentRun'
+  | 'other'
+  | 'custom' {
   const action = trimmed(step.action);
   if (action !== '') {
     if (action === EXEC_ACTION) return 'inferredCommand';
     if (action === HARNESS_ACTION) return 'harness';
+    if (action === AGENT_RUN_ACTION) return 'agentRun';
     // A versioned reference names a remote action.
     if (action.includes('@') || action.startsWith('source:')) return 'other';
     const builtin =
@@ -306,16 +316,19 @@ function whatStepRuns(
 }
 
 /**
- * Whether the provider of a harness step, or one of its fallback entries,
- * is a remote agent of the harnesses of the DAG. A step without its own
- * provider or fallback takes those of the harness block of the DAG.
+ * Whether the provider of an agent step, or one of its fallback entries,
+ * is a remote agent of the harnesses of the DAG. When inheritsHarness, a
+ * step without its own provider or fallback takes those of the harness
+ * block of the DAG, as a harness step does and an agent.run step does not.
  */
 function reachesRemoteAgent(
   step: Record<string, unknown>,
-  dag: Record<string, unknown>
+  dag: Record<string, unknown>,
+  inheritsHarness: boolean
 ): boolean {
   const own = [step.with, step.config].find(isPlainObject) ?? {};
-  const inherited = isPlainObject(dag.harness) ? dag.harness : {};
+  const inherited =
+    inheritsHarness && isPlainObject(dag.harness) ? dag.harness : {};
   const definitions = isPlainObject(dag.harnesses) ? dag.harnesses : {};
   const fallback = 'fallback' in own ? own.fallback : inherited.fallback;
   const providers = [

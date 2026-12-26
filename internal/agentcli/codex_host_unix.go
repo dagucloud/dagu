@@ -17,8 +17,8 @@ import (
 // load with no configuration of the system and rank above those of the
 // attempt.
 var codexHostConfigs = []string{
-	"/etc/codex/config.toml", "/etc/codex/managed_config.toml", "/etc/codex/requirements.toml",
-	"/etc/codex/hooks.json", "/etc/codex/rules/*.rules",
+	codexSystemDir + "/config.toml", codexSystemDir + "/managed_config.toml", codexSystemDir + "/requirements.toml",
+	codexSystemDir + "/hooks.json", codexSystemDir + "/rules/*.rules",
 }
 
 // codexHostConfig returns the first configuration file of the host that
@@ -38,5 +38,5 @@ func codexHostConfig() (string, error) {
 // codexHostSkills returns the folder of the skills of the system that codex
 // reads. The skills of the user are below HOME, which the attempt sets.
 func codexHostSkills() string {
-	return "/etc/codex/skills"
+	return codexSystemDir + "/skills"
 }

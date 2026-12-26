@@ -50,6 +50,8 @@ func init() {
 			},
 		},
 		Agent: &Driver{
+			// The managed settings, MCP servers and memory of the system.
+			SystemDir:     "/etc/claude-code",
 			Build:         claudeCommand,
 			Read:          parseClaudeStream,
 			Watch:         claudeWatch,

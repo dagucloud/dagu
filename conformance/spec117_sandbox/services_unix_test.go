@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -54,13 +56,52 @@ post --header "Authorization: $auth" --header "Accept: application/json, text/ev
 func TestSandboxServices(t *testing.T) {
 	t.Parallel()
 
-	keys := make(chan string, 1)
+	model, keys := modelServer(t)
+	h := newSandboxHost(t)
+	h.connectModel(t, "anthropic-main", model)
+	h.dagu.WriteExecutable("stubs/claude", servicesStub)
+	steps := h.run(t, 0, "run_services.yaml", "STUBS="+h.dagu.ProjectPath("stubs"), "MCP_URL="+docsServer(t))
+
+	connected := steps["connection"]
+	require.Contains(t, connected.Stdout, "the config folder is writable\n")
+	require.Contains(t, connected.Stdout, `"text":"done"`)
+	require.NotContains(t, connected.Stdout, modelKey)
+	require.Contains(t, connected.Stdout, `"name":"docs__search"`)
+	require.Equal(t, []string{modelKey}, keys())
+	require.Contains(t, steps["own_sign_in"].Stdout, `"name":"docs__search"`)
+
+	usage := h.modelUsage(t)
+	require.Equal(t, []ir.ModelUsage{{Provider: "custom", Model: "claude-sonnet-4-6", Calls: 1, InputTokens: 1, OutputTokens: 2}}, usage["connection"])
+	require.Equal(t, []ir.ModelUsage{{Provider: "claude", Model: "claude-sonnet-4-6", Calls: 1, InputTokens: 3, OutputTokens: 4}}, usage["own_sign_in"])
+}
+
+// modelServer serves the Messages API of Anthropic, which answers "done". It
+// returns its URL, and a func that returns the key of each request so far.
+func modelServer(t *testing.T) (string, func() []string) {
+	t.Helper()
+	var (
+		mu   sync.Mutex
+		keys []string
+	)
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		keys <- r.Header.Get("X-Api-Key")
+		mu.Lock()
+		keys = append(keys, r.Header.Get("X-Api-Key"))
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"type":"message","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":1,"output_tokens":2}}`)
 	}))
 	t.Cleanup(model.Close)
+	return model.URL, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(keys)
+	}
+}
+
+// docsServer serves the MCP server docs, with the tool search, and returns
+// its URL. The MCP gateway names the tool docs__search.
+func docsServer(t *testing.T) string {
+	t.Helper()
 	mcp := sdk.NewServer(&sdk.Implementation{Name: "docs", Version: "1"}, nil)
 	mcp.AddTool(&sdk.Tool{Name: "search", InputSchema: map[string]any{"type": "object"}},
 		func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
@@ -68,23 +109,7 @@ func TestSandboxServices(t *testing.T) {
 		})
 	docs := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return mcp }, nil))
 	t.Cleanup(docs.Close)
-
-	h := newSandboxHost(t)
-	h.connectModel(t, "anthropic-main", model.URL)
-	h.dagu.WriteExecutable("stubs/claude", servicesStub)
-	steps := h.run(t, 0, "run_services.yaml", "STUBS="+h.dagu.ProjectPath("stubs"), "MCP_URL="+docs.URL)
-
-	connected := steps["connection"]
-	require.Contains(t, connected.Stdout, "the config folder is writable\n")
-	require.Contains(t, connected.Stdout, `"text":"done"`)
-	require.NotContains(t, connected.Stdout, modelKey)
-	require.Contains(t, connected.Stdout, `"name":"docs__search"`)
-	require.Equal(t, modelKey, <-keys)
-	require.Contains(t, steps["own_sign_in"].Stdout, `"name":"docs__search"`)
-
-	usage := h.modelUsage(t)
-	require.Equal(t, []ir.ModelUsage{{Provider: "custom", Model: "claude-sonnet-4-6", Calls: 1, InputTokens: 1, OutputTokens: 2}}, usage["connection"])
-	require.Equal(t, []ir.ModelUsage{{Provider: "claude", Model: "claude-sonnet-4-6", Calls: 1, InputTokens: 3, OutputTokens: 4}}, usage["own_sign_in"])
+	return docs.URL
 }
 
 // modelUsage returns what each step of the one run in the data directory of h
