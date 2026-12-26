@@ -135,6 +135,13 @@ type Start struct {
 	// has there. Init makes a missing folder as it makes the path of a
 	// share, and fails the start where a file or a symbolic link is.
 	Hidden []string
+	// Links are symbolic links that the files of the sandbox have while the
+	// command runs. Init makes each where nothing is, with the folders on
+	// the way to it, and removes it once no command needs it. It takes a
+	// link to the same target that is there as its own, and leaves
+	// anything else there as it is. A link in a share or a hidden folder
+	// fails the start.
+	Links []Link
 	// Services are the ports of 127.0.0.1 of the host at which Dagu serves
 	// the command. Init listens at the same ports of 127.0.0.1 in the sandbox
 	// from before the command starts until it ended, and carries each
@@ -207,6 +214,12 @@ type Found struct {
 type Share struct {
 	Name string
 	Path string
+}
+
+// Link is a symbolic link at Path to Target, both absolute and clean.
+type Link struct {
+	Path   string
+	Target string
 }
 
 // systemPaths are the paths of the sandbox at and below which a share would
@@ -442,10 +455,10 @@ func reasonOf(code byte) (error, error) {
 
 // The payload of Start holds its fields in order. A string is its length in
 // four bytes and its bytes, a list is its length in four bytes and its items,
-// a share is its name and its path, a service is its port in two bytes, the
-// terminal is a byte of 0 for none, or 1 and its rows and columns in two
-// bytes each, whether there is no input is a byte of 0 or 1, and the setup
-// and the configuration of git are strings.
+// a share is its name and its path, a link is its path and its target, a
+// service is its port in two bytes, the terminal is a byte of 0 for none, or
+// 1 and its rows and columns in two bytes each, whether there is no input is
+// a byte of 0 or 1, and the setup and the configuration of git are strings.
 func (m Start) encode() (msgType, []byte, error) {
 	if err := checkSetup(m.Setup); err != nil {
 		return 0, nil, err
@@ -457,6 +470,7 @@ func (m Start) encode() (msgType, []byte, error) {
 	p = appendShares(p, m.Shares)
 	p = appendStrings(p, m.Exclude)
 	p = appendStrings(p, m.Hidden)
+	p = appendLinks(p, m.Links)
 	p = binary.BigEndian.AppendUint32(p, uint32(len(m.Services))) //nolint:gosec // maxStart bounds the payload.
 	for _, port := range m.Services {
 		if err := checkPort(port); err != nil {
@@ -487,7 +501,7 @@ func decodeStart(p []byte) (Message, error) {
 	f := fields{p: p}
 	m := Start{
 		Args: f.strings(), Env: f.strings(), Dir: f.string(), Shares: f.shares(), Exclude: f.strings(), Hidden: f.strings(),
-		Services: f.ports(),
+		Links: f.links(), Services: f.ports(),
 	}
 	if terminal := f.take(1); len(terminal) == 1 && terminal[0] != 0 {
 		size := f.take(4)
@@ -585,6 +599,14 @@ func checkFound(paths []string) error {
 	return nil
 }
 
+func appendLinks(p []byte, links []Link) []byte {
+	p = binary.BigEndian.AppendUint32(p, uint32(len(links))) //nolint:gosec // maxStart bounds the payload.
+	for _, link := range links {
+		p = appendString(appendString(p, link.Path), link.Target)
+	}
+	return p
+}
+
 func appendShares(p []byte, shares []Share) []byte {
 	p = binary.BigEndian.AppendUint32(p, uint32(len(shares))) //nolint:gosec // maxStart bounds the payload.
 	for _, share := range shares {
@@ -656,6 +678,20 @@ func (f *fields) shares() []Share {
 		shares[i] = Share{Name: f.string(), Path: f.string()}
 	}
 	return shares
+}
+
+// links reads a list of links. An empty list is nil.
+func (f *fields) links() []Link {
+	// A link takes at least the lengths of its path and its target.
+	n := f.length(8)
+	if n == 0 {
+		return nil
+	}
+	links := make([]Link, n)
+	for i := range links {
+		links[i] = Link{Path: f.string(), Target: f.string()}
+	}
+	return links
 }
 
 // ports reads a list of ports. An empty list is nil.
