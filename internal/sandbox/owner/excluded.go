@@ -136,9 +136,10 @@ func (o *owner) dropForgotten() {
 // returns those for which the sandbox keeps nothing now. A sandbox that
 // ended forgets nothing. The commands of the sandbox wait for it, also for a
 // look at a network file system that does not answer, but no longer than
-// streamTimeout.
+// streamTimeout in all.
 func forgetGone(m machine, streams <-chan net.Conn, dirs []string) ([]string, error) {
-	timeout := time.After(streamTimeout)
+	deadline := time.Now().Add(streamTimeout)
+	timeout := time.After(time.Until(deadline))
 	found := make(chan []string, 1)
 	go func() { found <- slices.DeleteFunc(dirs, func(dir string) bool { return !isGone(dir) }) }()
 	var gone []string
@@ -159,7 +160,7 @@ func forgetGone(m machine, streams <-chan net.Conn, dirs []string) ([]string, er
 		case <-timeout:
 			return forgot, errors.New("init opened no session stream")
 		}
-		got, err := forget(stream, chunk)
+		got, err := forget(stream, chunk, deadline)
 		forgot = append(forgot, got...)
 		if err != nil {
 			return forgot, err
@@ -168,11 +169,11 @@ func forgetGone(m machine, streams <-chan net.Conn, dirs []string) ([]string, er
 	return forgot, nil
 }
 
-// forget asks init on stream to forget dirs, and returns those of dirs that
-// it forgot.
-func forget(stream net.Conn, dirs []string) ([]string, error) {
+// forget asks init on stream to forget dirs by deadline, and returns those
+// of dirs that it forgot.
+func forget(stream net.Conn, dirs []string, deadline time.Time) ([]string, error) {
 	defer func() { _ = stream.Close() }()
-	_ = stream.SetDeadline(time.Now().Add(streamTimeout))
+	_ = stream.SetDeadline(deadline)
 	if err := wire.NewWriter(stream).Write(wire.Forget{Dirs: dirs}); err != nil {
 		return nil, err
 	}
