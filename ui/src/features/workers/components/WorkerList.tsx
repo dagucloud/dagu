@@ -117,12 +117,14 @@ function WorkerList({ workers, isLoading, errors }: WorkerListProps) {
                 )}
               </div>
 
-              {/* Health indicator */}
-              <WorkerHealth healthStatus={worker.healthStatus} />
-
               {/* Worker ID */}
               <div className="flex-1 min-w-0">
-                <div className="font-mono text-sm truncate">{worker.id}</div>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-sm truncate">
+                    {worker.id}
+                  </span>
+                  <WorkerHealth healthStatus={worker.healthStatus} />
+                </div>
                 <WorkerVersion worker={worker} />
               </div>
 

@@ -1,6 +1,6 @@
 import { Clock } from 'lucide-react';
 import React from 'react';
-import { cn } from '../../../lib/utils';
+import { Badge } from '@/components/ui/badge';
 import { I18nText } from '@/i18n/I18nText';
 
 interface ServiceInstance {
@@ -44,12 +44,6 @@ function ServiceCard({
     return `${minutes}m`;
   };
 
-  const getStatusColor = (status: string) => {
-    if (status === 'active') return 'bg-success';
-    if (status === 'inactive') return 'bg-warning';
-    return 'bg-muted-foreground';
-  };
-
   return (
     <div className="border rounded-lg bg-card">
       {/* Header */}
@@ -78,18 +72,22 @@ function ServiceCard({
         {instances.map((instance) => (
           <div key={instance.instanceId}>
             <div className="flex items-center gap-3 px-3 py-1.5 text-xs">
-              {/* Status indicator */}
-              <div className="relative flex-shrink-0">
-                <div className={cn('w-1.5 h-1.5 rounded-full', getStatusColor(instance.status))} />
-                {instance.status === 'active' && (
-                  <div className={cn('absolute inset-0 rounded-full animate-ping opacity-75', getStatusColor(instance.status))} />
-                )}
-              </div>
-
               {/* Host:Port */}
               <span className="font-mono text-muted-foreground">
                 {instance.host}{instance.port ? `:${instance.port}` : ''}
               </span>
+
+              {/* An inactive scheduler waits for the lock of the active one. */}
+              {instance.status === 'inactive' && (
+                <Badge>
+                  <I18nText text="Standby" />
+                </Badge>
+              )}
+              {instance.status === 'unknown' && (
+                <Badge variant="warning">
+                  <I18nText text="Unknown" />
+                </Badge>
+              )}
 
               {/* Uptime */}
               {instance.status === 'active' && (

@@ -2,7 +2,7 @@ import { Clock, Copy, ExternalLink, Globe, Lock } from 'lucide-react';
 import type { components } from '../../../api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
-import { cn } from '../../../lib/utils';
+import { Badge } from '@/components/ui/badge';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 
@@ -16,20 +16,6 @@ interface TunnelStatusCardProps {
 
 function TunnelStatusCard({ data, isLoading, error }: TunnelStatusCardProps) {
   const { copied, copy } = useCopyFeedback();
-
-  const getStatusColor = (status: string | undefined) => {
-    switch (status) {
-      case 'connected':
-        return 'bg-success';
-      case 'connecting':
-      case 'reconnecting':
-        return 'bg-warning';
-      case 'error':
-        return 'bg-error';
-      default:
-        return 'bg-muted-foreground';
-    }
-  };
 
   const getStatusLabel = (status: string | undefined) => {
     switch (status) {
@@ -111,26 +97,15 @@ function TunnelStatusCard({ data, isLoading, error }: TunnelStatusCardProps) {
           <div className="space-y-2">
             {/* Status Row */}
             <div className="flex items-center gap-3 text-xs">
-              {/* Status indicator */}
-              <div className="relative flex-shrink-0">
-                <div
-                  className={cn(
-                    'w-1.5 h-1.5 rounded-full',
-                    getStatusColor(data.status)
-                  )}
-                />
-                {data.status === 'connected' && (
-                  <div
-                    className={cn(
-                      'absolute inset-0 rounded-full animate-ping opacity-75',
-                      getStatusColor(data.status)
-                    )}
-                  />
-                )}
-              </div>
-              <span className="text-muted-foreground">
-                {getStatusLabel(data.status)}
-              </span>
+              {data.status === 'connected' || data.status === 'disabled' ? (
+                <span className="text-muted-foreground">
+                  {getStatusLabel(data.status)}
+                </span>
+              ) : (
+                <Badge variant={data.status === 'error' ? 'error' : 'warning'}>
+                  {getStatusLabel(data.status)}
+                </Badge>
+              )}
 
               {/* Provider & Mode */}
               {providerLabel && (

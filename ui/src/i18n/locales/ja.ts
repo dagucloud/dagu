@@ -1242,6 +1242,9 @@ export const baseJapanese = {
     'まだこの DAG を参照する Wiki ページはありません。',
   'No Wiki pages yet.': 'まだ Wiki ページはありません。',
   'No workers connected': 'ワーカーが接続されていません',
+  'Late heartbeat': 'ハートビートの遅れ',
+  'Not responding': '応答なし',
+  Standby: '待機中',
   'Version not reported': 'バージョン未報告',
   'older than the server': 'サーバーより古い',
   'gets only default-namespace runs':

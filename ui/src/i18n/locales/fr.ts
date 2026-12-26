@@ -1270,6 +1270,9 @@ export const baseFrench = {
     'Aucune page du wiki ne fait encore référence à ce DAG.',
   'No Wiki pages yet.': 'Aucune page du wiki pour l’instant.',
   'No workers connected': 'Aucun worker connecté',
+  'Late heartbeat': 'Heartbeat en retard',
+  'Not responding': 'Ne répond pas',
+  Standby: 'En veille',
   'Version not reported': 'Version non communiquée',
   'older than the server': 'plus ancienne que celle du serveur',
   'gets only default-namespace runs':

@@ -117,6 +117,25 @@ describe('WorkersSummary', () => {
     }
   });
 
+  // Healthy workers carry no mark, so the one with a problem stands out.
+  it('marks only the workers whose heartbeat is late', () => {
+    renderSummary([
+      worker({}),
+      { ...worker({}), id: 'late', healthStatus: WorkerHealthStatus.warning },
+      { ...worker({}), id: 'lost', healthStatus: WorkerHealthStatus.unhealthy },
+    ]);
+
+    expect(screen.getByText('worker-1').parentElement).toHaveTextContent(
+      /^worker-1$/
+    );
+    expect(screen.getByText('late').parentElement).toHaveTextContent(
+      'Late heartbeat'
+    );
+    expect(screen.getByText('lost').parentElement).toHaveTextContent(
+      'Not responding'
+    );
+  });
+
   it('counts the workers on an older version than the server', () => {
     renderSummary([
       worker({}, WorkerVersionDrift.behind),

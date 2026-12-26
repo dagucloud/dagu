@@ -1255,6 +1255,9 @@ export const baseGerman = {
     'Noch keine Wiki-Seite verweist auf diesen DAG.',
   'No Wiki pages yet.': 'Noch keine Wiki-Seiten.',
   'No workers connected': 'Keine Worker verbunden',
+  'Late heartbeat': 'Heartbeat verspätet',
+  'Not responding': 'Antwortet nicht',
+  Standby: 'Standby',
   'Version not reported': 'Version nicht gemeldet',
   'older than the server': 'älter als der Server',
   'gets only default-namespace runs':

@@ -208,15 +208,16 @@ function WorkersSummary({ workers, isLoading, errors }: WorkersSummaryProps) {
                       ) : null}
                     </div>
 
-                    <WorkerHealth healthStatus={worker.healthStatus} />
-
                     {/* Labels take at most half of this column so the ID stays visible. */}
                     <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
                       <div className="min-w-0 sm:flex-1">
                         {/* A long ID wraps instead of being cut, also with
                             Remove under it. */}
-                        <div className="font-mono text-sm break-all">
-                          {worker.id}
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="font-mono text-sm break-all">
+                            {worker.id}
+                          </span>
+                          <WorkerHealth healthStatus={worker.healthStatus} />
                         </div>
                         <WorkerVersion worker={worker} />
                         <div className="@5xl:hidden">
