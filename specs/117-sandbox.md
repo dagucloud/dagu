@@ -151,10 +151,12 @@ step on the host. The exit code of the step is the exit code of its command.
   namespace, as [Spec 102](102-namespaces.md) says, and has none of its
   sandboxes.
 - Without a name, it uses a sandbox of its DAG run. Steps of the run share it
-  when their objects are equal once the defaults of the host fill in what each
-  leaves out of `image`, `exclude`, `cpus`, `memory`, and `disk`, and `image`
-  resolves. Dagu deletes it when the run ends, also when the run fails. A retry
-  of the run starts with a new one.
+  when their objects are equal once `image` resolves, where an object without
+  `exclude` has the default of the host. What they leave out of `image`,
+  `cpus`, `memory`, and `disk` is the default of the host when Dagu makes the
+  sandbox, so a change of the defaults during the run changes neither the
+  sandbox nor which steps share it. Dagu deletes it when the run ends, also
+  when the run fails. A retry of the run starts with a new one.
 
 Steps that share a sandbox can run at the same time. They see each other's
 processes and files.
@@ -962,7 +964,7 @@ A running sandbox holds its `memory` and its `cpus` of `max_memory` and
 
 The defaults count only when Dagu makes a sandbox: for a step, with a name or
 without, for `dagu sandbox shell`, and for a sandbox that a person makes in the
-UI. A named sandbox that exists keeps its own, as
+UI. A sandbox that exists keeps its own, as
 [Which Sandbox a Step Uses](#which-sandbox-a-step-uses) says. The default
 `cpus` and `memory` are never more than `max_cpus` and `max_memory` allow, so
 that a sandbox without sizes starts on every host.
