@@ -19,11 +19,17 @@
 //
 //	host                                  init
 //	Start                         ->
-//	                              <-      Started, or StartFailed and the end
+//	                              <-      SetupWaits, if the command is a
+//	                                      setup that waits for another
+//	                              <-      Started, or StartFailed or
+//	                                      SetupDone and the end
 //	Stdin, CloseStdin, Signal,    ->      (in any order, until Exit)
 //	Resize
 //	                              <-      Stdout, Stderr, StdinCredit, Refused
 //	                              <-      OutOfMemory, DiskFull (in the VM)
+//	                              <-      SetupNotRecorded, if the command
+//	                                      is a setup that init could not
+//	                                      record
 //	                              <-      Exit, and the end
 //
 // On the host, the owner of the sandbox relays each session between init and

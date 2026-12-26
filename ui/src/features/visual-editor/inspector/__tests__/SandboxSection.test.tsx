@@ -735,6 +735,29 @@ describe.skipIf(!realSchema)('Where it runs', () => {
     expect(text()).toBe(dagOf(['run: make', 'sandbox:', '  exclude: []']));
   });
 
+  // The sandbox runs each distinct text of setup once, so the form writes it
+  // as it is typed, and a text of white space only removes the key.
+  it('writes a setup as it is typed, and removes a blank one', () => {
+    const { text } = setup(dagOf(['run: make', 'sandbox: true']));
+    expect(screen.getByLabelText('Setup script')).toHaveAttribute(
+      'placeholder',
+      'apt-get update\napt-get install -y ripgrep'
+    );
+
+    commit('Setup script', 'apt-get update\napt-get install -y ripgrep\n');
+    expect(text()).toBe(
+      dagOf([
+        'run: make',
+        'sandbox:',
+        '  setup: |',
+        '    apt-get update',
+        '    apt-get install -y ripgrep',
+      ])
+    );
+    commit('Setup script', ' \n');
+    expect(text()).toBe(dagOf(['run: make', 'sandbox: true']));
+  });
+
   it('reads the sandboxes of the server for a step that names its own', () => {
     setup(dagOf(['run: make', 'sandbox: { name: cache }']));
 

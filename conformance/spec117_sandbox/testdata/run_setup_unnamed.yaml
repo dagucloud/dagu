@@ -1,0 +1,7 @@
+working_dir: .
+sandbox:
+  image: mirror.gcr.io/library/alpine:3.22
+  setup: echo ran >> /root/setup-runs
+steps:
+  - id: look
+    run: cat /root/setup-runs

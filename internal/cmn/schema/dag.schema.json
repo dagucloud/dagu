@@ -1619,6 +1619,12 @@
               "pattern": "^([a-z0-9][a-z0-9-]{0,62}|.*\\$(\\{[^}]+\\}|[A-Za-z_]\\w*|[0-9]+).*)$",
               "description": "Name under which steps, also of other DAGs in the namespace, share the sandbox and what they install in it. Without a name, only the steps of this DAG run share it. Value references resolve when the step starts, and the name must then have 1 to 63 lowercase letters, digits, and -, and start with a letter or a digit."
             },
+            "setup": {
+              "type": "string",
+              "pattern": "\\S",
+              "description": "A script that installs tools in the sandbox. It runs as root in /bin/sh -e, which stops at the first command that fails, before the first step that needs it, and once in the sandbox for each distinct text: a failed one runs again, as does one that the sandbox lost with its files. It sees no folder of the host, no secret, and no variable of the DAG or the step. It is literal: a $ is for the shell. The packages of a project belong in a step instead.",
+              "examples": ["apt-get update && apt-get install -y ripgrep"]
+            },
             "exclude": {
               "type": "array",
               "items": { "type": "string", "minLength": 1 },

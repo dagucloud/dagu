@@ -142,6 +142,36 @@ steps:
 	require.Equal(t, "Dev_${params.env}", dag.Steps[3].Sandbox.Name)
 }
 
+// setup is literal and kept as written: a reference in it is for the shell
+// of the sandbox, and orders no step. A setup without a command is refused,
+// and the error says to remove the key.
+func TestSandboxSetup(t *testing.T) {
+	t.Parallel()
+
+	dag := loadSandboxed(t, `
+steps:
+  - id: tag
+    run: echo v=22 >> "$DAGU_OUTPUT_FILE"
+    outputs: [{ name: v }]
+  - id: own
+    sandbox:
+      setup: |
+        apk add git
+        echo "$HOME ${steps.tag.outputs.v}"
+    run: ls
+`)
+	require.Equal(t, "apk add git\necho \"$HOME ${steps.tag.outputs.v}\"\n", dag.Steps[1].Sandbox.Setup)
+	require.Empty(t, dag.Steps[1].InferredDepends)
+
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = sandboxDataDir
+	ctx := config.WithConfig(t.Context(), cfg)
+	for _, setup := range []string{`""`, `"  \n"`, ``} {
+		_, err := spec.LoadYAML(ctx, []byte("steps:\n  - id: own\n    sandbox: { setup: "+setup+" }\n    run: ls\n"))
+		require.ErrorContains(t, err, "field 'sandbox.setup': is empty; remove the key", setup)
+	}
+}
+
 // A template of actions or step_types sets sandbox as the step that it
 // expands would, also a template of the base config.
 func TestSandboxFromTemplate(t *testing.T) {

@@ -315,6 +315,7 @@ func TestHostileInit(t *testing.T) {
 		"a message that the host sends": {messages: []wire.Message{wire.Answer{}}, want: wire.ErrProtocol},
 		"error output from a terminal":  {terminal: true, messages: []wire.Message{wire.Stderr("x")}, want: wire.ErrProtocol},
 		"a credit over the window":      {messages: []wire.Message{wire.StdinCredit{Bytes: 1}}, want: wire.ErrProtocol},
+		"a record of no setup":          {messages: []wire.Message{wire.SetupNotRecorded{Reason: "x"}}, want: wire.ErrProtocol},
 		"the end of the stream":         {want: guest.ErrEnded},
 	} {
 		cmd, init := session(t, context.Background(), "true")
@@ -332,6 +333,84 @@ func TestHostileInit(t *testing.T) {
 		}()
 		require.NoError(t, cmd.Start(), name)
 		assert.ErrorIs(t, cmd.Wait(), tc.want, name)
+	}
+}
+
+// setupName names a setup, as a SHA-256 in hexadecimal digits.
+const setupName = "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+
+// TestSetup checks that a setup sends its name, that Waiting and Started
+// come before Start returns, in order, that NotRecorded comes after the
+// output, and that a setup that the sandbox ran before does not start.
+func TestSetup(t *testing.T) {
+	t.Parallel()
+
+	t.Run("waits and runs", func(t *testing.T) {
+		cmd, init := session(t, context.Background(), "/bin/sh", "-e", "-c", "apk add git")
+		cmd.Setup = setupName
+		var log bytes.Buffer
+		cmd.Waiting = func() { log.WriteString("waiting\n") }
+		cmd.Started = func() { log.WriteString("started\n") }
+		cmd.NotRecorded = func(reason string) { log.WriteString("\nnot recorded: " + reason) }
+		cmd.Stdout = &log
+		go func() {
+			start, ok := init.read().(wire.Start)
+			assert.True(t, ok)
+			assert.Equal(t, setupName, start.Setup)
+			init.send(wire.SetupWaits{})
+			init.send(wire.Started{Pid: 2})
+			init.read()
+			init.send(wire.Stdout("installed"))
+			init.send(wire.SetupNotRecorded{Reason: "no space left on device"})
+			init.send(wire.Exit{})
+		}()
+		require.NoError(t, cmd.Run())
+		assert.Equal(t, "waiting\nstarted\ninstalled\nnot recorded: no space left on device", log.String())
+	})
+	for name, answers := range map[string][]wire.Message{
+		"ran before":          {wire.SetupDone{}},
+		"ran while it waited": {wire.SetupWaits{}, wire.SetupDone{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd, init := session(t, context.Background(), "/bin/sh", "-e", "-c", "apk add git")
+			cmd.Setup = setupName
+			cmd.Started = func() { t.Error("a setup that ran before started") }
+			go func() {
+				init.read()
+				for _, m := range answers {
+					init.send(m)
+				}
+			}()
+			require.ErrorIs(t, cmd.Start(), guest.ErrSetupDone)
+			_, err := init.Next()
+			assert.ErrorIs(t, err, io.EOF, "the stream of a setup that ran before closes")
+		})
+	}
+}
+
+// TestHostileSetup checks that the answers of init to a setup come only for
+// a setup, and SetupWaits only once.
+func TestHostileSetup(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		setup    string
+		messages []wire.Message
+	}{
+		"waits for no setup":  {messages: []wire.Message{wire.SetupWaits{}, wire.Started{Pid: 2}}},
+		"ran no setup before": {messages: []wire.Message{wire.SetupDone{}}},
+		"waits twice":         {setup: setupName, messages: []wire.Message{wire.SetupWaits{}, wire.SetupWaits{}}},
+	} {
+		cmd, init := session(t, context.Background(), "true")
+		cmd.Setup = tc.setup
+		go func() {
+			init.read()
+			for _, m := range tc.messages {
+				_ = init.Send(m)
+			}
+			_ = init.Close()
+		}()
+		assert.ErrorIs(t, cmd.Start(), wire.ErrProtocol, name)
 	}
 }
 

@@ -36,6 +36,10 @@ var (
 	// was "kept" at the last save and "changed" since: gVisor restores the
 	// last save.
 	afterOwnerKill = []string{"kept"}
+	// setupAfterOwnerKill is how a setup that ran after the last save ends
+	// after a kill of the owner: gVisor restores the last save, which lacks
+	// its record, so it runs again.
+	setupAfterOwnerKill error
 	// keepsEndedShares is true: a process keeps what it holds open of a
 	// share after the share ended, as gVisor keeps the files that it opened
 	// on the host.

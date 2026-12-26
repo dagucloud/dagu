@@ -47,6 +47,9 @@ const (
 	typeLookUp
 	typeFound
 	typeDialService
+	typeSetupWaits
+	typeSetupDone
+	typeSetupNotRecorded
 )
 
 type decoder struct {
@@ -68,18 +71,21 @@ var fromHost = map[msgType]decoder{
 
 // fromInit are the messages that init sends.
 var fromInit = map[msgType]decoder{
-	typeStarted:     {"Started", 4, decodeStarted},
-	typeStartFailed: {"StartFailed", maxText, decodeStartFailed},
-	typeStdout:      {"Stdout", MaxData, func(p []byte) (Message, error) { return Stdout(p), nil }},
-	typeStderr:      {"Stderr", MaxData, func(p []byte) (Message, error) { return Stderr(p), nil }},
-	typeStdinCredit: {"StdinCredit", 4, decodeStdinCredit},
-	typeRefused:     {"Refused", 3 + maxHost, decodeRefused},
-	typeExit:        {"Exit", 2, decodeExit},
-	typeDial:        {"Dial", 2 + maxHost, decodeDial},
-	typeOutOfMemory: {"OutOfMemory", 4, decodeOutOfMemory},
-	typeDiskFull:    {"DiskFull", 0, func([]byte) (Message, error) { return DiskFull{}, nil }},
-	typeFound:       {"Found", maxFound, decodeFound},
-	typeDialService: {"DialService", 2, decodeDialService},
+	typeStarted:          {"Started", 4, decodeStarted},
+	typeStartFailed:      {"StartFailed", maxText, decodeStartFailed},
+	typeStdout:           {"Stdout", MaxData, func(p []byte) (Message, error) { return Stdout(p), nil }},
+	typeStderr:           {"Stderr", MaxData, func(p []byte) (Message, error) { return Stderr(p), nil }},
+	typeStdinCredit:      {"StdinCredit", 4, decodeStdinCredit},
+	typeRefused:          {"Refused", 3 + maxHost, decodeRefused},
+	typeExit:             {"Exit", 2, decodeExit},
+	typeDial:             {"Dial", 2 + maxHost, decodeDial},
+	typeOutOfMemory:      {"OutOfMemory", 4, decodeOutOfMemory},
+	typeDiskFull:         {"DiskFull", 0, func([]byte) (Message, error) { return DiskFull{}, nil }},
+	typeFound:            {"Found", maxFound, decodeFound},
+	typeDialService:      {"DialService", 2, decodeDialService},
+	typeSetupWaits:       {"SetupWaits", 0, func([]byte) (Message, error) { return SetupWaits{}, nil }},
+	typeSetupDone:        {"SetupDone", 0, func([]byte) (Message, error) { return SetupDone{}, nil }},
+	typeSetupNotRecorded: {"SetupNotRecorded", maxText, decodeSetupNotRecorded},
 }
 
 // controlFromHost are the messages that the host sends on the control stream.
@@ -132,6 +138,30 @@ type Start struct {
 	// Terminal, if set, gives the command a terminal of this size, which is
 	// its standard input, output, and error. Init then sends no Stderr.
 	Terminal *TerminalSize
+	// Setup, if not empty, makes the command a setup of the sandbox, which
+	// it names in 64 lowercase hexadecimal digits. Init runs one setup at a
+	// time, in the order in which they came, and none whose name it
+	// recorded: it answers SetupDone instead, also to a setup that waits.
+	// Once a setup exits with 0, init records its name with the files of
+	// the sandbox, after what the sandbox wrote is on its disk, and then
+	// sends Exit. A name that init cannot record leaves the setup to run
+	// again, and init sends SetupNotRecorded before Exit.
+	Setup string
+}
+
+// setupNameLength is the length of the name of a setup.
+const setupNameLength = 64
+
+// checkSetup returns why name names no setup, or nil. A name is used as a
+// file name in the sandbox.
+func checkSetup(name string) error {
+	if name == "" {
+		return nil
+	}
+	if len(name) != setupNameLength || strings.Trim(name, "0123456789abcdef") != "" {
+		return fmt.Errorf("the setup %q is not named by %d lowercase hexadecimal digits", name, setupNameLength)
+	}
+	return nil
 }
 
 // LookUp asks init where a command would find programs. It is the first
@@ -207,6 +237,21 @@ type Signal struct {
 
 // Resize changes the size of the terminal of the command.
 type Resize TerminalSize
+
+// SetupWaits tells the host that the command, a setup, waits until another
+// setup of the sandbox ended. It comes once at most, before Started.
+type SetupWaits struct{}
+
+// SetupDone answers a setup whose name the sandbox recorded, in place of
+// Started: the command does not run, and the session ends.
+type SetupDone struct{}
+
+// SetupNotRecorded tells the host why init could not record a setup that
+// exited with 0, which then runs again. It comes before Exit, and its reason
+// travels as that of StartFailed does.
+type SetupNotRecorded struct {
+	Reason string
+}
 
 // Started tells the host that the command runs.
 type Started struct {
@@ -379,10 +424,13 @@ func reasonOf(code byte) (error, error) {
 
 // The payload of Start holds its fields in order. A string is its length in
 // four bytes and its bytes, a list is its length in four bytes and its items,
-// a share is its name and its path, a service is its port in two bytes, and
-// the terminal is a byte of 0 for none, or 1 and its rows and columns in two
-// bytes each.
+// a share is its name and its path, a service is its port in two bytes, the
+// terminal is a byte of 0 for none, or 1 and its rows and columns in two
+// bytes each, and the setup is a string.
 func (m Start) encode() (msgType, []byte, error) {
+	if err := checkSetup(m.Setup); err != nil {
+		return 0, nil, err
+	}
 	var p []byte
 	p = appendStrings(p, m.Args)
 	p = appendStrings(p, m.Env)
@@ -402,6 +450,7 @@ func (m Start) encode() (msgType, []byte, error) {
 		p = binary.BigEndian.AppendUint16(append(p, 1), m.Terminal.Rows)
 		p = binary.BigEndian.AppendUint16(p, m.Terminal.Cols)
 	}
+	p = appendString(p, m.Setup)
 	if len(p) > maxStart {
 		return 0, nil, fmt.Errorf("the command, its environment, and its folders take %d bytes, over the limit of %d", len(p), maxStart)
 	}
@@ -418,6 +467,7 @@ func decodeStart(p []byte) (Message, error) {
 		}
 		m.Terminal = &TerminalSize{Rows: binary.BigEndian.Uint16(size), Cols: binary.BigEndian.Uint16(size[2:])}
 	}
+	m.Setup = f.string()
 	switch {
 	case f.err != nil:
 		return nil, f.err
@@ -429,6 +479,9 @@ func decodeStart(p []byte) (Message, error) {
 		return nil, checkPort(0)
 	case m.Terminal != nil && (m.Terminal.Rows == 0 || m.Terminal.Cols == 0):
 		return nil, errors.New("a terminal without rows or columns")
+	}
+	if err := checkSetup(m.Setup); err != nil {
+		return nil, err
 	}
 	return m, nil
 }
@@ -727,6 +780,17 @@ func decodeStartFailed(p []byte) (Message, error) {
 	return StartFailed{Reason: string(p)}, nil
 }
 
+func (m SetupNotRecorded) encode() (msgType, []byte, error) {
+	return typeSetupNotRecorded, appendText(nil, m.Reason), nil
+}
+
+func decodeSetupNotRecorded(p []byte) (Message, error) {
+	if !printable(p) {
+		return nil, errors.New("the reason is not printable UTF-8")
+	}
+	return SetupNotRecorded{Reason: string(p)}, nil
+}
+
 func (m Stdout) encode() (msgType, []byte, error) { return typeStdout, m, checkData(m) }
 
 func (m Stderr) encode() (msgType, []byte, error) { return typeStderr, m, checkData(m) }
@@ -823,6 +887,10 @@ func decodeOutOfMemory(p []byte) (Message, error) {
 }
 
 func (DiskFull) encode() (msgType, []byte, error) { return typeDiskFull, nil, nil }
+
+func (SetupWaits) encode() (msgType, []byte, error) { return typeSetupWaits, nil, nil }
+
+func (SetupDone) encode() (msgType, []byte, error) { return typeSetupDone, nil, nil }
 
 func (Sync) encode() (msgType, []byte, error) { return typeSync, nil, nil }
 

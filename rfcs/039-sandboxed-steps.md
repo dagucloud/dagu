@@ -244,8 +244,9 @@ sandbox:
 a terminal are missing on another worker, and after a deletion. With it, the YAML
 alone describes the sandbox.
 
-- The script runs in the shell of the sandbox as root, before the first step that
-  asks for it. Such steps wait for it, and others do not.
+- The script runs as root in `/bin/sh -e` of the sandbox, before the first step
+  that asks for it. One script runs in a sandbox at a time, so that two package
+  managers do not collide: a step whose text has not run waits, and others do not.
 - Each distinct text runs once in a sandbox. DAGs that share a name can have
   different ones, which add to each other. A text that changed runs on top of what
   is there, and `dagu sandbox rm` starts anew.

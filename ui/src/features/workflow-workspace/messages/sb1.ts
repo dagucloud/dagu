@@ -37,6 +37,9 @@ export default defineMessages({
       'The workflow describes {name} and its settings.',
     'A named sandbox keeps the image that it was made from.':
       'A named sandbox keeps the image that it was made from.',
+    'Setup script': 'Setup script',
+    'Installs tools as root before the first step that needs them: once in a named sandbox, and in each run in a sandbox without a name. It sees no file of the host, so install the packages of a project in a step.':
+      'Installs tools as root before the first step that needs them: once in a named sandbox, and in each run in a sandbox without a name. It sees no file of the host, so install the packages of a project in a step.',
     Network: 'Network',
     'The Internet': 'The Internet',
     'Only these destinations': 'Only these destinations',
@@ -110,6 +113,9 @@ export default defineMessages({
       '工作流描述了 {name} 及其设置。',
     'A named sandbox keeps the image that it was made from.':
       '命名沙箱会保留创建它时所用的镜像。',
+    'Setup script': '安装脚本',
+    'Installs tools as root before the first step that needs them: once in a named sandbox, and in each run in a sandbox without a name. It sees no file of the host, so install the packages of a project in a step.':
+      '以 root 身份在第一个需要这些工具的步骤之前安装它们：命名沙箱只安装一次，未命名的沙箱每次运行都会安装。它看不到主机的任何文件，因此请在步骤中安装项目的依赖包。',
     Network: '网络',
     'The Internet': '互联网',
     'Only these destinations': '仅限这些目标',
@@ -185,6 +191,9 @@ export default defineMessages({
       'ワークフローが {name} とその設定を記述しています。',
     'A named sandbox keeps the image that it was made from.':
       '名前付きサンドボックスは、作成時のイメージを使い続けます。',
+    'Setup script': 'セットアップスクリプト',
+    'Installs tools as root before the first step that needs them: once in a named sandbox, and in each run in a sandbox without a name. It sees no file of the host, so install the packages of a project in a step.':
+      'ツールを必要とする最初のステップの前に、root としてインストールします。名前付きサンドボックスでは一度だけ、名前のないサンドボックスでは実行のたびにインストールします。ホストのファイルは見えないため、プロジェクトのパッケージはステップでインストールしてください。',
     Network: 'ネットワーク',
     'The Internet': 'インターネット',
     'Only these destinations': 'これらの宛先のみ',
@@ -260,6 +269,9 @@ export default defineMessages({
       'Der Workflow beschreibt {name} und seine Einstellungen.',
     'A named sandbox keeps the image that it was made from.':
       'Eine benannte Sandbox behält das Image, aus dem sie erstellt wurde.',
+    'Setup script': 'Einrichtungsskript',
+    'Installs tools as root before the first step that needs them: once in a named sandbox, and in each run in a sandbox without a name. It sees no file of the host, so install the packages of a project in a step.':
+      'Installiert Werkzeuge als root vor dem ersten Schritt, der sie braucht: in einer benannten Sandbox einmal, in einer Sandbox ohne Namen bei jedem Lauf. Es sieht keine Datei des Hosts, also installieren Sie die Pakete eines Projekts in einem Schritt.',
     Network: 'Netzwerk',
     'The Internet': 'Das Internet',
     'Only these destinations': 'Nur diese Ziele',
@@ -335,6 +347,9 @@ export default defineMessages({
       'Le workflow décrit {name} et ses réglages.',
     'A named sandbox keeps the image that it was made from.':
       'Un bac à sable nommé garde l’image à partir de laquelle il a été créé.',
+    'Setup script': 'Script d’installation',
+    'Installs tools as root before the first step that needs them: once in a named sandbox, and in each run in a sandbox without a name. It sees no file of the host, so install the packages of a project in a step.':
+      'Installe des outils en tant que root avant la première étape qui en a besoin, une seule fois dans un bac à sable nommé et à chaque exécution dans un bac à sable sans nom. Il ne voit aucun fichier de l’hôte, donc installez les paquets d’un projet dans une étape.',
     Network: 'Réseau',
     'The Internet': 'Internet',
     'Only these destinations': 'Seulement ces destinations',

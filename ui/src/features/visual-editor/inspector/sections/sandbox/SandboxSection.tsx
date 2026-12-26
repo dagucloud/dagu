@@ -48,7 +48,7 @@ import { useServerSandboxes } from './useServerSandboxes';
 
 /** The settings of the fold, which most steps leave at their defaults. */
 const FOLDED = ['exclude', 'cpus', 'memory', 'disk'];
-const SETTINGS = ['image', 'network', ...FOLDED];
+const SETTINGS = ['image', 'setup', 'network', ...FOLDED];
 
 /** The choice that the form shows: one that it offers, or another value. */
 type ShownChoice = SandboxChoice | 'other';
@@ -123,7 +123,7 @@ export interface SandboxSectionProps extends SectionProps {
 /**
  * Where a step runs (Spec 117, "UI and REST API"): on the host, in the
  * sandbox of the DAG, or in a sandbox of its own, with its name, image,
- * network, and, folded, its other settings. It reads the step and the DAG
+ * setup, network, and, folded, its other settings. It reads the step and the DAG
  * as the loader does, with their merge keys applied. Each change is one
  * edit of the key `sandbox`. A step that cannot have a sandbox says why. A
  * value that the form cannot show stays as written, and one that YAML
@@ -397,7 +397,10 @@ function WrittenValue({ value }: { value: unknown }): ReactElement {
   );
 }
 
-/** The image, the network, and, folded, the other settings of a sandbox. */
+/**
+ * The image, the setup, the network, and, folded, the other settings of a
+ * sandbox.
+ */
 function SandboxSettings({
   step,
   sandbox,
@@ -462,6 +465,21 @@ function SandboxSettings({
             <I18nText text="A named sandbox keeps the image that it was made from." />
           </p>
         )}
+      </div>
+      <div data-field-path={settingPath('setup')}>
+        <TextField
+          label={<I18nText text="Setup script" />}
+          value={shownText(object.setup)}
+          placeholder={'apt-get update\napt-get install -y ripgrep'}
+          multiline
+          readOnly={locked}
+          issues={issuesOf('setup')}
+          // The sandbox runs each distinct text once, so it stays as typed.
+          onCommit={(draft) => set('setup', draft.trim() ? draft : undefined)}
+        />
+        <p className="text-xs text-muted-foreground">
+          <I18nText text="Installs tools as root before the first step that needs them: once in a named sandbox, and in each run in a sandbox without a name. It sees no file of the host, so install the packages of a project in a step." />
+        </p>
       </div>
       <ListChoiceField
         setting="network"

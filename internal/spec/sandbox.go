@@ -33,7 +33,7 @@ const sandboxKey = "sandbox"
 const minSandboxMemory int64 = 64 << 20
 
 // sandboxFields are the keys that describe a sandbox.
-var sandboxFields = []string{"image", "name", "exclude", "network", "cpus", "memory", "disk"}
+var sandboxFields = []string{"image", "name", "setup", "exclude", "network", "cpus", "memory", "disk"}
 
 // The values that the key sandbox takes on a DAG and on a step.
 const (
@@ -112,6 +112,8 @@ func setSandboxField(result *ir.Sandbox, key string, value any) (err error) {
 		if result.Name, err = sandboxText(value); err == nil && !cmnvalue.HasAnyReference(result.Name) {
 			err = sandbox.CheckName(result.Name)
 		}
+	case "setup":
+		result.Setup, err = sandboxSetup(value)
 	case "exclude":
 		result.Exclude, err = sandboxList(value, validateSandboxExclude)
 	case "network":
@@ -137,6 +139,19 @@ func sandboxText(value any) (string, error) {
 	text = strings.TrimSpace(text)
 	if !ok || text == "" {
 		return "", errors.New("must be a text that is not empty")
+	}
+	return text, nil
+}
+
+// sandboxSetup reads setup, a script that is literal: a $ in it is for the
+// shell of the sandbox. An empty one runs nothing, so it is refused.
+func sandboxSetup(value any) (string, error) {
+	text, ok := value.(string)
+	switch {
+	case value == nil || ok && strings.TrimSpace(text) == "":
+		return "", errors.New("is empty; remove the key if the sandbox needs no setup")
+	case !ok:
+		return "", fmt.Errorf("must be a script, got %T", value)
 	}
 	return text, nil
 }

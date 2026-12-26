@@ -398,9 +398,10 @@ func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeou
 		// Check if this is a timeout error
 		if stepTimeout > 0 && (errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded || elapsed >= stepTimeout) {
 			exitCode, timeoutErr := n.handleTimeout(ctx, step, stepTimeout, elapsed)
-			if executor.IsUnsettled(err) || errors.Is(err, dagrun.ErrConversationBusy) {
-				// Keep the unsettled marker when the step also timed out, and
-				// the name of the conversation that the step waited for.
+			if executor.IsUnsettled(err) || errors.Is(err, dagrun.ErrConversationBusy) || errors.Is(err, ErrSandboxSetup) {
+				// Keep the unsettled marker when the step also timed out, the
+				// name of the conversation that the step waited for, and the
+				// setup of the sandbox that it ran or waited for.
 				timeoutErr = errors.Join(timeoutErr, err)
 				n.SetError(timeoutErr)
 			}
