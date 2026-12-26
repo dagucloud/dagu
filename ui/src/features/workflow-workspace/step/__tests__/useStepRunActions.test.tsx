@@ -1116,9 +1116,9 @@ describe('useStepRunActions on a sub-run', () => {
     };
     renderActions(runValue(details()));
 
-    act(() => actions.changeHold('load'));
+    await act(() => actions.changeHold('load'));
 
-    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(onChanged).toHaveBeenCalled();
     expect(api.put).toHaveBeenCalledWith(
       '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/hold',
       {
