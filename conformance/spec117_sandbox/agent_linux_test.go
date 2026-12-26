@@ -233,7 +233,7 @@ func TestSandboxBuildSpace(t *testing.T) {
 	awaitStdout(t, held, "ready\n")
 	other := h.dagu.RunWithEnv(full, "sandbox", "shell", "other", "--image", alpine, "--", "true")
 	other.ExpectExitCode(1)
-	other.ExpectStderrContains("sandbox.max_disk is 1.0 MiB")
+	other.ExpectStderrContains("sandbox.max_disk is 1MiB")
 	kept := h.dagu.RunWithEnv(h.env, "sandbox", "shell", "sign-in", "--", "claude", "--version")
 	kept.ExpectExitCode(0)
 	require.NotContains(t, kept.Stderr(), downloadLine)

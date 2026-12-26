@@ -21,6 +21,7 @@ import (
 	"github.com/opencontainers/go-digest"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/clicache"
@@ -105,18 +106,18 @@ func (e *diskFullError) Error() string {
 	if e.newImage {
 		images = "each image that neither a sandbox nor the new sandbox needs"
 	}
-	msg := fmt.Sprintf("the images, builds of agent CLIs, and sandboxes of this host take %s, and sandbox.max_disk is %s: Dagu deleted %s and each build of an agent CLI that no step or shell uses, and deletes no sandbox for space",
-		formatBytes(e.used), formatBytes(e.max), images)
+	msg := fmt.Sprintf("the images, builds of agent CLIs, and sandboxes of this host take %s, and %s is %s: Dagu deleted %s and each build of an agent CLI that no step or shell uses, and never deletes a sandbox for space",
+		sandbox.FormatSize(e.used), config.SandboxMaxDiskKey, sandbox.FormatSize(e.max), images)
 	if len(e.free) > 0 {
 		names := make([]string, len(e.free))
 		for i, b := range e.free {
-			names[i] = fmt.Sprintf("%s (%s)", filepath.Base(b.dir), formatBytes(b.size))
+			names[i] = fmt.Sprintf("%s (%s)", filepath.Base(b.dir), sandbox.FormatSize(b.size))
 		}
 		msg += fmt.Sprintf(". The named sandboxes of this namespace that no step or shell uses are %s. Delete one on the page Sandboxes of the UI, or with %q",
 			strings.Join(names, ", "), e.rm+" "+filepath.Base(e.free[0].dir))
 	}
 	if e.others > 0 {
-		msg += ". Named sandboxes of other namespaces take " + formatBytes(e.others)
+		msg += ". Named sandboxes of other namespaces take " + sandbox.FormatSize(e.others)
 	}
 	return msg
 }

@@ -114,7 +114,7 @@ func TestSandboxDiskFull(t *testing.T) {
 	h := newSandboxHost(t)
 	h.run(t, 0, "run_named_install.yaml")
 	look := h.with("DAGU_SANDBOX_MAX_DISK=1MiB").run(t, 1, "run_unnamed.yaml")["look"]
-	require.Contains(t, look.Error, "and sandbox.max_disk is 1.0 MiB")
+	require.Contains(t, look.Error, "and sandbox.max_disk is 1MiB")
 	require.Contains(t, look.Error, "The named sandboxes of this namespace that no step or shell uses are conformance-tool (")
 	require.Contains(t, look.Error, `or with "dagu sandbox rm conformance-tool"`)
 	require.Equal(t, "conformance-tool", h.listSizes(t)[0].Name)

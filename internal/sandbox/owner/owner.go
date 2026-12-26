@@ -1577,14 +1577,3 @@ func (o *owner) awaitRunEnd() {
 	<-o.ended
 }
 
-func formatBytes(n int64) string {
-	const mib, gib = 1 << 20, 1 << 30
-	switch {
-	case n < mib:
-		return fmt.Sprintf("%d bytes", n)
-	case n < gib:
-		return fmt.Sprintf("%.1f MiB", float64(n)/mib)
-	default:
-		return fmt.Sprintf("%.1f GiB", float64(n)/gib)
-	}
-}

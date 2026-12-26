@@ -163,16 +163,16 @@ func TestFitFull(t *testing.T) {
 	require.NoError(t, err)
 
 	err = s.fit(context.Background(), u, imgNew)
-	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB: Dagu deleted each image that neither a sandbox nor the new sandbox needs and each build of an agent CLI that no step or shell uses, and deletes no sandbox for space. "+
-		"The named sandboxes of this namespace that no step or shell uses are large (100.0 MiB), small (10.0 MiB). "+
+	require.ErrorContains(t, err, "and sandbox.max_disk is 50MiB: Dagu deleted each image that neither a sandbox nor the new sandbox needs and each build of an agent CLI that no step or shell uses, and never deletes a sandbox for space. "+
+		"The named sandboxes of this namespace that no step or shell uses are large (100MiB), small (10MiB). "+
 		`Delete one on the page Sandboxes of the UI, or with "dagu sandbox rm --namespace payments large". `+
-		"Named sandboxes of other namespaces take 60.0 MiB")
+		"Named sandboxes of other namespaces take 60MiB")
 	assert.ElementsMatch(t, []digest.Digest{img, imgNew}, digests(t, s.images))
 
 	s.ns, s.namespaces = Namespace{Name: "default"}, false
 	err = s.fit(context.Background(), u, img)
-	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB: Dagu deleted each image that no sandbox needs and each build of an agent CLI that no step or shell uses, and deletes no sandbox for space. "+
-		"Named sandboxes of other namespaces take 370.0 MiB")
+	require.ErrorContains(t, err, "and sandbox.max_disk is 50MiB: Dagu deleted each image that no sandbox needs and each build of an agent CLI that no step or shell uses, and never deletes a sandbox for space. "+
+		"Named sandboxes of other namespaces take 370MiB")
 	assert.NotContains(t, err.Error(), "dagu sandbox rm")
 	for _, dir := range []string{small, large, busy, other} {
 		assert.DirExists(t, dir)
@@ -211,8 +211,8 @@ func TestMakeFull(t *testing.T) {
 	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
 
 	_, err := askTestLease(o.cfg.Dir, imageSettings(img), lim, io.Discard)
-	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB")
-	require.ErrorContains(t, err, `The named sandboxes of this namespace that no step or shell uses are idle (100.0 MiB). Delete one on the page Sandboxes of the UI, or with "dagu sandbox rm idle"`)
+	require.ErrorContains(t, err, "and sandbox.max_disk is 50MiB")
+	require.ErrorContains(t, err, `The named sandboxes of this namespace that no step or shell uses are idle (100MiB). Delete one on the page Sandboxes of the UI, or with "dagu sandbox rm idle"`)
 	assert.NoFileExists(t, filepath.Join(o.cfg.Dir, settingsFile), "no sandbox was made")
 	assert.DirExists(t, idle)
 }
