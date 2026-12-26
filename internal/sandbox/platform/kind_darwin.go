@@ -18,7 +18,6 @@ import (
 	"syscall"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/vm"
 	"github.com/dagucloud/dagu/v2/internal/upgrade"
 )
@@ -82,8 +81,8 @@ func (k vmKind) Check() error {
 // OwnerCmd runs the executable at its path, which macOS cannot run once a
 // new release replaced it there: the owner then refuses to serve, since its
 // build is not that of this process.
-func (vmKind) OwnerCmd() *exec.Cmd {
-	cmd := exec.Command(self.path, ownerwire.Command) //nolint:gosec // the executable of this process
+func (vmKind) OwnerCmd(command string) *exec.Cmd {
+	cmd := exec.Command(self.path, command) //nolint:gosec // the executable of this process
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return cmd
 }

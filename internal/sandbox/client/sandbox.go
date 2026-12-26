@@ -408,7 +408,7 @@ func spawn(ctx context.Context, k platform.Kind, box storage.Box, cfg ownerwire.
 	if err != nil {
 		return err
 	}
-	cmd := k.OwnerCmd()
+	cmd := k.OwnerCmd(ownerwire.Command)
 	// The owner outlives this process, and must not hold its working
 	// directory.
 	cmd.Dir = "/"

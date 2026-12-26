@@ -330,7 +330,7 @@ type fakeKind struct {
 }
 
 func (k *fakeKind) Check() error                  { return nil }
-func (k *fakeKind) OwnerCmd() *exec.Cmd           { return nil }
+func (k *fakeKind) OwnerCmd(string) *exec.Cmd     { return nil }
 func (k *fakeKind) Build() (string, error)        { return "test", nil }
 func (k *fakeKind) Verify(string) (string, error) { return "test", nil }
 

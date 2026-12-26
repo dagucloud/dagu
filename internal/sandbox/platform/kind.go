@@ -30,8 +30,9 @@ type Kind interface {
 	// it, or nil.
 	Check() error
 	// OwnerCmd returns the command that runs an owner, of the build of this
-	// process, in a process of its own that outlives this one.
-	OwnerCmd() *exec.Cmd
+	// process, in a process of its own that outlives this one: the
+	// executable of this process with the argument command.
+	OwnerCmd(command string) *exec.Cmd
 	// Build returns the identity of the build of this process.
 	Build() (string, error)
 	// Verify checks that the programs that run sandboxes are those of the

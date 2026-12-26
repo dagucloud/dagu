@@ -25,7 +25,6 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/gvisor"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
 	"github.com/dagucloud/dagu/v2/internal/upgrade"
 )
 
@@ -113,8 +112,8 @@ func (k *gvisorKind) Check() error {
 	return gvisor.Check(k.programs, verifyErr, exe, programsFix(exe, build, k.programs, upgrade.DetectInstallMethod()), k.copies)
 }
 
-func (*gvisorKind) OwnerCmd() *exec.Cmd {
-	cmd := exec.Command(selfExe, ownerwire.Command)
+func (*gvisorKind) OwnerCmd(command string) *exec.Cmd {
+	cmd := exec.Command(selfExe, command)
 	cmd.SysProcAttr = gvisor.OwnerAttr()
 	return cmd
 }
