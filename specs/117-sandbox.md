@@ -1217,9 +1217,11 @@ steps:
     run: pip install -r requirements.txt && python build.py
 ```
 
-The changes of an agent, saved as a diff for the person who reviews them. Git
-runs in the sandbox too, as the configuration of `.git` that the agent could
-change can run programs:
+The changes of an agent, saved as a diff for the person who reviews them. The
+diff starts at the commit before the agent, so it holds what the agent
+committed or staged as well. `git add -N` puts the new files in it, and marks
+them in the index of the working directory. Git runs in the sandbox too, as the
+configuration of `.git` that the agent could change can run programs:
 
 ```yaml
 working_dir: ~/src/shop
@@ -1229,7 +1231,11 @@ secrets:
     key: CODEX_API_KEY
 sandbox: { name: dev }
 steps:
+  - id: base
+    run: git rev-parse HEAD
+    output: BASE
   - id: fix
+    depends: base
     secrets: [CODEX_API_KEY]
     action: harness.run
     with:
@@ -1237,7 +1243,7 @@ steps:
       prompt: Fix the failing tests.
   - id: diff
     depends: fix
-    run: git add -N . && git diff > "$DAG_RUN_ARTIFACTS_DIR/changes.diff"
+    run: git add -N . && git diff "$BASE" > "$DAG_RUN_ARTIFACTS_DIR/changes.diff"
   - id: review
     depends: diff
     action: human.task
