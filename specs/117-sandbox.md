@@ -412,8 +412,8 @@ no `..`, no empty or `.` part, and no slash at the end, but a path can start wit
 Dagu looks for the folders of names each time a command starts. It does not follow
 symbolic links, nor look in `.git`, in an excluded folder, or in a folder that it
 cannot read. It reads no file but a `package.json` beside which no `node_modules`
-folder is. One that it may not read, that is not valid JSON, or that is larger
-than 1 MiB counts as declaring dependencies, since a package manager can still
+folder is. One that it may not read, that it cannot decode, or that is larger
+than 1 MiB counts as declaring dependencies, since a package manager may still
 install from it. A file or a link that has the name of an entry is shared
 as other files are, but at a place above. Entries with a slash need no look, so that
 `[./node_modules, ./.venv]` starts each command sooner in a working directory with

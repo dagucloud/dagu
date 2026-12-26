@@ -358,8 +358,8 @@ type packageManifest struct {
 // the path abs, declares packages to install. One that is no longer a file
 // declares none. One that Dagu may not read, or that is larger than
 // maxPackageJSON, is taken to declare some, and so is one that it cannot
-// decode as JSON, which a package manager can still read: npm skips a byte
-// order mark, and Bun allows comments and trailing commas.
+// decode, which a package manager may still read: npm skips a byte order
+// mark, and Bun allows comments and trailing commas.
 func declaresPackages(fd int, abs string) (bool, error) {
 	// O_NONBLOCK keeps a named pipe that took the place of the file from
 	// blocking the open.

@@ -108,6 +108,8 @@ func TestExcluded(t *testing.T) {
   // Bun reads this.
   "dependencies": {"esbuild": "^0.25.0"},
 }`,
+			// Valid JSON of another shape is one that Dagu cannot decode.
+			"shape/package.json":    `{"dependencies": ["esbuild"]}`,
 			"dist/cjs/package.json": `{"type": "commonjs"}`,
 			"empty/package.json":    `{"dependencies": {}}`,
 			"fixture/package.json":  `{"name": "fixture"}`,
@@ -124,7 +126,8 @@ func TestExcluded(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{
 			"bom/node_modules", "dev/node_modules", "jsonc/node_modules", "node_modules", "npm/node_modules",
-			"peer/node_modules", "pnpm-only/node_modules", "pnpm/node_modules", "unreadable/node_modules", "yarn/node_modules",
+			"peer/node_modules", "pnpm-only/node_modules", "pnpm/node_modules", "shape/node_modules", "unreadable/node_modules",
+			"yarn/node_modules",
 		}, got)
 		for _, absent := range []string{"dist/cjs/node_modules", "empty/node_modules"} {
 			assert.NoDirExists(t, filepath.Join(dir, absent))
