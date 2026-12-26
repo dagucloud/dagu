@@ -106,6 +106,7 @@ func run() error {
 		return fmt.Errorf("set the host name: %w", err)
 	}
 	s := newServer(dial)
+	s.shares.answersRemovals = guest != nil
 	if err := s.shares.hide(); err != nil {
 		return fmt.Errorf("hide the folder of shares: %w", err)
 	}

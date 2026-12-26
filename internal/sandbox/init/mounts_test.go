@@ -112,7 +112,8 @@ func TestBindExcludedRefuses(t *testing.T) {
 	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(dir, "link")))
 	root := rootDir(t)
 	for _, entry := range []string{"file", "link"} {
-		assert.ErrorContains(t, bindExcluded(root, keep, dir, []string{entry}), "is a file or a symbolic link", entry)
+		_, err := bindExcluded(root, keep, dir, []string{entry})
+		assert.ErrorContains(t, err, "is a file or a symbolic link", entry)
 	}
 	kept, err := os.ReadDir(keep)
 	require.NoError(t, err)
@@ -697,18 +698,18 @@ func TestBindExcluded(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = host.Close() }()
 
-	require.NoError(t, bindExcluded(root, keep, work, []string{"node_modules"}))
+	mustBindExcluded(t, root, keep, work, []string{"node_modules"})
 	assert.NoFileExists(t, filepath.Join(work, "node_modules", "host"))
 	require.NoError(t, os.WriteFile(filepath.Join(work, "node_modules", "left"), nil, 0o600))
 	names, err := host.Readdirnames(-1)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"host"}, names, "the host's folder changed")
 
-	require.NoError(t, bindExcluded(root, keep, other, []string{"node_modules"}))
+	mustBindExcluded(t, root, keep, other, []string{"node_modules"})
 	assert.NoFileExists(t, filepath.Join(other, "node_modules", "left"))
 
 	require.NoError(t, unix.Unmount(filepath.Join(work, "node_modules"), 0))
-	require.NoError(t, bindExcluded(root, keep, work, []string{"node_modules"}))
+	mustBindExcluded(t, root, keep, work, []string{"node_modules"})
 	assert.FileExists(t, filepath.Join(work, "node_modules", "left"))
 }
 
@@ -731,15 +732,15 @@ func TestBindExcludedByPath(t *testing.T) {
 		}
 	}
 
-	require.NoError(t, bindExcluded(root, keep, work, []string{"node_modules", "web/node_modules"}))
+	mustBindExcluded(t, root, keep, work, []string{"node_modules", "web/node_modules"})
 	require.NoError(t, os.WriteFile(filepath.Join(work, "node_modules", "top"), nil, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(web, "node_modules", "web"), nil, 0o600))
 	unmount(web, work)
 
-	require.NoError(t, bindExcluded(root, keep, web, []string{"node_modules"}))
+	mustBindExcluded(t, root, keep, web, []string{"node_modules"})
 	assertNames(t, filepath.Join(web, "node_modules"), "web")
 	unmount(web)
-	require.NoError(t, bindExcluded(root, keep, work, []string{"node_modules"}))
+	mustBindExcluded(t, root, keep, work, []string{"node_modules"})
 	assertNames(t, filepath.Join(work, "node_modules"), "top")
 }
 
@@ -756,9 +757,19 @@ func TestBindExcludedGone(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(work, "node_modules", "host"), nil, 0o600))
 	require.NoError(t, os.MkdirAll(filepath.Join(work, "tmp"), 0o755))
 
-	require.NoError(t, bindExcluded(root, keep, work, []string{"gone/node_modules", "node_modules", "tmp/node_modules"}))
+	bound, err := bindExcluded(root, keep, work, []string{"gone/node_modules", "node_modules", "tmp/node_modules"})
+	require.NoError(t, err)
+	require.Len(t, bound, 1)
+	assert.Equal(t, filepath.Join(work, "node_modules"), bound[0].path)
 	assertNames(t, filepath.Join(work, "node_modules"))
 	assert.NoDirExists(t, filepath.Join(work, "tmp", "node_modules"))
+}
+
+// mustBindExcluded calls bindExcluded, which must succeed.
+func mustBindExcluded(t *testing.T, base int, root, dir string, exclude []string) {
+	t.Helper()
+	_, err := bindExcluded(base, root, dir, exclude)
+	require.NoError(t, err)
 }
 
 // assertNames asserts that the folder dir holds names only.
