@@ -8056,7 +8056,7 @@ paths:
         - $ref: "#/components/parameters/SandboxName"
       responses:
         "202":
-          description: "Dagu agreed to delete the sandbox, but did not see the deletion end within 10 seconds, or the answer of the worker that it ended was lost. The deletion goes on, or ended unseen. It removes the record of the sandbox first: the sandboxes show the sandbox stopping until then, and no longer list it after, also when the removal of its files fails. The log of the server, or of the worker on the host of a worker, has the error of such a failure"
+          description: "Dagu agreed to delete the sandbox, but did not see the deletion end within 10 seconds, or the answer of the worker that it ended was lost. The deletion goes on, or ended unseen. It removes the record of the sandbox first: until then the sandboxes show the sandbox stopping, and after it they no longer list it, also when the removal of its other files fails. A deletion that cannot remove the record leaves the sandbox stopped. The log of the server, or of the worker on the host of a worker, has the error of a deletion that fails"
         "204":
           description: "The sandbox is deleted"
         "403":
