@@ -376,7 +376,8 @@ Two fields tell about the next run in the states `restarting` and `failing`:
 - `restartHold` says that the restarts are on hold, so that no run follows. It is `paused` when a person paused
   the scheduler, and `noScheduler` when none is running.
 
-`consecutiveFailures` is the number of the newest runs in a row that did not succeed, up to 10.
+`consecutiveFailures` is the number of the newest ended runs in a row that did not succeed, up to 10. A run
+that a person stopped ends the row and does not count.
 
 A change of a DAG file outside Dagu shows within 30 seconds.
 

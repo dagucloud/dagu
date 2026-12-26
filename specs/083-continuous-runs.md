@@ -98,7 +98,8 @@ a step with a limit, Dagu keeps no history, and it keeps the output of every exe
 
 A run can have several continuous steps. Each one has its own history.
 
-The rules of this spec also apply when the step runs on a worker, and when each execution starts a child run.
+The rules of this spec also apply when the step runs on a worker, and when each execution starts a child run. In the
+second case, the [status of the run](#status-of-the-run) is an exception.
 
 ### What ends a continuous step
 
@@ -172,8 +173,8 @@ The history of a step belongs to its run:
 
 - When Dagu removes the run, the history goes with it.
 - A new run of the DAG starts with an empty history.
-- A retry of the run goes on with the history. An outage that was open goes on too, with its count of failed
-  executions, and gets no second `failed` event.
+- A retry of the run starts with an empty history too. The API and the UI then show only the executions since the
+  retry.
 
 So the history of a step does not show how a service DAG went across its runs.
 [Spec 100](100-service-run-history.md) defines a history that does.
@@ -213,6 +214,10 @@ on the page of the run, and `doneCount` in the API, can be a minute old.
 Dagu writes the status at once when something changes: an outage starts or ends, an execution is retried, or the step
 ends.
 
+**A step that starts a child run** is different. Dagu writes the status at each execution, and the status keeps an
+entry for each child run. So it grows with the number of executions. Give such a step a
+[`limit`](075-repeat-policy.md).
+
 ### Step log
 
 Dagu does not keep the output of every execution. The two logs of the step, for the standard output and the standard
@@ -239,8 +244,8 @@ the log level `debug`.
 | Events | No limit. A check that often fails and recovers adds an event each time. |
 | Step log | At most 8 MiB each for the standard output and the standard error |
 
-The status of the run needs less than 2 MiB, however often the step repeats. 86,400 executions a day are one each
-second.
+The status of the run needs less than 2 MiB, however often the step repeats, unless each execution [starts a child
+run](#status-of-the-run). 86,400 executions a day are one each second.
 
 The memory that the run and the server need does not grow with the number of executions.
 
@@ -400,6 +405,7 @@ in the details of a run, it shortens a count over 999:
 | 1,000 to 9,999 | Thousands with at most one decimal | `1k`, `1.2k` |
 | 10,000 to 999,999 | Whole thousands | `34k`, `345k` |
 | 1,000,000 to 999,999,999 | The same with `M` | `1.2M`, `31M` |
+| 1,000,000,000 and more | The same with `G`, at most `999G+` | `1.2G` |
 
 The short form rounds down, so it never shows more than the real count. The decimal separator is a point in every
 language. The tooltip and the text for screen readers have the whole number.

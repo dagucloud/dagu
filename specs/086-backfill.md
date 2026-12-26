@@ -235,6 +235,8 @@ SLOT              WINDOW START      TARGET_DAY  ACTION
 2026-10-31 02:00  2026-10-30 02:00  2026-10-30  run
 2026-11-01 02:00  2026-10-31 02:00  2026-10-31  run
 
+Warning: Live runs may wait behind an executing backfill run, which typically takes 2m.
+
 Start 28 runs? [y/N]
 ```
 
@@ -604,7 +606,7 @@ A pull treats a new file as renamed when it has the content that a file which is
 | `POST /api/v1/backfills/{id}/cancel` | Cancel a backfill. `stopRunning` also stops its running and waiting runs. |
 | `POST /api/v1/backfills/{id}/resume` | Resume a backfill. `dryRun` returns only the plan. |
 | `POST /api/v1/backfills/{id}/dismissal` | Dismiss a failed backfill |
-| `GET /api/v1/dags/{fileName}/slots` | List the slots of a DAG from `from` to `to`, each with its state, window and dates |
+| `GET /api/v1/dags/{fileName}/slots` | List the slots of a DAG from `from` to `to`, each with its state, window and dates. A slot that an open backfill has not queued yet is `missing` here. |
 | `GET /api/v1/dags/{fileName}/missed-slots` | Get the missed slots of a DAG |
 | `GET /api/v1/dag-list-missed-slots` | Get the missed slots of up to 100 DAGs. Each `fileName` names one. |
 | `POST /api/v1/dags/{fileName}/missed-slots/dismissal` | Dismiss the notice about missed slots |
@@ -670,7 +672,7 @@ The audit log records each start, cancel, resume and dismissal.
 | Code | Cause |
 | --- | --- |
 | `400` | An option or a time is wrong, or the DAG [cannot be backfilled](#errors). |
-| `403` | The user lacks the right. |
+| `403` | The user lacks the right. This is also the answer when a user starts a backfill of a DAG in a workspace that they cannot see, or lists its slots. |
 | `404` | The DAG or the backfill does not exist, or the user cannot see it. |
 | `409` | The plan has changed, the backfill to cancel has ended, or the backfill to dismiss is still open. |
 

@@ -288,7 +288,7 @@ A calendar belongs to the server. All namespaces share it, or all workspaces whi
 - A start schedule of any DAG on the server uses it, directly or through a calendar that includes it.
 - Another calendar includes it.
 
-The error names the DAGs that the caller can see, and gives only the number of the others.
+The error names up to five of the DAGs that the caller can see, and gives only the number of the others.
 
 ## Fire times
 

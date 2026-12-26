@@ -333,7 +333,8 @@ The first message also appears when the data folder holds encrypted values, but 
 | Another server | Result |
 | --- | --- |
 | Uses other folders | Both work, each for its own profile |
-| Uses the desktop profile, and is started with the desktop CLI | It exits, because one server already serves the profile |
+| Uses the desktop profile, and is `dagu start-all` of the desktop CLI or has a local socket | It exits, because one server already serves the profile |
+| Is `dagu server` of the desktop CLI, without a local socket | It starts when its port is free |
 | Uses the data folder of the desktop profile, and comes from another installation | It starts. Only one of the two schedulers is active, so no schedule runs twice |
 
 The desktop service itself exits too when a server of your account already serves its profile. [Messages](#messages)
@@ -390,6 +391,7 @@ The user of a request on the socket depends on what the request brings:
 | Without a credential, when the server has a desktop user or `server.local_socket_user` | That user |
 | Without a credential, otherwise | Nobody. Public routes answer, and all others get `401` |
 
+- **With `auth.mode: none`**, every route answers.
 - **A request with a credential never acts as the desktop user**, also when the credential is wrong.
 - **Rights are read for each request.** A user that is disabled or deleted gets `401` at once, and a new role counts at
   once. Open event streams and terminals are checked again every 30 seconds, and close after such a change.
@@ -737,7 +739,7 @@ The command only reads. It creates no file and no key, migrates nothing and open
 
 | Field | Value |
 | --- | --- |
-| `configFile`, `paths` | The configuration file and the folders of the profile, as absolute paths. The app can record both in `settings.json` as they are. `paths.executable` is missing, and so is a folder that only follows from the data folder |
+| `configFile`, `paths` | The configuration file and the folders of the profile, as absolute paths. The app can record both in `settings.json` as they are. `paths.executable` is missing. So are `dag_runs_dir`, `dag_run_work_dir`, `queue_dir`, `suspend_flags_dir` and `proc_dir`, unless the configuration sets them |
 | `basePath`, `apiPath` | The paths of the web UI and of the API |
 | `kept` | The `DAGU_*` variables that set something and hold no credential, with their values |
 | `credentials` | The names of the `DAGU_*` variables that hold a [credential](#which-environment-variables-dagu-gets) |

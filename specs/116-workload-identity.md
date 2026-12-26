@@ -189,7 +189,8 @@ cannot have an identity:
 
 - a step that runs on another host: `ssh.run`, `sftp.*`, `kubernetes.run`, a step with `nodes`, and a
   `run` step of a DAG with `ssh` or with `node: required`
-- a step in a container that exists already: `container.exec`, or `container_name` without an image
+- a step in a container that exists already: a `container` with `exec`, or `container.run` or
+  `docker.run` with `container_name` and no image
 - `harness.run`, when it can only use [remote agents](067-harness.md)
 
 A step that starts a child DAG cannot have one either. The child DAG names its own identity.
