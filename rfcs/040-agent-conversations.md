@@ -193,8 +193,10 @@ that the other agents do not need:
 - Taking part in a chat needs the same permission as starting the workflow,
   since a message can make the agent do anything that the step allows. Reading
   a chat needs only access to the workflow's logs.
-- A chat does not restrict the agent. [RFC 039](039-sandboxed-steps.md) covers
-  running one in isolation.
+- A chat does not restrict the agent. A [sandbox](039-sandboxed-steps.md) does:
+  it keeps the agent away from the rest of the machine, so the agent can work
+  without asking. ACP agents cannot run in one yet. For them, the requests for
+  permission in the chat are what a person has to hold the agent back.
 - A request for permission shows what the agent says it will do. Dagu cannot
   check that it is true.
 - People see the conversation with secrets hidden. The session files that Dagu
@@ -228,12 +230,14 @@ in sandboxes.
    this case.
 3. **An interactive chat in the terminal.** Today there are only separate
    commands to read, send, and end.
-4. **File changes that carry over between turns on other machines.** There,
-   each turn can start from a fresh copy of the project, without the agent's
-   earlier edits.
-5. **Chats with ACP agents on other machines.** This depends on item 4: an agent
-   that remembers edits it can no longer find is worse than one that refuses to
-   start.
+4. **Chats with ACP agents on other machines.** Each turn goes back to the
+   machine that holds the session. This works when the project has a fixed
+   folder there. Otherwise the agent works in a temporary folder that is deleted
+   when the run waits, and would remember edits that are gone. Dagu refuses such
+   a chat before its first message.
+5. **File changes that carry over between turns on other machines**, for work
+   in a temporary folder. This helps every coding agent, and lifts the limit of
+   item 4.
 6. **Chats with Codex under the user's own setup.** This depends on the first
    open question.
 
@@ -266,4 +270,8 @@ supported.
 2. Which file changes should carry over between turns on other machines, and up
    to what size?
 3. Should a person be able to allow the same command for the rest of a chat?
-4. Should Claude Code and Codex also ask for permission in the chat?
+4. Should Claude Code and Codex also ask for permission in the chat when they
+   run outside a sandbox?
+5. Should ACP agents run in a sandbox? Their sessions would then live in it, and
+   Dagu, which deletes unused sandboxes to free space, would have to keep it for
+   as long as the chat waits.
