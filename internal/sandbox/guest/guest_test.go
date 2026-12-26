@@ -67,6 +67,7 @@ func TestRun(t *testing.T) {
 	cmd.Env = []string{"PATH=/image", "HOME=/root", "PATH=/bin"}
 	cmd.Shares = []guest.Share{{Name: "1", Path: "/work"}}
 	cmd.Exclude = []string{"node_modules"}
+	cmd.GitConfig = "[user]\n\tname = Ann\n"
 	cmd.Stdin = strings.NewReader("input")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -78,6 +79,7 @@ func TestRun(t *testing.T) {
 		assert.Equal(t, wire.Start{
 			Args: []string{"cat", "-"}, Env: []string{"HOME=/root", "PATH=/bin"}, Dir: "/work",
 			Shares: []wire.Share{{Name: "1", Path: "/work"}}, Exclude: []string{"node_modules"},
+			GitConfig: "[user]\n\tname = Ann\n",
 		}, start)
 		assert.Equal(t, wire.Stdin("input"), init.read())
 		assert.Equal(t, wire.CloseStdin{}, init.read())
@@ -95,6 +97,28 @@ func TestRun(t *testing.T) {
 	assert.Equal(t, "input", stdout.String())
 	assert.Equal(t, "warning", stderr.String())
 	assert.Equal(t, []guest.Refusal{{Host: "example.com", Port: 443, Reason: sandbox.ErrNotListed}}, refusals)
+}
+
+// A command whose configuration of git the sandbox did not keep runs, and
+// GitConfigFailed hears why before Start returns.
+func TestGitConfigFailed(t *testing.T) {
+	t.Parallel()
+
+	const reason = "/etc/gitconfig is a symbolic link"
+	cmd, init := session(t, context.Background(), "true")
+	cmd.GitConfig = "[user]\n\tname = Ann\n"
+	var reasons []string
+	cmd.GitConfigFailed = func(r string) { reasons = append(reasons, r) }
+	go func() {
+		_, ok := init.read().(wire.Start)
+		assert.True(t, ok)
+		init.send(wire.Started{Pid: 2, GitConfigErr: reason})
+		init.send(wire.Exit{})
+	}()
+
+	require.NoError(t, cmd.Start())
+	assert.Equal(t, []string{reason}, reasons)
+	require.NoError(t, cmd.Wait())
 }
 
 // TestLimit checks that the error of a command names the limit at which Dagu

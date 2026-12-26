@@ -370,6 +370,43 @@ func TestShare(t *testing.T) {
 	})
 }
 
+// The shared folder of a file or a folder is the innermost shared folder
+// that is it or holds it, also on a path through a link of the host, at
+// its last name too, and none when only folders below it are shared.
+func TestSharedFolder(t *testing.T) {
+	folders, dir := shared(t)
+	inner := filepath.Join(dir, "a", "inner")
+	require.NoError(t, os.MkdirAll(filepath.Join(inner, "b"), 0o750))
+	share(t, folders, inner)
+	file := filepath.Join(inner, "b", "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	host := tempDir(t)
+	require.NoError(t, os.Symlink(dir, filepath.Join(host, "project")))
+	require.NoError(t, os.Symlink(file, filepath.Join(host, "file")))
+
+	for path, want := range map[string]string{
+		dir:                                 dir,
+		filepath.Join(dir, "a"):             dir,
+		inner:                               inner,
+		filepath.Join(inner, "b"):           inner,
+		file:                                inner,
+		filepath.Join(host, "project", "a"): dir,
+		filepath.Join(host, "file"):         inner,
+		filepath.Dir(dir):                   "",
+		host:                                "",
+	} {
+		got, err := folders.SharedFolder(path)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, path)
+	}
+
+	// A link that a program of a sandbox can have made is not followed.
+	link := filepath.Join(dir, "home")
+	require.NoError(t, os.Symlink(host, link))
+	_, err := folders.SharedFolder(filepath.Join(link, "x"))
+	requireRefused(t, err, link, dir)
+}
+
 // A program of a sandbox swaps a folder of a shared folder with a link to a
 // folder of the host while the host opens a file below it. The host opens
 // the file of the folder, or fails as the folder moves, but never follows

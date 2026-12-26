@@ -25,10 +25,11 @@ func TestMessagesRoundTrip(t *testing.T) {
 	fromHost := []wire.Message{
 		wire.Start{
 			Args: []string{"sh", "-c", "echo hi"}, Env: []string{"PATH=/bin"}, Dir: "/work",
-			Shares:   []wire.Share{{Name: "1", Path: "/work"}},
-			Exclude:  []string{"node_modules"},
-			Services: []int{1, 65535},
-			Terminal: &wire.TerminalSize{Rows: 24, Cols: 80},
+			Shares:    []wire.Share{{Name: "1", Path: "/work"}},
+			Exclude:   []string{"node_modules"},
+			Services:  []int{1, 65535},
+			Terminal:  &wire.TerminalSize{Rows: 24, Cols: 80},
+			GitConfig: "[user]\n\tname = \"Ann\"\n",
 		},
 		// Linux takes any bytes but NUL, and so does Start.
 		wire.Start{
@@ -57,6 +58,7 @@ func TestMessagesRoundTrip(t *testing.T) {
 		wire.SetupDone{},
 		wire.SetupNotRecorded{Reason: "write the files of the sandbox to its disk: input/output error"},
 		wire.Started{Pid: 12},
+		wire.Started{Pid: 13, GitConfigErr: "/etc/gitconfig is a symbolic link"},
 		wire.StartFailed{Reason: `"bash" is not in the PATH of the command`},
 		wire.Stdout("out"),
 		wire.Stderr("err"),
@@ -124,6 +126,7 @@ func TestHostReaderRefuses(t *testing.T) {
 		"an unknown type":                     frame(200, nil),
 		"output over the limit":               frame(typeOf(t, wire.Stdout("x")), make([]byte, wire.MaxData+1)),
 		"a process ID of zero":                frame(typeOf(t, wire.Started{Pid: 1}), make([]byte, 4)),
+		"a git error that is not printable":   frame(typeOf(t, wire.Started{Pid: 1}), []byte{0, 0, 0, 1, '\n'}),
 		"a limit, which only the owner sends": frame(typeOf(t, wire.Limit{Kind: wire.LimitMemory, Text: "memory"}), []byte{1, 1, 'm'}),
 		"an unknown reason":                   frame(refused, []byte{1, 187, 'a', 99}),
 		"no reason for a refusal":             frame(refused, []byte{1, 187, 'a', 1}),
@@ -202,14 +205,15 @@ func TestInitReaderRefuses(t *testing.T) {
 	require.NoError(t, wire.NewWriter(&valid).Write(wire.Start{Args: []string{"true"}, Dir: "/"}))
 	start, payload := valid.Bytes()[0], valid.Bytes()[5:]
 	for name, stream := range map[string][]byte{
-		// Six empty lists and strings, no terminal, and no setup.
-		"no command":                frame(start, make([]byte, 29)),
+		// Six empty lists and strings, no terminal, input, no setup, and no
+		// configuration of git.
+		"no command":                frame(start, make([]byte, 34)),
 		"a list over the payload":   frame(start, slices.Concat(binary.BigEndian.AppendUint32(nil, 1<<30), payload[4:])),
 		"a payload that ends early": frame(start, payload[:len(payload)-3]),
 		"bytes after the fields":    frame(start, slices.Concat(payload, []byte{0})),
-		"a terminal of no size":     frame(start, slices.Concat(payload[:len(payload)-5], []byte{1, 0, 0, 0, 0}, payload[len(payload)-4:])),
-		"a setup that is a path": frame(start, slices.Concat(payload[:len(payload)-4],
-			binary.BigEndian.AppendUint32(nil, 64), []byte(strings.Repeat("../", 21)+"x"))),
+		"a terminal of no size":     frame(start, slices.Concat(payload[:len(payload)-10], []byte{1, 0, 0, 0, 0}, payload[len(payload)-9:])),
+		"a setup that is a path": frame(start, slices.Concat(payload[:len(payload)-8],
+			binary.BigEndian.AppendUint32(nil, 64), []byte(strings.Repeat("../", 21)+"x"), payload[len(payload)-4:])),
 	} {
 		_, err := wire.NewInitReader(bytes.NewReader(stream)).Read()
 		assert.ErrorIs(t, err, wire.ErrProtocol, name)

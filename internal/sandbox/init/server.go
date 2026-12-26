@@ -44,6 +44,7 @@ type server struct {
 	// limits watches the limits of the VM on a Mac, and is nil in gVisor,
 	// whose host watches them.
 	limits *limits
+	git    *gitConfig
 }
 
 func newServer(dial func(wire.Kind) (net.Conn, error)) *server {
@@ -53,6 +54,7 @@ func newServer(dial func(wire.Kind) (net.Conn, error)) *server {
 		shares:    newShares(wire.ShareRoot, excludeRoot),
 		listeners: &listeners{set: map[*listener]struct{}{}},
 		setups:    newSetups(setupRoot),
+		git:       &gitConfig{root: "/"},
 	}
 }
 
@@ -174,6 +176,14 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 		// A setup that did not start passes the turn on when run returns.
 		defer func() { _ = turn.end(false) }()
 	}
+	started := wire.Started{}
+	if start.GitConfig != "" {
+		// A command whose configuration init cannot keep runs, and its
+		// client hears why.
+		if err := s.git.keep(start.GitConfig); err != nil {
+			started.GitConfigErr = err.Error()
+		}
+	}
 	services, err := listenServices(s.dial, start.Services)
 	if err != nil {
 		_ = w.Write(wire.StartFailed{Reason: err.Error()})
@@ -189,7 +199,8 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 		_ = w.Write(wire.StartFailed{Reason: err.Error()})
 		return
 	}
-	if err := w.Write(wire.Started{Pid: sess.proc.pid}); err != nil {
+	started.Pid = sess.proc.pid
+	if err := w.Write(started); err != nil {
 		s.procs.signal(sess.proc, syscall.SIGKILL)
 	}
 	go sess.input(in, s.procs)

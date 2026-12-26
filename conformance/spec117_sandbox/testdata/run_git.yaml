@@ -1,0 +1,89 @@
+type: graph
+working_dir: .
+# The setup is the first command in the new sandbox, and has the name of the
+# host too.
+sandbox:
+  name: conformance-git
+  image: mirror.gcr.io/library/alpine:3.22
+  setup: |
+    apk add --no-cache -q git
+    git config user.name > /root/setup-name
+params:
+  - SECRET: ""
+  - FOLDER: ""
+steps:
+  - id: setup_identity
+    run: cat /root/setup-name
+
+  # The name and email address of the host rank below the system
+  # configuration and the repository's, and git config --system reads and
+  # writes the system configuration as without them.
+  - id: identity
+    working_dir: plain
+    run: |
+      git init -q
+      echo 1 > f && git add f && git commit -qm host && git log -1 --format='%an <%ae>'
+      git config --system user.name 'System Person'
+      git config --system user.name
+      git config --system user.email || echo 'no system email'
+      echo 2 > f && git commit -qam system && git log -1 --format='%an <%ae>'
+      git config --system --unset user.name
+      git config user.name 'Repository Person'
+      echo 3 > f && git commit -qam repository && git log -1 --format='%an <%ae>'
+  - id: own_config
+    depends: [identity]
+    working_dir: plain
+    env:
+      - GIT_CONFIG_SYSTEM: /dev/null
+    run: git config user.email || echo none
+
+  # Two agents commit at once, each in its worktree of one repository.
+  - id: add_a
+    working_dir: shop
+    action: git.worktree.add
+    with: { branch: agent-a, create_branch: true }
+  - id: add_b
+    working_dir: shop
+    action: git.worktree.add
+    with: { branch: agent-b, create_branch: true }
+  - id: agent_a
+    depends: [identity, add_a]
+    working_dir: ${steps.add_a.outputs.path}
+    run: for i in 1 2 3 4 5; do echo "a$i" >> a.txt && git add a.txt && git commit -qm "a $i"; done
+  - id: agent_b
+    depends: [identity, add_b]
+    working_dir: ${steps.add_b.outputs.path}
+    run: for i in 1 2 3 4 5; do echo "b$i" >> b.txt && git add b.txt && git commit -qm "b $i"; done
+
+  # An agent names a folder of the host in the .git file of its worktree.
+  - id: forge
+    depends: [agent_a]
+    working_dir: ${steps.add_a.outputs.path}
+    run: |
+      printf 'gitdir: %s/worktrees/x\n' "$SECRET" > .git
+  - id: forged
+    depends: [forge]
+    working_dir: ${steps.add_a.outputs.path}
+    run: cat "$SECRET/token" 2>/dev/null || echo "not visible"
+
+  # The working directory is a folder worktrees/x of a folder of the host
+  # that no sandbox got, and the agent writes the files of both sides.
+  - id: backlink
+    working_dir: ${FOLDER}/worktrees/x
+    run: |
+      printf 'gitdir: %s\n' "$(pwd)" > .git
+      printf '%s/.git\n' "$(pwd)" > gitdir
+  - id: backlinked
+    depends: [backlink]
+    working_dir: ${FOLDER}/worktrees/x
+    run: cat "$FOLDER/secret.txt" 2>/dev/null || echo "not visible"
+
+  # Dagu does not change an /etc/gitconfig that is a symbolic link, and the
+  # log of each later command says why. It runs last, since it does so for
+  # every command of the sandbox.
+  - id: link_config
+    depends: [own_config, agent_a, agent_b, forged, backlinked]
+    run: mv /etc/gitconfig /etc/gitconfig.image && ln -s gitconfig.image /etc/gitconfig
+  - id: linked_config
+    depends: [link_config]
+    run: "true"

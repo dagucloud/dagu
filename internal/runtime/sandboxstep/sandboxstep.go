@@ -73,7 +73,9 @@ type Sandbox struct {
 	// exclude holds the entries of exclude of the sandbox, which name the
 	// excluded folders of dir.
 	exclude []string
-	log     io.Writer
+	// gitConfig is the configuration of git that each command gets.
+	gitConfig string
+	log       io.Writer
 	// record keeps what the details of the step show of the sandbox.
 	record *runtime.SandboxRecord
 	// run is the context of the run of the step, whose secrets a refused
@@ -135,6 +137,7 @@ func Open(ctx context.Context, log io.Writer) (_ *Sandbox, err error) {
 		dir:       env.WorkingDir,
 		shares:    sharesOf(env),
 		exclude:   sb.Exclude,
+		gitConfig: gitConfig(ctx, log),
 		log:       log,
 		record:    record,
 		run:       rCtx,
@@ -145,6 +148,7 @@ func Open(ctx context.Context, log io.Writer) (_ *Sandbox, err error) {
 			return nil, errors.Join(err, s.Close())
 		}
 	}
+	s.shareRepository()
 	return s, nil
 }
 
@@ -182,6 +186,7 @@ func (s *Sandbox) command(ctx context.Context, access owner.Access, args []strin
 	cmd.Env = s.Env()
 	cmd.Dir = s.dir
 	cmd.Exclude = excluded
+	giveGitConfig(cmd, s.gitConfig, s.log)
 	s.watch(cmd)
 	return cmd, nil
 }
@@ -306,8 +311,9 @@ func OpenShell(ctx context.Context, host owner.Host, req owner.ShellRequest) (*S
 // (Spec 117, "Agents"). When the command is the program of a CLI whose
 // build Dagu knows, and the sandbox lacks the CLI, Dagu downloads the build
 // as for a step. When Dagu cannot share the builds with the sandbox, the
-// command runs without them, and the log says why. The caller sets the
-// terminal, the input, and the output.
+// command runs without them, and the log says why. Like the command of a
+// step, it gets the name and email address of git on the host (Spec 117,
+// "Git"). The caller sets the terminal, the input, and the output.
 func (s *ShellSandbox) Shell(ctx context.Context, vars []string, args ...string) (*guest.Cmd, error) {
 	probe, err := s.box.Shell(ctx, nil, vars, args...)
 	if err != nil {
@@ -329,14 +335,19 @@ func (s *ShellSandbox) Shell(ctx context.Context, vars []string, args ...string)
 	if err != nil {
 		return nil, err
 	}
+	var cmd *guest.Cmd
 	if len(tools) > 0 {
-		cmd, err := s.box.Shell(ctx, tools, vars, args...)
-		if err == nil {
-			return cmd, nil
+		if cmd, err = s.box.Shell(ctx, tools, vars, args...); err != nil {
+			_, _ = fmt.Fprintf(s.log, "The shell runs without the agent CLIs that Dagu downloaded: %v\n", err)
 		}
-		_, _ = fmt.Fprintf(s.log, "The shell runs without the agent CLIs that Dagu downloaded: %v\n", err)
 	}
-	return s.box.Shell(ctx, nil, vars, args...)
+	if cmd == nil {
+		if cmd, err = s.box.Shell(ctx, nil, vars, args...); err != nil {
+			return nil, err
+		}
+	}
+	giveGitConfig(cmd, gitConfig(ctx, s.log), s.log)
+	return cmd, nil
 }
 
 // Close ends the use of the sandbox by the shells. Those that still run are

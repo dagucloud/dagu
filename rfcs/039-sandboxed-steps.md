@@ -64,7 +64,8 @@ image. On a Mac it also needs Docker Desktop or a replacement.
 ## Goals
 
 1. An agent runs with full freedom inside a sandbox, and cannot reach the host
-   beyond the step's working directory.
+   beyond the step's working directory and the repository of a
+   [git worktree](#git).
 2. Steps and DAGs share a sandbox by name.
 3. A sandbox works on an ordinary Linux server and on a Mac, with no Docker
    daemon and no hardware virtualization on Linux.
@@ -253,8 +254,9 @@ alone describes the sandbox.
 - The mark that a text ran is in the files of the sandbox, so that a sandbox that
   comes back [without its last changes](#life-of-a-named-sandbox) runs it again.
 - It sees no folder of the host, no secret, and no variable of the step, so its
-  result depends on the image and the text alone. The packages of a project belong
-  in a step instead, which runs again when the lockfile changes.
+  result depends on the image and the text alone, apart from the name and email
+  address of [git](#git) on the host, which every command gets. The packages of a
+  project belong in a step instead, which runs again when the lockfile changes.
 - It uses the network of the sandbox, `network` included.
 - Its output is in the log of the step that ran it. When it fails, that step
   fails, and the next one runs it again.
@@ -324,22 +326,43 @@ use one directory at the same time affect each other as they do on the host.
 
 #### Git
 
-- **Name and email address.** Commits have those of the Dagu user on the host. Dagu
-  reads them from the configuration of the user and of the system, not from the
-  repository, which an agent can change. In the sandbox they rank below every
-  other configuration, so the repository, the image, and the step can set others.
+- **Name and email address.** Commits have those of the Dagu user on the host,
+  also in a setup and in a shell of a person. Dagu reads them from the
+  configuration of the user and of the system, not from the repository, which an
+  agent can change. Init writes them to a file of the sandbox that
+  `/etc/gitconfig` includes at its top, before each command. So they rank below
+  every other configuration: the repository, the image, and the step can set
+  others, and `git config --system` works as without them. If init cannot change
+  `/etc/gitconfig`, as when it is a symbolic link, the command runs, and the log
+  says why. Git has read includes since 1.7.10, and git from the packages of a
+  distribution reads `/etc/gitconfig`, so it gets them. Other git reads
+  `/etc/gitconfig` only when built for it: git built from source into
+  `/usr/local` reads `/usr/local/etc/gitconfig`, and gets none. Dagu does not
+  know which git a command runs, so the log cannot say so; the image or the step
+  sets them for such git. No variable ranks them right for every git:
+  `GIT_CONFIG_SYSTEM` replaces `/etc/gitconfig` and needs git 2.32, and
+  `GIT_CONFIG_COUNT` ranks above the repository.
 - **Worktrees.** The `.git` of a linked worktree is a file that names a folder in the
   main repository. Without that repository, git does not work, and worktrees are
   how several agents work on one project at once. So the sandbox also sees the
-  `.git` folder of the main repository, at its path and with write access.
+  `.git` folder of the main repository, at its path and with write access. An
+  agent can change its hooks and configuration as those of the working directory,
+  and git on the host that runs there later does what they say, as the
+  [non-goals](#non-goals) accept. A step that makes worktrees for agents runs in
+  the sandbox too.
 
 An agent can write that file, and could name any folder of the host in it for the
 next step. So Dagu shares a repository only if the repository itself lists the
 worktree: the file must name `<repository>/worktrees/<id>`, and the file `gitdir`
 there must name the `.git` file of the working directory. Dagu takes `<repository>` from that path
-alone, and never follows the file `commondir` beside it. If the two do not agree,
-nothing more is shared, and the step's log says why. A submodule has no such
-file, and is not shared.
+alone, and never follows the file `commondir` beside it. An agent can write the
+file `gitdir` too when it lies in a folder that Dagu shared: with the working
+directory `~/worktrees/x`, both files would give the next step the home folder.
+So that file counts only if each shared folder that holds it, where its links
+lead, holds the repository too: the innermost such folder of each is the same. A
+sandbox that could write the file then had the repository already. If the two do
+not agree, nothing more is shared, and the step's log says why. A submodule has
+no such file, and is not shared.
 
 A working directory below the top of a repository does not get its `.git`. Git
 would take every file outside the working directory for a deleted one.
@@ -774,7 +797,7 @@ its place.
 | `setup` fails | The step fails with its output, before its command runs. The next step runs it again |
 | An agent has no connection, key, or sign-in | The step fails, and the error and the UI say how to sign in |
 | The port of an attempt is taken in the sandbox | The step fails before its command runs, and names the port. A retry gets another one |
-| A worktree and its repository do not name each other | The repository is not shared, and the log says why. Git fails as without it |
+| A worktree and its repository do not name each other, or a sandbox can have written the file of the repository | The repository is not shared, and the log says why. Git fails as without it |
 | A stop or a timeout of a step | The processes of that step end after the usual grace period. The sandbox and its other steps go on |
 | The host restarts | Sandboxes are stopped. One that is killed instead comes back as [Keeping the disk](#life-of-a-named-sandbox) says: a VM as after a power loss, gVisor as last saved |
 
@@ -908,7 +931,8 @@ in gVisor, or network disks.
   without a name. A `run` step in the same sandbox does not find it.
 - A worker that never ran a DAG with `setup` runs it with no step by a person.
 - Two agents commit in two worktrees of one repository at once. With a `.git` file
-  that names another folder of the host, that folder is not shared.
+  that names another folder of the host, that folder is not shared, nor with a
+  `gitdir` file that a sandbox wrote.
 - On a Mac, `npm install` in a package below the working directory leaves the
   host's `node_modules` of that package unchanged.
 

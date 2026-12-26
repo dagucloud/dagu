@@ -19,9 +19,11 @@ import (
 // before (Spec 117, "Setup"). It runs as the script of a run step without a
 // chosen shell does, in runtime.SandboxDefaultShell with -e, which stops at
 // the first command that fails, and in /root with the variables of the
-// image, as a shell of a person does. The log of the step says when it
-// waits and runs, with its output. Its error wraps runtime.ErrSandboxSetup,
-// and ends with the output of a setup that ran.
+// image, as a shell of a person does. Like each command of the step, it
+// gets the name and email address of git on the host (Spec 117, "Git").
+// The log of the step says when it waits and runs, with its output. Its
+// error wraps runtime.ErrSandboxSetup, and ends with the output of a setup
+// that ran.
 func (s *Sandbox) setup(ctx context.Context, script string) error {
 	if err := s.runSetup(ctx, script); err != nil {
 		return fmt.Errorf("%w: %w", runtime.ErrSandboxSetup, err)
@@ -36,6 +38,7 @@ func (s *Sandbox) runSetup(ctx context.Context, script string) error {
 	}
 	sum := sha256.Sum256([]byte(script))
 	cmd.Setup = hex.EncodeToString(sum[:])
+	giveGitConfig(cmd, s.gitConfig, s.log)
 	s.watch(cmd)
 	out := runtime.NewOutputTail(ctx, s.log)
 	cmd.Stdout, cmd.Stderr = out, out

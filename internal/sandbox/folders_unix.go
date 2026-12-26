@@ -188,17 +188,53 @@ type openOptions struct {
 	strict *fileID
 }
 
+// SharedFolder returns the innermost folder of the list that is the file
+// or folder at path, an absolute path, or holds it, with its links
+// resolved, or "" when none does. A program of a sandbox that got that
+// folder, or one that holds it, can have written at path. It follows the
+// symbolic links on the path, its last name too, under the rule of
+// OpenFile.
+func (f Folders) SharedFolder(path string) (string, error) {
+	w := f.walker(nil)
+	defer w.close()
+	fd, resolved, err := w.walk(path, openOptions{flag: shareFlags})
+	if err != nil {
+		return "", err
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		_ = unix.Close(fd)
+		return "", &os.PathError{Op: "stat", Path: path, Err: err}
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+		w.folders = append(w.folders, folder{fd: fd, path: resolved})
+	} else {
+		_ = unix.Close(fd)
+	}
+	for _, d := range slices.Backward(w.folders) {
+		shared, _, err := w.listed(d)
+		if err != nil {
+			return "", err
+		}
+		if shared {
+			return d.path, nil
+		}
+	}
+	return "", nil
+}
+
 // open opens path, as the kernel resolves it, and returns the descriptor
 // of its last name and the path with its links resolved.
 func (f Folders) open(path string, o openOptions) (int, string, error) {
-	if !filepath.IsAbs(path) {
-		return -1, "", fmt.Errorf("%s is not an absolute path", path)
-	}
-	l := &list{dir: filepath.Join(f.dir, sharedDir), fd: -1}
-	defer l.close()
-	w := &walker{list: l, strict: o.strict}
+	w := f.walker(o.strict)
 	defer w.close()
 	return w.walk(path, o)
+}
+
+// walker returns a walker that looks folders up in the list of f, with the
+// strict folder strict, or nil.
+func (f Folders) walker(strict *fileID) *walker {
+	return &walker{list: &list{dir: filepath.Join(f.dir, sharedDir), fd: -1}, strict: strict}
 }
 
 // walker walks a path one name at a time from the root folder, by the
@@ -220,6 +256,7 @@ func (w *walker) close() {
 	for _, d := range w.folders {
 		_ = unix.Close(d.fd)
 	}
+	w.list.close()
 }
 
 // up leaves the folders above the first n.
@@ -236,6 +273,9 @@ func (w *walker) up(n int) {
 // walk reached, as the kernel does, so that .. in a link applies after the
 // links before it.
 func (w *walker) walk(path string, o openOptions) (int, string, error) {
+	if !filepath.IsAbs(path) {
+		return -1, "", fmt.Errorf("%s is not an absolute path", path)
+	}
 	root, err := unix.Open("/", dirFlags|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return -1, "", &os.PathError{Op: "open", Path: "/", Err: err}
@@ -314,16 +354,7 @@ func (w *walker) checkLink(name string) (string, error) {
 		return "", &os.PathError{Op: "readlink", Path: link, Err: err}
 	}
 	for _, d := range slices.Backward(w.folders) {
-		var st unix.Stat_t
-		if err := unix.Fstat(d.fd, &st); err != nil {
-			return "", &os.PathError{Op: "stat", Path: d.path, Err: err}
-		}
-		path, err := pathOf(d.fd, d.path)
-		if err != nil {
-			return "", err
-		}
-		id := idOf(&st)
-		shared, err := w.list.has(id.String(), pathEntry(path))
+		shared, id, err := w.listed(d)
 		if err != nil {
 			return "", err
 		}
@@ -332,6 +363,22 @@ func (w *walker) checkLink(name string) (string, error) {
 		}
 	}
 	return target, nil
+}
+
+// listed tells whether the folder d of the walk is a folder of the list,
+// and returns its identity.
+func (w *walker) listed(d folder) (bool, fileID, error) {
+	var st unix.Stat_t
+	if err := unix.Fstat(d.fd, &st); err != nil {
+		return false, fileID{}, &os.PathError{Op: "stat", Path: d.path, Err: err}
+	}
+	path, err := pathOf(d.fd, d.path)
+	if err != nil {
+		return false, fileID{}, err
+	}
+	id := idOf(&st)
+	shared, err := w.list.has(id.String(), pathEntry(path))
+	return shared, id, err
 }
 
 // LinkError tells that a path passes through a symbolic link that Dagu does
