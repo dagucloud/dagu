@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -112,44 +113,55 @@ func (p *ipAccessPolicy) fromTrustedProxy(r *http.Request) bool {
 		return false
 	}
 	peer, err := parseRequestIP(r.RemoteAddr)
-	if err != nil {
-		return false
-	}
-	if len(p.trustedProxies) == 0 {
-		return peer.IsLoopback()
-	}
-	return prefixesContain(p.trustedProxies, peer)
+	return err == nil && p.isTrustedProxy(peer)
 }
 
+// isTrustedProxy reports whether addr is a trusted proxy: one of
+// trustedProxies, or a loopback address when there are none.
+func (p *ipAccessPolicy) isTrustedProxy(addr netip.Addr) bool {
+	if len(p.trustedProxies) == 0 {
+		return addr.IsLoopback()
+	}
+	return prefixesContain(p.trustedProxies, addr)
+}
+
+// clientIP returns the address of the client of r. It is the peer, unless
+// the peer is a trusted proxy. Then it is the rightmost address of
+// X-Forwarded-For that is not a trusted proxy, or the leftmost one when all
+// are: each proxy appends the address that it received the request from, so
+// what the client wrote ahead of that does not count. Without an address in
+// X-Forwarded-For, it is X-Real-IP, and without that, the peer. It fails
+// when the address that it would take does not parse.
 func (p *ipAccessPolicy) clientIP(r *http.Request) (netip.Addr, error) {
 	peer, err := parseRequestIP(r.RemoteAddr)
 	if err != nil {
 		return netip.Addr{}, err
 	}
-	if !prefixesContain(p.trustedProxies, peer) {
+	if !p.fromTrustedProxy(r) {
 		return peer, nil
 	}
 
-	if values := r.Header.Values("X-Forwarded-For"); len(values) > 0 {
-		chain := make([]netip.Addr, 0, len(values)+1)
-		for _, value := range values {
-			for part := range strings.SplitSeq(value, ",") {
-				addr, err := parseRequestIP(part)
-				if err != nil {
-					return netip.Addr{}, err
-				}
-				chain = append(chain, addr)
+	var forwarded netip.Addr
+	values := r.Header.Values("X-Forwarded-For")
+	for _, value := range slices.Backward(values) {
+		parts := strings.Split(value, ",")
+		for _, part := range slices.Backward(parts) {
+			// A list may hold empty elements, which mean nothing.
+			if strings.TrimSpace(part) == "" {
+				continue
 			}
+			addr, err := parseRequestIP(part)
+			if err != nil {
+				return netip.Addr{}, err
+			}
+			if !p.isTrustedProxy(addr) {
+				return addr, nil
+			}
+			forwarded = addr
 		}
-		if len(chain) == 0 {
-			return netip.Addr{}, fmt.Errorf("empty X-Forwarded-For header")
-		}
-		chain = append(chain, peer)
-		index := len(chain) - 1
-		for index > 0 && prefixesContain(p.trustedProxies, chain[index]) {
-			index--
-		}
-		return chain[index], nil
+	}
+	if forwarded.IsValid() {
+		return forwarded, nil
 	}
 
 	if values := r.Header.Values("X-Real-IP"); len(values) > 0 {
