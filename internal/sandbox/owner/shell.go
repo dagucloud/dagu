@@ -12,6 +12,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
 )
 
 // SandboxVariable is the variable, set to 1, that tells a program that it
@@ -46,6 +47,8 @@ type ShellRequest struct {
 	// Image is the image of a sandbox that OpenShell makes, or empty for
 	// the default. A sandbox of another image is refused.
 	Image string
+	// Login authenticates the pull of the image.
+	Login image.Login
 	// Log gets the lines about the sandbox: a pull, and a new sandbox.
 	Log io.Writer
 }
@@ -61,7 +64,7 @@ type ShellRequest struct {
 func OpenShell(ctx context.Context, host Host, req ShellRequest) (*Sandbox, error) {
 	sb := ir.DefaultSandbox()
 	sb.Name, sb.Image = req.Name, req.Image
-	return open(ctx, host, Request{Namespace: req.Namespace, Sandbox: sb, Log: req.Log}, true)
+	return open(ctx, host, Request{Namespace: req.Namespace, Sandbox: sb, Login: req.Login, Log: req.Log}, true)
 }
 
 // Shell returns a command of the sandbox that runs args, or the shell of

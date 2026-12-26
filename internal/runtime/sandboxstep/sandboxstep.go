@@ -357,8 +357,14 @@ type ShellSandbox struct {
 }
 
 // OpenShell opens the named sandbox of req on host for shells, as
-// owner.OpenShell does. req.Log also gets the notes of its shells.
+// owner.OpenShell does, with the login of DOCKER_AUTH_CONFIG for its image.
+// req.Log also gets the notes of its shells.
 func OpenShell(ctx context.Context, host owner.Host, req owner.ShellRequest) (*ShellSandbox, error) {
+	login, err := loginFor(ctx, cmp.Or(req.Image, sandbox.DefaultImage))
+	if err != nil {
+		return nil, err
+	}
+	req.Login = login
 	box, err := owner.OpenShell(ctx, host, req)
 	if err != nil {
 		return nil, err
