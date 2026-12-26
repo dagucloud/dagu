@@ -1,800 +1,46 @@
-# Spec: Browser Actions
+# Spec 072: Browser Actions
 
-## Status
-
-Partially implemented.
-
-Conformance covers extraction into outputs, a multi-operation run with model
-and fixed conditions, screenshots, downloads, uploads, the replay cache, a
-replay under `ai: never` with no model, the
-secret check, allowed domains, client certificates, dialogs, and validation. Waiting for input and resuming the same
-browser need the REST API and are covered by integration tests. Model prompts,
-page interaction internals, and profile locking belong to executor tests.
+A browser step works a website in Chrome, as a person would: it opens pages, clicks, types, uploads files and
+reads data. It is for sites that have no API. The author describes each action in plain words, and an AI model
+finds the element that the words mean. Later runs can repeat the recorded actions without a model.
 
 ## Scope
 
-This spec defines the `browser.extract` and `browser.run` action boundary: the
-`with` contract, model configuration, outputs, artifacts, downloads, uploads,
-the replay cache, allowed domains, and human input. It does not define how a model chooses
-page elements or the browser runtime's prompts.
+This spec defines:
+
+- the actions `browser.run` and `browser.extract`, their operations and their outputs
+- when a step asks a model, what the model sees, and when a step replays recorded actions instead
+- the options of the browser, and how steps share one
+- how a step reacts to dialogs, blocked requests, and sites that refuse it
+- client certificates and private certificate authorities
+- the write gate, which holds back what a step would save on a site
+- the files that a step saves
+- how a step asks a person for input
+
+Other specs define these neighbouring topics:
+
+| Topic | Spec |
+| --- | --- |
+| Working a site one operation at a time, and exporting the result as a step | [Spec 079](079-browser-session.md) |
+| Steps that work desktop applications | [Spec 074](074-computer.md) |
+| Model providers, their options and their API keys | [Spec 059](059-chat-completion.md#model) |
+| `foreach`, which runs steps for each item of a list | [Spec 018](018-parallel-and-foreach.md#foreach) |
+| Emails and their attachments | [Spec 073](073-mailbox-actions.md) |
+| Runs that reuse unchanged steps. Steps that share a browser then run again together. | [Spec 013](013-step-run.md#reusing-unchanged-steps) |
 
 ## Goal
 
-Workflow authors can drive a website that has no API from a step: act on pages
-in natural language, upload local files, extract structured data into step
-outputs, check page state, and pause for a person when the site asks for
-input.
-
-## Behavior
-
-### Actions
-
-`browser.run` takes `with.do`, a nonempty list of operations run in order in one
-browser session. `with.url`, when set, is opened before the first operation.
-
-`browser.extract` takes `with.url`, `with.instruction`, and `with.schema`, and
-behaves as `browser.run` with one `extract` operation.
-
-Each operation sets exactly one of:
-
-- `goto`: navigate to a URL.
-- `act`: perform one action described in natural language, such as a click
-  or typing into one field. The value is an instruction string or an object
-  with `instruction` and optional `ai` or `cache`.
-- `upload`: `{files, into, ai, cache}` gives local files to a file input (see
-  Uploads).
-- `extract`: `{instruction, schema, pages}`. The schema must be a JSON Schema
-  with `type: object`. A string field with `format: uri` or
-  `format: uri-reference` gets the address of the element the model picks,
-  such as a link's target; any other string field gets what the model
-  writes, which for a link is its element id, such as `0-11`. `pages` reads
-  a list across the pages a button turns (see Lists across pages).
-- `expect`: a condition that must hold; otherwise the step fails with the
-  reason.
-- `wait`: `{selector}` waits until the element is visible; `{duration}` pauses.
-- `screenshot`: a name; the page is saved as a PNG run artifact.
-- `ask`: `{prompt, as, timeout}` waits for a person's answer (see Human input).
-
-A `goto`, an `upload`, or an `act` performed or replayed, ends once the page
-settles, so the next operation reads what it brought: a page it loaded waits until its network
-is idle, and a page it changed in place until its requests end and it stops
-changing for half a second. A page that has not settled after five seconds is
-read as it is.
-
-Such an operation can open a window and make the page that opened it load
-a document, as a search does that opens a "searching" window and posts into
-a frame whose answer closes the window. That window is not the page
-operations work on: the operation waits, up to its timeout, until the window
-closes or stays open half a second past the load, and until then every
-operation works on the page that opened it. A window still open after that,
-such as one to fill in and close, is the page operations work on, as is a
-window opened without making its opener load. A step that fails on such a
-window, as on a "searching" window a site leaves open over an error, names
-the page that opened it and, when the step takes screenshots on failure,
-saves that page as `NN-failure-opener.png`.
-
-Any operation may set `when`, a condition checked once before the operation;
-the operation is skipped unless it holds. Any operation may set `timeout`, a
-duration such as `30s`; the default is two minutes. A browser that stops
-responding fails the step: an operation is abandoned a few seconds after its
-timeout, and a screenshot or page check after 30 seconds.
-
-### Uploads
-
-`upload.files` is a string or a nonempty list of strings. Each names files
-in one of these forms, after references are filled in:
-
-- a path, or a glob pattern such as `invoices/*.pdf`, whose matches are taken
-  in sorted order and of which at least one must match. A relative path is
-  under the step's working directory, and a leading `~` is the home
-  directory of the user running the step;
-- several paths or patterns, one per line;
-- JSON as an earlier step publishes it: a list of paths, of objects with a
-  `path`, or of `mail.search` emails, whose attachments the files are; or one
-  such object. An object without a `path`, such as an attachment that was
-  not saved, fails the step, naming `save_attachments: true`.
-
-The files are uploaded in the order named, each once. A file that does not
-exist, a directory, or a file over 50 MB fails the operation before the page
-is touched.
-
-`upload.into` describes, in plain words, the file input, or the button or
-drop area that opens the file picker. The model finds the element once,
-asked with the page's elements and the `into` text; the step records it and
-later runs replay it as acts are replayed (see Replay cache). The element
-gets the files directly when it is a file input or holds exactly one;
-otherwise the step clicks it and gives the files to the file picker the
-click opens, which the browser intercepts so no window shows; when no picker
-opens within five seconds, the one file input nearest the element, the first
-of its ancestors holding any, gets them, and an element with no such single
-input fails the operation. Without `into`, the page's only file input gets
-the files and no model request is made; a page with none, or with several,
-fails the operation, naming the count.
-
-A file input or picker that takes one file fails the operation when given
-several, before any file is given. File inputs given the files directly get
-them as the browser builds them from the files' contents, with the media
-type their extension implies; a file picker gets the files from disk. The
-model never receives the files, their names, or their paths.
-
-### Conditions
-
-A condition is either:
-
-- a string: a statement about the page, judged by the model; or
-- an object with exactly one of `text` (the page's visible text contains it),
-  `selector` (a CSS selector matches a visible element), or `url` (the current
-  URL contains it). These fixed checks read the page and make no model request.
-  A `text` check compares the page text and its text after folding
-  full-width characters to half-width and collapsing whitespace, as a
-  computer check does, so a check written in ASCII finds a number a page
-  shows in full-width; a `url` check compares the URL as written. A
-  `text` with no character other than whitespace would match every page, so
-  it fails validation.
-
-A fixed check may set `within`, a duration during which it keeps reading the
-page until it holds. A fixed `when` reads the page once unless `within` is set;
-a fixed `expect` keeps reading until `within`, or the operation timeout when
-`within` is unset. A model-judged condition is asked once. A `selector` check
-holds when any matching element is visible. A fixed check that finds the page
-between documents, as just after a click that submits a form, waits for the
-new document to load and reads that; one that still finds it between
-documents reads it again while the window lasts and fails the step once the
-window passes.
-
-### Model
-
-A browser step uses the DAG-level `llm` block. `with.llm` replaces it entirely,
-with the same shape and providers as the DAG-level block. A browser step with no
-model configuration fails validation when some operation can call the model
-under its choice of how much AI decides: an `act`, or an `upload` with `into`,
-whose choice is not `never`, an `extract`, or an `expect` or `when` that is a
-statement. The error names the first such operation. A step none of whose
-operations can call the model runs without one. When several models are
-listed, each model request tries them in order.
-
-Every model request asks for a tool call whose parameters are the response
-schema. A reply without a tool call is accepted when its text is valid JSON.
-Text through a closing `</think>` tag, in any letter case, is ignored when
-the rest is valid JSON; the earliest such tag counts.
-Any other reply gets one correction: the next request to the same model
-carries the rejected reply as an assistant message, followed by a user message
-stating why it was rejected, and the step log shows the rejected reply. When
-the corrected reply is also unusable, that model has failed and the next
-listed model is tried. Models that follow tool-call schemas reliably are required for dependable
-results.
-
-### Variables and secrets
-
-`with.variables` maps names to values. An `act` instruction references them as
-`%name%`, and so does a later act for an `ask.as` name. A reference to any other
-name fails validation. An act that references the answer of an `ask` that was
-skipped fails the step. The browser receives variable values; requests to the
-model carry only the names.
-
-The step fails before starting a browser when an `act`, `upload` `into`,
-`extract`, `ask`, or model-judged `expect` or `when` text contains the resolved value of a secret
-declared under `secrets:` that has four or more characters. Values that only
-come from `env:` are not secrets and are not checked.
-
-Declared secret values and `ask` answers of four or more characters are masked
-in text sent to the model, including the page text, in the step log, and in
-the timeline. Other variable values are not masked.
-
-A model request carries the instruction, upload `into` text, or judged
-statement, the page's elements with their roles and visible text, and the
-extract schema or the names of the available variables. It never carries
-variable values, text the browser typed into fields, uploaded files, or
-screenshots.
-
-### Outputs
-
-The top-level properties each `extract` schema lists become step outputs,
-readable as `${steps.<id>.outputs.<name>}` and known when the DAG loads. Two
-extract operations in one step that list the same property fail validation.
-Only listed properties are published; extracted fields a schema does not list
-are dropped.
-
-Every browser step also publishes `downloads`: a JSON array of the absolute
-paths of the files it saved ([Downloads](#downloads)), in the order they
-finished, and empty when it saved none. A step in a `foreach` body publishes
-only the files its own item saved, and the files saved before an `ask`
-pauses the step are published when the resumed step ends. The name is
-reserved: an `extract` schema that lists a `downloads` property fails
-validation. A later step can pass `${steps.<id>.outputs.downloads}` to a
-command, to an `upload` operation's `files`, or to `chat.completion`
-`files`.
-
-When the step succeeds, stdout is one JSON object of its outputs. Operation
-progress is written to stderr.
-
-### Browser options
-
-`with.browser` accepts `headless` (default `true`), `executable` (otherwise
-`CHROME_PATH` or an installed Chrome), `viewport` `{width, height}`, `proxy`
-(unauthenticated), `allowed_domains`, `screenshots`, `profile`, `share`,
-`share_scope`, and `client_certificates`.
-
-Each execution of a step drives a browser of its own, unless the step shares
-one (see Shared browsers). The items of a `foreach` whose body runs the step
-each have their own browser, and an item starting never closes the browser
-of an item still running. A new attempt of the step closes a browser its
-earlier attempt left open.
-
-A browser without a window sends the user agent its executable sends with
-one, never `HeadlessChrome`, so a site treats the step as it treats a person.
-The user agent is learned from the executable the first time it runs without
-a window, by starting it once on a profile of its own, and kept under the
-data directory's `browser/user-agents/`. A launch whose browser reports
-another version than the one kept learns it again, and starts the browser
-again only when the user agent changed with it. When the user agent cannot be
-learned or kept, the step runs and warns. It reports a screen of 1920x1080,
-or its viewport's size when that is larger, where Chrome would report one
-smaller than its window.
-
-The host configuration `browser.sandbox: false`, or the environment variable
-`DAGU_BROWSER_SANDBOX=false`, turns off Chromium's sandbox for every browser
-the host starts, for hosts where the sandbox cannot start. The sandbox is on
-by default, and a DAG cannot change it. With the sandbox on, a step fails
-before starting a browser where the browser runtime would turn the sandbox off
-anyway: when `CI` is set, or when Dagu runs as root on Linux.
-
-The host configuration `browser.max_open`, or the environment variable
-`DAGU_BROWSER_MAX_OPEN`, bounds how many browsers are open at once on the
-host, counting the browsers of steps, of steps waiting for a person, and of
-browser sessions, whichever DAG run or process opened them. A browser past
-the limit waits for one to close, within the step's timeout, and the step
-reports that it is waiting. A browser counts until its process exits. `0`, the
-default, sets no limit, and a DAG cannot change it.
-
-Browsers are counted in `browser.slots_dir`, or the environment variable
-`DAGU_BROWSER_SLOTS_DIR`, which defaults to `dagu/browser-slots` in the user's
-cache directory. Every Dagu process counting in the same directory shares the
-limit, so Dagu instances on one host with data directories of their own still
-keep one, each against its own `browser.max_open`.
-
-### Client certificates
-
-`client_certificates` lists TLS client certificates and the hosts each is
-presented to, so a site that requires one opens without the operating system
-asking for the certificate's password. An entry names `hosts`, either
-`pfx_file` with `passphrase` or `passphrase_file`, or `cert_file` and an
-unencrypted `key_file` in PEM, and optionally `ca_file`, PEM certificates
-trusted for those hosts' servers besides the system's. A host is a host name
-or IP address, `*.example.com` for the subdomains of `example.com`, or `*` for
-every host. The step's relative files resolve against its working directory.
-
-The host configuration `browser.client_certificates` takes the same entries,
-with `passphrase_file` for a passphrase, and applies to every browser the host
-starts, including `dagu browser session` browsers. A step's entries come
-first, and the first entry whose hosts match a request is used. An entry with
-no hosts, a malformed host, both or neither of the file forms, or a passphrase
-for a PEM key fails validation; host configuration entries fail at startup.
-
-The certificates are read before the browser starts: an unreadable file, a
-wrong passphrase, or a key that does not match its certificate fails the step
-then, naming the entry without its passphrase. A certificate outside its
-validity period is a warning. A passphrase written in a step is masked and
-kept from the model like a secret.
-
-Dagu presents the certificates through a proxy process that runs as long as
-the browser. The browser sends it the HTTPS requests to the entries' hosts, and
-the proxy reaches those hosts the way the device does: through `proxy` when it
-is set, otherwise through the operating system's proxy settings (the proxy
-auto-config, automatic detection on Windows, or the manual proxies; the proxy
-environment variables on Linux). As in Chrome, it moves to the next route of
-a PAC result only when a proxy cannot be reached, drops the connection before
-answering, or is a SOCKS proxy that fails; an HTTP proxy that answers, denying
-the site or asking for credentials, is not bypassed through a later route. The browser sends every other request there
-itself. Chrome does not consult a PAC script for `localhost`, `*.localhost`,
-the Windows name `loopback`, loopback addresses (`127.0.0.0/8` and `::1`), or
-link-local addresses, and `*` leaves them to the browser. When a certificate
-or trusted authority names one of those destinations, the browser sends every
-request to the certificate proxy, with that implicit bypass removed, so the
-destination reaches it. The certificate proxy reaches those destinations directly, never
-through `proxy` or the device's proxy settings, and resolves `localhost` and
-`*.localhost` to the loopback addresses itself. Every other request, HTTPS or
-not, still follows the device's proxy settings, applied by the certificate
-proxy, and is not given a configured client certificate or authority. A site
-the certificate proxy cannot reach then closes the browser's connection
-instead of failing the proxy request. A device proxy that asks for
-credentials cannot be handed back to the browser while every request goes to
-the certificate proxy. An HTTPS upstream proxy
-may listen on a loopback address; its certificate is checked against
-authorities that name the proxy's host, separately from the website.
-With certificates, `proxy` takes only `[scheme://]host[:port]` with
-scheme `http`, `https`, or `socks5`. A proxy that asks for authentication
-cannot carry requests to certificate hosts, and the proxy, not the browser,
-verifies those hosts' server certificates.
-
-While a browser runs, any process on the host, including another operating
-system user's, can use its certificates: through the browser's DevTools
-address, which already lets a local process drive the browser, or through the
-proxy, which listens on the loopback interface. Present certificates only on
-hosts whose users are trusted with them.
-
-While the browser presents certificates, it also guards its other HTTPS
-requests, so that the browser never asks the operating system for a
-certificate, which would wait on a system prompt nobody answers. The proxy
-makes a TLS handshake of its own with each site, once per host and port
-while the browser runs, and sends nothing over it. A site that chose TLS 1.3,
-asked for no client certificate, and showed a certificate that a root of
-Mozilla's program vouches for gets the browser's own TLS: the proxy passes
-the browser's hello to it and lets the answer through once that answer
-selects TLS 1.3, so the site sees the browser's handshake, and the browser
-verifies the site. The proxy carries every other site itself, presenting no
-certificate: one that asks for a certificate, uses TLS 1.2 or older, or has
-a certificate only the system's or an entry's authorities vouch for, and,
-for a minute before it tries again, one whose handshake failed. It takes
-over a connection that cannot pass without the browser noticing. Under TLS
-1.3 a request for a certificate is encrypted, so a site that asks the
-browser but did not ask the proxy reaches the browser's certificate
-selection; a site that refuses the proxy's handshake stays unreachable
-through the guard. The host configuration
-`browser.guard_client_certificates` (or `DAGU_BROWSER_GUARD_CLIENT_CERTIFICATES`)
-turns the guard off, or on for every browser even without certificates. When
-the device's proxy asks the certificate proxy for credentials it cannot give,
-such as a Windows sign-in, the guard stops and the browser reaches those sites
-itself; the step's log says so. For the sites it carries, the guard trusts
-the system's CA certificates and every entry's `ca_file`.
-
-A page that does not load because of a client certificate fails the
-operation that opened it: the error names what the proxy saw, such as the
-site rejecting the certificate, or says the site asks for a certificate and
-none is configured for it. That includes a site that answers with an error
-page, such as nginx's 400 or IIS's 403.7, rather than refusing the
-connection. A site that asks for a certificate and opens without one is not a
-failure. An operation that times out names the connections the proxy still
-waits on and how far each got. The step's log records each host the proxy
-presented a certificate to or verified with a configured authority, each
-site that asked for one, and each failure. A site the guard carries appears
-only when it asks for a certificate or fails; one it passes, whose handshake
-only the browser reads, never does.
-
-### Trusted server authorities
-
-The host configuration `browser.trusted_cas` lists entries with `hosts` and
-`ca_file`, a PEM file of certificate authorities or self-signed server
-certificates, without private keys. Text around the certificates, as openssl
-writes it, is ignored; a private key, a damaged certificate, or a certificate
-that is neither an authority nor self-signed is an error.
-It applies to workflow browsers and browser sessions, without requiring a
-client certificate. Host patterns have the same syntax as client certificates.
-All authorities matching the destination host add to its existing trust;
-they do not affect which client certificate is presented. A named host
-without a client certificate keeps what the guard trusts, the system's CA
-certificates and every client certificate's `ca_file`, whether or not the
-guard is on, so adding an entry never removes trust. Redirects,
-subresources, and secure WebSockets use their own destination's trust.
-
-These entries never add trust to unrelated hosts through the guard. A named
-host always uses the certificate proxy, including when the guard is disabled;
-failure of that route does not fall back to the browser's route. An HTTPS
-upstream proxy's certificate uses authorities matching the proxy's hostname.
-Server hostname, validity, and certificate-chain verification remain enabled.
-
-Localhost names, loopback addresses, and link-local addresses are routed as
-described for client certificates, so an authority can verify a website opened
-at one of those destinations. An authority named for a loopback address also
-verifies an HTTPS upstream proxy listening there, and does not verify a
-website at a different host. Ordinary private-network addresses keep using the
-PAC script.
-
-Authority files are read when a browser starts. An existing browser retains
-its original trust until it closes; a later browser reads the current files.
-
-### Allowed domains
-
-The browser runtime applies `allowed_domains` to the page's HTTP(S) requests,
-including scripts, images, and API calls, so a site's CDN and sign-in hosts
-must be listed. WebSocket connections are not covered, and the runtime's check
-can be bypassed. `example.com` matches only that host; `*.example.com` matches
-its subdomains but not `example.com`. An entry with a scheme, port, or path, a
-`*` other than a leading `*.`, or fewer than two labels fails validation.
-
-Dagu itself checks only the page URL: a `goto` or `with.url` outside the list
-fails before navigating, and after the start URL and after every operation the
-step fails when a redirect or an action left the allowed domains. Pages without a network
-host, such as `about:blank`, are not checked.
-
-Requests the runtime blocks are counted per host. When the start URL or an
-operation causes blocked requests, the timeline and the step log show a line
-after it such as `allowed_domains blocked 14 requests: cdn.example.com (12),
-sso.example.com (2)`, naming up to ten hosts, most blocked first. A failed
-step's error ends with the same summary of every request blocked during the
-attempt, since a page missing a script or a sign-in redirect usually fails a
-later operation. A request blocked after its operation returns is counted with
-the next one. When counting stops, for example because the browser's DevTools
-connection closes, the step log warns once.
-
-### Refused pages
-
-A page counts as refused when its site answered with a bot check in place of
-it, when the page shows a bot check in a frame, or when the site answered
-`403` or `429`, with a body or without one, which Chrome shows as its own
-error page. A site answered with a bot check when the answer carries the
-header `cf-mitigated: challenge`, which is Cloudflare's check, or the header
-`x-amzn-waf-action: challenge` or `x-amzn-waf-action: captcha`, which are
-AWS WAF's challenge, answered with `202`, and CAPTCHA, answered with `405`.
-A page shows a bot check when a frame it shows loads a known challenge:
-`www.google.com/recaptcha/` or `recaptcha.net/recaptcha/` is a reCAPTCHA, a
-subdomain of `hcaptcha.com` an hCaptcha, and `challenges.cloudflare.com` a
-Cloudflare Turnstile. The frames looked at are those of the page's own
-document and of the documents of the frames it shows from its own origin,
-nested as deep as they stay on it; a frame from another origin is looked at
-by its address alone, so a challenge nested inside one is not seen. A frame
-that is not rendered or is hidden, or whose address says `size=invisible`,
-as an invisible reCAPTCHA's badge does, shows no check.
-
-A page a client certificate kept from opening is not counted; Client
-certificates explains it. A page that cannot be read keeps the refusal seen
-on it, since the read says nothing about the page, and shows none that was
-not seen.
-
-After the start URL and after every operation, a refused page adds a line to
-the timeline and the step log that names the check or the refusal, such as
-`page refused: shop.example.com answered with a Cloudflare bot check (HTTP
-403) in place of the page`, `page refused: shop.example.com answered with an
-AWS WAF CAPTCHA (HTTP 405) in place of the page`, `page refused:
-portal.example.com shows a reCAPTCHA challenge (HTTP 200)`, or `page
-refused: portal.example.com refused the page (HTTP 403 Forbidden)`, once
-while the browser keeps showing it. The sentence names an AWS WAF challenge,
-an hCaptcha challenge, and a Cloudflare Turnstile challenge the same way.
-
-A refused page is not one to work on. An `act`, an `upload`, an `expect`, or
-an `extract` that would run on it fails before it runs, with the same
-sentence as its error, such as `do[1] extract failed: shop.example.com
-answered with a Cloudflare bot check (HTTP 403) in place of the page`, so an
-extract never reads a refused page as one without data. A guarded operation
-decides on a refused page as on any other: one whose `when` does not hold is
-skipped, and one whose `when` holds runs, since the step chose to go on
-there, except an `extract`, which never runs on a refused page. A `goto`, a
-`wait`, a `screenshot`, and an `ask` run, since they do not work on the
-page: a goto leaves it, a wait can outlast a rate limit, a screenshot keeps
-what the page shows, and an ask lets a person pass the check.
-
-A step whose last operation leaves the browser on a refused page, or whose
-`url` opens one with no operation that fails there, fails at its end with
-the sentence. A step that fails for another reason while the browser shows
-a refused page ends its error with the same sentence, since the refusal
-usually explains the failure. A step that fails on a refused page keeps the
-recordings it replayed, since the refusal says nothing about them.
-
-An action that leaves the browser on a bot check that can pass without a
-person, such as `goto` or an `act` that loads a page, waits up to 10 seconds
-for the check to pass, as such a check does by loading the page it stood in
-for, and then lets the page settle as any new page does. Cloudflare's check,
-an AWS WAF challenge, and a Cloudflare Turnstile can pass without a person.
-An AWS WAF CAPTCHA, a reCAPTCHA, and an hCaptcha pass only when a person
-answers them, so no action waits for them. A check still shown after the
-wait, or one that needs a person, is reported as above and fails the
-operations that follow as above.
-
-### Artifacts
-
-A DAG with a browser action enables artifact storage unless it sets
-`artifacts.enabled: false`. Files are written under `browser/<step id>/` in the
-run's artifacts directory and are not masked. A step in a `foreach` body writes
-each item's files, its write gate report included, under
-`browser/<step id>/items/<item>/`, where `<item>` encodes the item's path
-through every enclosing `foreach`, so no two items share a directory. Each
-item's timeline names the screenshots and downloads that item saved.
-
-| `screenshots` | Automatic screenshots |
-| --- | --- |
-| `on_failure` (default) | When the step fails. |
-| `final` | When the step fails, and at the end of a successful step. |
-| `each` | After every operation, plus the `final` ones. |
-| `never` | None. |
-
-With artifacts disabled, no automatic screenshots are saved, a `screenshot`
-operation fails, and the browser refuses downloads.
-
-### Downloads
-
-Files the page downloads are saved under `browser/<step id>/downloads/`, or
-`browser/<step id>/items/<item>/downloads/` in a `foreach` body, with the name
-the site suggests, made unique within the directory. Only `act` and
-`goto` operations start downloads. Once one has run, the step waits for running
-downloads after every operation, and before it ends or pauses for an `ask` it
-allows up to three seconds for a download to begin. That wait ends early when
-the page still shows a document an `act` ran on and the document has gone
-500 ms with no request in flight and no change. The request of a clicked
-link with a `download` attribute is in flight until its download begins. A
-step whose last `act` or `goto` is an `act` replayed from its recording skips
-the wait when the step that recorded it waited and no download began. A
-script that starts a download on a later timer can miss this window. A
-download may run for the longest timeout of the acts and gotos run so far. A
-canceled download, or one still running at that timeout, fails the step.
-
-The step publishes the absolute path of every file it saved in its
-`downloads` output ([Outputs](#outputs)).
-
-### Dialogs
-
-The step answers every JavaScript dialog a page opens, so a dialog never
-blocks the page: `alert` and `beforeunload` are accepted, a `prompt` is
-answered with its default text, and a `confirm` is answered as
-`browser.on_confirm` says:
-
-- `accept` (the default) accepts it.
-- `dismiss` cancels it, and the step goes on.
-- `fail` cancels it and fails the operation that opened it with the dialog's
-  message, as `confirm dialog "Delete this record permanently?" was not
-  expected`, so a confirm the workflow did not expect stops the step instead
-  of being agreed to.
-
-Each answered dialog appears in the timeline and the step log after the
-operation that opened it, as `accepted confirm` or `dismissed confirm`, and
-under `fail` the entry is `failed`.
-
-### How much AI decides
-
-`with.ai` chooses how much the model decides for the step's `act` operations
-and `upload` operations with `into`, and `ai` on an `act` or an `upload`
-replaces it for that operation:
-
-- `every_run`: the model decides every run. A successful `act` or `upload`
-  still records what it did.
-- `on_miss` (the default): a recorded `act` or `upload` replays without a
-  model request while the page still shows its elements, and the model acts
-  when a replay fails and repairs the recording.
-- `never`: a recorded `act` or `upload` replays, and a miss fails the step.
-  No model is called. The failure names the reason: no recording of the
-  operation on this host, the recorded action that did not replay, or the
-  recorded element of an upload that is gone. The actions replayed before the
-  miss have already run on the page, which is left as it is. The recording is
-  kept, so a later run under `on_miss` repairs it.
-
-`with.cache: false`, `act.cache: false`, and `upload.cache: false`, from before
-the choice existed, mean `every_run`. Setting both `ai` and `cache` on the
-step, an act, or an upload fails validation. A statement is judged by the
-model, and an `extract` reads the page through the model, so a step whose `ai`
-is `never` fails validation with an `extract`, or with an `expect` or `when`
-that is a statement. A fixed check is allowed, and so is an `upload` without
-`into`, which makes no model request.
-
-Each operation's timeline event records `via`, how it ran: `element` for a
-replay of recorded elements, `model` for a model request, `exact` for a fixed
-check, and nothing for an operation that decides nothing, such as `goto`.
-
-### Replay cache
-
-A successful `act` records the actions it performed. A later run of the same
-step on the same host replays them without a model request when the operation
-position, instruction, and page URL match, unless the act's choice is
-`every_run`. The URL is compared without its query or fragment, and a path
-segment that looks like a record ID matches any other, so `/orders/4812/edit`
-and `/orders/4813/edit` are one page. Such a segment is all digits, or
-letters, digits, `-`, and `_` with at least two digits, other than a version
-such as `v2` or `v10`; `edit`, `new`, `step-1`, and `page2` are not. A
-recording whose actions type one of its page's record IDs, such as an order
-number read off `/orders/4812/edit`, replays on that record only. A record's
-own recording, one of those or one made before record IDs were ignored,
-replays on it before the recording the record's page shares. When a
-replay fails, the step asks the model again, or fails under `never` (see How
-much AI decides).
-A recording also keeps whether the page did nothing after the act: no
-request, no document loaded, and no change to the document once the act
-returned. A page with frames is never kept as one. Its replay goes on without waiting for the page to settle, unless
-the page sends a request or loads a document this time. Behind a write gate
-every replay waits.
-An `act`'s recording replays only on a run its actions fit. A variable the
-instruction names that no recorded action uses, in its arguments, its
-element's name, or the row text that tells its element apart, such as a
-field the page already filled with the value, is kept with a salted digest
-of the value it had, never the value. A run in which such a variable holds
-another value does not replay: the model acts and its actions replace the
-recording, and under `never` the act fails with `its recording does nothing
-with %item%, so it fits only the value %item% had when it was recorded`. An
-approved commit act replays the actions a person approved, whatever the
-values, only on the page it was approved for, record ID included.
-If the step succeeds, the model's new actions replace the recording; an act
-that records no actions, such as one whose click loaded a new document before
-it reported back, removes the recording instead, unless another run of the step
-replaced it first. A replay fails when a recorded element is gone, is on the
-page but not visible, such as a field in a closed dialog, or is no longer the
-element the act recorded: the element at the recorded location has another
-accessibility role or name, or a select there does not offer the recorded
-option. When other elements on the page shared the recorded element's role and
-name, such as a Delete button in each row of a list, the text of its row must
-also match. Without such a row, the replay fails when the page has more
-elements of that role and name than when the act recorded it. An element
-without a name is told apart by its role only.
-
-A successful `upload` with `into` records the element the model found, keyed
-like an act by operation position, `into` text, and page URL, and kept apart
-from an act's recording with the same words. A replay uploads into the
-recorded element without a model request when the page still shows it, told
-apart as a replayed act's element is; otherwise, under `on_miss`, the model is
-asked again and its element replaces the recording.
-
-Runs of a step share its recordings, and each `act` reads them when it runs. A
-recording that another run of the step replaced or removed meanwhile, such as
-an earlier `foreach` item waiting for the same profile, is not replayed.
-
-The cache covers `act` and `upload`. `extract` and model-judged conditions
-make model requests on every run.
-
-`dagu browser cache clear <dag>` removes the recorded acts and uploads of
-every step of the DAG, or of one step with `--step <id>`, and reports the
-steps it removed.
-`DELETE /dags/{fileName}/browser-cache[?step=<id>]` does the same and returns
-the removed steps. Removing all of a DAG's history with `dagu rm --history`
-also clears its cache; removing only older runs keeps it. Each clears the cache
-on its own host only. After a clear, the next run of the step makes a model
-request and records again.
-
-`dagu browser session export` writes the recordings of the acts and uploads a
-browser session ran for a step that has not run yet (Spec 079).
-
-### Lists across pages
-
-An `extract` with `pages: {next, max, within}` reads a list whose pages a
-button turns. It extracts the page, performs `next`, an act such as "Click
-the Next page button", waits for the page to change, and extracts again,
-collecting the items of the schema's top-level array properties from every
-page in order; its other properties keep the first page's values. A schema
-without a top-level array property fails validation with `pages`. The list
-ends when `next` finds nothing to click, when the page does not change
-within `within` (default `10s`), or when a page gives the items the page
-before gave, and at `max` pages (default 20, at most 100), which the step
-warns about.
-
-`next` is recorded and replayed as an act is, once per run: the click the
-model makes on the first page turns the later ones. Once a page has
-turned, a replay whose element is gone ends the list without a model
-request; on the first page it asks the model, which replaces the recording
-only when it finds the element.
-
-### Profiles
-
-`browser.profile` names a persistent browser profile kept on the executing
-host. Cookies and storage survive across runs on that host. Runs that use the
-same profile run one at a time; a run fails immediately when another run
-waiting for input, or a browser session (Spec 079), holds the profile.
-
-### Shared browsers
-
-`browser.share` names a browser the steps of one DAG run share. The first
-step that gives the name starts the browser; when it ends, the browser stays
-open, and the next step that gives the name continues in it, on the page the
-step before left, with its cookies, session cookies included, and storage.
-A step without `url` starts on that page. The steps take turns, foreach
-items included: a step waits while another uses the browser. The name sets
-no order among them; `depends` does. A step that
-fails leaves the browser open too, unless the browser stopped answering or
-its write gate is gone; a shared browser that no longer answers is replaced
-by a new one. Each step keeps its own `allowed_domains`, `on_confirm`,
-`screenshots`, downloads, replay cache, and model.
-
-The steps sharing a browser give the same `headless`, `executable`,
-`viewport`, `proxy`, `profile`, `client_certificates`, and `write_gate`; a
-step that gives others fails and names the step that started the browser.
-
-`browser.share_scope` says who shares the browser: `run`, the default, is
-every step of the run, and `lane` the steps of one lane of a `foreach`. A
-`foreach` step runs at most `max_concurrent` items at a time, one in each
-lane, and a lane runs its items one after another. Under `lane`, the items
-that run at the same time each have a browser, and the browser stays open
-for the lane's next item, on the page the item before left. So one number,
-`max_concurrent`, sets how many browsers work through the items:
-
-```yaml
-- id: enter
-  foreach:
-    items: ${steps.list.outputs.orders}
-    max_concurrent: 16
-    steps:
-      - id: add
-        action: browser.run
-        with:
-          url: https://orders.example.com
-          do:
-            - act: Add the order
-          browser: {share: desk, share_scope: lane}
-```
-
-The lanes of two `foreach` steps never share a browser, and a lane's browser
-closes when its `foreach` ends. In a nested `foreach`, a lane is one of the
-inner step's within one of the outer's. Outside a `foreach`, `lane` means the
-run. When `browser.max_open` is lower than `max_concurrent`, a `foreach`
-whose body gives `lane`, itself or in a nested `foreach`, runs only that many
-items at a time and says so; nested loops divide the limit among the lanes
-of the outer one. `lane` needs `share` and refuses
-`profile`, which one browser at a time can have open.
-
-The browser closes when the run ends, including a run that waits for a
-person between the steps, and with it the profile it holds. While it is
-open it keeps its profile, so a step of the same run that names the profile
-without sharing the browser fails at once instead of waiting for its own
-run, and a step of the run that waits for a profile another step of it
-holds for a browser of its own waits only for that step. The browsers a run
-shares count toward `browser.max_open` while they are open, so a launch of
-the same run that would wait for one of their places fails at once and says
-so. A step sharing a browser that waits for an `ask` keeps the browser
-apart until it resumes and ends; meanwhile, the next step that shares the
-name starts a new browser.
-
-### Human input
-
-An `ask` operation puts the step in `Waiting` with a pending question, keeps the
-browser open, and ends the step execution. Answering the question from the Web
-UI or REST API resumes the step in the same browser, on the host that holds it,
-at the operation after the `ask`. The answer is available to later `act`
-instructions as `%<as>%`. Rejecting the question fails the step. The browser
-stays open for `ask.timeout` (default one hour); an answer after that fails a
-step on a worker whose run waits. The pending question carries that deadline as
-`expiresAt`.
-
-A step in a sub DAG-run, at any depth, is answered in the same way, and the
-runs that wait on the sub DAG-run resume with it (Spec 114). Each run has its
-own browser and question, so an answer reaches only the run it names, also
-when parallel sub DAG-runs run the same step.
-
-An answer for a browser that is gone, also after `ask.timeout`, is refused with
-`409` and leaves the step waiting, when the browser was on the server's own host or
-the run still runs other steps. Restarting the session runs the step from its first
-operation.
-
-Stopping a run that waits closes its browsers and those of the sub DAG-runs it
-waits on, on the server's own host, within about a minute.
-
-Answers are stored in the run's history like other human input.
-
-On Windows, where the browser cannot outlive the step process, an `ask`
-cannot run. A step with an `ask` that has no `when` fails before starting a
-browser. An `ask` guarded by `when` fails at that operation when its `when`
-holds, and is skipped as on other hosts when it does not, so a step whose
-profile is already signed in runs on every host. Both errors name the
-alternative: signing the profile in once in a headed browser session (Spec
-079), `dagu browser session open <url> --headed --profile <name>`.
-
-## Errors
-
-A missing `with.do`, `with.url` for `browser.extract`, `with.instruction`, or
-`with.schema` fails validation with a diagnostic naming the field. An operation
-or condition that sets zero or several keys fails validation. A reserved
-`downloads` output ([Outputs](#outputs)) fails validation with
-`output "downloads" is reserved for the files the step downloads`. A step fails when
-an `act` does not complete, an `expect` does not hold, a selector does not
-appear before the timeout, a download does not finish, the page leaves the
-allowed domains, the browser stops responding, or the browser cannot be
-started. An `act` or an `upload` under `never` fails when it has no recording
-or its replay misses, as described under How much AI decides. When an `act`
-fails because its model chose no element, the error names the model, since
-some models give that answer for every request. An
-`act` whose model picks an option that the select does not offer does not
-complete. Its error names the option compared, filled in with the values of
-the variables it references, and up to 15 options the select offers. A
-variable whose value holds a declared secret or an `ask` answer, of any
-length, is named without its value.
-An `upload` fails when a file cannot be uploaded, the model finds no
-element for `into`, or the element leads to no single file input, as
-described under Uploads. A page that does not load because of a client certificate fails the
-operation that opened it, as described under Client certificates. A page
-the site refused fails the operation that would work on it, or the step at
-its end, and a failure for another reason there names the refusal, as
-described under Refused pages.
-
-Loading a DAG warns, without failing, about each `extract` string field whose
-name ends in `url`, `uri`, `link`, or `href`, singular or plural, and that has
-neither address format, naming the operation and the field's path, such as
-`do[0]: extract field "listings[].link"`.
-
-The browser can lose its connection to the page before an `act` or a replay
-reports back, as when a click or a chosen option loads a new page. The step
-then checks the page instead of acting blindly, which could submit a form
-twice: a new document means the action took effect, and the step goes on; the
-same document means it did not, and the act runs once more. Losing the page
-again, or a page that cannot be read, fails the step. So does losing the page
-to a frame that loads a new document while the page keeps its own: the action
-may have caused that load, so acting again could repeat it.
-
-## Examples
+Many sites that a business depends on have only pages: a supplier portal, a bank, a booking tool. A script for
+such a site names elements by their place in the page, and breaks when the page changes. A browser step names
+them in words. When a recorded action no longer fits the page, the model finds the element again.
+
+This step orders a cart with a coupon and reads the order number:
 
 ```yaml
 secrets:
+  - name: ANTHROPIC_API_KEY
+    provider: env
+    key: ANTHROPIC_API_KEY
   - name: SHOP_COUPON
     provider: env
     key: SHOP_COUPON
@@ -808,16 +54,13 @@ steps:
     action: browser.run
     with:
       url: https://shop.example.com/cart
-      browser:
-        # Every host the site loads from, including CDNs.
-        allowed_domains: ["*.example.com"]
       variables:
         coupon: ${SHOP_COUPON}
       do:
         - act: Type %coupon% into the coupon field
         - act: Click the Apply button
         - act: Click the Place order button
-        - expect: {text: Order confirmed}
+        - expect: { text: Order confirmed }
         - extract:
             instruction: The order number
             schema:
@@ -830,9 +73,187 @@ steps:
     run: echo "${steps.checkout.outputs.order_number}"
 ```
 
-Uploading the invoices an email brought to a site's file box:
+The model sees `%coupon%`, never the coupon itself. `expect` checks the page without a model.
+
+## Terms
+
+- **DAG**: a workflow, written in a YAML file. Each execution of it is a run.
+- **Operation**: one entry of `with.do`, such as opening a page or a click.
+- **Act**: an operation that describes one action in words, such as "Click the Sign in button".
+- **Element**: a part of a page that a person can use, such as a button, a field or a link.
+- **Statement**: a sentence about the page that a model judges, such as "The cart shows two items".
+- **Fixed check**: a check of the text, the URL or an element of the page. It needs no model.
+- **Recording**: what an act or an upload did on the page.
+- **Replay**: to repeat a recording without a model.
+- **Replay cache**: the place where a host keeps the recordings of a step.
+- **Profile**: the cookies and the stored data of a browser, kept on the host under a name.
+- **Timeline**: the list of what the step did. The run keeps it, and the step log has the same entries.
+- **Worker**: a Dagu process that runs steps on another host.
+
+## Actions
+
+### `browser.run`
+
+`browser.run` runs a list of operations in one browser, in order. Its `with` takes these keys:
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `do` | list | Required. The [operations](#operations), at least one. |
+| `url` | string | The page to open before the first operation |
+| `variables` | map | Values that an act can type without showing them to the model. See [Variables and secrets](#variables-and-secrets). |
+| `ai` | string | When the step asks the model for acts and uploads. See [How much AI decides](#how-much-ai-decides). |
+| `cache` | boolean | The old form of `ai`. `false` means `ai: every_run`. |
+| `browser` | map | The [browser options](#browser-options) |
+| `llm` | map | The model, in place of the `llm` block of the DAG. See [Model](#model). |
+
+### `browser.extract`
+
+`browser.extract` opens one page and reads data from it. It works as a `browser.run` with a single `extract`:
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `url` | string | Required. The page to open. |
+| `instruction`, `schema` | string, map | Required. What to read. See [Extracting data](#extracting-data). |
+| `timeout` | string | The time limit of the extract, two minutes by default |
+| `variables`, `browser`, `llm` | map | As in `browser.run` |
+
+In both actions, an unknown key or a missing required key is a validation error that names the key.
+
+## Operations
+
+An entry of `do` has exactly one of these keys:
+
+| Key | Value | What it does |
+| --- | --- | --- |
+| `goto` | A URL | Opens the URL. |
+| `act` | The instruction, or a map with `instruction` and `ai` | Performs one action. See [Acts](#acts). |
+| `upload` | A map with `files`, `into` and `ai` | Gives local files to the page. See [Uploads](#uploads). |
+| `extract` | A map with `instruction`, `schema` and `pages` | Reads data from the page. See [Extracting data](#extracting-data). |
+| `expect` | A [condition](#conditions) | Fails the step when the condition does not hold. |
+| `wait` | `{selector}` or `{duration}` | Waits until an element is visible, or for a time such as `2s`. |
+| `screenshot` | A name | Saves the page as a PNG file. See [Artifacts](#artifacts). |
+| `ask` | A map with `prompt`, `as` and `timeout` | Waits for the answer of a person. See [Human input](#human-input). |
+
+Each entry can also have:
+
+- `when`: a [condition](#conditions) that Dagu checks before the operation. When it does not hold, the operation
+  is skipped and the step goes on.
+- `timeout`: the time limit of the operation, such as `30s`. The default is two minutes.
+
+An operation that fails ends the step. A browser that stops responding also fails the step, soon after the
+timeout.
+
+### When an operation ends
+
+A `goto`, an act and an upload end when the page has settled, so the next operation sees their result. A page has
+settled when it has no request in flight and has not changed for half a second. After five seconds, the step
+goes on with the page as it is. For a slower page, use `wait`, or a condition with `within`.
+
+### Acts
+
+An act performs one action, such as a click, a choice in a list, or typing into one field. Write one act for
+each field, and one for the button.
+
+An act fails in these cases, among others:
+
+- **The model finds no element.** The error names the model, because some models give this answer to every
+  request. When the element is on the page, reword the instruction or try another model.
+- **The model picks an option that the list does not have.** The error names the option, with the values of its
+  variables, and up to 15 options that the list offers. A variable that holds a secret or an answer from a person
+  appears without its value.
+
+A click can load a new page before the browser reports that the click is done. Dagu then looks at the page
+before it acts again, because a second click could submit a form twice:
+
+| What Dagu finds | What the step does |
+| --- | --- |
+| The page has loaded anew. | The act worked, and the step goes on. |
+| The page is still the same. | The act runs once more. |
+| Only a frame inside the page has loaded anew. | The step fails, since the act may have caused this. |
+| The page cannot be read, or the act loses it a second time. | The step fails. |
+
+### Windows that a page opens
+
+When an operation opens a window, the next operations work in that window.
+
+Some sites open a window only for a moment, such as "Searching…", while the page behind it loads the answer. The
+step then waits for the window to close, up to the timeout of the operation, and goes on in the page behind it.
+When the window stays open after that page has loaded, the next operations work in the window.
+
+When a step fails in a window that a page opened, the error names that page. With
+[screenshots on failure](#screenshots), the step also saves a picture of it, `NN-failure-opener.png`.
+
+### Extracting data
+
+`instruction` says what to read, and `schema` describes the result as JSON Schema with `type: object`. The
+properties at the top level become [outputs](#outputs) of the step:
 
 ```yaml
+- extract:
+    instruction: The apartments in the list
+    schema:
+      type: object
+      properties:
+        apartments:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              link: { type: string, format: uri }
+```
+
+- **Addresses.** A string field with `format: uri` or `format: uri-reference` gets the address of a link. Without
+  the format, the field gets an internal ID of the link, such as `0-11`.
+- **Warning.** Loading the DAG warns about a string field without this format when its name ends in `url`, `uri`,
+  `link` or `href`, or in the plural of one. The DAG still runs.
+- **Nothing found.** When the page does not have the data, the step does not fail. The step log has a warning, and
+  the outputs have empty values. Use `expect` when the data must be there.
+
+### Lists across pages
+
+`pages` reads a list that continues on further pages behind a button:
+
+```yaml
+- extract:
+    instruction: The unshipped orders
+    schema:
+      type: object
+      properties:
+        orders: { type: array, items: { type: string } }
+    pages:
+      next: Click the Next page button
+```
+
+| Key | Meaning |
+| --- | --- |
+| `next` | Required. The act that turns to the next page. |
+| `max` | The most pages to read, from 2 to 100. The default is 20. |
+| `within` | How long the page can take to change after `next`. The default is `10s`. |
+
+The items of each array at the top level of the schema are joined, in the order of the pages. Every other
+property keeps its value from the first page. A schema with no array at the top level is a validation error.
+
+The list ends when one of these happens:
+
+- `next` finds nothing to click.
+- The page does not change within `within`.
+- A page has the same items as the page before.
+- The step has read `max` pages. The step log then has a warning.
+
+`next` is recorded and [replayed](#replay-cache) like an act. In one run, the click that turned the first page
+also turns the later ones. When its element is gone on a later page, the list ends and no model is asked.
+
+### Uploads
+
+`upload` gives local files to the page. This DAG puts the invoices from an email into the file box of a site:
+
+```yaml
+secrets:
+  - name: ANTHROPIC_API_KEY
+    provider: env
+    key: ANTHROPIC_API_KEY
+
 llm:
   provider: anthropic
   model: claude-sonnet-5
@@ -857,5 +278,690 @@ steps:
         - upload:
             files: ${steps.invoices.outputs.messages}
             into: The receipt drop area
-        - expect: {text: "Uploaded", within: 1m}
+        - expect: { text: Uploaded, within: 1m }
 ```
+
+**`files`** is a text or a list of texts. Each text can be:
+
+- a path. A relative path starts at the working directory of the step, and `~` is the home directory.
+- a pattern such as `invoices/*.pdf`. Its files are uploaded in sorted order.
+- several paths or patterns, one on each line
+- JSON from an earlier step: a list of paths, a list of objects with a `path`, or the emails of `mail.search`,
+  whose saved attachments are uploaded. A single object works too.
+
+The files are uploaded in this order, each only once. The operation fails before it touches the page when:
+
+- a file does not exist, or is a directory
+- a file is larger than 50 MB
+- a pattern matches no file
+- an email has an attachment that was not saved. Set `save_attachments: true` on the `mail.search` step.
+
+**`into`** names the target in words: a file field, a drop area, or the button that opens the file picker. The
+model finds it, and later runs [replay](#replay-cache) it. Dagu answers the file picker itself, so no window of
+the operating system appears. When the target leads to no file field, or to more than one, the operation fails.
+
+Without `into`, the files go to the only file field of the page, and no model is asked. When the page has none
+or several, the operation fails and gives their number.
+
+A file field that takes a single file fails the operation when `files` names several. The page then gets none of
+them.
+
+### Conditions
+
+`expect` and `when` take a statement or a fixed check. A fixed check has exactly one of the keys `text`, `selector`
+and `url`:
+
+| Form | Holds when |
+| --- | --- |
+| A text, such as `The cart shows two items` | The model judges the statement to be true. |
+| `{text: Order confirmed}` | The visible text of the page contains this text. |
+| `{selector: "#cookie-banner"}` | At least one element that matches the CSS selector is visible. |
+| `{url: /billing}` | The URL of the page contains this text. |
+
+A `text` check treats full-width characters, such as `１２３`, like normal ones, and any run of spaces and line
+breaks like one space. A `text` of only spaces is a validation error. A `url` check compares the exact text.
+
+The page may still be loading when Dagu checks it. `within`, a time such as `10s`, lets a fixed check read the
+page again and again until it holds:
+
+| Condition | In `when` | In `expect` |
+| --- | --- | --- |
+| Statement | Asked once | Asked once |
+| Fixed check without `within` | Read once | Read until it holds, up to the timeout of the operation |
+| Fixed check with `within` | Read until it holds, up to `within` | Read until it holds, up to `within` |
+
+## Model
+
+The step uses the `llm` block of the DAG. `with.llm` replaces the whole block, so nothing of the block applies
+then. [Spec 059](059-chat-completion.md#model) defines the providers and the
+[rules for API keys](059-chat-completion.md#api-key). A browser step cannot use a model connection.
+
+These operations need a model:
+
+- an act, or an upload with `into`, unless its [`ai`](#how-much-ai-decides) is `never`
+- an `extract`
+- an `expect` or a `when` that is a statement
+
+A step with such an operation and no model is a validation error that names the operation. Every other step runs
+without a model.
+
+**Several models.** When `model` is a list, each request tries the models in order.
+
+**Unusable answers.** The model has to answer with JSON of a given form. When it does not, Dagu tells the same
+model once what was wrong, and then tries the next model. The step log shows the rejected answer. Choose a model
+that follows such forms reliably.
+
+### What the model sees
+
+| A request has | A request never has |
+| --- | --- |
+| The words of the operation: the instruction, `into`, or the statement | The values of variables, and the answers of a person |
+| The elements of the page, with their visible text | The text that the browser typed into fields |
+| The schema of an extract | The uploaded files, their names and their paths |
+| The names of the variables, for an act | Screenshots |
+
+The visible text of the page can itself show the value of a variable, such as a user name after the sign-in. The
+model then sees it, unless Dagu [masks](#variables-and-secrets) it.
+
+## Variables and secrets
+
+`with.variables` maps names to values. An act writes `%name%` where the browser types the value. So can `next` of
+a [list across pages](#lists-across-pages).
+
+- An act can also use the [answer of a person](#human-input) from an earlier `ask`, by the name in `as`. When
+  that `ask` was skipped, the act fails.
+- Any other name between two `%` is a validation error.
+
+**Secrets belong in variables.** The step fails before a browser starts when a text for the model contains the
+value of a secret. Dagu checks the words of each `act`, `upload`, `extract` and `ask`, and each statement. It
+looks for values of at least four characters that the DAG declares under `secrets:`. A value that comes only from
+`env:` is not a secret.
+
+**Masking.** Dagu masks these secrets, and answers of at least four characters, in the text of the page that the
+model gets, in the step log and in the timeline. It does not mask other variables.
+
+## Outputs
+
+Each property at the top level of an `extract` schema is an output of the step,
+`${steps.<id>.outputs.<name>}`.
+
+- A field that the schema does not list is dropped.
+- Two extracts of one step cannot have the same property. This is a validation error.
+- When the step succeeds, its stdout is one JSON object with all outputs. The progress of the operations goes to
+  stderr.
+
+Every browser step also has the output `downloads`, a JSON array with the absolute paths of the files that it
+[downloaded](#downloads). The array is empty when there are none. A later step can give it to a command, to
+`files` of an upload, or to `files` of `chat.completion`. An extract cannot use the name `downloads`.
+
+A browser step in the body of a `foreach` has only the downloads of its own item.
+
+## How much AI decides
+
+`with.ai` sets when the model decides what an act does, and which element an upload with `into` uses. `ai` on a
+single act or upload replaces it there:
+
+| `ai` | Behavior |
+| --- | --- |
+| `on_miss` | The default. The step replays the recording. Without a recording that fits the page, the model decides. |
+| `every_run` | The model decides in every run. |
+| `never` | The step only replays. Without a recording that fits the page, it fails. |
+
+The model always decides in an `extract` and for a statement. So a step with `with.ai: never` cannot have them,
+which is a validation error. Fixed checks and uploads without `into` are fine.
+
+`cache: false`, on the step, an act or an upload, is the old form of `ai: every_run`. Both keys in one place are a
+validation error.
+
+The timeline shows in `via` how each operation ran:
+
+| `via` | Meaning |
+| --- | --- |
+| `element` | The step replayed a recording. |
+| `model` | The model decided. |
+| `exact` | The operation was a fixed check. |
+| None | There was nothing to decide, as for `goto`. |
+
+## Replay cache
+
+The step records what each act and each upload with `into` did, whatever its `ai` is. Later runs replay the
+recordings, which is faster and costs no tokens. An `extract` and a statement are never recorded.
+
+### What is stored, and where
+
+- **Content.** A recording has the element that the operation used, and the action, such as a click. Where the act
+  typed a variable, the recording has the name of the variable, not its value.
+- **Place.** The host that ran the step keeps its recordings, for each DAG and step. Hosts do not share them. A
+  DAG that relies on recordings has to run on the same worker each time.
+- **Time.** Dagu stores new recordings only when the whole step succeeds.
+
+A new step has no recordings. [`dagu browser session export`](079-browser-session.md#the-first-run) can store
+them before its first run.
+
+### When a recording fits
+
+The step replays a recording when all of these are the same as before:
+
+- **The operation**: its position in `with.do` and its words. An operation that the author inserts moves all
+  later ones, so their recordings no longer fit.
+- **The page**: its URL, without the query and the fragment. [Record IDs](#record-ids-in-a-url) in the path can
+  differ.
+- **The element**: it is still at its place on the page, is visible, and has the same role and name. In a list
+  with a Delete button in each row, the text of the row must match too. A select must still have the option.
+- **An unused variable**: the act names it, but the recorded action did nothing with it, for example because the
+  field already had the value. The variable must have the same value as before. Dagu can tell this
+  without storing the value.
+
+### What happens without a fitting recording
+
+| Situation | `on_miss` | `never` |
+| --- | --- | --- |
+| There is no recording for this operation and page. | The model acts. | The step fails. |
+| The element is gone, hidden or different. | The model acts, and its action replaces the recording. | The step fails and keeps the recording. |
+| An unused variable has another value. | The model acts, and its action replaces the recording. | The step fails and keeps the recording. |
+
+Under `never`, the error gives the reason. The operations before it have already changed the page, and Dagu does
+not undo them. To repair the recording, run the step once with `on_miss`.
+
+Some acts leave no recording, for example a click that loads a new page before the browser reports the click. The
+model then decides in every run, and with `never` the step fails.
+
+### Record IDs in a URL
+
+Many sites have one page for each record. `/orders/4812/edit` and `/orders/4813/edit` count as the same page, so
+a recording from one order works for the next.
+
+A part of the path counts as a record ID when it has only digits, or letters and at least two digits, such as
+`C-100231`. A version, such as `v2` or `v10`, does not count.
+
+A recording that typed the ID of its page, such as the order number, works only for that record.
+
+### When Dagu removes a recording
+
+When an operation fails on the page, Dagu removes the recordings that the step replayed in this run. One of them
+may have done the wrong thing without an error. The next run asks the model again.
+
+The recordings stay when the failure says nothing about them:
+
+- The model gave no usable answer, or the browser stopped responding.
+- A download or an `ask` failed, or the run was stopped.
+- The site [refused the page](#refused-pages).
+- With `never`, a recording did not fit.
+
+So follow an important act with an `expect`. A replay that clicked the wrong element then fails the step, and the
+wrong recording goes away.
+
+This also applies to `never`. The next run then fails, because the recordings are gone. Run the step once with
+`on_miss` to record again.
+
+### Clearing the cache
+
+| Way | What it removes |
+| --- | --- |
+| `dagu browser cache clear <dag>` | The recordings of all steps of the DAG |
+| `dagu browser cache clear <dag> --step <id>` | The recordings of one step |
+| `DELETE /dags/{fileName}/browser-cache`, with `?step=<id>` for one step | The same. The caller needs the role operator or above. |
+| `dagu rm --history <dag>` | The recordings, with the whole history of the DAG. With `--older-than`, they stay. |
+
+Each way clears the cache only on the host where it runs. The API clears the host of the server. The next run asks
+the model and records again.
+
+## Browser options
+
+`with.browser` takes these keys:
+
+| Key | Meaning |
+| --- | --- |
+| `headless` | Runs without a window. The default is `true`. |
+| `executable` | The path of Chrome or Chromium. Without it, Dagu uses `CHROME_PATH`, or an installed Chrome. |
+| `viewport` | The size of the page, as `{width, height}` |
+| `proxy` | The proxy server of the browser, without a user name and password |
+| `allowed_domains` | The hosts that the browser can reach. See [Allowed domains](#allowed-domains). |
+| `on_confirm` | The answer to a confirm dialog. See [Dialogs](#dialogs). |
+| `screenshots` | When the step saves pictures of the page. See [Screenshots](#screenshots). |
+| `profile` | A profile that later runs can use again. See [Profiles](#profiles). |
+| `share`, `share_scope` | A browser that several steps use. See [Shared browsers](#shared-browsers). |
+| `client_certificates` | See [Client certificates](#client-certificates). |
+| `write_gate` | See [Write gate](#write-gate). |
+
+Each run of a step has its own browser, unless the step [shares](#shared-browsers) one. The same holds for each
+item of a `foreach`.
+
+A browser without a window looks to a site like the same Chrome with a window. It has the same user agent. It
+reports a screen of 1920x1080, or the size of the viewport when that is larger.
+
+### Host configuration
+
+These settings apply to every browser that a host starts, also in [browser sessions](079-browser-session.md). A DAG
+cannot weaken them:
+
+| Setting | Environment variable | Meaning |
+| --- | --- | --- |
+| `browser.sandbox` | `DAGU_BROWSER_SANDBOX` | `false` turns off the sandbox of Chrome. The default is `true`. |
+| `browser.max_open` | `DAGU_BROWSER_MAX_OPEN` | The most browsers that can be open at once. The default, 0, sets no limit. |
+| `browser.slots_dir` | `DAGU_BROWSER_SLOTS_DIR` | The folder in which Dagu counts the open browsers |
+| `browser.client_certificates` | None | See [Client certificates](#client-certificates). |
+| `browser.guard_client_certificates` | `DAGU_BROWSER_GUARD_CLIENT_CERTIFICATES` | See [Certificate prompts](#certificate-prompts). |
+| `browser.trusted_cas` | None | See [Trusted server authorities](#trusted-server-authorities). |
+| `browser.write_gate`, `browser.write_policy` | `DAGU_BROWSER_WRITE_GATE`, `DAGU_BROWSER_WRITE_POLICY` | See [Write gate](#write-gate). |
+
+**Sandbox.** The sandbox of Chrome does not work everywhere, for example in some containers. A browser step never
+drops it silently. With the sandbox on, the step fails before a browser starts when `CI` is set, or when Dagu runs
+as root on Linux.
+
+**Open browsers.** `browser.max_open` counts the browsers of steps, of steps that wait for a person, and of browser
+sessions. One more browser waits until another closes, within the time limit of its step. The step reports that
+it waits.
+
+Dagu processes with the same `browser.slots_dir` count together. The default is the folder `dagu/browser-slots`
+in the cache directory of the user. So several Dagu instances of one user on one host share the count.
+
+### Profiles
+
+`browser.profile` keeps cookies and stored data on the host under a name. A later run with the same profile on that
+host is still signed in.
+
+Only one browser can use a profile at a time. A second run waits for it. It does not wait, but fails at once,
+when the profile is held by:
+
+- a step that waits for the answer of a person
+- a [browser session](079-browser-session.md#profiles)
+- a [shared browser](#shared-browsers) of the same run
+
+### Shared browsers
+
+Steps of a run with the same name in `browser.share` use one browser, one after the other. A step without a `url`
+starts on the page that the step before left. Cookies and stored data stay too. So one step can sign in, and the
+next can work:
+
+```yaml
+steps:
+  - id: sign_in
+    action: browser.run
+    with:
+      url: https://portal.example.com/login
+      browser: { share: portal }
+      do:
+        - act: Click the Sign in button
+
+  - id: orders
+    depends: sign_in
+    action: browser.run
+    with:
+      browser: { share: portal }
+      do:
+        - act: Click the Orders link
+```
+
+- **Order.** Only `depends` sets the order of the steps. A step waits while another one uses the browser.
+- **Same settings.** The steps need the same `headless`, `executable`, `viewport`, `proxy`, `profile`,
+  `client_certificates` and `write_gate`. A step with a different value fails, and the error names the step that
+  started the browser. Every other setting can differ.
+- **Failure.** A step that fails leaves the browser open. When the browser no longer responds, the next step starts
+  a new one.
+- **End.** The browser closes when the run ends. It also closes when the run waits for a person between two steps.
+- **`ask`.** A step that waits for an answer keeps the browser for itself. Meanwhile, the next step with the name
+  starts a new browser.
+- **Limit.** Shared browsers count for `browser.max_open` until they close. When they fill the limit, another
+  browser of the same run fails at once, because it would wait for its own run.
+
+#### One browser for each lane of a `foreach`
+
+A `foreach` runs up to `max_concurrent` items at the same time. Each of these places is a lane, and a lane runs
+its items one after the other. With `share_scope: lane`, each lane has its own shared browser:
+
+```yaml
+- id: enter
+  foreach:
+    items: ${steps.list.outputs.orders}
+    max_concurrent: 16
+    steps:
+      - id: add
+        action: browser.run
+        with:
+          url: https://orders.example.com
+          do:
+            - act: Add the order
+          browser: { share: desk, share_scope: lane }
+```
+
+Here, 16 browsers work through the orders, however many there are. With the default, `share_scope: run`, all
+items would take turns in one browser.
+
+- The browsers close when the `foreach` ends. Two `foreach` steps never share one.
+- When `browser.max_open` is lower than `max_concurrent`, the `foreach` runs only that many items at a time, and
+  says so.
+- In a nested `foreach`, each lane of the outer one has its own inner lanes. They divide `browser.max_open`.
+- `lane` needs `share` and cannot be used with `profile`. Outside a `foreach`, it means the same as `run`.
+
+### Allowed domains
+
+`allowed_domains` limits the hosts that the browser can reach:
+
+- `example.com` allows only this host.
+- `*.example.com` allows its subdomains, but not `example.com` itself.
+- An entry has at least two parts, and no scheme, port or path. `*` can stand only at the start, before a dot.
+  Anything else is a validation error.
+
+**Requests.** The list applies to every HTTP request of a page, also for scripts, images and API calls. So it needs
+the other hosts of the site too, such as those for files and for the sign-in. It does not cover WebSocket
+connections, and a page can get around it. So do not rely on it against a hostile site.
+
+**Pages.** Dagu also checks the URL of the page. A `goto` or `with.url` to another host fails before the page opens.
+The step also fails when a click or a redirect has left the allowed hosts.
+
+A blocked request often breaks a page without a clear error. So the step log and the timeline count the blocked
+requests after each operation, and the error of a failed step ends with the total:
+
+```text
+allowed_domains blocked 14 requests: cdn.example.com (12), sso.example.com (2)
+```
+
+### Dialogs
+
+The step answers each JavaScript dialog of a page at once, so a dialog never blocks it. An `alert`, or the question
+whether to leave the page, is accepted. A `prompt` gets its default text. For a `confirm`, `on_confirm` decides:
+
+| `on_confirm` | Answer |
+| --- | --- |
+| `accept` | The default. OK. |
+| `dismiss` | Cancel. The step goes on. |
+| `fail` | Cancel. The operation that opened the dialog fails, and the error has the text of the dialog. |
+
+Use `fail` in a step that must never confirm something that the author did not expect. The step log and the
+timeline show each dialog and its answer.
+
+## Refused pages
+
+Some sites answer with an error or a check for bots in place of the page. A page counts as refused when the site
+answers with HTTP 403 or 429, or when it shows one of these checks:
+
+| Check | Where it appears | Can pass without a person |
+| --- | --- | --- |
+| Cloudflare check | In place of the page | Yes |
+| AWS WAF challenge | In place of the page | Yes |
+| AWS WAF CAPTCHA | In place of the page | No |
+| Cloudflare Turnstile | In the page | Yes |
+| reCAPTCHA | In the page | No |
+| hCaptcha | In the page | No |
+
+A hidden check does not count, such as the badge of an invisible reCAPTCHA. Dagu does not see a check that is
+inside a frame of another site.
+
+When an operation comes to a check that can pass without a person, it waits up to 10 seconds for that. A check
+that is still there refuses the page. The step log and the timeline then say so:
+
+```text
+page refused: shop.example.com answered with a Cloudflare bot check (HTTP 403) in place of the page
+page refused: portal.example.com shows a reCAPTCHA challenge (HTTP 200)
+page refused: portal.example.com refused the page (HTTP 403 Forbidden)
+```
+
+What the next operation does depends on its kind:
+
+| Operation | On a refused page |
+| --- | --- |
+| `extract` | Fails before it runs, so it never returns empty data from a check for bots. |
+| `act`, `upload`, `expect` | Fails before it runs. With a `when` that holds, it runs, since the author chose to go on. |
+| `goto`, `wait`, `screenshot`, `ask` | Runs. A `goto` leaves the page, and an `ask` gives a person time to pass the check. |
+
+As always, a `when` that does not hold skips the operation.
+
+A step whose last page is refused fails too. When a step fails there for another reason, the error also ends
+with the sentence about the refusal.
+
+## Client certificates
+
+Some sites require a TLS client certificate. Chrome normally takes it from the operating system, which can ask for
+a password and stop an unattended run. `client_certificates` gives the certificate to the browser instead:
+
+```yaml
+browser:
+  client_certificates:
+    - hosts: [portal.example.com, "*.corp.example.com"]
+      pfx_file: certs/portal.p12
+      passphrase: ${PORTAL_CERT_PASSPHRASE}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `hosts` | Required. The hosts that get the certificate: a host name, an IP address, `*.example.com` for the subdomains of `example.com`, or `*` for every host. |
+| `pfx_file` | A PKCS#12 file with the certificate and its key |
+| `passphrase` or `passphrase_file` | The passphrase of `pfx_file` |
+| `cert_file` and `key_file` | A certificate and its key as PEM files, in place of `pfx_file`. The key must not be encrypted. |
+| `ca_file` | A PEM file with more authorities to trust for the servers of these hosts |
+
+- **Where to set it.** The key works in `with.browser`, and in the host configuration for every browser of the host.
+  The entries of the step come first. The first entry that matches a host is used.
+- **Files.** A relative path in a step starts at the working directory of the step.
+- **Checks.** Dagu reads the files before the browser starts. A file that it cannot read, a wrong passphrase, or a
+  key of another certificate fails the step. A certificate that has expired is only a warning.
+- **Mistakes in an entry.** An entry without `hosts`, or with both kinds of files, is a validation error in a DAG. In
+  the host configuration, it keeps Dagu from starting.
+- **Passphrase.** Dagu masks a passphrase in a step, and keeps it from the model, like a secret.
+
+While the browser runs, every process on the host can use its certificates, also a process of another user. Use
+client certificates only on hosts where you trust all users.
+
+### Network path
+
+Dagu presents the certificates through a local proxy of its own. This proxy reaches the sites as the device does:
+through `browser.proxy`, or else through the proxy settings of the operating system. Some limits follow:
+
+- `browser.proxy` must be `host` or `host:port`, with `http`, `https` or `socks5` as an optional scheme.
+- A site that needs a certificate cannot be reached through a proxy that asks for a sign-in.
+- `*` in `hosts` does not match `localhost`, loopback and link-local addresses. To use a certificate there, name the
+  host. All requests of this browser then go through the proxy of Dagu, so a proxy of the device that asks for a
+  sign-in does not work for any site.
+
+### Certificate prompts
+
+A site without an entry can also ask for a certificate. Chrome could then open a prompt that nobody answers. While a
+browser has client certificates, Dagu prevents this for all other HTTPS sites: they get no certificate, and no prompt
+appears.
+
+- Most public sites still see the connection of Chrome itself. A site that asks for a certificate, uses TLS 1.2 or
+  older, or has a certificate of a private authority sees a connection of Dagu instead. For such a site, Dagu trusts
+  the authorities of the system and of every `ca_file` in `client_certificates`.
+- `browser.guard_client_certificates: false` turns this protection off. `true` turns it on for every browser, also
+  without client certificates.
+- The protection stops when the proxy of the device asks for a sign-in. The step log says so.
+
+### Errors with certificates
+
+When a page does not load because of a client certificate, the operation that opened it fails. The error says that
+the site rejected the certificate, or that the site asks for one and no entry names it. This also works when the
+site answers with an error page.
+
+A site that asks for a certificate, but opens without one, is no error. The step log lists the hosts that got a
+certificate, the sites that asked for one, and each failure.
+
+## Trusted server authorities
+
+A site inside a company often has a server certificate that Chrome does not trust. `browser.trusted_cas` in the host
+configuration adds the authority of the company, for all browsers of the host:
+
+```yaml
+browser:
+  trusted_cas:
+    - hosts: [portal.example.com]
+      ca_file: /etc/dagu/certs/company-ca.pem
+```
+
+- `hosts` has the same form as for [client certificates](#client-certificates).
+- `ca_file` is a PEM file with certificates of authorities, or with the self-signed certificate of a server. A
+  private key, a damaged certificate or any other certificate in it is an error.
+- An entry only adds trust, and only for its hosts. All entries that match a host apply. A redirect or a part of a
+  page from another host needs an entry for that host.
+- The host name and the dates of a server certificate are still checked.
+- For an HTTPS proxy with a private certificate, name the host of the proxy.
+- Dagu reads the files when a browser starts. An open browser keeps what it has.
+
+This setting has nothing to do with client certificates. A site can need both.
+
+## Write gate
+
+The write gate keeps a step from saving anything on a site before a person has approved it. A write is a request
+that can change data: any request except `GET`, `HEAD` and `OPTIONS`. `browser.write_gate` sets the mode:
+
+| Mode | Behavior |
+| --- | --- |
+| `off` | The default. The browser sends all writes. |
+| `record` | The browser sends only approved writes. Any other write is blocked, and the step fails with `write_blocked`. |
+| `ask` | As for `record`. In every run, the step also waits for a person before each operation with a known write. |
+| `rehearse` | The browser sends no write. The step stops at the first one with the status `partially_succeeded`, and reports what it would have sent. |
+
+The modes are in order, from the least strict to the strictest. The host configuration can also set a mode. The
+stricter one applies.
+
+### Approving a write
+
+When the gate blocks a write of an act, or of an upload with `into`, Dagu notes the operation and the kind of write.
+This is a known write, which a person can approve:
+
+```sh
+dagu browser writes list books
+dagu browser writes approve books --step enter_deal
+dagu browser writes revoke books --step enter_deal
+```
+
+- **What an approval covers.** Only this operation can send this kind of write. The approval holds for its position,
+  its words and its page, including the [record ID](#record-ids-in-a-url). It does not depend on the values that are
+  sent, such as an amount.
+- **Several writes.** A step stops at each write that is not approved, so its writes become known one after the other.
+- **Other operations.** A write of any other operation, such as a `goto`, cannot be approved.
+- **No model.** An approved act repeats the recorded actions that the person approved. When they no longer fit the
+  page, the step fails.
+- **Copy from a trial.** `approve books --from-dag books-trial` takes the approvals from a copy of the DAG that
+  rehearsed the steps.
+- **Place.** The host that ran the step keeps the approvals. Clearing the replay cache does not remove them.
+
+With `ask`, the step waits for up to four hours. A later answer has the effect that [Late answers](#late-answers)
+describes. The person has these answers:
+
+| Answer | Effect |
+| --- | --- |
+| `once` | The operation sends its writes this time. |
+| `session` | The same. The write is also approved, so a later run with `record` can send it. |
+| `skip` | The operation and all later ones do not run. The step is skipped. Only the REST API has this answer. |
+| `reject` | The step fails. |
+
+`ask` does not work on Windows, for the same reason as [`ask` operations](#windows).
+
+### What the gate reports and blocks
+
+- The step log lists the writes that the gate sent or blocked. The artifact `write-gate.json` has them in detail,
+  without secrets.
+- A write that a page sends in the background to another site, such as analytics or an error report, is blocked but
+  does not stop the step. To make it stop the step, list its host under `writes`.
+- WebSocket connections of a page are blocked in every mode except `off`. A site that needs them does not work
+  behind the gate.
+
+### Write policy
+
+`browser.write_policy` names a YAML file with exceptions, for all modes:
+
+| Key | Meaning |
+| --- | --- |
+| `sign_in` | Requests that the browser always sends, so that the step can sign in. With `secret`, the name of a secret, only a request that contains its value is sent. |
+| `writes` | Requests that change data although they use a method such as `GET` |
+| `noise_hosts` | Hosts, such as for analytics, whose writes are blocked but do not stop the step |
+
+An entry of `sign_in` and `writes` has `host`, and can have `path`. [Spec 079](079-browser-session.md#write-gate) shows
+such a file, and defines the gate in a browser session.
+
+## Artifacts
+
+A browser step saves its files as artifacts of the run, under `browser/<step id>/`. A DAG with a browser step has
+artifacts turned on, unless it sets `artifacts.enabled: false`. Without artifacts, the step saves no automatic
+screenshot, a `screenshot` operation fails, and the browser refuses downloads.
+
+In a `foreach`, each item has its own folder, `browser/<step id>/items/<item>/`.
+
+Dagu does not mask these files. They can show private data of a page.
+
+### Screenshots
+
+`browser.screenshots` sets when the step saves the page by itself:
+
+| Value | When |
+| --- | --- |
+| `on_failure` | The default. When the step fails, and when an extract finds nothing. |
+| `final` | As `on_failure`, and at the end of a successful step |
+| `each` | As `final`, and after every operation |
+| `never` | Never. A `screenshot` operation still works. |
+
+### Downloads
+
+Files that a page downloads go to the folder `downloads` beside the screenshots, with the name that the site gives.
+When the name is taken, Dagu changes it. The output [`downloads`](#outputs) has their paths.
+
+- **Start.** Only a `goto` or an act can start a download. Before the step ends or asks a person, it waits up to three
+  seconds for a download to begin. A download that the page starts later is lost.
+- **End.** After each operation, the step waits for the downloads that have begun.
+- **Time limit.** A download can take as long as the longest `timeout` of the acts and `goto` operations so far. For a
+  large file, give the act a longer `timeout`.
+- **Failure.** A download that is canceled or takes too long fails the step.
+
+## Human input
+
+Some sites ask for something that only a person knows, such as a code sent to a phone. `ask` stops the step until a
+person answers:
+
+```yaml
+- ask:
+    prompt: Enter the code that you got by text message
+    as: code
+    timeout: 15m
+  when: { text: Verification code, within: 10s }
+- act: Type %code% into the code field
+  when: { text: Verification code }
+```
+
+| Key | Meaning |
+| --- | --- |
+| `prompt` | Required. The question. |
+| `as` | Required. The name of the answer, for later acts. |
+| `timeout` | How long the browser stays open for the answer. The default is one hour. |
+
+The step gets the status `waiting`, and its browser stays open. A person answers in the Web UI or through the REST API,
+where the question has its deadline in `expiresAt`. The step then goes on in the same browser, after the `ask`.
+
+- A person can also reject the question. The step then fails.
+- The history of the run keeps the answer.
+- A step in a child run works in the same way. The runs that wait for the child run resume with it
+  ([Spec 114](114-agent-conversations.md#chats-in-child-runs)).
+- When a person stops the run, its browsers on the host of the server close within about a minute.
+
+### Late answers
+
+An answer cannot help when the browser is gone, for example after the timeout:
+
+| Where the step waits | Effect of the answer |
+| --- | --- |
+| On the host of the server | The API refuses it with HTTP 409, and the step keeps waiting. |
+| On a worker, while other steps of the run work | The same |
+| On a worker, when the run only waits | The step fails. |
+
+A person can restart the session of a step that keeps waiting. The step then runs again from its first operation.
+
+### Windows
+
+On Windows, a browser cannot stay open after the process of its step has ended. So an `ask` cannot run there:
+
+- A step with an `ask` that has no `when` fails before a browser starts.
+- An `ask` whose `when` holds fails. One whose `when` does not hold is skipped, as on every host.
+
+Use a [profile](#profiles) instead. Sign in once in a browser session with a window, and let `when` skip the `ask`
+while the profile is signed in:
+
+```sh
+dagu browser session open <url> --headed --profile <name>
+```
+
+## Errors
+
+The error of an operation names its index in `with.do`, which starts at 0. So `do[1]` is the second operation. The
+step log and the timeline count from 1, and show the same operation as `[2/3]`.
+
+A step that fails has no outputs.
