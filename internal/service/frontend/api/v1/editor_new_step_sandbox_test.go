@@ -5,6 +5,7 @@ package api_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -21,23 +22,31 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
-// agentDAG is a DAG without a sandbox, whose new harness.run step can have
+// hostDAG is a DAG without a sandbox, whose new harness.run step can have
 // one.
-const agentDAG = "steps:\n  - name: build\n    run: make\n"
+const hostDAG = "steps:\n  - name: build\n    run: make\n"
 
 // readyHost is a host that can run a sandbox.
 type readyHost struct{ *fakeSandboxHost }
 
 func (readyHost) Check(context.Context) error { return nil }
 
-// heartbeats holds the records of the workers.
+// heartbeats holds the records of the workers. A record without a time is
+// one of a worker that is connected whenever it is read, however long the
+// setup of the test takes.
 type heartbeats struct {
 	dispatch.WorkerHeartbeatStore
 	records []dispatch.WorkerHeartbeatRecord
 }
 
 func (h heartbeats) List(context.Context) ([]dispatch.WorkerHeartbeatRecord, error) {
-	return h.records, nil
+	records := slices.Clone(h.records)
+	for i := range records {
+		if records[i].LastHeartbeatAt == 0 {
+			records[i].LastHeartbeatAt = time.Now().UnixMilli()
+		}
+	}
+	return records, nil
 }
 
 // newStepSandboxAPI returns an API whose server host is host, with the
@@ -79,7 +88,7 @@ func newStepSandboxes(t *testing.T, apiImpl *localapi.API, spec string) map[stri
 // worker is a connected worker with labels, which runs sandboxes when
 // sandboxes is set.
 func worker(id string, labels map[string]string, sandboxes bool) dispatch.WorkerHeartbeatRecord {
-	record := dispatch.WorkerHeartbeatRecord{WorkerID: id, Labels: labels, LastHeartbeatAt: time.Now().UnixMilli()}
+	record := dispatch.WorkerHeartbeatRecord{WorkerID: id, Labels: labels}
 	if sandboxes {
 		record.ConnectionConsumers = []string{spec.ConnectionConsumerSandbox}
 	}
@@ -96,14 +105,14 @@ var namedAfterDAG = map[string]api.NewStepSandbox{"harness.run": map[string]any{
 func TestNewStepSandboxes_ServerHost(t *testing.T) {
 	t.Parallel()
 	ready := readyHost{fakeSandboxHost: newFakeSandboxHost()}
-	assert.Equal(t, namedAfterDAG, newStepSandboxes(t, newStepSandboxAPI(t, ready, inMode(config.ExecutionModeLocal), false), agentDAG))
-	assert.Nil(t, newStepSandboxes(t, newStepSandboxAPI(t, newFakeSandboxHost(), inMode(config.ExecutionModeLocal), false), agentDAG))
+	assert.Equal(t, namedAfterDAG, newStepSandboxes(t, newStepSandboxAPI(t, ready, inMode(config.ExecutionModeLocal), false), hostDAG))
+	assert.Nil(t, newStepSandboxes(t, newStepSandboxAPI(t, newFakeSandboxHost(), inMode(config.ExecutionModeLocal), false), hostDAG))
 	failing := failingCheckHost{fakeSandboxHost: newFakeSandboxHost()}
-	assert.Nil(t, newStepSandboxes(t, newStepSandboxAPI(t, failing, inMode(config.ExecutionModeLocal), false), agentDAG))
-	assert.Nil(t, newStepSandboxes(t, newStepSandboxAPI(t, nil, inMode(config.ExecutionModeLocal), false), agentDAG))
+	assert.Nil(t, newStepSandboxes(t, newStepSandboxAPI(t, failing, inMode(config.ExecutionModeLocal), false), hostDAG))
+	assert.Nil(t, newStepSandboxes(t, newStepSandboxAPI(t, nil, inMode(config.ExecutionModeLocal), false), hostDAG))
 	// A coordinator without workers does not take a run that the DAG keeps
 	// on the server.
-	assert.Equal(t, namedAfterDAG, newStepSandboxes(t, newStepSandboxAPI(t, ready, inMode(config.ExecutionModeLocal), true), agentDAG))
+	assert.Equal(t, namedAfterDAG, newStepSandboxes(t, newStepSandboxAPI(t, ready, inMode(config.ExecutionModeLocal), true), hostDAG))
 }
 
 // A spec with errors and a DAG whose new step gets no sandbox by its rules
@@ -111,8 +120,8 @@ func TestNewStepSandboxes_ServerHost(t *testing.T) {
 func TestNewStepSandboxes_Rules(t *testing.T) {
 	t.Parallel()
 	apiImpl := newStepSandboxAPI(t, readyHost{fakeSandboxHost: newFakeSandboxHost()}, inMode(config.ExecutionModeLocal), false)
-	assert.Nil(t, newStepSandboxes(t, apiImpl, agentDAG+"  - name: broken\n    run: 3\n    unknown: 1\n"))
-	assert.Nil(t, newStepSandboxes(t, apiImpl, "sandbox: true\n"+agentDAG))
+	assert.Nil(t, newStepSandboxes(t, apiImpl, hostDAG+"  - name: broken\n    run: 3\n    unknown: 1\n"))
+	assert.Nil(t, newStepSandboxes(t, apiImpl, "sandbox: true\n"+hostDAG))
 }
 
 // A run that goes to workers, by the default mode or by worker_selector,
@@ -122,7 +131,7 @@ func TestNewStepSandboxes_Workers(t *testing.T) {
 	t.Parallel()
 	ready := readyHost{fakeSandboxHost: newFakeSandboxHost()}
 	gpu := map[string]string{"gpu": "true"}
-	const selected = "worker_selector:\n  gpu: \"true\"\n" + agentDAG
+	const selected = "worker_selector:\n  gpu: \"true\"\n" + hostDAG
 	for _, tc := range []struct {
 		name    string
 		mode    config.ExecutionMode
@@ -138,10 +147,10 @@ func TestNewStepSandboxes_Workers(t *testing.T) {
 			WorkerID: "w1", Labels: gpu, ConnectionConsumers: []string{spec.ConnectionConsumerSandbox},
 			LastHeartbeatAt: time.Now().Add(-time.Minute).UnixMilli(),
 		}}, nil},
-		{"selector with a reference", config.ExecutionModeLocal, "worker_selector:\n  gpu: ${GPU}\n" + agentDAG,
+		{"selector with a reference", config.ExecutionModeLocal, "worker_selector:\n  gpu: ${GPU}\n" + hostDAG,
 			[]dispatch.WorkerHeartbeatRecord{worker("w1", gpu, true)}, nil},
-		{"distributed mode", config.ExecutionModeDistributed, agentDAG, []dispatch.WorkerHeartbeatRecord{worker("w1", nil, true)}, namedAfterDAG},
-		{"distributed mode without such a worker", config.ExecutionModeDistributed, agentDAG, []dispatch.WorkerHeartbeatRecord{worker("w1", nil, false)}, nil},
+		{"distributed mode", config.ExecutionModeDistributed, hostDAG, []dispatch.WorkerHeartbeatRecord{worker("w1", nil, true)}, namedAfterDAG},
+		{"distributed mode without such a worker", config.ExecutionModeDistributed, hostDAG, []dispatch.WorkerHeartbeatRecord{worker("w1", nil, false)}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -164,8 +173,8 @@ func TestNewStepSandboxes_MaxMemory(t *testing.T) {
 		spec      string
 		want      map[string]api.NewStepSandbox
 	}{
-		{"default memory over the limit", 2 << 30, agentDAG, nil},
-		{"default memory at the limit", 4 << 30, agentDAG, namedAfterDAG},
+		{"default memory over the limit", 2 << 30, hostDAG, nil},
+		{"default memory at the limit", 4 << 30, hostDAG, namedAfterDAG},
 		{"described memory over the limit", 4 << 30, described, nil},
 		{"described memory at the limit", 8 << 30, described, map[string]api.NewStepSandbox{"harness.run": "daily-report"}},
 	} {
@@ -184,6 +193,6 @@ func TestNewStepSandboxes_MaxMemory(t *testing.T) {
 			cfg.DefaultExecMode = config.ExecutionModeDistributed
 			cfg.Sandbox.MaxMemory = 2 << 30
 		}, true, worker("w1", nil, true))
-		assert.Equal(t, namedAfterDAG, newStepSandboxes(t, apiImpl, agentDAG))
+		assert.Equal(t, namedAfterDAG, newStepSandboxes(t, apiImpl, hostDAG))
 	})
 }
