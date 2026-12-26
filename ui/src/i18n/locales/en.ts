@@ -785,6 +785,8 @@ export const baseEnglish = {
   'Failed to approve step': 'Failed to approve step',
   'Failed to reject the run': 'Failed to reject the run',
   'Failed to retry step': 'Failed to retry step',
+  'Failed to complete the human task.': 'Failed to complete the human task.',
+  'Failed to push back the human task.': 'Failed to push back the human task.',
   'Failed to load DAG run details': 'Failed to load DAG run details',
   'Failed to load DAG spec:': 'Failed to load DAG spec:',
   'Failed to load data': 'Failed to load data',

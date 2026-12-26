@@ -794,6 +794,8 @@ export const baseJapanese = {
   'Failed to approve step': 'ステップを承認できませんでした',
   'Failed to reject the run': '実行を却下できませんでした',
   'Failed to retry step': 'ステップを再試行できませんでした',
+  'Failed to complete the human task.': '人間タスクを完了できませんでした。',
+  'Failed to push back the human task.': '人間タスクを差し戻せませんでした。',
   'Failed to load DAG run details': 'DAG 実行の詳細を読み込めませんでした',
   'Failed to load DAG spec:': 'DAG 仕様の読み込みに失敗しました：',
   'Failed to load data': 'データの読み込みに失敗しました',

@@ -771,6 +771,8 @@ export const baseChinese = {
   'Failed to approve step': '无法批准步骤',
   'Failed to reject the run': '无法拒绝运行',
   'Failed to retry step': '无法重试步骤',
+  'Failed to complete the human task.': '无法完成人工任务。',
+  'Failed to push back the human task.': '无法退回人工任务。',
   'Failed to load DAG run details': '加载 DAG 运行详情失败',
   'Failed to load DAG spec:': '加载 DAG 规范失败：',
   'Failed to load data': '加载数据失败',

@@ -13964,7 +13964,7 @@ export interface components {
         ForeachItemStatusFilter: components["schemas"]["ForeachItemStatusFilter"];
         /** @description explicit ID of the human-task step */
         HumanTaskStepId: string;
-        /** @description The approvalIteration of the waiting step that the caller reviewed. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
+        /** @description The approvalIteration of the waiting step that the caller reviewed, or 0 when the step has none, as before its first push-back. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
         ExpectedIteration: number;
         /** @description Relative artifact file path within the DAG-run artifact directory. Must not start with '/' or '\' or contain '..'. */
         ArtifactPath: string & unknown & unknown & unknown;
@@ -19983,7 +19983,7 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
                 namespace?: components["parameters"]["NamespaceSelector"];
-                /** @description The approvalIteration of the waiting step that the caller reviewed. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
+                /** @description The approvalIteration of the waiting step that the caller reviewed, or 0 when the step has none, as before its first push-back. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
                 expectedIteration?: components["parameters"]["ExpectedIteration"];
             };
             header?: never;
@@ -20076,7 +20076,7 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
                 namespace?: components["parameters"]["NamespaceSelector"];
-                /** @description The approvalIteration of the waiting step that the caller reviewed. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
+                /** @description The approvalIteration of the waiting step that the caller reviewed, or 0 when the step has none, as before its first push-back. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
                 expectedIteration?: components["parameters"]["ExpectedIteration"];
             };
             header?: never;
@@ -21378,7 +21378,7 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
                 namespace?: components["parameters"]["NamespaceSelector"];
-                /** @description The approvalIteration of the waiting step that the caller reviewed. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
+                /** @description The approvalIteration of the waiting step that the caller reviewed, or 0 when the step has none, as before its first push-back. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
                 expectedIteration?: components["parameters"]["ExpectedIteration"];
             };
             header?: never;
@@ -21461,7 +21461,7 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
                 namespace?: components["parameters"]["NamespaceSelector"];
-                /** @description The approvalIteration of the waiting step that the caller reviewed. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
+                /** @description The approvalIteration of the waiting step that the caller reviewed, or 0 when the step has none, as before its first push-back. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
                 expectedIteration?: components["parameters"]["ExpectedIteration"];
             };
             header?: never;
@@ -21526,7 +21526,7 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
                 namespace?: components["parameters"]["NamespaceSelector"];
-                /** @description The approvalIteration of the waiting step that the caller reviewed. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
+                /** @description The approvalIteration of the waiting step that the caller reviewed, or 0 when the step has none, as before its first push-back. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
                 expectedIteration?: components["parameters"]["ExpectedIteration"];
             };
             header?: never;
@@ -23053,7 +23053,7 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
                 namespace?: components["parameters"]["NamespaceSelector"];
-                /** @description The approvalIteration of the waiting step that the caller reviewed. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
+                /** @description The approvalIteration of the waiting step that the caller reviewed, or 0 when the step has none, as before its first push-back. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
                 expectedIteration?: components["parameters"]["ExpectedIteration"];
             };
             header?: never;
@@ -23120,7 +23120,7 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
                 namespace?: components["parameters"]["NamespaceSelector"];
-                /** @description The approvalIteration of the waiting step that the caller reviewed. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
+                /** @description The approvalIteration of the waiting step that the caller reviewed, or 0 when the step has none, as before its first push-back. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
                 expectedIteration?: components["parameters"]["ExpectedIteration"];
             };
             header?: never;
@@ -23187,7 +23187,7 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
                 namespace?: components["parameters"]["NamespaceSelector"];
-                /** @description The approvalIteration of the waiting step that the caller reviewed. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
+                /** @description The approvalIteration of the waiting step that the caller reviewed, or 0 when the step has none, as before its first push-back. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
                 expectedIteration?: components["parameters"]["ExpectedIteration"];
             };
             header?: never;

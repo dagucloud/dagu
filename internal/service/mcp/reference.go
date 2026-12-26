@@ -230,7 +230,7 @@ Detailed tool references:
 - dagu://reference/sync-tool: dagu_sync revisions, publish, pull, discard, conflicts, and errors.
 - dagu://reference/apps: interactive run inspector behavior for MCP Apps hosts.
 
-Use dagu_execute action=retry with name and dagRunId for retry. Add stepName and the owning subDAGRunId to target a nested step, or dryRun=true to preview a step retry. Use action=stop with name and dagRunId for stop. Use action=start or action=enqueue with targetType=dag for a stored DAG, or targetType=inline_spec with spec for an ad hoc run. Use action=approve, reject, or push_back with name, dagRunId, stepName, the attemptId read from the run, and as expectedIteration the iteration of the step to decide a step waiting for a person, and action=send_message with message, or end_chat, with the same fields for a step whose chat waits.`,
+Use dagu_execute action=retry with name and dagRunId for retry. Add stepName and the owning subDAGRunId to target a nested step, or dryRun=true to preview a step retry. Use action=stop with name and dagRunId for stop. Use action=start or action=enqueue with targetType=dag for a stored DAG, or targetType=inline_spec with spec for an ad hoc run. Use action=approve, reject, or push_back with name, dagRunId, stepName, the attemptId read from the run, and as expectedIteration the iteration of the step to decide a step waiting for a person, and action=send_message with message, or end_chat, with the same fields except expectedIteration for a step whose chat waits.`,
 		},
 		{
 			topic:       "apps",
