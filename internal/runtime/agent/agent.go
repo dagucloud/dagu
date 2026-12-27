@@ -901,6 +901,21 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	maps.Copy(masks, parentSecretMasks(a.parentSecrets))
 	deferredSecrets := startup.deferredSecrets
 	profileValues, profileErr := startup.profileValues, startup.profileErr
+	statusSecrets := append(profileValues.allSecrets(), secretEnvs...)
+	statusSecrets = append(statusSecrets, inheritedSecrets(a.inheritedEnvs)...)
+	for label, value := range masks {
+		statusSecrets = append(statusSecrets, label+"="+value)
+	}
+	// A variable that the caller of a child run set can hold a secret as well.
+	dag, runEnv := a.dag, slices.Concat(resolvedEnv.Env, a.dag.Params, a.extraEnvs)
+	for _, entry := range a.inheritedEnvs {
+		runEnv = append(runEnv, entry.Key+"="+entry.Value)
+	}
+	for i, value := range selectedSecrets(startupCtx, dag, runEnv, statusSecrets) {
+		label := selectedSecretPrefix + strconv.Itoa(i)
+		masks[label] = value
+		statusSecrets = append(statusSecrets, label+"="+value)
+	}
 	a.lock.Lock()
 	if a.stopRequest != nil || startupCtx.Err() != nil {
 		a.lock.Unlock()
@@ -915,16 +930,13 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	a.profileName = startup.profileName
 	a.profileResolvedAt = startup.profileResolvedAt
 	a.profileEntries = startup.profileEntries
-	statusSecrets := append(profileValues.allSecrets(), secretEnvs...)
-	statusSecrets = append(statusSecrets, inheritedSecrets(a.inheritedEnvs)...)
-	for label, value := range masks {
-		statusSecrets = append(statusSecrets, label+"="+value)
-	}
 	stepResolver, _ := a.secretReferenceResolver.(runctx.StepSecretResolver)
 	a.secretMaskerMu.Lock()
 	a.secretMasker = newStatusSecretMasker(statusSecrets)
 	a.statusSecrets = statusSecrets
-	a.runSecrets = runctx.NewRunSecrets(deferredSecrets, stepResolver)
+	a.runSecrets = runctx.NewRunSecrets(deferredSecrets, stepResolver, func(ctx context.Context, secret string) []string {
+		return selectedSecrets(ctx, dag, runEnv, []string{secret})
+	})
 	a.secretMaskerMu.Unlock()
 	a.lock.Unlock()
 	// The run log is run output, so it holds each secret only masked.
