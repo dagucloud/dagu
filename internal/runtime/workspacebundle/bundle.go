@@ -516,10 +516,7 @@ func collectSelectedFiles(root string, includes []string, limits Limits) ([]stri
 			return nil, fmt.Errorf("workspace include %q matched no files", include)
 		}
 		for _, match := range matches {
-			if err := checkParentDirs(root, match, checkedDirs); err != nil {
-				return nil, fmt.Errorf("collect workspace include %q: %w", include, err)
-			}
-			if err := collectSelectedPath(root, match, selected, limits.MaxFiles); err != nil {
+			if err := collectSelectedPath(root, match, selected, checkedDirs, limits.MaxFiles); err != nil {
 				return nil, fmt.Errorf("collect workspace include %q: %w", include, err)
 			}
 		}
@@ -560,9 +557,12 @@ func checkParentDirs(root, rel string, checked map[string]struct{}) error {
 	return nil
 }
 
-func collectSelectedPath(root, rel string, selected map[string]struct{}, maxFiles int) error {
+func collectSelectedPath(root, rel string, selected, checkedDirs map[string]struct{}, maxFiles int) error {
 	rel, err := NormalizeRelativePath(rel)
 	if err != nil {
+		return err
+	}
+	if err := checkParentDirs(root, rel, checkedDirs); err != nil {
 		return err
 	}
 	abs := filepath.Join(root, filepath.FromSlash(rel))

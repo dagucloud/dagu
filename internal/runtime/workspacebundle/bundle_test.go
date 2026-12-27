@@ -629,6 +629,10 @@ func TestPackDirectoryRejectsInvalidDependencies(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(outside, "outside.txt"), []byte("outside"), 0o644))
 	require.NoError(t, os.Mkdir(filepath.Join(root, "dir"), 0o755))
 	require.NoError(t, os.Symlink(outside, filepath.Join(root, "dir", "linked")))
+	// The bundle drops the space, so its file would come from behind the link.
+	require.NoError(t, os.Symlink(outside, filepath.Join(root, "spaced")))
+	require.NoError(t, os.Mkdir(filepath.Join(root, " spaced"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, " spaced", "outside.txt"), []byte("inside"), 0o644))
 
 	tests := []struct {
 		name    string
@@ -643,7 +647,8 @@ func TestPackDirectoryRejectsInvalidDependencies(t *testing.T) {
 		{name: "Git", include: ".git/config", wantErr: "does not support .git path"},
 		{name: "Symlink", include: "link.txt", wantErr: "does not support symlink"},
 		{name: "BelowSymlink", include: "dir/linked/outside.txt", wantErr: `does not support symlink "dir/linked"`},
-		{name: "GlobBelowSymlink", include: "**/outside.txt", wantErr: `does not support symlink "dir/linked"`},
+		{name: "GlobBelowSymlink", include: "dir/**/outside.txt", wantErr: `does not support symlink "dir/linked"`},
+		{name: "NormalizedBelowSymlink", include: "?spaced/outside.txt", wantErr: `does not support symlink "spaced"`},
 	}
 
 	for _, tt := range tests {
