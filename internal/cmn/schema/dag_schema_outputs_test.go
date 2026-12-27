@@ -74,6 +74,7 @@ func TestDAGSchemaStepOutputSchema(t *testing.T) {
 		{"json", "{name: report, type: json, schema: {type: object}}", true},
 		{"string", "{name: tag, schema: {type: string}}", true},
 		{"path", "{name: artifact, path: artifact.txt, schema: {type: object}}", false},
+		{"type, path and schema", "{name: report, type: json, path: report.json, schema: {}}", false},
 		{"not an object", "{name: report, type: json, schema: ./report.schema.json}", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

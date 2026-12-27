@@ -11127,9 +11127,10 @@
       "required": ["name"],
       "oneOf": [
         { "required": ["type"] },
-        { "required": ["path"], "not": { "required": ["schema"] } },
+        { "required": ["path"] },
         { "not": { "anyOf": [{ "required": ["type"] }, { "required": ["path"] }] } }
       ],
+      "not": { "required": ["path", "schema"] },
       "if": { "required": ["display"] },
       "then": {
         "properties": {

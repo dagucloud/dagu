@@ -473,14 +473,51 @@ func resolveOutputSchemaDeclaration(fieldName string, schemaDecl any) (map[strin
 	return cloneMap(schemaMap), nil
 }
 
-// schemaAllowsString reports whether the root of a schema accepts a string
-// by its type. A schema with no type can match any value.
+// schemaAllowsString reports whether a schema can accept some string, judged
+// by type, enum, const and composition. Other string keywords, such as
+// pattern, are left to the check at run time.
 func schemaAllowsString(schema *jsonschema.Schema) bool {
+	if schema == nil {
+		return true
+	}
 	switch {
-	case schema.Type != "":
-		return schema.Type == "string"
-	case len(schema.Types) > 0:
-		return slices.Contains(schema.Types, "string")
+	case schema.Type != "" && schema.Type != "string",
+		len(schema.Types) > 0 && !slices.Contains(schema.Types, "string"),
+		schema.Const != nil && !isStringValue(*schema.Const),
+		len(schema.Enum) > 0 && !slices.ContainsFunc(schema.Enum, isStringValue),
+		schema.Not != nil && schemaAcceptsEveryString(schema.Not),
+		!allSchemas(schema.AllOf, schemaAllowsString),
+		len(schema.AnyOf) > 0 && !slices.ContainsFunc(schema.AnyOf, schemaAllowsString),
+		len(schema.OneOf) > 0 && !slices.ContainsFunc(schema.OneOf, schemaAllowsString):
+		return false
+	}
+	return true
+}
+
+// schemaAcceptsEveryString reports whether a schema has no keyword other than
+// a type that includes string, so that its negation rejects every string.
+func schemaAcceptsEveryString(schema *jsonschema.Schema) bool {
+	if schema.Type != "" && schema.Type != "string" ||
+		len(schema.Types) > 0 && !slices.Contains(schema.Types, "string") {
+		return false
+	}
+	rest := *schema
+	rest.Type, rest.Types = "", nil
+	// The library marshals a schema with no keywords as true.
+	data, err := json.Marshal(&rest)
+	return err == nil && string(data) == "true"
+}
+
+func isStringValue(value any) bool {
+	_, ok := value.(string)
+	return ok
+}
+
+func allSchemas(schemas []*jsonschema.Schema, ok func(*jsonschema.Schema) bool) bool {
+	for _, schema := range schemas {
+		if !ok(schema) {
+			return false
+		}
 	}
 	return true
 }
