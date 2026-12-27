@@ -113,13 +113,29 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": ident, "result": {"stopReason": "end_turn"}})
 `
 
-func acpConversationDAG(args string) string {
+// fakeACPPython returns the interpreter that runs the fake agent, or skips the
+// test; the script is no executable that every system starts.
+func fakeACPPython(t *testing.T) string {
+	t.Helper()
+	path, err := exec.LookPath("python3")
+	if err != nil {
+		if path, err = exec.LookPath("python"); err != nil {
+			t.Skip("the fake ACP agent needs python3")
+		}
+	}
+	return path
+}
+
+func acpConversationDAG(python, args string) string {
+	if args != "" {
+		args = ", " + args
+	}
 	return fmt.Sprintf(`working_dir: .
 harnesses:
   fake:
     protocol: acp
-    binary: ./fake-acp
-    prefix_args: [%s]
+    binary: %q
+    prefix_args: ["fake-acp.py"%s]
 steps:
   - id: first
     action: harness.run
@@ -130,7 +146,7 @@ steps:
     depends: [first]
     output: SECOND
     with: { provider: fake, prompt: two, conversation: main }
-`, args)
+`, python, args)
 }
 
 // Two ordered steps of one conversation use fresh agent processes: the first
@@ -138,13 +154,11 @@ steps:
 // the replayed history.
 func TestACPConversationContinues(t *testing.T) {
 	t.Parallel()
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("the fake ACP agent needs python3")
-	}
+	python := fakeACPPython(t)
 
 	dagu := harness.NewRunner(t)
-	dagu.WriteExecutable("fake-acp", fakeACPAgent)
-	dagu.WriteFile("acp.yaml", acpConversationDAG(""))
+	dagu.WriteFile("fake-acp.py", fakeACPAgent)
+	dagu.WriteFile("acp.yaml", acpConversationDAG(python, ""))
 	dagu.Run("start", "--run-id=spec114-acp", "acp.yaml").ExpectExitCode(0)
 
 	dagu.ExpectFileContent("new.log", "new\n")
@@ -156,13 +170,11 @@ func TestACPConversationContinues(t *testing.T) {
 // the prompt: neither a retry of the run nor the retry policy sends it again.
 func TestACPConversationCrashNoReplay(t *testing.T) {
 	t.Parallel()
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("the fake ACP agent needs python3")
-	}
+	python := fakeACPPython(t)
 
 	dagu := harness.NewRunner(t)
-	dagu.WriteExecutable("fake-acp", fakeACPAgent)
-	dag := strings.Replace(acpConversationDAG("crash-once"), "steps:\n  - id: first", "steps:\n  - id: first\n    retry_policy: { limit: 2, interval_sec: 0 }", 1)
+	dagu.WriteFile("fake-acp.py", fakeACPAgent)
+	dag := strings.Replace(acpConversationDAG(python, `"crash-once"`), "steps:\n  - id: first", "steps:\n  - id: first\n    retry_policy: { limit: 2, interval_sec: 0 }", 1)
 	dagu.WriteFile("acp.yaml", dag)
 
 	dagu.Run("start", "--run-id=spec114-acp-crash", "acp.yaml").ExpectNonZeroExitCode()

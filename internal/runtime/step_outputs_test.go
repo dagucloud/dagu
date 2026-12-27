@@ -222,6 +222,39 @@ func TestStepExecutorKeptTurnOutputFailureIsNotRetried(t *testing.T) {
 	assert.True(t, runtimeexec.IsChatWaits(err))
 }
 
+// Any failure after a kept turn is protected, not only one of the capture of
+// the outputs: a fail_on that fails the successful command, and an error of
+// the executor itself, as a stdout that cannot be written.
+func TestStepExecutorKeptTurnLaterFailuresAreNotRetried(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		failOn bool
+		run    func(context.Context, *declaredOutputExecutor) error
+	}{
+		{"fail_on", true, func(_ context.Context, e *declaredOutputExecutor) error { e.kept = true; return nil }},
+		{"executor error", false, func(_ context.Context, e *declaredOutputExecutor) error {
+			e.kept = true
+			return errors.New("failed to write stdout")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			executorType := registerDeclaredOutputExecutor(t, tc.run)
+			logDir := t.TempDir()
+			step := ir.Step{Name: "publish", ID: "publish", ExecutorConfig: ir.ExecutorConfig{Type: executorType}}
+			if tc.failOn {
+				step.FailOn.ExitCode = []int{0}
+			}
+			node := runtime.NewNode(step, runtime.NodeState{Stdout: filepath.Join(logDir, "o"), Stderr: filepath.Join(logDir, "e")})
+			ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log")
+
+			err := runtime.NewStepExecutor().Execute(ctx, node)
+			require.Error(t, err)
+			assert.True(t, runtimeexec.IsUnsettled(err))
+			assert.True(t, runtimeexec.IsChatWaits(err))
+		})
+	}
+}
+
 func TestStepExecutorFailsOnInvalidJSONStepOutput(t *testing.T) {
 	executorType := registerDeclaredOutputExecutor(t, func(ctx context.Context, _ *declaredOutputExecutor) error {
 		return os.WriteFile(outputFilePathFromContext(t, ctx), []byte("metadata={bad json}\n"), 0o600)

@@ -331,6 +331,10 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 	if err != nil {
 		return err
 	}
+	if chat != nil && e.maskSecrets != nil {
+		// Before the configuration, whose failure the agent can word with it.
+		e.maskSecrets(string(sessionID))
+	}
 	defer func() {
 		// A turn that hit its deadline leaves the session to the agent.
 		client.mu.Lock()

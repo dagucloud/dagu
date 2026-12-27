@@ -169,7 +169,7 @@ func TestACPAgent(_ *testing.T) {
 			}
 			takeMCP("mcp-new.json", msg.Params)
 			created := map[string]any{"sessionId": "test-session"}
-			if mode == "config" {
+			if mode == "config" || mode == "config-fail" {
 				created["configOptions"] = configOptions()
 			}
 			respond(created)
@@ -292,6 +292,10 @@ func TestACPAgent(_ *testing.T) {
 			}
 			finish(reason)
 		case "session/set_config_option":
+			if mode == "config-fail" {
+				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32000, "message": "cannot configure " + sid}})
+				continue
+			}
 			var raw map[string]string
 			_ = json.Unmarshal(msg.Params, &raw)
 			configLog += raw["configId"] + "=" + raw["value"] + ";"

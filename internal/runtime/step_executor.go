@@ -192,10 +192,19 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		node.stopOutputFlusher(flusher)
 	}()
 
+	// A failure after the executor kept the turn of a conversation is never
+	// retried by itself, whatever causes it.
+	afterKeptTurn := func(err error) error {
+		if keeper, ok := cmd.(executor.TurnKeeper); ok && err != nil {
+			return keeper.KeptTurnFailure(err)
+		}
+		return err
+	}
 	exitCode, err := node.runCommand(ctx, cmd, stepTimeout)
+	err = afterKeptTurn(err)
 	var failOnErr error
 	if err == nil {
-		failOnErr = node.failOnError(cmd, exitCode)
+		failOnErr = afterKeptTurn(node.failOnError(cmd, exitCode))
 		err = failOnErr
 	}
 	node.SetError(err)
@@ -203,8 +212,7 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 
 	e.captureExecutorSideChannels(cmd, node)
 	if outputErr := captureStepOutputs(ctx, cmd, node, err == nil); outputErr != nil {
-		if keeper, ok := cmd.(executor.TurnKeeper); ok && err == nil {
-			outputErr = keeper.KeptTurnFailure(outputErr)
+		if outputErr = afterKeptTurn(outputErr); err == nil {
 			node.SetError(outputErr)
 		}
 		// The attempt fails, so it publishes nothing, including the outputs

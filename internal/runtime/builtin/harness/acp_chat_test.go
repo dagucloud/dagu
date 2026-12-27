@@ -38,6 +38,8 @@ type acpChatFixture struct {
 	expireOnPrompt bool
 	// stopOnPrompt stops the step gracefully once the agent got the prompt.
 	stopOnPrompt bool
+	// masked holds the values that the turns registered for masking.
+	masked []string
 	// last is the executor of the last turn.
 	last *harnessExecutor
 }
@@ -68,6 +70,9 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 		Name: "plan", Chat: chat, Conversation: map[bool]string{true: "", false: "main"}[chat],
 		ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "agent"}},
 		Commands:       []ir.CommandEntry{{Command: "hello"}},
+	}
+	if mode == "config-fail" {
+		step.ExecutorConfig.Config["session_config"] = []any{map[string]any{"model": "big"}}
 	}
 	dag := &ir.DAG{Name: "acp-chat", WorkingDir: f.dir, MaxCleanUpTime: 300 * time.Millisecond, Harnesses: ir.HarnessDefinitions{"agent": {
 		Protocol: "acp", Binary: binary,
@@ -100,8 +105,14 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 		}()
 	}
 	f.last = exec.(*harnessExecutor)
+	f.last.SetSecretMasker(func(values ...string) { f.masked = append(f.masked, values...) })
 	err = exec.Run(runCtx)
-	assert.NotContains(f.t, stderr.String()+errText(err), "test-session", "a session ID is shown")
+	// The runtime masks the registered values in what it shows.
+	shown := stderr.String() + errText(err)
+	for _, value := range f.masked {
+		shown = strings.ReplaceAll(shown, value, "***")
+	}
+	assert.NotContains(f.t, shown, "test-session", "a session ID is shown")
 	return out.String(), err
 }
 
@@ -488,4 +499,14 @@ func TestACPChatKeptTurnFailure(t *testing.T) {
 	_, err = f.turn("noload", "next", true)
 	require.Error(t, err)
 	assert.Equal(t, failure, f.last.KeptTurnFailure(failure))
+}
+
+// The session reference is masked in the error of a failed session_config,
+// which the agent can word with it.
+func TestACPChatMasksSessionOnConfigFailure(t *testing.T) {
+	f := newACPChat(t)
+
+	_, err := f.turn("config-fail", "", true)
+	require.ErrorContains(t, err, "cannot configure")
+	assert.Contains(t, f.masked, "test-session")
 }
