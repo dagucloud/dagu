@@ -226,9 +226,9 @@ pub(crate) fn check_now(app: &AppHandle) {
     let _ = app.state::<Updates>().checks.send(());
 }
 
-/// Shows the update that is ready and asks whether to restart with it, as a
-/// click on its notice does. With none ready, as after the app restarted
-/// since the notice, it checks for one. An app that does not check does
+/// Shows the update that is ready and asks whether to restart with it, or
+/// checks for one. It never restarts the app by itself, since an update may
+/// get ready as the user asks for a check. An app that does not check does
 /// what the update item of the menu does.
 pub(crate) fn show(app: &AppHandle) {
     match offer(app) {
@@ -245,17 +245,25 @@ pub(crate) fn show(app: &AppHandle) {
     }
 }
 
-/// Does what the update item of the menu does, on a thread of its own as
+/// Does what Restart to Update in the menu does, on a thread of its own as
 /// from the menu, since it waits for a window or an install.
 pub(crate) fn update_now(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || tray::update_app(&app));
 }
 
-/// Does what the update item of the menu does, for the web UI in its window.
+/// Does what Restart to Update in the menu does, for the web UI in its
+/// window.
 #[tauri::command]
 pub(crate) fn update_app(app: AppHandle) {
     update_now(&app);
+}
+
+/// Shows the update that is ready or checks for one, for the web UI in its
+/// window.
+#[tauri::command]
+pub(crate) fn show_update(app: AppHandle) {
+    thread::spawn(move || show(&app));
 }
 
 /// Tells the page the status of the update, now and after each change.
@@ -383,6 +391,7 @@ fn install(app: &AppHandle, ready: &Ready) -> Result<Infallible, String> {
         version: ready.update.version.clone(),
         window: window::is_open(app),
     };
+    // The record only words the next start, so the update goes on without.
     if let Err(err) = Payloads::open().and_then(|payloads| payloads.record(&installed)) {
         eprintln!("Dagu Desktop: cannot record the update: {err}");
     }
@@ -474,19 +483,20 @@ fn run_checker(app: &AppHandle, public_key: &str, requests: &Receiver<()>) {
 /// computer sleeps.
 fn wait_for(requests: &Receiver<()>, wait: Duration) -> Option<bool> {
     let since = SystemTime::now();
-    loop {
-        match requests.recv_timeout(wait.min(LOOK_EVERY)) {
+    let mut left = wait;
+    while !left.is_zero() {
+        match requests.recv_timeout(left.min(LOOK_EVERY)) {
             Ok(()) => return Some(true),
             Err(RecvTimeoutError::Disconnected) => return None,
             // A clock that was set back says nothing of the wait: check.
-            Err(RecvTimeoutError::Timeout)
-                if since.elapsed().map_or(true, |passed| passed >= wait) =>
-            {
-                return Some(false);
+            Err(RecvTimeoutError::Timeout) => {
+                left = since
+                    .elapsed()
+                    .map_or(Duration::ZERO, |passed| wait.saturating_sub(passed));
             }
-            Err(RecvTimeoutError::Timeout) => {}
         }
     }
+    Some(false)
 }
 
 /// Shows what a check found. Without a page that shows it, a dialog tells a

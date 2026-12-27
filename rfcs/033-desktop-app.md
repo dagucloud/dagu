@@ -273,7 +273,9 @@ that the app sets up run the same copy.
 - The web UI's update banner and `dagu upgrade` point to the install's
   owner ("Update from Dagu Desktop", "Update with apt"). In the Dagu
   Desktop window, the banner has "Update now", which does what the menu's
-  update item does, and gives way to the card of the update.
+  Check for Updates does, and gives way to the card of the update.
+- Only an action that says so restarts the app. Check for Updates, Try
+  again and Update now show an update that got ready in the meantime.
 
 ### Uninstall
 

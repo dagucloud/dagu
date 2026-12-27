@@ -382,8 +382,11 @@
         return locale;
       },
       setLocale,
-      // Updates the app as its menu does. The status tells how it goes.
+      // Restarts the app with the update that is ready, or checks for one.
+      // The status tells how it goes.
       updateApp: () => invoke('update_app').catch(failWithError),
+      // Shows the update that is ready, or checks for one.
+      showUpdate: () => invoke('show_update').catch(failWithError),
       get update() {
         return update;
       },

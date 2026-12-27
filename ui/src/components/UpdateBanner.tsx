@@ -105,9 +105,11 @@ export function UpdateBanner() {
     );
   }
 
-  // The Dagu Desktop window updates the app as its menu does.
-  const updateApp =
-    config.installMethod === 'desktop' ? desktopBridge()?.updateApp : undefined;
+  // The Dagu Desktop window has the app update itself. An app without
+  // showUpdate has only the action that may restart it at once.
+  const bridge =
+    config.installMethod === 'desktop' ? desktopBridge() : undefined;
+  const updateApp = bridge?.showUpdate ?? bridge?.updateApp;
   const ownerNotice = OWNER_UPDATE_NOTICES[config.installMethod];
   const values = {
     current: config.version,

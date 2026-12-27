@@ -211,6 +211,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             crate::i18n::read_messages,
             crate::i18n::set_locale,
             crate::update::update_app,
+            crate::update::show_update,
             crate::update::follow_update,
             crate::update::dismiss_update,
             crate::notify::read_notifications,

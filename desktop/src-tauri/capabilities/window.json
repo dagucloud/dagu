@@ -13,6 +13,7 @@
     "allow-save-file",
     "allow-set-locale",
     "allow-update-app",
+    "allow-show-update",
     "allow-follow-update",
     "allow-dismiss-update",
     "allow-read-mcp-clients",

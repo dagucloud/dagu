@@ -112,6 +112,27 @@ describe('UpdateBanner', () => {
     }
   });
 
+  // The card then offers the restart, which asks about unsaved edits.
+  it('has Dagu Desktop show the update without a restart', async () => {
+    const updateApp = vi.fn(() => Promise.resolve());
+    const showUpdate = vi.fn(() => Promise.resolve());
+    window.daguDesktop = {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+      updateApp,
+      showUpdate,
+    } as unknown as NonNullable<typeof window.daguDesktop>;
+    try {
+      renderBanner({ installMethod: 'desktop', upgradeCommand: '' });
+
+      await userEvent.click(screen.getByRole('button', { name: 'Update now' }));
+      expect(showUpdate).toHaveBeenCalledOnce();
+      expect(updateApp).not.toHaveBeenCalled();
+    } finally {
+      delete window.daguDesktop;
+    }
+  });
+
   // The card of the window tells of the update instead.
   it('leaves a ready update to the card of Dagu Desktop', () => {
     window.daguDesktop = {

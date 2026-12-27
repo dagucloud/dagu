@@ -33,6 +33,12 @@ function updateApp() {
     .catch(() => {});
 }
 
+function tryAgain() {
+  void desktopBridge()
+    ?.showUpdate?.()
+    .catch(() => {});
+}
+
 function dismiss() {
   void desktopBridge()
     ?.dismissUpdate?.()
@@ -103,7 +109,7 @@ function Stage({ update }: { update: DesktopUpdate }) {
         >
           <p className="break-words">{update.message}</p>
           <div className="mt-3">
-            <Button size="sm" onClick={updateApp}>
+            <Button size="sm" onClick={tryAgain}>
               <I18nText text="Try again" />
             </Button>
           </div>

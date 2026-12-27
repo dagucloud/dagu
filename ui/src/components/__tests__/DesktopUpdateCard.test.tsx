@@ -6,6 +6,7 @@ import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
 import userEvent from '@/test/userEvent';
 
 const updateApp = vi.fn(() => Promise.resolve());
+const showUpdate = vi.fn(() => Promise.resolve());
 const dismissUpdate = vi.fn(() => Promise.resolve());
 let tell: (
   stage: DesktopUpdateStage,
@@ -15,6 +16,7 @@ let tell: (
 // Stands in for the bridge of the Dagu Desktop window.
 beforeEach(() => {
   updateApp.mockClear();
+  showUpdate.mockClear();
   dismissUpdate.mockClear();
   const listeners = new Set<() => void>();
   let update: DesktopUpdate | undefined;
@@ -22,6 +24,7 @@ beforeEach(() => {
     openEventSource: vi.fn(),
     openWebSocket: vi.fn(),
     updateApp,
+    showUpdate,
     dismissUpdate,
     get update() {
       return update;
@@ -120,13 +123,16 @@ describe('DesktopUpdateCard', () => {
     expect(updateApp).toHaveBeenCalledOnce();
   });
 
+  // An update may get ready as the user clicks, and updateApp would restart
+  // with it.
   it('says why an update failed and tries again', async () => {
     render(<DesktopUpdateCard />);
     tell({ stage: 'failed', message: 'Cannot reach the update server.' });
 
     expect(card()).toHaveTextContent('Cannot reach the update server.');
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(updateApp).toHaveBeenCalledOnce();
+    expect(showUpdate).toHaveBeenCalledOnce();
+    expect(updateApp).not.toHaveBeenCalled();
   });
 
   it('takes the up-to-date note away by itself', () => {

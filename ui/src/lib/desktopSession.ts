@@ -116,11 +116,13 @@ export interface DesktopBridge {
   /** Tells the app the language that the user picked, for its menus. */
   setLocale?(locale: string): Promise<void>;
   /**
-   * Updates the app as its menu does: it restarts with a downloaded update,
-   * or checks for one. The status tells how it goes; an app without
-   * followUpdate tells the user in a dialog.
+   * Restarts the app with a downloaded update, or checks for one. The
+   * status tells how it goes; an app without followUpdate tells the user in
+   * a dialog.
    */
   updateApp?(): Promise<void>;
+  /** Shows a downloaded update, or checks for one. It never restarts the app. */
+  showUpdate?(): Promise<void>;
   /** The status of the app's update, once the page follows it. */
   readonly update?: DesktopUpdate;
   /** Calls listener after each change of update. Returns its removal. */

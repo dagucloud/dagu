@@ -76,8 +76,6 @@ const OTHER_PORT: &str = "other-port";
 const DATA_FOLDER: &str = "data-folder";
 const LOGS: &str = "logs";
 const UPDATES: &str = "updates";
-#[cfg(target_os = "macos")]
-const SHOW_UPDATE: &str = "show-update";
 const PREVIOUS_RELEASE: &str = "previous-release";
 /// The folder of the data folder where Dagu journals a state migration.
 const MIGRATION_JOURNAL: &str = "migration";
@@ -486,7 +484,7 @@ pub(crate) fn app_menu(
                     &PredefinedMenuItem::about(app, Some(t("menu.about")), None)?,
                     &MenuItem::with_id(
                         app,
-                        SHOW_UPDATE,
+                        UPDATES,
                         t("tray.checkForUpdates"),
                         true,
                         None::<&str>,
@@ -815,9 +813,10 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
                     .map_err(|err| tf("error.openBrowser", &[("err", &err)]))?;
             }
         }
-        UPDATES | RESTART_TO_UPDATE => update(app)?,
-        #[cfg(target_os = "macos")]
-        SHOW_UPDATE => update::show(app),
+        // An update may have got ready since the menu opened, and only
+        // Restart to Update restarts the app.
+        UPDATES => update::show(app),
+        RESTART_TO_UPDATE => update(app)?,
         #[cfg(target_os = "linux")]
         SWITCH => show_registration(app, service::systemd::switch()?),
         #[cfg(target_os = "macos")]
@@ -837,9 +836,9 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Updates the app as the update item of the menu does: it restarts with a
-/// downloaded update, checks for one and shows what it finds, or opens the
-/// releases page where the app does not update itself.
+/// Updates the app: it restarts with a downloaded update, checks for one and
+/// shows what it finds, or opens the releases page where the app does not
+/// update itself.
 fn update(app: &AppHandle) -> Result<(), String> {
     match update::offer(app) {
         Offer::Restart(_) => update::restart(app),
@@ -855,8 +854,8 @@ fn update(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Updates the app as its menu does. A failure shows in a dialog, as from
-/// the menu.
+/// Updates the app as Restart to Update does. A failure shows in a dialog, as
+/// from the menu.
 pub(crate) fn update_app(app: &AppHandle) {
     if let Err(err) = update(app) {
         tell(app, err);
