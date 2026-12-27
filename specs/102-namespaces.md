@@ -643,10 +643,13 @@ to `/data/dag-namespaces` in `extraEnv`.
 | Warning | Reason |
 | --- | --- |
 | `<namespaces_dir>` and `<dags_dir>` are on different file systems | A container that mounts only `dags` loses the DAG files of all other namespaces when it is recreated. The Namespaces page also shows this warning |
-| `paths.queue_dir`, `paths.suspend_flags_dir` or `paths.proc_dir` is set | With namespaces, Dagu does not use these paths |
+| `paths.queue_dir`, `paths.suspend_flags_dir`, `paths.proc_dir` or `paths.event_store_dir` is set | With namespaces, Dagu does not use these paths |
 
-`paths.dag_state_dir`, `paths.webhooks_dir`, `paths.views_dir` and `paths.event_store_dir` have no use either.
-All seven only tell the migration where v2 kept the data.
+A Dagu Desktop profile records `paths.event_store_dir` even when nothing sets it, so the value of the profile
+causes no warning.
+
+`paths.dag_state_dir`, `paths.webhooks_dir` and `paths.views_dir` have no use either. All seven only tell the
+migration where v2 kept the data.
 
 ### Git sync
 

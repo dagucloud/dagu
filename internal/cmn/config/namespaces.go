@@ -293,6 +293,7 @@ func (c *Config) NamespaceWarnings() []string {
 		{"paths.queue_dir", c.Paths.Explicit.QueueDir},
 		{"paths.suspend_flags_dir", c.Paths.Explicit.SuspendFlagsDir},
 		{"paths.proc_dir", c.Paths.Explicit.ProcDir},
+		{"paths.event_store_dir", c.Paths.Explicit.EventStoreDir},
 	} {
 		if setting.set {
 			warnings = append(warnings, fmt.Sprintf(

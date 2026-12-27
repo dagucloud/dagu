@@ -183,7 +183,7 @@ func TestDiscoverySkipRoots(t *testing.T) {
 func TestNamespaceWarnings(t *testing.T) {
 	t.Parallel()
 
-	v2Paths := config.ExplicitPaths{QueueDir: true, SuspendFlagsDir: true, ProcDir: true}
+	v2Paths := config.ExplicitPaths{QueueDir: true, SuspendFlagsDir: true, ProcDir: true, EventStoreDir: true}
 
 	t.Run("SameFileSystem", func(t *testing.T) {
 		t.Parallel()
@@ -196,10 +196,11 @@ func TestNamespaceWarnings(t *testing.T) {
 		cfg.Paths.Explicit = v2Paths
 
 		warnings := cfg.NamespaceWarnings()
-		require.Len(t, warnings, 3)
+		require.Len(t, warnings, 4)
 		assert.Contains(t, warnings[0], "paths.queue_dir")
 		assert.Contains(t, warnings[1], "paths.suspend_flags_dir")
 		assert.Contains(t, warnings[2], "paths.proc_dir")
+		assert.Contains(t, warnings[3], "paths.event_store_dir")
 	})
 
 	t.Run("DifferentFileSystems", func(t *testing.T) {

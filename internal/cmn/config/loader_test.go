@@ -1714,6 +1714,7 @@ paths:
   dag_run_work_dir: "/custom/dag-run-work"
   queue_dir: "/custom/queue"
   proc_dir: "/custom/proc"
+  event_store_dir: "/custom/events"
 `)
 		assert.Equal(t, ExplicitPaths{
 			ArtifactDir:   true,
@@ -1721,6 +1722,7 @@ paths:
 			DAGRunWorkDir: true,
 			QueueDir:      true,
 			ProcDir:       true,
+			EventStoreDir: true,
 		}, cfg.Paths.Explicit)
 	})
 
@@ -1729,14 +1731,30 @@ paths:
 log_dir: "/legacy/logs"
 artifact_dir: "/legacy/artifacts"
 suspend_flags_dir: "/legacy/suspend"
+event_store_dir: "/legacy/events"
 `)
-		assert.Equal(t, ExplicitPaths{LogDir: true, ArtifactDir: true, SuspendFlagsDir: true}, cfg.Paths.Explicit)
+		assert.Equal(t, ExplicitPaths{LogDir: true, ArtifactDir: true, SuspendFlagsDir: true, EventStoreDir: true}, cfg.Paths.Explicit)
 	})
 
 	t.Run("Environment", func(t *testing.T) {
 		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_LOG_DIR": "/env/logs"})
 		assert.Equal(t, ExplicitPaths{LogDir: true}, cfg.Paths.Explicit)
 	})
+
+	t.Run("EmptyEventStoreDir", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+paths:
+  event_store_dir: ""
+`)
+		assert.Equal(t, ExplicitPaths{}, cfg.Paths.Explicit)
+	})
+
+	for _, name := range []string{"DAGU_EVENT_STORE_DIR", "DAGU__EVENT_STORE_DIR"} {
+		t.Run(name, func(t *testing.T) {
+			cfg := loadWithEnv(t, "# empty", map[string]string{name: "/env/events"})
+			assert.Equal(t, ExplicitPaths{EventStoreDir: true}, cfg.Paths.Explicit)
+		})
+	}
 }
 
 func TestLoad_WikiDirectoryCompatibility(t *testing.T) {
