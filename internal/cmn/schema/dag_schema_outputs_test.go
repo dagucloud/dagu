@@ -62,3 +62,28 @@ func TestDAGSchemaStepOutputDisplay(t *testing.T) {
 		})
 	}
 }
+
+func TestDAGSchemaStepOutputSchema(t *testing.T) {
+	t.Parallel()
+	resolved := mustResolveDAGSchema(t)
+	for _, tc := range []struct {
+		name        string
+		declaration string
+		valid       bool
+	}{
+		{"json", "{name: report, type: json, schema: {type: object}}", true},
+		{"string", "{name: tag, schema: {type: string}}", true},
+		{"path", "{name: artifact, path: artifact.txt, schema: {type: object}}", false},
+		{"not an object", "{name: report, type: json, schema: ./report.schema.json}", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := mustParseYAMLDocument(t, "steps:\n  - id: check\n    run: echo ok\n    outputs:\n      - "+tc.declaration+"\n")
+			err := resolved.Validate(doc)
+			if tc.valid {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
+}

@@ -473,6 +473,18 @@ func resolveOutputSchemaDeclaration(fieldName string, schemaDecl any) (map[strin
 	return cloneMap(schemaMap), nil
 }
 
+// schemaAllowsString reports whether the root of a schema accepts a string
+// by its type. A schema with no type can match any value.
+func schemaAllowsString(schema *jsonschema.Schema) bool {
+	switch {
+	case schema.Type != "":
+		return schema.Type == "string"
+	case len(schema.Types) > 0:
+		return slices.Contains(schema.Types, "string")
+	}
+	return true
+}
+
 func schemaDeclaresObject(root *jsonschema.Schema) bool {
 	return schemaDeclaresObjectResolved(root, root, map[*jsonschema.Schema]struct{}{}, false)
 }

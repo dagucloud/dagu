@@ -11127,7 +11127,7 @@
       "required": ["name"],
       "oneOf": [
         { "required": ["type"] },
-        { "required": ["path"] },
+        { "required": ["path"], "not": { "required": ["schema"] } },
         { "not": { "anyOf": [{ "required": ["type"] }, { "required": ["path"] }] } }
       ],
       "if": { "required": ["display"] },
@@ -11153,6 +11153,10 @@
           "type": "string",
           "enum": ["link"],
           "description": "Optional presentation hint for string value outputs. A complete, unmasked HTTP(S) URL can be displayed as a link."
+        },
+        "schema": {
+          "type": "object",
+          "description": "Inline JSON Schema the value must match. A json output is checked as its decoded value, a string output as the string. Not valid for path outputs."
         },
         "path": {
           "type": "string",

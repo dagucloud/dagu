@@ -421,3 +421,38 @@ steps:
 		})
 	}
 }
+
+func TestStepOutputSchema(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, fields, wantError string
+	}{
+		{"json object", "type: json\n        schema: {type: object, required: [passed]}", ""},
+		{"string pattern", "schema: {type: string, pattern: '^v[0-9]+$'}", ""},
+		{"string types", "schema: {type: [string, 'null']}", ""},
+		{"untyped string", "schema: {minLength: 1}", ""},
+		{"string as object", "schema: {type: object}", "schema of a string output must allow a string"},
+		{"string as number", "type: string\n        schema: {type: [number, integer]}", "schema of a string output must allow a string"},
+		{"path", "path: report.json\n        schema: {type: object}", "schema and path cannot be used together"},
+		{"reference", "schema: ./report.schema.json", "schema must be an inline JSON Schema object"},
+		{"invalid", "type: json\n        schema: {type: 3}", "invalid schema"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := spec.LoadYAML(t.Context(), []byte(`
+name: test
+steps:
+  - id: check
+    run: echo ok
+    outputs:
+      - name: report
+        `+tc.fields+"\n"), spec.WithoutEval())
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, dag.Steps[0].Outputs[0].Schema)
+		})
+	}
+}

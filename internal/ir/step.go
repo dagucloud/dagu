@@ -256,6 +256,9 @@ type StepOutputDeclaration struct {
 	// Display is a presentation hint for a string value output. It does not
 	// change the published value.
 	Display string `json:"display,omitempty"`
+	// Schema is an inline JSON Schema the value must match. A json output is
+	// checked as its decoded value, a string output as the string.
+	Schema map[string]any `json:"schema,omitempty"`
 	// Source names the channel that publishes the value. An empty source means
 	// the step writes the value to DAGU_OUTPUT_FILE.
 	Source string `json:"source,omitempty"`

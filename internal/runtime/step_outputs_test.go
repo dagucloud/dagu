@@ -214,6 +214,45 @@ func TestStepExecutorFailsOnInvalidJSONStepOutput(t *testing.T) {
 	require.Nil(t, node.State().StepOutputsValue)
 }
 
+// A value that does not match its schema fails the attempt and publishes no
+// output, and the error keeps the value out.
+func TestStepExecutorChecksDeclaredOutputSchema(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, wantError string
+	}{
+		{"match", "tag=v12\nreport={\"passed\":3,\"failed\":0}\n", ""},
+		{"json mismatch", "tag=v12\nreport={\"passed\":\"secret-value\"}\n", `step output "report" does not match its schema`},
+		{"string mismatch", "tag=secret-value\nreport={\"passed\":3,\"failed\":0}\n", `step output "tag" does not match its schema`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			executorType := registerDeclaredOutputExecutor(t, func(ctx context.Context, _ *declaredOutputExecutor) error {
+				return os.WriteFile(outputFilePathFromContext(t, ctx), []byte(tc.file), 0o600)
+			})
+			node := newDeclaredOutputNode(t, executorType, []ir.StepOutputDeclaration{
+				{Name: "tag", Type: ir.StepDeclaredOutputTypeString, Schema: map[string]any{
+					"type": "string", "pattern": "^v[0-9]+$",
+				}},
+				{Name: "report", Type: ir.StepDeclaredOutputTypeJSON, Schema: map[string]any{
+					"type":       "object",
+					"required":   []any{"passed", "failed"},
+					"properties": map[string]any{"passed": map[string]any{"type": "integer"}},
+				}},
+			})
+			ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log")
+
+			err := runtime.NewStepExecutor().Execute(ctx, node)
+			if tc.wantError == "" {
+				require.NoError(t, err)
+				require.NotNil(t, node.State().StepOutputsValue)
+				return
+			}
+			require.ErrorContains(t, err, tc.wantError)
+			require.NotContains(t, err.Error(), "secret-value")
+			require.Nil(t, node.State().StepOutputsValue)
+		})
+	}
+}
+
 func TestStepExecutorDoesNotPublishDeclaredOutputsFromFailedAttempt(t *testing.T) {
 	executorType := registerDeclaredOutputExecutor(t, func(ctx context.Context, _ *declaredOutputExecutor) error {
 		if err := os.WriteFile(outputFilePathFromContext(t, ctx), []byte("image_tag=v1.2.3\n"), 0o600); err != nil {
