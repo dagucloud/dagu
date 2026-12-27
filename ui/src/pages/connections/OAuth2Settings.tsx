@@ -41,7 +41,7 @@ export function OAuth2Settings({
   const { ts } = useI18n();
   const client = useClient();
   const isAdmin = useIsAdmin();
-  const { canManage } = useConnectionAccess(connection.workspace);
+  const { canManage } = useConnectionAccess();
   const canReadApps = useCanReadOAuthApps();
   const clientCredentials =
     connection.grant === ConnectionGrant.client_credentials;
@@ -90,7 +90,7 @@ export function OAuth2Settings({
       const { error: apiError } = await client.PATCH('/connections/{name}', {
         params: {
           path: { name: connection.name },
-          query: { workspace: connection.workspace, remoteNode: LOCAL_NODE },
+          query: { remoteNode: LOCAL_NODE },
         },
         // Scopes go only when they change, so a hosts-only edit never
         // rewrites them, nor rescopes a client credentials token.

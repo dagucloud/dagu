@@ -80,7 +80,7 @@ func TestConnectionEventsInNamespace(t *testing.T) {
 	c := &Context{Context: ctx, Config: cfg, serverStores: server, namespace: namespace.Namespace{Name: namespace.DefaultName},
 		connectionEvents: newEventService(ctx, cfg, eventDir(namespace.DefaultName))}
 	recorder := c.connectionStatusRecorder(eventstore.SourceServiceCoordinator)
-	for _, key := range []connection.Key{{Workspace: "ops", Name: "mail"}, {Name: "notify"}} {
+	for _, key := range []connection.Key{{Namespace: "ops", Name: "mail"}, {Name: "notify"}} {
 		recorder.Record(ctx, broker.StatusChange{Connection: key, ConnectionID: key.Name,
 			ConnectionFrom: connection.TokenStatusConnected, ConnectionTo: connection.TokenStatusNeedsReconnect})
 	}

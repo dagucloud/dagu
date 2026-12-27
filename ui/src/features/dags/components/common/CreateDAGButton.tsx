@@ -12,11 +12,6 @@ import React from 'react';
 import { DAGNameInputModal } from '../../../../components/DAGNameInputModal';
 import { AppBarContext } from '../../../../contexts/AppBarContext';
 import { useClient } from '../../../../hooks/api';
-import { defaultDAGSpec } from '../../../../lib/dagSpec';
-import {
-  sanitizeWorkspaceSelection,
-  WorkspaceKind,
-} from '../../../../lib/workspace';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nText } from '@/i18n/I18nText';
 
@@ -33,9 +28,6 @@ function CreateDAGButton({ label }: { label?: string } = {}) {
   const [error, setError] = React.useState<string | null>(null);
   const [isOpen, setIsOpen] = React.useState(false);
   const [isLoading, setIsLoading] = React.useState(false);
-  const workspaceSelection = sanitizeWorkspaceSelection(
-    appBarContext.workspaceSelection
-  );
 
   if (!canWrite) {
     return null;
@@ -57,14 +49,7 @@ function CreateDAGButton({ label }: { label?: string } = {}) {
             remoteNode: appBarContext.selectedRemoteNode || 'local',
           },
         },
-        body: {
-          name,
-          spec:
-            workspaceSelection.kind === WorkspaceKind.workspace &&
-            workspaceSelection.workspace
-              ? defaultDAGSpec(workspaceSelection.workspace)
-              : undefined,
-        },
+        body: { name },
       });
 
       if (error) {
@@ -95,10 +80,16 @@ function CreateDAGButton({ label }: { label?: string } = {}) {
           <I18nText text={label} />
         </Button>
       ) : (
-        <I18nProps><Button aria-label="Create new DAG" variant="primary" onClick={() => setIsOpen(true)}>
-          <Plus className="h-4 w-4" />
-          <I18nText text={"New"} />
-        </Button></I18nProps>
+        <I18nProps>
+          <Button
+            aria-label="Create new DAG"
+            variant="primary"
+            onClick={() => setIsOpen(true)}
+          >
+            <Plus className="h-4 w-4" />
+            <I18nText text={'New'} />
+          </Button>
+        </I18nProps>
       )}
 
       <DAGNameInputModal

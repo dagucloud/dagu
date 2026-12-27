@@ -50,8 +50,7 @@ function location(): string {
 function renderLink(path: string, state?: unknown, selected = 'default') {
   const selectNamespace = vi.fn();
   const value: NamespaceContextValue = {
-    enabled: true,
-    namespaces: [DEFAULT, INFRA],
+    namespaces: selected ? [DEFAULT, INFRA] : [],
     loaded: true,
     error: null,
     namespace: selected,
@@ -178,5 +177,15 @@ describe('NamespaceLinkSync', () => {
   it('leaves the address of a list page as it is', () => {
     renderLink('/dags?view=all&labels=nightly');
     expect(location()).toBe('/dags?view=all&labels=nightly');
+  });
+
+  it('ignores a link on a node that lists no namespaces', () => {
+    const { selectNamespace } = renderLink(
+      '/dags/etl?namespace=infra',
+      undefined,
+      ''
+    );
+    expect(selectNamespace).not.toHaveBeenCalled();
+    expect(showToast).not.toHaveBeenCalled();
   });
 });

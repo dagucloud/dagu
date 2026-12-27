@@ -108,7 +108,6 @@ function renderLayout(
             {namespaces ? (
               <NamespaceProvider
                 value={{
-                  enabled: true,
                   namespaces: [OPS, INFRA],
                   loaded: true,
                   error: null,

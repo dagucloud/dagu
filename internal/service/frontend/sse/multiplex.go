@@ -53,10 +53,11 @@ type StreamConfig struct {
 	WriteBufferSize   int
 	SlowClientTimeout time.Duration
 	// WatchScope, when set, is called when the first topic of a namespace
-	// scope opens, and the stop it returns when the last one closes. Calls
-	// for one scope never overlap. Once WatchScope returns, end may be
-	// called to close every topic of the scope: each subscriber gets a
-	// topic error carrying err and stops receiving the topic.
+	// scope, or of EveryNamespaceScope, opens, and the stop it returns when
+	// the last one closes. Calls for one scope never overlap. Once
+	// WatchScope returns, end may be called to close every topic of the
+	// scope: each subscriber gets a topic error carrying err and stops
+	// receiving the topic.
 	WatchScope func(scope string, end func(err error)) (stop func())
 	// RecheckStream, when set, checks at each heartbeat of a stream, and
 	// before its first snapshots are sent once reading them outlasted a
@@ -145,6 +146,10 @@ type streamScope struct {
 	// that could not resolve it.
 	err error
 }
+
+// EveryNamespaceScope is the scope of the topics that tell of every namespace
+// the subscriber can see, whatever namespace the stream serves.
+const EveryNamespaceScope = "*"
 
 // topicID returns the key of a topic among the topics of every scope. The
 // topics of the default scope keep their wire key; a scope's ID never
@@ -643,7 +648,7 @@ func (m *Multiplexer) applyMutation(ctx context.Context, session *streamSession,
 	addedTopics := make([]*multiplexTopic, 0, len(addsToApply))
 	addedTopicKeys := make(map[string]struct{}, len(addsToApply))
 	for _, parsed := range addsToApply {
-		topic, err := m.attachTopicToSession(session, session.scope.key, parsed)
+		topic, err := m.attachTopicToSession(session, parsed.scopeIn(session.scope.key), parsed)
 		if err != nil {
 			m.cleanupResolvedTopics(createdTopics, addedTopicKeys)
 			return mutationResult{}, err
@@ -797,7 +802,7 @@ func (m *Multiplexer) resolveTopicsForMutation(scope string, parsedTopics []Pars
 	resolved := make([]*multiplexTopic, 0, len(parsedTopics))
 	created := make([]*multiplexTopic, 0, len(parsedTopics))
 	for _, parsed := range parsedTopics {
-		topic, wasCreated, err := m.getOrCreateTopicForMutation(scope, parsed)
+		topic, wasCreated, err := m.getOrCreateTopicForMutation(parsed.scopeIn(scope), parsed)
 		if err != nil {
 			m.cleanupResolvedTopics(created, nil)
 			return nil, nil, err

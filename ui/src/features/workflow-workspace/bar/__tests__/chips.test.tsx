@@ -38,7 +38,7 @@ function answerWebhook(result: unknown) {
 }
 
 function renderChip(dag: ApiDAGDetails = scheduled) {
-  const element = <TriggerChip fileName="etl" dag={dag} workspaceName={null} />;
+  const element = <TriggerChip fileName="etl" dag={dag} />;
   return render(
     <SWRConfig value={{ provider: () => new Map() }}>
       <MemoryRouter initialEntries={['/dags/etl']}>

@@ -25,7 +25,7 @@ key was rejected is connected again. Its base URLs and auth forms stay.`,
 		Example: `  dagu connection rotate anthropic-main
   dagu connection rotate anthropic-main --key-stdin < key.txt`,
 		Args: cobra.ExactArgs(1),
-	}, []commandLineFlag{connectionKeyStdinFlag, connectionWorkspaceFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
+	}, []commandLineFlag{connectionKeyStdinFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
 		keyStdin, err := ctx.Command.Flags().GetBool(connectionKeyStdinFlag.name)
 		if err != nil {
 			return err

@@ -33,7 +33,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanExecuteForWorkspace: () => state.canExecute,
+  useCanExecute: () => state.canExecute,
 }));
 
 vi.mock('@/components/ui/simple-toast', () => ({
@@ -43,7 +43,6 @@ vi.mock('@/components/ui/simple-toast', () => ({
 import { DaguRunBlock, serializeRunParams } from '../DaguRunBlock';
 
 const foundLive = {
-  workspace: 'ops',
   remoteNode: 'local',
   registerRef: () => () => {},
   lookup: () => ({

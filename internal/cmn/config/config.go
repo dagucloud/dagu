@@ -58,9 +58,6 @@ type Config struct {
 	// coordinator.host, worker.coordinators, and each setting of
 	// SandboxConfig but deny_network.
 	Sources map[string]ValueSource
-	// WorkspaceAccessKeys lists the workspace access keys the configuration
-	// sets. v3.0 reads them as their namespace equivalents until v3.1.
-	WorkspaceAccessKeys []string
 	// ConnectionsEnabled turns connections on. It comes from the
 	// experimental_connections key and is on by default.
 	ConnectionsEnabled bool

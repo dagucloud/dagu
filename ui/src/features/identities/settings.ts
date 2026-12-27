@@ -120,7 +120,7 @@ const SCOPE_TEXTS: Record<
   },
   [ConnectionIdentityScope.namespace]: {
     label: 'One namespace',
-    hint: 'Trusts every DAG in the namespace, or in the workspace if namespaces are off.',
+    hint: 'Trusts every DAG in the namespace.',
   },
   [ConnectionIdentityScope.server]: {
     label: 'The whole server',

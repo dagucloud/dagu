@@ -140,21 +140,17 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 
 	// 6. The connection resolves in the run's namespace and is a model
 	// connection.
-	owner, ok := h.connectionOwner(ctx)
-	if !ok {
-		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q: the DAG's workspace labels name no single valid workspace", connName)
-	}
-	conn, err := h.connectionStore.Get(ctx, connection.Key{Workspace: owner, Name: connName})
+	conn, err := h.connectionStore.Get(ctx, connection.Key{Namespace: h.connectionNamespace(ctx), Name: connName})
 	switch {
 	case errors.Is(err, connection.ErrNotFound):
 		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q does not resolve in the run's namespace", connName)
 	case err != nil:
 		return nil, refuse(aigateway.ReasonConnectionUnavailable, "connection %q cannot be read", connName)
 	case !conn.Provider.HoldsModelKey():
-		namespace = conn.Workspace
+		namespace = conn.Namespace
 		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q is not a model connection", connName)
 	}
-	namespace = conn.Workspace
+	namespace = conn.Namespace
 
 	// The coordinator dials the provider, so a base URL that is local to its
 	// host is refused here too, whatever the worker checked before.
@@ -316,7 +312,7 @@ func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_Rela
 		}
 		var namespace string
 		if auth != nil {
-			namespace = auth.conn.Workspace
+			namespace = auth.conn.Namespace
 		}
 		h.modelGateway.AuditRefusal(ctx, subject, open.GetConnection(), namespace, open.GetMethod(), relayStatusFailure(err))
 		return err

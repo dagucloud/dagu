@@ -48,7 +48,6 @@ import {
 import { KeyDialog, RotateKeyDialog } from '../service-accounts/dialogs';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
-import { useNamespaces } from '@/contexts/NamespaceContext';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 
@@ -64,21 +63,9 @@ const ROLE_RANK: string[] = [
   UserRole.admin,
 ];
 
-/** The role access has in every scope, if any. */
+/** The role access has in every namespace, if any. */
 function serverRole(access: APIKeyAccess): UserRole | undefined {
-  return access.workspaceAccess.all ? access.role : undefined;
-}
-
-/** The role access has in a workspace, if any. */
-function workspaceRole(
-  access: APIKeyAccess,
-  workspace: string
-): UserRole | undefined {
-  return (
-    serverRole(access) ??
-    access.workspaceAccess.grants.find((grant) => grant.workspace === workspace)
-      ?.role
-  );
+  return access.role;
 }
 
 /** The role access has in a namespace: the higher of the server-wide role and the grant. */
@@ -108,15 +95,10 @@ function ranksBelow(role: UserRole, other: UserRole): boolean {
  * access in any order compares equal.
  */
 function accessSignature(access: APIKeyAccess): string {
-  const scopes = [
-    ...access.workspaceAccess.grants.map(
-      (grant) => `workspace:${grant.workspace}=${grant.role}`
-    ),
-    ...(access.namespaceGrants ?? []).map(
-      (grant) => `namespace:${grant.namespace}=${grant.role}`
-    ),
-  ].sort();
-  return [access.role, String(access.workspaceAccess.all), ...scopes].join('|');
+  const scopes = (access.namespaceGrants ?? [])
+    .map((grant) => `namespace:${grant.namespace}=${grant.role}`)
+    .sort();
+  return [access.role ?? '', ...scopes].join('|');
 }
 
 /** A scope a key reaches, with the role it runs with and its own role there. */
@@ -128,8 +110,8 @@ type ScopeAccess = {
 };
 
 /**
- * Lists the scopes that effective reaches: the server, then each workspace
- * and namespace, each with the key's own role there.
+ * Lists the scopes that effective reaches: the server, then each namespace,
+ * each with the key's own role there.
  */
 function scopesOf(own: APIKeyAccess, effective: APIKeyAccess): ScopeAccess[] {
   const scopes: ScopeAccess[] = [];
@@ -140,14 +122,6 @@ function scopesOf(own: APIKeyAccess, effective: APIKeyAccess): ScopeAccess[] {
       label: '',
       role: server,
       own: serverRole(own),
-    });
-  }
-  for (const grant of effective.workspaceAccess.grants) {
-    scopes.push({
-      key: `workspace:${grant.workspace}`,
-      label: grant.workspace,
-      role: grant.role,
-      own: workspaceRole(own, grant.workspace),
     });
   }
   for (const grant of effective.namespaceGrants ?? []) {
@@ -163,13 +137,12 @@ function scopesOf(own: APIKeyAccess, effective: APIKeyAccess): ScopeAccess[] {
 
 /**
  * Shows, when a user's key's effective access differs from its own, the
- * whole effective access: the server-wide role and every workspace and
- * namespace the key reaches, with its own role beside each one the owner
+ * whole effective access: the server-wide role and every namespace the key
+ * reaches, with its own role beside each one the owner
  * lowers. Shows nothing when the two are equal.
  */
 function OwnerLimit({ apiKey }: { apiKey: APIKey }): React.ReactElement | null {
   const { t } = useI18n();
-  const { enabled: namespacesOn } = useNamespaces();
   const effective = apiKey.effectiveAccess;
   if (!effective || accessSignature(effective) === accessSignature(apiKey)) {
     return null;
@@ -180,10 +153,7 @@ function OwnerLimit({ apiKey }: { apiKey: APIKey }): React.ReactElement | null {
       t('common.serverWideRole')
     ) : (
       <>
-        <I18nText
-          text={scope.key.startsWith('namespace:') ? 'Namespace' : 'Workspace'}
-        />{' '}
-        {scope.label}
+        <I18nText text="Namespace" /> {scope.label}
       </>
     );
   return (
@@ -194,9 +164,7 @@ function OwnerLimit({ apiKey }: { apiKey: APIKey }): React.ReactElement | null {
       </span>
       {scopes.length === 0 && (
         <span>
-          <I18nText
-            text={namespacesOn ? 'No namespace roles' : 'No workspace roles'}
-          />
+          <I18nText text="No namespace roles" />
         </span>
       )}
       {scopes.map((scope) => (
@@ -443,10 +411,7 @@ function APIKeysList() {
                     </div>
                   </TableCell>
                   <TableCell>
-                    <RoleBadge
-                      role={key.role}
-                      workspaceAccess={key.workspaceAccess}
-                    />
+                    <RoleBadge role={key.role} />
                     <OwnerLimit apiKey={key} />
                   </TableCell>
                   <TableCell>

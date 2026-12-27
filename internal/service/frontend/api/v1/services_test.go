@@ -94,7 +94,7 @@ func TestSchedulerPause_MutationRequiresAdminButReadDoesNot(t *testing.T) {
 		server.Client().Post("/api/v1/users", api.CreateUserRequest{
 			Username: u.username,
 			Password: u.password,
-			Role:     u.role,
+			Role:     new(u.role),
 		}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
 		resp := server.Client().Post("/api/v1/auth/login", api.LoginRequest{

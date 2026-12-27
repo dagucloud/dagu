@@ -59,7 +59,7 @@ vi.mock('@/contexts/RemoteNodeContext', () => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanExecuteForWorkspace: () => true,
+  useCanExecute: () => true,
 }));
 
 vi.mock('../../../hooks/useStepLogTail', () => ({

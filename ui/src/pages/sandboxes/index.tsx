@@ -105,7 +105,8 @@ export default function SandboxesPage(): React.ReactElement {
   const appBar = React.useContext(AppBarContext);
   const remoteNode = useScopedRemoteNode();
   const createSandbox = useCreateSandbox();
-  const { enabled: namespacesOn, namespace: selected } = useNamespaces();
+  const { namespace: selected } = useNamespaces();
+  const namespacesListed = selected !== '';
   const isAdmin = useIsAdmin();
   const rights = useSandboxRights();
   const [pending, setPending] = React.useState<PendingAction | null>(null);
@@ -155,7 +156,7 @@ export default function SandboxesPage(): React.ReactElement {
   };
 
   const rowsProps = {
-    namespacesOn,
+    namespacesListed,
     remoteNode,
     rights,
     multiHost: workers.length > 0,
@@ -168,7 +169,7 @@ export default function SandboxesPage(): React.ReactElement {
   let content: React.ReactNode;
   if (workers.length > 0) {
     content = (
-      <SandboxTable namespacesOn={namespacesOn}>
+      <SandboxTable namespacesListed={namespacesListed}>
         {hosts.map((host) => (
           <HostRows
             key={host.id}
@@ -201,7 +202,7 @@ export default function SandboxesPage(): React.ReactElement {
     content = supported ? <FirstSandbox /> : null;
   } else {
     content = (
-      <SandboxTable namespacesOn={namespacesOn}>
+      <SandboxTable namespacesListed={namespacesListed}>
         <TableBody>
           <SandboxRows sandboxes={sandboxes} host="" {...rowsProps} />
         </TableBody>
@@ -283,7 +284,7 @@ export default function SandboxesPage(): React.ReactElement {
       {content}
       <SignIns
         remoteNode={remoteNode}
-        namespace={namespacesOn ? selected : ''}
+        namespace={namespacesListed ? selected : ''}
         serverSupported={supported}
         serverReady={serverReady}
         workers={workers}
@@ -308,7 +309,7 @@ export default function SandboxesPage(): React.ReactElement {
           initial={{
             host: defaultHost(hosts, serverReady),
             name: '',
-            namespace: namespacesOn ? selected : '',
+            namespace: namespacesListed ? selected : '',
             image: '',
           }}
           remoteNode={remoteNode}
@@ -324,10 +325,10 @@ export default function SandboxesPage(): React.ReactElement {
 
 /** The table of sandboxes, whose bodies children give. */
 function SandboxTable({
-  namespacesOn,
+  namespacesListed,
   children,
 }: {
-  namespacesOn: boolean;
+  namespacesListed: boolean;
   children: React.ReactNode;
 }): React.ReactElement {
   const { ts } = useI18n();
@@ -337,7 +338,7 @@ function SandboxTable({
         <TableHeader>
           <TableRow>
             <TableHead>{ts('Name')}</TableHead>
-            {namespacesOn && <TableHead>{ts('Namespace')}</TableHead>}
+            {namespacesListed && <TableHead>{ts('Namespace')}</TableHead>}
             <TableHead className="w-[90px]">{ts('State')}</TableHead>
             <TableHead>{ts('Image')}</TableHead>
             <TableHead className="w-[80px] text-right">{ts('Size')}</TableHead>
@@ -356,7 +357,7 @@ function SandboxTable({
 
 /** What the rows of the sandboxes of each host share. */
 type RowsProps = {
-  namespacesOn: boolean;
+  namespacesListed: boolean;
   remoteNode: string;
   rights: (sandbox: Sandbox) => SandboxRights;
   /** Whether the page shows more than one host. */
@@ -407,7 +408,7 @@ function HostRows({
     void mutate();
     void readSettings();
   }, [reads, mutate, readSettings]);
-  const columns = props.namespacesOn ? 8 : 7;
+  const columns = props.namespacesListed ? 8 : 7;
   let body: React.ReactNode;
   if (!host.connected) {
     body = (
@@ -541,7 +542,7 @@ function SandboxRows({
   sandboxes,
   host,
   hostName,
-  namespacesOn,
+  namespacesListed,
   remoteNode,
   rights,
   multiHost,
@@ -559,7 +560,7 @@ function SandboxRows({
           key={`${pathNamespace(sandbox)}/${sandbox.name}`}
           sandbox={sandbox}
           host={host}
-          namespacesOn={namespacesOn}
+          namespacesListed={namespacesListed}
           remoteNode={remoteNode}
           rights={rights(sandbox)}
           onStop={() =>
@@ -577,7 +578,7 @@ function SandboxRows({
 function SandboxRow({
   sandbox,
   host,
-  namespacesOn,
+  namespacesListed,
   remoteNode,
   rights,
   onStop,
@@ -585,7 +586,7 @@ function SandboxRow({
 }: {
   sandbox: Sandbox;
   host: string;
-  namespacesOn: boolean;
+  namespacesListed: boolean;
   remoteNode: string;
   rights: SandboxRights;
   onStop: () => void;
@@ -602,14 +603,16 @@ function SandboxRow({
             aria-hidden="true"
           />
           <Link
-            to={sandboxPath(targetOf(sandbox, remoteNode, host, namespacesOn))}
+            to={sandboxPath(
+              targetOf(sandbox, remoteNode, host, namespacesListed)
+            )}
             className="break-words font-mono font-medium text-primary hover:underline"
           >
             {sandbox.name}
           </Link>
         </div>
       </TableCell>
-      {namespacesOn && (
+      {namespacesListed && (
         <TableCell className="whitespace-normal break-words text-muted-foreground">
           <div className="flex flex-wrap items-center gap-1.5">
             {sandbox.namespace}
@@ -637,7 +640,7 @@ function SandboxRow({
       <TableCell className="whitespace-normal">
         <SandboxUses
           sandbox={sandbox}
-          namespacesOn={namespacesOn}
+          namespacesListed={namespacesListed}
           remoteNode={remoteNode}
         />
       </TableCell>

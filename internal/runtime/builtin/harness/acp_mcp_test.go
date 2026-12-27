@@ -27,7 +27,7 @@ type docsConnections struct{ runtime.Connections }
 
 func (docsConnections) Connection(_ context.Context, name string) (*connection.Connection, error) {
 	if name == gatewayConnection {
-		return &connection.Connection{Workspace: "ops", Name: name, Provider: connection.ProviderMCP}, nil
+		return &connection.Connection{Namespace: "ops", Name: name, Provider: connection.ProviderMCP}, nil
 	}
 	return nil, connection.ErrNotFound
 }

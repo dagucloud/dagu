@@ -221,8 +221,8 @@ func TestDefaultNamespaceGitSync(t *testing.T) {
 func createNamespaceAPIKey(t *testing.T, base, admin, namespace, role string) string {
 	t.Helper()
 	code, body := post(t, base+"/api-keys", admin, fmt.Sprintf(
-		`{"name":"%[1]s-%[2]s","role":"viewer","allowedSurfaces":["rest_api"],"attributionClass":"service_account",`+
-			`"workspaceAccess":{"all":false,"grants":[]},"namespaceGrants":[{"namespace":%[1]q,"role":%[2]q}]}`,
+		`{"name":"%[1]s-%[2]s","allowedSurfaces":["rest_api"],"attributionClass":"service_account",`+
+			`"namespaceGrants":[{"namespace":%[1]q,"role":%[2]q}]}`,
 		namespace, role))
 	require.Equal(t, http.StatusCreated, code, body)
 	var created struct {

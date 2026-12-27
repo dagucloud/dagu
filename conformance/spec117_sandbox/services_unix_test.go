@@ -145,7 +145,7 @@ func (h sandboxHost) connectModel(t *testing.T, name, baseURL string) {
 		connection.ProtocolAnthropicMessages: {BaseURL: baseURL, Auth: connection.AuthXAPIKey},
 	}
 	conn, err := store.Create(t.Context(), &connection.Connection{
-		Workspace: namespace.DefaultName, Name: name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: namespace.DefaultName, Name: name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
 	})
 	require.NoError(t, err)

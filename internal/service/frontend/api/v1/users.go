@@ -34,7 +34,7 @@ func (a *API) ListUsers(ctx context.Context, _ api.ListUsersRequestObject) (api.
 		return nil, err
 	}
 	mapping := a.currentOIDCMapping()
-	workspaceSync := a.oidcWorkspaceSync(mapping)
+	namespaceAccessSync := a.oidcNamespaceAccessSync(mapping)
 
 	apiUsers := make([]api.User, len(users))
 	for i, user := range users {
@@ -42,9 +42,9 @@ func (a *API) ListUsers(ctx context.Context, _ api.ListUsersRequestObject) (api.
 	}
 	return api.ListUsers200JSONResponse{
 		Users:                           apiUsers,
-		OidcWorkspaceAccessSyncEnabled:  &workspaceSync,
+		OidcNamespaceAccessSyncEnabled:  &namespaceAccessSync,
 		ManagedRoleProviders:            a.managedProviders(a.oidcRoleSync(mapping)),
-		ManagedWorkspaceAccessProviders: a.managedProviders(workspaceSync),
+		ManagedNamespaceAccessProviders: a.managedProviders(namespaceAccessSync),
 	}, nil
 }
 
@@ -95,7 +95,7 @@ func (a *API) currentOIDCMapping() config.OIDCRoleMapping {
 	return a.config.Server.Auth.OIDC.RoleMapping
 }
 
-func (a *API) oidcWorkspaceSync(mapping config.OIDCRoleMapping) bool {
+func (a *API) oidcNamespaceAccessSync(mapping config.OIDCRoleMapping) bool {
 	return a.oidcSyncEnabled(mapping) && mapping.WorkspaceAccessPolicyActive()
 }
 
@@ -123,18 +123,13 @@ func (a *API) oidcSyncEnabled(mapping config.OIDCRoleMapping) bool {
 
 // requireLicensedAccess checks that, without an RBAC license, a user request
 // either leaves access as it is or makes the user an admin of every
-// workspace. A nil field leaves that part of access as it is.
-func (a *API) requireLicensedAccess(role *api.UserRole, access *api.WorkspaceAccess, grants *api.NamespaceGrants) error {
+// namespace. A nil role leaves the server-wide role as it is unless roleless
+// reports that the request leaves the user without one.
+func (a *API) requireLicensedAccess(role *api.UserRole, roleless bool, grants *api.NamespaceGrants) error {
 	if a.licenseManager != nil && a.licenseManager.Checker().IsFeatureEnabled(license.FeatureRBAC) {
 		return nil
 	}
-	if role == nil && access == nil && grants == nil {
-		return nil
-	}
-	if role == nil || *role != api.UserRoleAdmin {
-		return errRBACNotLicensed
-	}
-	if access != nil && !access.All {
+	if roleless || role != nil && *role != api.UserRoleAdmin {
 		return errRBACNotLicensed
 	}
 	if grants != nil && len(*grants) > 0 {
@@ -169,17 +164,13 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 	if err := readLegacyGrants(request.Body.ProjectGrants, &request.Body.NamespaceGrants); err != nil {
 		return nil, err
 	}
-	if err := a.requireLicensedAccess(&request.Body.Role, request.Body.WorkspaceAccess, request.Body.NamespaceGrants); err != nil {
+	if err := a.requireLicensedAccess(request.Body.Role, request.Body.Role == nil, request.Body.NamespaceGrants); err != nil {
 		return nil, err
 	}
 
-	role, err := auth.ParseRole(string(request.Body.Role))
+	role, workspaceAccess, err := storedAccess(request.Body.Role)
 	if err != nil {
-		return nil, &Error{
-			Code:       api.ErrorCodeBadRequest,
-			Message:    "Invalid role",
-			HTTPStatus: http.StatusBadRequest,
-		}
+		return nil, err
 	}
 	grants, err := a.userGrants(ctx)
 	if err != nil {
@@ -190,10 +181,6 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 		if namespaceGrants, err = grants.namespaceGrants(*request.Body.NamespaceGrants); err != nil {
 			return nil, err
 		}
-	}
-	workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, role, request.Body.WorkspaceAccess, len(namespaceGrants) > 0)
-	if err != nil {
-		return nil, err
 	}
 
 	// A namespace delete removes grants under the same lock, so no grant
@@ -245,7 +232,9 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 	createDetails := map[string]any{
 		"target_user_id":  user.ID,
 		"target_username": user.Username,
-		"role":            string(user.Role),
+	}
+	if role := apiServerRole(user.Role, user.WorkspaceAccess); role != nil {
+		createDetails["role"] = string(*role)
 	}
 	if named := grants.namedGrants(user.NamespaceGrants); named != nil {
 		createDetails["namespace_grants"] = named
@@ -306,7 +295,7 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 	if err := readLegacyGrants(request.Body.ProjectGrants, &request.Body.NamespaceGrants); err != nil {
 		return nil, err
 	}
-	if err := a.requireLicensedAccess(request.Body.Role, request.Body.WorkspaceAccess, request.Body.NamespaceGrants); err != nil {
+	if err := a.requireLicensedAccess(request.Body.Role, valueOf(request.Body.ClearRole), request.Body.NamespaceGrants); err != nil {
 		return nil, err
 	}
 
@@ -323,16 +312,8 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 	if request.Body.Username != nil {
 		input.Username = request.Body.Username
 	}
-	if request.Body.Role != nil {
-		role, err := auth.ParseRole(string(*request.Body.Role))
-		if err != nil {
-			return nil, &Error{
-				Code:       api.ErrorCodeBadRequest,
-				Message:    "Invalid role",
-				HTTPStatus: http.StatusBadRequest,
-			}
-		}
-		input.Role = &role
+	if input.Role, input.WorkspaceAccess, err = updatedAccess(request.Body.Role, request.Body.ClearRole); err != nil {
+		return nil, err
 	}
 	var currentUser *auth.User
 	loadCurrent := func() error {
@@ -366,33 +347,6 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 		}
 		keepFallback(namespaceGrants, currentUser.NamespaceGrants)
 		input.NamespaceGrants = &namespaceGrants
-	}
-	if request.Body.WorkspaceAccess != nil {
-		var roleForAccess auth.Role
-		if input.Role != nil {
-			roleForAccess = *input.Role
-		} else {
-			if err := loadCurrent(); err != nil {
-				return nil, err
-			}
-			roleForAccess = currentUser.Role
-		}
-		// A request that leaves the grants out keeps the user's own.
-		var hasNamespaceGrants bool
-		switch {
-		case input.NamespaceGrants != nil:
-			hasNamespaceGrants = len(*input.NamespaceGrants) > 0
-		case grants != nil:
-			if err := loadCurrent(); err != nil {
-				return nil, err
-			}
-			hasNamespaceGrants = len(currentUser.NamespaceGrants) > 0
-		}
-		workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, roleForAccess, request.Body.WorkspaceAccess, hasNamespaceGrants)
-		if err != nil {
-			return nil, err
-		}
-		input.WorkspaceAccess = workspaceAccess
 	}
 	if request.Body.IsDisabled != nil {
 		// Prevent self-disable
@@ -448,11 +402,11 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 	if input.Username != nil {
 		changes["username"] = *input.Username
 	}
-	if input.Role != nil {
+	if request.Body.Role != nil {
 		changes["role"] = string(*input.Role)
 	}
-	if input.WorkspaceAccess != nil {
-		changes["workspace_access"] = toAPIWorkspaceAccess(input.WorkspaceAccess)
+	if valueOf(request.Body.ClearRole) {
+		changes["clear_role"] = true
 	}
 	if input.NamespaceGrants != nil {
 		changes["namespace_grants"] = grants.namedGrants(*input.NamespaceGrants)

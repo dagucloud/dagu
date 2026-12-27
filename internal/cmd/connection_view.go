@@ -150,9 +150,9 @@ func printIdentityFields(out io.Writer, fields []api.ConnectionIdentityField) {
 func connectionListCommand() *cobra.Command {
 	return connectionCommand(&cobra.Command{
 		Use:   "list",
-		Short: "List the connections of a workspace with their account and status",
+		Short: "List the connections of a namespace with their account and status",
 		Args:  cobra.NoArgs,
-	}, []commandLineFlag{connectionWorkspaceFlag}, func(ctx *Context, c *connectionCLI, _ []string) error {
+	}, nil, func(ctx *Context, c *connectionCLI, _ []string) error {
 		return c.list(ctx)
 	})
 }
@@ -257,7 +257,7 @@ func connectionShowCommand() *cobra.Command {
 		Use:   "show <name>",
 		Short: "Show a connection's status, account, services, and scopes",
 		Args:  cobra.ExactArgs(1),
-	}, []commandLineFlag{connectionWorkspaceFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
+	}, nil, func(ctx *Context, c *connectionCLI, args []string) error {
 		return c.show(ctx, args[0])
 	})
 }
@@ -282,7 +282,7 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 		// provider trusts the server.
 		printLabeled(c.term.out, "", append([]labeledValue{
 			{"Name", conn.Name},
-			c.ownerRow(conn),
+			{"Namespace", conn.Namespace},
 			{"Provider", string(conn.Provider)},
 		}, identityRows(conn.Provider, conn.Identity)...))
 		return nil
@@ -299,7 +299,7 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 	}
 	printLabeled(c.term.out, "", []labeledValue{
 		{"Name", conn.Name},
-		c.ownerRow(conn),
+		{"Namespace", conn.Namespace},
 		{"Provider", string(conn.Provider)},
 		{"App", app},
 		{"Status", status},
@@ -321,21 +321,12 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 	return nil
 }
 
-// ownerRow labels the owner of conn: the namespace this CLI acts in, or the
-// workspace that holds conn.
-func (c *connectionCLI) ownerRow(conn *api.Connection) labeledValue {
-	if c.owner.namespace != "" {
-		return labeledValue{"Namespace", c.owner.namespace}
-	}
-	return labeledValue{"Workspace", conn.Workspace}
-}
-
 // showModel prints a model connection, which has no app, account, or
 // scopes, and says how to replace a rejected key.
 func (c *connectionCLI) showModel(conn *api.Connection, status string) {
 	printLabeled(c.term.out, "", append([]labeledValue{
 		{"Name", conn.Name},
-		c.ownerRow(conn),
+		{"Namespace", conn.Namespace},
 		{"Provider", string(conn.Provider)},
 		{"Status", status},
 	}, modelRows(conn)...))
@@ -352,7 +343,7 @@ func connectionToolsCommand() *cobra.Command {
 catalog that the server keeps. A catalog older than 10 minutes is listed
 again. Fails when a service's tools could not be listed.`,
 		Args: cobra.ExactArgs(1),
-	}, []commandLineFlag{connectionWorkspaceFlag, connectionServerFlag, connectionJSONFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
+	}, []commandLineFlag{connectionServerFlag, connectionJSONFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
 		server, err := ctx.StringParam(connectionServerFlag.name)
 		if err != nil {
 			return err
@@ -511,17 +502,12 @@ func printable(s string) string {
 	}, s)
 }
 
-// label names o in a message: its namespace, else its workspace, global
-// when --workspace names none.
+// label names o in a message.
 func (o connectionOwner) label() string {
-	switch {
-	case o.namespace != "":
-		return "namespace " + o.namespace
-	case o.workspace == "":
-		return "workspace global"
-	default:
-		return "workspace " + o.workspace
+	if o.namespace == "" {
+		return "the default namespace"
 	}
+	return "namespace " + o.namespace
 }
 
 // serviceList prints services as --services takes them.

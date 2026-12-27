@@ -424,7 +424,7 @@ func addDocs(t *testing.T, store connection.Store, url string) {
 	t.Helper()
 	ctx := context.Background()
 	docs, err := store.Create(ctx, &connection.Connection{
-		Workspace: namespace.DefaultName, Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic, Resource: url,
+		Namespace: namespace.DefaultName, Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic, Resource: url,
 	})
 	require.NoError(t, err)
 	_, err = store.UpdateTokenState(ctx, docs, func(st *connection.TokenState) error {

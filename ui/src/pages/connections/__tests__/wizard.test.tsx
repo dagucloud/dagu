@@ -86,7 +86,7 @@ vi.mock('@/hooks/api', async () => {
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ user: { role: mocks.role } }),
   useIsAdmin: () => mocks.role === UserRole.admin,
-  useCanWriteForWorkspace: () => true,
+  useCanWrite: () => true,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ authMode: 'builtin' }),
@@ -189,11 +189,10 @@ function renderPage() {
           {
             setTitle: vi.fn(),
             selectedRemoteNode: 'local',
-            workspaces: [{ id: 'w1', name: 'ops' }],
           } as never
         }
       >
-        <MemoryRouter initialEntries={['/connections?workspace=ops']}>
+        <MemoryRouter initialEntries={['/connections']}>
           <Routes>
             <Route path="/connections" element={<ConnectionsPage />} />
             <Route path="/connections/:name" element={<ConnectionPage />} />
@@ -279,7 +278,7 @@ describe('NewConnectionDialog', () => {
     ]);
     created({
       name: 'work',
-      workspace: 'ops',
+      namespace: 'ops',
       provider: ConnectionProviderName.google,
       app: 'agent-web',
       grant: ConnectionGrant.authorization_code,
@@ -425,11 +424,11 @@ describe('NewConnectionDialog', () => {
     ).toBeDisabled();
   });
 
-  it('flags a name the workspace already has', async () => {
+  it('flags a name the namespace already has', async () => {
     const user = userEvent.setup();
     routes([app({})]);
     mocks.routes['GET /connections'] = () => ({
-      connections: [{ name: 'work', workspace: 'ops' }],
+      connections: [{ name: 'work', namespace: 'ops' }],
     });
 
     renderPage();
@@ -448,7 +447,7 @@ describe('NewConnectionDialog', () => {
     ).toBeVisible();
     // The connection opens in a new tab, so the wizard and its page stay.
     const open = within(dialog).getByRole('link', { name: 'Open it' });
-    expect(open).toHaveAttribute('href', '/connections/work?workspace=ops');
+    expect(open).toHaveAttribute('href', '/connections/work');
     expect(open).toHaveAttribute('target', '_blank');
     expect(within(dialog).getByRole('button', { name: 'Next' })).toBeDisabled();
   });
@@ -534,7 +533,7 @@ async function fill(
 function createdConnectionRoute(grant: ConnectionGrant) {
   created({
     name: 'work',
-    workspace: 'ops',
+    namespace: 'ops',
     provider: ConnectionProviderName.oauth2,
     app: 'example',
     grant,
@@ -966,7 +965,7 @@ function mcpApp(overrides: Partial<OAuthApp> = {}): OAuthApp {
 function createdMCPRoute(): Connection {
   const record: Connection = {
     name: 'linear',
-    workspace: 'ops',
+    namespace: 'ops',
     provider: ConnectionProviderName.mcp,
     app: 'cimd-1',
     grant: ConnectionGrant.authorization_code,

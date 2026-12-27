@@ -13,8 +13,6 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 // ErrNotNamed refuses a token request for an identity that the run's DAG does
@@ -25,8 +23,7 @@ var ErrNotNamed = errors.New("the DAG does not name this identity")
 // set, its connections, and the records of the runs are. Every claim comes
 // from those.
 type Signer struct {
-	// Namespace is the name of the namespace. It is empty while namespaces
-	// are off, and each run then belongs to the workspace of its DAG's file.
+	// Namespace is the name of the namespace.
 	Namespace string
 	// DAGsDir is the DAG directory of the namespace.
 	DAGsDir string
@@ -47,8 +44,7 @@ type Signer struct {
 // Run is a run that a source mints tokens for.
 type Run struct {
 	// DAG is the DAG that the run recorded. Its IdentityFile, or else its
-	// SourceFile, decides the subject, and its IdentityWorkspace the
-	// namespace while namespaces are off.
+	// SourceFile, decides the subject.
 	DAG *ir.DAG
 	ID  string
 	// AttemptID is the attempt that uses the tokens. It may be empty until
@@ -199,10 +195,7 @@ func (s *signerSource) readRecords(ctx context.Context) (runRecords, error) {
 	if s.records != nil {
 		return *s.records, nil
 	}
-	namespaceName, dagRef, err := s.signer.DAGClaims(s.run.DAG)
-	if err != nil {
-		return runRecords{}, err
-	}
+	namespaceName, dagRef := s.signer.DAGClaims(s.run.DAG)
 	records := runRecords{namespace: namespaceName, dag: dagRef, rootRunID: s.run.ID}
 	records.rootDAG = records.dag
 	if root := s.run.Root; !root.Zero() && root.ID != s.run.ID {
@@ -217,44 +210,10 @@ func (s *signerSource) readRecords(ctx context.Context) (runRecords, error) {
 }
 
 // DAGClaims returns what the tokens of the runs of dag say about it: its
-// namespace, which is empty for the default one while namespaces are off, and
-// the DAG as a subject names it. Server.Subject tells whether a token can name
-// them.
-func (s *Signer) DAGClaims(dag *ir.DAG) (namespaceName string, ref DAGRef, err error) {
-	namespaceName, err = s.namespaceOf(dag)
-	if err != nil {
-		return "", DAGRef{}, err
-	}
-	return namespaceName, s.dagRef(dag), nil
-}
-
-// namespaceOf returns the namespace of a run of dag, or, while namespaces are
-// off, the workspace of its file, which is empty for a file without one. It
-// fails for a run whose own label names another workspace.
-func (s *Signer) namespaceOf(dag *ir.DAG) (string, error) {
-	if s.Namespace != "" {
-		return s.Namespace, nil
-	}
-	label, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
-	if state == workspace.WorkspaceLabelInvalid {
-		return "", errors.New("the DAG's workspace labels name no single valid workspace")
-	}
-	if dag.IdentityWorkspace == nil {
-		return "", errors.New("the run's record does not name the workspace of its DAG's file: start a new run")
-	}
-	owner := *dag.IdentityWorkspace
-	if state == workspace.WorkspaceLabelValid && label != owner {
-		return "", fmt.Errorf("the run has the label workspace=%s, but its identities are those of %s",
-			label, describeWorkspace(owner))
-	}
-	return owner, nil
-}
-
-func describeWorkspace(name string) string {
-	if name == "" {
-		return "DAGs without a workspace"
-	}
-	return fmt.Sprintf("the workspace %q", name)
+// namespace, and the DAG as a subject names it. Server.Subject tells whether a
+// token can name them.
+func (s *Signer) DAGClaims(dag *ir.DAG) (namespaceName string, ref DAGRef) {
+	return s.Namespace, s.dagRef(dag)
 }
 
 // dagRef names dag by the file that the run recorded for its code, so a run
@@ -269,7 +228,7 @@ func (s *Signer) target(ctx context.Context, namespaceName string, identity ir.I
 	if identity.Target != nil {
 		return identity.Target.WithDefaults(), nil
 	}
-	conn, err := s.Connection(ctx, connection.Key{Workspace: secret.NormalizeWorkspace(namespaceName), Name: identity.Connection})
+	conn, err := s.Connection(ctx, connection.Key{Namespace: namespaceName, Name: identity.Connection})
 	if err != nil {
 		return ir.IdentityTarget{}, err
 	}

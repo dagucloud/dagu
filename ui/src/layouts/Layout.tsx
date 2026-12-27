@@ -13,7 +13,6 @@ import { SchedulerPauseBanner } from '@/components/SchedulerPauseBanner';
 import { TranslationLoadBanner } from '@/components/TranslationLoadBanner';
 import { UpdateBanner } from '@/components/UpdateBanner';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useNamespaces } from '@/contexts/NamespaceContext';
 import {
   LayoutChromeProvider,
   useLayoutChromeState,
@@ -125,7 +124,6 @@ function Content({ navbarColor, children }: LayoutProps) {
   const urlLocation = useLocation();
   const location = useWorkflowOverlay()?.background ?? urlLocation;
   const { t } = useI18n();
-  const { enabled: namespacesOn } = useNamespaces();
   const {
     fullBleed,
     hideBreadcrumb,
@@ -311,7 +309,7 @@ function Content({ navbarColor, children }: LayoutProps) {
             >
               {config.title || 'Dagu'}
             </span>
-            {namespacesOn && <NamespaceSelector variant="header" />}
+            <NamespaceSelector variant="header" />
           </div>
           <div className="max-w-[45%] shrink-0">
             <LicenseBadge />

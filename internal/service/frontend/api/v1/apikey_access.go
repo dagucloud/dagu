@@ -211,8 +211,7 @@ func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 	apiKey.NamespaceGrants = m.namedGrants(key.NamespaceGrants)
 	if access := key.EffectiveAccess; access != nil {
 		apiKey.EffectiveAccess = &api.APIKeyAccess{
-			Role:            api.UserRole(access.Role),
-			WorkspaceAccess: toAPIWorkspaceAccess(access.WorkspaceAccess),
+			Role:            apiServerRole(access.Role, access.WorkspaceAccess),
 			NamespaceGrants: m.namedGrants(access.NamespaceGrants),
 		}
 	}
@@ -235,19 +234,55 @@ func (m *apiKeyManager) namedGrants(namespaceGrants []auth.NamespaceGrant) *api.
 	return &grants
 }
 
-// parseAPIKeyWorkspaceAccess parses the workspace access of a key. A key
-// with namespace grants may be limited to no workspace, which leaves it no
-// server-wide role; the auth service checks the rest of that case.
-func (a *API) parseAPIKeyWorkspaceAccess(
-	ctx context.Context,
-	role auth.Role,
-	access *api.WorkspaceAccess,
-	hasNamespaceGrants bool,
-) (*auth.WorkspaceAccess, error) {
-	if hasNamespaceGrants && access != nil && !access.All && len(access.Grants) == 0 {
-		return &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}, nil
+// storedAccess returns the role and workspace access that store the
+// server-wide role of a user or key. A nil role stores no server-wide role,
+// which leaves the account the roles of its namespace grants alone; the auth
+// service refuses such an account without grants.
+func storedAccess(role *api.UserRole) (auth.Role, *auth.WorkspaceAccess, error) {
+	if role == nil {
+		return auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}, nil
 	}
-	return a.parseAndValidateWorkspaceAccess(ctx, role, access)
+	parsed, err := auth.ParseRole(string(*role))
+	if err != nil {
+		return auth.RoleNone, nil, &Error{
+			Code:       api.ErrorCodeBadRequest,
+			Message:    "Invalid role",
+			HTTPStatus: http.StatusBadRequest,
+		}
+	}
+	return parsed, auth.AllWorkspaceAccess(), nil
+}
+
+// updatedAccess returns the role and workspace access that an update with
+// role and clearRole stores, or nil ones when it leaves the server-wide role
+// as it is.
+func updatedAccess(role *api.UserRole, clearRole *bool) (*auth.Role, *auth.WorkspaceAccess, error) {
+	clearing := valueOf(clearRole)
+	if role != nil && clearing {
+		return nil, nil, &Error{
+			Code:       api.ErrorCodeBadRequest,
+			Message:    "role and clearRole cannot be sent together",
+			HTTPStatus: http.StatusBadRequest,
+		}
+	}
+	if role == nil && !clearing {
+		return nil, nil, nil
+	}
+	stored, access, err := storedAccess(role)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &stored, access, nil
+}
+
+// apiServerRole returns the server-wide role of a user or key with the
+// stored role and workspace access, or nil when it has none.
+func apiServerRole(role auth.Role, access *auth.WorkspaceAccess) *api.UserRole {
+	serverRole := auth.ServerRole(role, access)
+	if !serverRole.IsSet() {
+		return nil
+	}
+	return ptrOf(api.UserRole(serverRole))
 }
 
 func badNamespaceGrantError(message string) *Error {
@@ -270,6 +305,6 @@ func apiKeyNotFoundError() *Error {
 // admin may create or change.
 var errAPIKeyNeedsAdmin = &Error{
 	Code:       api.ErrorCodeForbidden,
-	Message:    "Only an admin can manage an API key with a server-wide role, a workspace grant, a grant on a namespace the caller does not manage, or another user as owner",
+	Message:    "Only an admin can manage an API key with a server-wide role, a grant on a namespace the caller does not manage, or another user as owner",
 	HTTPStatus: http.StatusForbidden,
 }

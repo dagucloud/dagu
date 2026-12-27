@@ -618,7 +618,7 @@ func (f *unitsFixture) openUnit(_ context.Context, p namespace.Namespace, stores
 	}
 	unit, err := f.process.newUnit(f.cfg, p, stores, Dependencies{
 		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
-			false, baseConfig, "", readerOpts...),
+			false, baseConfig, readerOpts...),
 		DAGRunManager:       runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, f.cfg),
 		DAGRepository:       stores.DAGRepository,
 		DAGRunRepository:    stores.DAGRunRepository,
@@ -897,7 +897,7 @@ func TestUnitReadsItsNamespacesDistributedState(t *testing.T) {
 	baseConfig := stores.BaseConfig()
 	unit, err := process.newUnit(cfg, weather, stores, Dependencies{
 		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
-			false, baseConfig, ""),
+			false, baseConfig),
 		DAGRunManager:     runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg),
 		DAGRepository:     stores.DAGRepository,
 		DAGRunRepository:  stores.DAGRunRepository,
@@ -948,7 +948,7 @@ func newLeasedUnit(t *testing.T, lock dirlock.DirLock) (*Scheduler, *mockStateSt
 	baseConfig := stores.BaseConfig()
 	unit, err := process.newUnit(cfg, weather, stores, Dependencies{
 		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
-			false, baseConfig, ""),
+			false, baseConfig),
 		DAGRunManager:       runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg),
 		DAGRepository:       stores.DAGRepository,
 		DAGRunRepository:    stores.DAGRunRepository,

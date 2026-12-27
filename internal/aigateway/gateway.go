@@ -200,7 +200,7 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 	start := time.Now()
 	record := auditRecord{
 		RunID: req.RunID, DAGName: req.DAGName, StepName: req.StepName, WorkerID: req.WorkerID,
-		Connection: req.Connection.Name, Namespace: req.Connection.Workspace, Method: req.Method, started: start,
+		Connection: req.Connection.Name, Namespace: req.Connection.Namespace, Method: req.Method, started: start,
 	}
 	defer func() {
 		record.DurationMs = time.Since(start).Milliseconds()

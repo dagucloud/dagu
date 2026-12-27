@@ -79,14 +79,15 @@ func (a *API) ListWikiPages(ctx context.Context, request api.ListWikiPagesReques
 	}
 	a.workspaceWikiMu.RLock()
 	defer a.workspaceWikiMu.RUnlock()
-	workspaceName, visibility, err := a.wikiReadScopeForParams(ctx, request.Params.Workspace)
+	visibility, err := a.wikiWorkspaceVisibility(ctx)
 	if err != nil {
 		return nil, err
 	}
 	visiblePrefix := string(valueOf(request.Params.Prefix))
-	pathPrefix, err := scopedWikiPageListPrefix(workspaceName, visiblePrefix)
-	if err != nil {
-		return nil, err
+	if visiblePrefix != "" {
+		if err := validateWikiPagePath(visiblePrefix); err != nil {
+			return nil, err
+		}
 	}
 
 	sortField, sortOrder := wikiSortParams(request.Params.Sort, request.Params.Order)
@@ -96,7 +97,7 @@ func (a *API) ListWikiPages(ctx context.Context, request api.ListWikiPagesReques
 		PerPage:          valueOf(request.Params.PerPage),
 		Sort:             sortField,
 		Order:            sortOrder,
-		PathPrefix:       pathPrefix,
+		PathPrefix:       visiblePrefix,
 		Tags:             valueOf(request.Params.Tags),
 		ExcludePathRoots: visibility.excludedPathRoots(),
 	}
@@ -113,9 +114,7 @@ func (a *API) ListWikiPages(ctx context.Context, request api.ListWikiPagesReques
 		items := make([]api.WikiPageMetadataResponse, 0, len(result.Items))
 		for _, m := range result.Items {
 			m.ID = visibleWikiPageListPath(visiblePrefix, m.ID)
-			item := toWikiPageMetadataResponse(m)
-			item.Workspace = wikiWorkspaceValue(workspaceName, m.ID, visibility, false)
-			items = append(items, item)
+			items = append(items, toWikiPageMetadataResponse(m))
 		}
 
 		return api.ListWikiPages200JSONResponse{
@@ -133,7 +132,7 @@ func (a *API) ListWikiPages(ctx context.Context, request api.ListWikiPagesReques
 	tree := make([]api.WikiPageTreeNodeResponse, 0, len(result.Items))
 	for _, node := range result.Items {
 		restoreWikiTreePrefix(node, visiblePrefix)
-		tree = append(tree, toWikiPageTreeResponseWithWorkspace(node, workspaceName, visibility))
+		tree = append(tree, toWikiPageTreeResponse(node))
 	}
 
 	return api.ListWikiPages200JSONResponse{
@@ -152,16 +151,12 @@ func (a *API) CreateWikiPage(ctx context.Context, request api.CreateWikiPageRequ
 	if request.Body == nil {
 		return nil, ErrInvalidRequestBody
 	}
-	workspaceName, err := wikiMutationScopeForParams(request.Params.Workspace)
-	if err != nil {
-		return nil, err
-	}
-	if err := a.requireDAGWriteForWorkspace(ctx, workspaceName); err != nil {
+	if err := a.requireDAGWriteForWorkspace(ctx, ""); err != nil {
 		return nil, err
 	}
 
 	id := request.Body.Id
-	scopedID, err := a.scopedWikiPageMutationPath(ctx, workspaceName, id)
+	scopedID, err := a.wikiPageMutationPath(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -178,8 +173,7 @@ func (a *API) CreateWikiPage(ctx context.Context, request api.CreateWikiPageRequ
 	}
 
 	a.logWikiAudit(ctx, auditActionWikiPageCreate, map[string]any{
-		"doc_id":    id,
-		"workspace": workspaceName,
+		"doc_id": id,
 	})
 	a.notifyWikiMutation()
 
@@ -194,56 +188,47 @@ func (a *API) GetWikiPage(ctx context.Context, request api.GetWikiPageRequestObj
 	}
 	a.workspaceWikiMu.RLock()
 	defer a.workspaceWikiMu.RUnlock()
-	workspaceName, visibility, err := a.wikiPointReadScopeForParams(ctx, request.Params.Workspace)
+	visibility, err := a.wikiPointReadVisibility(ctx)
 	if err != nil {
 		return nil, err
 	}
-	pageID, err := scopedWikiPagePath(workspaceName, request.Params.Path)
-	if err != nil {
+	if err := validateWikiPagePath(request.Params.Path); err != nil {
 		return nil, err
 	}
-	page, err := a.wikiStore.Get(ctx, pageID)
+	page, err := a.wikiStore.Get(ctx, request.Params.Path)
 	if err != nil {
 		if errors.Is(err, wiki.ErrPageNotFound) {
 			return nil, errWikiPageNotFound
 		}
 		return nil, internalError(err)
 	}
-	if workspaceName == "" && !visibility.all {
-		if !visibility.visible(page.ID) {
-			return nil, errWikiPageNotFound
-		}
+	if !visibility.visible(page.ID) {
+		return nil, errWikiPageNotFound
 	}
-	rawID := page.ID
-	page.ID = visibleWikiPagePath(workspaceName, page.ID)
-	resp := toWikiPageResponse(page)
-	resp.Workspace = wikiWorkspaceValue(workspaceName, rawID, visibility, false)
-
-	return api.GetWikiPage200JSONResponse(resp), nil
+	return api.GetWikiPage200JSONResponse(toWikiPageResponse(page)), nil
 }
 
 // wikiPointReadScopedID resolves and authorizes a page path for point reads,
 // returning the stored ID after verifying the Wiki page exists and is visible.
-func (a *API) wikiPointReadScopedID(ctx context.Context, workspaceParam *api.Workspace, path string) (string, error) {
-	workspaceName, visibility, err := a.wikiPointReadScopeForParams(ctx, workspaceParam)
+func (a *API) wikiPointReadScopedID(ctx context.Context, path string) (string, error) {
+	visibility, err := a.wikiPointReadVisibility(ctx)
 	if err != nil {
 		return "", err
 	}
-	pageID, err := scopedWikiPagePath(workspaceName, path)
-	if err != nil {
+	if err := validateWikiPagePath(path); err != nil {
 		return "", err
 	}
-	page, err := a.wikiStore.Get(ctx, pageID)
+	page, err := a.wikiStore.Get(ctx, path)
 	if err != nil {
 		if errors.Is(err, wiki.ErrPageNotFound) {
 			return "", errWikiPageNotFound
 		}
 		return "", internalError(err)
 	}
-	if workspaceName == "" && !visibility.all && !visibility.visible(page.ID) {
+	if !visibility.visible(page.ID) {
 		return "", errWikiPageNotFound
 	}
-	return pageID, nil
+	return path, nil
 }
 
 // ListWikiPageRevisions returns stored prior versions of a Wiki page.
@@ -253,7 +238,7 @@ func (a *API) ListWikiPageRevisions(ctx context.Context, request api.ListWikiPag
 	}
 	a.workspaceWikiMu.RLock()
 	defer a.workspaceWikiMu.RUnlock()
-	pageID, err := a.wikiPointReadScopedID(ctx, request.Params.Workspace, request.Params.Path)
+	pageID, err := a.wikiPointReadScopedID(ctx, request.Params.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +265,7 @@ func (a *API) GetWikiPageRevision(ctx context.Context, request api.GetWikiPageRe
 	}
 	a.workspaceWikiMu.RLock()
 	defer a.workspaceWikiMu.RUnlock()
-	pageID, err := a.wikiPointReadScopedID(ctx, request.Params.Workspace, request.Params.Path)
+	pageID, err := a.wikiPointReadScopedID(ctx, request.Params.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -311,11 +296,7 @@ func (a *API) UploadWikiPageAttachment(ctx context.Context, request api.UploadWi
 	if request.Body == nil {
 		return nil, ErrInvalidRequestBody
 	}
-	workspaceName, err := wikiMutationScopeForParams(request.Params.Workspace)
-	if err != nil {
-		return nil, err
-	}
-	if err := a.requireDAGWriteForWorkspace(ctx, workspaceName); err != nil {
+	if err := a.requireDAGWriteForWorkspace(ctx, ""); err != nil {
 		return nil, err
 	}
 	if err := wiki.ValidateAttachmentName(request.Params.Name); err != nil {
@@ -325,8 +306,8 @@ func (a *API) UploadWikiPageAttachment(ctx context.Context, request api.UploadWi
 			HTTPStatus: http.StatusBadRequest,
 		}
 	}
-	pageID, err := scopedWikiPagePath(workspaceName, request.Params.Path)
-	if err != nil {
+	pageID := request.Params.Path
+	if err := validateWikiPagePath(pageID); err != nil {
 		return nil, err
 	}
 
@@ -363,10 +344,9 @@ func (a *API) UploadWikiPageAttachment(ctx context.Context, request api.UploadWi
 	}
 
 	a.logWikiAudit(ctx, auditActionWikiPageAttachmentUpload, map[string]any{
-		"workspace": workspaceName,
-		"path":      request.Params.Path,
-		"name":      attachment.Name,
-		"size":      attachment.Size,
+		"path": request.Params.Path,
+		"name": attachment.Name,
+		"size": attachment.Size,
 	})
 
 	return api.UploadWikiPageAttachment201JSONResponse(api.WikiPageAttachmentResponse{
@@ -382,7 +362,7 @@ func (a *API) DownloadWikiPageAttachment(ctx context.Context, request api.Downlo
 	}
 	a.workspaceWikiMu.RLock()
 	defer a.workspaceWikiMu.RUnlock()
-	pageID, err := a.wikiPointReadScopedID(ctx, request.Params.Workspace, request.Params.Path)
+	pageID, err := a.wikiPointReadScopedID(ctx, request.Params.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -410,7 +390,7 @@ func (a *API) ListWikiPageBacklinks(ctx context.Context, request api.ListWikiPag
 	}
 	a.workspaceWikiMu.RLock()
 	defer a.workspaceWikiMu.RUnlock()
-	workspaceName, visibility, err := a.wikiPointReadScopeForParams(ctx, request.Params.Workspace)
+	visibility, err := a.wikiPointReadVisibility(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -419,37 +399,24 @@ func (a *API) ListWikiPageBacklinks(ctx context.Context, request api.ListWikiPag
 	if target == "" {
 		return api.ListWikiPageBacklinks200JSONResponse{Items: items}, nil
 	}
-	// Targets without a scheme are Wiki page paths scoped to the workspace;
-	// scheme-prefixed targets (dag:name) are matched verbatim.
+	// Targets without a scheme are Wiki page paths; scheme-prefixed targets
+	// (dag:name) are matched verbatim.
 	if !strings.Contains(target, ":") {
 		if err := validateWikiPagePath(target); err != nil {
 			return nil, err
 		}
-		target, err = scopedWikiPagePath(workspaceName, target)
-		if err != nil {
-			return nil, err
-		}
 	}
 
-	results, err := a.wikiStore.Backlinks(ctx, target, workspaceName)
+	results, err := a.wikiStore.Backlinks(ctx, target, "")
 	if err != nil {
 		logger.Error(ctx, "Failed to list page backlinks", tag.Error(err))
 		return nil, internalError(err)
 	}
 	for _, m := range results {
-		rawID := m.ID
-		if workspaceName != "" {
-			prefix := workspaceName + "/"
-			if !strings.HasPrefix(m.ID, prefix) {
-				continue
-			}
-			m.ID = strings.TrimPrefix(m.ID, prefix)
-		} else if !visibility.all && !visibility.visible(m.ID) {
+		if !visibility.visible(m.ID) {
 			continue
 		}
-		item := toWikiPageMetadataResponse(m)
-		item.Workspace = wikiWorkspaceValue(workspaceName, rawID, visibility, false)
-		items = append(items, item)
+		items = append(items, toWikiPageMetadataResponse(m))
 	}
 	return api.ListWikiPageBacklinks200JSONResponse{Items: items}, nil
 }
@@ -466,7 +433,7 @@ func (a *API) SearchWikiPages(ctx context.Context, request api.SearchWikiPagesRe
 	if err != nil {
 		return nil, err
 	}
-	workspaceName, visibility, err := a.wikiReadScopeForParams(ctx, request.Params.Workspace)
+	visibility, err := a.wikiWorkspaceVisibility(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -479,14 +446,7 @@ func (a *API) SearchWikiPages(ctx context.Context, request api.SearchWikiPagesRe
 
 	items := make([]api.WikiPageSearchResultItem, 0, len(results))
 	for _, r := range results {
-		rawID := r.ID
-		if workspaceName != "" {
-			prefix := workspaceName + "/"
-			if !strings.HasPrefix(r.ID, prefix) {
-				continue
-			}
-			r.ID = strings.TrimPrefix(r.ID, prefix)
-		} else if !visibility.visible(r.ID) {
+		if !visibility.visible(r.ID) {
 			continue
 		}
 		item := api.WikiPageSearchResultItem{
@@ -494,7 +454,6 @@ func (a *API) SearchWikiPages(ctx context.Context, request api.SearchWikiPagesRe
 			Title:       r.Title,
 			Description: r.Description,
 			Tags:        wikiPageTagsValue(r.Tags),
-			Workspace:   wikiWorkspaceValue(workspaceName, rawID, visibility, false),
 		}
 		if r.MatchCount > 0 {
 			item.MatchCount = ptrOf(r.MatchCount)
@@ -531,14 +490,10 @@ func (a *API) UpdateWikiPage(ctx context.Context, request api.UpdateWikiPageRequ
 	if request.Body == nil {
 		return nil, ErrInvalidRequestBody
 	}
-	workspaceName, err := wikiMutationScopeForParams(request.Params.Workspace)
-	if err != nil {
+	if err := a.requireDAGWriteForWorkspace(ctx, ""); err != nil {
 		return nil, err
 	}
-	if err := a.requireDAGWriteForWorkspace(ctx, workspaceName); err != nil {
-		return nil, err
-	}
-	pageID, err := a.scopedWikiPageMutationPath(ctx, workspaceName, request.Params.Path)
+	pageID, err := a.wikiPageMutationPath(ctx, request.Params.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -554,8 +509,7 @@ func (a *API) UpdateWikiPage(ctx context.Context, request api.UpdateWikiPageRequ
 	}
 
 	a.logWikiAudit(ctx, auditActionWikiPageUpdate, map[string]any{
-		"doc_id":    request.Params.Path,
-		"workspace": workspaceName,
+		"doc_id": request.Params.Path,
 	})
 	a.notifyWikiMutation()
 
@@ -570,14 +524,10 @@ func (a *API) DeleteWikiPage(ctx context.Context, request api.DeleteWikiPageRequ
 	}
 	a.workspaceWikiMu.Lock()
 	defer a.workspaceWikiMu.Unlock()
-	workspaceName, err := wikiMutationScopeForParams(request.Params.Workspace)
-	if err != nil {
+	if err := a.requireDAGWriteForWorkspace(ctx, ""); err != nil {
 		return nil, err
 	}
-	if err := a.requireDAGWriteForWorkspace(ctx, workspaceName); err != nil {
-		return nil, err
-	}
-	pageID, err := a.scopedWikiPageMutationPath(ctx, workspaceName, request.Params.Path)
+	pageID, err := a.wikiPageMutationPath(ctx, request.Params.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -594,8 +544,7 @@ func (a *API) DeleteWikiPage(ctx context.Context, request api.DeleteWikiPageRequ
 	}
 
 	a.logWikiAudit(ctx, auditActionWikiPageDelete, map[string]any{
-		"doc_id":    request.Params.Path,
-		"workspace": workspaceName,
+		"doc_id": request.Params.Path,
 	})
 	a.notifyWikiMutation()
 
@@ -612,18 +561,14 @@ func (a *API) RenameWikiPage(ctx context.Context, request api.RenameWikiPageRequ
 	if request.Body == nil {
 		return nil, ErrInvalidRequestBody
 	}
-	workspaceName, err := wikiMutationScopeForParams(request.Params.Workspace)
+	if err := a.requireDAGWriteForWorkspace(ctx, ""); err != nil {
+		return nil, err
+	}
+	oldPath, err := a.wikiPageMutationPath(ctx, request.Params.Path)
 	if err != nil {
 		return nil, err
 	}
-	if err := a.requireDAGWriteForWorkspace(ctx, workspaceName); err != nil {
-		return nil, err
-	}
-	oldPath, err := a.scopedWikiPageMutationPath(ctx, workspaceName, request.Params.Path)
-	if err != nil {
-		return nil, err
-	}
-	newPath, err := a.scopedWikiPageMutationPath(ctx, workspaceName, request.Body.NewPath)
+	newPath, err := a.wikiPageMutationPath(ctx, request.Body.NewPath)
 	if err != nil {
 		return nil, err
 	}
@@ -643,9 +588,8 @@ func (a *API) RenameWikiPage(ctx context.Context, request api.RenameWikiPageRequ
 	}
 
 	a.logWikiAudit(ctx, auditActionWikiPageRename, map[string]any{
-		"old_path":  request.Params.Path,
-		"new_path":  request.Body.NewPath,
-		"workspace": workspaceName,
+		"old_path": request.Params.Path,
+		"new_path": request.Body.NewPath,
 	})
 	a.notifyWikiMutation()
 
@@ -674,16 +618,12 @@ func (a *API) DeleteWikiPageBatch(ctx context.Context, request api.DeleteWikiPag
 			HTTPStatus: http.StatusBadRequest,
 		}
 	}
-	workspaceName, err := wikiMutationScopeForParams(request.Params.Workspace)
-	if err != nil {
-		return nil, err
-	}
-	if err := a.requireDAGWriteForWorkspace(ctx, workspaceName); err != nil {
+	if err := a.requireDAGWriteForWorkspace(ctx, ""); err != nil {
 		return nil, err
 	}
 	scopedPaths := make([]string, 0, len(request.Body.Paths))
 	for _, p := range request.Body.Paths {
-		scoped, err := a.scopedWikiPageMutationPath(ctx, workspaceName, p)
+		scoped, err := a.wikiPageMutationPath(ctx, p)
 		if err != nil {
 			return nil, err
 		}
@@ -699,18 +639,16 @@ func (a *API) DeleteWikiPageBatch(ctx context.Context, request api.DeleteWikiPag
 	visibleDeleted := make([]string, 0, len(deleted))
 	auditCtx := a.wikiAuditContext(ctx)
 	for _, id := range deleted {
-		visibleID := visibleWikiPagePath(workspaceName, id)
-		visibleDeleted = append(visibleDeleted, visibleID)
+		visibleDeleted = append(visibleDeleted, id)
 		a.logWikiAudit(auditCtx, auditActionWikiPageDelete, map[string]any{
-			"doc_id":    visibleID,
-			"workspace": workspaceName,
+			"doc_id": id,
 		})
 	}
 
 	failedItems := make([]api.WikiPageDeleteBatchFailedItem, 0, len(failed))
 	for _, f := range failed {
 		failedItems = append(failedItems, api.WikiPageDeleteBatchFailedItem{
-			Path:  visibleWikiPagePath(workspaceName, f.ID),
+			Path:  f.ID,
 			Error: f.Error,
 		})
 	}
@@ -745,15 +683,15 @@ func (a *API) GetWikiPageTreeData(ctx context.Context, queryString string) (any,
 
 		page := parseIntParam(params.Get("page"), 1)
 		perPage := max(1, min(parseIntParam(params.Get("perPage"), 200), 200))
-		workspaceParam := workspaceParamFromValues(params)
-		workspaceName, visibility, err := a.wikiReadScopeForParams(readCtx, workspaceParam)
+		visibility, err := a.wikiWorkspaceVisibility(readCtx)
 		if err != nil {
 			return nil, err
 		}
 		visiblePrefix := params.Get("prefix")
-		pathPrefix, err := scopedWikiPageListPrefix(workspaceName, visiblePrefix)
-		if err != nil {
-			return nil, err
+		if visiblePrefix != "" {
+			if err := validateWikiPagePath(visiblePrefix); err != nil {
+				return nil, err
+			}
 		}
 
 		sortField, sortOrder := wikiSortParamsFromQuery(params)
@@ -763,7 +701,7 @@ func (a *API) GetWikiPageTreeData(ctx context.Context, queryString string) (any,
 			PerPage:          perPage,
 			Sort:             sortField,
 			Order:            sortOrder,
-			PathPrefix:       pathPrefix,
+			PathPrefix:       visiblePrefix,
 			ExcludePathRoots: visibility.excludedPathRoots(),
 		})
 		if err != nil {
@@ -773,7 +711,7 @@ func (a *API) GetWikiPageTreeData(ctx context.Context, queryString string) (any,
 		tree := make([]api.WikiPageTreeNodeResponse, 0, len(result.Items))
 		for _, node := range result.Items {
 			restoreWikiTreePrefix(node, visiblePrefix)
-			tree = append(tree, toWikiPageTreeResponseWithWorkspace(node, workspaceName, visibility))
+			tree = append(tree, toWikiPageTreeResponse(node))
 		}
 
 		return api.ListWikiPages200JSONResponse{
@@ -793,49 +731,24 @@ func (a *API) GetWikiPageContentData(ctx context.Context, pageID string) (any, e
 		if a.wikiStore == nil {
 			return nil, errWikiStoreNotAvailable
 		}
-		path, queryString, hasQuery := strings.Cut(pageID, "?")
-		var (
-			workspaceName string
-			visibility    wikiWorkspaceVisibility
-			err           error
-			params        url.Values
-		)
-		if hasQuery {
-			params, err = url.ParseQuery(queryString)
-			if err != nil {
-				return nil, err
-			}
-			workspaceParam := workspaceParamFromValues(params)
-			workspaceName, visibility, err = a.wikiPointReadScopeForParams(readCtx, workspaceParam)
-			if err != nil {
-				return nil, err
-			}
-		} else {
-			workspaceName, visibility, err = a.wikiPointReadScopeForParams(readCtx, nil)
-			if err != nil {
-				return nil, err
-			}
-		}
-		scopedID, err := scopedWikiPagePath(workspaceName, path)
+		path, _, _ := strings.Cut(pageID, "?")
+		visibility, err := a.wikiPointReadVisibility(readCtx)
 		if err != nil {
 			return nil, err
 		}
-		page, err := a.wikiStore.Get(readCtx, scopedID)
+		if err := validateWikiPagePath(path); err != nil {
+			return nil, err
+		}
+		page, err := a.wikiStore.Get(readCtx, path)
 		if err != nil {
 			if errors.Is(err, wiki.ErrPageNotFound) {
 				return nil, errWikiPageNotFound
 			}
 			return nil, internalError(err)
 		}
-		if workspaceName == "" && !visibility.all {
-			if !visibility.visible(page.ID) {
-				return nil, errWikiPageNotFound
-			}
+		if !visibility.visible(page.ID) {
+			return nil, errWikiPageNotFound
 		}
-		rawID := page.ID
-		page.ID = visibleWikiPagePath(workspaceName, page.ID)
-		resp := toWikiPageResponse(page)
-		resp.Workspace = wikiWorkspaceValue(workspaceName, rawID, visibility, false)
-		return resp, nil
+		return toWikiPageResponse(page), nil
 	})
 }

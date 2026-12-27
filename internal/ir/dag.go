@@ -274,15 +274,6 @@ type DAG struct {
 	// This is used to propagate base config through distributed execution
 	// and sub-DAG chains, so workers don't need local base config files.
 	BaseConfigData []byte `json:"baseConfigData,omitempty"`
-	// BaseConfigWorkspace identifies the workspace supplying base configuration.
-	// An empty name selects global configuration; nil denotes unknown provenance.
-	BaseConfigWorkspace *string `json:"baseConfigWorkspace,omitempty"`
-	// IdentityWorkspace is the workspace of the DAG's workload identities
-	// while namespaces are off, or empty for a DAG without a workspace. It is
-	// that of the first document of the DAG's file, or, for an action, that of
-	// the DAG that runs it. Nil is unknown, and a run then gets no identity
-	// token.
-	IdentityWorkspace *string `json:"identityWorkspace,omitempty"`
 	// IdentityFile is the file that names the DAG in the subject of its
 	// workload identities when SourceFile does not hold it: the path in the
 	// DAG directory of a file that was loaded from where its links lead, or
@@ -507,8 +498,7 @@ func (d *DAG) UnmarshalJSON(data []byte) error {
 
 // LocalDAG returns a copy of the DAG named name that is defined in d's file. Its
 // SourceFile is d's when d has one: d may run from a copy of its file, and its
-// local DAGs were then loaded from that copy. Its IdentityWorkspace and
-// IdentityFile are d's.
+// local DAGs were then loaded from that copy. Its IdentityFile is d's.
 func (d *DAG) LocalDAG(name string) (*DAG, bool) {
 	if d == nil {
 		return nil, false
@@ -519,7 +509,6 @@ func (d *DAG) LocalDAG(name string) (*DAG, bool) {
 	}
 	local = local.Clone()
 	local.SourceFile = cmp.Or(d.SourceFile, local.SourceFile)
-	local.IdentityWorkspace = d.IdentityWorkspace
 	local.IdentityFile = d.IdentityFile
 	return local, true
 }

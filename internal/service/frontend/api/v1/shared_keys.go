@@ -169,7 +169,7 @@ func (a *API) ShareOAuthApp(ctx context.Context, request api.ShareOAuthAppReques
 	}
 	resp := api.ShareOAuthApp200JSONResponse{Namespaces: make([]string, len(created))}
 	for i, conn := range created {
-		resp.Namespaces[i] = conn.Workspace
+		resp.Namespaces[i] = conn.Namespace
 	}
 	resp.Projects = resp.Namespaces
 	details := sharedKeyAuditDetails(app)

@@ -87,7 +87,7 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, namespaces *persisf
 	}
 	if deps.EntryReader == nil {
 		deps.EntryReader = newEntryReader(ctx, ctx.Config.Paths.DAGsDir, ctx.Persistence.DAGRepository,
-			ctx.Config.Paths.BaseConfig, "",
+			ctx.Config.Paths.BaseConfig,
 			ctx.settings.DAGChangeMarkerPath(), watchers)
 	}
 	deps.DAGRepository = ctx.Persistence.DAGRepository
@@ -156,7 +156,7 @@ func unitDependencies(ctx *Context, p namespace.Namespace, stores *persisfile.Na
 		readerOpts = append(readerOpts, filedag.IncludeFilesInPlace())
 	}
 	deps.EntryReader = newEntryReader(ctx, stores.Paths.DAGsDir, stores.DAGRepository,
-		baseConfig, "", stores.DAGChangeMarkerPath(), watchers, readerOpts...)
+		baseConfig, stores.DAGChangeMarkerPath(), watchers, readerOpts...)
 	managerOpts, err := namespaceManagerOptions(ctx.Config, p)
 	if err != nil {
 		return scheduler.Dependencies{}, err
@@ -301,7 +301,7 @@ func unitEventDedupeBytes(ctx *Context) int {
 // newEntryReader returns the reader of the DAG files in dagsDir that the
 // scheduler schedules. A non-nil watchers gives it a share of that file
 // watcher rather than one of its own.
-func newEntryReader(ctx *Context, dagsDir string, dags *persis.DAGRepository, baseConfig, workspaceDir, changeMarker string, watchers *filenotify.Shared, extra ...filedag.EntryReaderOption) scheduler.EntryReader {
+func newEntryReader(ctx *Context, dagsDir string, dags *persis.DAGRepository, baseConfig, changeMarker string, watchers *filenotify.Shared, extra ...filedag.EntryReaderOption) scheduler.EntryReader {
 	opts := append([]filedag.EntryReaderOption{
 		filedag.WithChangeMarker(changeMarker, 0),
 		filedag.WatchCalendars(ctx.Config.Paths.CalendarsDir),
@@ -311,7 +311,7 @@ func newEntryReader(ctx *Context, dagsDir string, dags *persis.DAGRepository, ba
 	if watchers != nil {
 		opts = append(opts, filedag.WithWatcher(watchers.Watcher))
 	}
-	return filedag.NewFileEntryReader(dagsDir, dags, ctx.Config.DAGDiscovery.Recursive, baseConfig, workspaceDir, opts...)
+	return filedag.NewFileEntryReader(dagsDir, dags, ctx.Config.DAGDiscovery.Recursive, baseConfig, opts...)
 }
 
 // newFileWatcher opens a file watcher, polling every minute where the

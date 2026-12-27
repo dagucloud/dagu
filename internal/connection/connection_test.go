@@ -25,12 +25,12 @@ func TestValidateName(t *testing.T) {
 
 func TestKeyValidate(t *testing.T) {
 	t.Parallel()
-	// A namespace may take a name that no workspace may, such as all.
-	for _, ws := range []string{"", secret.GlobalWorkspace, "payments", "default", "all"} {
-		assert.NoError(t, connection.Key{Workspace: ws, Name: "mail"}.Validate(), ws)
+	// The notification connection's namespace is empty.
+	for _, namespace := range []string{"", "payments", "default", "all"} {
+		assert.NoError(t, connection.Key{Namespace: namespace, Name: "mail"}.Validate(), namespace)
 	}
-	for _, ws := range []string{"../x", ".other", "a b"} {
-		assert.ErrorIs(t, connection.Key{Workspace: ws, Name: "mail"}.Validate(), connection.ErrInvalid, ws)
+	for _, namespace := range []string{secret.GlobalWorkspace, "../x", ".other", "a b"} {
+		assert.ErrorIs(t, connection.Key{Namespace: namespace, Name: "mail"}.Validate(), connection.ErrInvalid, namespace)
 	}
 }
 
@@ -51,7 +51,7 @@ func TestConnectionValidate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			conn := &connection.Connection{
-				Workspace: "payments",
+				Namespace: "payments",
 				Name:      "mail",
 				Provider:  connection.ProviderGoogle,
 				App:       "app-1",

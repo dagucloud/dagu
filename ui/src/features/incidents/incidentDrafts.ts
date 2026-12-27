@@ -40,7 +40,6 @@ export type DraftIncidentPolicy = {
   enabled: boolean;
   severity: IncidentSeverity;
   resolveOnRecovery: boolean;
-  dedupKeyTemplate: string;
   messageTemplate: string;
   descriptionTemplate: string;
 };
@@ -48,7 +47,6 @@ export type DraftIncidentPolicy = {
 export type DraftIncidentPolicySet = {
   id?: string;
   scope: IncidentPolicyScope;
-  workspace?: string;
   dagName?: string;
   enabled: boolean;
   inheritParent: boolean;
@@ -59,8 +57,6 @@ export type DraftIncidentPolicySet = {
 
 export type IncidentRoutingMode = 'inherit' | 'custom' | 'off';
 
-export const DEFAULT_INCIDENT_DEDUP_KEY_TEMPLATE =
-  'dagu:workspace:{{workspace}}:dag:{{dag.name}}:failure';
 export const DEFAULT_INCIDENT_MESSAGE_TEMPLATE = 'Dagu DAG {{dag.name}} failed';
 export const DEFAULT_INCIDENT_DESCRIPTION_TEMPLATE =
   'Run {{run.id}} finished with status {{run.status}}.\n{{run.link}}\n{{run.error}}';
@@ -184,7 +180,6 @@ export function blankPolicy(providerId = ''): DraftIncidentPolicy {
     enabled: true,
     severity: IncidentSeverity.error,
     resolveOnRecovery: true,
-    dedupKeyTemplate: DEFAULT_INCIDENT_DEDUP_KEY_TEMPLATE,
     messageTemplate: DEFAULT_INCIDENT_MESSAGE_TEMPLATE,
     descriptionTemplate: DEFAULT_INCIDENT_DESCRIPTION_TEMPLATE,
   };
@@ -193,14 +188,12 @@ export function blankPolicy(providerId = ''): DraftIncidentPolicy {
 export function policySetDraftFromAPI(
   policySet?: IncidentPolicySet,
   fallbackScope: IncidentPolicyScope = IncidentPolicyScope.global,
-  fallbackWorkspace?: string,
   fallbackDAGName?: string
 ): DraftIncidentPolicySet {
   const hasSavedPolicySet = !!policySet?.id;
   return {
     id: policySet?.id,
-    scope: policySet?.scope || fallbackScope,
-    workspace: policySet?.workspace || fallbackWorkspace,
+    scope: fallbackScope,
     dagName: policySet?.dagName || fallbackDAGName,
     enabled: hasSavedPolicySet
       ? (policySet?.enabled ?? true)
@@ -270,8 +263,6 @@ function policyDraftFromAPI(policy: IncidentPolicy): DraftIncidentPolicy {
     enabled: true,
     severity: policy.severity,
     resolveOnRecovery: true,
-    dedupKeyTemplate:
-      policy.dedupKeyTemplate || DEFAULT_INCIDENT_DEDUP_KEY_TEMPLATE,
     messageTemplate:
       policy.messageTemplate || DEFAULT_INCIDENT_MESSAGE_TEMPLATE,
     descriptionTemplate:
@@ -286,8 +277,6 @@ function policyInput(policy: DraftIncidentPolicy): IncidentPolicyInput {
     enabled: true,
     severity: policy.severity,
     resolveOnRecovery: true,
-    dedupKeyTemplate:
-      policy.dedupKeyTemplate.trim() || DEFAULT_INCIDENT_DEDUP_KEY_TEMPLATE,
     messageTemplate:
       policy.messageTemplate.trim() || DEFAULT_INCIDENT_MESSAGE_TEMPLATE,
     descriptionTemplate:
