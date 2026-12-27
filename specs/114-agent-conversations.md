@@ -137,7 +137,7 @@ last reply. Each new turn replaces the result of the turn before.
 - **`chat.completion`, `claude` and `codex`:** a turn that fails fails the step, and `retry_policy` applies. A new
   attempt answers the same message.
 - **An [ACP agent](#acp-agents):** a chat step does not fail when a turn that the agent may have seen fails, times
-  out or is stopped. It waits for the person with the error, and no failure alert is sent. Dagu never sends such a
+  out or is stopped by a person (stopping the whole run still ends it). It waits for the person with the error, and no failure alert is sent. Dagu never sends such a
   prompt again by itself, so `retry_policy` does not apply. A turn that failed before its prompt, as one that
   cannot load the session, fails the first turn of a chat as any step, and leaves a later chat waiting. A step
   with only `conversation` fails.
@@ -332,7 +332,7 @@ An ACP agent keeps its own session. Dagu keeps a reference to it in the head of 
 provider, the endpoint or command, the working directory and the host that owns it. It never shows the session ID in
 outputs, logs, errors or messages.
 
-- The first turn calls `session/new`, and each later turn, in a new process, `session/load`. The agent must
+- The first turn calls `session/new`, and each later turn, in a new process (a new connection for an HTTP or WebSocket agent), `session/load`. The agent must
   advertise `loadSession`, which Dagu checks before the first prompt.
 - A turn with another provider, endpoint or command, working directory or owner fails and names the part that
   differs. A changed credential does not matter.

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,6 +40,8 @@ type acpChat struct {
 	// prompted tells that the mark of the prompt is stored: the agent may
 	// have seen it.
 	prompted bool
+	// ref is the reference of the session, which no stored text may hold.
+	ref string
 }
 
 // acpBinding returns the binding of the session of cfg, without the working
@@ -83,9 +86,6 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 	if e.sandbox != nil {
 		return nil, noFallbackError{errors.New("chat: a conversation with an ACP agent cannot run in a sandbox yet")}
 	}
-	if !init.AgentCapabilities.LoadSession {
-		return nil, noFallbackError{errors.New("chat: the agent does not support loading sessions (loadSession capability not advertised), which a conversation needs")}
-	}
 	turn, err := e.beginTurn(ctx, prompt)
 	if err != nil {
 		return nil, noFallbackError{err}
@@ -94,6 +94,14 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 	if !ok {
 		turn.release(ctx)
 		return nil, noFallbackError{errors.New("chat: this run keeps no session of an agent, which a conversation with an ACP agent needs")}
+	}
+	if len(turn.head.Files) > 0 && turn.head.Session == nil {
+		turn.release(ctx)
+		return nil, e.chatFailure(turn, false, errors.New("chat: the conversation belongs to a CLI, which an ACP agent cannot continue"))
+	}
+	if !init.AgentCapabilities.LoadSession {
+		turn.release(ctx)
+		return nil, e.chatFailure(turn, false, errors.New("chat: the agent does not support loading sessions (loadSession capability not advertised), which a conversation needs"))
 	}
 	chat := &acpChat{turn: turn, conv: conv, binding: client.binding}
 	chat.binding.WorkDir = directory
@@ -113,6 +121,7 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 		e.maskSecrets(session.Ref)
 	}
 	client.load = acp.SessionId(session.Ref)
+	chat.ref = session.Ref
 	return chat, nil
 }
 
@@ -146,7 +155,7 @@ func (c *acpChat) mark(ctx context.Context, e *harnessExecutor, session acp.Sess
 	if err != nil {
 		return fmt.Errorf("chat: record the prompt before sending it: %w", err)
 	}
-	c.prompted = true
+	c.prompted, c.ref = true, string(session)
 	if e.maskSecrets != nil {
 		e.maskSecrets(string(session))
 	}
@@ -168,7 +177,7 @@ func (c *acpChat) end(ctx context.Context, e *harnessExecutor, reply string, err
 		return
 	}
 	succeeded := *err == nil
-	masker := newStepMasker(ctx, runSecrets(ctx))
+	masker := newStepMasker(ctx, slices.Concat(runSecrets(ctx), []string{c.ref}))
 	record := c.turn.record
 	record.Prompt, record.Reply, record.Succeeded = masker.MaskString(record.Prompt), masker.MaskString(reply), succeeded
 	record.Host, _ = os.Hostname()

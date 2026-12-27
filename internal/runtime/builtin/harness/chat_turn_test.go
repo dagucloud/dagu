@@ -52,7 +52,10 @@ func (s *memoryConversations) Open(_ context.Context, name string) (dagrun.Conve
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.files == nil {
-		s.name, s.files = name, map[string][]byte{}
+		s.files = map[string][]byte{}
+	}
+	if s.name == "" {
+		s.name = name
 	}
 	if name != s.name {
 		return nil, io.ErrUnexpectedEOF
@@ -754,4 +757,18 @@ func TestPlaceInSandbox(t *testing.T) {
 			require.NoError(t, turn.placed.End(ctx))
 		})
 	}
+}
+
+// A CLI turn does not continue a conversation that an ACP agent keeps, whose
+// mark of a prompt it would clear.
+func TestAgentChatRefusesACPConversation(t *testing.T) {
+	t.Parallel()
+	store := &memoryConversations{files: map[string][]byte{}}
+	store.session = &dagrun.ConversationSession{Ref: "ref", Prompted: true}
+
+	run := chatTurnRun(t, store, nil)
+	err := run.exec.Run(run.ctx)
+	require.ErrorContains(t, err, "belongs to an ACP agent")
+	assert.Nil(t, store.active)
+	assert.True(t, store.session.Prompted)
 }

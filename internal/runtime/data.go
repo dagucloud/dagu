@@ -1057,6 +1057,13 @@ func (d *Data) waitAfterFailedTurn(err error, unreplied bool) {
 		st := &d.inner.State
 		st.OutputVariables, st.OutputValue, st.OutputsValue, st.StepOutputsValue, st.MaskedOutputs = o.variables, o.value, o.outputs, o.stepOutputs, o.masked
 		d.chatOutputs = nil
+		if name := d.inner.Step.Output; st.OutputVariables == nil && name != "" && st.OutputValue != nil {
+			// A message does not carry the variables of the last turn, which a
+			// rollback of the message could not compare. The variable of the
+			// output is the captured value.
+			st.OutputVariables = &collections.SyncMap{}
+			st.OutputVariables.Store(name, stringutil.NewKeyValue(name, *st.OutputValue).String())
+		}
 	}
 	d.inner.State.Error = err
 	d.inner.State.Status = ir.NodeWaiting

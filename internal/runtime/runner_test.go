@@ -6986,10 +6986,10 @@ func TestRunner_ChatStepOutputsOfLastTurn(t *testing.T) {
 
 	for _, tc := range []struct {
 		name, message string
-		want          *string
+		kept          bool
 	}{
-		{"failed turn keeps them", chat.MockFailPrompt, new("earlier")},
-		{"successful turn replaces them", "go on", nil},
+		{"failed turn keeps them", chat.MockFailPrompt, true},
+		{"successful turn replaces them", "go on", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -6997,13 +6997,26 @@ func TestRunner_ChatStepOutputsOfLastTurn(t *testing.T) {
 			r := setupRunner(t, withMessagesHandler(newMockMessagesHandler()))
 			step := newStep("plan", withExecutorType(chat.MockExecutorType))
 			step.Chat = true
+			step.Output = "RESULT"
 			plan := r.newPlan(t, step)
 			node := plan.GetNodeByName("plan")
 			node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: tc.message}})
 			node.SetOutputValue(new("earlier"))
 
 			plan.assertRun(t, ir.Waiting)
-			assert.Equal(t, tc.want, node.State().OutputValue)
+			state := node.State()
+			if !tc.kept {
+				require.NotNil(t, state.OutputValue)
+				assert.NotEqual(t, "earlier", *state.OutputValue)
+				return
+			}
+			require.NotNil(t, state.OutputValue)
+			assert.Equal(t, "earlier", *state.OutputValue)
+			// The variable of the output is kept with its value.
+			require.NotNil(t, state.OutputVariables)
+			value, ok := state.OutputVariables.Load("RESULT")
+			assert.True(t, ok)
+			assert.Equal(t, "RESULT=earlier", value)
 		})
 	}
 }

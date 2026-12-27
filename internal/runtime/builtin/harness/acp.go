@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/dagucloud/dagu/v3/internal/agentcli"
@@ -21,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/dagrun"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v3/internal/runtime/stepprocess"
 )
 
@@ -222,7 +224,7 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	})()
 	if err = e.acpTurn(ctx, conn, client, cmd.Dir, prompt); err != nil {
 		if ctxErr := client.turnContextErr(ctx); ctxErr != nil {
-			err = ctxErr
+			err = withContextErr(err, ctxErr)
 		}
 		return nil, fmt.Errorf("harness: ACP: %w", err)
 	}
@@ -238,6 +240,16 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 		return nil, err
 	}
 	return spool, nil
+}
+
+// withContextErr returns the context error ctxErr of a turn that ended with
+// err. The failure of a turn of a conversation, which the chat settled and
+// marked, keeps its marks and carries ctxErr too.
+func withContextErr(err, ctxErr error) error {
+	if executor.IsChatWaits(err) || executor.IsUnsettled(err) {
+		return fmt.Errorf("%w: %w", err, ctxErr)
+	}
+	return ctxErr
 }
 
 // stopACPAgent ends a local adapter and returns its wait result. A positive
@@ -363,6 +375,11 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 	if err != nil {
 		return fmt.Errorf("prompt: %w", err)
 	}
+	// An agent that ended its turn while the step cleaned up after its
+	// deadline did not finish in time.
+	if client.timedOut {
+		return context.DeadlineExceeded
+	}
 	if client.cancelled && response.StopReason == acp.StopReasonCancelled {
 		return context.Canceled
 	}
@@ -440,6 +457,22 @@ func (e *harnessExecutor) newACPClient(out io.Writer, allow bool) (*acpHarnessCl
 	}
 }
 
+// keepReply appends text to the reply of the turn, up to acpReplyLimit bytes
+// in all, without cutting a character.
+func (c *acpHarnessClient) keepReply(text string) {
+	room := acpReplyLimit - c.reply.Len()
+	if room <= 0 {
+		return
+	}
+	if len(text) > room {
+		text = text[:room]
+		for len(text) > 0 && !utf8.ValidString(text) {
+			text = text[:len(text)-1]
+		}
+	}
+	c.reply.WriteString(text)
+}
+
 // replyText returns the reply that the agent has written so far.
 func (c *acpHarnessClient) replyText() string {
 	c.mu.Lock()
@@ -509,8 +542,8 @@ func (c *acpHarnessClient) SessionUpdate(_ context.Context, params acp.SessionNo
 	default:
 	}
 	if chunk := params.Update.AgentMessageChunk; chunk != nil && chunk.Content.Text != nil {
-		if c.chat != nil && c.reply.Len() < acpReplyLimit {
-			c.reply.WriteString(chunk.Content.Text.Text)
+		if c.chat != nil {
+			c.keepReply(chunk.Content.Text.Text)
 		}
 		_, err := io.WriteString(c.out, chunk.Content.Text.Text)
 		if err != nil {

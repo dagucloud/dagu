@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -65,7 +66,7 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 		ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "agent"}},
 		Commands:       []ir.CommandEntry{{Command: "hello"}},
 	}
-	dag := &ir.DAG{Name: "acp-chat", WorkingDir: f.dir, Harnesses: ir.HarnessDefinitions{"agent": {
+	dag := &ir.DAG{Name: "acp-chat", WorkingDir: f.dir, MaxCleanUpTime: 300 * time.Millisecond, Harnesses: ir.HarnessDefinitions{"agent": {
 		Protocol: "acp", Binary: binary,
 		PrefixArgs: []string{"-test.run=^TestACPAgent$", "--", "--acp-test-agent", mode},
 	}}}
@@ -367,4 +368,85 @@ func TestACPBindingTarget(t *testing.T) {
 	assert.Equal(t, acpEndpointTarget("wss://a.example/x?token=1"), acpEndpointTarget("wss://u:p@a.example/x?token=2"))
 	assert.NotEqual(t, acpEndpointTarget("wss://a.example/x"), acpEndpointTarget("wss://b.example/x"))
 	assert.NotEqual(t, acpEndpointTarget("://bad one"), acpEndpointTarget("://bad two"))
+}
+
+// The failure of a later turn that the agent cannot continue, as one that
+// no longer loads sessions, leaves the chat waiting; the first turn fails.
+func TestACPChatLaterNoLoadWaits(t *testing.T) {
+	f := newACPChat(t)
+
+	_, err := f.turn("echo", "", true)
+	require.NoError(t, err)
+	_, err = f.turn("noload", "next", true)
+	require.ErrorContains(t, err, "loadSession")
+	assert.True(t, executor.IsChatWaits(err))
+	assert.Nil(t, f.store.active)
+	assert.False(t, f.store.session.Prompted)
+}
+
+// The session reference never reaches the stored turn, also when a message
+// repeats it.
+func TestACPChatMasksSession(t *testing.T) {
+	f := newACPChat(t)
+
+	_, err := f.turn("echo", "", true)
+	require.NoError(t, err)
+	_, err = f.turn("echo", "is it test-session?", true)
+	require.NoError(t, err)
+	for _, turn := range keptTurns(t, f.store) {
+		assert.NotContains(t, turn.Prompt+turn.Reply, "test-session")
+	}
+}
+
+// A turn whose agent ignores session/cancel past the cleanup time keeps
+// the failure of the chat: it waits, with the mark and the deadline.
+func TestACPChatTimeoutIgnoredCancel(t *testing.T) {
+	f := newACPChat(t)
+	f.expireOnPrompt = true
+
+	_, err := f.turn("wait-ignore", "", true)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.True(t, executor.IsChatWaits(err))
+	assert.True(t, executor.IsUnsettled(err))
+	assert.True(t, f.store.session.Prompted)
+}
+
+// An agent that ends its turn with end_turn while the step cleans up after
+// its deadline did not finish in time: the turn fails and keeps the mark.
+func TestACPChatTimeoutEndTurn(t *testing.T) {
+	f := newACPChat(t)
+	f.expireOnPrompt = true
+
+	_, err := f.turn("wait-endturn", "", true)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.True(t, f.store.session.Prompted)
+	turns := keptTurns(t, f.store)
+	require.Len(t, turns, 1)
+	assert.False(t, turns[0].Succeeded)
+}
+
+// The reply of a turn is bounded by the bytes appended, whatever the chunks.
+func TestACPReplyLimit(t *testing.T) {
+	t.Parallel()
+	for _, size := range []int{acpReplyLimit/3 + 1, 900 << 10} {
+		client := &acpHarnessClient{}
+		for range 4 {
+			client.keepReply(strings.Repeat("x", size))
+		}
+		assert.Equal(t, acpReplyLimit, client.reply.Len(), size)
+	}
+	client := &acpHarnessClient{}
+	client.keepReply(strings.Repeat("a", acpReplyLimit-1))
+	client.keepReply("é")
+	assert.Equal(t, acpReplyLimit-1, client.reply.Len(), "a character is not cut")
+}
+
+// An ACP turn and a CLI turn never share a conversation.
+func TestACPChatRefusesCLIConversation(t *testing.T) {
+	f := newACPChat(t)
+	f.store.files = map[string][]byte{"session.jsonl": []byte("cli")}
+	f.store.name = "step/run-1/plan"
+	_, err := f.turn("echo", "", true)
+	require.ErrorContains(t, err, "belongs to a CLI")
+	assert.Nil(t, f.store.active)
 }

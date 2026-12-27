@@ -193,7 +193,7 @@ func TestACPAgent(_ *testing.T) {
 					os.Exit(7)
 				}
 			}
-			if mode == "wait" {
+			if mode == "wait" || mode == "wait-ignore" || mode == "wait-endturn" {
 				// Marks the turn as in flight for stop and deadline tests.
 				_ = os.WriteFile("prompted", nil, 0o600)
 				continue
@@ -315,6 +315,13 @@ func TestACPAgent(_ *testing.T) {
 				respond(map[string]any{})
 			}
 		case "session/cancel":
+			if mode == "wait-ignore" {
+				continue
+			}
+			if mode == "wait-endturn" {
+				finish("end_turn")
+				continue
+			}
 			if mode == "wait" {
 				// Cleanup that a forced kill would cut short.
 				time.Sleep(100 * time.Millisecond)

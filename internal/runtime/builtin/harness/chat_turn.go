@@ -119,6 +119,12 @@ func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, 
 	if err != nil {
 		return nil, err
 	}
+	if t.head.Session != nil {
+		// The session of an ACP agent is no file that a CLI continues, and a
+		// kept turn of the CLI would settle the mark of the prompt.
+		t.release(ctx)
+		return nil, errors.New("chat: the conversation belongs to an ACP agent, which a CLI turn cannot continue")
+	}
 	t.adapter, t.cli, t.turn = adapter, cli.Name, agentcli.Turn{Resume: len(t.head.Files) > 0}
 	switch {
 	case adapter.NewID != nil:
