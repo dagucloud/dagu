@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -228,7 +229,7 @@ func loadSchemaFromFile(workingDir string, dagLocation string, filePath string) 
 		} else {
 			candidate = filepath.Join(base, filePath)
 		}
-		resolved, err := fileutil.ResolvePath(candidate)
+		resolved, err := cmnvalue.ResolvePath(candidate)
 		if err != nil {
 			tried = append(tried, fmt.Sprintf("%s: resolve error: %v", label, err))
 			causes = append(causes, fmt.Errorf("%s: %w", label, err))

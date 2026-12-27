@@ -59,6 +59,7 @@ func DispatchTaskToProto(task *dispatch.DispatchTask) (*coordinatorv1.Task, erro
 		SkillsJson:                 skillsJSON(task.Skills),
 		SourceFile:                 task.SourceFile,
 		IdentityFile:               task.IdentityFile,
+		NamespaceName:              task.NamespaceName,
 		WorkerSelector:             maps.Clone(task.WorkerSelector),
 		TargetWorkerId:             task.TargetWorkerID,
 		BoundNode:                  task.BoundNode,
@@ -71,6 +72,8 @@ func DispatchTaskToProto(task *dispatch.DispatchTask) (*coordinatorv1.Task, erro
 		IncludeDownstream:          task.IncludeDownstream,
 		BypassPreconditions:        task.BypassPreconditions,
 		RetryPath:                  task.RetryPath,
+		LiveRetry:                  task.LiveRetry,
+		LiveRetryActor:             task.LiveRetryActor,
 		WorkspaceBundleDigest:      task.WorkspaceBundleDigest,
 		WorkspaceBundleSize:        task.WorkspaceBundleSize,
 		WorkspaceBundleDagPath:     task.WorkspaceBundleDAGPath,
@@ -132,6 +135,7 @@ func ProtoToDispatchTask(task *coordinatorv1.Task) (*dispatch.DispatchTask, erro
 		Skills:                     SkillsFromTask(task),
 		SourceFile:                 task.SourceFile,
 		IdentityFile:               task.IdentityFile,
+		NamespaceName:              task.NamespaceName,
 		WorkerSelector:             maps.Clone(task.WorkerSelector),
 		TargetWorkerID:             task.TargetWorkerId,
 		BoundNode:                  task.BoundNode,
@@ -143,6 +147,8 @@ func ProtoToDispatchTask(task *coordinatorv1.Task) (*dispatch.DispatchTask, erro
 		IncludeDownstream:          task.IncludeDownstream,
 		BypassPreconditions:        task.BypassPreconditions,
 		RetryPath:                  task.RetryPath,
+		LiveRetry:                  task.LiveRetry,
+		LiveRetryActor:             task.LiveRetryActor,
 		WorkspaceBundleDigest:      task.WorkspaceBundleDigest,
 		WorkspaceBundleSize:        task.WorkspaceBundleSize,
 		WorkspaceBundleDAGPath:     task.WorkspaceBundleDagPath,
@@ -272,6 +278,22 @@ func MachineSampleToProto(sample *dispatch.MachineSample) *coordinatorv1.Machine
 		out.Load = &coordinatorv1.MachineLoad{Load1: l.Load1, Load5: l.Load5, Load15: l.Load15}
 	}
 	return out
+}
+
+// ProtoToSandboxHost converts a worker's sandbox host to the domain shape.
+func ProtoToSandboxHost(host *coordinatorv1.SandboxHost) *dispatch.SandboxHost {
+	if host == nil {
+		return nil
+	}
+	return &dispatch.SandboxHost{ID: host.Id, Name: host.Name, Ready: host.Ready}
+}
+
+// SandboxHostToProto converts a worker's sandbox host to the wire shape.
+func SandboxHostToProto(host *dispatch.SandboxHost) *coordinatorv1.SandboxHost {
+	if host == nil {
+		return nil
+	}
+	return &coordinatorv1.SandboxHost{Id: host.ID, Name: host.Name, Ready: host.Ready}
 }
 
 // ProtoToMachineSample converts a worker's machine sample to the domain

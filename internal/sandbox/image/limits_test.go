@@ -90,12 +90,19 @@ func TestLimits(t *testing.T) {
 			// the layer.
 			name:  "image",
 			image: testImage{layers: []testLayer{layerOf(many...)}},
-			err:   fmt.Sprintf("the image takes more than %d bytes", limit),
+			err:   fmt.Sprintf("the layers and the image take more than %d bytes", limit),
+		},
+		{
+			// The layer and the image each take less than the limit, and
+			// both more. A pull has both on the disk at once.
+			name:  "layers and image",
+			image: testImage{layers: []testLayer{layerOf(file("random", string(randomBytes(t, limit*3/5))))}},
+			err:   fmt.Sprintf("the layers and the image take more than %d bytes", limit),
 		},
 		{
 			name:  "sparse file",
 			image: testImage{layers: []testLayer{{raw: sparseLayer("huge", math.MaxInt64)}}},
-			err:   fmt.Sprintf("the image takes more than %d bytes", limit),
+			err:   fmt.Sprintf("the layers and the image take more than %d bytes", limit),
 		},
 		{
 			// The error quotes the name, which tar allows to be about 1 MiB.
@@ -184,7 +191,7 @@ func TestLimits(t *testing.T) {
 			// rest until this deadline.
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			_, err := s.Get(ctx, reg.ref("app:1"), PullOptions{})
+			_, _, err := s.Get(ctx, reg.ref("app:1"), PullOptions{})
 			require.ErrorContains(t, err, tt.err)
 			require.NoError(t, ctx.Err(), "the pull waited for the registry")
 			assert.LessOrEqual(t, len(err.Error()), maxMessage)

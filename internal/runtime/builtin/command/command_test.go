@@ -1396,8 +1396,8 @@ func TestSetupScript(t *testing.T) {
 			if goruntime.GOOS != "windows" {
 				info, err := os.Stat(scriptFile)
 				require.NoError(t, err)
-				// Check that it's executable (at least user execute bit)
-				assert.True(t, info.Mode()&0100 != 0, "script should be executable")
+				// The script can hold inserted secrets, so only its owner has access.
+				assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
 			}
 		})
 	}
@@ -2707,20 +2707,22 @@ func TestMultiCommandExecutor(t *testing.T) {
 	})
 }
 
-// A step that cannot open its sandbox fails with exit code 1, so that a
-// retry_policy with exit_code matches it.
+// A step that cannot open its sandbox, here one whose name resolves to
+// nothing, fails with exit code 1, so that a retry_policy with exit_code
+// matches it.
 func TestSandboxOpenFailureExitCode(t *testing.T) {
-	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "sandboxed"}, "run-1", "")
+	dag := &ir.DAG{Name: "sandboxed", Env: []string{"EMPTY="}}
+	ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
 	for _, commands := range [][]ir.CommandEntry{
 		{{Command: "true"}},
 		{{Command: "true"}, {Command: "true"}},
 	} {
-		step := ir.Step{Name: "build", InheritsSandbox: true, Commands: commands}
+		step := ir.Step{Name: "build", Sandbox: &ir.Sandbox{Name: "${EMPTY}"}, Commands: commands}
 		ctx := runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
 		cmd, err := NewCommand(ctx, step)
 		require.NoError(t, err)
 
-		require.ErrorContains(t, cmd.Run(ctx), "experimental_sandbox")
+		require.ErrorContains(t, cmd.Run(ctx), `sandbox.name "${EMPTY}"`)
 		require.Equal(t, 1, cmd.(executor.ExitCoder).ExitCode(), "%d commands", len(commands))
 	}
 }

@@ -211,6 +211,8 @@ func statusToClass(status string) string {
 		return "status-aborted"
 	case "waiting":
 		return "status-waiting"
+	case "on_hold":
+		return "status-on-hold"
 	default:
 		return ""
 	}
@@ -345,6 +347,7 @@ func renderHTML(nodes []*ir.Node) string {
         .status-aborted { color: #db2777; font-weight: 500; }
         .status-partial-success { color: #ea580c; font-weight: 500; }
         .status-waiting { color: #92400e; font-weight: 500; }
+        .status-on-hold { color: #713f12; background-color: #fef08a; font-weight: 500; }
         .row-number { 
             background-color: #f1f5f9; 
             font-weight: 600; 
@@ -574,6 +577,7 @@ func renderHTMLWithDAGInfo(dagStatus ir.DAGRunStatus) string {
         .status-aborted { color: #db2777; font-weight: 500; }
         .status-partial-success { color: #ea580c; font-weight: 500; }
         .status-waiting { color: #92400e; font-weight: 500; }
+        .status-on-hold { color: #713f12; background-color: #fef08a; font-weight: 500; }
         .row-number {
             background-color: #f1f5f9; 
             font-weight: 600; 

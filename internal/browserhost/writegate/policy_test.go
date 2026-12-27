@@ -19,10 +19,15 @@ func TestClassify(t *testing.T) {
 	t.Parallel()
 
 	r := newRules(Policy{
-		SignIn:     []Rule{{Host: "login.example.com", Path: "/session", Secret: "PW"}, {Host: "sso.example.com", Path: "/oauth/*"}},
+		SignIn: []Rule{
+			{Host: "login.example.com", Path: "/session", Secret: "PW"},
+			{Host: "login.example.com", Path: "/file", Secret: "FILE"},
+			{Host: "login.example.com", Path: "/blank", Secret: "BLANK"},
+			{Host: "sso.example.com", Path: "/oauth/*"},
+		},
 		Writes:     []Rule{{Host: "app.example.com", Path: "/items/delete"}},
 		NoiseHosts: []string{"*.stats.example.com"},
-	}, map[string]string{"PW": "p@ss word"})
+	}, map[string]string{"PW": "p@ss word", "FILE": "p@ss file\n", "BLANK": "\n"})
 	cases := []struct {
 		name  string
 		req   request
@@ -36,6 +41,8 @@ func TestClassify(t *testing.T) {
 		{"sign-in with its secret", request{Method: "POST", URL: "https://login.example.com/session", Body: []byte("pw=p%40ss+word")}, ClassSignIn, true},
 		{"sign-in without it", request{Method: "POST", URL: "https://login.example.com/session", Body: []byte("pw=guess")}, ClassWrite, true},
 		{"sign-in elsewhere", request{Method: "POST", URL: "https://login.example.com/profile", Body: []byte("pw=p@ss word")}, ClassWrite, true},
+		{"sign-in without the line break of its secret", request{Method: "POST", URL: "https://login.example.com/file", Body: []byte("pw=p%40ss+file")}, ClassSignIn, true},
+		{"sign-in with a blank secret", request{Method: "POST", URL: "https://login.example.com/blank", Body: []byte("pw=guess")}, ClassWrite, true},
 		{"sign-in under a path", request{Method: "POST", URL: "https://sso.example.com/oauth/token"}, ClassSignIn, true},
 		{"beacon", request{Method: "POST", URL: "https://app.example.com/log", ResourceType: "Ping"}, ClassNoise, true},
 		{"report", request{Method: "POST", URL: "https://app.example.com/csp", ResourceType: "CSPViolationReport"}, ClassNoise, true},
@@ -148,7 +155,7 @@ func TestSignatureStaysAcrossRuns(t *testing.T) {
 func TestDescribeHidesSensitiveValues(t *testing.T) {
 	t.Parallel()
 
-	r := newRules(Policy{}, map[string]string{"KEY": "sk-live-42"})
+	r := newRules(Policy{}, map[string]string{"KEY": "sk-live-42", "FILE": "p@ss file\n"})
 	cases := []struct {
 		name, contentType, body, url, keeps, hides string
 	}{
@@ -172,6 +179,7 @@ func TestDescribeHidesSensitiveValues(t *testing.T) {
 		{"url userinfo username", "", "", "https://alice:hunter2@x/y?user=a", "user=a", "alice"},
 		{"form malformed key escape", "application/x-www-form-urlencoded", "user=a&password%ZZ=hunter2", "https://x/y", "user=a", "hunter2"},
 		{"secret", "text/plain", "key is sk-live-42", "https://x/y?k=sk-live-42", "key is", "sk-live-42"},
+		{"encoded secret without its line break", "application/x-www-form-urlencoded", "user=a&note=p%40ss+file", "https://x/y", "user=a", "p%40ss"},
 	}
 	for _, tc := range cases {
 		d := r.describe(request{Method: "POST", URL: tc.url, ContentType: tc.contentType, Body: []byte(tc.body), BodyBytes: int64(len(tc.body))})

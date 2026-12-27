@@ -264,7 +264,31 @@ function fieldShared(
   key: StepKey,
   path: (string | number)[]
 ): boolean {
-  let node: unknown = findStep(doc, key)?.node;
+  return pathShared(doc, findStep(doc, key)?.node, path);
+}
+
+/**
+ * Whether the field at path of the DAG of document 0 is shared, as
+ * `stepFieldShared` tells of a field of a step.
+ */
+export function dagFieldShared(
+  text: string,
+  path: (string | number)[]
+): boolean {
+  const doc = parseDocumentAsServer(text);
+  return pathShared(doc, doc.contents, path);
+}
+
+/**
+ * Whether the field at path under start is shared, as `stepFieldShared`
+ * tells of a field of a step.
+ */
+export function pathShared(
+  doc: Document,
+  start: unknown,
+  path: (string | number)[]
+): boolean {
+  let node = start;
   for (const part of path) {
     if (sharesNode(node)) return true;
     if (isMap(node)) {
@@ -310,6 +334,37 @@ export function stepValueMerged(
   // An alias entry reads like the node it refers to.
   const node = step?.target ?? step?.node;
   if (!node) return null;
+  return mapValue(doc, node);
+}
+
+/**
+ * `stepValueMerged` of each step and handler of document 0 that gives a
+ * map, by key, from one read of text.
+ */
+export function stepValuesMerged(
+  text: string
+): Map<StepKey, Record<string, unknown>> {
+  const doc = parseDocumentAsServer(text, { merge: true });
+  const { steps, handlers } = indexSteps(doc);
+  const values = new Map<StepKey, Record<string, unknown>>();
+  for (const step of [...steps, ...handlers]) {
+    const node = step.target ?? step.node;
+    const value = node ? mapValue(doc, node) : null;
+    if (value) values.set(step.key, value);
+  }
+  return values;
+}
+
+/**
+ * The plain value of the DAG of document 0 with its merge keys applied, as
+ * the loader reads it, or null when the YAML gives no map.
+ */
+export function dagValueMerged(text: string): Record<string, unknown> | null {
+  const doc = parseDocumentAsServer(text, { merge: true });
+  return isNode(doc.contents) ? mapValue(doc, doc.contents) : null;
+}
+
+function mapValue(doc: Document, node: Node): Record<string, unknown> | null {
   try {
     const value: unknown = node.toJS(doc);
     return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -661,8 +716,10 @@ function setField(
 }
 
 /**
- * Sets a value; a string that replaces a string keeps its style. Each
- * string of the value stays a string for the server.
+ * Sets a value; a string that replaces a string keeps its style, and a
+ * list that replaces a list with entries keeps its style and the node of
+ * each scalar entry that stays, with its comments. Each string of the
+ * value stays a string for the server.
  */
 function writeValue(
   doc: Document,
@@ -676,10 +733,36 @@ function writeValue(
     setScalarString(text, value);
     return;
   }
-  const node = doc.createNode(value);
-  visit(node, { Scalar: (_, scalar) => keepString(scalar) });
+  // An empty list, written `[]`, has no style for its entries to keep.
+  if (isSeq(existing) && existing.items.length > 0 && Array.isArray(value)) {
+    setListItems(doc, existing, value);
+    return;
+  }
+  const node = newNode(doc, value);
   copyLeadingTrivia(existing, node);
   putChild(container, key, node);
+}
+
+/** A node of value, whose strings stay strings for the server. */
+export function newNode(doc: Document, value: unknown): Node {
+  const node = doc.createNode(value);
+  visit(node, { Scalar: (_, scalar) => keepString(scalar) });
+  return node;
+}
+
+/**
+ * Gives list the entries of value. An entry takes the first unused scalar
+ * node of the list with its value, so that a comment stays with the entry
+ * that it describes, also when the entries before it change.
+ */
+function setListItems(doc: Document, list: YAMLSeq, value: unknown[]): void {
+  const unused = [...list.items];
+  list.items = value.map((entry) => {
+    const at = unused.findIndex(
+      (node) => isScalar(node) && node.value === entry
+    );
+    return at === -1 ? newNode(doc, entry) : unused.splice(at, 1)[0];
+  });
 }
 
 /**

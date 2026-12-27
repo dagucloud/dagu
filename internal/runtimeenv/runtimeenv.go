@@ -172,7 +172,7 @@ func ResolveWorkingDir(ctx context.Context, dag *ir.DAG) (string, error) {
 	if strings.TrimSpace(workingDir) == "" {
 		return "", fmt.Errorf("working_dir %q resolved to an empty path", dag.WorkingDir)
 	}
-	return fileutil.ResolvePath(workingDir)
+	return cmnvalue.ResolvePath(workingDir)
 }
 
 func dotenvEnvScope(dag *ir.DAG) *cmnvalue.EnvScope {

@@ -68,10 +68,12 @@ type operator struct {
 }
 
 // holdsSecret reports whether value contains a value of secrets, however
-// short: a value shown whole shows each secret in it.
+// short: a value shown whole shows each secret in it. It finds a secret also
+// without the line breaks at its end, which programs drop.
 func holdsSecret(value string, secrets ...map[string]string) bool {
 	for _, values := range secrets {
 		for _, secret := range values {
+			secret = strings.TrimRight(secret, "\r\n")
 			if secret != "" && strings.Contains(value, secret) {
 				return true
 			}

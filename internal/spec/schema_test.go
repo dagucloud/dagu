@@ -392,6 +392,16 @@ func TestLoadSchemaFromFile(t *testing.T) {
 	})
 }
 
+// The error of a missing schema shows the path to everyone who can validate a
+// DAG, so the path must not hold a credential of the Dagu process.
+func TestLoadSchemaFromFileHidesCredentials(t *testing.T) {
+	t.Setenv("DAGU_PEER_TOKEN", "server-credential")
+
+	_, err := loadSchemaFromFile("", "", filepath.Join(t.TempDir(), "$DAGU_PEER_TOKEN.json"))
+	require.ErrorContains(t, err, "schema file not found")
+	assert.NotContains(t, err.Error(), "server-credential")
+}
+
 func TestGetSchemaFromRef(t *testing.T) {
 	t.Parallel()
 

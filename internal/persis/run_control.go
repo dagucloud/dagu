@@ -26,12 +26,20 @@ import (
 //
 // So a run reads a command before it parks, or the sender finds the run parked.
 // A stop waits for nothing before it rings, and a sender never holds the lock
-// of the run, so the end of a run does not wait for it.
+// of the run, so the end of a run does not wait for it. A run that parks applies
+// a stop, and refuses a command about a step: only the sender can continue the
+// run after that, so it then changes the parked run itself.
 //
-// The lock of the run and the lock of its DAG are never held together. Whoever
-// changes a parked run takes the lock of the DAG, as older versions do. That
+// A run on a worker has no control log of its own. The coordinator passes the
+// commands on with its heartbeats, and takes the lock when the run parks: it saves
+// no last status that lacks an answer, so the worker answers and reports again.
+//
+// Whoever changes a parked run takes the lock of the DAG, as older versions do. That
 // change first answers a command that a run parked without its lock can leave
-// in the log.
+// in the log. Only the coordinator holds both locks, that of the run first: to save
+// a run that waits, and to change a waiting child run for its owner on a worker. Then
+// it holds the lock of the owner, which cannot park or end meanwhile, and takes that of
+// the DAG of the root run, under which its child runs are stored.
 
 // runLockTimeout is how long the lock of a run is waited for. A run must end,
 // and a stop must return, even if the lock is stuck, so both then go on
@@ -78,13 +86,13 @@ func (r *DAGRunRepository) SubmitCommand(
 	return status, ringErr
 }
 
-// SubmitRerun gives cmd to the running local DAG-run of attempt and returns the
-// answer. It calls ring, which makes the run read its control log, until the
-// answer is there. Without an answer by the end of ctx it returns
-// dagrun.ErrCommandPending, and the run can still apply cmd. After any other
-// error it cannot: dagrun.ErrStepsEnded tells that the run only finishes, and
-// dagrun.ErrCommandUnsupported that it reads no commands.
-func (r *DAGRunRepository) SubmitRerun(
+// SubmitStepCommand gives cmd, which is about a step, to the running DAG-run of
+// attempt and returns the answer. It calls ring, which makes the run read its
+// control log, until the answer is there. Without an answer by the end of ctx it
+// returns dagrun.ErrCommandPending, and the run can still apply cmd. After any
+// other error it cannot: dagrun.ErrStepsEnded tells that the run only finishes,
+// and dagrun.ErrCommandUnsupported that it reads no commands.
+func (r *DAGRunRepository) SubmitStepCommand(
 	ctx context.Context, attempt dagrun.Attempt, cmd dagrun.Command, ring func() error,
 ) (ir.CommandAnswer, error) {
 	log := controlLogOf(attempt)
@@ -101,7 +109,7 @@ func (r *DAGRunRepository) SubmitRerun(
 	if err := log.Append(cmd); err != nil {
 		return ir.CommandAnswer{}, err
 	}
-	// Nobody applies a rerun once it is withdrawn, or once the run has parked.
+	// Nobody applies cmd once it is withdrawn, or once the run has parked.
 	withdraw := func() {
 		if err := log.Remove([]dagrun.Command{cmd}); err != nil {
 			logger.Warn(ctx, "Failed to withdraw a command from the DAG run", tag.Error(err))
@@ -114,7 +122,8 @@ func (r *DAGRunRepository) SubmitRerun(
 			return ir.CommandAnswer{}, ringErr
 		}
 		awaitUnlock(ctx, log)
-		status, err := attempt.ReadStatusUncached(ctx)
+		// The answer can be there when ctx ends.
+		status, err := attempt.ReadStatusUncached(context.WithoutCancel(ctx))
 		if err == nil {
 			for _, answer := range status.Answers {
 				if answer.ID == cmd.ID {

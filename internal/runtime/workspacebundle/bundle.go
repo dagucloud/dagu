@@ -498,6 +498,7 @@ func collectFiles(root string, limits Limits) ([]string, error) {
 
 func collectSelectedFiles(root string, includes []string, limits Limits) ([]string, error) {
 	selected := make(map[string]struct{})
+	checkedDirs := make(map[string]struct{})
 	rootFS := os.DirFS(root)
 	for _, include := range includes {
 		pattern, err := NormalizeRelativePath(include)
@@ -515,7 +516,7 @@ func collectSelectedFiles(root string, includes []string, limits Limits) ([]stri
 			return nil, fmt.Errorf("workspace include %q matched no files", include)
 		}
 		for _, match := range matches {
-			if err := collectSelectedPath(root, match, selected, limits.MaxFiles); err != nil {
+			if err := collectSelectedPath(root, match, selected, checkedDirs, limits.MaxFiles); err != nil {
 				return nil, fmt.Errorf("collect workspace include %q: %w", include, err)
 			}
 		}
@@ -532,9 +533,36 @@ func collectSelectedFiles(root string, includes []string, limits Limits) ([]stri
 	return files, nil
 }
 
-func collectSelectedPath(root, rel string, selected map[string]struct{}, maxFiles int) error {
+// checkParentDirs refuses rel, a slash-separated path below root, when a
+// folder above it is a link, which can lead out of root. It adds the folders
+// that it accepts to checked and reads none of them again.
+func checkParentDirs(root, rel string, checked map[string]struct{}) error {
+	for i, char := range rel {
+		if char != '/' {
+			continue
+		}
+		dir := rel[:i]
+		if _, ok := checked[dir]; ok {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(dir)))
+		if err != nil {
+			return err
+		}
+		if err := validatePackFile(dir, info); err != nil {
+			return err
+		}
+		checked[dir] = struct{}{}
+	}
+	return nil
+}
+
+func collectSelectedPath(root, rel string, selected, checkedDirs map[string]struct{}, maxFiles int) error {
 	rel, err := NormalizeRelativePath(rel)
 	if err != nil {
+		return err
+	}
+	if err := checkParentDirs(root, rel, checkedDirs); err != nil {
 		return err
 	}
 	abs := filepath.Join(root, filepath.FromSlash(rel))

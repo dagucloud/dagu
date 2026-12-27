@@ -31,9 +31,16 @@ type TelemetryEvent struct {
 	Attrs map[string]string
 }
 
-// Int returns the attribute key as an integer, or 0 when the event has no
-// such integer.
-func (e TelemetryEvent) Int(key string) int64 {
-	n, _ := strconv.ParseInt(e.Attrs[key], 10, 64)
+// maxTokens is the most tokens that Tokens takes from an event, far above any
+// request of a model.
+const maxTokens = 1 << 40
+
+// Tokens returns the attribute key as a number of tokens, or 0 when the event
+// has no such number.
+func (e TelemetryEvent) Tokens(key string) int64 {
+	n, err := strconv.ParseInt(e.Attrs[key], 10, 64)
+	if err != nil || n < 0 || n > maxTokens {
+		return 0
+	}
 	return n
 }

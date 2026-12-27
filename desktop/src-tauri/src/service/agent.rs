@@ -59,6 +59,9 @@ const DAGU: &str = "dagu";
 const INSTALL_OWNER: &str = "install-owner";
 const MANAGED_COPY: &[u8] = b"managed-copy\n";
 const COPY_MODE: u32 = 0o700;
+/// The programs of sandboxes, which the app holds in `Contents/Resources`
+/// and `dagu` runs beside it (Spec 117, Hosts).
+const SANDBOX_PROGRAMS: &str = "dagu-sandbox";
 /// The folder of the copies in the Desktop folder.
 const VERSIONS: &str = "versions";
 /// The member of the settings file that names the registered version.
@@ -385,9 +388,10 @@ fn is_folder_name(name: &str) -> bool {
     )
 }
 
-/// Copies the service bundle and `dagu` of the app whose bundle holds
-/// contents to version in versions, and returns the copy. A copy appears
-/// whole or not at all, and one that exists stays as it is.
+/// Copies the service bundle, `dagu`, and the programs of sandboxes of the
+/// app whose bundle holds contents to version in versions, and returns the
+/// copy. A copy appears whole or not at all, and one that exists stays as
+/// it is.
 fn make_copy(contents: &Path, versions: &Path, version: &str) -> io::Result<PathBuf> {
     let copy = versions.join(version);
     if copy.exists() {
@@ -413,6 +417,10 @@ fn fill_copy(contents: &Path, copy: &Path) -> io::Result<()> {
     let dagu = copy.join(DAGU);
     ditto(&contents.join("MacOS").join(DAGU), &dagu)?;
     fs::set_permissions(&dagu, fs::Permissions::from_mode(COPY_MODE))?;
+    ditto(
+        &contents.join("Resources").join(SANDBOX_PROGRAMS),
+        &copy.join(SANDBOX_PROGRAMS),
+    )?;
     super::write_private(&copy.join(INSTALL_OWNER), MANAGED_COPY)
 }
 
@@ -472,6 +480,9 @@ mod tests {
         fs::set_permissions(&host, fs::Permissions::from_mode(0o755)).unwrap();
         fs::create_dir_all(contents.join("MacOS")).unwrap();
         fs::write(contents.join("MacOS").join(DAGU), "dagu").unwrap();
+        let programs = contents.join("Resources").join(SANDBOX_PROGRAMS);
+        fs::create_dir_all(&programs).unwrap();
+        fs::write(programs.join("vm-kernel"), "kernel").unwrap();
         contents
     }
 
@@ -503,6 +514,8 @@ mod tests {
         assert!(copy.join(SERVICE_BUNDLE).join(HOST).is_file());
         let dagu = fs::metadata(copy.join(DAGU)).unwrap();
         assert_eq!(dagu.permissions().mode() & 0o777, COPY_MODE);
+        let kernel = copy.join(SANDBOX_PROGRAMS).join("vm-kernel");
+        assert_eq!(fs::read(kernel).unwrap(), b"kernel");
         assert_eq!(fs::read(copy.join(INSTALL_OWNER)).unwrap(), MANAGED_COPY);
         let expected = serde_json::json!({"desiredState": "stopped", "activeVersion": "1.0.0"});
         assert_eq!(settings_of(&desktop), expected);

@@ -18,6 +18,7 @@ const badgeVariants = cva(
           'bg-destructive/10 text-[color-mix(in_srgb,var(--destructive)_85%,#000)] border-transparent dark:bg-destructive/15 dark:text-[color-mix(in_srgb,var(--destructive)_90%,#fff)]',
         warning:
           'bg-warning/10 text-[color-mix(in_srgb,var(--warning)_85%,#000)] border-transparent dark:bg-warning/15 dark:text-warning',
+        hold: 'bg-[var(--status-hold)]/40 text-[var(--status-hold-text)] border-transparent dark:bg-[var(--status-hold)]/20',
         info: 'bg-info/10 text-info border-transparent dark:bg-info/15',
         outline:
           'bg-transparent text-foreground border-border [a&]:hover:bg-muted',

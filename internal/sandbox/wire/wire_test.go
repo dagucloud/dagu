@@ -25,9 +25,13 @@ func TestMessagesRoundTrip(t *testing.T) {
 	fromHost := []wire.Message{
 		wire.Start{
 			Args: []string{"sh", "-c", "echo hi"}, Env: []string{"PATH=/bin"}, Dir: "/work",
-			Shares:   []wire.Share{{Name: "1", Path: "/work"}},
-			Exclude:  []string{"node_modules"},
-			Terminal: &wire.TerminalSize{Rows: 24, Cols: 80},
+			Shares:    []wire.Share{{Name: "1", Path: "/work"}},
+			Exclude:   []string{"node_modules"},
+			Hidden:    []string{"/etc/claude-code"},
+			Links:     []wire.Link{{Path: "/root/.codex/auth.json", Target: "/data/sign-ins/default/codex/auth.json"}},
+			Services:  []int{1, 65535},
+			Terminal:  &wire.TerminalSize{Rows: 24, Cols: 80},
+			GitConfig: "[user]\n\tname = \"Ann\"\n",
 		},
 		// Linux takes any bytes but NUL, and so does Start.
 		wire.Start{
@@ -35,7 +39,8 @@ func TestMessagesRoundTrip(t *testing.T) {
 			Shares:  []wire.Share{{Name: "1", Path: "/w\xe9"}, {Name: "2", Path: "/out\x80"}},
 			Exclude: []string{"\xc0"},
 		},
-		wire.Start{Args: []string{"true"}, Dir: "/"},
+		wire.Start{Args: []string{"true"}, Dir: "/", NoStdin: true},
+		wire.Start{Args: []string{"/bin/sh", "-e", "-c", "apk add git"}, Dir: "/root", Setup: setupName},
 		wire.Stdin("input"),
 		wire.CloseStdin{},
 		wire.Signal{Number: 15},
@@ -48,10 +53,15 @@ func TestMessagesRoundTrip(t *testing.T) {
 			Names: []string{"claude", "/lib/ld-musl-x86_64.so.1"}, Env: []string{"PATH=/bin"}, Dir: "/w",
 			Shares: []wire.Share{{Name: "a", Path: "/w"}}, Exclude: []string{"node_modules"},
 		},
+		wire.Forget{Dirs: []string{"/w/web", "/w\xe9"}},
 	}
 	// relayed are the messages of init that the owner relays to the client.
 	relayed := []wire.Message{
+		wire.SetupWaits{},
+		wire.SetupDone{},
+		wire.SetupNotRecorded{Reason: "write the files of the sandbox to its disk: input/output error"},
 		wire.Started{Pid: 12},
+		wire.Started{Pid: 13, GitConfigErr: "/etc/gitconfig is a symbolic link"},
 		wire.StartFailed{Reason: `"bash" is not in the PATH of the command`},
 		wire.Stdout("out"),
 		wire.Stderr("err"),
@@ -60,11 +70,14 @@ func TestMessagesRoundTrip(t *testing.T) {
 		wire.Exit{Code: 3},
 		wire.Exit{Signal: 9},
 		wire.Dial{Host: "2001:db8::1", Port: 8443},
+		wire.DialService{Port: 41873},
 		wire.Found{Paths: []string{"/usr/local/bin/claude", ""}},
 	}
 	fromInit := slices.Concat(relayed, []wire.Message{
 		wire.OutOfMemory{Killed: 2},
 		wire.DiskFull{},
+		wire.Forgot{Dirs: []string{"/w/web"}},
+		wire.Forgot{},
 	})
 	for _, tc := range []struct {
 		messages []wire.Message
@@ -92,6 +105,9 @@ func TestMessagesRoundTrip(t *testing.T) {
 	}
 }
 
+// setupName is the name of a setup, as a SHA-256 in hexadecimal digits.
+const setupName = "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+
 // typeOf returns the type byte of the frame of m.
 func typeOf(t *testing.T, m wire.Message) byte {
 	t.Helper()
@@ -110,11 +126,13 @@ func TestHostReaderRefuses(t *testing.T) {
 	refused := typeOf(t, wire.Refused{Host: "example.com", Port: 443, Reason: sandbox.ErrDenied})
 	exit := typeOf(t, wire.Exit{})
 	found := typeOf(t, wire.Found{Paths: []string{""}})
+	forgot := typeOf(t, wire.Forgot{})
 	for name, stream := range map[string][]byte{
 		"a message that the host sends":       frame(typeOf(t, wire.Start{Args: []string{"true"}}), nil),
 		"an unknown type":                     frame(200, nil),
 		"output over the limit":               frame(typeOf(t, wire.Stdout("x")), make([]byte, wire.MaxData+1)),
 		"a process ID of zero":                frame(typeOf(t, wire.Started{Pid: 1}), make([]byte, 4)),
+		"a git error that is not printable":   frame(typeOf(t, wire.Started{Pid: 1}), []byte{0, 0, 0, 1, '\n'}),
 		"a limit, which only the owner sends": frame(typeOf(t, wire.Limit{Kind: wire.LimitMemory, Text: "memory"}), []byte{1, 1, 'm'}),
 		"an unknown reason":                   frame(refused, []byte{1, 187, 'a', 99}),
 		"no reason for a refusal":             frame(refused, []byte{1, 187, 'a', 1}),
@@ -125,8 +143,12 @@ func TestHostReaderRefuses(t *testing.T) {
 		"a credit over the window":            frame(typeOf(t, wire.StdinCredit{Bytes: 1}), binary.BigEndian.AppendUint32(nil, wire.StdinWindow+1)),
 		"memory that killed nothing":          frame(typeOf(t, wire.OutOfMemory{Killed: 1}), make([]byte, 4)),
 		"a message of the control stream":     frame(typeOf(t, wire.Stopped{}), nil),
+		"a service at port 0":                 frame(typeOf(t, wire.DialService{Port: 1}), []byte{0, 0}),
 		"no path found":                       frame(found, make([]byte, 4)),
 		"a relative path found":               frame(found, slices.Concat(binary.BigEndian.AppendUint32(nil, 1), binary.BigEndian.AppendUint32(nil, 3), []byte("bin"))),
+		"a relative folder forgotten":         frame(forgot, slices.Concat(binary.BigEndian.AppendUint32(nil, 1), binary.BigEndian.AppendUint32(nil, 3), []byte("web"))),
+		"an unclean folder forgotten":         frame(forgot, slices.Concat(binary.BigEndian.AppendUint32(nil, 1), binary.BigEndian.AppendUint32(nil, 6), []byte("/w/../"))),
+		"too many folders forgotten":          frame(forgot, binary.BigEndian.AppendUint32(nil, wire.MaxForget+1)),
 	} {
 		_, err := wire.NewHostReader(bytes.NewReader(stream)).Read()
 		assert.ErrorIs(t, err, wire.ErrProtocol, name)
@@ -138,11 +160,11 @@ func TestHostReaderRefuses(t *testing.T) {
 
 // TestClientReaderRefuses checks that a client does not take what only the
 // owner reads, the limits that init reports, which the owner turns into
-// Limit, nor a Limit of no limit that it knows.
+// Limit, and the answer to Forget, nor a Limit of no limit that it knows.
 func TestClientReaderRefuses(t *testing.T) {
 	t.Parallel()
 
-	for _, m := range []wire.Message{wire.OutOfMemory{Killed: 1}, wire.DiskFull{}} {
+	for _, m := range []wire.Message{wire.OutOfMemory{Killed: 1}, wire.DiskFull{}, wire.Forgot{}} {
 		var stream bytes.Buffer
 		require.NoError(t, wire.NewWriter(&stream).Write(m))
 		_, err := wire.NewClientReader(&stream).Read()
@@ -192,12 +214,15 @@ func TestInitReaderRefuses(t *testing.T) {
 	require.NoError(t, wire.NewWriter(&valid).Write(wire.Start{Args: []string{"true"}, Dir: "/"}))
 	start, payload := valid.Bytes()[0], valid.Bytes()[5:]
 	for name, stream := range map[string][]byte{
-		// Five empty lists and strings, and no terminal.
-		"no command":                frame(start, make([]byte, 21)),
+		// Six empty lists and strings, no terminal, input, no setup, and no
+		// configuration of git.
+		"no command":                frame(start, make([]byte, 34)),
 		"a list over the payload":   frame(start, slices.Concat(binary.BigEndian.AppendUint32(nil, 1<<30), payload[4:])),
 		"a payload that ends early": frame(start, payload[:len(payload)-3]),
 		"bytes after the fields":    frame(start, slices.Concat(payload, []byte{0})),
-		"a terminal of no size":     frame(start, slices.Concat(payload[:len(payload)-1], []byte{1, 0, 0, 0, 0})),
+		"a terminal of no size":     frame(start, slices.Concat(payload[:len(payload)-10], []byte{1, 0, 0, 0, 0}, payload[len(payload)-9:])),
+		"a setup that is a path": frame(start, slices.Concat(payload[:len(payload)-8],
+			binary.BigEndian.AppendUint32(nil, 64), []byte(strings.Repeat("../", 21)+"x"), payload[len(payload)-4:])),
 	} {
 		_, err := wire.NewInitReader(bytes.NewReader(stream)).Read()
 		assert.ErrorIs(t, err, wire.ErrProtocol, name)
@@ -238,7 +263,10 @@ func TestWriterRefuses(t *testing.T) {
 		wire.Exit{Code: 256},
 		wire.Refused{Host: "example.com", Port: 443, Reason: wire.ErrUnreachable},
 		wire.Dial{Host: strings.Repeat("a", 254), Port: 443},
+		wire.DialService{Port: 65536},
+		wire.Start{Args: []string{"true"}, Services: []int{0}},
 		wire.Start{Args: []string{"true"}, Env: []string{strings.Repeat("x", 4<<20)}},
+		wire.Start{Args: []string{"true"}, Setup: strings.ToUpper(setupName)},
 		wire.Resize{},
 		wire.OutOfMemory{},
 		wire.Limit{Text: "no kind"},

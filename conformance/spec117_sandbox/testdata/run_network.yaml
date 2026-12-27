@@ -3,6 +3,10 @@ working_dir: .
 sandbox: { image: mirror.gcr.io/library/alpine:3.22 }
 params:
   - HOST_IP: ""
+secrets:
+  - name: SECRET_LABEL
+    provider: env
+    key: SPEC117_SECRET_LABEL
 steps:
   - id: refused
     run: |
@@ -15,3 +19,6 @@ steps:
     run: |
       wget -q -T 5 -O /dev/null https://example.com/ || echo name refused
       wget -q -T 5 -O /dev/null https://1.1.1.1/ || echo address refused
+      wget -q -T 5 -O /dev/null http://169.254.169.254/ || echo metadata refused
+      wget -q -T 5 -O /dev/null "http://$HOST_IP:8080/" || echo host refused
+      wget -q -T 5 -O /dev/null "https://$SECRET_LABEL.example.com/" || echo secret refused

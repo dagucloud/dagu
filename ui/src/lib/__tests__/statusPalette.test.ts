@@ -20,6 +20,7 @@ const TONES: StatusTone[] = [
   'error',
   'running',
   'warning',
+  'hold',
   'aborted',
   'neutral',
 ];
@@ -29,9 +30,17 @@ const TOKEN: Record<StatusTone, string> = {
   error: '--status-error',
   running: '--status-running',
   warning: '--status-warning',
+  hold: '--status-hold',
   aborted: '--status-aborted',
   neutral: '--status-neutral',
 };
+
+/** The token of one class of a tone. The yellow of a hold has its own text. */
+function tokenOf(tone: StatusTone, kind: string): string {
+  return tone === 'hold' && kind === 'text'
+    ? '--status-hold-text'
+    : TOKEN[tone];
+}
 
 /** The tone that each class of getStatusClass stands for. */
 const TONE_OF_CLASS: Record<string, StatusTone> = {
@@ -39,6 +48,7 @@ const TONE_OF_CLASS: Record<string, StatusTone> = {
   'status-failed': 'error',
   'status-running': 'running',
   'status-warning': 'warning',
+  'status-hold': 'hold',
   'status-aborted': 'aborted',
   'status-neutral': 'neutral',
   'status-muted': 'neutral',
@@ -67,6 +77,7 @@ const NODE_ROWS: Array<[NodeStatus, StatusTone]> = [
   [NodeStatus.Waiting, 'warning'],
   [NodeStatus.Rejected, 'error'],
   [NodeStatus.Retrying, 'warning'],
+  [NodeStatus.OnHold, 'hold'],
 ];
 
 function enumValues<T>(e: Record<string, string | number>): T[] {
@@ -111,9 +122,10 @@ describe('toneClasses', () => {
       'stroke',
       'text',
     ]);
-    for (const value of Object.values(classes)) {
-      expect(value).toContain(`[var(${TOKEN[tone]})]`);
-      expect(value.match(/var\(--[a-z-]+\)/g)).toEqual([`var(${TOKEN[tone]})`]);
+    for (const [kind, value] of Object.entries(classes)) {
+      const token = tokenOf(tone, kind);
+      expect(value).toContain(`[var(${token})]`);
+      expect(value.match(/var\(--[a-z-]+\)/g)).toEqual([`var(${token})`]);
     }
   });
 
@@ -135,10 +147,10 @@ describe('toneClasses', () => {
     });
 
     for (const tone of TONES) {
-      for (const utility of Object.values(toneClasses(tone))) {
+      for (const [kind, utility] of Object.entries(toneClasses(tone))) {
         const selector = `.${utility.replace(/([:/[\]()=])/g, '\\$1')}`;
         expect(rules.get(selector), `${utility} is generated`).toContain(
-          `var(${TOKEN[tone]})`
+          `var(${tokenOf(tone, kind)})`
         );
       }
     }

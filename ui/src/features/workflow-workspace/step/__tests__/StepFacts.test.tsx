@@ -30,7 +30,8 @@ const { useStepOutputsMock } = vi.hoisted(() => ({
 vi.mock('@/features/visual-editor/api/useStepOutputs', () => ({
   useStepOutputs: useStepOutputsMock,
 }));
-vi.mock('../../data/context', () => ({
+vi.mock('../../data/context', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   useWorkspaceData: () => ({ fileName: 'demo.yaml' }),
 }));
 const gates = vi.hoisted(() => ({ retry: false, setStatus: false }));

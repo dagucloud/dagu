@@ -387,7 +387,7 @@
     },
     "sandbox": {
       "$ref": "#/definitions/sandbox",
-      "description": "Sandbox of every run and harness.run step that runs on this host, lifecycle handlers included. A run step of a DAG with ssh or node: required, a step with nodes, and a harness.run step whose provider and fallback entries are all remote agents run without it. A step's own sandbox replaces it, and sandbox: false on a step runs it on the host. Not valid in a base config."
+      "description": "Sandbox (beta) of every run, harness.run, and agent.run step that runs on this host, lifecycle handlers included. A run step of a DAG with ssh or node: required, a step with nodes, and a harness.run or agent.run step whose provider and fallback entries are all remote agents run without it. A step with a container, a harness.run or agent.run step whose provider or a fallback entry is an ACP agent, and a harness.run step with managed: true are errors unless they set sandbox: false. A step's own sandbox replaces it, and sandbox: false on a step runs it on the host. Not valid in a base config."
     },
     "tools": {
       "anyOf": [
@@ -686,7 +686,7 @@
     },
     "delay_sec": {
       "type": "integer",
-      "description": "Delay in seconds before starting the first node. Useful for staggering workloads."
+      "description": "Seconds to wait after the start of each step before the next one starts. Useful for staggering steps that run in parallel."
     },
     "restart_wait_sec": {
       "type": "integer",
@@ -742,7 +742,7 @@
     },
     "outputs": {
       "type": "object",
-      "description": "Named results of the DAG, each mapped to one declared step output (Spec 106). A value is exactly one step output reference, either ${<step id>.outputs.<name>} or ${steps.<step id>.outputs.<name>}. The step must be a top-level step that declares the output. The results are read from a succeeded or partially succeeded run.",
+      "description": "Named results of the DAG, each mapped to one declared step output (Spec 106). A value is exactly one step output reference, either ${<step id>.outputs.<name>} or ${steps.<step id>.outputs.<name>}. The step must be a top-level step that declares the output. The results of a succeeded or partially succeeded run are part of its outputs, which parent DAGs, the API, the web UI, and MCP clients read.",
       "propertyNames": {
         "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
       },
@@ -836,12 +836,18 @@
                     "description": "Registry username. Supports environment variable expansion (e.g., ${DOCKER_USERNAME})."
                   },
                   "password": {
-                    "type": "string",
-                    "description": "Registry password or access token. Supports environment variable expansion (e.g., ${DOCKER_PASSWORD})."
+                    "oneOf": [
+                      { "type": "string" },
+                      { "$ref": "#/definitions/secretCredential" }
+                    ],
+                    "description": "Registry password or access token: a string or {secret: <ref>}. A string supports environment variable expansion (e.g., ${env.DOCKER_PASSWORD})."
                   },
                   "auth": {
-                    "type": "string",
-                    "description": "Pre-encoded authentication string. Should be base64(username:password) or a JSON string with credentials. Use this instead of username/password for pre-encoded credentials."
+                    "oneOf": [
+                      { "type": "string" },
+                      { "$ref": "#/definitions/secretCredential" }
+                    ],
+                    "description": "Pre-encoded login, used instead of username and password: base64(username:password) or a JSON string with credentials, given as a string or {secret: <ref>}."
                   }
                 },
                 "description": "Authentication configuration object with username/password or pre-encoded auth string."
@@ -1596,6 +1602,12 @@
     },
     "sandbox": {
       "description": "A Linux environment on this host with its own files, processes, and network, which sees only the working directory of the step. An object describes a sandbox, and true is an object without keys. A text is the literal name of one that an object in the same DAG describes.",
+      "examples": [
+        { "name": "dev", "image": "node:22" },
+        "dev",
+        true,
+        { "image": "python:3.13", "network": ["pypi.org", "files.pythonhosted.org"] }
+      ],
       "oneOf": [
         { "const": true },
         { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
@@ -1606,27 +1618,33 @@
             "image": {
               "type": "string",
               "minLength": 1,
-              "description": "Reference of the OCI image that holds the sandbox's files, such as node:22. Without it, a named sandbox is used with the image that it has, and a new sandbox is made from node:26. Value references resolve when the step starts."
+              "description": "Reference of the OCI image that holds the sandbox's files, such as node:22. Without it, a named sandbox is used with the image that it has, and a new sandbox is made from the default image of the host, node:26 unless sandbox.default_image sets another. Value references resolve when the step starts."
             },
             "name": {
               "type": "string",
               "pattern": "^([a-z0-9][a-z0-9-]{0,62}|.*\\$(\\{[^}]+\\}|[A-Za-z_]\\w*|[0-9]+).*)$",
               "description": "Name under which steps, also of other DAGs in the namespace, share the sandbox and what they install in it. Without a name, only the steps of this DAG run share it. Value references resolve when the step starts, and the name must then have 1 to 63 lowercase letters, digits, and -, and start with a letter or a digit."
             },
+            "setup": {
+              "type": "string",
+              "pattern": "\\S",
+              "description": "A script that installs tools in the sandbox. It runs as root in /bin/sh -e, which stops at the first command that fails, before the first step that needs it, and once in the sandbox for each distinct text: a failed one runs again, as does one that the sandbox lost with its files. It sees no folder of the host, no secret, and no variable of the DAG or the step. It is literal: a $ is for the shell. The packages of a project belong in a step instead.",
+              "examples": ["apt-get update && apt-get install -y ripgrep"]
+            },
             "exclude": {
               "type": "array",
               "items": { "type": "string", "minLength": 1 },
-              "default": ["node_modules", ".venv"],
-              "description": "Folders, relative to the working directory and without .., that are not shared with the host. The sandbox keeps its own at that path."
+              "description": "Folders of the working directory that are not shared with the host. The sandbox keeps its own at each. A name, such as node_modules, means each folder of that name at any depth, the one at the top, and for node_modules the one beside each pnpm-workspace.yaml and each package.json that declares dependencies or workspaces. A path with a slash, such as ./node_modules or web/build, means that folder only. Without this key, [node_modules, .venv] on macOS, whose packages for macOS do not run in the sandbox, and none on Linux. An empty list means none.",
+              "examples": [["node_modules", ".venv"], ["./node_modules"]]
             },
             "network": {
               "type": "array",
               "items": { "type": "string", "minLength": 1 },
               "description": "The only destinations that the sandbox reaches: a host name, a wildcard such as *.github.io, or an IP address, with an optional port, 443 by default. \"*\" is every public address on every port, and host.internal:PORT is the port of the loopback interface of the host, which needs its port. Without this key, every public address. An empty list means none."
             },
-            "cpus": { "type": "integer", "minimum": 1, "maximum": 2147483647, "default": 2, "description": "CPUs that the sandbox can use." },
-            "memory": { "type": "string", "pattern": "^([1-9][0-9]*GiB|(6[4-9]|[7-9][0-9]|[1-9][0-9]{2,})MiB)$", "default": "4GiB", "description": "Memory that the sandbox can use, at least 64MiB." },
-            "disk": { "$ref": "#/definitions/sandboxSize", "default": "20GiB", "description": "Space for what the sandbox writes to its own files." }
+            "cpus": { "type": "integer", "minimum": 1, "maximum": 2147483647, "description": "CPUs that the sandbox can use. Without it, a named sandbox keeps the number that it has, and a new sandbox gets the default of the host, 2 unless sandbox.default_cpus sets another." },
+            "memory": { "type": "string", "pattern": "^([1-9][0-9]*GiB|(6[4-9]|[7-9][0-9]|[1-9][0-9]{2,})MiB)$", "description": "Memory that the sandbox can use, at least 64MiB. Without it, a named sandbox keeps the memory that it has, and a new sandbox gets the default of the host, 4GiB unless sandbox.default_memory sets another." },
+            "disk": { "$ref": "#/definitions/sandboxSize", "description": "Space for what the sandbox writes to its own files. Without it, a named sandbox keeps the space that it has, and a new sandbox gets the default of the host, 20GiB unless sandbox.default_disk sets another." }
           }
         }
       ]
@@ -2699,7 +2717,7 @@
             { "const": false },
             { "$ref": "#/definitions/sandbox" }
           ],
-          "description": "Sandbox that the command of this step runs in, in place of the one of the DAG, or false to run it on the host. Only run and harness.run steps that run on this host can have one: not with container, nodes, a remote agent, chat, ask_user, conversation, mcp_servers, or a model connection, and not a run step of a DAG with ssh or node: required."
+          "description": "Sandbox that the command of this step runs in, in place of the one of the DAG, or false to run it on the host. Only run, harness.run, and agent.run steps that run on this host can have one: not with container, nodes, or a remote or ACP agent, and not a run step of a DAG with ssh or node: required."
         },
         "env": {
           "oneOf": [
@@ -4278,25 +4296,25 @@
             }
           }
         },
-        { "$ref": "#/definitions/sshSecretCredential" }
+        { "$ref": "#/definitions/secretCredential" }
       ],
       "description": "SSH key: a file path, {file: <path>}, or {secret: <ref>}. It holds a private key, or the public key of a key that ssh-agent holds. An encrypted private key without a passphrase also signs through ssh-agent. With neither key nor password, the default keys ~/.ssh/id_rsa, id_ecdsa, id_ed25519, and id_dsa are offered, then the keys ssh-agent holds."
     },
     "sshPassword": {
       "oneOf": [
         { "type": "string" },
-        { "$ref": "#/definitions/sshSecretCredential" }
+        { "$ref": "#/definitions/secretCredential" }
       ],
       "description": "SSH password: a string or {secret: <ref>}. Used only when no key is set."
     },
     "sshPassphrase": {
       "oneOf": [
         { "type": "string" },
-        { "$ref": "#/definitions/sshSecretCredential" }
+        { "$ref": "#/definitions/secretCredential" }
       ],
       "description": "Passphrase of an encrypted private key, including a default key: a string or {secret: <ref>}. Ignored when the key is not encrypted."
     },
-    "sshSecretCredential": {
+    "secretCredential": {
       "type": "object",
       "additionalProperties": false,
       "required": ["secret"],

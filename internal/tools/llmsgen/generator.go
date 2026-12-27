@@ -39,6 +39,7 @@ var sourceFiles = []string{
 	filepath.Join("references", "context.md"),
 	filepath.Join("references", "build.md"),
 	filepath.Join("references", "file-dependencies.md"),
+	filepath.Join("references", "sandbox.md"),
 	filepath.Join("references", "identity.md"),
 	filepath.Join("references", "harnesses.md"),
 	filepath.Join("references", "server-operations.md"),
@@ -120,7 +121,7 @@ func Generate(opts Options) (index, full []byte, err error) {
 		})
 	}
 
-	return renderIndex(links, buf.Len()), buf.Bytes(), nil
+	return renderIndex(links), buf.Bytes(), nil
 }
 
 // WriteFiles writes the generated llms.txt content to indexPath and the
@@ -157,8 +158,10 @@ func samePath(a, b string) (bool, error) {
 }
 
 // renderIndex follows the llms.txt convention: an H1, a blockquote summary,
-// and sections of links. The Optional section holds what an agent can skip.
-func renderIndex(links []indexLink, fullSize int) []byte {
+// and sections of links. The Optional section holds what an agent can skip. It
+// states no size: two changes to the files, each with the right size, would
+// leave a wrong one once both are merged.
+func renderIndex(links []indexLink) []byte {
 	var buf bytes.Buffer
 	buf.WriteString("# Dagu\n\n")
 	buf.WriteString("> " + summary + "\n\n")
@@ -178,7 +181,7 @@ func renderIndex(links []indexLink, fullSize int) []byte {
 	writeLink(&buf, indexLink{
 		title:       "All files in one document",
 		url:         rawBaseURL + fullFileName,
-		description: fmt.Sprintf("Every file above, about %d KB.", (fullSize+500)/1000),
+		description: "Every file above. Load it only when the task needs most of them.",
 	})
 	return buf.Bytes()
 }

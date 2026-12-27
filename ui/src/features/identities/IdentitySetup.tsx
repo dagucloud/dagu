@@ -62,6 +62,7 @@ export function IdentitySetup({
   scope,
   dag,
   remoteNode,
+  notConnectedShown = false,
 }: {
   /** The name of the identity: a connection's, or that among the DAG's. */
   identity: string;
@@ -71,6 +72,8 @@ export function IdentitySetup({
   /** The file name of the DAG whose tokens the setup is for. */
   dag?: string;
   remoteNode: string;
+  /** Whether the page around it says that the server is not connected. */
+  notConnectedShown?: boolean;
 }): React.ReactElement {
   const { ts } = useI18n();
   const [picked, setPicked] = useState<DAGFile | null>(null);
@@ -113,7 +116,12 @@ export function IdentitySetup({
       {error ? (
         <InlineLoadError error={error} onRetry={retry} />
       ) : setup ? (
-        <SetupResult setup={setup} form={form} onForm={setForm}>
+        <SetupResult
+          setup={setup}
+          form={form}
+          onForm={setForm}
+          errorShown={notConnectedShown && notConnected(setup)}
+        >
           {canTest && !notConnected(setup) && (
             <IdentityTester
               key={JSON.stringify([request, query])}
@@ -210,20 +218,47 @@ function notConnected(setup: IdentitySetupResponse): boolean {
   return setup.errorCode === IdentitySetupErrorCode.not_connected;
 }
 
+/** Why there is no setup: what the page says for code, or else error. */
+export function SetupError({
+  code,
+  error,
+}: {
+  code?: IdentitySetupErrorCode;
+  error?: string;
+}): React.ReactElement {
+  const { ts } = useI18n();
+  const isAdmin = useIsAdmin();
+  return (
+    <p
+      role="alert"
+      className="whitespace-normal break-words rounded-md bg-destructive/10 p-2 text-sm text-destructive"
+    >
+      {code && SETUP_ERROR_TEXTS[code] ? ts(SETUP_ERROR_TEXTS[code]) : error}
+      {code === IdentitySetupErrorCode.not_connected && isAdmin && (
+        <Link to="/settings" className="mt-1 block underline">
+          {ts('Plan & features')}
+        </Link>
+      )}
+    </p>
+  );
+}
+
 function SetupResult({
   setup,
   form,
   onForm,
+  errorShown,
   children: tester,
 }: {
   setup: IdentitySetupResponse;
   form: Form;
   onForm: (form: Form) => void;
+  /** Whether the page shows the error of setup elsewhere. */
+  errorShown: boolean;
   /** Tests the identity, for who may. */
   children: React.ReactNode;
 }): React.ReactElement {
   const { ts } = useI18n();
-  const isAdmin = useIsAdmin();
   const hasDocuments = !!setup.terraform && !!setup.cli;
   const claims = (
     <div className="space-y-2">
@@ -243,20 +278,8 @@ function SetupResult({
   );
   return (
     <div className="space-y-3">
-      {setup.error && (
-        <p
-          role="alert"
-          className="whitespace-normal break-words rounded-md bg-destructive/10 p-2 text-destructive"
-        >
-          {setup.errorCode && SETUP_ERROR_TEXTS[setup.errorCode]
-            ? ts(SETUP_ERROR_TEXTS[setup.errorCode])
-            : setup.error}
-          {notConnected(setup) && isAdmin && (
-            <Link to="/settings" className="mt-1 block underline">
-              {ts('Plan & features')}
-            </Link>
-          )}
-        </p>
+      {setup.error && !errorShown && (
+        <SetupError code={setup.errorCode} error={setup.error} />
       )}
       {setup.notes.map((note) => (
         <Notice key={note.code}>{note.message}</Notice>

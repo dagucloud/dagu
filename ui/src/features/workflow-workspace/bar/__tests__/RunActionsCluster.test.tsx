@@ -433,7 +433,7 @@ describe('RunActionsCluster', () => {
       {
         params: {
           path: { name: 'etl', dagRunId: 'run-1', stepName: 'approve' },
-          query: { remoteNode: 'local' },
+          query: { remoteNode: 'local', expectedIteration: 0 },
         },
         body: { reason: 'not now' },
       }

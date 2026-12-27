@@ -3,7 +3,11 @@
 
 package sandbox
 
-import "golang.org/x/sys/unix"
+import (
+	"time"
+
+	"golang.org/x/sys/unix"
+)
 
 const (
 	// dirFlags opens a folder only to walk below it, which needs no right
@@ -13,7 +17,31 @@ const (
 	shareFlags = unix.O_PATH
 )
 
-func devOf(st *unix.Stat_t) uint64 { return st.Dev }
+// identify returns the identity of the open file fd, and whether it is a
+// folder.
+func identify(fd int) (id fileID, isDir bool, err error) {
+	return statx(fd, "", unix.AT_EMPTY_PATH)
+}
+
+// identifyPath does what identify does for the file at path.
+func identifyPath(path string) (id fileID, isDir bool, err error) {
+	return statx(unix.AT_FDCWD, path, 0)
+}
+
+// statx identifies the file at path below dir, as the system call of that name
+// takes them, with its time of birth if its file system keeps one. No program
+// can change that time, unlike the other times of a file.
+func statx(dir int, path string, flags int) (id fileID, isDir bool, err error) {
+	var st unix.Statx_t
+	if err := unix.Statx(dir, path, flags, unix.STATX_TYPE|unix.STATX_INO|unix.STATX_BTIME, &st); err != nil {
+		return fileID{}, false, err
+	}
+	id = fileID{dev: unix.Mkdev(st.Dev_major, st.Dev_minor), ino: st.Ino}
+	if st.Mask&unix.STATX_BTIME != 0 {
+		id.born = time.Unix(st.Btime.Sec, int64(st.Btime.Nsec)).UnixNano()
+	}
+	return id, st.Mode&unix.S_IFMT == unix.S_IFDIR, nil
+}
 
 // pathOf returns path, the path of the open file fd that a walk took.
 func pathOf(_ int, path string) (string, error) { return path, nil }

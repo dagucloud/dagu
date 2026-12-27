@@ -171,7 +171,7 @@ func usesWaitedFiles(previous *ir.DAGRunStatus) bool {
 // acted, or a step of it still waits for one.
 func goesOnAfterWait(previous *ir.DAGRunStatus) bool {
 	return previous.Status == ir.Waiting || (previous.Status == ir.Queued && previous.Resume) ||
-		slices.ContainsFunc(previous.Nodes, func(node *ir.Node) bool { return node != nil && node.Status == ir.NodeWaiting })
+		slices.ContainsFunc(previous.Nodes, func(node *ir.Node) bool { return node != nil && node.Status.IsWaiting() })
 }
 
 func (h *Handler) waitingBundlePath(ctx context.Context, runStatus *ir.DAGRunStatus) (string, error) {

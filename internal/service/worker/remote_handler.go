@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
@@ -27,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
@@ -34,6 +36,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	rtagent "github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/secret/providers"
@@ -79,6 +82,10 @@ type RemoteTaskHandlerConfig struct {
 	SecretStore secret.Store
 	// ProfileStore resolves profile values during execution.
 	ProfileStore profile.Store
+	// NamespaceRegistry is the namespace registry of this host, which holds
+	// the namespaces of the server when the worker shares its data
+	// directory.
+	NamespaceRegistry namespace.Registry
 }
 
 type runtimeStores struct {
@@ -111,6 +118,7 @@ func NewRemoteTaskHandler(cfg RemoteTaskHandlerConfig) TaskHandler {
 			SecretStore:  cfg.SecretStore,
 			ProfileStore: cfg.ProfileStore,
 		},
+		namespaceRegistry: cfg.NamespaceRegistry,
 	}
 }
 
@@ -130,11 +138,16 @@ type remoteTaskHandler struct {
 	peerConfig      config.Peer
 	config          *config.Config
 	runtimeStores   runtimeStores
+	// namespaceRegistry is the namespace registry of this host.
+	namespaceRegistry namespace.Registry
 }
 
 // Handle executes a task in-process with remote status/log streaming
 func (h *remoteTaskHandler) Handle(ctx context.Context, task *coordinatorv1.Task) error {
 	h = h.inNamespace(task)
+	// The sandboxes of the run are those of its namespace on the server,
+	// which the coordinator names, not those of the worker's own runs.
+	ctx = sandboxstep.WithNamespace(ctx, h.namespace.ID, task.NamespaceName, h.namespaceRegistry)
 	logger.Info(ctx, "Executing remote task",
 		slog.String("operation", task.Operation.String()),
 		tag.Target(task.Target),
@@ -280,6 +293,7 @@ func (h *remoteTaskHandler) handleRetry(ctx context.Context, task *coordinatorv1
 	if err != nil {
 		return fmt.Errorf("invalid retry path: %w", err)
 	}
+	retryPath.Live, retryPath.Actor = task.LiveRetry, task.LiveRetryActor
 	profileName := retryTaskProfileName(status)
 	run := remoteRun{
 		task:        task,
@@ -704,19 +718,23 @@ func stagingPrefix(dagRunID string) string {
 
 // createAgentEnv creates temporary directories for agent execution.
 // The cleanup function must be called after execution completes.
-// Includes workerID in path to prevent collisions with concurrent workers on the same host.
+//
+// The directories are unique, since cleanup removes them. Their paths include the
+// worker, as workers can share a host. The run ID is not enough: two DAGs can have
+// runs with the same ID, and the worker tracks tasks by attempt, so two attempts of
+// one run can execute here at once.
 func (h *remoteTaskHandler) createAgentEnv(ctx context.Context, dag *ir.DAG, dagRunID string) (*agentEnv, error) {
-	logDir := filepath.Join(h.namespaceDir(filepath.Join(os.TempDir(), "dagu", "worker-logs", h.workerID)), dagRunID)
-	if err := os.MkdirAll(logDir, 0o750); err != nil {
+	logRoot := h.namespaceDir(filepath.Join(os.TempDir(), "dagu", "worker-logs", h.workerID))
+	if err := os.MkdirAll(logRoot, 0o750); err != nil {
+		return nil, fmt.Errorf("failed to create log directory: %w", err)
+	}
+	logDir, err := os.MkdirTemp(logRoot, stagingPrefix(dagRunID))
+	if err != nil {
 		return nil, fmt.Errorf("failed to create log directory: %w", err)
 	}
 
 	// Staging only. The coordinator assigns the durable path when it persists
 	// the reported status, so this name never needs to match the server tree.
-	//
-	// It does need to be unique. The worker tracks tasks by attempt, not by
-	// run, so two attempts of one run can execute here at once, and the
-	// cleanup below removes whatever it was given.
 	artifactDir := ""
 	if dag != nil && dag.ArtifactsEnabled() {
 		stagingRoot := filepath.Join(os.TempDir(), "dagu", "worker-artifacts", h.workerID)
@@ -895,6 +913,9 @@ func (h *remoteTaskHandler) executeDAGRun(
 		return child, nil
 	})
 
+	commands := remoteCommands{client: h.coordinatorClient, owner: run.owner, caller: &coordinatorv1.CallerAttempt{
+		WorkerId: h.workerID, AttemptKey: task.AttemptKey, AttemptId: attemptID, ClaimToken: task.ClaimToken,
+	}}
 	subWorkflowRunnerFactory := coordinator.NewSubWorkflowRunnerFactory(coordinator.SubWorkflowRunnerConfig{
 		Dispatcher:         h.runClient(),
 		DAGRunMgr:          h.dagRunMgr,
@@ -920,6 +941,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		DAGRunArtifactDir:  h.namespaceDir(h.config.Paths.ArtifactDir),
 		EnqueueStoresFor:   refuseWorkerEnqueue,
 		ChildStatus:        h.childStatus(run, attemptID),
+		Commands:           commands,
 	})
 
 	skillFiles, removeSkillFiles := h.skillFiles(run.owner, coordinator.WorkerAttempt{
@@ -972,6 +994,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		BoundNode:                task.BoundNode,
 		ServiceRegistry:          h.serviceRegistry,
 		SubWorkflowRunnerFactory: subWorkflowRunnerFactory,
+		Commands:                 commands,
 		RemoteDAGLoader:          remoteDAGLoader,
 		RootDAGRun:               run.root,
 		PeerConfig:               h.peerConfig,
@@ -1024,14 +1047,19 @@ func (h *remoteTaskHandler) executeDAGRun(
 
 // childStatus returns how the child DAG-runs of run in this process read the
 // status that they continue from, which the coordinator records. A run that
-// is no retry has no child DAG-run yet, so it reads none.
+// is no retry has no child DAG-run yet, so it reads none for the first
+// execution of each.
 func (h *remoteTaskHandler) childStatus(run remoteRun, attemptID string) func(ctx context.Context, root ir.DAGRunRef, name, runID string) (*ir.DAGRunStatus, error) {
 	client, ok := h.coordinatorClient.(coordinator.RetryStatusClient)
-	if !ok || run.retry == nil {
+	if !ok {
 		return nil
 	}
+	var started sync.Map
 	attempt := coordinator.WorkerAttempt{WorkerID: h.workerID, AttemptKey: run.task.AttemptKey, AttemptID: attemptID, Namespace: h.namespace}
 	return func(ctx context.Context, root ir.DAGRunRef, name, runID string) (*ir.DAGRunStatus, error) {
+		if _, again := started.LoadOrStore(runID, struct{}{}); !again && run.retry == nil {
+			return nil, dagrun.ErrDAGRunIDNotFound
+		}
 		result, err := client.GetRetryStatus(ctx, attempt, run.task.ClaimToken, name, runID, root)
 		if err != nil {
 			return nil, err

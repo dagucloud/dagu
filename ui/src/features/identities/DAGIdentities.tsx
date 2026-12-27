@@ -4,7 +4,7 @@
 import { ChevronRight } from 'lucide-react';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { components } from '@/api/v1/schema';
+import { IdentitySetupErrorCode, type components } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
@@ -17,7 +17,7 @@ import {
   connectionPath,
 } from '@/pages/connections/shared';
 import { IdentitySettingsList } from './IdentitySettingsList';
-import { IdentitySetup } from './IdentitySetup';
+import { IdentitySetup, SetupError } from './IdentitySetup';
 import { scopeOf } from './settings';
 
 type DAGDetails = components['schemas']['DAGDetails'];
@@ -25,9 +25,10 @@ type DAGIdentity = components['schemas']['DAGIdentity'];
 
 /**
  * The identities that dag names, each with the steps that get it and, once
- * opened, the sub of its tokens and the setup of its provider. Nothing shows
- * for a DAG that names none. fileName is the DAG's file, which decides the sub,
- * also for a DAG defined in another's file.
+ * opened, the sub of its tokens and the setup of its provider. Above them it
+ * says when the server signs no token because it is not connected. Nothing
+ * shows for a DAG that names none. fileName is the DAG's file, which decides
+ * the sub, also for a DAG defined in another's file.
  */
 export function DAGIdentities({
   dag,
@@ -38,17 +39,23 @@ export function DAGIdentities({
 }): React.ReactElement | null {
   const { ts } = useI18n();
   if (!dag.identities?.length) return null;
+  const notConnected =
+    dag.identityErrorCode === IdentitySetupErrorCode.not_connected;
   return (
     <section className="space-y-2" aria-label={ts('Identities')}>
       <h3 className="text-sm font-medium text-foreground">
         {ts('Identities')}
       </h3>
+      {notConnected && (
+        <SetupError code={IdentitySetupErrorCode.not_connected} />
+      )}
       <ul className="space-y-2">
         {dag.identities.map((identity) => (
           <IdentityItem
             key={identity.name}
             identity={identity}
             fileName={fileName}
+            notConnectedShown={notConnected}
           />
         ))}
       </ul>
@@ -59,9 +66,11 @@ export function DAGIdentities({
 function IdentityItem({
   identity: { name, connection, provider, identity, ofDag, steps, secrets },
   fileName,
+  notConnectedShown,
 }: {
   identity: DAGIdentity;
   fileName: string;
+  notConnectedShown: boolean;
 }): React.ReactElement {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
@@ -118,6 +127,7 @@ function IdentityItem({
             scope={provider && identity && scopeOf(provider, identity)}
             dag={fileName}
             remoteNode={remoteNode}
+            notConnectedShown={notConnectedShown}
           />
         </div>
       )}

@@ -69,9 +69,9 @@ func TestAttemptOwnershipStatusDecision(t *testing.T) {
 		assert.Equal(t, remoteAttemptRejectedLeaseInactive, reason)
 	})
 
-	// A sub DAG-run in the process of its caller keeps its attempt ID when a
-	// retry of the caller runs it again. Only a worker that continues it then
-	// may let it wait, or run it again.
+	// An older worker keeps the attempt ID of a sub DAG-run in its process when a
+	// retry of the caller runs it again. Only a worker that continues it then may
+	// let it wait, or run it again.
 	child := func(claimKey string, status ir.Status) *ir.DAGRunStatus {
 		return &ir.DAGRunStatus{
 			Root: ir.NewDAGRunRef("root", "root-run"), Name: "child", DAGRunID: "child-1",

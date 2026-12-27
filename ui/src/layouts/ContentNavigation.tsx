@@ -119,8 +119,7 @@ export function getBreadcrumbItems(
   t: Translate = (key) => translate('en', key),
   search = '',
   connectionsEnabled = false,
-  isAdmin = true,
-  sandboxEnabled = false
+  isAdmin = true
 ): BreadcrumbItemData[] {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   const segments = normalized.split('/').filter(Boolean);
@@ -167,11 +166,8 @@ export function getBreadcrumbItems(
     return items;
   }
 
-  // While connections or sandboxes are off, their pages do not exist.
-  if (
-    (segments[0] === 'connections' && !connectionsEnabled) ||
-    (segments[0] === 'sandboxes' && !sandboxEnabled)
-  ) {
+  // While connections are off, their pages do not exist.
+  if (segments[0] === 'connections' && !connectionsEnabled) {
     items.push({ label: t('navigation.pageNotFound'), to: normalized });
     return items;
   }
@@ -431,15 +427,13 @@ export function ContentNavigation({
   const { t } = useI18n();
   const { search } = useLocation();
   const connectionsEnabled = useConfig().connectionsEnabled === true;
-  const sandboxEnabled = useConfig().sandboxEnabled === true;
   const isAdmin = useIsAdmin();
   const items = getBreadcrumbItems(
     pathname,
     t,
     search,
     connectionsEnabled,
-    isAdmin,
-    sandboxEnabled
+    isAdmin
   );
 
   return (

@@ -1,0 +1,20 @@
+# The step install puts the CLI in the sandbox.
+type: graph
+working_dir: .
+sandbox: { image: mirror.gcr.io/library/alpine:3.22, name: agent-run-conversation, network: [] }
+llm:
+  connection: anthropic-main
+  model: claude-sonnet-4-6
+params:
+  - STUBS: ""
+steps:
+  - id: install
+    run: cp "$STUBS/claude" /usr/local/bin/
+  - id: plan
+    depends: install
+    action: agent.run
+    with: { provider: claude, prompt: Plan the change., conversation: main, skills: [release-notes] }
+  - id: implement
+    depends: plan
+    action: agent.run
+    with: { provider: claude, prompt: Implement it., conversation: main, chat: true }

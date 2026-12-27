@@ -9,18 +9,21 @@ import (
 )
 
 const (
+	sshFieldHost       = "host"
+	sshFieldIP         = "ip"
 	sshFieldKey        = "key"
 	sshFieldPassword   = "password"
 	sshFieldPassphrase = "passphrase"
 	sshFieldBastion    = "bastion"
 )
 
-// collectCredentialRefs records the secret refs that the DAG's SSH
-// connections use: the DAG-level ssh and every ssh or sftp step, including
-// foreach bodies and handlers. Each ref is listed once, under the first field
-// that names it.
+// collectCredentialRefs records the secret refs that the DAG's registry
+// logins and SSH connections use: registry_auths, the DAG-level ssh, and every
+// ssh or sftp step, including foreach bodies and handlers. Each ref is listed
+// once, under the first field that names it.
 func (s *dagBuildState) collectCredentialRefs() {
-	refs := s.result.SSH.SecretRefs("ssh")
+	refs := ir.RegistryAuthSecretRefs("registry_auths", s.result.RegistryAuths)
+	refs = append(refs, s.result.SSH.SecretRefs("ssh")...)
 	walkSteps(s.result, func(step ir.Step, path string) {
 		switch step.ExecutorConfig.Type {
 		case "ssh", "sftp":
@@ -62,7 +65,27 @@ func stepSSHConfig(path string, cfg map[string]any) (*ir.SSHConfig, error) {
 		}
 		result.Bastion = &ir.BastionConfig{SSHAuth: auth}
 	}
+	host, _ := cfg[sshFieldHost].(string)
+	if host == "" {
+		host, _ = cfg[sshFieldIP].(string)
+	}
+	if _, vsock, _ := ir.ParseVsockHost(host); vsock && result.Bastion != nil {
+		return nil, ir.NewValidationError(path+".bastion", nil, ir.ErrVsockBastion)
+	}
 	return result, nil
+}
+
+// validateSSHBastion returns an error when the DAG-level ssh of dag reaches a
+// vsock host through a bastion. A host that is a variable as a whole is
+// checked when the client is created.
+func validateSSHBastion(dag *ir.DAG) ir.ErrorList {
+	if dag.SSH == nil || dag.SSH.Bastion == nil {
+		return nil
+	}
+	if _, vsock, _ := ir.ParseVsockHost(dag.SSH.Host); !vsock {
+		return nil
+	}
+	return ir.ErrorList{ir.NewValidationError("ssh.bastion", nil, ir.ErrVsockBastion)}
 }
 
 // inheritSSHAuth sets the effective SSH credentials of a DAG built on a base.

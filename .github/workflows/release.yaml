@@ -21,10 +21,19 @@ permissions:
   contents: write
 
 jobs:
+  # The helper of sandbox VMs that the darwin arm64 archive carries.
+  sandbox-vm-helper:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/sandbox-vm-helper.yaml
+    secrets: inherit
+
   # Build release binaries
   goreleaser:
     # A manual run only rebuilds the installer; the archives are not touched.
     if: github.event_name == 'push'
+    needs: sandbox-vm-helper
     # The ubuntu-26.04 image runs out of disk space during the release build.
     runs-on: ubuntu-24.04
     # The Azure federated credential that lets this job sign is issued to the
@@ -76,6 +85,9 @@ jobs:
 
       - name: Clean UI dependencies
         run: rm -rf ui/node_modules
+
+      - name: Build the programs of sandboxes
+        uses: ./.github/actions/sandbox-programs
 
       # Signs the Windows binaries with Azure Artifact Signing, see
       # .goreleaser.yaml and scripts/ci/sign-windows.sh. Until the signing
