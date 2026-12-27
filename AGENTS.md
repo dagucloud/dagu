@@ -115,7 +115,7 @@ Review generated diffs with the source change that caused them.
 - Fix a bug on `main` first, then bring the commit to `release/v2.x` with
   `git cherry-pick -x`, in a pull request based on that branch. A bug that
   only v2 has is fixed on `release/v2.x` alone.
-- A push to either branch runs every check its changes cover.
+- A push to `release/v2.x` runs the checks that a push to `main` runs.
 
 ## Credit
 
