@@ -24,8 +24,9 @@ func (a *API) NamespacesEnabled() bool {
 // to that namespace, so the handlers called on that API check the caller's
 // role there and record the namespace in audit entries. With library, the API
 // serves the library DAGs that run in the namespace. A namespace the caller
-// cannot see is not found, as one that does not exist. While namespaces are
-// off, it returns a and ctx, and ignores name and library.
+// cannot see is not found, as one that does not exist. While
+// NamespacesEnabled is false, it returns a and ctx, and ignores name and
+// library.
 func (a *API) InNamespace(ctx context.Context, name string, library bool) (*API, context.Context, error) {
 	if !a.NamespacesEnabled() {
 		return a, ctx, nil

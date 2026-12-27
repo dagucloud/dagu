@@ -86,7 +86,7 @@ const identityStep = "steps:\n  - {id: call, run: echo ok, identity: {oidc: inve
 // DAG runs.
 func TestIdentityOfRun(t *testing.T) {
 	t.Parallel()
-	h := newIdentityHome(t, false)
+	h := newIdentityHome(t)
 	h.write(t, "etl/daily.yaml", `
 steps:
   - {id: call, run: echo ok, identity: {oidc: inventory}}
@@ -112,12 +112,12 @@ name: deploy-prod
 	assert.Equal(t, caller{"default:dag:child", "dag:child", "by-name"}, h.callerOf(t, "", ir.NewDAGRunRef("child", "by-name")))
 }
 
-// The runs that a DAG file starts have the workspace of the file, unless they
-// are of another DAG file: those of the DAGs that it defines, at any depth and
-// in a queue, and those of an action, whose own label chooses nothing.
-func TestIdentityOfFileWorkspace(t *testing.T) {
+// The runs of the DAGs that a file defines, at any depth and in a queue, name
+// that file, and those of another DAG file and of an action name their own. A
+// workspace label chooses no namespace.
+func TestIdentityOfFileRuns(t *testing.T) {
 	t.Parallel()
-	h := newIdentityHome(t, false)
+	h := newIdentityHome(t)
 	h.write(t, "../notify/dagu-action.yaml", "apiVersion: v1alpha1\nname: notify\ndag: workflow.yaml\n")
 	h.write(t, "../notify/workflow.yaml", "name: notify\n"+identityStep)
 	h.write(t, "child.yaml", identityStep)
@@ -139,18 +139,18 @@ name: nested
 	require.NoError(t, err, stderr)
 
 	root := ir.NewDAGRunRef("daily", "run-1")
-	daily := caller{"ops:dag:daily", "dag:daily", "run-1"}
+	daily := caller{"default:dag:daily", "dag:daily", "run-1"}
 	assert.Equal(t, daily, h.callerOf(t, "", root, "local"))
 	assert.Equal(t, daily, h.callerOf(t, "", root, "local", "nested"))
 	assert.Equal(t, caller{"default:dag:child", "dag:daily", "run-1"}, h.callerOf(t, "", root, "child"))
-	assert.Equal(t, caller{"ops:inline:notify", "dag:daily", "run-1"}, h.callerOf(t, "", root, "notify"))
+	assert.Equal(t, caller{"default:inline:notify", "dag:daily", "run-1"}, h.callerOf(t, "", root, "notify"))
 
 	ctx, err := NewContext(h.command(t, "start", ""), nil)
 	require.NoError(t, err)
 	attempt, err := ctx.namespaceStores.DAGRunRepository.FindAttempt(ctx, root)
 	require.NoError(t, err)
 	id := subRunID(t, attempt, "nested")
-	queued := caller{"ops:dag:daily", "dag:daily", id}
+	queued := caller{"default:dag:daily", "dag:daily", id}
 	assert.Equal(t, queued, h.callerOf(t, "", ir.NewDAGRunRef("nested", id)))
 	_, stderr, err = h.runDagu(t, []*cobra.Command{Retry()}, "retry", "--run-id="+id, "nested")
 	require.NoError(t, err, stderr)
@@ -161,7 +161,7 @@ name: nested
 // another took its place.
 func TestIdentityOfRetry(t *testing.T) {
 	t.Parallel()
-	h := newIdentityHome(t, false)
+	h := newIdentityHome(t)
 	path := h.write(t, "daily.yaml", identityStep)
 	_, _, err := h.runDagu(t, []*cobra.Command{Start()}, "start", "--run-id=run-1", "daily")
 	require.NoError(t, err)
@@ -173,11 +173,11 @@ func TestIdentityOfRetry(t *testing.T) {
 	assert.Equal(t, caller{"default:dag:daily", "dag:daily", "run-1"}, h.callerOf(t, "", ir.NewDAGRunRef("daily", "run-1")))
 }
 
-// With namespaces on, the namespace of the run is in the subject, and the path
+// The namespace of the run is in the subject, and the path
 // is that in the namespace's DAG directory.
 func TestIdentityOfNamespace(t *testing.T) {
 	t.Parallel()
-	h := newIdentityHome(t, true)
+	h := newIdentityHome(t)
 	h.write(t, "namespaces/weather/forecast.yaml", identityStep)
 	_, stderr, err := h.runDagu(t, []*cobra.Command{Start()}, "start", "--namespace=weather", "--run-id=run-1", "forecast")
 	require.NoError(t, err, stderr)
@@ -196,11 +196,10 @@ func TestIdentityAdmission(t *testing.T) {
 		"NotConnected":   {"", identityStep, nil, identity.ErrNotConnected.Error()},
 		"ConnectionsOff": {"experimental_connections: false\n", "identity: warehouse\nsteps:\n  - run: echo ok\n", nil, "connections are not enabled"},
 		"Missing":        {"experimental_connections: true\n", "identity: warehouse\nsteps:\n  - run: echo ok\n", nil, `connection "warehouse": connection not found`},
-		"Workspace":      {"", identityStep, []string{"--labels=workspace=payments"}, "workspace"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			h := newIdentityHome(t, false)
+			h := newIdentityHome(t)
 			if name == "NotConnected" {
 				require.NoError(t, os.RemoveAll(filepath.Join(h.home, "data", "license")))
 			}
@@ -252,7 +251,7 @@ func TestIdentityKeysReachDaguCloud(t *testing.T) {
 	http.DefaultTransport = server.Client().Transport
 	defer func() { http.DefaultTransport = transport }()
 
-	h := newConnectedHome(t, false, "https://example.com")
+	h := newConnectedHome(t, "https://example.com")
 	h.write(t, "daily.yaml", identityStep)
 	for range 2 {
 		_, stderr, err := h.runDagu(t, []*cobra.Command{Start()}, "start", "daily")

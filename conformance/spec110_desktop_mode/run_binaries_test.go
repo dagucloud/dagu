@@ -36,6 +36,7 @@ func TestRunBinaryCopy(t *testing.T) {
 	install.writeProfile(t, profile{ConfigFile: filepath.Join(root, "config.yaml"), Paths: map[string]string{
 		"paths.dags_dir": filepath.Join(root, "dags"),
 	}})
+	install.launch(t)
 	store := filepath.Join(install.folder, runBinariesDir)
 	unleased := otherBuild(t, store, "a")
 	leased := otherBuild(t, store, "b")
@@ -78,6 +79,7 @@ func TestRunUsesLaunchingProfile(t *testing.T) {
 		"paths.dags_dir": dags,
 		"paths.data_dir": filepath.Join(root, "data"),
 	}})
+	install.launch(t)
 	api := install.startAll(t)
 	moved := filepath.Join(root, "moved")
 	install.writeProfile(t, profile{ConfigFile: filepath.Join(moved, "config.yaml"), Paths: map[string]string{
@@ -121,24 +123,13 @@ func serverEnv(port int) []string {
 }
 
 // awaitAPI returns the API of process, a start-all whose web server listens
-// on port, once it answers.
+// on port, once its web server answers. A first start answers health while
+// it migrates the data folder, and refuses every other request until then.
 func awaitAPI(t *testing.T, process *harness.Process, port int) string {
 	t.Helper()
-	api := fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
-	deadline := time.Now().Add(harness.WaitTimeout(t))
-	for time.Now().Before(deadline) {
-		select {
-		case <-process.Done():
-			require.FailNowf(t, "start-all exited", "%s", process.FailureOutput())
-		default:
-		}
-		if call(t, http.MethodGet, api+"/health", nil, nil) == http.StatusOK {
-			return api
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	require.FailNowf(t, "start-all did not answer", "%s", process.Output())
-	return ""
+	api := apiURL(port)
+	pollHealth(t, process, http.DefaultClient, api, func(h migrationHealth) bool { return h.Status == "healthy" })
+	return api
 }
 
 // call sends body as JSON without a credential; see send.

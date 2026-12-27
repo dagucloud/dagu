@@ -166,7 +166,7 @@ steps:
 		runID := "queued-retry-run"
 		attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dagFile.DAG, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 		require.NoError(t, err)
-		logPath := filepath.Join(th.Config.Paths.LogDir, "queued-retry-test.log")
+		logPath := filepath.Join(th.NamespacePaths.LogDir, "queued-retry-test.log")
 		require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o750))
 
 		status := ir.NewStatusBuilder(dagFile.DAG).Create(
@@ -219,7 +219,7 @@ steps:
 		startedAt := time.Now().Add(-time.Minute)
 		attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dagFile.DAG, startedAt, runID, persis.DAGRunCreateAttemptOptions{})
 		require.NoError(t, err)
-		logPath := filepath.Join(th.Config.Paths.LogDir, "queued-retry-live-source-test.log")
+		logPath := filepath.Join(th.NamespacePaths.LogDir, "queued-retry-live-source-test.log")
 		require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o750))
 
 		status := ir.NewStatusBuilder(dagFile.DAG).Create(
@@ -296,7 +296,7 @@ steps:
 		attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, queuedDAG, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 		require.NoError(t, err)
 		// Intake leaves the log directory to the run.
-		logPath := filepath.Join(th.Config.Paths.LogDir, "queue-dispatch-run", "queue-dispatch-test.log")
+		logPath := filepath.Join(th.NamespacePaths.LogDir, "queue-dispatch-run", "queue-dispatch-test.log")
 
 		status := ir.NewStatusBuilder(queuedDAG).Create(
 			runID,
@@ -336,7 +336,7 @@ steps:
 		runID := "queue-dispatch-retry-disabled-run"
 		attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dagFile.DAG, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 		require.NoError(t, err)
-		logPath := filepath.Join(th.Config.Paths.LogDir, "queue-dispatch-retry-disabled.log")
+		logPath := filepath.Join(th.NamespacePaths.LogDir, "queue-dispatch-retry-disabled.log")
 		require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o750))
 
 		subject := &ir.TriggerSubject{Type: "a2a", ID: "caller"}
@@ -383,7 +383,7 @@ steps:
 		runID := "queue-dispatch-retry-run"
 		attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dagFile.DAG, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 		require.NoError(t, err)
-		logPath := filepath.Join(th.Config.Paths.LogDir, "queue-dispatch-retry-test.log")
+		logPath := filepath.Join(th.NamespacePaths.LogDir, "queue-dispatch-retry-test.log")
 		require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o750))
 
 		status := ir.NewStatusBuilder(dagFile.DAG).Create(
@@ -926,8 +926,8 @@ steps:
 			th.Context,
 			th.DAGRunRepository,
 			th.QueueStore,
-			th.Config.Paths.LogDir,
-			th.Config.Paths.ArtifactDir,
+			th.NamespacePaths.LogDir,
+			th.NamespacePaths.ArtifactDir,
 			th.Config.Paths.BaseConfig,
 			"",
 			th.Config.Paths.DAGsDir,
@@ -972,8 +972,8 @@ steps:
 			QueueStore:       th.QueueStore,
 			DAG:              dagFile.DAG,
 			DAGRunID:         runID,
-			LogBaseDir:       th.Config.Paths.LogDir,
-			ArtifactBaseDir:  th.Config.Paths.ArtifactDir,
+			LogBaseDir:       th.NamespacePaths.LogDir,
+			ArtifactBaseDir:  th.NamespacePaths.ArtifactDir,
 			TriggerType:      ir.TriggerTypeBackfill,
 			ScheduleTime:     "2026-10-01T02:00:00Z",
 			BackfillID:       "bf123456",
@@ -1181,7 +1181,7 @@ steps:
 			before, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
 			require.NoError(t, err)
 
-			processes := filepath.Join(th.Config.Paths.ProcDir, dag.ProcGroup(), dag.Name)
+			processes := filepath.Join(th.NamespacePaths.ProcDir, dag.ProcGroup(), dag.Name)
 			require.NoError(t, os.MkdirAll(processes, 0o750))
 			require.NoError(t, os.Chmod(processes, 0o500))
 			t.Cleanup(func() { _ = os.Chmod(processes, 0o750) })

@@ -41,7 +41,7 @@ const (
 	migratedWikiCheckInterval = 5 * time.Second
 )
 
-// namespaceWikis opens the wiki of each namespace while namespaces are on:
+// namespaceWikis opens the wiki of each namespace:
 //
 //	default namespace   the default wiki directory, less <wiki>/X/ of each
 //	                  namespace X that migration made

@@ -201,11 +201,12 @@ func TestResolveTokenSecret(t *testing.T) {
 func TestNewStoresFailsWhenEventStorageIsUnavailable(t *testing.T) {
 	t.Parallel()
 
+	// The default namespace's event store is under paths.data_dir.
 	blocker := filepath.Join(t.TempDir(), "blocker")
 	require.NoError(t, os.WriteFile(blocker, []byte("not a directory"), 0o600))
 	cfg := &config.Config{
 		EventStore: config.EventStoreConfig{Enabled: true},
-		Paths:      config.PathsConfig{EventStoreDir: filepath.Join(blocker, "events")},
+		Paths:      config.PathsConfig{DataDir: blocker},
 	}
 
 	_, err := newStores(t, cfg)
@@ -298,7 +299,7 @@ func TestNewStoresReportConnectionChanges(t *testing.T) {
 
 	ctx := t.Context()
 	conn, err := stores.Connections.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "work", Provider: connection.ProviderOAuth2, App: "app", Grant: connection.GrantClientCredentials,
+		Workspace: namespace.DefaultName, Name: "work", Provider: connection.ProviderOAuth2, App: "app", Grant: connection.GrantClientCredentials,
 	})
 	require.NoError(t, err)
 	update := func(fn func(*connection.TokenState)) {
@@ -316,10 +317,9 @@ func TestNewStoresReportConnectionChanges(t *testing.T) {
 	assert.Equal(t, int32(2), changes.Load())
 }
 
-// While namespaces are on, the server records the status change of a
-// namespace's connection in that namespace's event store, where the namespace's
-// notification monitor reads it, and the notification connection's in the
-// default namespace's.
+// The server records the status change of a namespace's connection in that
+// namespace's event store, where the namespace's notification monitor reads
+// it, and the notification connection's in the default namespace's.
 func TestNewStoresRecordConnectionEventsInNamespace(t *testing.T) {
 	t.Parallel()
 
@@ -331,7 +331,6 @@ func TestNewStoresRecordConnectionEventsInNamespace(t *testing.T) {
 			DataDir:       filepath.Join(root, "data"),
 		},
 		Server:             config.Server{Auth: config.Auth{Mode: config.AuthModeNone}},
-		NamespacesEnabled:  true,
 		ConnectionsEnabled: true,
 	}
 	cfg.EventStore.Enabled = true

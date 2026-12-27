@@ -59,8 +59,8 @@ This process runs continuously in the foreground until terminated.
 var schedulerFlags = []commandLineFlag{dagsFlag, namespacesDirFlag, legacyNamespacesDirFlag}
 
 // newScheduler builds the scheduler of every namespace: the default one from
-// the command's stores and deps, and, while namespaces are on, each other
-// namespace that namespaces holds from its own stores.
+// the command's stores and deps, and each other namespace that namespaces
+// holds from its own stores.
 func newScheduler(ctx *Context, deps scheduler.Dependencies, namespaces *persisfile.NamespaceStoreCache) (*scheduler.Scheduler, error) {
 	if deps.DAGSettingsStore == nil {
 		return nil, errors.New("DAG settings store is not configured")
@@ -78,16 +78,16 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, namespaces *persisf
 		ctx.Config,
 		runtime.WithLatestStatusAllHistory(),
 	)
-	// While namespaces are on, the entry readers of every namespace share one
-	// file watcher, so the number of namespaces does not count against the
-	// host's limit on inotify instances.
+	// The entry readers of every namespace share one file watcher, so the
+	// number of namespaces does not count against the host's limit on
+	// inotify instances.
 	var watchers *filenotify.Shared
 	if namespaces != nil {
 		watchers = filenotify.NewShared(newFileWatcher)
 	}
 	if deps.EntryReader == nil {
 		deps.EntryReader = newEntryReader(ctx, ctx.Config.Paths.DAGsDir, ctx.Persistence.DAGRepository,
-			ctx.Config.Paths.BaseConfig, ctx.Config.WorkspaceBaseConfigDir(),
+			ctx.Config.Paths.BaseConfig, "",
 			ctx.settings.DAGChangeMarkerPath(), watchers)
 	}
 	deps.DAGRepository = ctx.Persistence.DAGRepository
@@ -148,7 +148,7 @@ func unitDependencies(ctx *Context, p namespace.Namespace, stores *persisfile.Na
 	if err != nil {
 		return scheduler.Dependencies{}, err
 	}
-	baseConfig, workspaceDir := stores.BaseConfig()
+	baseConfig := stores.BaseConfig()
 	server := ctx.serverStores
 	readerOpts := []filedag.EntryReaderOption{filedag.CheckBaseConfigFallback(stores.BaseConfigFallback()...)}
 	// Only migration records files that run in place.
@@ -156,7 +156,7 @@ func unitDependencies(ctx *Context, p namespace.Namespace, stores *persisfile.Na
 		readerOpts = append(readerOpts, filedag.IncludeFilesInPlace())
 	}
 	deps.EntryReader = newEntryReader(ctx, stores.Paths.DAGsDir, stores.DAGRepository,
-		baseConfig, workspaceDir, stores.DAGChangeMarkerPath(), watchers, readerOpts...)
+		baseConfig, "", stores.DAGChangeMarkerPath(), watchers, readerOpts...)
 	managerOpts, err := namespaceManagerOptions(ctx.Config, p)
 	if err != nil {
 		return scheduler.Dependencies{}, err

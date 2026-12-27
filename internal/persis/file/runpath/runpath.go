@@ -9,7 +9,7 @@
 //
 //	./etl/dag-run_.../dag-run_....log   relative to the namespace's log or
 //	                                    artifact directory; written only
-//	                                    while namespaces are on
+//	                                    in a namespace's run records
 //	/srv/dagu/logs/etl/...              absolute; read under the namespace's
 //	                                    directory when it lies under a v2
 //	                                    directory

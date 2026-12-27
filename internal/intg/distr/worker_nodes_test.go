@@ -403,10 +403,7 @@ steps:
 	})))
 	f.waitForQueued()
 
-	inventories, err := persiststore.NewInventoryStore(f.coord.Backend.Collection(persis.CollectionInventories),
-		f.coord.Backend.Lock(persis.CollectionInventories), nil)
-	require.NoError(t, err)
-	_, err = inventories.Create(f.coord.Context, inventory.Inventory{Name: "fleet", Nodes: []inventory.Node{{
+	_, err = f.inventories().Create(f.coord.Context, inventory.Inventory{Name: "fleet", Nodes: []inventory.Node{{
 		Name: "gw-1", Host: "127.0.0.1", Connection: inventory.Connection{User: "deploy"},
 	}}})
 	require.NoError(t, err)

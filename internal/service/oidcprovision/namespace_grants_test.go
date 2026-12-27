@@ -95,8 +95,8 @@ func TestProcessLogin_RoleAttributePathKeepsNamespaceGrants(t *testing.T) {
 	assert.Equal(t, []auth.NamespaceGrant{{NamespaceID: payments.ID, Role: auth.RoleManager}}, user.NamespaceGrants)
 }
 
-// While namespaces are off, login leaves namespace grants as stored.
-func TestProcessLogin_KeepsNamespaceGrantsWhileNamespacesOff(t *testing.T) {
+// Without a namespace registry, login leaves namespace grants as stored.
+func TestProcessLogin_KeepsNamespaceGrantsWithoutRegistry(t *testing.T) {
 	ctx := context.Background()
 	store := newMockUserStore()
 	grants := []auth.NamespaceGrant{{NamespaceID: "namespace-a", Role: auth.RoleManager}}

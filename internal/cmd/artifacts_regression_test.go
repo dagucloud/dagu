@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,7 +47,11 @@ func TestNewContext_DAGRunRepositoryUsesConfiguredArtifactDirForCleanup(t *testi
 	require.NoError(t, err)
 	require.NoError(t, attempt.Open(ctx.Context))
 
-	archiveDir := filepath.Join(artifactRoot, dag.Name, "dag-run_custom_"+dagRunID)
+	// The configured artifact directory keeps the default namespace's
+	// artifacts in a directory of their own.
+	namespaceArtifacts := ctx.namespacePaths().ArtifactDir
+	require.True(t, strings.HasPrefix(namespaceArtifacts, artifactRoot+string(filepath.Separator)), namespaceArtifacts)
+	archiveDir := filepath.Join(namespaceArtifacts, dag.Name, "dag-run_custom_"+dagRunID)
 	require.NoError(t, os.MkdirAll(archiveDir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(archiveDir, "artifact.txt"), []byte("artifact"), 0o600))
 

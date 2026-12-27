@@ -696,7 +696,7 @@ func HostOf(cfg *config.Config) storage.Host {
 			DefaultMemory: cfg.Sandbox.DefaultMemory,
 			DefaultDisk:   cfg.Sandbox.DefaultDisk,
 		},
-		Namespaces: cfg.NamespacesEnabled,
+		Namespaces: true,
 	}
 }
 

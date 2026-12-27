@@ -27,12 +27,10 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// namespaceFlag addresses a namespace. It stays hidden while namespaces are
-// experimental.
+// namespaceFlag addresses a namespace.
 var namespaceFlag = commandLineFlag{
-	name:   "namespace",
-	usage:  "Namespace to address (default: $DAGU_NAMESPACE, else the namespace of the current directory, else default)",
-	hidden: true,
+	name:  "namespace",
+	usage: "Namespace to address (default: $DAGU_NAMESPACE, else the namespace of the current directory, else default)",
 }
 
 // legacyNamespaceFlag is the old name of --namespace, read in its place until
@@ -43,41 +41,23 @@ var legacyNamespaceFlag = commandLineFlag{
 	hidden: true,
 }
 
-// Errors of a command given --namespace, or --project, while namespaces are
-// off, as it refused each before the flag existed.
-var (
-	errNamespaceFlagUnknown       = errors.New("unknown flag: --namespace")
-	errLegacyNamespaceFlagUnknown = errors.New("unknown flag: --project")
-)
-
 // checkNamespaceFlag refuses --namespace for a command that serves every
-// namespace or that runs on a worker. While namespaces are off, it accepts only
-// the default namespace, which a parent started while namespaces were on still
-// names, and refuses any other as the unknown flag it was. While they are on,
-// it adds to cfg's warnings one for --project or DAGU_PROJECT read in place of
-// --namespace or DAGU_NAMESPACE, and refuses DAGU_NAMESPACE and DAGU_PROJECT
-// that name different namespaces.
+// namespace or that runs on a worker. It adds to cfg's warnings one for
+// --project or DAGU_PROJECT read in place of --namespace or DAGU_NAMESPACE,
+// and refuses DAGU_NAMESPACE and DAGU_PROJECT that name different
+// namespaces.
 func checkNamespaceFlag(cmd *cobra.Command, cfg *config.Config) error {
 	flag, err := givenNamespaceFlag(cmd)
 	if err != nil {
 		return err
 	}
 	if flag == nil {
-		if !cfg.NamespacesEnabled || managesNamespaces(commandFamilyName(cmd)) {
+		if managesNamespaces(commandFamilyName(cmd)) {
 			return nil
 		}
 		return checkNamespaceEnv(cfg)
 	}
-	if !cfg.NamespacesEnabled {
-		if strings.EqualFold(strings.TrimSpace(flag.Value.String()), namespace.DefaultName) {
-			return nil
-		}
-		if flag.Name == legacyNamespaceFlag.name {
-			return errLegacyNamespaceFlagUnknown
-		}
-		return errNamespaceFlagUnknown
-	}
-	if servesNamespaces(cmd.Name()) || cmd.Name() == "worker" {
+	if refusesNamespaceFlag(cmd.Name()) {
 		return fmt.Errorf("dagu %s serves every namespace and takes no --%s", cmd.Name(), flag.Name)
 	}
 	if flag.Name == legacyNamespaceFlag.name {
@@ -85,6 +65,12 @@ func checkNamespaceFlag(cmd *cobra.Command, cfg *config.Config) error {
 			legacyNamespaceFlag.name, namespaceFlag.name))
 	}
 	return nil
+}
+
+// refusesNamespaceFlag reports whether the command cmdName serves every
+// namespace or runs on a worker, and so takes no --namespace.
+func refusesNamespaceFlag(cmdName string) bool {
+	return servesNamespaces(cmdName) || cmdName == "worker"
 }
 
 // checkNamespaceEnv warns when DAGU_PROJECT alone names a namespace. A step
@@ -258,13 +244,10 @@ func defaultNamespace() namespace.Namespace {
 	return namespace.Namespace{Name: namespace.DefaultName}
 }
 
-// namespaceManagerOptions binds a Manager to the namespace p while namespaces are
-// on. The runs of a namespace other than the default one get its wiki
-// directory; the default namespace's runs keep the configured one.
+// namespaceManagerOptions binds a Manager to the namespace p. The runs of a
+// namespace other than the default one get its wiki directory; the default
+// namespace's runs keep the configured one.
 func namespaceManagerOptions(cfg *config.Config, p namespace.Namespace) ([]runtime.ManagerOption, error) {
-	if !cfg.NamespacesEnabled {
-		return nil, nil
-	}
 	opts := []runtime.ManagerOption{runtime.WithManagerNamespace(p)}
 	if !strings.EqualFold(p.Name, namespace.DefaultName) {
 		dir, _, err := file.NamespaceWikiDir(cfg, p)
@@ -308,7 +291,7 @@ func loadsDAGFile(commandName string) bool {
 // does not load until its workspace label is settled.
 func (c *Context) checkDAGFile(args []string) error {
 	name := commandFamilyName(c.Command)
-	if !c.Config.NamespacesEnabled || c.namespaceStores == nil || len(args) == 0 || !takesDAGFile(name) {
+	if c.namespaceStores == nil || len(args) == 0 || !takesDAGFile(name) {
 		return nil
 	}
 	path, err := spec.ResolveDAGFile(args[0], c.namespacePaths().DAGsDir)
@@ -328,11 +311,8 @@ func (c *Context) checkDAGFile(args []string) error {
 
 // checkDAGOwner refuses the DAG file at path, which the command was given as
 // arg, when it lies in the DAG directory of a namespace other than the
-// addressed one. It refuses nothing while namespaces are off.
+// addressed one.
 func (c *Context) checkDAGOwner(arg, path string) error {
-	if !c.Config.NamespacesEnabled {
-		return nil
-	}
 	owner, err := c.namespaceOf(path)
 	if err != nil {
 		return err
@@ -348,9 +328,9 @@ func (c *Context) checkDAGOwner(arg, path string) error {
 // name found as the loader finds it, when its workspace label keeps it from
 // loading: a label migration could not place in a namespace, or one that
 // names a namespace made from a v2 workspace. The error says how to settle
-// the label. It refuses nothing while namespaces are off.
+// the label.
 func (c *Context) refuseBlocked(target string) error {
-	if !c.Config.NamespacesEnabled || c.namespaceStores == nil {
+	if c.namespaceStores == nil {
 		return nil
 	}
 	path, err := spec.ResolveDAGFile(target, c.namespacePaths().DAGsDir)
@@ -371,7 +351,7 @@ func (c *Context) refuseBlocked(target string) error {
 // have fails with a dagElsewhereError. Any other target is returned as it
 // is.
 func (c *Context) dagTarget(target string) (string, error) {
-	if !c.Config.NamespacesEnabled || c.namespaceStores == nil || strings.ContainsAny(target, `/\`) {
+	if c.namespaceStores == nil || strings.ContainsAny(target, `/\`) {
 		return target, nil
 	}
 	path, err := spec.ResolveDAGFile(target, c.namespacePaths().DAGsDir)
@@ -522,7 +502,7 @@ func (c *Context) checkLibraryEnqueue() error {
 // ownFiles keeps the selected files of the addressed namespace: its DAG files
 // and the test files that test them.
 func (c *Context) ownFiles(files []testFileRef) ([]testFileRef, error) {
-	if !c.Config.NamespacesEnabled || c.namespaceStores == nil {
+	if c.namespaceStores == nil {
 		return files, nil
 	}
 	var err error
@@ -537,7 +517,7 @@ func (c *Context) ownFiles(files []testFileRef) ([]testFileRef, error) {
 // addFilesInPlace lists in s each file that runs in place as the addressed
 // namespace's, and the test files beside it that test it.
 func (c *Context) addFilesInPlace(s *testSelection) error {
-	if !c.Config.NamespacesEnabled || c.namespaceStores == nil {
+	if c.namespaceStores == nil {
 		return nil
 	}
 	files, err := c.inPlaceFiles()
@@ -572,7 +552,7 @@ func (c *Context) addFilesInPlace(s *testSelection) error {
 // DAG directory holds path when that is another namespace. A path in the
 // library, or in no namespace's DAG directory, stays in the addressed namespace.
 func (c *Context) inNamespaceOf(path string) (*Context, error) {
-	if !c.Config.NamespacesEnabled || c.namespaceStores == nil {
+	if c.namespaceStores == nil {
 		return c, nil
 	}
 	owner, err := c.namespaceOf(path)
@@ -591,7 +571,7 @@ func (c *Context) inNamespaceOf(path string) (*Context, error) {
 // inNamespace returns c, or a copy of c that addresses p when that is another
 // namespace.
 func (c *Context) inNamespace(p namespace.Namespace) (*Context, error) {
-	if !c.Config.NamespacesEnabled || c.namespaceStores == nil || strings.EqualFold(p.Name, c.namespace.Name) {
+	if c.namespaceStores == nil || strings.EqualFold(p.Name, c.namespace.Name) {
 		return c, nil
 	}
 	stores, err := openNamespace(c.Context, c.Config, c.serverStores, p, c.storeOptions)
@@ -619,16 +599,14 @@ func (c *Context) isBaseConfig(path string) (bool, error) {
 	if c.namespaceStores == nil {
 		return false, nil
 	}
-	file, _ := c.namespaceStores.BaseConfig()
-	if c.Config.NamespacesEnabled {
-		owner, err := c.namespaceOf(path)
-		if err != nil {
+	file := c.namespaceStores.BaseConfig()
+	owner, err := c.namespaceOf(path)
+	if err != nil {
+		return false, err
+	}
+	if owner != "" && !strings.EqualFold(owner, c.namespace.Name) {
+		if file, err = c.Config.NamespaceBaseConfig(owner); err != nil {
 			return false, err
-		}
-		if owner != "" && !strings.EqualFold(owner, c.namespace.Name) {
-			if file, err = c.Config.NamespaceBaseConfig(owner); err != nil {
-				return false, err
-			}
 		}
 	}
 	if file == "" || !strings.EqualFold(filepath.Base(path), filepath.Base(file)) {
@@ -683,11 +661,9 @@ func (c *Context) namespaceBaseConfigOptions() []spec.LoadOption {
 	if c.namespaceStores == nil {
 		return baseConfigOptions(c.Config)
 	}
-	baseConfig, workspaceDir := c.namespaceStores.BaseConfig()
 	return []spec.LoadOption{
-		spec.WithBaseConfig(baseConfig),
+		spec.WithBaseConfig(c.namespaceStores.BaseConfig()),
 		spec.WithBaseConfigFallback(c.namespaceStores.BaseConfigFallback()...),
-		spec.WithWorkspaceBaseConfigDir(workspaceDir),
 	}
 }
 
@@ -697,15 +673,11 @@ func (c *Context) namespaceBaseConfigFile() string {
 	if c.namespaceStores == nil {
 		return c.Config.Paths.BaseConfig
 	}
-	baseConfig, _ := c.namespaceStores.BaseConfig()
-	return baseConfig
+	return c.namespaceStores.BaseConfig()
 }
 
 // baseConfigOptions returns the options that apply the default namespace's
 // base config to a DAG it loads.
 func baseConfigOptions(cfg *config.Config) []spec.LoadOption {
-	return []spec.LoadOption{
-		spec.WithBaseConfig(cfg.Paths.BaseConfig),
-		spec.WithWorkspaceBaseConfigDir(cfg.WorkspaceBaseConfigDir()),
-	}
+	return []spec.LoadOption{spec.WithBaseConfig(cfg.Paths.BaseConfig)}
 }

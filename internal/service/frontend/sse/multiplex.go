@@ -137,8 +137,7 @@ const eventTypeTopicError = "topic_error"
 // streamScope is the namespace a stream serves.
 type streamScope struct {
 	// key is the scope of the stream's namespace topics: empty for the
-	// default namespace and while namespaces are off, and the namespace's ID
-	// otherwise.
+	// default namespace, and the namespace's ID otherwise.
 	key string
 	// query holds the parameters that name the stream's namespace.
 	query url.Values

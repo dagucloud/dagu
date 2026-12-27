@@ -36,26 +36,11 @@ const sampleDAG = "etl"
 
 var sampleState = dagrun.StateRef{Scope: dagrun.StateScopeGlobal, Store: sampleDAG, Key: "cursor"}
 
-// With namespaces off, the default namespace's stores write each record where
-// v2 does, and the v2 stores read it back. Nothing is written for namespaces.
-func TestNamespaceStoresOffKeepV2Layout(t *testing.T) {
+// Each namespace, the default one included, keeps the same DAG's records apart
+// from the others, in its own state directory.
+func TestNamespaceStoresKeepNamespacesApart(t *testing.T) {
 	ctx := context.Background()
-	cfg := namespaceStoresConfig(t, false)
-	server := persisfile.NewServerStores(cfg)
-	stores, err := persisfile.NewNamespaceStores(ctx, cfg, server, namespace.Namespace{Name: namespace.DefaultName}, persisfile.NamespaceStoreOptions{})
-	require.NoError(t, err)
-	secretID := writeSample(t, stores, "v2")
-
-	assertSample(t, v2Readers(ctx, cfg), secretID, "v2")
-	assert.NoDirExists(t, filepath.Join(cfg.Paths.DataDir, "namespaces"))
-	assert.NoFileExists(t, filepath.Join(cfg.Paths.DataDir, "namespaces.json"))
-}
-
-// With namespaces on, each namespace, the default one included, keeps the same
-// DAG's records apart from the others, in its own state directory.
-func TestNamespaceStoresOnKeepNamespacesApart(t *testing.T) {
-	ctx := context.Background()
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	server := persisfile.NewServerStores(cfg)
 
 	secretIDs := map[string]string{}
@@ -85,7 +70,7 @@ func TestNamespaceStoresOnKeepNamespacesApart(t *testing.T) {
 // Only the default namespace's DAG directory gets them.
 func TestNamespaceStoresOnSeedNoExamples(t *testing.T) {
 	ctx := context.Background()
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	cfg.Core.SkipExamples = false
 	stores, err := persisfile.NewNamespaceStores(ctx, cfg, persisfile.NewServerStores(cfg), namespace.Namespace{Name: "weather"}, persisfile.NamespaceStoreOptions{})
 	require.NoError(t, err)
@@ -102,11 +87,11 @@ func TestNamespaceStoresOnSeedNoExamples(t *testing.T) {
 	assert.Empty(t, entries)
 }
 
-// While namespaces are on, a namespace's own queues leave out the queues
-// config.yaml defines, which every namespace shares.
+// A namespace's own queues leave out the queues config.yaml defines, which
+// every namespace shares.
 func TestNamespaceStoresOnOwnQueues(t *testing.T) {
 	ctx := context.Background()
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	cfg.Queues = config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: "shared", MaxActiveRuns: 1}}}
 	server := persisfile.NewServerStores(cfg)
 	stores, err := persisfile.NewNamespaceStores(ctx, cfg, server, namespace.Namespace{ID: "id-weather", Name: "weather"},
@@ -126,7 +111,7 @@ func TestNamespaceStoresOnOwnQueues(t *testing.T) {
 // of its own, so its secrets decrypt on any server with that key.
 func TestNamespaceStoresEncryptWithServerKey(t *testing.T) {
 	ctx := context.Background()
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	stores, err := persisfile.NewNamespaceStores(ctx, cfg, persisfile.NewServerStores(cfg), namespace.Namespace{Name: "weather"}, persisfile.NamespaceStoreOptions{})
 	require.NoError(t, err)
 	secretID := writeSample(t, stores, "hunter2")
@@ -158,7 +143,7 @@ func TestNamespaceStoresEncryptWithServerKey(t *testing.T) {
 // namespace had no runs on v2, so it reads the path as stored.
 func TestNamespaceStoresMapV2RunPaths(t *testing.T) {
 	ctx := context.Background()
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	server := persisfile.NewServerStores(cfg)
 	v2Log := filepath.Join(cfg.Paths.LogDir, sampleDAG, "run.log")
 
@@ -183,11 +168,11 @@ func TestNamespaceStoresMapV2RunPaths(t *testing.T) {
 	}
 }
 
-// With namespaces on, a run of the default namespace writes its log in the
-// namespace's log directory, and its record reads that file back.
+// A run of the default namespace writes its log in the namespace's log
+// directory, and its record reads that file back.
 func TestNamespaceStoresOnDefaultRunLog(t *testing.T) {
 	ctx := context.Background()
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	stores, err := persisfile.NewNamespaceStores(ctx, cfg, persisfile.NewServerStores(cfg), namespace.Namespace{Name: namespace.DefaultName}, persisfile.NamespaceStoreOptions{})
 	require.NoError(t, err)
 
@@ -200,11 +185,11 @@ func TestNamespaceStoresOnDefaultRunLog(t *testing.T) {
 	assert.FileExists(t, readRun(t, stores.DAGRunRepository).Log)
 }
 
-// With namespaces on, a DAG edit in the default namespace bumps the change
-// marker that the scheduler polls.
+// A DAG edit in the default namespace bumps the change marker that the
+// scheduler polls.
 func TestNamespaceStoresOnDAGChangeMarker(t *testing.T) {
 	ctx := context.Background()
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	stores, err := persisfile.NewNamespaceStores(ctx, cfg, persisfile.NewServerStores(cfg), namespace.Namespace{Name: namespace.DefaultName}, persisfile.NamespaceStoreOptions{})
 	require.NoError(t, err)
 	marker := defaultDAGChangeMarkerPath(t, cfg)
@@ -215,12 +200,11 @@ func TestNamespaceStoresOnDAGChangeMarker(t *testing.T) {
 	assert.FileExists(t, marker)
 }
 
-// With namespaces on, each namespace, the default one included, keeps its run
-// events, the state of its notification and incident monitors, and its DAG
-// change marker in its own state directory, whatever
-// paths.event_store_dir says.
+// Each namespace, the default one included, keeps its run events, the state
+// of its notification and incident monitors, and its DAG change marker in
+// its own state directory, whatever paths.event_store_dir says.
 func TestNamespaceSettingsOnKeepNamespaceState(t *testing.T) {
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	cfg.Paths.EventStoreDir = filepath.Join(t.TempDir(), "events")
 	server := persisfile.NewServerStores(cfg)
 	for _, name := range []string{namespace.DefaultName, "weather"} {
@@ -234,11 +218,11 @@ func TestNamespaceSettingsOnKeepNamespaceState(t *testing.T) {
 	}
 }
 
-// With namespaces on, the default namespace and another namespace each hold a
-// webhook for a DAG of the same name, each in its own settings.
+// The default namespace and another namespace each hold a webhook for a DAG of
+// the same name, each in its own settings.
 func TestNamespaceSettingsOnKeepWebhooksApart(t *testing.T) {
 	ctx := context.Background()
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	server := persisfile.NewServerStores(cfg)
 
 	ids := map[string]string{}
@@ -264,12 +248,12 @@ func TestNamespaceSettingsOnKeepWebhooksApart(t *testing.T) {
 
 // namespaceStoresConfig sets apart every path that places a namespace store, as
 // an operator may, so a store that ignores the namespace's paths shows.
-func namespaceStoresConfig(t *testing.T, namespacesOn bool) *config.Config {
+func namespaceStoresConfig(t *testing.T) *config.Config {
 	t.Helper()
 	t.Setenv("DAGU_ENCRYPTION_KEY", "")
 	root := t.TempDir()
 	data := filepath.Join(root, "data")
-	cfg := &config.Config{NamespacesEnabled: namespacesOn}
+	cfg := &config.Config{}
 	cfg.Core.SkipExamples = true
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:            filepath.Join(root, "dags"),
@@ -322,18 +306,6 @@ type sampleReaders struct {
 	state   dagrun.StateStore
 	queue   queue.QueueStore
 	secrets secret.Store
-}
-
-// v2Readers reads through the stores that open where v2 keeps the records,
-// as the server and the scheduler do.
-func v2Readers(ctx context.Context, cfg *config.Config) sampleReaders {
-	v2 := persisfile.NewBackend(cfg.Paths)
-	return sampleReaders{
-		runs:    persisfile.NewDAGRunRepository(cfg),
-		state:   store.NewDAGStateStore(v2.Collection(persis.CollectionDAGState)),
-		queue:   store.NewQueueStore(v2.Collection(persis.CollectionQueue)),
-		secrets: persisfile.NewSecretStore(ctx, cfg, v2.Collection(persis.CollectionSecrets)),
-	}
 }
 
 func readersOf(ctx context.Context, stores *persisfile.NamespaceStores) sampleReaders {

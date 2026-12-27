@@ -818,6 +818,8 @@ The first Dagu process that reads the data then migrates it. This can be a serve
    and waits for space.
 3. Dagu logs the [report](#report), and starts to work.
 
+When there is nothing to migrate, as on a new install, Dagu logs nothing about it.
+
 A migration that was interrupted continues at the next start. Under Dagu Desktop, the migration cancels no run
 and waits until none is active ([Spec 110](110-desktop-mode.md#migration-wait)).
 

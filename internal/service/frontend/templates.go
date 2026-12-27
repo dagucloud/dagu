@@ -165,7 +165,6 @@ type funcsConfig struct {
 	TunnelBlocksTerminal  bool // the tunnel keeps that shell, on at the server, closed to the page
 	GitSyncEnabled        func() bool
 	ConnectionsEnabled    bool
-	NamespacesEnabled     bool
 	SandboxSupported      bool
 	WorkspaceStore        workspacepkg.Store
 
@@ -265,8 +264,7 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 		"connectionsEnabled": func() string {
 			return boolStr(cfg.ConnectionsEnabled)
 		},
-		"namespacesEnabled": func() string { return boolStr(cfg.NamespacesEnabled) },
-		"sandboxSupported":  func() string { return boolStr(cfg.SandboxSupported) },
+		"sandboxSupported": func() string { return boolStr(cfg.SandboxSupported) },
 
 		"setupRequired": func() string {
 			if cfg.SetupRequiredChecker == nil {

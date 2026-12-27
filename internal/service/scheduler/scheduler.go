@@ -170,13 +170,14 @@ type Scheduler struct {
 	// events records the run events of the scheduler's namespace; nil when
 	// the event store is off.
 	events *eventstore.Service
-	// units runs the other namespaces' units; nil while namespaces are off.
+	// units runs the other namespaces' units; nil in a unit and without
+	// Dependencies.Namespaces.
 	units *namespaceUnits
 	// serverQueues admits the runs of every namespace to the queues defined
-	// in config.yaml; nil while namespaces are off, and in a unit.
+	// in config.yaml; nil in a unit and without Dependencies.ServerQueues.
 	serverQueues *serverQueues
 	// sharedQueues holds the queues defined in config.yaml, which every
-	// namespace shares; nil while namespaces are off.
+	// namespace shares; nil without Dependencies.ServerQueues.
 	sharedQueues *store.ServerQueueStore
 	// stopRetries, in a unit, closes when the units stop, which ends the
 	// retries of a unit that is still starting.
@@ -254,10 +255,10 @@ type Dependencies struct {
 	// Nodes reads the node a queued run is bound to, so a run bound to a
 	// worker node goes to that worker. Nil binds no queued run to a worker.
 	Nodes runtime.NodeSelector
-	// Namespaces, while namespaces are on, holds the stores of every registered
-	// namespace. The other dependencies are the default namespace's; the
-	// scheduler also schedules each other namespace, from the dependencies
-	// OpenNamespace returns for it. Nil schedules the default namespace alone.
+	// Namespaces holds the stores of every registered namespace. The other
+	// dependencies are the default namespace's; the scheduler also schedules
+	// each other namespace, from the dependencies OpenNamespace returns for it.
+	// Nil schedules the default namespace alone.
 	Namespaces    *persisfile.NamespaceStoreCache
 	OpenNamespace func(ctx context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores) (Dependencies, error)
 	// LibraryDAG reports whether a DAG file is a library DAG, which no
@@ -267,8 +268,8 @@ type Dependencies struct {
 	// namespace with no DAG directory is scheduled while such a file exists.
 	// Nil records none.
 	InPlace namespace.InPlaceRecords
-	// ServerQueues, while namespaces are on, holds the queues defined in
-	// config.yaml, whose runs the scheduler admits for every namespace.
+	// ServerQueues holds the queues defined in config.yaml, whose runs the
+	// scheduler admits for every namespace.
 	ServerQueues *store.ServerQueueStore
 }
 
@@ -321,7 +322,7 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, error) {
 	var profileResolver DAGProfileResolver
 	if deps.DAGSettingsStore != nil {
-		profileResolver = NewDAGProfileResolver(deps.DAGSettingsStore, deps.ProfileStore, cfg.NamespacesEnabled)
+		profileResolver = NewDAGProfileResolver(deps.DAGSettingsStore, deps.ProfileStore)
 	}
 	scheduler, err := newScheduler(
 		cfg,

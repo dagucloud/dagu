@@ -29,6 +29,8 @@ import {
 } from '@/features/artifacts/lib/artifactViews';
 import { ViewSelector } from '@/features/views/ViewSelector';
 import {
+  defaultViewOfScope,
+  savedScopeOf,
   viewMatchesScope,
   viewScopeForSelection,
 } from '@/features/views/viewScope';
@@ -276,8 +278,9 @@ function Artifacts() {
     () => scopedArtifactViews.map(artifactsFilterViewFromView),
     [scopedArtifactViews]
   );
-  const defaultArtifactViewId = scopedArtifactViews.find(
-    (view) => view.isDefault
+  const defaultArtifactViewId = defaultViewOfScope(
+    scopedArtifactViews,
+    artifactViewScope
   )?.id;
   const [activeArtifactViewId, setActiveArtifactViewId] = React.useState<
     string | null
@@ -713,7 +716,7 @@ function Artifacts() {
           currentFiltersRef.current,
           view.isDefault ?? false,
           view.pinned ?? false,
-          artifactViewScope
+          savedScopeOf(view)
         )
       );
       applyArtifactView(artifactsFilterViewFromView(updated));
@@ -745,7 +748,7 @@ function Artifacts() {
           artifactsFilterSetFromView(target),
           viewId !== undefined,
           target.pinned ?? false,
-          artifactViewScope
+          savedScopeOf(target)
         )
       );
     } catch (error) {
@@ -775,7 +778,7 @@ function Artifacts() {
           artifactsFilterSetFromView(target),
           target.isDefault ?? false,
           pinned,
-          artifactViewScope
+          savedScopeOf(target)
         )
       );
     } catch (error) {

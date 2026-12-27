@@ -61,6 +61,7 @@ func TestDiscoveryRecords(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
+	install.launch(t)
 	port := harness.FreePort(t)
 	server := install.startSocketServer(t, "start-all", port)
 
@@ -115,6 +116,7 @@ func TestSchedulerStandby(t *testing.T) {
 	p := install.writeServerProfile(t)
 	// Both servers serve the local socket, where health tells the scheduler.
 	writeFile(t, p.configFile, "server:\n  local_socket: true\n")
+	install.launch(t)
 	install.startServer(t, harness.FreePort(t))
 	waitForHealth(t, socketClient(filepath.Join(install.folder, runtimeFolder, p.key(t)+".sock")), socketOrigin+"/api/v1",
 		func(h health) bool { return h.Scheduler == "active" })
@@ -171,6 +173,9 @@ func TestServerOutsideDesktopMode(t *testing.T) {
 	env := append([]string{"DAGU_HOME=" + home}, install.env...)
 
 	server := install.dagu.StartWithEnv(env, "server", "--port="+strconv.Itoa(port))
+	// The first start migrates the new data folder before the server
+	// listens, and the test stops a server that listens.
+	waitForOutput(t, server, serverListening)
 
 	shared := recordIn(t, filepath.Join(home, "data", webServersFolder))
 	instance := readRecord(t, shared)
@@ -201,6 +206,7 @@ func TestSocketServerRecord(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
+	install.launch(t)
 	port := harness.FreePort(t)
 
 	install.startSocketServer(t, "server", port)

@@ -6,7 +6,6 @@ package cmd
 import (
 	"bytes"
 	"encoding/base64"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,20 +28,10 @@ import (
 )
 
 // The sync commands run the default namespace's git sync with the settings
-// set in the UI, unless config.yaml sets them, with namespaces on or off.
+// set in the UI, unless config.yaml sets them.
 func TestGitSyncSettings(t *testing.T) {
 	t.Parallel()
-	for _, namespaces := range []bool{true, false} {
-		t.Run(fmt.Sprintf("namespaces=%t", namespaces), func(t *testing.T) {
-			t.Parallel()
-			checkGitSyncSettings(t, namespaces)
-		})
-	}
-}
-
-func checkGitSyncSettings(t *testing.T, namespaces bool) {
 	cfg := runtimeStoresConfig(t)
-	cfg.NamespacesEnabled = namespaces
 	server := file.NewServerStores(cfg)
 	settings, err := file.NewNamespaceSettings(cfg, server, namespace.DefaultName)
 	require.NoError(t, err)

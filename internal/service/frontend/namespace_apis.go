@@ -320,7 +320,7 @@ func namespaceConfig(cfg *config.Config, stores *persisfile.NamespaceStores) *co
 	namespaceCfg := *cfg
 	paths := &namespaceCfg.Paths
 	paths.DAGsDir = stores.Paths.DAGsDir
-	paths.BaseConfig, _ = stores.BaseConfig()
+	paths.BaseConfig = stores.BaseConfig()
 	paths.DAGRunsDir = stores.Paths.DAGRunsDir
 	paths.DAGRunWorkDir = stores.Paths.DAGRunWorkDir
 	paths.LogDir = stores.Paths.LogDir
@@ -490,7 +490,7 @@ func namespaceBaseConfigStore(
 	stores *persisfile.NamespaceStores,
 	missing func(context.Context, namespace.Namespace) (bool, error),
 ) dagsettings.BaseConfigStore {
-	file, _ := stores.BaseConfig()
+	file := stores.BaseConfig()
 	if file == "" {
 		return nil
 	}

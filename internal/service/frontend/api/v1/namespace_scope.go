@@ -39,7 +39,7 @@ const (
 	libraryParam = "library"
 )
 
-// While namespaces are on, a request reaches the API of the namespace it names:
+// A request reaches the API of the namespace it names:
 //
 //	request ──▶ dispatch: names a namespace?
 //	              no  ──▶ default namespace's API; an operation that takes
@@ -77,12 +77,12 @@ func namespaceScopeFrom(ctx context.Context) (namespaceaccess.Access, bool) {
 	return access, ok
 }
 
-// WithNamespaceAPIs sets what serves the DAGs and runs of each namespace while
-// namespaces are on. namespaces holds the namespaces a request may name. lookup
-// returns the API of a registered namespace, the default one included, dags
-// returns its DAG store, and library returns the API of the library DAGs
-// that run in it. Each reports false while the namespace's stores are not
-// open, as while the namespace is being deleted.
+// WithNamespaceAPIs sets what serves the DAGs and runs of each namespace.
+// namespaces holds the namespaces a request may name. lookup returns the API of
+// a registered namespace, the default one included, dags returns its DAG
+// store, and library returns the API of the library DAGs that run in it.
+// Each reports false while the namespace's stores are not open, as while the
+// namespace is being deleted.
 func WithNamespaceAPIs(
 	namespaces namespace.Registry,
 	lookup func(namespace.Namespace) (*API, bool),
@@ -432,13 +432,13 @@ func (a *API) dagNotFoundInNamespaceBy(ctx context.Context, name string, err err
 // a namespace's settings it needs did not open.
 var errNamespaceSettingsUnreadable = errors.New("the namespace's settings cannot be read")
 
-// checkNamespaces calls check with the API of each registered namespace while
-// namespaces are on, the default namespace's included, under strict reads. It
-// returns the first error that wraps inUse, naming its namespace. Any other
-// failure, as a record or a namespace's settings that cannot be read, fails
-// the check with 503 naming the namespace, since the check cannot tell that
-// the namespace does not use what it checks. A namespace being deleted counts,
-// since a refused delete keeps its settings.
+// checkNamespaces calls check with the API of each registered namespace, the
+// default namespace's included, under strict reads. It returns the first
+// error that wraps inUse, naming its namespace. Any other failure, as a
+// record or a namespace's settings that cannot be read, fails the check with
+// 503 naming the namespace, since the check cannot tell that the namespace does
+// not use what it checks. A namespace being deleted counts, since a refused
+// delete keeps its settings.
 func (a *API) checkNamespaces(ctx context.Context, inUse error, check func(context.Context, *API) error) error {
 	if a.namespaceRequests == nil || a.namespaceAPIs == nil {
 		return nil

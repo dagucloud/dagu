@@ -267,8 +267,8 @@ func (svc *Service) readFailure(ctx context.Context, input readInput, err error,
 	return readErr
 }
 
-// readScope returns ctx addressing the namespace input reads while namespaces
-// are on. A search that names no namespace covers every namespace the caller
+// readScope returns ctx addressing the namespace input reads while calls name
+// namespaces. A search that names no namespace covers every namespace the caller
 // can see.
 func (svc *Service) readScope(ctx context.Context, input readInput) (context.Context, error) {
 	switch {
@@ -549,7 +549,7 @@ func dagProfileData(name string, selection frontendapi.DAGProfileSelection) map[
 	if selection.Configured != "" {
 		source = "dag"
 	} else if selection.Effective != "" {
-		source = "workspace"
+		source = "namespace"
 	}
 	return map[string]any{
 		"dagName":           name,
@@ -559,8 +559,8 @@ func dagProfileData(name string, selection frontendapi.DAGProfileSelection) map[
 	}
 }
 
-// parseReadToolInput parses the read tool's arguments. While namespaces are
-// on, it takes namespace and library too.
+// parseReadToolInput parses the read tool's arguments. With namespaces, it
+// takes namespace and library too.
 func parseReadToolInput(raw json.RawMessage, namespaces bool) (readInput, *readToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
@@ -741,10 +741,9 @@ func canonicalReadTarget(target string) string {
 	}
 }
 
-// parseReadResourceURI parses a resource URI of the read tool. While
-// namespaces are on, the first segment of a wiki URI names a namespace, and a
-// DAG or run URI names its namespace with the namespace and library query
-// parameters.
+// parseReadResourceURI parses a resource URI of the read tool. With
+// namespaces, the first segment of a wiki URI names a namespace, and a DAG or
+// run URI names its namespace with the namespace and library query parameters.
 func parseReadResourceURI(rawURI string, namespaces bool) (readInput, *readToolError) {
 	if !namespaces {
 		input, readErr := parseResourceURI(rawURI)
@@ -783,7 +782,7 @@ func parseReadResourceURI(rawURI string, namespaces bool) (readInput, *readToolE
 	}
 }
 
-// parseNamespaceWikiURI parses a wiki URI while namespaces are on:
+// parseNamespaceWikiURI parses a wiki URI that names a namespace:
 // dagu://wiki and dagu://wiki/{namespace} list a namespace's pages, the default
 // namespace's for the first, and dagu://wiki/{namespace}/{path} reads a page.
 func parseNamespaceWikiURI(resource readResourcePath) (readInput, *readToolError) {
@@ -824,8 +823,7 @@ func parseNamespaceWikiURI(resource readResourcePath) (readInput, *readToolError
 	}
 }
 
-// parseResourceURI parses a resource URI as it reads while namespaces are
-// off.
+// parseResourceURI parses a resource URI as it reads without namespaces.
 func parseResourceURI(rawURI string) (readInput, *readToolError) {
 	resource, readErr := parseReadResourcePath(rawURI)
 	if readErr != nil {
@@ -1040,7 +1038,7 @@ func parseReadResourcePath(rawURI string) (readResourcePath, *readToolError) {
 }
 
 // readTargetTakesNamespace reports whether a read target addresses one
-// namespace's data while namespaces are on, as its REST path takes namespace.
+// namespace's data, as its REST path takes namespace.
 func readTargetTakesNamespace(target string) bool {
 	switch target {
 	case readTargetReferences, readTargetReference, readTargetWorkbook, readTargetSandboxes, readTargetUpgrade:
@@ -1073,8 +1071,8 @@ func isWikiReadTarget(target string) bool {
 	return target == readTargetWiki || target == readTargetWikiPage || target == readTargetWikiSearch
 }
 
-// validateReadNamespace checks the namespace fields of input while namespaces
-// are on, and selects the wiki space and the search of every namespace.
+// validateReadNamespace checks the namespace fields of input, and selects the
+// wiki space and the search of every namespace.
 func validateReadNamespace(input *readInput) *readToolError {
 	refuse := func(field, message string) *readToolError {
 		return &readToolError{Code: readErrorInvalidToolInput, Message: message, Target: input.Target, Field: field}
@@ -1126,8 +1124,8 @@ func (input readInput) wikiPageURIOf(path string) string {
 }
 
 // validateTargetReadInput checks the fields of input for its target and
-// fills in their defaults. While namespaces are on, it checks the namespace
-// fields too.
+// fills in their defaults. With namespaces, it checks the namespace fields
+// too.
 func validateTargetReadInput(input *readInput, namespaces bool) *readToolError {
 	if namespaces {
 		if err := validateReadNamespace(input); err != nil {

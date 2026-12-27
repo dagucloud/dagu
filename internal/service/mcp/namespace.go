@@ -19,9 +19,8 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// While namespaces are on, a call that addresses DAGs, runs, or wiki pages
-// names its namespace, the default namespace when it names none, as a REST
-// request does:
+// A call that addresses DAGs, runs, or wiki pages names its namespace, the
+// default namespace when it names none, as a REST request does:
 //
 //	call {namespace, library} ──▶ API.InNamespace ──▶ that namespace's API and
 //	                                              the caller's access there
@@ -41,7 +40,7 @@ const (
 	childRunLogTail = 500
 )
 
-// namespaceRef names the namespace a call addresses while namespaces are on.
+// namespaceRef names the namespace a call addresses.
 type namespaceRef struct {
 	// name is the namespace the call names. Empty addresses the default
 	// namespace.
@@ -196,7 +195,7 @@ func (svc *Service) namespacesEnabled() bool {
 }
 
 // inNamespace returns ctx addressing the namespace of ref, with the caller's
-// access to it. While namespaces are off, it returns ctx.
+// access to it. While calls name no namespace, it returns ctx.
 func (svc *Service) inNamespace(ctx context.Context, ref namespaceRef) (context.Context, error) {
 	if !svc.namespacesEnabled() {
 		return ctx, nil
@@ -209,7 +208,7 @@ func (svc *Service) inNamespace(ctx context.Context, ref namespaceRef) (context.
 }
 
 // resourceScope takes the namespace and library query parameters out of
-// parsed, a DAG or run resource URI, while namespaces are on, and returns
+// parsed, a DAG or run resource URI, while calls name namespaces, and returns
 // them with ctx addressing their namespace. Any other URI is left as it is.
 func (svc *Service) resourceScope(ctx context.Context, parsed *url.URL) (namespaceRef, context.Context, error) {
 	if !svc.namespacesEnabled() || (parsed.Host != readTargetDAGs && parsed.Host != readTargetRuns) {
@@ -347,8 +346,8 @@ func namespaceFieldHint(field, what string) string {
 
 const namespaceFieldDescription = "Namespace, by name, matched without regard to case. Defaults to default. A namespace you cannot see is not found."
 
-// readNamespaceFields are the read tool's schema changes while namespaces are
-// on.
+// readNamespaceFields are the read tool's schema changes while calls name
+// namespaces.
 var readNamespaceFields = map[string]any{
 	fieldNamespace: map[string]any{
 		"type": "string",
@@ -365,8 +364,8 @@ var readNamespaceFields = map[string]any{
 	},
 }
 
-// watchNamespaceFields are the watch tool's schema changes while namespaces
-// are on.
+// watchNamespaceFields are the watch tool's schema changes while calls name
+// namespaces.
 var watchNamespaceFields = map[string]any{
 	fieldNamespace: map[string]any{
 		"type":        "string",
@@ -374,8 +373,8 @@ var watchNamespaceFields = map[string]any{
 	},
 }
 
-// changeNamespaceFields are the change tool's schema changes while namespaces
-// are on.
+// changeNamespaceFields are the change tool's schema changes while calls
+// name namespaces.
 var changeNamespaceFields = map[string]any{
 	fieldNamespace: map[string]any{
 		"type":        "string",
@@ -389,8 +388,8 @@ var changeNamespaceFields = map[string]any{
 	},
 }
 
-// syncNamespaceFields are the sync tool's schema changes while namespaces are
-// on.
+// syncNamespaceFields are the sync tool's schema changes while calls name
+// namespaces.
 var syncNamespaceFields = map[string]any{
 	fieldNamespace: map[string]any{
 		"type":        "string",
@@ -398,8 +397,8 @@ var syncNamespaceFields = map[string]any{
 	},
 }
 
-// executeNamespaceFields are the execute tool's schema changes while namespaces
-// are on.
+// executeNamespaceFields are the execute tool's schema changes while calls
+// name namespaces.
 var executeNamespaceFields = map[string]any{
 	fieldNamespace: map[string]any{
 		"type":        "string",
@@ -411,8 +410,8 @@ var executeNamespaceFields = map[string]any{
 	},
 }
 
-// withNamespaceFields returns schema with fields set as its properties while
-// namespaces are on; a nil field removes the property.
+// withNamespaceFields returns schema with fields set as its properties when
+// namespaces is set; a nil field removes the property.
 func withNamespaceFields(schema json.RawMessage, namespaces bool, fields map[string]any) json.RawMessage {
 	if !namespaces {
 		return schema
@@ -436,8 +435,8 @@ func withNamespaceFields(schema json.RawMessage, namespaces bool, fields map[str
 	return out
 }
 
-// namespacesToolDescription is what a tool's description adds while namespaces
-// are on.
+// namespacesToolDescription is what a tool's description adds when namespaces
+// is set.
 func namespacesToolDescription(namespaces bool, tool string) string {
 	if !namespaces {
 		return ""
@@ -468,7 +467,7 @@ func referencesTools(topic string) bool {
 	}
 }
 
-// namespacesReferenceText ends the tool references while namespaces are on.
+// namespacesReferenceText ends the tool references while calls name namespaces.
 const namespacesReferenceText = `
 
 Namespaces:

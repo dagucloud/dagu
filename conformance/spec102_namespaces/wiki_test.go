@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,9 +20,8 @@ import (
 
 // TestDefaultWikiLeavesOutMigratedNamespace proves Spec 102 "Wiki of Migrated
 // Namespaces". Migration made namespace ops from workspace ops, whose pages are
-// in ops/ of the default namespace's wiki directory. With namespaces on, the
-// default namespace's wiki lists, reads, and writes none of them. With
-// namespaces off, the wiki holds them as on v2.
+// in ops/ of the default namespace's wiki directory. The default namespace's
+// wiki lists, reads, and writes none of them.
 func TestDefaultWikiLeavesOutMigratedNamespace(t *testing.T) {
 	t.Parallel()
 
@@ -43,38 +41,28 @@ func TestDefaultWikiLeavesOutMigratedNamespace(t *testing.T) {
 	}
 	env := []string{"DAGU_HOME=" + home}
 
-	t.Run("namespaces on", func(t *testing.T) {
-		base := startWikiServer(t, dagu, append(slices.Clone(env), "DAGU_EXPERIMENTAL_NAMESPACES=true"))
+	base := startWikiServer(t, dagu, env)
 
-		code, body := get(t, base+"/wiki?flat=true")
-		require.Equal(t, http.StatusOK, code, "%s", body)
-		require.Contains(t, body, `"id":"home"`)
-		require.NotContains(t, body, "runbook")
+	code, body := get(t, base+"/wiki?flat=true")
+	require.Equal(t, http.StatusOK, code, "%s", body)
+	require.Contains(t, body, `"id":"home"`)
+	require.NotContains(t, body, "runbook")
 
-		code, body = get(t, base+"/wiki/page?path=ops/runbook")
-		require.Equal(t, http.StatusNotFound, code, "%s", body)
+	code, body = get(t, base+"/wiki/page?path=ops/runbook")
+	require.Equal(t, http.StatusNotFound, code, "%s", body)
 
-		for _, write := range []struct{ method, path, contentType, body string }{
-			{http.MethodPost, "/wiki", "application/json", `{"id":"ops/notes","content":"x"}`},
-			{http.MethodPatch, "/wiki/page?path=ops/runbook", "application/json", `{"content":"x"}`},
-			{http.MethodPut, "/wiki/page/attachment?path=ops/runbook&name=a.txt", "application/octet-stream", "x"},
-			{http.MethodPost, "/wiki/page/rename?path=home", "application/json", `{"newPath":"ops/home"}`},
-			{http.MethodDelete, "/wiki/page?path=ops/runbook", "", ""},
-		} {
-			code, body = request(t, write.method, base+write.path, write.contentType, write.body)
-			require.Equal(t, http.StatusConflict, code, "%s %s: %s", write.method, write.path, body)
-		}
-		require.NoFileExists(t, filepath.Join(home, "dags", "wiki", "ops", "notes.md"))
-		require.FileExists(t, filepath.Join(home, "dags", "wiki", "ops", "runbook.md"))
-	})
-
-	t.Run("namespaces off", func(t *testing.T) {
-		base := startWikiServer(t, dagu, env)
-
-		code, body := get(t, base+"/wiki?flat=true")
-		require.Equal(t, http.StatusOK, code, "%s", body)
-		require.Contains(t, body, `"id":"ops/runbook"`)
-	})
+	for _, write := range []struct{ method, path, contentType, body string }{
+		{http.MethodPost, "/wiki", "application/json", `{"id":"ops/notes","content":"x"}`},
+		{http.MethodPatch, "/wiki/page?path=ops/runbook", "application/json", `{"content":"x"}`},
+		{http.MethodPut, "/wiki/page/attachment?path=ops/runbook&name=a.txt", "application/octet-stream", "x"},
+		{http.MethodPost, "/wiki/page/rename?path=home", "application/json", `{"newPath":"ops/home"}`},
+		{http.MethodDelete, "/wiki/page?path=ops/runbook", "", ""},
+	} {
+		code, body = request(t, write.method, base+write.path, write.contentType, write.body)
+		require.Equal(t, http.StatusConflict, code, "%s %s: %s", write.method, write.path, body)
+	}
+	require.NoFileExists(t, filepath.Join(home, "dags", "wiki", "ops", "notes.md"))
+	require.FileExists(t, filepath.Join(home, "dags", "wiki", "ops", "runbook.md"))
 }
 
 // TestStepWritesNamespaceWiki proves Spec 102 "Steps": a step's DAG_WIKI_DIR
@@ -89,7 +77,7 @@ func TestStepWritesNamespaceWiki(t *testing.T) {
 
 	dagu := harness.NewRunner(t)
 	home := filepath.Join(t.TempDir(), "dagu")
-	env := []string{"DAGU_HOME=" + home, "DAGU_EXPERIMENTAL_NAMESPACES=true"}
+	env := []string{"DAGU_HOME=" + home}
 	note := "steps:\n  - run: mkdir -p \"$DAG_WIKI_DIR\" && echo note > \"$DAG_WIKI_DIR/note.md\"\n"
 	write := func(rel, content string) {
 		path := filepath.Join(home, filepath.FromSlash(rel))

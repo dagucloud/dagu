@@ -183,8 +183,7 @@ func TestAskUserAgent(t *testing.T) {
 
 	dagu := harness.NewRunner(t)
 	env := agentEnv(t, dagu)
-	dagu.WriteFile(askFile, askWorkflow(`labels: [workspace=ops]
-llm: { connection: anthropic-main, model: claude-sonnet-4-6 }`, `    action: agent.run
+	dagu.WriteFile(askFile, askWorkflow(`llm: { connection: anthropic-main, model: claude-sonnet-4-6 }`, `    action: agent.run
     with:
       provider: claude
       prompt: "ask:Which database?"

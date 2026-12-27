@@ -185,9 +185,9 @@ func (svc *Service) searchWikiPages(
 }
 
 // wikiSpace is the part of the wiki a call addresses. Its name is the first
-// segment of the wiki URIs: a workspace while namespaces are off, and a
-// namespace while they are on, where the call's context addresses the namespace
-// and no workspace narrows its wiki.
+// segment of the wiki URIs: a namespace, where the call's context addresses
+// the namespace and no workspace narrows its wiki, or, while calls name no
+// namespace, a workspace.
 type wikiSpace struct {
 	name      string
 	namespace bool

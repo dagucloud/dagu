@@ -43,8 +43,8 @@ type Context struct {
 	BypassPreconditions bool
 	AttemptID           string
 	WorkerID            string
-	// Namespace names the run's namespace while namespaces are on. It is empty
-	// for a run on a worker.
+	// Namespace names the run's namespace. It is empty for a run on a worker or
+	// in the embedded engine.
 	Namespace string
 	// NamespaceID is the ID of the run's namespace, or empty for the default
 	// namespace. A namespace created again under the name of a deleted one

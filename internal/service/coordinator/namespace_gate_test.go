@@ -19,8 +19,8 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// newNamespaceGateHandler returns a handler with namespaces on that serves
-// namespace weather, and dispatches a weather task with dispatch.
+// newNamespaceGateHandler returns a handler that serves namespace weather, and
+// dispatches a weather task with dispatch.
 func newNamespaceGateHandler(t *testing.T) (*Handler, func(dagRunID string) error) {
 	t.Helper()
 	registerCommandExecutorCapsForCoordinatorTest()
@@ -64,7 +64,7 @@ func TestHandlerGivesOlderWorkersDefaultTasks(t *testing.T) {
 	require.NoError(t, err)
 	err = dispatchTask("run-1")
 	require.Equal(t, codes.FailedPrecondition, status.Code(err), err)
-	assert.Contains(t, err.Error(), "no matching worker has namespaces on: older (a Dagu version that reports none); upgrade them to Dagu "+config.Version)
+	assert.Contains(t, err.Error(), "no matching worker supports namespaces: older (a Dagu version that reports none); upgrade them to Dagu "+config.Version)
 
 	_, err = h.Heartbeat(ctx, &coordinatorv1.HeartbeatRequest{WorkerId: "current", Namespaces: true})
 	require.NoError(t, err)

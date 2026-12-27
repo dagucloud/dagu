@@ -33,7 +33,7 @@ import (
 )
 
 // namespaceSyncs runs the git sync of each namespace other than the default
-// one, and git_sync, while namespaces are on. It follows the store cache:
+// one, and git_sync. It follows the store cache:
 //
 //	namespace's stores open    -> read its git sync settings; when enabled,
 //	                            start its service in the background

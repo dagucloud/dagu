@@ -69,7 +69,8 @@ type Reporter struct {
 	monitoring  *Monitoring
 	// events is nil when reports carry no runs.
 	events *eventFeed
-	// namespaces is set while namespaces are on; reports then speak protocol 4.
+	// namespaces lists the namespaces; reports speak protocol 4 while it is
+	// set and protocol 2 while it is nil.
 	namespaces func() ([]Namespace, bool)
 	scheduler  Scheduler
 	queues     Queues
@@ -151,9 +152,9 @@ type Reporter struct {
 // after a restart. When Dagu Console answers that the server's license
 // changed, refresh checks in for it, at most every five minutes.
 //
-// While namespaces are on, namespaces lists them, and false until they are
-// known: reports then speak protocol 4, read each namespace's run events, and
-// name each run's namespace. namespaces is nil while namespaces are off. A report
+// namespaces lists the namespaces, and false until they are known: reports
+// then speak protocol 4, read each namespace's run events, and name each
+// run's namespace. A nil namespaces makes reports speak protocol 2. A report
 // that Dagu Console refuses is logged once, and monitoring shows why until a
 // report is accepted.
 //
@@ -887,7 +888,7 @@ func gzipped(data []byte) (*bytes.Buffer, error) {
 }
 
 // readSchedules lists the scheduled DAGs for a report: those of state, as
-// read, while namespaces are off, and else those of every namespace, read at
+// read, when namespaces is nil, and else those of every namespace, read at
 // most every namespaceSchedulesEvery. It returns nil while they cannot be
 // read.
 func (r *Reporter) readSchedules(ctx context.Context, state *schedulerstate.State, read bool, now time.Time) ([]schedule, *int) {

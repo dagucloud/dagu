@@ -49,7 +49,7 @@ func (a *API) ListUsers(ctx context.Context, _ api.ListUsersRequestObject) (api.
 }
 
 // userGrants returns the namespaces in which an admin grants users roles, or
-// nil while namespaces are off, when users have no namespace grants.
+// nil while the API surface of namespaces is off.
 func (a *API) userGrants(ctx context.Context) (*apiKeyManager, error) {
 	if a.namespaceAccess == nil {
 		return nil, nil
@@ -58,7 +58,7 @@ func (a *API) userGrants(ctx context.Context) (*apiKeyManager, error) {
 }
 
 // toAPIUser converts user, naming each namespace of its grants. Grants are
-// left out while namespaces are off.
+// left out while the API surface of namespaces is off.
 func (m *apiKeyManager) toAPIUser(user *auth.User) api.User {
 	apiUser := toAPIUser(user)
 	apiUser.NamespaceGrants = m.namedGrants(user.NamespaceGrants)

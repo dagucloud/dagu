@@ -47,7 +47,7 @@ type schedulerHealth struct {
 // schedule is a scheduled DAG in a report: its next run, and the latest
 // slot that came due with what came of it.
 type schedule struct {
-	// Namespace is zero while namespaces are off.
+	// Namespace is zero in a report of protocol 2.
 	Namespace   reportedNamespace `json:"namespace,omitzero"`
 	Workflow    string            `json:"workflow"`
 	NextRun     string            `json:"next_run"`

@@ -106,20 +106,17 @@ type SubCmdBuilder struct {
 
 // NewSubCmdBuilder returns a new SubCmdBuilder initialized from cfg.
 // It sets Executable to cfg.Paths.Executable, ConfigFile to cfg.Paths.ConfigFileUsed,
-// and base environment to cfg.Core.BaseEnv. While namespaces are on, its
-// commands address the default namespace until ForNamespace names another.
+// and base environment to cfg.Core.BaseEnv. Its commands address the
+// default namespace until ForNamespace names another.
 func NewSubCmdBuilder(cfg *config.Config) *SubCmdBuilder {
-	b := &SubCmdBuilder{
+	return &SubCmdBuilder{
 		executable: cfg.Paths.Executable,
 		configFile: cfg.Paths.ConfigFileUsed,
 		baseEnv:    cfg.Core.BaseEnv,
 		homeEnv:    envEntry(cfg.Core.BaseEnv.AsSlice(), daguHomeEnvKey),
-	}
-	if cfg.NamespacesEnabled {
 		// A child must not address a namespace by its working directory.
-		b.namespace = namespace.DefaultName
+		namespace: namespace.DefaultName,
 	}
-	return b
 }
 
 // ForNamespace returns a copy of b whose commands address the named namespace

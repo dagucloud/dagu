@@ -30,7 +30,7 @@ func startBrowserReaper(ctx context.Context, dataDir string, runs func(name stri
 // its library DAGs when library is set: defaults for the default namespace's
 // own runs and for a record that names none, and the stores that namespaces
 // holds for any other. It returns nil for a namespace whose stores namespaces
-// does not hold; namespaces is nil while namespaces are off.
+// does not hold.
 func runRepositoryOf(defaults *persis.DAGRunRepository, namespaces *file.NamespaceStoreCache) func(string, bool) *persis.DAGRunRepository {
 	return func(name string, library bool) *persis.DAGRunRepository {
 		isDefault := name == "" || strings.EqualFold(name, namespace.DefaultName)

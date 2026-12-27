@@ -311,14 +311,3 @@ func TestDefaultFunctionsExposeConfiguredLicenseFailure(t *testing.T) {
 	require.True(t, ok)
 	assert.Contains(t, licenseError(), "License token verification failed")
 }
-
-// The page tells the UI whether namespaces are on, so it chooses between the
-// namespace and workspace selectors before its first request.
-func TestBaseTemplateRendersNamespacesSwitch(t *testing.T) {
-	t.Parallel()
-
-	assert.Contains(t, renderBaseTemplate(t, &funcsConfig{NamespacesEnabled: true}),
-		`namespacesEnabled: "true" === "true"`)
-	assert.Contains(t, renderBaseTemplate(t, &funcsConfig{}),
-		`namespacesEnabled: "false" === "true"`)
-}

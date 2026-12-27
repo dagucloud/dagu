@@ -205,7 +205,7 @@ type readSteps struct {
 // activeStepsEvery.
 type stepReader struct {
 	// runs returns what reads the runs of the namespace with the given ID, ""
-	// while namespaces are off, or nil when none does.
+	// for the server's in a report of protocol 2, or nil when none does.
 	runs func(namespaceID string) RunFinder
 	// read holds the last read of each run listed, by the run as listed, so
 	// a run whose status changed is read again.

@@ -18,7 +18,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 )
 
 const (
@@ -245,8 +247,8 @@ type fixture struct {
 	clock *clock
 }
 
-// newFixture returns a Google connection that uses gmail, calendar, and
-// mailbox, without catalogs.
+// newFixture returns a Google connection of namespace ops that uses gmail,
+// calendar, and mailbox, without catalogs.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	ctx := context.Background()
@@ -254,6 +256,8 @@ func newFixture(t *testing.T) *fixture {
 		cfg:   &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}},
 		clock: &clock{t: time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)},
 	}
+	_, err := namespaceregistry.New(f.cfg.Paths.DataDir).Create(ctx, namespace.CreateInput{Name: "ops"})
+	require.NoError(t, err)
 	s, err := file.NewServerStores(f.cfg).ConnectionStore()
 	require.NoError(t, err)
 	f.store = s

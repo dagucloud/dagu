@@ -62,8 +62,7 @@ type NamespaceLifecycle interface {
 }
 
 // WithNamespaceLifecycle sets what creates and deletes namespaces. The
-// /namespaces paths answer only with it and namespace access set, while
-// namespaces are on.
+// /namespaces paths answer only with it and namespace access set.
 func WithNamespaceLifecycle(l NamespaceLifecycle) APIOption {
 	return func(a *API) {
 		a.namespaceLifecycle = l
@@ -232,9 +231,9 @@ func (a *API) DeleteUnattachedStateDirs(ctx context.Context, request api.DeleteU
 
 // namespacesCaller returns the user whose access the /namespaces paths check:
 // the caller, or an admin when roles do not apply to the caller. The paths
-// are not found while namespaces are off.
+// are not found on an API given no namespace registry.
 func (a *API) namespacesCaller(ctx context.Context) (*auth.User, error) {
-	if a.config == nil || !a.config.NamespacesEnabled || a.namespaceAccess == nil || a.namespaceLifecycle == nil {
+	if a.namespaceAccess == nil || a.namespaceLifecycle == nil {
 		return nil, &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: "not found"}
 	}
 	if !a.rolesApply(ctx) {
@@ -271,26 +270,6 @@ func (a *API) toAPINamespace(ctx context.Context, access namespaceaccess.Access)
 		State:       state,
 		Role:        api.UserRole(access.Role),
 	}, nil
-}
-
-// namespacesOffMiddleware answers every /namespaces request, and every
-// /projects request of releases with projects, while namespaces are off as
-// the router answers a path that does not exist, before the body is read or
-// the request reaches a remote node.
-func (a *API) namespacesOffMiddleware(mountedAPIPath string) func(http.Handler) http.Handler {
-	root := strings.TrimRight(mountedAPIPath, "/")
-	bases := []string{root + "/namespaces", root + "/projects"}
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !a.config.NamespacesEnabled && slices.ContainsFunc(bases, func(base string) bool {
-				return r.URL.Path == base || strings.HasPrefix(r.URL.Path, base+"/")
-			}) {
-				http.NotFound(w, r)
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
 }
 
 // isNamespaceDelete reports whether r deletes a namespace, by its path or by

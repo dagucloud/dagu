@@ -36,7 +36,7 @@ func TestBackfillOfLinkedDAG(t *testing.T) {
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &submitted)
 	require.NotNil(t, submitted.Backfill)
 	id := submitted.Backfill.Id
-	store := filebackfill.New(filebackfill.Dir(server.Config.Paths.DataDir))
+	store := filebackfill.New(filebackfill.Dir(server.NamespacePaths.OtherStateDir))
 	check := func(generation int) {
 		t.Helper()
 		record, err := store.Get(t.Context(), id)

@@ -20,8 +20,9 @@ func (a *API) logWikiAudit(ctx context.Context, action string, details any) {
 
 // wikiAuditContext returns ctx with the namespace whose wiki the wiki
 // handlers address, the default namespace, as the namespace of the audit
-// entries logged with it. It returns ctx as it is while namespaces are off,
-// while audit logging is off, and when ctx already names a namespace.
+// entries logged with it. It returns ctx as it is while the API surface of
+// namespaces is off, while audit logging is off, and when ctx already names
+// a namespace.
 func (a *API) wikiAuditContext(ctx context.Context) context.Context {
 	if a.namespaceAccess == nil || !a.isAuditLicensed() {
 		return ctx

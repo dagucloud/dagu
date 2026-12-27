@@ -600,8 +600,8 @@ func referenceByTopic(topic string) (referenceResource, bool) {
 	return referenceResource{}, false
 }
 
-// promptNamespace returns the namespace a prompt names while namespaces are on,
-// and the text that passes it to a tool call.
+// promptNamespace returns the namespace a prompt names and the text that passes
+// it to a tool call; without namespaces, it returns neither.
 func promptNamespace(req *mcpsdk.GetPromptRequest, namespaces bool) (namespaceRef, string) {
 	if !namespaces {
 		return namespaceRef{}, ""

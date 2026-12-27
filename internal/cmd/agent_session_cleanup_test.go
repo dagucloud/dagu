@@ -48,7 +48,7 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 	t.Helper()
 	ctx := t.Context()
 	root := t.TempDir()
-	cfg := &config.Config{NamespacesEnabled: true}
+	cfg := &config.Config{}
 	cfg.Core.SkipExamples = true
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")

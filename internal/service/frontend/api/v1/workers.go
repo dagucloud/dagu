@@ -119,8 +119,8 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 }
 
 // runningTaskNamespaces returns the name of each namespace the caller can see,
-// by the namespace ID that a running task records for it, or nil while
-// namespaces are off.
+// by the namespace ID that a running task records for it, or nil when the API
+// serves no namespaces.
 func (a *API) runningTaskNamespaces(ctx context.Context) (map[string]string, error) {
 	if !a.NamespacesEnabled() {
 		return nil, nil

@@ -12,12 +12,10 @@ import (
 )
 
 // Keys renamed when projects became namespaces. An old key, and each
-// variable or flag that sets it, still sets its new key. While namespaces
-// are on, that comes with a warning until v3.1, and setting both keys is an
-// error.
+// variable or flag that sets it, still sets its new key, with a warning
+// until v3.1. Setting both keys is an error.
 const (
 	namespacesDirKey                = "paths.namespaces_dir"
-	legacyNamespacesSwitchKey       = "experimental_projects"
 	legacyNamespacesDirKey          = "paths.projects_dir"
 	legacyNamespaceMappingsKey      = "project_mappings"
 	legacyDefaultNamespaceAccessKey = "default_project_access"
@@ -37,7 +35,7 @@ type renamedKey struct {
 	flag string
 }
 
-// renamedKeys lists the renamed keys other than the switch.
+// renamedKeys lists the renamed keys.
 var renamedKeys = []renamedKey{
 	{key: namespacesDirKey, old: legacyNamespacesDirKey, flag: "--namespaces-dir"},
 	{key: oidcRoleMappingKey + namespaceMappingsKey, old: oidcRoleMappingKey + legacyNamespaceMappingsKey},
@@ -54,24 +52,6 @@ func isLegacyNamespaceKey(key string) bool {
 		}
 	}
 	return false
-}
-
-// readNamespacesSwitch reports whether namespaces are on: what
-// experimental_namespaces says, or experimental_projects in its place.
-func (l *ConfigLoader) readNamespacesSwitch() (bool, error) {
-	renamed := renamedKey{key: namespacesSwitchKey, old: legacyNamespacesSwitchKey}
-	if !l.v.IsSet(renamed.old) {
-		return l.v.GetBool(renamed.key), nil
-	}
-	if l.v.IsSet(renamed.key) {
-		return false, l.bothSetError(renamed)
-	}
-	on := l.v.GetBool(renamed.old)
-	l.v.Set(renamed.key, on)
-	if on {
-		l.warnRenamed(renamed)
-	}
-	return on, nil
 }
 
 // oidcRenamedKeys returns the renamed keys of the OIDC role mapping, the
@@ -254,10 +234,8 @@ func (l *ConfigLoader) readLegacyNamespacesDir(cfg *Config) {
 	if legacy == filepath.Join(paths.DataDir, legacyNamespacesDirName) || !fileutil.IsDir(legacy) {
 		return
 	}
-	if cfg.NamespacesEnabled {
-		l.warnings = append(l.warnings, fmt.Sprintf(
-			"the DAGs of namespaces stay in %s, where a release with projects put them; "+
-				"before v3.1, rename that folder to %s or set %s to it", legacy, paths.NamespacesDir, namespacesDirKey))
-	}
+	l.warnings = append(l.warnings, fmt.Sprintf(
+		"the DAGs of namespaces stay in %s, where a release with projects put them; "+
+			"before v3.1, rename that folder to %s or set %s to it", legacy, paths.NamespacesDir, namespacesDirKey))
 	paths.NamespacesDir = legacy
 }

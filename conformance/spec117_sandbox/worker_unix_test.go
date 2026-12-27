@@ -84,7 +84,7 @@ func TestSandboxOnWorker(t *testing.T) {
 	t.Parallel()
 
 	namespaces := t.TempDir()
-	server := newSandboxHost(t, "DAGU_EXPERIMENTAL_NAMESPACES=true", "DAGU_NAMESPACES_DIR="+namespaces)
+	server := newSandboxHost(t, "DAGU_NAMESPACES_DIR="+namespaces)
 	server.dagu.RunWithEnv(server.env, "namespace", "create", "team").ExpectExitCode(0)
 	require.NoError(t, os.MkdirAll(filepath.Join(namespaces, "team"), 0o750))
 	for name, command := range map[string]string{"install": "mkdir -p /opt && echo tool-v1 > /opt/tool", "use": "cat /opt/tool"} {
@@ -203,7 +203,7 @@ func startSandboxWorker(t *testing.T, server sandboxHost) (env []string, home st
 	home = filepath.Join(t.TempDir(), "dagu")
 	// Registered before the worker, so that it runs after the worker stops.
 	t.Cleanup(func() { stopOwners(t, home) })
-	env = []string{"DAGU_HOME=" + home, "DAGU_EXPERIMENTAL_NAMESPACES=true", "DAGU_PEER_TOKEN=" + peerToken}
+	env = []string{"DAGU_HOME=" + home, "DAGU_PEER_TOKEN=" + peerToken}
 	worker := server.dagu.StartWithEnv(env,
 		"worker",
 		"--worker.id=spec117-worker",

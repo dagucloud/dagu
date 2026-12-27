@@ -49,12 +49,8 @@ func (s *Service) connectionRoutes(event chatbridge.NotificationEvent) []connect
 	ctx := context.Background()
 	byChannel := map[string]int{}
 	var routes []connectionRoute
+	routeSet := s.effectiveRouteSet(ctx)
 	for _, scope := range connectionScopes(event.Connection) {
-		workspaceName := scope
-		if scope == notificationScope {
-			workspaceName = ""
-		}
-		routeSet := s.effectiveRouteSet(ctx, workspaceName)
 		for _, destination := range s.routeSetDestinationsForEvent(routeSet, event, map[string]struct{}{}) {
 			route, _ := findRoute(routeSet, parseRouteDestinationID(destination).RouteID)
 			// Email signs in through the notification connection, so it

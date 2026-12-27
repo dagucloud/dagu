@@ -33,8 +33,8 @@ import (
 )
 
 // ServerStores holds the stores that every namespace shares, kept in
-// paths.data_dir whether or not namespaces are on. A store that writes when
-// it opens, such as one that needs the encryption key, opens on each call.
+// paths.data_dir. A store that writes when it opens, such as one that
+// needs the encryption key, opens on each call.
 type ServerStores struct {
 	ServiceRegistry serviceregistry.ServiceRegistry
 	// NamespaceReleases records in this process's service registry entries
@@ -53,7 +53,7 @@ type ServerStores struct {
 	// namespace's DAGs.
 	Calendars *spec.CalendarSource
 	// QueueStore holds the queues defined in config.yaml, which every
-	// namespace shares. It is nil while namespaces are off.
+	// namespace shares.
 	QueueStore *store.ServerQueueStore
 
 	cfg     *config.Config
@@ -81,12 +81,8 @@ func NewServerStores(cfg *config.Config) *ServerStores {
 	pauses := store.NewSchedulerPauseStore(backend.Collection(persis.CollectionSchedulerProcess))
 	namespaces := namespaceregistry.New(cfg.Paths.DataDir)
 	inPlace := namespaces.InPlace(cfg.Paths.NamespacesDir)
-	var queues *store.ServerQueueStore
-	if cfg.NamespacesEnabled {
-		queues = store.NewServerQueueStore(backend.Collection(persis.CollectionQueue))
-	}
 	return &ServerStores{
-		QueueStore:        queues,
+		QueueStore:        store.NewServerQueueStore(backend.Collection(persis.CollectionQueue)),
 		ServiceRegistry:   registry,
 		NamespaceReleases: registry,
 		DispatchTaskStore: store.NewDispatchTaskStore(
@@ -248,16 +244,10 @@ func (s *ServerStores) StoredConnectionStore() (connection.Store, error) {
 // ConnectionStore opens the store of OAuth apps, connections, their token
 // state, and their tool catalogs, encrypted with the server's key. It
 // creates the directories of the apps and the notification connection.
-// While namespaces are on, each namespace's connections are in its settings
-// directory, and a connection's owner is its namespace.
+// Each namespace's connections are in its settings directory, and a
+// connection's owner is its namespace.
 func (s *ServerStores) ConnectionStore() (connection.Store, error) {
-	var st connection.Store
-	var err error
-	if s.cfg.NamespacesEnabled {
-		st, err = s.namespaceConnectionStore(namespaceregistry.New(s.cfg.Paths.DataDir))
-	} else {
-		st, err = s.serverConnectionStore()
-	}
+	st, err := s.namespaceConnectionStore(namespaceregistry.New(s.cfg.Paths.DataDir))
 	if err != nil {
 		return nil, err
 	}
@@ -281,8 +271,8 @@ func (s *ServerStores) serverConnectionStore() (*store.ConnectionStore, error) {
 	)
 }
 
-// namespaceConnectionStore opens the store of the connections while namespaces
-// are on, with the namespaces that registry holds.
+// namespaceConnectionStore opens the store of the connections with the
+// namespaces that registry holds.
 func (s *ServerStores) namespaceConnectionStore(registry namespace.Registry) (*namespaceConnections, error) {
 	server, err := s.serverConnectionStore()
 	if err != nil {

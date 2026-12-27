@@ -1625,7 +1625,7 @@ func TestManagerReadLatestStatus(t *testing.T) {
 		require.NoError(t, attempt.Write(ctx, status))
 		require.NoError(t, attempt.Close(ctx))
 
-		files, err := filepath.Glob(filepath.Join(th.Config.Paths.DAGRunsDir, dag.Name, "dag-runs", "*", "*", "*", "*", "*", "status.jsonl"))
+		files, err := filepath.Glob(filepath.Join(th.NamespacePaths.DAGRunsDir, dag.Name, "dag-runs", "*", "*", "*", "*", "*", "status.jsonl"))
 		require.NoError(t, err)
 		require.Len(t, files, 1)
 		require.NoError(t, os.WriteFile(files[0], []byte("{not json\n"), 0o600))

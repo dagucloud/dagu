@@ -27,7 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// With namespaces on, reports speak protocol 4: every namespace's runs, oldest
+// With namespaces, reports speak protocol 4: every namespace's runs, oldest
 // first whatever their namespace, each naming its namespace, so that one DAG
 // name in two namespaces is two workflows.
 func TestReportNamespaceRuns(t *testing.T) {
@@ -187,8 +187,9 @@ func TestReportNamespacesGapEarliest(t *testing.T) {
 	assert.Equal(t, &reportGap{Since: "2026-10-10T09:01:00Z"}, decodeFinished(t, gap).Gap)
 }
 
-// Turning namespaces on starts every namespace at its newest event, and reports
-// the runs that finished since the last report without namespaces as a gap.
+// A reporter given namespaces after a report without them starts every
+// namespace at its newest event, and reports the runs that finished since
+// that report as a gap.
 func TestReportNamespacesTurnedOn(t *testing.T) {
 	t.Parallel()
 
@@ -452,7 +453,7 @@ func (p *namespaceStores) feed() *eventFeed {
 	return newEventFeed(p.server.events(), p.namespaces)
 }
 
-// start starts a reporter of feed at the runs level with namespaces on, and
+// start starts a reporter of feed at the runs level with p's namespaces, and
 // returns it and its clock once it waits.
 func (p *namespaceStores) start(
 	ctx context.Context,

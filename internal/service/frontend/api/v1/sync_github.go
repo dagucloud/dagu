@@ -17,7 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 )
 
 // githubReposService is the GitHub preset that git sync's connections use.
@@ -216,14 +216,13 @@ func (a *API) githubSyncOwner(ctx context.Context) (string, error) {
 }
 
 // gitSyncConnectionOwner returns the owner of the connections that the git
-// sync the API serves authenticates with: the namespace the API serves, or,
-// while namespaces are off, the global workspace, as for DAGs without a
-// workspace label.
+// sync the API serves authenticates with: the namespace the API serves, or
+// the default namespace.
 func (a *API) gitSyncConnectionOwner() string {
-	if namespace := a.connectionNamespace(); namespace != "" {
-		return namespace
+	if owner := a.connectionNamespace(); owner != "" {
+		return owner
 	}
-	return secretpkg.GlobalWorkspace
+	return namespace.DefaultName
 }
 
 // githubAccounts returns the GitHub accounts that Dagu Cloud holds for the

@@ -29,9 +29,8 @@ type executionStores struct {
 	SecretStore  secret.Store
 	ProfileStore profile.Store
 	// SecretResolver and ProfileResolver resolve a run's secrets and
-	// profiles in the command's namespace alone while namespaces are on. Both
-	// are nil while namespaces are off, and a run then adds the layers of the
-	// workspace its DAG's label names.
+	// profiles in the command's namespace alone. Each is nil while its store
+	// is.
 	SecretResolver       providers.ReferenceResolver
 	ProfileResolver      profile.RuntimeResolver
 	Connections          agent.ConnectionChecker
@@ -69,13 +68,11 @@ func (c *Context) runtimeStores() executionStores {
 	if c.namespaceStores != nil {
 		stores.NewIdentitySource = c.namespaceStores.IdentitySigner().Source
 	}
-	if c.Config.NamespacesEnabled {
-		if stores.SecretStore != nil {
-			stores.SecretResolver = secret.NewNamespaceReferenceResolver(stores.SecretStore)
-		}
-		if stores.ProfileStore != nil {
-			stores.ProfileResolver = profile.NewNamespaceResolver(stores.ProfileStore, stores.SecretStore)
-		}
+	if stores.SecretStore != nil {
+		stores.SecretResolver = secret.NewNamespaceReferenceResolver(stores.SecretStore)
+	}
+	if stores.ProfileStore != nil {
+		stores.ProfileResolver = profile.NewNamespaceResolver(stores.ProfileStore, stores.SecretStore)
 	}
 	return stores
 }

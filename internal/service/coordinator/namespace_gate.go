@@ -17,12 +17,11 @@ import (
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
-// A worker that predates namespaces, or has them off, would run another
-// namespace's task as one of the default namespace, so it claims only
-// default-namespace tasks.
+// A worker that predates namespaces would run another namespace's task as one
+// of the default namespace, so it claims only default-namespace tasks.
 
-// servesNamespaces reports whether the coordinator has namespaces on, and so
-// serves the tasks of every namespace.
+// servesNamespaces reports whether the coordinator has a NamespaceSource, and
+// so serves the tasks of every namespace.
 func (h *Handler) servesNamespaces() bool {
 	return h != nil && h.namespaces != nil
 }
@@ -34,7 +33,7 @@ func (h *Handler) logDefaultOnlyWorker(ctx context.Context, workerID, workerVers
 	if !h.servesNamespaces() {
 		return
 	}
-	logger.Warn(ctx, "Worker gets only tasks of the default namespace's own DAGs: it runs a Dagu version without namespaces, or has namespaces off; upgrade it to the coordinator's version and turn namespaces on",
+	logger.Warn(ctx, "Worker gets only tasks of the default namespace's own DAGs: it runs a Dagu version without namespaces; upgrade it to the coordinator's version",
 		tag.WorkerID(workerID),
 		slog.String("worker-version", workerVersion),
 		slog.String("coordinator-version", config.Version))
@@ -61,7 +60,7 @@ func namespaceWorkerShortfall(workers []dispatch.WorkerHeartbeatRecord, task *co
 	if len(without) > named {
 		list += fmt.Sprintf(" and %d more", len(without)-named)
 	}
-	return fmt.Errorf("%w: %s; upgrade them to %s and turn namespaces on", errNoNamespaceWorkers, list, daguVersion(config.Version))
+	return fmt.Errorf("%w: %s; upgrade them to %s", errNoNamespaceWorkers, list, daguVersion(config.Version))
 }
 
 // daguVersion names a Dagu version as logs and errors show it.

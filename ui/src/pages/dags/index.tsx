@@ -35,8 +35,11 @@ import {
   type WorkflowFilterView,
 } from '../../features/dags/components/dag-list/workflowViews';
 import {
+  defaultViewOfScope,
+  savedScopeOf,
   viewMatchesScope,
   viewScopeForSelection,
+  type ViewScope,
 } from '../../features/views/viewScope';
 import { buildDAGPageURL } from '../../features/dag-runs/lib/dagRunUrls';
 import { useDAGListMissedSlots } from '../../features/backfills/hooks/useDAGListMissedSlots';
@@ -321,8 +324,9 @@ function DAGsContent() {
     () => scopedWorkflowViews.map(workflowFilterViewFromView),
     [scopedWorkflowViews]
   );
-  const defaultWorkflowViewId = scopedWorkflowViews.find(
-    (view) => view.isDefault
+  const defaultWorkflowViewId = defaultViewOfScope(
+    scopedWorkflowViews,
+    workflowViewScope
   )?.id;
   const [olderDAGFiles, setOlderDAGFiles] = React.useState<
     components['schemas']['DAGFile'][]
@@ -690,12 +694,13 @@ function DAGsContent() {
       name: string,
       filters: DAGDefinitionsFilters,
       isDefault: boolean,
-      pinned: boolean
+      pinned: boolean,
+      scope: ViewScope
     ): ViewSpec => ({
       name,
       type: ViewSpecType.workflow,
-      workspace: workflowViewScope.workspace,
-      workspaceScope: workflowViewScope.workspaceScope,
+      workspace: scope.workspace,
+      workspaceScope: scope.workspaceScope,
       labels: [...filters.searchLabels],
       dagName: filters.searchText,
       activeOnly: filters.activeOnly,
@@ -705,7 +710,7 @@ function DAGsContent() {
       sortOrder: normalizeWorkflowSortOrder(filters.sortOrder),
       isDefault,
     }),
-    [workflowViewScope]
+    []
   );
 
   const refreshFn = React.useCallback(() => {
@@ -904,7 +909,13 @@ function DAGsContent() {
     setWorkflowViewError(null);
     try {
       const view = await createView(
-        buildWorkflowViewSpec(name, filters, makeDefault, pinned)
+        buildWorkflowViewSpec(
+          name,
+          filters,
+          makeDefault,
+          pinned,
+          workflowViewScope
+        )
       );
       applyFilters(workflowFilterViewFromView(view).filters, view.id, true);
     } catch (error) {
@@ -931,7 +942,8 @@ function DAGsContent() {
           view.name,
           filters,
           view.isDefault ?? false,
-          view.pinned ?? false
+          view.pinned ?? false,
+          savedScopeOf(view)
         )
       );
       applyFilters(
@@ -966,7 +978,8 @@ function DAGsContent() {
           target.name,
           workflowFilterViewFromView(target).filters,
           viewId !== undefined,
-          target.pinned ?? false
+          target.pinned ?? false,
+          savedScopeOf(target)
         )
       );
     } catch (error) {
@@ -995,7 +1008,8 @@ function DAGsContent() {
           target.name,
           workflowFilterViewFromView(target).filters,
           target.isDefault ?? false,
-          pinned
+          pinned,
+          savedScopeOf(target)
         )
       );
     } catch (error) {
@@ -1025,7 +1039,8 @@ function DAGsContent() {
           name,
           workflowFilterViewFromView(target).filters,
           target.isDefault ?? false,
-          target.pinned ?? false
+          target.pinned ?? false,
+          savedScopeOf(target)
         )
       );
     } catch (error) {

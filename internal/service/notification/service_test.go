@@ -12,14 +12,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/mail"
-	"net/textproto"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -34,7 +32,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
@@ -202,15 +199,6 @@ func (s *memoryStore) DeleteChannel(_ context.Context, channelID string) error {
 	}
 	delete(s.channels, channelID)
 	return nil
-}
-
-type testDAGDefinitionStore struct {
-	persis.DAGDefinitionStore
-	definition persis.DAGDefinition
-}
-
-func (s testDAGDefinitionStore) Get(context.Context, string) (persis.DAGDefinition, error) {
-	return s.definition, nil
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -933,8 +921,7 @@ func TestMarshalTeamsPayloadFitsLimit(t *testing.T) {
 	assert.True(t, strings.HasSuffix(decoded.Text, "…"))
 }
 
-// Run links name the run's namespace only while namespaces are on, so links
-// stay as they were while namespaces are off.
+// Run links name the run's namespace.
 func TestService_SendTestWebhookIncludesRunLinks(t *testing.T) {
 	t.Parallel()
 
@@ -944,18 +931,13 @@ func TestService_SendTestWebhookIncludesRunLinks(t *testing.T) {
 		wantPath string
 	}{
 		{
-			name:     "NamespacesOff",
+			name:     "WithoutNamespace",
+			opts:     []Option{},
+			wantPath: "/dag-runs/daily-report/notification-test",
+		},
+		{
+			name:     "Namespace",
 			opts:     []Option{WithNamespace("ops team")},
-			wantPath: "/dag-runs/daily-report/notification-test",
-		},
-		{
-			name:     "NamespacesOnWithoutNamespace",
-			opts:     []Option{WithNamespacesEnabled(true)},
-			wantPath: "/dag-runs/daily-report/notification-test",
-		},
-		{
-			name:     "NamespacesOn",
-			opts:     []Option{WithNamespacesEnabled(true), WithNamespace("ops team")},
 			wantPath: "/dag-runs/daily-report/notification-test?namespace=ops+team",
 		},
 	}
@@ -1340,10 +1322,9 @@ func TestService_SendTestTelegramUsesCustomMessageTemplate(t *testing.T) {
 	assert.Contains(t, body, `"text":"DAG daily-report failed"`)
 }
 
-// A hidden test error of a DAG's own target keeps only the parts of the cause
-// that hold no secret: Telegram puts its bot token in the request path, and a
-// failed response can echo it in the body. A target without a name is named
-// by its ID. While namespaces are on, no part of the cause is kept.
+// A hidden test error of a DAG's own target keeps no part of the cause:
+// Telegram puts its bot token in the request path, and a failed response can
+// echo it in the body. A target without a name is named by its ID.
 func TestService_SendTestHideChannelErrors(t *testing.T) {
 	t.Parallel()
 
@@ -1372,17 +1353,16 @@ func TestService_SendTestHideChannelErrors(t *testing.T) {
 		return nil, errors.New("connection refused")
 	}
 	tests := []struct {
-		name         string
-		target       notificationmodel.Target
-		namespacesOn bool
-		respond      func(*http.Request) (*http.Response, error)
-		want         string
+		name    string
+		target  notificationmodel.Target
+		respond func(*http.Request) (*http.Response, error)
+		want    string
 	}{
 		{
 			name:    "RequestFailed",
 			target:  telegram(),
 			respond: refused,
-			want:    `delivery to telegram target "Ops Telegram" failed: Post "http...sage": connection refused; see the server log`,
+			want:    `delivery to telegram target "Ops Telegram" failed; see the server log`,
 		},
 		{
 			name:   "HTTPStatus",
@@ -1395,20 +1375,13 @@ func TestService_SendTestHideChannelErrors(t *testing.T) {
 					Request:    req,
 				}, nil
 			},
-			want: `delivery to telegram target "Ops Telegram" failed: notification endpoint returned HTTP 401; see the server log`,
+			want: `delivery to telegram target "Ops Telegram" failed; see the server log`,
 		},
 		{
 			name:    "BodyTemplate",
 			target:  badTemplate(),
 			respond: refused,
-			want:    `delivery to webhook target "hook-1" failed: webhook body template did not render valid JSON; see the server log`,
-		},
-		{
-			name:         "NamespacesOn",
-			target:       badTemplate(),
-			namespacesOn: true,
-			respond:      refused,
-			want:         `delivery to webhook target "hook-1" failed; see the server log`,
+			want:    `delivery to webhook target "hook-1" failed; see the server log`,
 		},
 	}
 	for _, tt := range tests {
@@ -1434,7 +1407,6 @@ func TestService_SendTestHideChannelErrors(t *testing.T) {
 					Targets: []notificationmodel.Target{target},
 				})),
 				nil,
-				WithNamespacesEnabled(tt.namespacesOn),
 				WithDeliveryRetry(DeliveryRetryConfig{MaxAttempts: 1}),
 				WithHTTPClient(&http.Client{Transport: roundTripFunc(tt.respond)}),
 			)
@@ -1447,21 +1419,6 @@ func TestService_SendTestHideChannelErrors(t *testing.T) {
 			assert.NotContains(t, results[0].Error, token)
 		})
 	}
-}
-
-// An SMTP reply keeps only its code, since its text can echo the AUTH
-// payload. A failed DNS lookup of a webhook host keeps the host, as a failed
-// request does.
-func TestSafeDeliveryCause(t *testing.T) {
-	t.Parallel()
-
-	canceled, cancel := context.WithCancel(context.Background())
-	cancel()
-	reply := fmt.Errorf("authentication failed: %w", &textproto.Error{Code: 535, Msg: "bad credentials AHVzZXIAcGFzcw=="})
-	assert.Equal(t, "SMTP server replied 535", safeDeliveryCause(reply))
-	lookup := validateOutboundURL(canceled, "https://hooks.example.com/T000/secret", false, false)
-	assert.True(t, strings.HasPrefix(safeDeliveryCause(lookup), "resolve webhook host: lookup hooks.example.com"), safeDeliveryCause(lookup))
-	assert.Empty(t, safeDeliveryCause(errors.New("dial tcp smtp.example.com:587: i/o timeout")))
 }
 
 func TestService_SendTestEmailRequiresWorkspaceSMTP(t *testing.T) {
@@ -1542,103 +1499,6 @@ func TestService_SendTestUsesEffectiveGlobalRouteWithoutDAGSettings(t *testing.T
 	assert.Contains(t, body, `"dagName":"daily-report"`)
 }
 
-func TestService_SendTestUsesEffectiveWorkspaceRouteFromDAGLabels(t *testing.T) {
-	t.Parallel()
-
-	var globalRequests atomic.Int32
-	var workspaceRequests atomic.Int32
-	httpClient := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		switch req.URL.Hostname() {
-		case "global.example.com":
-			globalRequests.Add(1)
-		case "workspace.example.com":
-			workspaceRequests.Add(1)
-		default:
-			return &http.Response{
-				StatusCode: http.StatusNotFound,
-				Header:     make(http.Header),
-				Body:       io.NopCloser(strings.NewReader("")),
-				Request:    req,
-			}, nil
-		}
-		return acceptedResponse(req), nil
-	})}
-
-	store := newMemoryStore()
-	for _, channel := range []*notificationmodel.Channel{
-		{
-			ID:      "global-channel",
-			Name:    "Global Ops",
-			Type:    notificationmodel.ProviderWebhook,
-			Enabled: true,
-			Webhook: &notificationmodel.WebhookTarget{
-				URL:                 "https://global.example.com/webhook",
-				AllowInsecureHTTP:   true,
-				AllowPrivateNetwork: true,
-			},
-		},
-		{
-			ID:      "workspace-channel",
-			Name:    "Workspace Ops",
-			Type:    notificationmodel.ProviderWebhook,
-			Enabled: true,
-			Webhook: &notificationmodel.WebhookTarget{
-				URL:                 "https://workspace.example.com/webhook",
-				AllowInsecureHTTP:   true,
-				AllowPrivateNetwork: true,
-			},
-		},
-	} {
-		normalized, err := notificationmodel.NormalizeChannel(channel, "tester")
-		require.NoError(t, err)
-		require.NoError(t, store.SaveChannel(context.Background(), normalized))
-	}
-	dagRepository := persis.NewDAGRepository(testDAGDefinitionStore{
-		definition: persis.DAGDefinition{
-			ID: "daily-report",
-			Source: []byte(`
-name: daily-report
-labels:
-  - workspace=ops
-steps: []
-`),
-		},
-	}, persis.DAGRepositoryOptions{})
-	svc := New(store, dagRepository, WithHTTPClient(httpClient))
-	_, err := svc.SaveRouteSet(context.Background(), &notificationmodel.RouteSet{
-		Scope:         notificationmodel.RouteScopeGlobal,
-		Enabled:       true,
-		InheritGlobal: true,
-		Routes: []notificationmodel.Route{{
-			ID:        "global-route",
-			ChannelID: "global-channel",
-			Enabled:   true,
-		}},
-	}, "tester")
-	require.NoError(t, err)
-	_, err = svc.SaveRouteSet(context.Background(), &notificationmodel.RouteSet{
-		Scope:         notificationmodel.RouteScopeWorkspace,
-		Workspace:     "ops",
-		Enabled:       true,
-		InheritGlobal: false,
-		Routes: []notificationmodel.Route{{
-			ID:        "workspace-route",
-			ChannelID: "workspace-channel",
-			Enabled:   true,
-		}},
-	}, "tester")
-	require.NoError(t, err)
-
-	results, err := svc.SendTest(context.Background(), "daily-report-file", "", eventstore.TypeDAGRunFailed)
-	require.NoError(t, err)
-	require.Len(t, results, 1)
-	assert.Equal(t, "workspace-route", results[0].TargetID)
-	assert.Equal(t, "Workspace Ops", results[0].TargetName)
-	assert.True(t, results[0].Delivered)
-	assert.Equal(t, int32(0), globalRequests.Load())
-	assert.Equal(t, int32(1), workspaceRequests.Load())
-}
-
 func TestService_SaveWorkspaceSettingsPreservesCreatedAtAndPassword(t *testing.T) {
 	t.Parallel()
 
@@ -1673,153 +1533,8 @@ func TestService_SaveWorkspaceSettingsPreservesCreatedAtAndPassword(t *testing.T
 	assert.Equal(t, "updater", updated.UpdatedBy)
 }
 
-func TestService_WorkspaceInheritUsesGlobalRoutesOnly(t *testing.T) {
-	t.Parallel()
-
-	store := newMemoryStore()
-	globalChannel, err := notificationmodel.NormalizeChannel(&notificationmodel.Channel{
-		ID:      "global-channel",
-		Name:    "Global Ops",
-		Type:    notificationmodel.ProviderWebhook,
-		Enabled: true,
-		Webhook: &notificationmodel.WebhookTarget{URL: "https://example.com/global"},
-	}, "tester")
-	require.NoError(t, err)
-	workspaceChannel, err := notificationmodel.NormalizeChannel(&notificationmodel.Channel{
-		ID:      "ops-channel",
-		Name:    "Ops",
-		Type:    notificationmodel.ProviderWebhook,
-		Enabled: true,
-		Webhook: &notificationmodel.WebhookTarget{URL: "https://example.com/ops"},
-	}, "tester")
-	require.NoError(t, err)
-	require.NoError(t, store.SaveChannel(context.Background(), globalChannel))
-	require.NoError(t, store.SaveChannel(context.Background(), workspaceChannel))
-
-	svc := New(store, nil)
-	_, err = svc.SaveRouteSet(context.Background(), &notificationmodel.RouteSet{
-		Scope:         notificationmodel.RouteScopeGlobal,
-		Enabled:       true,
-		InheritGlobal: true,
-		Routes: []notificationmodel.Route{{
-			ID:        "global-route",
-			ChannelID: "global-channel",
-			Enabled:   true,
-			Events:    []eventstore.EventType{eventstore.TypeDAGRunFailed},
-		}},
-	}, "tester")
-	require.NoError(t, err)
-	_, err = svc.SaveRouteSet(context.Background(), &notificationmodel.RouteSet{
-		Scope:         notificationmodel.RouteScopeWorkspace,
-		Workspace:     "ops",
-		Enabled:       true,
-		InheritGlobal: true,
-		Routes: []notificationmodel.Route{{
-			ID:        "workspace-route",
-			ChannelID: "ops-channel",
-			Enabled:   true,
-			Events:    []eventstore.EventType{eventstore.TypeDAGRunFailed},
-		}},
-	}, "tester")
-	require.NoError(t, err)
-
-	destinations := svc.NotificationDestinationsForEvent(chatbridge.NotificationEvent{
-		Type: eventstore.TypeDAGRunFailed,
-		Status: &ir.DAGRunStatus{
-			Name:   "daily-report",
-			Status: ir.Failed,
-			Labels: []string{"workspace=ops"},
-		},
-	})
-	assert.ElementsMatch(t, []string{
-		routeDestinationID(notificationmodel.RouteScopeGlobal, "", "global-route"),
-	}, destinations)
-
-	defaultDestinations := svc.NotificationDestinationsForEvent(chatbridge.NotificationEvent{
-		Type:   eventstore.TypeDAGRunFailed,
-		Status: &ir.DAGRunStatus{Name: "daily-report", Status: ir.Failed},
-	})
-	assert.ElementsMatch(t, []string{
-		routeDestinationID(notificationmodel.RouteScopeGlobal, "", "global-route"),
-	}, defaultDestinations)
-	assert.Empty(t, svc.NotificationDestinationsForEvent(chatbridge.NotificationEvent{
-		Type:   eventstore.TypeDAGRunFailed,
-		Status: &ir.DAGRunStatus{Name: "daily-report", Status: ir.Failed, BackfillID: "bf123456"},
-	}), "a backfill run sends no notice of its own")
-
-	invalidWorkspace := svc.NotificationDestinationsForEvent(chatbridge.NotificationEvent{
-		Type: eventstore.TypeDAGRunFailed,
-		Status: &ir.DAGRunStatus{
-			Name:   "daily-report",
-			Status: ir.Failed,
-			Labels: []string{"workspace=ops", "workspace=engineering"},
-		},
-	})
-	assert.Empty(t, invalidWorkspace)
-
-	assert.Empty(t, svc.NotificationDestinationsForEvent(chatbridge.NotificationEvent{
-		Type:   eventstore.TypeDAGRunSucceeded,
-		Status: &ir.DAGRunStatus{Name: "daily-report", Status: ir.Succeeded, Labels: []string{"workspace=ops"}},
-	}))
-}
-
-func TestService_WorkspaceConfiguredRoutesOverrideGlobalRoutes(t *testing.T) {
-	t.Parallel()
-
-	store := newMemoryStore()
-	for _, channelID := range []string{"global-channel", "ops-channel"} {
-		channel, err := notificationmodel.NormalizeChannel(&notificationmodel.Channel{
-			ID:      channelID,
-			Name:    channelID,
-			Type:    notificationmodel.ProviderWebhook,
-			Enabled: true,
-			Webhook: &notificationmodel.WebhookTarget{URL: "https://example.com/" + channelID},
-		}, "tester")
-		require.NoError(t, err)
-		require.NoError(t, store.SaveChannel(context.Background(), channel))
-	}
-
-	svc := New(store, nil)
-	_, err := svc.SaveRouteSet(context.Background(), &notificationmodel.RouteSet{
-		Scope:         notificationmodel.RouteScopeGlobal,
-		Enabled:       true,
-		InheritGlobal: true,
-		Routes: []notificationmodel.Route{{
-			ID:        "global-route",
-			ChannelID: "global-channel",
-			Enabled:   true,
-		}},
-	}, "tester")
-	require.NoError(t, err)
-	_, err = svc.SaveRouteSet(context.Background(), &notificationmodel.RouteSet{
-		Scope:         notificationmodel.RouteScopeWorkspace,
-		Workspace:     "ops",
-		Enabled:       true,
-		InheritGlobal: false,
-		Routes: []notificationmodel.Route{{
-			ID:        "workspace-route",
-			ChannelID: "ops-channel",
-			Enabled:   true,
-		}},
-	}, "tester")
-	require.NoError(t, err)
-
-	destinations := svc.NotificationDestinationsForEvent(chatbridge.NotificationEvent{
-		Type: eventstore.TypeDAGRunFailed,
-		Status: &ir.DAGRunStatus{
-			Name:   "daily-report",
-			Status: ir.Failed,
-			Labels: []string{"workspace=ops"},
-		},
-	})
-	assert.ElementsMatch(t, []string{
-		routeDestinationID(notificationmodel.RouteScopeWorkspace, "ops", "workspace-route"),
-	}, destinations)
-}
-
-// While namespaces are on, a run's routes are its namespace's: the route set of
-// the workspace its DAG's label names, which overrides them while namespaces
-// are off, neither chooses nor stops a delivery.
+// A run's routes are its namespace's: the route set of the workspace its DAG's
+// label names neither chooses nor stops a delivery.
 func TestService_NamespacesIgnoreWorkspaceRoutes(t *testing.T) {
 	t.Parallel()
 
@@ -1857,70 +1572,18 @@ func TestService_NamespacesIgnoreWorkspaceRoutes(t *testing.T) {
 		ObservedAt: time.Now().UTC(),
 	}
 	namespaceRoute := routeDestinationID(notificationmodel.RouteScopeGlobal, "", "namespace-route")
-	opsRoute := routeDestinationID(notificationmodel.RouteScopeWorkspace, "ops", "ops-route")
+	assert.Equal(t, []string{namespaceRoute}, New(store, nil).NotificationDestinationsForEvent(event))
 
-	for namespacesOn, want := range map[bool]string{true: namespaceRoute, false: opsRoute} {
-		svc := New(store, nil, WithNamespacesEnabled(namespacesOn))
-		assert.Equal(t, []string{want}, svc.NotificationDestinationsForEvent(event), "namespaces on: %t", namespacesOn)
-	}
-
-	// A malformed workspace label is an ordinary label while namespaces are
-	// on, and stops every delivery while they are off.
+	// A malformed workspace label is an ordinary label.
 	malformed := event
 	malformed.Status = &ir.DAGRunStatus{Name: "daily-report", Status: ir.Failed, Labels: []string{"workspace=ops", "workspace=engineering"}}
-	assert.Equal(t, []string{namespaceRoute}, New(store, nil, WithNamespacesEnabled(true)).NotificationDestinationsForEvent(malformed))
-	assert.Empty(t, New(store, nil).NotificationDestinationsForEvent(malformed))
+	assert.Equal(t, []string{namespaceRoute}, New(store, nil).NotificationDestinationsForEvent(malformed))
 
 	for i, sent := range []chatbridge.NotificationEvent{event, malformed} {
 		batch := chatbridge.NotificationBatch{Events: []chatbridge.NotificationEvent{sent}}
-		require.True(t, New(store, nil, WithNamespacesEnabled(true)).FlushNotificationBatch(context.Background(), namespaceRoute, batch, false))
+		require.True(t, New(store, nil).FlushNotificationBatch(context.Background(), namespaceRoute, batch, false))
 		assert.Equal(t, int32(i+1), requestCount.Load())
 	}
-}
-
-func TestService_ConfiguredWorkspaceWithoutRoutesSuppressesGlobalRoutes(t *testing.T) {
-	t.Parallel()
-
-	channel, err := notificationmodel.NormalizeChannel(&notificationmodel.Channel{
-		ID:      "global-channel",
-		Name:    "Global Ops",
-		Type:    notificationmodel.ProviderWebhook,
-		Enabled: true,
-		Webhook: &notificationmodel.WebhookTarget{URL: "https://example.com/global"},
-	}, "tester")
-	require.NoError(t, err)
-	store := newMemoryStore()
-	require.NoError(t, store.SaveChannel(context.Background(), channel))
-	svc := New(store, nil)
-	_, err = svc.SaveRouteSet(context.Background(), &notificationmodel.RouteSet{
-		Scope:         notificationmodel.RouteScopeGlobal,
-		Enabled:       true,
-		InheritGlobal: true,
-		Routes: []notificationmodel.Route{{
-			ID:        "global-route",
-			ChannelID: "global-channel",
-			Enabled:   true,
-		}},
-	}, "tester")
-	require.NoError(t, err)
-	_, err = svc.SaveRouteSet(context.Background(), &notificationmodel.RouteSet{
-		Scope:         notificationmodel.RouteScopeWorkspace,
-		Workspace:     "ops",
-		Enabled:       true,
-		InheritGlobal: false,
-		Routes:        []notificationmodel.Route{},
-	}, "tester")
-	require.NoError(t, err)
-
-	destinations := svc.NotificationDestinationsForEvent(chatbridge.NotificationEvent{
-		Type: eventstore.TypeDAGRunFailed,
-		Status: &ir.DAGRunStatus{
-			Name:   "daily-report",
-			Status: ir.Failed,
-			Labels: []string{"workspace=ops"},
-		},
-	})
-	assert.Empty(t, destinations)
 }
 
 func TestService_DAGSettingsOverrideGlobalAndWorkspaceRoutes(t *testing.T) {
@@ -2026,68 +1689,6 @@ func TestService_DisabledDAGSettingsSuppressInheritedRoutes(t *testing.T) {
 		Status: &ir.DAGRunStatus{Name: "daily-report", Status: ir.Failed},
 	})
 	assert.Empty(t, destinations)
-}
-
-func TestService_GlobalRouteFlushSkipsWorkspaceWithDisabledInheritance(t *testing.T) {
-	t.Parallel()
-
-	var requestCount atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requestCount.Add(1)
-		w.WriteHeader(http.StatusAccepted)
-	}))
-	defer server.Close()
-
-	channel, err := notificationmodel.NormalizeChannel(&notificationmodel.Channel{
-		ID:      "channel-1",
-		Name:    "Ops",
-		Type:    notificationmodel.ProviderWebhook,
-		Enabled: true,
-		Webhook: &notificationmodel.WebhookTarget{
-			URL:                 server.URL,
-			AllowInsecureHTTP:   true,
-			AllowPrivateNetwork: true,
-		},
-	}, "tester")
-	require.NoError(t, err)
-	store := newMemoryStore()
-	require.NoError(t, store.SaveChannel(context.Background(), channel))
-	svc := New(store, nil)
-	_, err = svc.SaveRouteSet(context.Background(), &notificationmodel.RouteSet{
-		Scope:         notificationmodel.RouteScopeGlobal,
-		Enabled:       true,
-		InheritGlobal: true,
-		Routes: []notificationmodel.Route{{
-			ID:        "global-route",
-			ChannelID: "channel-1",
-			Enabled:   true,
-		}},
-	}, "tester")
-	require.NoError(t, err)
-	_, err = svc.SaveRouteSet(context.Background(), &notificationmodel.RouteSet{
-		Scope:         notificationmodel.RouteScopeWorkspace,
-		Workspace:     "ops",
-		Enabled:       true,
-		InheritGlobal: false,
-	}, "tester")
-	require.NoError(t, err)
-
-	delivered := svc.FlushNotificationBatch(
-		context.Background(),
-		routeDestinationID(notificationmodel.RouteScopeGlobal, "", "global-route"),
-		chatbridge.NotificationBatch{Events: []chatbridge.NotificationEvent{{
-			Type: eventstore.TypeDAGRunFailed,
-			Status: &ir.DAGRunStatus{
-				Name:   "daily-report",
-				Status: ir.Failed,
-				Labels: []string{"workspace=ops"},
-			},
-			ObservedAt: time.Now().UTC(),
-		}}},
-		false,
-	)
-	assert.True(t, delivered)
-	assert.Equal(t, int32(0), requestCount.Load())
 }
 
 func TestService_RouteFlushSkipsDAGWithConfiguredNotifications(t *testing.T) {
@@ -2714,16 +2315,8 @@ func TestNotificationsNameTheNamespace(t *testing.T) {
 		title, body, payload, bfTitle   string
 		bfText, tokenName, tokenDisplay string
 	}{{
-		name:    "NamespacesOff",
-		opts:    []Option{WithNamespace("ops"), displayName("Ops Team")},
-		title:   "daily-report failed",
-		body:    body + "\n",
-		payload: `{"events":[{` + item + `,"runPath":"/dag-runs/daily-report/run-1","runUrl":"https://dagu.example.com/dag-runs/daily-report/run-1","status":"failed"}],"version":"v1"}`,
-		bfTitle: "Backfill bf1 of daily-report failed",
-		bfText:  backfillText + "\n",
-	}, {
 		name:         "DefaultNamespace",
-		opts:         []Option{WithNamespacesEnabled(true), WithNamespace("default"), displayName("Main")},
+		opts:         []Option{WithNamespace("default"), displayName("Main")},
 		title:        "daily-report failed",
 		body:         body + "?namespace=default\n",
 		payload:      `{"events":[{` + item + `,"runPath":"/dag-runs/daily-report/run-1?namespace=default","runUrl":"https://dagu.example.com/dag-runs/daily-report/run-1?namespace=default","status":"failed"}],"version":"v1"}`,
@@ -2733,7 +2326,7 @@ func TestNotificationsNameTheNamespace(t *testing.T) {
 		tokenDisplay: "Main",
 	}, {
 		name:  "OtherNamespace",
-		opts:  []Option{WithNamespacesEnabled(true), WithNamespace("ops"), displayName("Ops Team")},
+		opts:  []Option{WithNamespace("ops"), displayName("Ops Team")},
 		title: "Ops Team / daily-report failed",
 		body:  "Namespace: Ops Team\n" + body + "?namespace=ops\n",
 		payload: `{"events":[{"dagName":"daily-report","dagRunId":"run-1","error":"boom","eventType":"dag.run.failed",` +
@@ -2788,7 +2381,7 @@ func TestNotificationsReadTheDisplayNameWhenSent(t *testing.T) {
 	t.Parallel()
 
 	name := "Ops Team"
-	svc := New(newMemoryStore(), nil, WithNamespacesEnabled(true), WithNamespace("ops"),
+	svc := New(newMemoryStore(), nil, WithNamespace("ops"),
 		WithNamespaceDisplayName(func() string { return name }))
 	events := []chatbridge.NotificationEvent{{
 		Type:   eventstore.TypeDAGRunFailed,
@@ -2817,15 +2410,11 @@ func TestNotificationTemplatesNameTheNamespace(t *testing.T) {
 		return New(newMemoryStore(), nil, opts...).runLinks()
 	}
 
-	for name, links := range map[string]runLinks{
-		"NamespacesOff":    render(WithNamespace("ops"), WithNamespaceDisplayName(func() string { return "Ops Team" })),
-		"DefaultNamespace": render(WithNamespacesEnabled(true), WithNamespace("default")),
-	} {
-		assert.Equal(t, "daily-report failed", emailSubjectForEvents(email, events, links), name)
-		assert.Equal(t, "DAG daily-report failed", messageForEvents(message, events, links, nil), name)
-	}
+	defaults := render(WithNamespace("default"))
+	assert.Equal(t, "daily-report failed", emailSubjectForEvents(email, events, defaults))
+	assert.Equal(t, "DAG daily-report failed", messageForEvents(message, events, defaults, nil))
 
-	links := render(WithNamespacesEnabled(true), WithNamespace("ops"), WithNamespaceDisplayName(func() string { return "<Ops> & Co" }))
+	links := render(WithNamespace("ops"), WithNamespaceDisplayName(func() string { return "<Ops> & Co" }))
 	assert.Equal(t, "<Ops> & Co / daily-report failed", emailSubjectForEvents(email, events, links))
 	assert.Equal(t, "Namespace: <Ops> & Co\nDAG daily-report failed", messageForEvents(message, events, links, nil))
 	assert.Equal(t, "Namespace: &lt;Ops&gt; &amp; Co\nDAG daily-report failed", slackTextForEvents(message, events, links))

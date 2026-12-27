@@ -120,8 +120,7 @@ func TestRestartAfterUpgrade(t *testing.T) {
 	}
 }
 
-// Until it installs a release, dagu upgrade leaves a v2 profile as it is,
-// with namespaces on: it neither migrates the profile nor creates state in
+// Until it installs a release, dagu upgrade leaves a v2 profile as it is: it neither migrates the profile nor creates state in
 // it. A version with a path separator ends each command at the release lookup,
 // before it reaches the network.
 func TestUpgradeLeavesV2Profile(t *testing.T) {
@@ -130,7 +129,7 @@ func TestUpgradeLeavesV2Profile(t *testing.T) {
 			home := t.TempDir()
 			configFile := filepath.Join(home, "config.yaml")
 			files := map[string]string{
-				configFile: "experimental_namespaces: true\n",
+				configFile: "# v2 profile\n",
 				filepath.Join(home, "logs", "etl", "step.log"): "workflow log\n",
 			}
 			for path, content := range files {

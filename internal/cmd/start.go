@@ -593,9 +593,9 @@ func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts 
 	}
 
 	// The file is checked before a full load, which may evaluate its
-	// parameters. With namespaces off the check passes every file.
+	// parameters.
 	checked := false
-	if !isSubDAGRun && ctx.Config.NamespacesEnabled {
+	if !isSubDAGRun {
 		meta, err := ctx.loadDAGArg(args[0], spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
 		if err == nil {
 			if err := ctx.namespaceStores.CheckStart(ctx, meta.Location); err != nil {

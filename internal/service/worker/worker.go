@@ -255,13 +255,6 @@ func NewWorker(
 	return w
 }
 
-// namespacesEnabled reports whether the worker has namespaces on. Such a worker
-// runs the tasks of every namespace, and takes tasks only from coordinators
-// that serve every namespace.
-func (w *Worker) namespacesEnabled() bool {
-	return w.cfg != nil && w.cfg.NamespacesEnabled
-}
-
 // checkSandboxes reports whether the host can start a sandbox, and lets the
 // worker take sandboxed steps when it can. A check reads the sandbox
 // programs, and on Linux starts runsc, so no poll or heartbeat runs it. A
@@ -407,7 +400,6 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 			}
 			poller := NewPoller(w.id, w.coordinatorCli, wrappedHandler, pollerIndex, w.labels)
 			poller.removal = w.removal
-			poller.namespaces = w.namespacesEnabled()
 			poller.sandboxes = w.sandboxes
 			poller.Run(pollCtx)
 		}(i)
@@ -1203,8 +1195,10 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		ConnectionTokens:    true,
 		ConnectionConsumers: connectionConsumers(w.sandboxes.Err() != nil),
 		Environment:         coordinator.ProcessEnvironment(),
-		Namespaces:          w.namespacesEnabled(),
-		SharesScreen:        w.screen != nil,
+		// The worker runs the tasks of every namespace, and takes tasks
+		// only from coordinators that serve every namespace.
+		Namespaces:   true,
+		SharesScreen: w.screen != nil,
 	}
 	if w.sandboxCalls != nil {
 		req.SandboxHost = w.sandboxCalls.hostReport(w.sandboxes.Err() != nil)

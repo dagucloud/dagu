@@ -709,9 +709,9 @@ func TestClientPoll(t *testing.T) {
 	assert.Equal(t, expectedTask.DagRunId, task.DagRunId)
 }
 
-// A worker with namespaces on takes no task from a coordinator that answers
-// without namespaces, and polls it no more; a poll without namespaces, as with
-// namespaces off, takes its task as before.
+// A worker takes no task from a coordinator that answers without namespaces,
+// and polls it no more; a poll that does not ask for namespaces takes its task
+// as before.
 func TestClientPollSkipsOlderCoordinators(t *testing.T) {
 	t.Parallel()
 
@@ -753,8 +753,8 @@ func TestClientPollSkipsOlderCoordinators(t *testing.T) {
 	assert.Equal(t, "from-older", task.GetDagRunId())
 }
 
-// A heartbeat that finds a coordinator older ends a poll of a worker with
-// namespaces on that waits on it, so the poller does not idle there.
+// A heartbeat that finds a coordinator older ends a poll that waits on it,
+// so the poller does not idle there.
 func TestClientHeartbeatEndsPollOnOlderCoordinator(t *testing.T) {
 	t.Parallel()
 
@@ -793,8 +793,8 @@ func TestClientHeartbeatEndsPollOnOlderCoordinator(t *testing.T) {
 	}
 }
 
-// A worker with namespaces on claims no agent session cleanup from a
-// coordinator it refused, which could not take the cleanup's completion.
+// A worker claims no agent session cleanup from a coordinator it refused,
+// which could not take the cleanup's completion.
 func TestClientClaimsNoCleanupFromRefusedCoordinator(t *testing.T) {
 	t.Parallel()
 
@@ -818,9 +818,8 @@ func TestClientClaimsNoCleanupFromRefusedCoordinator(t *testing.T) {
 	assert.Contains(t, err.Error(), "no coordinator serves namespaces")
 }
 
-// A worker with namespaces on sends no call for another namespace's run to a
-// coordinator it refused, which would look the run up among the default
-// namespace's runs.
+// A worker sends no call for another namespace's run to a coordinator it
+// refused, which would look the run up among the default namespace's runs.
 func TestClientSendsNoNamespaceCallToRefusedCoordinator(t *testing.T) {
 	t.Parallel()
 

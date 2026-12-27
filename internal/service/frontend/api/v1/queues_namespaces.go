@@ -18,10 +18,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 )
 
-// While namespaces are on, every namespace shares the queues defined in
-// config.yaml, whose limits count the runs of every namespace. The queue
-// paths list such a queue's runs of the namespaces the caller can see, and
-// count those of the others without naming them:
+// Every namespace shares the queues defined in config.yaml, whose limits
+// count the runs of every namespace. The queue paths list such a queue's runs
+// of the namespaces the caller can see, and count those of the others without
+// naming them:
 //
 //	shared queue ──▶ admitted runs ──▶ visible namespace: read, listed
 //	                               └─▶ other namespace:   counted
@@ -48,7 +48,7 @@ func (a *API) sharesQueues() bool {
 }
 
 // sharedQueueView returns what the caller sees of the shared queues, or nil
-// while namespaces are off.
+// while sharesQueues reports false.
 func (a *API) sharedQueueView(ctx context.Context) (*sharedQueueView, error) {
 	if !a.sharesQueues() {
 		return nil, nil

@@ -248,7 +248,7 @@ func (s namespaceSyncService) GetSyncItemDiff(ctx context.Context, itemID string
 	})
 }
 
-// checkedGitSync is git_sync's service while namespaces are on. A change of
+// checkedGitSync is git_sync's service with namespace git syncs. A change of
 // its settings is kept with the default namespace's settings, as a namespace's
 // is, and is refused when git_sync in config.yaml sets them or the git sync
 // of a namespace would conflict with it.
@@ -262,10 +262,9 @@ func (g checkedGitSync) UpdateConfig(ctx context.Context, update func(*gitsync.C
 	return cfg, nil, err
 }
 
-// gitSyncAPI is git_sync's service as the API takes it while namespaces are
-// off. A change of its settings is kept with the default namespace's
-// settings, as while namespaces are on, and is refused while git_sync in
-// config.yaml sets them.
+// gitSyncAPI is git_sync's service as the API takes it without namespace git
+// syncs. A change of its settings is kept with the default namespace's
+// settings, and is refused while git_sync in config.yaml sets them.
 type gitSyncAPI struct {
 	gitsync.Service
 	// ctx is the server's, in which the auto sync runs.

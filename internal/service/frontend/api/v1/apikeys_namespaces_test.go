@@ -19,8 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// setupNamespacesAuthServer starts a server with namespaces on and registers
-// the named namespaces. The default namespace gets no example DAGs.
+// setupNamespacesAuthServer starts a server and registers the named
+// namespaces. The default namespace gets no example DAGs.
 func setupNamespacesAuthServer(t *testing.T, namespaces ...string) test.Server {
 	t.Helper()
 	return setupNamespacesAuthServerWith(t, func(*config.Config) {}, namespaces...)
@@ -33,13 +33,12 @@ func setupNamespacesAuthServerWith(t *testing.T, mutate func(*config.Config), na
 	return setupBuiltinAuthServerWith(t, namespacesOn(t, mutate, namespaces...)...)
 }
 
-// namespacesOn returns the options of a server with namespaces on, mutate
-// applied to its configuration, and namespaces registered before it starts.
+// namespacesOn returns the options of a server with mutate applied to its
+// configuration and namespaces registered before it starts.
 func namespacesOn(t *testing.T, mutate func(*config.Config), namespaces ...string) []test.HelperOption {
 	t.Helper()
 	return []test.HelperOption{
 		test.WithConfigMutator(func(cfg *config.Config) {
-			cfg.NamespacesEnabled = true
 			cfg.Core.SkipExamples = true
 			mutate(cfg)
 		}),
@@ -314,27 +313,6 @@ func TestAPIKeys_ProjectGrants(t *testing.T) {
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusBadRequest).
 		Send(t)
-}
-
-// While namespaces are off, the API neither reads nor returns namespace grants.
-func TestAPIKeys_NamespaceGrantsIgnoredWhileNamespacesOff(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthServer(t)
-	adminToken := getAdminToken(t, server)
-
-	request := newCreateAPIKeyRequest("plain", api.UserRoleOperator)
-	request.NamespaceGrants = &api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleManager}}
-	created := createAPIKey(t, server, adminToken, request)
-	assert.Nil(t, created.ApiKey.NamespaceGrants)
-
-	resp := server.Client().Get("/api/v1/api-keys/" + created.ApiKey.Id).
-		WithBearerToken(adminToken).
-		ExpectStatus(http.StatusOK).
-		Send(t)
-	var got api.APIKeyResponse
-	resp.Unmarshal(t, &got)
-	assert.Nil(t, got.ApiKey.NamespaceGrants)
-	assert.True(t, got.ApiKey.WorkspaceAccess.All)
 }
 
 // A user's key answers its effective access under its owner's current
