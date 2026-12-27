@@ -115,6 +115,13 @@ Review generated diffs with the source change that caused them.
 - Fix a bug on `main` first, then bring the commit to `release/v2.x` with
   `git cherry-pick -x`, in a pull request based on that branch. A bug that
   only v2 has is fixed on `release/v2.x` alone.
+- About every three hours, a workflow of the maintainer reads the commits new
+  on `main` and opens a pull request, labeled `backport-v2`, for each that v2
+  needs. The maintainer reviews and merges them. One opened by hand names the
+  full hash of the `main` commit in its body, so that no second one follows.
+- The Go module path is `github.com/dagucloud/dagu/v3` on `main` and
+  `github.com/dagucloud/dagu/v2` on `release/v2.x`. A commit brought to v2
+  has to use the path of v2.
 - A push to `release/v2.x` runs the checks that a push to `main` runs.
 
 ## Credit
