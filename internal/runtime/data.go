@@ -27,6 +27,17 @@ import (
 type Data struct {
 	mu    sync.RWMutex
 	inner NodeData
+	// chatOutputs holds the outputs of the last turn of a chat step while a
+	// new turn runs, so that a turn that fails and leaves the chat waiting
+	// restores them, and a turn that succeeds replaces them whole.
+	chatOutputs *chatOutputs
+}
+
+// chatOutputs are the output fields of the state of a node.
+type chatOutputs struct {
+	variables                   *collections.SyncMap
+	value, outputs, stepOutputs *string
+	masked                      *ir.MaskedOutputs
 }
 
 // NodeData represents the data of a node.
@@ -1005,20 +1016,50 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 }
 
 // chatToRetry returns the chat state that a retry of a chat step keeps: the
-// message that its failed turn answered, which the retry answers again.
+// message that its failed turn answered, which the retry answers again, and
+// that no turn of the chat has succeeded.
 func chatToRetry(chat *ir.NodeChat) *ir.NodeChat {
 	message := chat.PendingMessage()
-	if message == nil {
+	if message == nil && !chat.IsUnreplied() {
 		return nil
 	}
-	return &ir.NodeChat{Message: message}
+	return &ir.NodeChat{Message: message, Unreplied: chat.IsUnreplied()}
 }
 
 // finishChatTurn records that a turn of a chat step answered its message.
 func (d *Data) finishChatTurn() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.chatOutputs = nil
 	d.inner.State.Chat = nil
+}
+
+// stashChatOutputs moves the outputs that the node holds aside for the turn
+// that starts, once per turn: an attempt that retries keeps the first stash.
+func (d *Data) stashChatOutputs() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.chatOutputs != nil {
+		return
+	}
+	st := &d.inner.State
+	d.chatOutputs = &chatOutputs{st.OutputVariables, st.OutputValue, st.OutputsValue, st.StepOutputsValue, st.MaskedOutputs}
+	st.OutputVariables, st.OutputValue, st.OutputsValue, st.StepOutputsValue, st.MaskedOutputs = nil, nil, nil, nil, nil
+}
+
+// waitAfterFailedTurn records that a turn of a chat step failed with err and
+// the chat waits for the person. unreplied tells that no turn succeeded yet.
+func (d *Data) waitAfterFailedTurn(err error, unreplied bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.Chat = &ir.NodeChat{Unreplied: unreplied}
+	if o := d.chatOutputs; o != nil {
+		st := &d.inner.State
+		st.OutputVariables, st.OutputValue, st.OutputsValue, st.StepOutputsValue, st.MaskedOutputs = o.variables, o.value, o.outputs, o.stepOutputs, o.masked
+		d.chatOutputs = nil
+	}
+	d.inner.State.Error = err
+	d.inner.State.Status = ir.NodeWaiting
 }
 
 // endConversation records that the agent of an ask_user step ended its

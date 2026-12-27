@@ -1,0 +1,173 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package spec114_agent_conversations_test
+
+import (
+	"fmt"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+)
+
+const acpHarnesses = `working_dir: .
+harnesses:
+  opencode:
+    protocol: acp
+    binary: opencode
+    prefix_args: ["acp"]
+`
+
+// An ACP agent holds a chat and a named conversation in both actions, and
+// the combinations that it cannot hold fail before any prompt.
+func TestACPConversationValidation(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, steps, wantError string
+	}{
+		{"example", `
+steps:
+  - id: plan
+    action: harness.run
+    with: { provider: opencode, prompt: Plan., chat: true, conversation: main }
+  - id: implement
+    action: agent.run
+    depends: [plan]
+    with: { provider: opencode, prompt: Implement., conversation: main }
+`, ""},
+		{"session", `
+steps:
+  - action: harness.run
+    with: { provider: opencode, prompt: Hi., chat: true, session: abc }
+`, "session is not valid"},
+		{"ask_user", `
+steps:
+  - action: harness.run
+    with: { provider: opencode, prompt: Hi., ask_user: true }
+`, "ask_user is not valid"},
+		{"unordered", `
+steps:
+  - { id: a, action: harness.run, with: { provider: opencode, prompt: A., conversation: main } }
+  - { id: b, action: harness.run, with: { provider: opencode, prompt: B., conversation: main } }
+`, "could run at once"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dagu := harness.NewRunner(t)
+			dagu.WriteFile("acp.yaml", acpHarnesses+tc.steps)
+			result := dagu.Run("validate", "acp.yaml")
+			if tc.wantError == "" {
+				result.ExpectExitCode(0)
+				return
+			}
+			result.ExpectNonZeroExitCode()
+			result.ExpectStderrContains(tc.wantError)
+		})
+	}
+}
+
+// fakeACPAgent is an ACP agent that keeps its sessions in the files of its
+// working directory, so a fresh process loads what an earlier one created.
+// With the argument crash-once it dies on its first prompt.
+const fakeACPAgent = `#!/usr/bin/env python3
+import json, os, sys
+
+crash = len(sys.argv) > 1 and sys.argv[1] == "crash-once"
+
+def log(name, text):
+    with open(name, "a") as f:
+        f.write(text + "\n")
+
+def send(value):
+    sys.stdout.write(json.dumps(value) + "\n")
+    sys.stdout.flush()
+
+sid = "conformance-session"
+for line in sys.stdin:
+    msg = json.loads(line)
+    method, ident, params = msg.get("method"), msg.get("id"), msg.get("params", {})
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": ident, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}})
+    elif method == "session/new":
+        log("new.log", "new")
+        open("session", "w").write(sid)
+        send({"jsonrpc": "2.0", "id": ident, "result": {"sessionId": sid}})
+    elif method == "session/load":
+        log("load.log", params.get("sessionId", ""))
+        if not os.path.exists("session"):
+            send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32002, "message": "no session"}})
+            continue
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "replayed history"}}}})
+        send({"jsonrpc": "2.0", "id": ident, "result": {}})
+    elif method == "session/prompt":
+        text = params["prompt"][0]["text"]
+        log("prompts.log", text)
+        if crash and not os.path.exists("crashed"):
+            open("crashed", "w").close()
+            os._exit(7)
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "answer to " + text}}}})
+        send({"jsonrpc": "2.0", "id": ident, "result": {"stopReason": "end_turn"}})
+`
+
+func acpConversationDAG(args string) string {
+	return fmt.Sprintf(`working_dir: .
+harnesses:
+  fake:
+    protocol: acp
+    binary: ./fake-acp
+    prefix_args: [%s]
+steps:
+  - id: first
+    action: harness.run
+    output: FIRST
+    with: { provider: fake, prompt: one, conversation: main }
+  - id: second
+    action: harness.run
+    depends: [first]
+    output: SECOND
+    with: { provider: fake, prompt: two, conversation: main }
+`, args)
+}
+
+// Two ordered steps of one conversation use fresh agent processes: the first
+// creates the session and the second loads it, and its output holds none of
+// the replayed history.
+func TestACPConversationContinues(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("the fake ACP agent needs python3")
+	}
+
+	dagu := harness.NewRunner(t)
+	dagu.WriteExecutable("fake-acp", fakeACPAgent)
+	dagu.WriteFile("acp.yaml", acpConversationDAG(""))
+	dagu.Run("start", "--run-id=spec114-acp", "acp.yaml").ExpectExitCode(0)
+
+	dagu.ExpectFileContent("new.log", "new\n")
+	dagu.ExpectFileContent("load.log", "conformance-session\n")
+	dagu.ExpectFileContent("prompts.log", "one\ntwo\n")
+}
+
+// A step whose agent died after its prompt marker fails without a retry of
+// the prompt: neither a retry of the run nor the retry policy sends it again.
+func TestACPConversationCrashNoReplay(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("the fake ACP agent needs python3")
+	}
+
+	dagu := harness.NewRunner(t)
+	dagu.WriteExecutable("fake-acp", fakeACPAgent)
+	dag := strings.Replace(acpConversationDAG("crash-once"), "steps:\n  - id: first", "steps:\n  - id: first\n    retry_policy: { limit: 2, interval_sec: 0 }", 1)
+	dagu.WriteFile("acp.yaml", dag)
+
+	dagu.Run("start", "--run-id=spec114-acp-crash", "acp.yaml").ExpectNonZeroExitCode()
+	dagu.ExpectFileContent("prompts.log", "one\n")
+
+	dagu.Run("retry", "--run-id=spec114-acp-crash", "acp.yaml").ExpectNonZeroExitCode()
+	dagu.ExpectFileContent("prompts.log", "one\n")
+}

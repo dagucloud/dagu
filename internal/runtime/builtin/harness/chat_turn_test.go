@@ -42,6 +42,8 @@ type memoryConversations struct {
 	active *dagrun.ActiveTurn
 	turns  []dagrun.ConversationTurn
 	nextID int
+	// session is the session of an agent that keeps its own.
+	session *dagrun.ConversationSession
 	// tries counts the calls of StartTurn.
 	tries int
 }
@@ -59,7 +61,10 @@ func (s *memoryConversations) Open(_ context.Context, name string) (dagrun.Conve
 }
 
 func (s *memoryConversations) headLocked() dagrun.ConversationHead {
-	head := dagrun.ConversationHead{Turns: len(s.turns), Active: s.active}
+	head := dagrun.ConversationHead{Turns: len(s.turns), Active: s.active, Session: s.session}
+	if len(s.turns) > 0 {
+		head.LastTurnID = s.turns[len(s.turns)-1].TurnID
+	}
 	for _, name := range slices.Sorted(maps.Keys(s.files)) {
 		sum := sha256.Sum256(s.files[name])
 		head.Files = append(head.Files, dagrun.ConversationFile{Name: name, Size: int64(len(s.files[name])), SHA256: hex.EncodeToString(sum[:])})
@@ -126,7 +131,23 @@ func (s *memoryConversations) KeepTurn(_ context.Context, req dagrun.KeepTurnReq
 	turn.Number, turn.TurnID, turn.Step = len(s.turns)+1, req.TurnID, s.active.Step
 	s.turns = append(s.turns, turn)
 	s.active = nil
+	if s.session != nil && !req.Uncertain {
+		session := *s.session
+		session.Prompted = false
+		s.session = &session
+	}
 	return s.headLocked(), nil
+}
+
+func (s *memoryConversations) MarkPrompted(_ context.Context, turnID string, session dagrun.ConversationSession) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active == nil || s.active.ID != turnID {
+		return dagrun.ErrTurnNotActive
+	}
+	session.Prompted = true
+	s.session = &session
+	return nil
 }
 
 func (s *memoryConversations) ReleaseTurn(_ context.Context, turnID string) error {

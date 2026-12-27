@@ -128,3 +128,26 @@ func TestAskUserStepActions(t *testing.T) {
 	assert.False(t, dagrun.ChatWaiting(ended))
 	require.ErrorIs(t, dagrun.EndChat(ended, "alice", "u-1", time.Now()), dagrun.ErrChatNotWaiting)
 }
+
+// A chat that has no successful reply cannot end, and the outputs of the
+// last successful turn stay through a message.
+func TestEndChatUnreplied(t *testing.T) {
+	t.Parallel()
+
+	at := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	node := waitingChatNode(nil)
+	node.Chat = &ir.NodeChat{Unreplied: true}
+	require.ErrorIs(t, dagrun.EndChat(node, "alice", "u-1", at), dagrun.ErrChatNotWaiting)
+	assert.Equal(t, ir.NodeWaiting, node.Status)
+
+	// A message keeps the state, and a reply lets the chat end.
+	require.NoError(t, dagrun.SendChatMessage(node, ir.ChatMessage{Content: "again"}))
+	assert.True(t, node.Chat.IsUnreplied())
+
+	replied := waitingChatNode(nil)
+	out := "answer"
+	replied.OutputValue = &out
+	require.NoError(t, dagrun.SendChatMessage(replied, ir.ChatMessage{Content: "more"}))
+	assert.Equal(t, &out, replied.OutputValue)
+	assert.False(t, replied.Chat.IsUnreplied())
+}

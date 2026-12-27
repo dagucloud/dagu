@@ -77,6 +77,9 @@ func openACPSession(ctx context.Context, conn *acp.ClientSideConnection, client 
 		if ctx.Err() != nil {
 			return "", nil, err
 		}
+		if client.chat != nil {
+			return "", nil, noFallbackError{errors.New("the session of the conversation was lost or cannot be loaded, and Dagu never replaces it with a new one")}
+		}
 		masked := masking.NewValueMasker(client.maskedSecrets(runSecrets(ctx))).MaskString(fmt.Sprintf("load session %q: %v", client.load, err))
 		return "", nil, noFallbackError{errors.New(masked)}
 	}

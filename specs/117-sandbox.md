@@ -774,7 +774,9 @@ These agents are not agent CLIs, or need a program on the host:
   ([Spec 067](067-harness.md#adding-an-acp-agent))
 - OpenCode with `managed: true` ([Spec 067](067-harness.md#managed-opencode))
 
-A step with such an agent as its `provider` or in `fallback` cannot have a sandbox. The
+A step with such an agent as its `provider` or in `fallback` cannot have a sandbox. This includes a chat or
+conversation with an ACP agent, which would need a named sandbox that outlives its turns
+([RFC 040](../rfcs/040-agent-conversations.md#chats-in-a-sandbox)); that is not implemented yet. The
 [table of steps](#which-steps-run-in-a-sandbox) says what happens in a DAG with a sandbox.
 
 ### Where the CLI comes from

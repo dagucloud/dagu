@@ -423,3 +423,44 @@ steps:
 		})
 	}
 }
+
+const acpHarnesses = `
+harnesses:
+  oc: { binary: opencode, protocol: acp, prefix_args: [acp] }
+`
+
+// An ACP agent holds a chat or a named conversation in both actions.
+func TestACPConversationSteps(t *testing.T) {
+	t.Parallel()
+	dag, err := loadAgentRun(t, t.TempDir(), acpHarnesses+`
+steps:
+  - id: plan
+    action: harness.run
+    with: { provider: oc, prompt: Plan., chat: true, conversation: main }
+  - id: build
+    action: agent.run
+    depends: [plan]
+    with: { provider: oc, prompt: Build., conversation: main }
+`)
+	require.NoError(t, err)
+	assert.True(t, dag.Steps[0].Chat)
+	assert.Equal(t, "main", dag.Steps[1].Conversation)
+}
+
+func TestACPConversationStepErrors(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, step, want string }{
+		{"session", `{ provider: oc, prompt: Hi., chat: true, session: abc }`, "session is not valid"},
+		{"fallback", `{ provider: oc, prompt: Hi., chat: true, fallback: [{ provider: claude }] }`, "fallback is not valid"},
+		{"ask_user", `{ provider: oc, prompt: Hi., ask_user: true }`, "ask_user is not valid"},
+		{"schema", `{ provider: oc, prompt: Hi., conversation: main }
+    output_schema: { type: object, properties: { a: { type: string } } }`, "output_schema is not valid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := loadAgentRun(t, t.TempDir(), acpHarnesses+"\nsteps:\n  - action: harness.run\n    with: "+tc.step+"\n")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}

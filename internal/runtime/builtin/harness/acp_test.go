@@ -187,6 +187,12 @@ func TestACPAgent(_ *testing.T) {
 				_, _ = os.Stderr.WriteString("adapter authentication failed\n")
 				os.Exit(7)
 			}
+			if mode == "crash-once" {
+				if _, err := os.Stat("crashed"); err != nil {
+					_ = os.WriteFile("crashed", nil, 0o600)
+					os.Exit(7)
+				}
+			}
 			if mode == "wait" {
 				// Marks the turn as in flight for stop and deadline tests.
 				_ = os.WriteFile("prompted", nil, 0o600)

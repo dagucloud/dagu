@@ -1,0 +1,370 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package harness
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+)
+
+// acpChatFixture runs turns of one ACP chat step in the run of one store,
+// with fresh agent processes and one working directory.
+type acpChatFixture struct {
+	t     *testing.T
+	store *memoryConversations
+	dir   string
+	// worker is the worker that runs the turns, "" for the server host.
+	worker string
+	// plain hides the session of the store, as the store of a worker does.
+	plain bool
+	// expireOnPrompt ends the turn by its deadline once the agent got the prompt.
+	expireOnPrompt bool
+	// stopOnPrompt stops the step gracefully once the agent got the prompt.
+	stopOnPrompt bool
+}
+
+// plainConversations is a store without the session of an agent.
+type plainConversations struct{ store *memoryConversations }
+
+func (p plainConversations) Open(ctx context.Context, name string) (dagrun.Conversation, error) {
+	conv, err := p.store.Open(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return struct{ dagrun.Conversation }{conv}, nil
+}
+
+func newACPChat(t *testing.T) *acpChatFixture {
+	t.Helper()
+	return &acpChatFixture{t: t, store: &memoryConversations{}, dir: t.TempDir()}
+}
+
+// turn runs one turn on the agent of mode with the message, or the step's
+// prompt for "", and returns its stdout and error.
+func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
+	f.t.Helper()
+	binary, err := os.Executable()
+	require.NoError(f.t, err)
+	step := ir.Step{
+		Name: "plan", Chat: chat, Conversation: map[bool]string{true: "", false: "main"}[chat],
+		ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "agent"}},
+		Commands:       []ir.CommandEntry{{Command: "hello"}},
+	}
+	dag := &ir.DAG{Name: "acp-chat", WorkingDir: f.dir, Harnesses: ir.HarnessDefinitions{"agent": {
+		Protocol: "acp", Binary: binary,
+		PrefixArgs: []string{"-test.run=^TestACPAgent$", "--", "--acp-test-agent", mode},
+	}}}
+	var conversations dagrun.RunConversations = f.store
+	if f.plain {
+		conversations = plainConversations{f.store}
+	}
+	base := runtime.NewContext(context.Background(), dag, "run-1", "", runtime.WithConversations(nil, conversations), runtime.WithWorkerID(f.worker))
+	ctx := runtime.WithEnv(base, runtime.NewEnv(base, step))
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	exec, err := newHarness(ctx, step)
+	require.NoError(f.t, err)
+	if message != "" {
+		exec.(executor.ChatTurnAware).SetChatMessage(ir.ChatMessage{Content: message})
+	}
+	var out, stderr bytes.Buffer
+	exec.SetStdout(&out)
+	exec.SetStderr(&stderr)
+	runCtx := context.Context(ctx)
+	if f.expireOnPrompt {
+		runCtx = expireWhen(ctx, fileAppears(ctx, filepath.Join(f.dir, "prompted")))
+	}
+	if f.stopOnPrompt {
+		go func() {
+			<-fileAppears(ctx, filepath.Join(f.dir, "prompted"))
+			_ = exec.(*harnessExecutor).Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM))
+		}()
+	}
+	err = exec.Run(runCtx)
+	assert.NotContains(f.t, stderr.String()+errText(err), "test-session", "a session ID is shown")
+	return out.String(), err
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func TestACPChatContinues(t *testing.T) {
+	f := newACPChat(t)
+
+	out, err := f.turn("echo", "", true)
+	require.NoError(t, err)
+	assert.Equal(t, "reply:hello", out)
+	require.NotNil(t, f.store.session)
+	assert.False(t, f.store.session.Prompted)
+	assert.NoFileExists(t, filepath.Join(f.dir, "loaded"))
+
+	// A fresh agent process loads the session, and its replayed history
+	// stays out of the reply.
+	out, err = f.turn("echo", "again", true)
+	require.NoError(t, err)
+	assert.Equal(t, "reply:again", out)
+	assert.FileExists(t, filepath.Join(f.dir, "loaded"))
+
+	turns := keptTurns(t, f.store)
+	require.Len(t, turns, 2)
+	assert.True(t, turns[1].Succeeded)
+	assert.Equal(t, "reply:again", turns[1].Reply)
+	assert.Empty(t, turns[1].SessionID)
+}
+
+func TestACPConversationAcrossSteps(t *testing.T) {
+	f := newACPChat(t)
+
+	_, err := f.turn("echo", "", false)
+	require.NoError(t, err)
+	out, err := f.turn("echo", "", false)
+	require.NoError(t, err)
+	assert.Equal(t, "reply:hello", out)
+	assert.FileExists(t, filepath.Join(f.dir, "loaded"))
+}
+
+// A turn that failed after its prompt went out is never sent again by
+// itself, and a person's message continues the same session.
+func TestACPChatUncertainTurn(t *testing.T) {
+	f := newACPChat(t)
+
+	_, err := f.turn("crash-once", "", true)
+	require.Error(t, err)
+	assert.True(t, executor.IsChatWaits(err))
+	assert.True(t, executor.IsUnsettled(err))
+	require.NotNil(t, f.store.session)
+	assert.True(t, f.store.session.Prompted)
+	turns := keptTurns(t, f.store)
+	require.Len(t, turns, 1)
+	assert.False(t, turns[0].Succeeded)
+
+	// An automatic retry has no message.
+	_, err = f.turn("crash-once", "", true)
+	require.ErrorContains(t, err, "never sends again by itself")
+	assert.Len(t, keptTurns(t, f.store), 1)
+	assert.Nil(t, f.store.active)
+
+	out, err := f.turn("crash-once", "what happened?", true)
+	require.NoError(t, err)
+	assert.Equal(t, "reply:what happened?", out)
+	assert.False(t, f.store.session.Prompted)
+}
+
+func TestACPConversationStepUncertainFails(t *testing.T) {
+	f := newACPChat(t)
+
+	_, err := f.turn("crash-once", "", false)
+	require.Error(t, err)
+	assert.False(t, executor.IsChatWaits(err))
+	_, err = f.turn("crash-once", "", false)
+	require.ErrorContains(t, err, "never sends again by itself")
+}
+
+// A turn that fails before its prompt leaves nothing marked.
+func TestACPChatNoLoadSession(t *testing.T) {
+	f := newACPChat(t)
+
+	_, err := f.turn("noload", "", true)
+	require.ErrorContains(t, err, "loadSession")
+	assert.Nil(t, f.store.session)
+	assert.Nil(t, f.store.active)
+	assert.Empty(t, keptTurns(t, f.store))
+}
+
+func TestACPChatChangedBinding(t *testing.T) {
+	f := newACPChat(t)
+
+	_, err := f.turn("echo", "", true)
+	require.NoError(t, err)
+	_, err = f.turn("echo+close", "next", true)
+	require.ErrorContains(t, err, "same agent endpoint or command")
+	f.dir = t.TempDir()
+	_, err = f.turn("echo", "next", true)
+	require.ErrorContains(t, err, "same working directory")
+	assert.NotContains(t, errText(err), f.dir)
+	assert.Nil(t, f.store.active)
+}
+
+func TestACPChatLostSession(t *testing.T) {
+	f := newACPChat(t)
+
+	_, err := f.turn("echo", "", true)
+	require.NoError(t, err)
+	f.store.session.Ref = "missing"
+	_, err = f.turn("echo", "next", true)
+	require.ErrorContains(t, err, "never replaces it")
+	assert.NotContains(t, errText(err), "missing")
+	assert.Equal(t, "missing", f.store.session.Ref)
+}
+
+var _ dagrun.SessionConversation = (*memoryConversations)(nil)
+
+// A step that exceeds its time limit lets the agent end its turn after
+// session/cancel before the agent is killed.
+func TestACPTimeoutGrace(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("wait", "")
+	ctx := newHarnessTestContext(t, dag, step)
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	exec.SetStderr(&bytes.Buffer{})
+	dir := exec.(*harnessExecutor).workDir
+	err = exec.Run(expireWhen(ctx, fileAppears(ctx, filepath.Join(dir, "prompted"))))
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.FileExists(t, filepath.Join(dir, "cancelled"))
+}
+
+// A conversation with an ACP agent is refused where the session cannot be
+// kept: on a worker, and in a store that holds no session.
+func TestACPChatRefusedPlaces(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(*acpChatFixture)
+		want string
+	}{
+		{"worker", func(f *acpChatFixture) { f.worker = "worker-1" }, "server host only"},
+		{"store", func(f *acpChatFixture) { f.plain = true }, "keeps no session"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newACPChat(t)
+			tc.set(f)
+			_, err := f.turn("echo", "", true)
+			require.ErrorContains(t, err, tc.want)
+			assert.Nil(t, f.store.session)
+			assert.Nil(t, f.store.active)
+			assert.Empty(t, keptTurns(t, f.store))
+		})
+	}
+}
+
+// A turn that hit its deadline after the prompt went out leaves the mark, so
+// no retry sends the prompt again; a person's message continues it.
+func TestACPChatDeadlineLeavesMark(t *testing.T) {
+	f := newACPChat(t)
+	f.expireOnPrompt = true
+
+	_, err := f.turn("wait", "", true)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.NotNil(t, f.store.session)
+	assert.True(t, f.store.session.Prompted)
+	turns := keptTurns(t, f.store)
+	require.Len(t, turns, 1)
+	assert.False(t, turns[0].Succeeded)
+
+	f.expireOnPrompt = false
+	_, err = f.turn("wait", "", true)
+	require.ErrorContains(t, err, "never sends again by itself")
+	assert.Len(t, keptTurns(t, f.store), 1)
+}
+
+// A turn that a stop cancelled after the prompt went out leaves the mark too.
+func TestACPChatStopLeavesMark(t *testing.T) {
+	f := newACPChat(t)
+	f.stopOnPrompt = true
+
+	_, err := f.turn("wait", "", true)
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotNil(t, f.store.session)
+	assert.True(t, f.store.session.Prompted)
+
+	f.stopOnPrompt = false
+	_, err = f.turn("wait", "", true)
+	require.ErrorContains(t, err, "never sends again by itself")
+}
+
+// A message turn that crashed after its mark is not sent again when the
+// same message is delivered again, as a retry or a resume does; a new
+// message continues.
+func TestACPChatSameMessageNotReplayed(t *testing.T) {
+	f := newACPChat(t)
+
+	_, err := f.turn("crash-once", "", true)
+	require.Error(t, err)
+	require.NoError(t, os.Remove(filepath.Join(f.dir, "crashed")))
+	_, err = f.turn("crash-once", "do it", true)
+	require.Error(t, err)
+	assert.True(t, f.store.session.Prompted)
+
+	_, err = f.turn("crash-once", "do it", true)
+	require.ErrorContains(t, err, "never sends again by itself")
+	assert.Len(t, keptTurns(t, f.store), 2)
+	assert.NotEmpty(t, f.store.session.PromptID)
+	assert.NotContains(t, f.store.session.PromptID, "do it")
+
+	out, err := f.turn("crash-once", "do it differently", true)
+	require.NoError(t, err)
+	assert.Equal(t, "reply:do it differently", out)
+}
+
+// An agent that advertises session/close is asked to close the session after
+// each turn, and the next turn, in a new process, still loads it.
+func TestACPChatCloseThenLoad(t *testing.T) {
+	f := newACPChat(t)
+
+	_, err := f.turn("echo+close", "", true)
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(f.dir, "closed"))
+	require.NoError(t, os.Remove(filepath.Join(f.dir, "closed")))
+
+	out, err := f.turn("echo+close", "again", true)
+	require.NoError(t, err)
+	assert.Equal(t, "reply:again", out)
+	assert.FileExists(t, filepath.Join(f.dir, "loaded"))
+	assert.FileExists(t, filepath.Join(f.dir, "closed"))
+}
+
+// A graceful stop of a step that is no conversation still closes the
+// session once the agent ended its turn, as it did before conversations.
+func TestACPStopClosesSession(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("wait+close", "")
+	ctx := newHarnessTestContext(t, dag, step)
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	exec.SetStderr(&bytes.Buffer{})
+	e := exec.(*harnessExecutor)
+	go func() {
+		<-fileAppears(ctx, filepath.Join(e.workDir, "prompted"))
+		_ = e.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM))
+	}()
+	require.ErrorIs(t, e.Run(ctx), context.Canceled)
+	assert.FileExists(t, filepath.Join(e.workDir, "closed"))
+}
+
+// The binding holds a hash of the command or endpoint, since its arguments
+// can hold a credential, and a malformed endpoint still binds.
+func TestACPBindingTarget(t *testing.T) {
+	f := newACPChat(t)
+	_, err := f.turn("echo", "", true)
+	require.NoError(t, err)
+	target := f.store.session.Binding.Target
+	assert.NotContains(t, target, "acp-test-agent")
+	assert.Len(t, target, 64)
+
+	assert.Equal(t, acpEndpointTarget("wss://a.example/x?token=1"), acpEndpointTarget("wss://u:p@a.example/x?token=2"))
+	assert.NotEqual(t, acpEndpointTarget("wss://a.example/x"), acpEndpointTarget("wss://b.example/x"))
+	assert.NotEqual(t, acpEndpointTarget("://bad one"), acpEndpointTarget("://bad two"))
+}

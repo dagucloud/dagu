@@ -1407,6 +1407,7 @@ func (r *Runner) loadChatTurn(ctx context.Context, node *Node) error {
 	// A failed attempt leaves the messages it had, which the next one
 	// reads again from the store.
 	node.SetChatMessages(nil)
+	node.stashChatOutputs()
 	r.setupChatMessages(ctx, node)
 	if err := r.setupPushBackConversation(ctx, node); err != nil {
 		return fmt.Errorf("%w: %w", errChatTurnMessages, err)
@@ -2523,6 +2524,12 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 	switch {
 	case s == ir.NodeSucceeded || s == ir.NodeAborted || s == ir.NodePartiallySucceeded:
 		// do nothing
+
+	// A failed turn of a chat step leaves the chat waiting for the person.
+	case node.Step().Chat && executor.IsChatWaits(execErr) && !r.isCanceled() && !r.runDeadlineEnded(ctx) && !r.isTimeout(plan.StartAt()):
+		chat := node.State().Chat
+		node.waitAfterFailedTurn(execErr, chat == nil && node.State().ApprovalIteration == 0 || chat.IsUnreplied())
+		return false
 
 	// Check for timeout errors first (both step-level and DAG-level)
 	case errors.Is(execErr, context.DeadlineExceeded):

@@ -93,7 +93,13 @@ func SendChatMessage(node *ir.Node, message ir.ChatMessage) error {
 	next.PushBackHistory = node.PushBackHistory
 	next.PushBackPreviousStdout = node.PushBackPreviousStdout
 	next.ReplacedSubRuns = node.ReplacedSubRuns
-	next.Chat = &ir.NodeChat{Message: &message}
+	next.Chat = &ir.NodeChat{Message: &message, Unreplied: node.Chat.IsUnreplied()}
+	// The outputs of the last turn stay until a turn replaces them, so that a
+	// failed turn leaves them to the chat. The runner moves them aside while
+	// a turn runs. OutputVariables, a map that a rollback of the action could
+	// not compare, are not kept.
+	next.OutputValue, next.OutputsValue = node.OutputValue, node.OutputsValue
+	next.StepOutputsValue, next.MaskedOutputs = node.StepOutputsValue, node.MaskedOutputs
 	*node = *next
 	return nil
 }
@@ -104,6 +110,9 @@ func SendChatMessage(node *ir.Node, message ir.ChatMessage) error {
 func EndChat(node *ir.Node, by, byID string, at time.Time) error {
 	if err := checkChatEnd(node); err != nil {
 		return err
+	}
+	if node.Chat.IsUnreplied() {
+		return fmt.Errorf("%w: step %s has no successful reply yet; send a message first", ErrChatNotWaiting, node.Step.Name)
 	}
 	endedAt := stringutil.FormatTime(at)
 	node.Chat = &ir.NodeChat{EndedAt: endedAt, EndedBy: by, EndedByID: byID}

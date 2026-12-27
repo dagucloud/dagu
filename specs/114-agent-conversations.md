@@ -134,11 +134,18 @@ last reply. Each new turn replaces the result of the turn before.
 ### Time limit, failure and retry
 
 - `timeout_sec` limits each turn. The time that the step waits for a person does not count.
-- A turn that fails fails the step, and `retry_policy` applies. A new attempt answers the same message.
+- **`chat.completion`, `claude` and `codex`:** a turn that fails fails the step, and `retry_policy` applies. A new
+  attempt answers the same message.
+- **An [ACP agent](#acp-agents):** a chat step does not fail when a turn that the agent may have seen fails, times
+  out or is stopped. It waits for the person with the error, and no failure alert is sent. Dagu never sends such a
+  prompt again by itself, so `retry_policy` does not apply. A turn that failed before its prompt, as one that
+  cannot load the session, fails the first turn of a chat as any step, and leaves a later chat waiting. A step
+  with only `conversation` fails.
 - A turn also fails when Dagu cannot load the conversation or save the reply. So an agent never answers
   without the earlier messages.
 - A person can retry a run that failed or was stopped during a turn. The conversation goes on: the turn runs
-  again on its message, or on the prompt of the step when it had no message.
+  again on its message, or on the prompt of the step when it had no message. For an ACP agent, the retry runs
+  only a turn that the agent cannot have seen.
 
 [What an unfinished turn leaves behind](#what-an-unfinished-turn-leaves-behind) tells what the agent remembers
 in the new attempt.
@@ -281,7 +288,10 @@ When several turns wait, any of them can be the next. A turn whose process died 
 | --- | --- | --- |
 | `chat.completion` | Any provider | Not available |
 | `agent.run` | `claude` or `codex` | `claude` or `codex` |
-| `harness.run` | `claude` | `claude` |
+| `harness.run` | `claude`, or an ACP agent | `claude`, or an ACP agent |
+
+An ACP agent of `harnesses` works in `agent.run` and `harness.run` with `chat` and `conversation`, but not with
+`ask_user`, `output_schema`, `session` or `fallback`. See [ACP agents](#acp-agents).
 
 In `harness.run`, the provider must be a literal name, not a reference.
 
@@ -315,6 +325,27 @@ session a turn uses. These are validation errors:
 
 Dagu checks the options again when a turn starts, after it has replaced the references in them. The error
 contains `option_conflict`.
+
+## ACP agents
+
+An ACP agent keeps its own session. Dagu keeps a reference to it in the head of the conversation, bound to the
+provider, the endpoint or command, the working directory and the host that owns it. It never shows the session ID in
+outputs, logs, errors or messages.
+
+- The first turn calls `session/new`, and each later turn, in a new process, `session/load`. The agent must
+  advertise `loadSession`, which Dagu checks before the first prompt.
+- A turn with another provider, endpoint or command, working directory or owner fails and names the part that
+  differs. A changed credential does not matter.
+- Dagu stores a mark before it sends `session/prompt`, and clears it when the turn ends with `end_turn`. A turn that
+  failed, timed out or was stopped after the mark leaves it, and Dagu never sends that prompt again by itself: a
+  retry or a resume without a person's message fails. The chat waits with the error, and a message from a person
+  continues the same session. A step that is no chat step fails.
+- A turn that failed before its prompt leaves nothing behind, and can run again.
+- A lost session is reported. Dagu does not replace it.
+- A turn that exceeds `timeout_sec` sends `session/cancel` and waits up to `max_clean_up_time_sec` before it ends
+  the agent.
+- A chat cannot end before a turn has succeeded. A message keeps the outputs of the last successful turn.
+- A conversation with an ACP agent runs on the host of the server. On a worker, or in a sandbox, it is refused.
 
 ## When a run takes an action
 

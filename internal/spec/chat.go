@@ -135,6 +135,21 @@ func validateChatSteps(dag *ir.DAG) ir.ErrorList {
 		if len(attempts) > 1 {
 			add("with.fallback", fmt.Errorf("fallback is not valid in %s; a fallback provider would hold another conversation", kind))
 		}
+		if acp := conversationACPProvider(dag, step, attempts[0]); acp != "" {
+			if step.AskUser {
+				add("with.ask_user", fmt.Errorf("ask_user is not valid in %s of the ACP agent %q; an ACP agent cannot hold a tool of Dagu", kind, acp))
+			}
+			if step.HasOutputSchema() {
+				add(outputSchemaKey, fmt.Errorf("output_schema is not valid in %s of the ACP agent %q; its correction would start another session", kind, acp))
+			}
+			if _, ok := step.ExecutorConfig.Config["session"]; ok {
+				add("with.session", fmt.Errorf("session is not valid in %s; Dagu keeps the session of the conversation", kind))
+			}
+			if step.Container != nil || dag.Container != nil {
+				add("container", fmt.Errorf("%s of an ACP agent cannot run in a container", kind))
+			}
+			return
+		}
 		var adapter *agentcli.Conversation
 		var err error
 		if run := step.AgentRun; run != nil {
@@ -174,6 +189,21 @@ func validateChatSteps(dag *ir.DAG) ir.ErrorList {
 		}
 	})
 	return errs
+}
+
+// conversationACPProvider returns the name of the provider of step, whose
+// first attempt is primary, when it is an ACP entry of harnesses, and ""
+// otherwise. An ACP agent keeps its own session, so it has no conversation
+// adapter; the harness executor keeps a reference to the session.
+func conversationACPProvider(dag *ir.DAG, step ir.Step, primary map[string]any) string {
+	name := harnessProviderName(primary)
+	if run := step.AgentRun; run != nil {
+		name = run.Provider
+	}
+	if def := dag.Harnesses[name]; def != nil && def.Protocol == ir.HarnessProtocolACP {
+		return name
+	}
+	return ""
 }
 
 // harnessChatAdapter returns the conversation adapter of the provider of a

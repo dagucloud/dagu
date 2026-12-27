@@ -526,6 +526,31 @@ At the end of an attempt, Dagu asks the agent to close the session, which frees 
 it. A closed session can still be continued. When this fails, the log has a warning, and the result of
 the step stays the same.
 
+### Chat and conversation
+
+An ACP agent in `harnesses` can hold a chat (`chat: true`) or a named `conversation` of its root DAG-run, in
+`harness.run` and `agent.run` ([Spec 114](114-agent-conversations.md#acp-agents)). Dagu keeps the session for you, so
+`session`, `fallback`, `ask_user` and `output_schema` are validation errors in such a step.
+
+```yaml
+steps:
+  - id: plan
+    action: harness.run
+    with: { provider: coding-agent, prompt: Propose a plan., chat: true, conversation: main }
+  - id: implement
+    action: harness.run
+    depends: [plan]
+    with: { provider: coding-agent, prompt: Implement the plan., conversation: main }
+```
+
+- The first turn starts a session. Each later turn, in a new process, loads it, so the agent must advertise
+  `loadSession`. Dagu checks this before the first prompt.
+- The turns continue with the same provider, endpoint or command, working directory and host. A rotated
+  credential does not matter.
+- Dagu records each prompt before it sends it, and never sends one again that the agent may have seen. A
+  person's message can continue the session.
+- The conversation runs on the host of the server, not on a worker, and not in a sandbox.
+
 ### Session configuration
 
 `session_config` sets options of the session before the agent gets the prompt. The agent decides which
@@ -555,8 +580,8 @@ the step before the agent gets the prompt. The error names the option.
 
 ### Stopping an ACP agent
 
-When a step is stopped or reaches its `timeout_sec`, Dagu asks the agent to end its work. After a stop, the
-agent has the time of `max_clean_up_time_sec` for that. Then Dagu ends a local agent, and closes the
+When a step is stopped or reaches its `timeout_sec`, Dagu asks the agent to end its work. After a stop or a
+timeout, the agent has the time of `max_clean_up_time_sec` for that. Then Dagu ends a local agent, and closes the
 connection to a remote one. A remote agent must honor the request itself, or it can go on working.
 
 ## Skills

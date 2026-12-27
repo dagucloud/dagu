@@ -6938,6 +6938,76 @@ func TestRunner_ChatStep(t *testing.T) {
 	}
 }
 
+// A turn that fails with ChatWaits leaves the chat waiting with its error
+// and no failure of the run, and the chat cannot end before a reply.
+func TestRunner_ChatStepFailedTurnWaits(t *testing.T) {
+	t.Parallel()
+
+	r := setupRunner(t, withMessagesHandler(newMockMessagesHandler()))
+	step := newStep("plan", withExecutorType(chat.MockExecutorType), withRetryPolicy(2, 0))
+	step.Chat = true
+	plan := r.newPlan(t, step, successStep("after", "plan"))
+	node := plan.GetNodeByName("plan")
+	node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: chat.MockFailPrompt}, Unreplied: true})
+
+	result := plan.assertRun(t, ir.Waiting)
+	result.assertNodeStatus(t, "plan", ir.NodeWaiting)
+	result.assertNodeStatus(t, "after", ir.NodeNotStarted)
+	state := node.State()
+	assert.True(t, state.Chat.IsUnreplied())
+	assert.Nil(t, state.Chat.PendingMessage())
+	assert.ErrorContains(t, state.Error, "the agent failed")
+	assert.Zero(t, state.RetryCount)
+}
+
+// A turn that exceeds the time limit of its step and fails with ChatWaits
+// leaves the chat waiting, like any other failed turn of an agent that keeps
+// its own session, and the run does not fail.
+func TestRunner_ChatStepTimeoutWaits(t *testing.T) {
+	t.Parallel()
+
+	r := setupRunner(t, withMessagesHandler(newMockMessagesHandler()))
+	step := newStep("plan", withExecutorType(chat.MockExecutorType))
+	step.Chat = true
+	step.Timeout = 200 * time.Millisecond
+	plan := r.newPlan(t, step)
+	node := plan.GetNodeByName("plan")
+	node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: chat.MockSlowPrompt}})
+
+	result := plan.assertRun(t, ir.Waiting)
+	result.assertNodeStatus(t, "plan", ir.NodeWaiting)
+	assert.ErrorContains(t, node.State().Error, "deadline exceeded")
+}
+
+// The outputs of the last successful turn stay through a failed turn, and a
+// successful turn replaces them whole, so no key of an earlier turn lingers.
+func TestRunner_ChatStepOutputsOfLastTurn(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, message string
+		want          *string
+	}{
+		{"failed turn keeps them", chat.MockFailPrompt, new("earlier")},
+		{"successful turn replaces them", "go on", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := setupRunner(t, withMessagesHandler(newMockMessagesHandler()))
+			step := newStep("plan", withExecutorType(chat.MockExecutorType))
+			step.Chat = true
+			plan := r.newPlan(t, step)
+			node := plan.GetNodeByName("plan")
+			node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: tc.message}})
+			node.SetOutputValue(new("earlier"))
+
+			plan.assertRun(t, ir.Waiting)
+			assert.Equal(t, tc.want, node.State().OutputValue)
+		})
+	}
+}
+
 // A turn of an ask_user step that asks leaves the step waiting for the
 // answer. A turn that asks nothing ends the conversation: the step succeeds,
 // or waits for its approval with its conversation ended.
@@ -7019,6 +7089,27 @@ func TestRetryKeepsChatMessage(t *testing.T) {
 	node := plan.GetNodeByName("plan")
 	assert.Equal(t, ir.NodeNotStarted, node.State().Status)
 	assert.Equal(t, message, node.State().Chat.PendingMessage())
+}
+
+// A retry keeps that no turn of the chat has succeeded, so the chat still
+// cannot end after a failed retry.
+func TestRetryKeepsChatUnreplied(t *testing.T) {
+	t.Parallel()
+
+	step := newStep("plan", withExecutorType(chat.MockExecutorType))
+	step.Chat = true
+	dag := &ir.DAG{Name: "test_dag", Steps: []ir.Step{step}}
+	for _, previous := range []*ir.NodeChat{
+		{Message: &ir.ChatMessage{Content: "Take plan B."}, Unreplied: true},
+		{Unreplied: true},
+	} {
+		plan, err := runtime.CreateRetryPlan(context.Background(), dag, runtime.NewNode(step, runtime.NodeState{
+			Status: ir.NodeFailed,
+			Chat:   previous,
+		}))
+		require.NoError(t, err)
+		assert.True(t, plan.GetNodeByName("plan").State().Chat.IsUnreplied())
+	}
 }
 
 func TestSetupPushBackConversation(t *testing.T) {

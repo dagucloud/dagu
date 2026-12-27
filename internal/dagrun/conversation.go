@@ -97,6 +97,77 @@ type Conversation interface {
 	Turns(ctx context.Context) ([]ConversationTurn, error)
 }
 
+// SessionConversation is a Conversation of an agent that keeps its own
+// session, such as an ACP agent. Dagu keeps a reference to the session in the
+// head, and records each prompt that the agent may have seen before it sends
+// it (RFC 040 "When a turn fails"). A store that cannot do this, as the
+// store of a worker, is no SessionConversation.
+type SessionConversation interface {
+	Conversation
+	// MarkPrompted sets the session of the conversation to session, with
+	// Prompted true, before the active turn turnID sends its prompt. It fails
+	// with ErrTurnNotActive when the turn is not active. Only a KeepTurn
+	// that is not Uncertain clears the mark.
+	MarkPrompted(ctx context.Context, turnID string, session ConversationSession) error
+}
+
+// ConversationSession is the reference to the session of an agent that
+// keeps its own, and what the session is bound to.
+type ConversationSession struct {
+	// Ref is the agent's ID of the session. It is never shown to a person.
+	Ref string `json:"ref"`
+	// Binding is what the session continues with.
+	Binding SessionBinding `json:"binding"`
+	// Prompted tells that a prompt that the agent may have seen is not
+	// committed: no turn of the session has ended since it was sent.
+	Prompted bool `json:"prompted,omitempty"`
+	// PromptID identifies the message of the prompt that the mark stands
+	// for, by a hash that holds none of its content, or "" for the prompt of
+	// the step. A message that has it is the same prompt, which a retry or a
+	// resume delivers again; only another message may continue.
+	PromptID string `json:"promptId,omitempty"`
+}
+
+// SessionBinding is what a session of an agent that keeps its own session
+// is bound to. A turn that differs fails, since the agent may keep working
+// in the old directory or lose the session. A credential is no part of it.
+type SessionBinding struct {
+	// Provider is the name of the provider.
+	Provider string `json:"provider"`
+	// Target is the address of a remote agent without its credentials, or
+	// the command of a local one.
+	Target string `json:"target"`
+	// WorkDir is the absolute directory of the session: for a remote agent
+	// the directory on its host.
+	WorkDir string `json:"workDir"`
+	// Owner tells whose host keeps the session: "server" for the host that
+	// stores the runs, or the ID of a worker.
+	Owner string `json:"owner"`
+	// Sandbox is the name of the sandbox that holds the session, or "".
+	Sandbox string `json:"sandbox,omitempty"`
+}
+
+// Differs returns the names of the parts in which b and other differ. It
+// holds no value of them.
+func (b SessionBinding) Differs(other SessionBinding) []string {
+	var names []string
+	for _, part := range []struct {
+		name string
+		a, b string
+	}{
+		{"provider", b.Provider, other.Provider},
+		{"agent endpoint or command", b.Target, other.Target},
+		{"working directory", b.WorkDir, other.WorkDir},
+		{"owner", b.Owner, other.Owner},
+		{"sandbox", b.Sandbox, other.Sandbox},
+	} {
+		if part.a != part.b {
+			names = append(names, part.name)
+		}
+	}
+	return names
+}
+
 // StartTurnRequest describes a turn to start.
 type StartTurnRequest struct {
 	// DAGRun is the DAG-run of the step that runs the turn: the root
@@ -131,6 +202,10 @@ type KeepTurnRequest struct {
 	// Turn is the turn's record. KeepTurn sets its Number, and its TurnID,
 	// DAGRun, AttemptID, Step, and StartedAt from the active turn.
 	Turn ConversationTurn
+	// Uncertain keeps the turn of an agent that may have seen its prompt
+	// without ending its turn: the record is kept, and the mark that a prompt
+	// is not committed stays.
+	Uncertain bool
 }
 
 // ConversationFileUpdate holds what a turn wrote to one file.
@@ -159,6 +234,8 @@ type ConversationHead struct {
 	Active *ActiveTurn
 	// Files holds the conversation's files, ordered by name.
 	Files []ConversationFile
+	// Session is the session of an agent that keeps its own, or nil.
+	Session *ConversationSession
 }
 
 // ActiveTurn is a turn that has started and is not yet kept or released.
