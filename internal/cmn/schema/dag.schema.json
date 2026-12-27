@@ -451,7 +451,7 @@
                 { "type": "string", "enum": ["while", "until"] }
               ]
             },
-            "interval_sec": { "type": "integer" },
+            "interval_sec": { "type": "integer", "minimum": 0 },
             "limit": { "type": "integer", "minimum": 1 },
             "on_limit": {
               "type": "string",
@@ -464,7 +464,7 @@
                 { "type": "number" }
               ]
             },
-            "max_interval_sec": { "type": "integer" },
+            "max_interval_sec": { "type": "integer", "minimum": 0 },
             "condition": { "type": "string" },
             "expected": { "type": "string" },
             "exit_code": {
@@ -1187,14 +1187,14 @@
       "properties": {
         "limit": {
           "oneOf": [
-            { "type": "integer" },
+            { "type": "integer", "minimum": 0 },
             { "type": "string" }
           ],
           "description": "Maximum number of retry attempts for a failed step. Use 0 to disable automatic retries for that step."
         },
         "interval_sec": {
           "oneOf": [
-            { "type": "integer" },
+            { "type": "integer", "minimum": 0 },
             { "type": "string" }
           ],
           "description": "Seconds to wait between retry attempts"
@@ -2359,6 +2359,7 @@
             },
             "interval_sec": {
               "type": "integer",
+              "minimum": 0,
               "description": "Interval in seconds between repetitions"
             },
             "limit": {
@@ -2386,6 +2387,7 @@
             },
             "max_interval_sec": {
               "type": "integer",
+              "minimum": 0,
               "description": "Maximum interval in seconds (caps exponential growth)"
             },
             "condition": {
