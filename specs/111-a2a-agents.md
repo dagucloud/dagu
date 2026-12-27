@@ -156,6 +156,10 @@ The file has these keys:
 
 A new, changed or deleted file counts from the next request on. The server needs no restart.
 
+When Dagu searches subfolders for DAGs, a request about an existing task can use a list of the DAG files that is up
+to 30 seconds old. Such a request can miss a new DAG file, or a new file with the name of another, for that long. A
+new message, the Agent Card and the AI Catalog always use a current list.
+
 ### Invalid files
 
 An invalid file publishes nothing. A file is invalid when:

@@ -6,6 +6,7 @@ package persis
 import (
 	"context"
 	"sync"
+	"time"
 )
 
 type dagLookupScopeKey struct{}
@@ -41,4 +42,17 @@ func SharedDAGLookup[T any](ctx context.Context, key any, load func() (T, error)
 		scope.values[key] = v
 	}
 	return v, err
+}
+
+type recentDAGLookupsKey struct{}
+
+// WithRecentDAGLookups lets frequent lookups share a DAG listing up to maxAge old, so they can miss a file added since.
+func WithRecentDAGLookups(ctx context.Context, maxAge time.Duration) context.Context {
+	return context.WithValue(ctx, recentDAGLookupsKey{}, maxAge)
+}
+
+// RecentDAGLookups returns the maxAge of WithRecentDAGLookups, or 0 when lookups need a current listing.
+func RecentDAGLookups(ctx context.Context) time.Duration {
+	maxAge, _ := ctx.Value(recentDAGLookupsKey{}).(time.Duration)
+	return maxAge
 }
