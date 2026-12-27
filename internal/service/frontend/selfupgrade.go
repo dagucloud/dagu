@@ -112,29 +112,55 @@ func (u *selfUpgrader) Status() api.SelfUpgradeStatus {
 	u.mu.Lock()
 	status := u.status
 	u.mu.Unlock()
-	status.Available = u.available
+	available, reason := u.availability()
+	status.Available = available
 	status.CurrentVersion = u.current
-	if !u.available {
-		reason := u.unavailableReason
+	if !available {
 		status.UnavailableReason = &reason
 	} else if service := u.service(); service != nil {
 		// Read on each call, so a service changed to keep runs shows at once.
 		status.RestartStopsRuns = &service.StopsRuns
 	}
-	if u.cache != nil {
-		if info := upgrade.GetCachedUpdateInfo(u.cache); info != nil {
-			status.LatestVersion = &info.LatestVersion
-		}
+	if info := u.lastCheck(); info != nil {
+		status.LatestVersion = &info.LatestVersion
 	}
 	return status
+}
+
+// availability reports whether an upgrade can start. When it cannot, it also
+// returns why and how to update instead.
+func (u *selfUpgrader) availability() (bool, string) {
+	if !u.available {
+		return false, u.unavailableReason
+	}
+	if info := u.lastCheck(); info != nil && info.MajorUpgrade() {
+		return false, majorUpgradeRefusal(info.LatestVersion)
+	}
+	return true, ""
+}
+
+// lastCheck returns the result of the last update check, or nil when none is
+// known.
+func (u *selfUpgrader) lastCheck() *upgrade.UpgradeCheckCache {
+	if u.cache == nil {
+		return nil
+	}
+	return upgrade.GetCachedUpdateInfo(u.cache)
+}
+
+// majorUpgradeRefusal says why version, a new major version, is installed on
+// the host alone: it can convert the data of Dagu, which calls for a backup.
+func majorUpgradeRefusal(version string) string {
+	return fmt.Sprintf("%s is a new major version, which needs a backup of the data first. "+
+		"Read its release notes, then run 'dagu upgrade' on the host.", version)
 }
 
 // Start implements apiv1.SelfUpgrader.
 func (u *selfUpgrader) Start() error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if !u.available {
-		return fmt.Errorf("%w: %s", apiv1.ErrSelfUpgradeUnavailable, u.unavailableReason)
+	if available, reason := u.availability(); !available {
+		return fmt.Errorf("%w: %s", apiv1.ErrSelfUpgradeUnavailable, reason)
 	}
 	switch u.status.State {
 	case api.SelfUpgradeStateDownloading, api.SelfUpgradeStateInstalling, api.SelfUpgradeStateRestarting:
@@ -185,7 +211,8 @@ func (u *selfUpgrader) run() {
 	u.restart()
 }
 
-// newerRelease checks that info names a release newer than version.
+// newerRelease checks that info names a release newer than version, of the
+// same major version.
 func newerRelease(version string, info *upgrade.ReleaseInfo) error {
 	current, err := upgrade.ParseVersion(version)
 	if err != nil {
@@ -193,6 +220,9 @@ func newerRelease(version string, info *upgrade.ReleaseInfo) error {
 	}
 	if !upgrade.IsNewer(current, info.TargetVersion) {
 		return fmt.Errorf("version %s is already the latest release", version)
+	}
+	if info.TargetVersion.Major() > current.Major() {
+		return errors.New(majorUpgradeRefusal(info.Release.TagName))
 	}
 	return nil
 }

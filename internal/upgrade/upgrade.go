@@ -48,6 +48,9 @@ type Result struct {
 	DownloadURL            string
 	ExecutablePath         string
 	SpecificVersionRequest bool
+	// MajorUpgradeNotice says what to do before an upgrade to a later major
+	// version. It is empty for any other version.
+	MajorUpgradeNotice string
 }
 
 // InstallMethod represents how dagu was installed.
@@ -265,6 +268,9 @@ func FormatResult(r *Result) string {
 		fmt.Fprintf(&sb, "  - Download: %s (%s)\n", r.AssetName, FormatBytes(r.AssetSize))
 		sb.WriteString("  - Verify:   SHA256 checksum\n")
 		fmt.Fprintf(&sb, "  - Replace:  %s\n", r.ExecutablePath)
+		if r.MajorUpgradeNotice != "" {
+			fmt.Fprintf(&sb, "\n%s", r.MajorUpgradeNotice)
+		}
 		return sb.String()
 	}
 
@@ -291,11 +297,26 @@ func FormatCheckResult(r *Result) string {
 
 	if r.UpgradeNeeded {
 		sb.WriteString("\nAn update is available. Run 'dagu upgrade' to update.\n")
+		if r.MajorUpgradeNotice != "" {
+			fmt.Fprintf(&sb, "\n%s", r.MajorUpgradeNotice)
+		}
 	} else {
 		sb.WriteString("\nYou are running the latest version.\n")
 	}
 
 	return sb.String()
+}
+
+// majorUpgradeNotice returns Result.MajorUpgradeNotice for an upgrade of
+// current to the release of info.
+func majorUpgradeNotice(current *semver.Version, info *ReleaseInfo) string {
+	if info.TargetVersion.Major() <= current.Major() {
+		return ""
+	}
+	return fmt.Sprintf(`%s is a new major version. Its first start can convert the data of Dagu, and v%d cannot read the converted data.
+Read the release notes and back up the data first:
+  %s
+`, info.Release.TagName, current.Major(), info.Release.HTMLURL)
 }
 
 // FetchReleaseInfo fetches all release information in a single set of API calls.
@@ -380,6 +401,7 @@ func UpgradeWithReleaseInfo(ctx context.Context, opts Options, info *ReleaseInfo
 
 	// Compare versions
 	result.UpgradeNeeded = IsNewer(currentV, info.TargetVersion)
+	result.MajorUpgradeNotice = majorUpgradeNotice(currentV, info)
 
 	// If check-only, return result now
 	if opts.CheckOnly {
