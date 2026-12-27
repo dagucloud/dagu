@@ -629,37 +629,19 @@ func TestConversationStepAskUser(t *testing.T) {
 	assert.Equal(t, "The unit tests.", turns[2].Prompt)
 }
 
-// A turn of a child DAG-run continues a conversation of its root DAG-run
-// only when both are in one workspace. It is refused when the workspace of
-// the root DAG-run cannot be read.
-func TestConversationStepWorkspace(t *testing.T) {
+// A child DAG-run runs a turn in a conversation of its root DAG-run, whatever
+// labels the two have.
+func TestConversationStepInChildRun(t *testing.T) {
 	t.Parallel()
-	child := func(statuses dagrun.RunStatuses) *cliRun {
-		opts := []runtime.ContextOption{runtime.WithRootDAGRun(ir.NewDAGRunRef("deploy", "root-1"))}
-		if statuses != nil {
-			opts = append(opts, runtime.WithRunStatuses(statuses))
-		}
-		return implementRun(t, &memoryConversations{}, opts...)
-	}
-	for _, statuses := range []dagrun.RunStatuses{nil, rootLabels{"workspace=ops"}} {
-		run := child(statuses)
-		require.ErrorContains(t, run.exec.Run(run.ctx), `the conversation "main"`)
-	}
+	store := &memoryConversations{}
 
-	// The child DAG-run, like its root DAG-run, is in no workspace.
-	run := child(rootLabels{})
+	run := implementRun(t, store, runtime.WithRootDAGRun(ir.NewDAGRunRef("deploy", "root-1")))
 	env, done := run.start(t, run.ctx)
 	id := argAfter(argsOf(t, run), "--session-id")
 	require.NoError(t, os.WriteFile(filepath.Join(conversationDir(t, run, env), id+".jsonl"), []byte("turn 1\n"), 0o600))
 	run.finish(t, claudeResult, "0")
 	require.NoError(t, <-done)
-}
-
-// rootLabels reads every DAG-run as a status with these labels.
-type rootLabels []string
-
-func (l rootLabels) GetSavedStatus(context.Context, ir.DAGRunRef) (*ir.DAGRunStatus, error) {
-	return &ir.DAGRunStatus{Labels: l}, nil
+	require.Len(t, keptTurns(t, store), 1)
 }
 
 // A push-back of the approval gate of a step that names a conversation runs

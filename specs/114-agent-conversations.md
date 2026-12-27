@@ -275,11 +275,6 @@ the turn of the other run has ended. Meanwhile:
 
 When several turns wait, any of them can be the next. A turn whose process died does not block the others.
 
-### `workspace` labels
-
-A child run can use a conversation only when it has the same `workspace` label as the root run, or when neither
-has one. Otherwise its turn fails, and the error names both labels.
-
 ## Supported providers and keys
 
 | Action | `chat`, `ask_user` | `conversation` |

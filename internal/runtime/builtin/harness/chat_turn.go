@@ -22,7 +22,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
@@ -126,14 +125,6 @@ func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, 
 	label := fmt.Sprintf("the conversation of step %q", e.step.Name)
 	if e.step.Conversation != "" {
 		label = fmt.Sprintf("the conversation %q", e.step.Conversation)
-	}
-	// The own conversation of a chat step holds turns of its DAG-run alone.
-	// On a worker, the coordinator checks the workspace as it starts the
-	// turn.
-	if e.step.Conversation != "" && dagRun != root && !dispatch.IsRemoteWorkerID(rCtx.WorkerID) {
-		if err := checkRootWorkspace(ctx, rCtx, root, e.step.Conversation); err != nil {
-			return nil, err
-		}
 	}
 	conv, err := rCtx.RunConversations.Open(ctx, name)
 	if err != nil {
@@ -389,23 +380,6 @@ func (t *chatTurn) fill(ctx context.Context, files agentturn.Files) error {
 		return writeConversationFile(root, file.Name, data)
 	}); err != nil {
 		return fmt.Errorf("chat: place the conversation: %w", err)
-	}
-	return nil
-}
-
-// checkRootWorkspace applies dagrun.CheckTurnWorkspace to a turn of the
-// named conversation conversation in a child DAG-run on this host. Without
-// a way to read the root DAG-run, the turn is refused.
-func checkRootWorkspace(ctx context.Context, rCtx runtime.Context, root ir.DAGRunRef, conversation string) error {
-	if rCtx.RunStatuses == nil {
-		return fmt.Errorf("chat: the conversation %q cannot continue in a child DAG-run where the workspace of the root DAG-run is unknown", conversation)
-	}
-	status, err := rCtx.RunStatuses.GetSavedStatus(ctx, root)
-	if err != nil {
-		return fmt.Errorf("chat: read the root DAG-run of the conversation %q: %w", conversation, err)
-	}
-	if err := dagrun.CheckTurnWorkspace(conversation, status.Labels, rCtx.DAG.Labels.Strings()); err != nil {
-		return fmt.Errorf("chat: %w", err)
 	}
 	return nil
 }
