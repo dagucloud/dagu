@@ -1633,6 +1633,14 @@ func TestNegativeStepPolicyValues(t *testing.T) {
 			warnings:   []string{"repeat_policy.limit: -1" + noLimit},
 		},
 		{
+			// The policy has no effect, so its values are not described.
+			name: "RepeatWithoutMode",
+			step: `repeat_policy: {limit: -1}`,
+			warnings: []string{
+				"repeat_policy has no repeat, condition, or exit_code, so the step does not repeat; set repeat to while or until",
+			},
+		},
+		{
 			name:      "References",
 			step:      `retry_policy: {limit: "${N}", interval_sec: "-${N}"}`,
 			wantRetry: ir.RetryPolicy{LimitStr: "${N}", IntervalSecStr: "-${N}"},

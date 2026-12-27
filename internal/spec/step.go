@@ -729,7 +729,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 		result.RepeatPolicyOff = policy.Repeat.IsOff()
 		result.RepeatPolicyIgnored = result.RepeatPolicy.RepeatMode == "" && !reflect.ValueOf(*policy).IsZero()
 	}
-	result.NegativePolicyValues = negativePolicyValues(s)
+	result.NegativePolicyValues = negativePolicyValues(s, result)
 
 	if len(errs) > 0 {
 		return nil, appendAgentRunNeeds(ctx, errs, agentRun)
@@ -1075,8 +1075,9 @@ func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 }
 
 // negativePolicyValues describes each negative number in the retry and repeat
-// policies of s. The build reads such a number as 0.
-func negativePolicyValues(s *step) []string {
+// policies of s, which builds result. The build reads such a number as 0. A
+// repeat policy that never repeats the step is left out.
+func negativePolicyValues(s *step, result *ir.Step) []string {
 	var found []string
 	add := func(field string, value any, effect string) {
 		if isNegative(value) {
@@ -1088,7 +1089,7 @@ func negativePolicyValues(s *step) []string {
 		add("retry_policy.interval_sec", policy.IntervalSec, "")
 		add("retry_policy.max_interval_sec", policy.MaxIntervalSec, "")
 	}
-	if policy := s.RepeatPolicy; policy != nil {
+	if policy := s.RepeatPolicy; policy != nil && result.RepeatPolicy.RepeatMode != "" {
 		add("repeat_policy.limit", policy.Limit.Int(), ", which means no limit")
 		add("repeat_policy.interval_sec", policy.IntervalSec.Int(), "")
 		add("repeat_policy.max_interval_sec", policy.MaxIntervalSec.Int(), "")
