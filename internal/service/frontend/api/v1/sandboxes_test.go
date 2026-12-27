@@ -103,10 +103,14 @@ func (h *fakeSandboxHost) act(action string, ns storage.Namespace, name string) 
 	if name == "slow" {
 		return h.slow, nil
 	}
-	ended := newHeldEnding()
-	ended.end(nil)
-	return ended, nil
+	return completedEnding{}, nil
 }
+
+// The host finished before it returned. The test deadline may expire while
+// the server audits the action, before it calls Wait.
+type completedEnding struct{}
+
+func (completedEnding) Wait(context.Context) error { return nil }
 
 // heldEnding is an end of a sandbox that comes once end is called.
 type heldEnding struct {
