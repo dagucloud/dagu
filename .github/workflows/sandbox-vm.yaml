@@ -23,7 +23,7 @@ on:
       - .github/workflows/sandbox-vm.yaml
   push:
     branches:
-      - main
+      - release/v2.x
     paths:
       - internal/sandbox/vm/kernel/**
       - internal/sandbox/vm/helper/**

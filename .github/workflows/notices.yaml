@@ -29,7 +29,7 @@ on:
       - .github/workflows/notices.yaml
   push:
     branches:
-      - main
+      - release/v2.x
     paths:
       - go.mod
       - go.sum

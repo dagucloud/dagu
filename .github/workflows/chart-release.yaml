@@ -3,7 +3,7 @@ name: ReleaseHelmCharts
 on:
   push:
     branches:
-      - main
+      - release/v2.x
     paths:
       - "charts/dagu/Chart.yaml"
       - "charts/dagu/values.yaml"

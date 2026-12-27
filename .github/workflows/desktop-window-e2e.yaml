@@ -15,7 +15,7 @@ name: Desktop Window E2E
 on:
   push:
     branches:
-      - main
+      - release/v2.x
     paths:
       - "desktop/**"
       - "internal/cmn/desktop/**"

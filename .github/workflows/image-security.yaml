@@ -21,7 +21,7 @@ on:
       - scripts/ci/install-trivy.sh
   push:
     branches:
-      - main
+      - release/v2.x
     paths:
       - Dockerfile
       - Dockerfile.alpine

@@ -27,7 +27,7 @@ on:
       - .github/workflows/docker-browser-smoke.yaml
   push:
     branches:
-      - main
+      - release/v2.x
     paths:
       - Dockerfile.dev
       - entrypoint.sh

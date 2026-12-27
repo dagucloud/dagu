@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches:
-      - main
+      - release/v2.x
     paths:
       - "api/**"
       - "*.go"

@@ -3,7 +3,7 @@ name: Frontend CI
 on:
   push:
     branches:
-      - main
+      - release/v2.x
     paths:
       - "ui/**"
       - ".github/workflows/frontend-ci.yaml"
