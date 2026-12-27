@@ -126,7 +126,8 @@ dismisses the error.
   app's version, Check for Updates, Pause or Resume Schedules and Quit
   Dagu Desktop. Retry shows only while the service keeps failing. On
   macOS, the main actions have icons in the colors of the menu, and the
-  app menu has About Dagu Desktop, which shows the version too.
+  app menu has About Dagu Desktop, which shows the version too, and Check
+  for Updates.
 - While Dagu runs, the tray menu lists the runs that need the user, each
   list with its count in the tooltip: Waiting for Approval, and Failed Runs
   with the latest run of each DAG whose latest run in the last 24 hours
@@ -243,11 +244,26 @@ that the app sets up run the same copy.
   daily, downloads in the background, and offers "Restart to Update". Apt
   and yum installs update with the system; the app only says "Update with
   apt" or "Update with dnf".
-- An update downloaded in the background posts a notification. Its
-  Restart to Update button restarts with the update at once; a click on
-  it asks first, as Check for Updates does when it finds one. Settings →
-  Notifications has an Updates switch for it, on at first, where the app
-  updates itself.
+- The window shows an update in a card, in the corner of its
+  notifications: the check, the download with its progress, "Restart to
+  update" or Later, the install, and why one failed, with Try again. Check
+  for Updates brings the window to the front, or opens it, to show the
+  card. When no window can show it, a dialog tells what the check found.
+- A check that the user did not ask for shows nothing in the window until
+  an update is ready. Later hides the card until the app restarts, a newer
+  update is ready, or the user checks. The restart asks first when the
+  page has unsaved edits.
+- The menu says how far the update is: "Checking for Updates…",
+  "Downloading 2.33.0…", "Restart to Update to 2.33.0", "Installing
+  2.33.0…".
+- An update downloaded in the background posts a notification, unless a
+  focused window shows it. Its Restart to Update button restarts with the
+  update at once; a click on it shows the card. Settings → Notifications
+  has an Updates switch for it, on at first, where the app updates itself.
+- After the restart, the window is open if it was open before, and its card
+  tells the new version and links to what is new. Without a window, a
+  notification tells it. An app that could not note the install before it
+  restarted starts as usual instead.
 - The new app hands the service over to the new Dagu: scheduling pauses for
   a few seconds and admitted runs keep running. Until the handoff, the
   service keeps running the previous Dagu, also across restarts, since it
@@ -258,8 +274,9 @@ that the app sets up run the same copy.
 - The web UI's update banner and `dagu upgrade` point to the install's
   owner ("Update from Dagu Desktop", "Update with apt"). In the Dagu
   Desktop window, the banner has "Update now", which does what the menu's
-  update item does: it restarts with a downloaded update, or checks for
-  one and says what it found.
+  Check for Updates does, and gives way to the card of the update.
+- Only an action that says so restarts the app. Check for Updates, Try
+  again and Update now show an update that got ready in the meantime.
 
 ### Uninstall
 
@@ -292,7 +309,7 @@ All methods keep the data folder.
 | Window cannot sign in | Dagu shows as running and the tray says why. With a tray, the window closes. Open Dagu asks an administrator to sign in once, or opens the browser when the profile uses basic authentication. |
 | Background items not allowed (macOS) | "Allow Dagu Desktop in Login Items", which opens System Settings. |
 | Run isolation unavailable (Windows) | Dagu does not start; the tray explains why. |
-| Update fails or has a bad signature | The tray says so; a bad update is discarded. |
+| Update fails or has a bad signature | The tray says so, and the window when the user asked for the update; a bad update is discarded. |
 
 ## Design
 
@@ -770,9 +787,18 @@ instruction.
   signature, which binds the version, and its SHA-256 against the
   manifest, and keeps it in the Desktop folder for Restart to Update,
   which checks its hash again before installing it. Checks go on while an
-  update waits, and a newer one replaces it. Quitting the app without
-  installing drops the payload; the next check downloads it again. A
-  failed check shows in the tray until a check succeeds.
+  update waits, and a newer one replaces it. The payload outlives a quit:
+  the next check finds it in the Desktop folder and downloads it only when
+  its hash is not the manifest's. The folder keeps one payload, which goes
+  once the app runs its version. A failed check shows in the tray until a
+  check succeeds.
+- **Retry:** after a failure, the app checks again in 1, 4, 16 and then
+  every 60 minutes. A download that keeps failing backs off to a day,
+  since a payload is up to 175 MB. The waits go by the wall clock, so a
+  computer that slept through one checks once it wakes.
+- **Status:** the app holds one status of the update, which the menu and
+  the pages show. A page follows it over a Tauri channel, through
+  `daguDesktop.followUpdate`, and learns of a download by the percent.
 - **Readiness:** when Dagu is not ready a minute after the app handed the
   service over, the tray says so. Unless the service reported a migration
   since the handoff, which the previous release cannot read, the menu

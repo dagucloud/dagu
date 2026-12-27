@@ -3519,6 +3519,30 @@ export const baseJapanese = {
   'Update available: v{current} → {latest} {guideLink} · {updateNow}':
     '更新があります：v{current} → {latest} {guideLink} · {updateNow}',
   'Update now': '今すぐ更新',
+  'Checking for updates…': 'アップデートを確認しています…',
+  'Downloading Dagu Desktop {version}':
+    'Dagu Desktop {version} をダウンロードしています',
+  'Download progress': 'ダウンロードの進捗',
+  'Dagu Desktop {version} is ready':
+    'Dagu Desktop {version} の準備ができました',
+  'Restart to update. Runs in progress keep running.':
+    '再起動するとアップデートされます。進行中の実行はそのまま続きます。',
+  'Restart to update': '再起動してアップデート',
+  Later: '後で',
+  "What's new": '新機能',
+  'Discard and restart': '破棄して再起動',
+  'This page has unsaved changes. The restart discards them.':
+    'このページには未保存の変更があります。再起動すると破棄されます。',
+  'Installing Dagu Desktop {version}…':
+    'Dagu Desktop {version} をインストールしています…',
+  'Dagu Desktop restarts by itself when it is done.':
+    '完了すると Dagu Desktop が自動で再起動します。',
+  'Dagu Desktop is up to date': 'Dagu Desktop は最新です',
+  'Version {version}': 'バージョン {version}',
+  'Dagu Desktop was not updated': 'Dagu Desktop をアップデートできませんでした',
+  'Dagu Desktop was updated to {version}':
+    'Dagu Desktop を {version} にアップデートしました',
+  Hide: '非表示',
   'The update did not start: {error}': '更新を開始できませんでした：{error}',
   'Update Dagu': 'Dagu を更新',
   'Dagu downloads {latest}, verifies its checksum, replaces its binary, and restarts. The restart also ends runs in progress.':

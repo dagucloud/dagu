@@ -405,6 +405,24 @@
     return { detail: `the page kept its edit and says "${notice.textContent.trim()}"` };
   }
 
+  // The page follows an update of the app in its card, puts it off, and asks
+  // for it again, which must not restart the app.
+  async function appUpdate() {
+    const version = '999.0.0';
+    const card = () => textOf('[data-testid="desktop-update"]');
+    await until('the page to follow the update', () => window.daguDesktop.update);
+    await call({ kind: 'update', version, ready: false });
+    await until('the download on the card', () => card().includes(version) && card().includes('50%'));
+    await call({ kind: 'update', version, ready: true });
+    const later = () => withText('[data-testid="desktop-update"] button', 'Later');
+    (await until('the card to offer the restart', later)).click();
+    await until('the card to go away', () => !find('[data-testid="desktop-update"]'));
+    await window.daguDesktop.showUpdate();
+    (await until('the card to come back', later)).click();
+    await until('the card to go away again', () => !find('[data-testid="desktop-update"]'));
+    return { detail: 'the card followed the update from the download to Later, and came back when asked' };
+  }
+
   // The steps by name: the page that the window goes to for each, the step
   // after it, and what it checks.
   const steps = {
@@ -423,7 +441,8 @@
     },
     nodeTests: { page: () => '/nodes', next: 'attachments', run: nodeTests },
     attachments: { page: () => `/wiki/${WIKI_PAGE}`, next: 'terminal', run: attachments },
-    terminal: { page: () => '/terminal', next: 'restart', run: terminal },
+    terminal: { page: () => '/terminal', next: 'appUpdate', run: terminal },
+    appUpdate: { page: () => '/dags', next: 'restart', run: appUpdate },
     restart: { page: () => '/dags', next: 'unsavedEdit', run: restart },
     unsavedEdit: { page: () => `/wiki/${WIKI_PAGE}`, next: null, run: unsavedEdit },
   };

@@ -3393,6 +3393,26 @@ export const baseChinese = {
   'Update available: v{current} → {latest} {guideLink} · {updateNow}':
     '有可用更新：v{current} → {latest} {guideLink} · {updateNow}',
   'Update now': '立即更新',
+  'Checking for updates…': '正在检查更新…',
+  'Downloading Dagu Desktop {version}': '正在下载 Dagu Desktop {version}',
+  'Download progress': '下载进度',
+  'Dagu Desktop {version} is ready': 'Dagu Desktop {version} 已就绪',
+  'Restart to update. Runs in progress keep running.':
+    '重启即可更新。进行中的运行会继续。',
+  'Restart to update': '重启以更新',
+  Later: '稍后',
+  "What's new": '新功能',
+  'Discard and restart': '放弃并重启',
+  'This page has unsaved changes. The restart discards them.':
+    '此页面有未保存的更改。重启会放弃这些更改。',
+  'Installing Dagu Desktop {version}…': '正在安装 Dagu Desktop {version}…',
+  'Dagu Desktop restarts by itself when it is done.':
+    '完成后 Dagu Desktop 会自动重启。',
+  'Dagu Desktop is up to date': 'Dagu Desktop 已是最新版本',
+  'Version {version}': '版本 {version}',
+  'Dagu Desktop was not updated': 'Dagu Desktop 未能更新',
+  'Dagu Desktop was updated to {version}': 'Dagu Desktop 已更新到 {version}',
+  Hide: '隐藏',
   'The update did not start: {error}': '更新未能开始：{error}',
   'Update Dagu': '更新 Dagu',
   'Dagu downloads {latest}, verifies its checksum, replaces its binary, and restarts. The restart also ends runs in progress.':

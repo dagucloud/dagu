@@ -87,6 +87,7 @@ export const SAME_IN_FRENCH: ReadonlySet<string> = new Set([
   'Variable',
   'Variables',
   'Version',
+  'Version {version}',
   'Webhook',
   'Webhooks',
   'Wiki',
