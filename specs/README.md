@@ -124,7 +124,6 @@ Here, Dagu does not yet do what a spec says. The list is not complete.
 
 | Spec | What Dagu does instead |
 | --- | --- |
-| [002](002-yaml-schema.md), [057](057-redis.md) | In a DAG with `redis` in its root, a step with `run` is taken for a Redis step and fails. |
 | [003](003-value-resolution.md) | A reference without a value in `working_dir` of a step becomes empty. The step can then run in the parent folder. |
 | [007](007-value-resolution-steps.md) | A child run in the process of its parent can read the outputs of the parent's steps. |
 | [013](013-step-run.md) | `dagu validate` accepts `shell_args` without `shell`, and `shell: direct`. The key `default_shell` of the configuration has no effect on a run that `dagu start` starts. |

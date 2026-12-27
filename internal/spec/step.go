@@ -2429,7 +2429,9 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 			result.ExecutorConfig.Type = "container"
 		} else if transport && ctx.dag.SSH != nil {
 			result.ExecutorConfig.Type = "ssh"
-		} else if ctx.dag.Redis != nil {
+		} else if ctx.dag.Redis != nil && !s.hasCommand() {
+			// Redis settings are no transport either: a Redis step names its
+			// command in its config, so one that has a command runs it.
 			result.ExecutorConfig.Type = "redis"
 		}
 		// A DAG-level harness: block is not inferred as a step type. Unlike
@@ -2560,10 +2562,13 @@ func shouldInferNoopStep(s *step, result *ir.Step) bool {
 	if result.Container != nil || result.SubDAG != nil || result.Parallel != nil {
 		return false
 	}
-	if s == nil {
-		return false
-	}
-	return s.Command == nil && s.Exec == nil && strings.TrimSpace(s.Script) == ""
+	return s != nil && !s.hasCommand()
+}
+
+// hasCommand reports whether the step says itself what to run, as a command,
+// an argument vector, or a script. A run key is one of these by then.
+func (s *step) hasCommand() bool {
+	return s.Command != nil || s.Exec != nil || strings.TrimSpace(s.Script) != ""
 }
 
 // mergeRedisConfig merges DAG-level Redis defaults into step config.
