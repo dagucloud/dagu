@@ -1040,6 +1040,26 @@ func TestNodePrepareResolvesRetryRepeatStringsFromRuntimeEnv(t *testing.T) {
 	assert.Equal(t, 7*time.Second, got.RepeatPolicy.MaxInterval)
 }
 
+func TestNodePrepareRejectsRetryIntervalPastMaxDuration(t *testing.T) {
+	step := ir.Step{
+		Name:        "dynamic-retry",
+		RetryPolicy: ir.RetryPolicy{IntervalSecStr: "$RETRY_INTERVAL"},
+	}
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "test-dag"}, "run-1", "dag.log")
+	env := runtime.NewEnv(ctx, step)
+	env.Scope = env.Scope.WithEntry("RETRY_INTERVAL", "10000000000", cmnvalue.EnvSourceStepEnv)
+	ctx = runtime.WithEnv(ctx, env)
+
+	// Created before the cleanup below, so that it is removed after the node
+	// closes its log files.
+	logDir := t.TempDir()
+	node := runtime.NewNode(step, runtime.NodeState{})
+	t.Cleanup(func() {
+		require.NoError(t, node.Teardown())
+	})
+	require.ErrorContains(t, node.Prepare(ctx, logDir, "run-1"), "exceeds the maximum of 9223372036 seconds")
+}
+
 func TestNodeItemToParam(t *testing.T) {
 	tests := []struct {
 		name     string

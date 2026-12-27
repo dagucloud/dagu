@@ -175,11 +175,19 @@ func TestRemoteConnectionsIdentity(t *testing.T) {
 // that names one.
 func TestWorkerReportsIdentity(t *testing.T) {
 	t.Parallel()
+	heartbeat, poll := reportedConsumers(t, func(*Worker) {})
+	assert.Contains(t, heartbeat, connection.ConsumerIdentity)
+	assert.Contains(t, poll, connection.ConsumerIdentity)
+}
+
+// reportedConsumers starts a worker that setup prepares, and returns the
+// connection consumers of its first heartbeat and of its first poll.
+func reportedConsumers(t *testing.T, setup func(*Worker)) (heartbeat, poll []string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	client := newMockRemoteCoordinatorClient()
 	var mu sync.Mutex
-	var heartbeat, poll []string
 	client.HeartbeatFunc = func(_ context.Context, req *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -201,9 +209,9 @@ func TestWorkerReportsIdentity(t *testing.T) {
 	}
 	w := NewWorker("worker-1", 1, client, nil, &config.Config{}, nil)
 	w.SetHandler(noopHealthTaskHandler{})
+	setup(w)
 	require.NoError(t, w.Start(ctx))
 	mu.Lock()
 	defer mu.Unlock()
-	assert.Contains(t, heartbeat, connection.ConsumerIdentity)
-	assert.Contains(t, poll, connection.ConsumerIdentity)
+	return heartbeat, poll
 }

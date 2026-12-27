@@ -16,6 +16,7 @@
 //! signature file in base64.
 
 use std::collections::HashMap;
+use std::io::{ErrorKind, Read};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -23,6 +24,9 @@ use minisign_verify::{PublicKey, Signature};
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+
+/// How much of a payload its hash reads at a time.
+const READ_SIZE: usize = 64 << 10;
 
 /// A release that the app may install.
 #[derive(Debug)]
@@ -90,12 +94,25 @@ pub(super) fn verify(
 }
 
 impl Release {
-    /// Reports whether payload is the one the manifest names for the target.
-    pub(super) fn holds(&self, payload: &[u8]) -> bool {
-        let digest = Sha256::digest(payload);
-        let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-        hex == self.sha256
+    /// Reports whether payload reads as the one the manifest names for the
+    /// target.
+    pub(super) fn holds(&self, mut payload: impl Read) -> bool {
+        let mut digest = Sha256::new();
+        let mut buffer = vec![0; READ_SIZE];
+        loop {
+            match payload.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => digest.update(&buffer[..read]),
+                Err(err) if err.kind() == ErrorKind::Interrupted => {}
+                Err(_) => return false,
+            }
+        }
+        hex(&digest.finalize()) == self.sha256
     }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn decode(base64: &str) -> Result<String, String> {
@@ -128,10 +145,15 @@ pub(super) mod testing {
     }
 
     pub(crate) fn sha256(data: &[u8]) -> String {
-        Sha256::digest(data)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        hex(&Sha256::digest(data))
+    }
+
+    /// Returns the release of version whose payload is payload.
+    pub(crate) fn release(version: &str, payload: &[u8]) -> Release {
+        Release {
+            manifest: serde_json::json!({ "version": version }),
+            sha256: sha256(payload),
+        }
     }
 }
 
@@ -181,7 +203,7 @@ mod tests {
             "https://example.com/installer.exe"
         );
         assert!(release.holds(PAYLOAD));
-        assert!(!release.holds(b"another installer"));
+        assert!(!release.holds(&b"another installer"[..]));
     }
 
     #[test]

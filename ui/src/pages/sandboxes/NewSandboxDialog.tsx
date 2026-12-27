@@ -28,15 +28,27 @@ import { selectableNamespaces } from '@/lib/namespace';
 import { getQueryErrorMessage } from '@/lib/queryErrors';
 import { useShellAccess } from './access';
 import {
+  canMakeOn,
+  hostID,
+  hostOf,
+  type SandboxHost,
+  WORKER_HOST_READ,
+  workerHosts,
+} from './hosts';
+import {
   isSandboxName,
   isSandboxOf,
+  sandboxesQuery,
   sandboxPath,
   type SandboxTarget,
 } from './paths';
+import { inGiB, newSandboxSizes } from './settings';
 import { ShellCommand, shellCommand } from './ShellCommand';
 
 /** What the dialog starts with. */
 export type NewSandboxValues = {
+  /** The ID of the host of a worker; empty for the server's. */
+  host: string;
   name: string;
   /** Empty while namespaces are off. */
   namespace: string;
@@ -44,27 +56,37 @@ export type NewSandboxValues = {
 };
 
 /**
- * Asks for the name, the image, and the namespace of a new sandbox, and
- * passes them to onCreate, which makes the sandbox and opens its terminal.
- * A name that a sandbox of the namespace has is refused, with a link to its
- * page: the dialog reads the sandboxes of remoteNode when it opens and
- * again before onCreate. While the web terminal cannot open the shell, the
- * dialog gives the command that makes the sandbox on its host instead.
+ * Asks for the name, the image, the namespace, and, while workers have
+ * sandboxes too, the host of a new sandbox, and passes them to onCreate,
+ * which makes the sandbox and opens its terminal. A name that a sandbox of
+ * the namespace on the host has is refused, with a link to its page: the
+ * dialog reads the sandboxes of the host when it opens and again before
+ * onCreate. It shows the defaults with which the host makes the sandbox,
+ * which it reads for each host picked. While the web terminal cannot open
+ * the shell, the dialog gives the command that makes the sandbox on its
+ * host instead.
  */
 export function NewSandboxDialog({
   initial,
   remoteNode,
+  hosts,
+  serverSupported,
   onClose,
   onCreate,
 }: {
   initial: NewSandboxValues;
   remoteNode: string;
+  /** The hosts of the node, the server's first; empty for it alone. */
+  hosts: SandboxHost[];
+  /** Whether Dagu ever starts a sandbox on the host of the server. */
+  serverSupported: boolean | undefined;
   onClose: () => void;
   onCreate: (target: SandboxTarget, image: string) => void;
 }): React.ReactElement {
   const { ts } = useI18n();
   const client = useClient();
   const { enabled: namespacesOn, namespaces } = useNamespaces();
+  const [host, setHost] = React.useState(initial.host);
   const [name, setName] = React.useState(initial.name);
   const [image, setImage] = React.useState(initial.image);
   const [namespace, setNamespace] = React.useState(initial.namespace);
@@ -72,17 +94,37 @@ export function NewSandboxDialog({
   const [checking, setChecking] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const access = useShellAccess(remoteNode, namespace);
-  const query = { params: { query: { remoteNode } } };
-  const list = useQuery('/sandboxes', query, { revalidateOnMount: true });
+  const query = { params: { query: sandboxesQuery(remoteNode, host) } };
+  // Create reads the sandboxes again, and says why a worker did not answer.
+  const list = useQuery(
+    '/sandboxes',
+    query,
+    host
+      ? { revalidateOnMount: true, ...WORKER_HOST_READ }
+      : { revalidateOnMount: true }
+  );
+  const defaults = useQuery(
+    '/sandboxes/settings',
+    query,
+    host ? WORKER_HOST_READ : undefined
+  ).data;
+  const sizes = defaults && newSandboxSizes(defaults);
   const nameHintId = React.useId();
   const nameId = React.useId();
   const imageId = React.useId();
+  const imageHintId = React.useId();
+  const choices = workerHosts(hosts).length > 0 ? hosts : [];
+  const picked = hostOf(hosts, host);
+  // A worker host is named where the command of the shell runs.
+  const workerHost = host ? (picked?.name ?? host) : undefined;
 
   const target: SandboxTarget = {
     remoteNode,
+    host,
     name,
     namespace: namespacesOn ? namespace : '',
     deletedNamespaceId: '',
+    hostNamespaceId: '',
   };
   const invalid = !isSandboxName(name);
   // A name is flagged once it is typed, also where no Create checks it.
@@ -131,7 +173,7 @@ export function NewSandboxDialog({
             <DialogTitle>{ts('New sandbox')}</DialogTitle>
             <DialogDescription>
               {ts(
-                'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in. It keeps the sandbox until a person deletes it.'
+                'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in.'
               )}
             </DialogDescription>
           </DialogHeader>
@@ -185,17 +227,48 @@ export function NewSandboxDialog({
               id={imageId}
               value={image}
               onChange={(e) => setImage(e.target.value)}
-              placeholder="ubuntu:24.04"
+              placeholder={defaults?.defaultImage.value}
               autoComplete="off"
               spellCheck={false}
+              aria-describedby={imageHintId}
               className="font-mono"
             />
-            <p className="text-xs text-muted-foreground">
-              {ts(
-                'Leave it empty for the default image, with Node.js, Python, git, and a C compiler.'
-              )}
+            <p id={imageHintId} className="text-xs text-muted-foreground">
+              {defaults
+                ? ts('Empty for {image}, the default of this host.', {
+                    image: defaults.defaultImage.value,
+                  })
+                : ts('Empty for the default image of the host.')}
             </p>
           </div>
+          {choices.length > 0 && (
+            <div className="space-y-1.5">
+              <Label>{ts('Host')}</Label>
+              <Select
+                value={picked?.id ?? ''}
+                disabled={checking}
+                onValueChange={(id) => {
+                  const choice = choices.find((item) => item.id === id);
+                  if (choice) setHost(hostID(choice));
+                }}
+              >
+                <SelectTrigger aria-label={ts('Host')} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {choices.map((choice) => (
+                    <SelectItem
+                      key={choice.id}
+                      value={choice.id}
+                      disabled={!canMakeOn(choice, serverSupported)}
+                    >
+                      <HostChoice host={choice} />
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           {namespacesOn && (
             <div className="space-y-1.5">
               <Label>{ts('Namespace')}</Label>
@@ -213,10 +286,23 @@ export function NewSandboxDialog({
               </Select>
             </div>
           )}
-          {(access === 'off' || access === 'remote') && (
+          {sizes && (
+            <p className="text-xs text-muted-foreground">
+              {ts(
+                'Its sizes are the defaults of this host: CPUs {cpus}, memory {memory} GiB, disk {disk} GiB.',
+                {
+                  cpus: sizes.cpus,
+                  memory: inGiB(sizes.memory),
+                  disk: inGiB(sizes.disk),
+                }
+              )}
+            </p>
+          )}
+          {access !== null && access !== 'open' && (
             <ShellCommand
               block={access}
               remoteNode={remoteNode}
+              host={workerHost}
               command={shellCommand(
                 invalid ? 'NAME' : name,
                 target.namespace,
@@ -251,5 +337,20 @@ export function NewSandboxDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** A host to pick, with why no sandbox can be made on it now. */
+function HostChoice({ host }: { host: SandboxHost }): React.ReactElement {
+  const { ts } = useI18n();
+  let note = '';
+  if (host.server) note = ts('This server');
+  else if (!host.connected) note = ts('Not connected');
+  else if (!host.ready) note = ts('Cannot run sandboxes');
+  return (
+    <span>
+      {host.name}
+      {note && <span className="text-muted-foreground"> · {note}</span>}
+    </span>
   );
 }

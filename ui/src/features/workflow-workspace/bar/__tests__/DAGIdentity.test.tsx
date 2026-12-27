@@ -5,7 +5,11 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
-import type { ApiDAGDetails } from '../../contracts';
+import type { ApiDAGDetails, DAGPageData } from '../../contracts';
+import {
+  WorkspaceDataContext,
+  type WorkspaceDataValue,
+} from '../../data/context';
 import { DAGIdentity } from '../DAGIdentity';
 
 const mocks = vi.hoisted(() => ({
@@ -24,6 +28,7 @@ vi.mock('@/contexts/AuthContext', () => ({
 }));
 vi.mock('@/hooks/api', () => ({
   useClient: () => ({ PUT: mocks.put, DELETE: mocks.put }),
+  useQuery: () => ({}),
 }));
 vi.mock('@/components/ui/error-modal', () => ({
   useErrorModal: () => ({ showError: vi.fn() }),
@@ -51,6 +56,7 @@ function renderIdentity({
   pinned?: boolean;
   dag?: ApiDAGDetails;
 } = {}) {
+  const dagData = { dag, localDags: [] } as unknown as DAGPageData;
   return render(
     <MemoryRouter initialEntries={[url]}>
       <RemoteNodeProvider remoteNode={remoteNode}>
@@ -58,12 +64,16 @@ function renderIdentity({
           <Route
             path="/dags/:fileName/:tab?"
             element={
-              <DAGIdentity
-                fileName="etl"
-                dag={dag}
-                workspaceName="ops"
-                pinned={pinned}
-              />
+              <WorkspaceDataContext.Provider
+                value={{ dagData } as WorkspaceDataValue}
+              >
+                <DAGIdentity
+                  fileName="etl"
+                  dag={dag}
+                  workspaceName="ops"
+                  pinned={pinned}
+                />
+              </WorkspaceDataContext.Provider>
             }
           />
         </Routes>

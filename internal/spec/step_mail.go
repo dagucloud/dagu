@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
@@ -114,7 +115,7 @@ func validateMailField(name string, kind mailFieldKind, value any) error {
 		if !isString {
 			return fmt.Errorf("with.%s must be a duration such as 24h or 7d", name)
 		}
-		if _, err := ParseDuration(text); err != nil {
+		if _, err := stringutil.ParseDuration(text); err != nil {
 			return fmt.Errorf("with.%s must be a duration such as 24h or 7d", name)
 		}
 	case mailMark:

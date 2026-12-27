@@ -54,8 +54,9 @@ other.
 ## Non-goals
 
 - Changes to `harness.run`.
-- `container` on `agent.run`, and isolation of the agent's process
-  (RFC 039).
+- `container` on `agent.run`. RFC 039 isolates the agent's process: a
+  sandbox changes where the CLI runs, and G1 to G4 hold there as on the
+  host.
 - Chat steps, conversations, and `ask_user`, which both actions take
   (Spec 114).
 - `chat.completion`, DAGs of `type: agent`, and `a2a.send`.
@@ -255,4 +256,5 @@ Phases:
    conversation of an `agent.run` step on its own sign-in also writes the
    only rollout file, so Dagu learns its ID (Spec 114).
 2. Whether `agent.run` takes `container`, which needs the tool bridge and the
-   relay to reach the container, or leaves isolation to RFC 039.
+   relay to reach the container. A sandbox of RFC 039 isolates it now
+   (Spec 117).

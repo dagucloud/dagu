@@ -1,0 +1,11 @@
+working_dir: .
+sandbox:
+  name: conformance-setup
+  image: mirror.gcr.io/library/alpine:3.22
+  setup: |
+    echo began
+    sleep 60
+steps:
+  - id: use
+    timeout_sec: 5
+    run: echo command ran

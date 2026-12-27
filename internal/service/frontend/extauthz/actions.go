@@ -190,6 +190,9 @@ const (
 	ActionSchedulerWrite Action = "scheduler.write"
 	// ActionWorkersRead reads workers and worker invites.
 	ActionWorkersRead Action = "workers.read"
+	// ActionWorkersWatch watches the live screens of workers, which show what
+	// the runs of every namespace display.
+	ActionWorkersWatch Action = "workers.watch"
 	// ActionWorkersWrite invites and removes workers.
 	ActionWorkersWrite Action = "workers.write"
 )

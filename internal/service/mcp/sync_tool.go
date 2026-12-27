@@ -681,7 +681,7 @@ func classifySyncToolError(input syncInput, err error) *syncToolError {
 		return set(syncErrorSyncOff, "Git sync is off for this namespace: an admin sets its repository and turns it on in the git sync settings.")
 	case errors.Is(err, gitsync.ErrPushDisabled):
 		return set(syncErrorPushOff, "Publishing is off: push is disabled in the git sync settings, which an admin changes.")
-	case errors.Is(err, gitsync.ErrPathPullPending):
+	case errors.Is(err, gitsync.ErrPullPending):
 		return set(syncErrorPullPending, err.Error())
 	case errors.Is(err, gitsync.ErrRepoNotCloned):
 		return set(syncErrorPullPending, "Git sync has not pulled the branch yet. Call dagu_sync action=pull, then send the same call again.")

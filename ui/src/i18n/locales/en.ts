@@ -785,6 +785,8 @@ export const baseEnglish = {
   'Failed to approve step': 'Failed to approve step',
   'Failed to reject the run': 'Failed to reject the run',
   'Failed to retry step': 'Failed to retry step',
+  'Failed to complete the human task.': 'Failed to complete the human task.',
+  'Failed to push back the human task.': 'Failed to push back the human task.',
   'Failed to load DAG run details': 'Failed to load DAG run details',
   'Failed to load DAG spec:': 'Failed to load DAG spec:',
   'Failed to load data': 'Failed to load data',
@@ -871,7 +873,6 @@ export const baseEnglish = {
   'Hide events': 'Hide events',
   History: 'History',
   'Connection: {id}': 'Connection: {id}',
-  'Command: {command}': 'Command: {command}',
   'N/A': 'N/A',
   '{key}: {count} item': '{key}: {count} item',
   '{key}: {count} items': '{key}: {count} items',
@@ -884,7 +885,6 @@ export const baseEnglish = {
   '{count} queues': '{count} queues',
   worker: 'worker',
   task: 'task',
-  '({count} up)': '({count} up)',
   '{count} item': '{count} item',
   '{count} items': '{count} items',
   '{count} match shown': '{count} match shown',
@@ -941,6 +941,16 @@ export const baseEnglish = {
     'Inherited rules are not used while this workflow override exists. Add a channel or reset to inherit.',
   'Inline preview is truncated. Use Copy or Download for the full file.':
     'Inline preview is truncated. Use Copy or Download for the full file.',
+  '{count} changed file': '{count} changed file',
+  '{count} changed files': '{count} changed files',
+  'New file': 'New file',
+  'Deleted file': 'Deleted file',
+  'Renamed file': 'Renamed file',
+  'Copied file': 'Copied file',
+  'Binary file': 'Binary file',
+  Executable: 'Executable',
+  'Symbolic link': 'Symbolic link',
+  Submodule: 'Submodule',
   'Inputs:': 'Inputs:',
   'Inspect step': 'Inspect step',
   'Interactive shell connection to local server as':
@@ -1225,6 +1235,18 @@ export const baseEnglish = {
     'No Wiki pages reference this DAG yet.',
   'No Wiki pages yet.': 'No Wiki pages yet.',
   'No workers connected': 'No workers connected',
+  'Late heartbeat': 'Late heartbeat',
+  'Not responding': 'Not responding',
+  Standby: 'Standby',
+  'Older version': 'Older version',
+  'Newer version': 'Newer version',
+  'Default namespace only': 'Default namespace only',
+  Platform: 'Platform',
+  'Last heartbeat': 'Last heartbeat',
+  '{running} of {total}': '{running} of {total}',
+  '{running} of {total} running': '{running} of {total} running',
+  '{count} not responding': '{count} not responding',
+  'Details of {name}': 'Details of {name}',
   'Version not reported': 'Version not reported',
   'older than the server': 'older than the server',
   'gets only default-namespace runs': 'gets only default-namespace runs',
@@ -1951,8 +1973,21 @@ export const baseEnglish = {
   'Retry request accepted': 'Retry request accepted',
   'Only a failed step can be retried while its run is running.':
     'Only a failed step can be retried while its run is running.',
+  'Only a failed step can be set by hand while its run is running.':
+    'Only a failed step can be set by hand while its run is running.',
+  'This router failed to choose its next steps, so it cannot be set by hand while its run is running.':
+    'This router failed to choose its next steps, so it cannot be set by hand while its run is running.',
   'This server runs an older version of Dagu, so the step can be retried once the run ends.':
     'This server runs an older version of Dagu, so the step can be retried once the run ends.',
+  'The outputs of this step could not be loaded.':
+    'The outputs of this step could not be loaded.',
+  'Success publishes these values. They are stored as plain text.':
+    'Success publishes these values. They are stored as plain text.',
+  'Read by {readers}': 'Read by {readers}',
+  'Read by {readers}. No value yet.':
+    'Read by {readers}. No value yet.',
+  'The stored value is kept': 'The stored value is kept',
+  'workflow outputs': 'workflow outputs',
   'The steps that this failure blocked run after it.':
     'The steps that this failure blocked run after it.',
   'This retry is no longer available. Close this dialog and check the run.':
@@ -1963,6 +1998,16 @@ export const baseEnglish = {
   'Retry: {step}': 'Retry: {step}',
   'Retry this step?': 'Retry this step?',
   'Retrying...': 'Retrying...',
+  Hold: 'Hold',
+  Release: 'Release',
+  'On hold': 'On hold',
+  'Hold set': 'Hold set',
+  'On hold by {name}': 'On hold by {name}',
+  'Hold set by {name}': 'Hold set by {name}',
+  'The step does not start until it is released. Other steps go on.':
+    'The step does not start until it is released. Other steps go on.',
+  'The step can start again.': 'The step can start again.',
+  'Failed to change the hold': 'Failed to change the hold',
   'Reuse previous output': 'Reuse previous output',
   Revert: 'Revert',
   'Revert to last saved version': 'Revert to last saved version',
@@ -3367,8 +3412,8 @@ export const baseEnglish = {
   'Remote MCP status unavailable': 'Remote MCP status unavailable',
   Access: 'Access',
   Approvals: 'Approvals',
-  'Let MCP calls complete human tasks. Needs the Operator or Developer role.':
-    'Let MCP calls complete human tasks. Needs the Operator or Developer role.',
+  'Let MCP calls complete human tasks, release held steps, and set step status. Needs the Operator or Developer role.':
+    'Let MCP calls complete human tasks, release held steps, and set step status. Needs the Operator or Developer role.',
   On: 'On',
   'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.':
     'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.',
@@ -3442,6 +3487,27 @@ export const baseEnglish = {
   'Update available: v{current} → {latest} {guideLink} · {updateNow}':
     'Update available: v{current} → {latest} {guideLink} · {updateNow}',
   'Update now': 'Update now',
+  'Checking for updates…': 'Checking for updates…',
+  'Downloading Dagu Desktop {version}': 'Downloading Dagu Desktop {version}',
+  'Download progress': 'Download progress',
+  'Dagu Desktop {version} is ready': 'Dagu Desktop {version} is ready',
+  'Restart to update. Runs in progress keep running.':
+    'Restart to update. Runs in progress keep running.',
+  'Restart to update': 'Restart to update',
+  Later: 'Later',
+  "What's new": "What's new",
+  'Discard and restart': 'Discard and restart',
+  'This page has unsaved changes. The restart discards them.':
+    'This page has unsaved changes. The restart discards them.',
+  'Installing Dagu Desktop {version}…': 'Installing Dagu Desktop {version}…',
+  'Dagu Desktop restarts by itself when it is done.':
+    'Dagu Desktop restarts by itself when it is done.',
+  'Dagu Desktop is up to date': 'Dagu Desktop is up to date',
+  'Version {version}': 'Version {version}',
+  'Dagu Desktop was not updated': 'Dagu Desktop was not updated',
+  'Dagu Desktop was updated to {version}':
+    'Dagu Desktop was updated to {version}',
+  Hide: 'Hide',
   'The update did not start: {error}': 'The update did not start: {error}',
   'Update Dagu': 'Update Dagu',
   'Dagu downloads {latest}, verifies its checksum, replaces its binary, and restarts. The restart also ends runs in progress.':

@@ -1,7 +1,6 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { NodeStatus } from '@/api/v1/schema';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import {
   ChatHistoryTab,
@@ -14,6 +13,7 @@ import {
 import { useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
+import { isUnstartedNodeStatus } from '@/lib/status-utils';
 import type { ApiDAGRunDetails, ApiNode } from '../contracts';
 import { useWorkspaceData } from '../data/context';
 import { StepDeclared } from './StepDeclared';
@@ -97,7 +97,7 @@ function StepChat({
   const { ts } = useI18n();
   const { refresh } = useWorkspaceData('StepChat');
   if (!holder || !node || !hasChatHistory(node)) return null;
-  if (node.status === NodeStatus.NotStarted && !node.chat?.messagePending) {
+  if (isUnstartedNodeStatus(node.status) && !node.chat?.messagePending) {
     return null;
   }
   return (

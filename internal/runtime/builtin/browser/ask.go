@@ -78,7 +78,7 @@ func (r *run) awaitAnswer(interaction ir.AgentInteraction) {
 	usage := r.bridge.totals()
 	r.exec.updateSession(func(s *ir.AgentSession) {
 		s.State = ir.AgentSessionWaiting
-		// The step resumes in a new process, which counts on from here.
+		// The step that goes on with the answer counts on from here.
 		s.Usage = ir.AgentUsage{InputTokens: int64(usage.Input), OutputTokens: int64(usage.Output), TotalTokens: int64(usage.total())}
 		s.Interactions = append(s.Interactions, interaction)
 	})

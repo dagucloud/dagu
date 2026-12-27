@@ -12,10 +12,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/cmn/workbook"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -569,7 +569,7 @@ func validateWriterConfig(operation string, cfg *config) error {
 		return fmt.Errorf("%w: style must be table or none", errConfig)
 	}
 	if strings.TrimSpace(cfg.WaitForUnlock) != "" {
-		wait, err := spec.ParseDuration(cfg.WaitForUnlock)
+		wait, err := stringutil.ParseDuration(cfg.WaitForUnlock)
 		if err != nil || wait < 0 {
 			return fmt.Errorf("%w: wait_for_unlock must be a duration such as 30s or 5m", errConfig)
 		}

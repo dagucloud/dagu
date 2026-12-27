@@ -37,6 +37,8 @@ import (
 //	each heartbeat ──▶ recheckStream: lost access ends the namespace topics,
 //	                   lost credentials close the stream
 //
+// The check of the credentials also runs while namespaces are off.
+//
 // The default namespace's topics have the empty scope, which the server's own
 // file and run-event wakes serve.
 
@@ -279,9 +281,9 @@ func (srv *Server) watchMCPTopic(target *apiv1.API, topic string) (*sse.TopicWat
 }
 
 // recheckStream checks that the stream of ctx still authenticates its
-// caller, and that the caller may still read the stream's namespace. An error
-// tells the caller that its access ended and how to regain it; a failure to
-// read the access is left to the next check.
+// caller, and, while namespaces are on, that the caller may still read the
+// stream's namespace. An error tells the caller that its access ended and how
+// to regain it; a failure to read the access is left to the next check.
 func (srv *Server) recheckStream(ctx context.Context) error {
 	caller, ok := ctx.Value(streamCallerKey{}).(*streamCaller)
 	if !ok {

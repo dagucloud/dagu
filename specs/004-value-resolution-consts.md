@@ -1,8 +1,4 @@
-# Spec: Value Resolution Consts
-
-## Status
-
-Implemented.
+# Spec 004: Value Resolution Consts
 
 ## Scope
 

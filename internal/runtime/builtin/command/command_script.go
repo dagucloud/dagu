@@ -97,8 +97,9 @@ func writeScript(script, command string, shell []string, userSpecifiedShell bool
 		return "", fmt.Errorf("failed to sync script file: %w", err)
 	}
 
-	// Add execute permissions to the script file
-	if err = os.Chmod(file.Name(), 0750); err != nil { // nolint: gosec
+	// Add execute permissions to the script file, for its owner alone: the
+	// script can hold the values of secrets.
+	if err = os.Chmod(file.Name(), 0o700); err != nil { // nolint: gosec
 		cleanup()
 		return "", fmt.Errorf("failed to set execute permissions on script file: %w", err)
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
 )
 
 // SandboxOwner returns the command that owns a sandbox for the steps that
@@ -16,7 +17,7 @@ import (
 // and reads one line from stdout, so it loads no Dagu configuration.
 func SandboxOwner() *cobra.Command {
 	return &cobra.Command{
-		Use:           owner.OwnerCommand,
+		Use:           ownerwire.Command,
 		Short:         "Own a sandbox for the steps that use it",
 		Hidden:        true,
 		Args:          cobra.NoArgs,

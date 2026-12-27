@@ -164,12 +164,11 @@ export function useNavigationSections(): {
           icon: <FileText size={16} />,
         },
         // The server serves the sandboxes of its own host.
-        config.sandboxEnabled === true &&
-          remoteNode === 'local' && {
-            to: '/sandboxes',
-            text: t('navigation.sandboxes'),
-            icon: <Box size={16} />,
-          },
+        remoteNode === 'local' && {
+          to: '/sandboxes',
+          text: t('navigation.sandboxes'),
+          icon: <Box size={16} />,
+        },
         canAccessGitSync && {
           to: '/git-sync',
           text: t('navigation.gitSync'),

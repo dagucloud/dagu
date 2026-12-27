@@ -95,6 +95,28 @@ describe('buildActionCatalog', () => {
     expect(byName.get('http.request')?.source).toBe('builtin');
   });
 
+  // Spec 117: only the entry of an action that the answer names gets the
+  // sandbox, also beside a custom action named like a key of every object.
+  it('gives the template of an action the sandbox of its new step', () => {
+    const sandboxed = buildActionCatalog(
+      schemaSample,
+      [...custom, { name: 'constructor', inputSchema: { type: 'object' } }],
+      { sandboxes: { 'http.request': { name: 'daily-report' } } }
+    );
+    expect(
+      sandboxed.filter((entry) => entry.template.sandbox !== undefined)
+    ).toEqual([
+      {
+        ...byName.get('http.request'),
+        template: {
+          action: 'http.request',
+          with: { method: 'GET', url: 'https://example.com' },
+          sandbox: { name: 'daily-report' },
+        },
+      },
+    ]);
+  });
+
   describe.skipIf(!realSchema)('with the DAG schema', () => {
     const real = realSchema ? buildActionCatalog(realSchema, []) : [];
     const names = new Set(real.map((entry) => entry.name));

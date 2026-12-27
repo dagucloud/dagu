@@ -60,8 +60,10 @@ type NodeState struct {
 	// Epoch is the number of the node's execution in the attempt once the node
 	// ran again on request, and 0 before.
 	Epoch int
-	// RetryQueued reports that the failed node waits to run again.
+	// RetryQueued reports that the node has ended and waits to run again.
 	RetryQueued bool
+	// Hold keeps the node from starting until a person releases or retries it.
+	Hold *ir.StepHold
 	// RetriedAt is the time when the node was retried last time.
 	RetriedAt time.Time
 	// DoneCount is the number of times the node was executed.
@@ -88,7 +90,8 @@ type NodeState struct {
 	// Error is the error that the executor encountered.
 	Error error
 	// Unsettled records that Error came from an attempt that may have changed
-	// something outside Dagu without confirming it.
+	// something outside Dagu without confirming it, or whose child run a person
+	// rejected.
 	Unsettled bool
 	// PreconditionResults records the latest precondition evaluation.
 	PreconditionResults []ir.ConditionResult
@@ -190,6 +193,9 @@ type NodeState struct {
 	// PushBackPreviousStdout stores the stdout log path from the execution that
 	// was reset by the latest push-back.
 	PushBackPreviousStdout string
+	// ReplacedSubRuns tells that a push-back made the step start its child runs
+	// over, and which ones it had before.
+	ReplacedSubRuns *ir.ReplacedSubRuns
 	// Chat is the state of a chat step between its turns.
 	Chat *ir.NodeChat
 }
@@ -451,6 +457,13 @@ func (d *Data) State() NodeState {
 	defer d.mu.RUnlock()
 
 	return d.inner.State
+}
+
+func (d *Data) setState(state NodeState) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.State = state
 }
 
 func (d *Data) Status() ir.NodeStatus {
@@ -955,32 +968,35 @@ func (d *Data) SetWorkingDir(workingDir string) {
 }
 
 // ClearState resets the step for another execution. It keeps what the
-// step's earlier attempts spent on models, which the run still spent.
+// step's earlier attempts spent on models, which the run still spent, and
+// the child runs that push-backs replaced.
 func (d *Data) ClearState(s ir.Step) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	d.inner.State = NodeState{ModelUsage: d.inner.State.ModelUsage}
+	d.inner.State = NodeState{ModelUsage: d.inner.State.ModelUsage, ReplacedSubRuns: d.inner.State.ReplacedSubRuns}
 
 	// Reset the state of the step
 	d.inner.Step = s
 }
 
 // clearStateForRetry resets the step for another execution but keeps its
-// push-back context. A retry re-runs the step within the same push-back cycle,
-// so the reviewer feedback still applies. What the earlier attempts spent on
-// models stays, as the run still spent it, and a step with nodes keeps the
-// records of the nodes it ran on.
+// push-back context and its hold. A retry re-runs the step within the same
+// push-back cycle, so the reviewer feedback still applies. What the earlier
+// attempts spent on models stays, as the run still spent it, and a step with
+// nodes keeps the records of the nodes it ran on.
 func (d *Data) clearStateForRetry(s ir.Step) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
 	previous := d.inner.State
 	d.inner.State = NodeState{
+		Hold:                   previous.Hold,
 		ApprovalIteration:      previous.ApprovalIteration,
 		PushBackInputs:         previous.PushBackInputs,
 		PushBackHistory:        previous.PushBackHistory,
 		PushBackPreviousStdout: previous.PushBackPreviousStdout,
+		ReplacedSubRuns:        previous.ReplacedSubRuns,
 		ModelUsage:             previous.ModelUsage,
 		RetryNodeRunsDir:       nodeRunsToRetry(d.inner.Step, previous),
 		Chat:                   chatToRetry(previous.Chat),
@@ -1011,6 +1027,12 @@ func (d *Data) endConversation(at time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.inner.State.Chat = &ir.NodeChat{EndedAt: stringutil.FormatTime(at)}
+}
+
+func (d *Data) setHold(hold *ir.StepHold) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.Hold = hold
 }
 
 func (d *Data) setEpoch(epoch int) {

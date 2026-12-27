@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 )
@@ -52,7 +53,8 @@ func (r *envResolver) CheckCapability(secretref.Ref) CheckCapability {
 
 // Resolve fetches the secret value from the environment.
 // It first checks the context-provided EnvScope (for DAG-level env vars),
-// then falls back to the global OS environment.
+// then falls back to the global OS environment, except for the credentials of
+// Dagu and its internal variables.
 func (r *envResolver) Resolve(ctx context.Context, ref secretref.Ref) (string, error) {
 	// First check context-provided env vars (DAG env: field, .env files)
 	if scope := cmnvalue.GetEnvScope(ctx); scope != nil {
@@ -61,38 +63,27 @@ func (r *envResolver) Resolve(ctx context.Context, ref secretref.Ref) (string, e
 		}
 	}
 
+	// The DAG chose the key, and no field of a DAG reads a credential of Dagu.
+	if config.IsCredentialEnv(ref.Key) {
+		return "", fmt.Errorf("environment variable %q is a credential of Dagu, which no DAG can read", ref.Key)
+	}
+
 	// Check for value pre-resolved by parent process.
 	if value, exists := os.LookupEnv(PresolvedEnvPrefix + ref.Key); exists {
 		return value, nil
 	}
 
 	// Fall back to global OS environment
-	value, exists := os.LookupEnv(ref.Key)
+	value, exists := cmnvalue.LookupProcessEnv(ref.Key)
 	if !exists {
 		return "", fmt.Errorf("environment variable %q is not set", ref.Key)
 	}
 	return value, nil
 }
 
-// CheckAccessibility verifies the environment variable exists without reading its value.
-// It first checks the context-provided EnvScope, then falls back to the global OS environment.
+// CheckAccessibility verifies that Resolve finds the environment variable,
+// without returning its value.
 func (r *envResolver) CheckAccessibility(ctx context.Context, ref secretref.Ref) error {
-	// First check context-provided env vars (DAG env: field, .env files)
-	if scope := cmnvalue.GetEnvScope(ctx); scope != nil {
-		if _, exists := scope.Get(ref.Key); exists {
-			return nil
-		}
-	}
-
-	// Check for value pre-resolved by parent process.
-	if _, exists := os.LookupEnv(PresolvedEnvPrefix + ref.Key); exists {
-		return nil
-	}
-
-	// Fall back to global OS environment
-	_, exists := os.LookupEnv(ref.Key)
-	if !exists {
-		return fmt.Errorf("environment variable %q is not set", ref.Key)
-	}
-	return nil
+	_, err := r.Resolve(ctx, ref)
+	return err
 }

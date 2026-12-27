@@ -38,6 +38,20 @@ func TestLoadConfigFailsClearlyForMissingHostEnvInVolumeSource(t *testing.T) {
 	require.Contains(t, err.Error(), "DAGU_TEST_MISSING_CODEX_HOME")
 }
 
+// Docker shows the source of a volume, so it must not hold a credential of the
+// Dagu process.
+func TestLoadConfigRefusesCredentialInVolumeSource(t *testing.T) {
+	t.Setenv("DAGU_PEER_TOKEN", "server-credential")
+
+	_, err := dockerruntime.LoadConfig("", ir.Container{
+		Image:   "alpine",
+		Volumes: []string{"./${DAGU_PEER_TOKEN}:/data"},
+	}, nil)
+
+	require.ErrorContains(t, err, "DAGU_PEER_TOKEN")
+	require.NotContains(t, err.Error(), "server-credential")
+}
+
 func TestLoadConfigPreservesExpandedNamedVolume(t *testing.T) {
 	t.Setenv("DAGU_TEST_VOLUME_NAME", "dagu-cache")
 

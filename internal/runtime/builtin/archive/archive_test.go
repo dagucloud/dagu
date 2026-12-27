@@ -11,8 +11,10 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -118,6 +120,68 @@ func TestExtractFileWithSetuidBit(t *testing.T) {
 	}
 }
 
+func TestRunCreateZipCompresses(t *testing.T) {
+	t.Parallel()
+
+	content := strings.Repeat("2026-12-25 INFO request served\n", 1000)
+	for _, tt := range []struct {
+		name   string
+		config map[string]any
+		method uint16
+	}{
+		{name: "Default", method: zip.Deflate},
+		{name: "Level", config: map[string]any{"compression_level": 9}, method: zip.Deflate},
+		{name: "LevelZeroStores", config: map[string]any{"compression_level": 0}, method: zip.Store},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			tempDir := t.TempDir()
+			source := filepath.Join(tempDir, "app.log")
+			if err := os.WriteFile(source, []byte(content), 0o600); err != nil {
+				t.Fatalf("write source: %v", err)
+			}
+			destination := filepath.Join(tempDir, "logs.zip")
+			config := map[string]any{"source": source, "destination": destination}
+			maps.Copy(config, tt.config)
+
+			exec, err := newExecutor(context.Background(), ir.Step{
+				Name:           "create-zip",
+				Commands:       []ir.CommandEntry{{Command: opCreate}},
+				ExecutorConfig: ir.ExecutorConfig{Type: executorType, Config: config},
+			})
+			if err != nil {
+				t.Fatalf("newExecutor: %v", err)
+			}
+			exec.SetStdout(io.Discard)
+			if err := exec.Run(context.Background()); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+
+			reader, err := zip.OpenReader(destination)
+			if err != nil {
+				t.Fatalf("open zip: %v", err)
+			}
+			defer func() { _ = reader.Close() }()
+			if len(reader.File) != 1 {
+				t.Fatalf("zip has %d entries, want 1", len(reader.File))
+			}
+			file := reader.File[0]
+			if file.Method != tt.method {
+				t.Errorf("method = %d, want %d (%d of %d bytes)", file.Method, tt.method, file.CompressedSize64, file.UncompressedSize64)
+			}
+			entry, err := file.Open()
+			if err != nil {
+				t.Fatalf("open entry: %v", err)
+			}
+			defer func() { _ = entry.Close() }()
+			if got, err := io.ReadAll(entry); err != nil || string(got) != content {
+				t.Errorf("entry has %d bytes (%v), want the %d of the source", len(got), err, len(content))
+			}
+		})
+	}
+}
+
 func TestRunCreateTarGzAndList(t *testing.T) {
 	t.Parallel()
 
@@ -210,6 +274,43 @@ func TestRunCreateTarGzAndList(t *testing.T) {
 	}
 	if listRes.TotalFiles == 0 {
 		t.Fatalf("expected list entries, got zero")
+	}
+}
+
+func TestRunCreateFailsWhenArchiveWriteFails(t *testing.T) {
+	t.Parallel()
+
+	if _, err := os.Stat("/dev/full"); err != nil {
+		t.Skip("/dev/full is not available")
+	}
+	for _, format := range []string{"zip", "tar", "tar.gz"} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+
+			source := filepath.Join(t.TempDir(), "a.txt")
+			if err := os.WriteFile(source, []byte("alpha"), 0o600); err != nil {
+				t.Fatalf("write source: %v", err)
+			}
+			exec, err := newExecutor(context.Background(), ir.Step{
+				Name:     "create",
+				Commands: []ir.CommandEntry{{Command: opCreate}},
+				ExecutorConfig: ir.ExecutorConfig{
+					Type: executorType,
+					Config: map[string]any{
+						"source":      source,
+						"destination": "/dev/full",
+						"format":      format,
+					},
+				},
+			})
+			if err != nil {
+				t.Fatalf("newExecutor: %v", err)
+			}
+			exec.SetStdout(io.Discard)
+			if err := exec.Run(context.Background()); !errors.Is(err, ErrCreate) && !errors.Is(err, ErrDestination) {
+				t.Fatalf("Run error = %v, want ErrCreate or ErrDestination", err)
+			}
+		})
 	}
 }
 
@@ -486,4 +587,42 @@ func TestExtractStripCleansNames(t *testing.T) {
 	requireContent(t, filepath.Join(dest, "one.txt"), "one")
 	requireContent(t, filepath.Join(dest, "two.txt"), "two")
 	requireContent(t, filepath.Join(dest, "three.txt"), "three")
+}
+
+// The filters select archive entries even when the directory they match
+// is absent from the extracted path.
+func TestExtractFiltersArchivePaths(t *testing.T) {
+	t.Parallel()
+
+	for _, format := range testArchiveFormats {
+		for _, tc := range []struct {
+			name string
+			opts map[string]any
+			want string
+		}{
+			{"Strip", map[string]any{"strip_components": 1, "include": []string{"release/**/*.txt"}}, "docs/readme.txt"},
+			{"Flatten", map[string]any{"preserve_paths": false, "exclude": []string{"drafts/**"}}, "readme.txt"},
+		} {
+			t.Run(format+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				dir := t.TempDir()
+				source := filepath.Join(dir, "bundle."+format)
+				dest := filepath.Join(dir, "out")
+				writeTestArchive(t, source, format, []archiveEntry{
+					{name: "./release/docs/readme.txt", body: "published"},
+					{name: "drafts/docs/notes.txt", body: "draft"},
+				})
+
+				result, err := extractTestArchiveWith(t, source, dest, tc.opts)
+				if err != nil {
+					t.Fatalf("extract: %v", err)
+				}
+				if result.FilesExtracted != 1 || result.FilesSkipped != 1 {
+					t.Fatalf("extracted %d, skipped %d, want 1 each", result.FilesExtracted, result.FilesSkipped)
+				}
+				requireContent(t, filepath.Join(dest, tc.want), "published")
+			})
+		}
+	}
 }

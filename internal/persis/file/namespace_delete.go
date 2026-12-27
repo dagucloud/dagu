@@ -77,6 +77,9 @@ type DeleteNamespaceOptions struct {
 	// the delete deletes, also when the delete then fails. It runs while
 	// GrantsLock is held.
 	ServiceAccountDeleted func(account auth.ServiceAccount)
+	// DeleteSignIns, when set, deletes the sign-ins of agent CLIs that p
+	// keeps on this host. It succeeds when p has none.
+	DeleteSignIns func(ctx context.Context, p namespace.Namespace) error
 }
 
 // NamespaceWiki is the part of the default wiki directory and its stores
@@ -495,6 +498,11 @@ func removeNamespace(
 	}
 	if err := held(); err != nil {
 		return err
+	}
+	if opts.DeleteSignIns != nil {
+		if err := opts.DeleteSignIns(ctx, p); err != nil {
+			return fmt.Errorf("delete the sign-ins of namespace %s: %w", p.Name, err)
+		}
 	}
 	if err := removeGrants(ctx, server, p.ID, opts); err != nil {
 		return err

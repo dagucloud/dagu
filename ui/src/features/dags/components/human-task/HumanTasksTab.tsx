@@ -3,6 +3,7 @@
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { useErrorModal } from '@/components/ui/error-modal';
 import { Markdown } from '@/components/ui/markdown';
 import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
@@ -152,7 +153,11 @@ function ActionBar({
     <div
       className={cn(
         'sticky bottom-0 z-10 space-y-2 border-t border-border py-2',
-        bare ? 'bg-card' : '-mx-4 bg-surface px-4'
+        // A bare host pads its content, which would show in the padding
+        // below the bar.
+        bare
+          ? "bg-card after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-card after:content-['']"
+          : '-mx-4 bg-surface px-4'
       )}
     >
       {error && <TaskError message={error} />}
@@ -175,32 +180,26 @@ function HumanTaskCard({
   node,
   dagRun,
   canExecute,
-  runWaiting,
+  takesDecisions,
   bare,
   onChanged,
 }: {
   node: HumanTaskNode;
   dagRun: DAGRunDetails;
   canExecute: boolean;
-  runWaiting: boolean;
+  takesDecisions: boolean;
   bare?: boolean;
   onChanged: () => void;
 }) {
   const client = useClient();
   const remoteNode = useRemoteNode();
   const { ts } = useI18n();
+  const { showError } = useErrorModal();
   const [mode, setMode] = React.useState<CardMode>('complete');
   const [formData, setFormData] = React.useState<FormData>({});
   const [feedbackData, setFeedbackData] = React.useState<FormData>({});
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  // A completion rejected while the run was executing no longer applies once
-  // the run is waiting again.
-  React.useEffect(() => {
-    if (runWaiting) {
-      setError(null);
-    }
-  }, [runWaiting]);
   const task = node.step.humanTask!;
   const iteration = node.approvalIteration ?? 0;
   const pushBack = task.pushBack;
@@ -221,7 +220,7 @@ function HumanTaskCard({
   const hasFeedbackForm =
     !!feedbackSchema && Object.keys(feedbackSchema).length > 0;
   const actionsDisabled =
-    !canExecute || !runWaiting || submitting || !node.step.id;
+    !canExecute || !takesDecisions || submitting || !node.step.id;
   const uiSchema = useTaskFormUiSchema(schema);
   const feedbackUiSchema = useTaskFormUiSchema(feedbackSchema);
   const stepKey = node.step.id ?? node.step.name;
@@ -230,7 +229,9 @@ function HumanTaskCard({
   const send = async (
     input: FormData,
     fallback: string,
-    request: (stepId: string) => Promise<{ error?: unknown }>
+    request: (
+      stepId: string
+    ) => Promise<{ error?: unknown; response?: Response }>
   ) => {
     if (!node.step.id || submitting) return;
     if (hasUnsafeInteger(input)) {
@@ -240,8 +241,11 @@ function HumanTaskCard({
     setSubmitting(true);
     setError(null);
     try {
-      const { error: requestError } = await request(node.step.id);
-      if (requestError) {
+      const { error: requestError, response } = await request(node.step.id);
+      if (requestError && response?.status === 409) {
+        // The task has moved on: the refresh can take the card and its error away.
+        showError(ts(fallback), errorMessage(requestError, fallback));
+      } else if (requestError) {
         setError(errorMessage(requestError, fallback));
       }
     } catch (requestError) {
@@ -252,19 +256,19 @@ function HumanTaskCard({
     }
   };
 
+  // The expected iteration makes a stale page fail instead of deciding a task
+  // that already reopened.
   const complete = (input: FormData) =>
     send(input, 'Failed to complete the human task.', (stepId) =>
       client.POST('/dag-runs/{name}/{dagRunId}/human-tasks/{stepId}/complete', {
         params: {
           path: { name: dagRun.name, dagRunId: dagRun.dagRunId, stepId },
-          query: { remoteNode },
+          query: { remoteNode, expectedIteration: iteration },
         },
         body: input,
       })
     );
 
-  // The expected iteration makes a stale page fail instead of pushing back a
-  // task that already reopened.
   const requestChanges = (input: FormData) =>
     send(input, 'Failed to push back the human task.', (stepId) =>
       client.POST(
@@ -594,7 +598,8 @@ export function HumanTasksTab({
   bare,
 }: HumanTasksTabProps) {
   const canExecute = useCanExecuteForWorkspace(dagRun.workspace);
-  const { isWaiting, waitingHumanTaskNodes } = getManualActionState(dagRun);
+  const { takesDecisions, waitingHumanTaskNodes } =
+    getManualActionState(dagRun);
   const waitingTasks =
     stepName === undefined
       ? waitingHumanTaskNodes
@@ -616,7 +621,7 @@ export function HumanTasksTab({
         <HumanTaskResumeAlert dagRun={dagRun} onChanged={onChanged} />
       )}
 
-      {!isWaiting && waitingTasks.length > 0 && (
+      {!takesDecisions && waitingTasks.length > 0 && (
         <Alert variant="info">
           <Info className="h-4 w-4" />
           <AlertDescription>
@@ -635,7 +640,7 @@ export function HumanTasksTab({
           node={node}
           dagRun={dagRun}
           canExecute={canExecute}
-          runWaiting={isWaiting}
+          takesDecisions={takesDecisions}
           bare={bare}
           onChanged={onChanged}
         />

@@ -438,7 +438,7 @@ func foreachItemBucket(status ir.NodeStatus) api.ForeachItemStatusFilter {
 		return api.ForeachItemStatusFilterAborted
 	case ir.NodeRunning, ir.NodeRetrying:
 		return api.ForeachItemStatusFilterRunning
-	case ir.NodeNotStarted, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeWaiting, ir.NodeRejected:
+	case ir.NodeNotStarted, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeWaiting, ir.NodeOnHold, ir.NodeRejected:
 		return api.ForeachItemStatusFilterNotStarted
 	}
 	return api.ForeachItemStatusFilterNotStarted
@@ -466,7 +466,7 @@ func foreachItemRank(status api.NodeStatus) int {
 		return 0
 	case ir.NodeRunning, ir.NodeRetrying:
 		return 1
-	case ir.NodeNotStarted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeWaiting, ir.NodeRejected:
+	case ir.NodeNotStarted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeWaiting, ir.NodeOnHold, ir.NodeRejected:
 		return 2
 	}
 	return 2

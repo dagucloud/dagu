@@ -8,7 +8,11 @@ import {
   NodeStatusLabel,
   Status,
 } from '@/api/v1/schema';
-import { canChangeStepStatus, canRetryStep } from '../stepStatusGate';
+import {
+  canChangeStepStatus,
+  canRetryStep,
+  stepHoldAction,
+} from '../stepStatusGate';
 
 type Node = components['schemas']['Node'];
 
@@ -52,6 +56,24 @@ describe('canChangeStepStatus', () => {
     } else {
       expect(gate.reason).toEqual(expect.any(String));
     }
+  });
+
+  it('allows a failed step of a running run unless the server tells why not', () => {
+    const run = { status: Status.Running };
+    const failed = { ...node(NodeStatus.Failed), failureId: 'attempt.1' };
+    const retryRefusal = 'Later step "report" already used this result.';
+
+    expect(canChangeStepStatus(run, failed, { runDags: true })).toEqual({
+      ok: true,
+    });
+    expect(
+      canChangeStepStatus(run, { ...failed, retryRefusal }, { runDags: true })
+    ).toEqual({ ok: false, reason: retryRefusal });
+    const router = { ...failed.step, router: { value: 'x', routes: [] } };
+    expect(
+      canChangeStepStatus(run, { ...failed, step: router }, { runDags: true })
+        .reason
+    ).toContain('This router failed to choose its next steps');
   });
 
   // parity:chg-history-status-gate
@@ -180,5 +202,37 @@ describe('canRetryStep', () => {
     );
     expect(gate.disabled).toBe(true);
     expect(gate.reason).toContain('cannot be retried');
+  });
+});
+
+describe('stepHoldAction', () => {
+  const hold = { by: 'alice', at: '2026-01-01T00:00:00Z' };
+  const next = node(NodeStatus.NotStarted);
+  const of = (
+    n: Node,
+    run: Partial<components['schemas']['DAGRunDetails']> = {},
+    runDags = true
+  ) =>
+    stepHoldAction({ status: Status.Running, nodes: [n], ...run }, n, {
+      runDags,
+    });
+
+  it('holds a step that has not started and releases a held one', () => {
+    expect(of(next)).toBe('hold');
+    expect(of(next, { status: Status.Waiting })).toBe('hold');
+    expect(of({ ...next, hold })).toBe('release');
+    expect(of({ ...node(NodeStatus.OnHold), hold })).toBe('release');
+    const ofChild = { rootDAGRunId: 'root', dagRunId: 'child' };
+    expect(of(next, { workerId: 'worker-1', ...ofChild })).toBe('hold');
+  });
+
+  it('offers nothing where the server refuses', () => {
+    expect(of(node(NodeStatus.Running))).toBeUndefined();
+    expect(of(node(NodeStatus.Waiting))).toBeUndefined();
+    expect(of(next, { status: Status.Success })).toBeUndefined();
+    expect(of(next, { nodes: [] })).toBeUndefined();
+    const agent = { ...next, step: { name: '__agent__' } };
+    expect(of(next, { nodes: [agent, next] })).toBeUndefined();
+    expect(of(next, {}, false)).toBeUndefined();
   });
 });

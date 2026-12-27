@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   routes: {} as Record<string, Handler>,
   bodies: {} as Record<string, unknown[]>,
   isAdmin: false,
+  canWrite: true,
 }));
 
 function call(method: string) {
@@ -89,7 +90,7 @@ vi.mock('@/hooks/api', async () => {
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ user: { role: UserRole.manager } }),
   useIsAdmin: () => mocks.isAdmin,
-  useCanWriteForWorkspace: () => true,
+  useCanWriteForWorkspace: () => mocks.canWrite,
   useCanExecuteForWorkspace: () => true,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
@@ -233,6 +234,7 @@ beforeEach(() => {
   };
   mocks.bodies = {};
   mocks.isAdmin = false;
+  mocks.canWrite = true;
 });
 
 describe('identity connection wizard', () => {
@@ -267,6 +269,19 @@ describe('identity connection wizard', () => {
     expect(
       await screen.findByRole('heading', { name: 'Trust this server' })
     ).toBeVisible();
+  });
+
+  it('offers no identity connection to someone who cannot change DAGs', async () => {
+    const user = userEvent.setup();
+    mocks.canWrite = false;
+    renderAt('/connections?workspace=ops');
+    await user.click(
+      await screen.findByRole('button', { name: 'New connection' })
+    );
+    const dialog = within(await screen.findByRole('dialog'));
+    const aws = dialog.getByRole('button', { name: /AWS/ });
+    expect(aws).toBeDisabled();
+    expect(aws).toHaveTextContent('Needs permission to change DAGs.');
   });
 
   it('asks first for what the provider needs, with an example', async () => {

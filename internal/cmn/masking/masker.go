@@ -71,7 +71,8 @@ type span struct {
 
 // NewMasker creates a masker from sourced environment variables. Each value
 // is masked as written and as it appears inside a JSON or Go string, so a
-// secret that escaping rewrites is still hidden in quoted text.
+// secret that escaping rewrites is still hidden in quoted text. Line breaks at
+// the end of a value are not masked, and the value is found without them.
 func NewMasker(sources SourcedEnvVars) *Masker {
 	values := make([]string, 0, len(sources.Secrets))
 	for _, env := range sources.Secrets {
@@ -120,12 +121,16 @@ func (m *Masker) Remove(values ...string) {
 	}
 }
 
-// maskForms returns the distinct forms of values to mask: each as written
-// and as it appears inside a quoted string. Empty values are skipped.
+// maskForms returns the distinct forms of values to mask: each without the line
+// breaks at its end, as written and as it appears inside a quoted string.
+// Values with nothing else are skipped.
 func maskForms(values []string) []string {
 	seen := make(map[string]bool)
 	forms := make([]string, 0, len(values))
 	for _, val := range values {
+		// A file often ends with a line break that the secret does not have,
+		// and programs drop it, as $(...) in a shell does.
+		val = strings.TrimRight(val, "\r\n")
 		// An empty value would mask between every character.
 		if val == "" {
 			continue

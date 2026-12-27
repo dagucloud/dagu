@@ -263,6 +263,9 @@ func WithTargetNodes(names []string) TaskOption {
 func WithRetryPath(path dagrun.RetryPath) TaskOption {
 	return func(task *dispatch.DispatchTask) {
 		task.RetryPath = path.Encode()
+		if path.Live && !path.ContinuesRuns() {
+			task.LiveRetry, task.LiveRetryActor = true, path.Actor
+		}
 	}
 }
 

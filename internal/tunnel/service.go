@@ -6,6 +6,7 @@ package tunnel
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sync"
@@ -17,11 +18,6 @@ import (
 type Config struct {
 	Enabled   bool
 	Tailscale TailscaleConfig
-
-	// Security options
-	AllowTerminal bool
-	AllowedIPs    []string
-	RateLimiting  RateLimitConfig
 }
 
 // TailscaleConfig holds Tailscale settings.
@@ -31,14 +27,6 @@ type TailscaleConfig struct {
 	Funnel   bool   // Enable Tailscale Funnel for public access
 	HTTPS    bool   // Use HTTPS for tailnet-only access (requires enabling HTTPS in Tailscale admin)
 	StateDir string // State directory
-}
-
-// RateLimitConfig holds rate limiting configuration.
-type RateLimitConfig struct {
-	Enabled              bool
-	LoginAttempts        int
-	WindowSeconds        int
-	BlockDurationSeconds int
 }
 
 // Service manages tunnel lifecycle.
@@ -71,8 +59,8 @@ func NewService(cfg *Config, dataDir string) (*Service, error) {
 	return s, nil
 }
 
-// Start begins the tunnel service.
-func (s *Service) Start(ctx context.Context, localAddr string) error {
+// Start connects the tunnel and opens its listener, which the caller serves.
+func (s *Service) Start(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -80,7 +68,7 @@ func (s *Service) Start(ctx context.Context, localAddr string) error {
 		return nil
 	}
 
-	if err := s.provider.Start(ctx, localAddr); err != nil {
+	if err := s.provider.Start(ctx); err != nil {
 		return err
 	}
 
@@ -133,6 +121,12 @@ func (s *Service) PublicURL() string {
 	}
 
 	return s.provider.PublicURL()
+}
+
+// Listener returns the listener of the requests that come through the
+// tunnel while it is connected, or nil.
+func (s *Service) Listener() net.Listener {
+	return s.provider.Listener()
 }
 
 // IsPublic returns true if the tunnel exposes the service publicly.

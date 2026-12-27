@@ -1,0 +1,23 @@
+working_dir: .
+steps:
+  - id: child
+    action: dag.run
+    with:
+      dag: counted
+  - id: report
+    depends: child
+    run: printf '%s' '${child.outputs.total} ${child.outputs.report}' > result.out
+---
+name: counted
+outputs:
+  total: ${count.outputs.orders}
+  report: ${count.outputs.report}
+steps:
+  - id: count
+    run: |
+      printf 'orders=12\n' >> "$DAGU_OUTPUT_FILE"
+      printf 'report={"ok":true}\n' >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: orders
+      - name: report
+        type: json

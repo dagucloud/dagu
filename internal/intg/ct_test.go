@@ -285,6 +285,29 @@ steps:
 			},
 		},
 		{
+			// The quotes of a command are for the shell. Without them, the
+			// shell runs the text after a semicolon as another command.
+			name: "ShellFieldKeepsQuotes",
+			dagConfigFunc: func(_ string) string {
+				return fmt.Sprintf(`
+container:
+  image: %s
+  shell: ["/bin/sh"]
+steps:
+  - run: echo "a  b; echo c"
+    output: SHELL_QUOTES_OUT
+  - run:
+      - echo "a  b; echo c"
+      - echo 'd  e'
+    output: SHELL_LIST_QUOTES_OUT
+`, testImage)
+			},
+			expectedOutputs: map[string]any{
+				"SHELL_QUOTES_OUT":      "a  b; echo c",
+				"SHELL_LIST_QUOTES_OUT": "a  b; echo c\nd  e",
+			},
+		},
+		{
 			// Test shell field without -c flag (auto-added)
 			name: "ShellFieldAutoAddsFlag",
 			dagConfigFunc: func(_ string) string {
@@ -865,6 +888,27 @@ steps:
 			},
 			expectedOutputs: map[string]any{
 				"STEP_SHELL_PIPE_OUT": "HELLO",
+			},
+		},
+		{
+			// Each command of a list reaches the shell with its quotes, as a
+			// single command does.
+			name: "StepContainerShellListKeepsQuotes",
+			dagConfigFunc: func(_ string) string {
+				return fmt.Sprintf(`
+steps:
+  - name: shell-list-quotes
+    container:
+      image: %s
+      shell: ["/bin/sh"]
+    run:
+      - echo "a  b; echo c"
+      - echo 'd  e'
+    output: STEP_SHELL_LIST_QUOTES_OUT
+`, testImage)
+			},
+			expectedOutputs: map[string]any{
+				"STEP_SHELL_LIST_QUOTES_OUT": "a  b; echo c\nd  e",
 			},
 		},
 		{

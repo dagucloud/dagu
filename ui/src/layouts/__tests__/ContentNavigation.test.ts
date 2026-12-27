@@ -182,7 +182,6 @@ describe('getBreadcrumbItems', () => {
         '?remoteNode=edge&namespace=team',
         false,
         true,
-        true,
         true
       )
     ).toEqual([

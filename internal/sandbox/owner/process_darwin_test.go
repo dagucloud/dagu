@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
 )
 
 // vmProcess is the command of the process in which the Virtualization
@@ -61,7 +61,7 @@ func opensIn(pid int, dir string) bool {
 // owners, only that of the sandbox keeps the file open.
 func owners(dir string) []int {
 	var pids []int
-	for _, pid := range processes(" " + owner.OwnerCommand) {
+	for _, pid := range processes(" " + ownerwire.Command) {
 		if opens(pid, filepath.Join(dir, "owner.lock")) {
 			pids = append(pids, pid)
 		}

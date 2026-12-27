@@ -40,9 +40,11 @@ type server struct {
 	procs     *procs
 	shares    *shares
 	listeners *listeners
+	setups    *setups
 	// limits watches the limits of the VM on a Mac, and is nil in gVisor,
 	// whose host watches them.
 	limits *limits
+	git    *gitConfig
 }
 
 func newServer(dial func(wire.Kind) (net.Conn, error)) *server {
@@ -51,6 +53,8 @@ func newServer(dial func(wire.Kind) (net.Conn, error)) *server {
 		procs:     newProcs(),
 		shares:    newShares(wire.ShareRoot, excludeRoot),
 		listeners: &listeners{set: map[*listener]struct{}{}},
+		setups:    newSetups(setupRoot),
+		git:       &gitConfig{root: "/"},
 	}
 }
 
@@ -72,6 +76,9 @@ func (s *server) serve() error {
 		case wire.LookUp:
 			redial = 0
 			go s.lookUp(conn, m)
+		case wire.Forget:
+			redial = 0
+			go s.forget(conn, m)
 		default:
 			// The host closed the stream that waited, or broke the protocol.
 			if errors.Is(err, wire.ErrProtocol) {
@@ -130,7 +137,7 @@ func (s *server) find(req wire.LookUp) ([]string, error) {
 		return find(), nil
 	}
 	var paths []string
-	v, err := s.shares.enter(req.Shares, req.Dir, req.Exclude, func() error {
+	v, err := s.shares.enter(req.Shares, nil, nil, req.Dir, req.Exclude, func() error {
 		paths = find()
 		return nil
 	})
@@ -145,7 +152,7 @@ func (s *server) find(req wire.LookUp) ([]string, error) {
 type session struct {
 	w    *wire.Writer
 	proc *proc
-	// stdin feeds the input of the command.
+	// stdin feeds the input of the command, or is nil when it gets none.
 	stdin *feeder
 	// outputs are the output of the command and its error output, or its
 	// terminal.
@@ -153,27 +160,53 @@ type session struct {
 	terminal *os.File
 	// limits is the watch of the limits of the command, or nil.
 	limits *commandWatch
-	// view is the view of a command with shares or excluded folders, or
-	// nil.
+	// view is the view of a command with shares, excluded or hidden
+	// folders, or links, or nil.
 	view *view
 }
 
-// run runs a command until it ends, and closes conn.
+// run runs a command until it ends, and closes conn. A setup runs in its
+// turn, unless the sandbox ran it before.
 func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 	defer func() { _ = conn.Close() }()
 	w := wire.NewWriter(conn)
+	var in messages = r
+	var turn *setupTurn
+	if start.Setup != "" {
+		if in, turn = s.setups.await(start.Setup, r, w); turn == nil {
+			return
+		}
+		// A setup that did not start passes the turn on when run returns.
+		defer func() { _ = turn.end(false) }()
+	}
+	started := wire.Started{}
+	if start.GitConfig != "" {
+		// A command whose configuration init cannot keep runs, and its
+		// client hears why.
+		if err := s.git.keep(start.GitConfig); err != nil {
+			started.GitConfigErr = err.Error()
+		}
+	}
+	services, err := listenServices(s.dial, start.Services)
+	if err != nil {
+		_ = w.Write(wire.StartFailed{Reason: err.Error()})
+		return
+	}
+	defer services.close()
 	// The command hears of refusals from its start, before it can connect.
 	listener := s.listeners.add()
 	sess, err := s.start(w, start)
 	if err != nil {
+		services.close()
 		s.listeners.remove(listener)
 		_ = w.Write(wire.StartFailed{Reason: err.Error()})
 		return
 	}
-	if err := w.Write(wire.Started{Pid: sess.proc.pid}); err != nil {
+	started.Pid = sess.proc.pid
+	if err := w.Write(started); err != nil {
 		s.procs.signal(sess.proc, syscall.SIGKILL)
 	}
-	go sess.input(r, s.procs)
+	go sess.input(in, s.procs)
 	var output sync.WaitGroup
 	output.Go(func() { sess.pump(sess.outputs[0], func(p []byte) wire.Message { return wire.Stdout(p) }) })
 	if len(sess.outputs) > 1 {
@@ -204,6 +237,7 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 	if sess.view != nil {
 		s.shares.leave(sess.view)
 	}
+	services.close()
 	s.listeners.remove(listener)
 	notes.Wait()
 	if sess.limits != nil {
@@ -211,10 +245,18 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 			_ = w.Write(m)
 		}
 	}
+	// Init killed the rest of the process group of a setup as it reaped
+	// the setup, so the next setup can run.
+	if turn != nil {
+		if err := turn.end(status.Exited() && status.ExitStatus() == 0); err != nil {
+			_ = w.Write(wire.SetupNotRecorded{Reason: err.Error()})
+		}
+	}
 	_ = w.Write(exitOf(status))
 }
 
-// start starts the command of req, with its shares and excluded folders.
+// start starts the command of req, with its shares, excluded and hidden
+// folders, and links.
 func (s *server) start(w *wire.Writer, req wire.Start) (*session, error) {
 	for _, entry := range req.Exclude {
 		if err := checkExclude(entry); err != nil {
@@ -238,12 +280,14 @@ func (s *server) start(w *wire.Writer, req wire.Start) (*session, error) {
 		attr.Files = []uintptr{child.Fd(), child.Fd(), child.Fd()}
 		attr.Sys = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
 	} else {
-		pipes, err := openPipes()
+		pipes, err := openPipes(req.NoStdin)
 		if err != nil {
 			return nil, err
 		}
 		sess.outputs = []*os.File{pipes[1].parent, pipes[2].parent}
-		sess.stdin = newFeeder(pipes[0].parent, true, w)
+		if !req.NoStdin {
+			sess.stdin = newFeeder(pipes[0].parent, true, w)
+		}
 		for _, p := range pipes {
 			childFiles = append(childFiles, p.child)
 			attr.Files = append(attr.Files, p.child.Fd())
@@ -280,10 +324,10 @@ func (s *server) start(w *wire.Writer, req wire.Start) (*session, error) {
 		attr.Sys.UseCgroupFD, attr.Sys.CgroupFD = true, c.fd
 	}
 	var err error
-	if len(req.Shares) == 0 && len(req.Exclude) == 0 {
+	if len(req.Shares) == 0 && len(req.Exclude) == 0 && len(req.Hidden) == 0 && len(req.Links) == 0 {
 		sess.proc, err = launch()
 	} else {
-		sess.view, err = s.shares.enter(req.Shares, req.Dir, req.Exclude, func() (err error) {
+		sess.view, err = s.shares.enter(req.Shares, req.Hidden, req.Links, req.Dir, req.Exclude, func() (err error) {
 			sess.proc, err = launch()
 			return err
 		})
@@ -306,7 +350,7 @@ func (s *server) start(w *wire.Writer, req wire.Start) (*session, error) {
 
 // input carries what the host sends to the command, until the stream ends.
 // The end of the stream before the end of the command kills the command.
-func (sess *session) input(r *wire.Reader, procs *procs) {
+func (sess *session) input(r messages, procs *procs) {
 	for {
 		m, err := r.Read()
 		if err != nil {
@@ -428,26 +472,30 @@ func forkExec(program string, args []string, attr *syscall.ProcAttr) (int, error
 	return syscall.ForkExec(program, args, attr) //nolint:gosec // the command of a step.
 }
 
-// pipe is a pipe of which the command gets one end.
+// pipe is a pipe of which the command gets one end. The input of a command
+// that gets none has no parent, and its child is /dev/null.
 type pipe struct{ parent, child *os.File }
 
 // openPipes returns the pipes of the input, output, and error output of a
 // command.
-func openPipes() ([3]pipe, error) {
+func openPipes(noStdin bool) ([3]pipe, error) {
 	var pipes [3]pipe
 	for i := range pipes {
-		r, w, err := os.Pipe()
+		var err error
+		switch p := &pipes[i]; {
+		case i > 0:
+			p.parent, p.child, err = os.Pipe()
+		case noStdin:
+			p.child, err = os.Open(os.DevNull)
+		default:
+			p.child, p.parent, err = os.Pipe()
+		}
 		if err != nil {
 			for _, p := range pipes[:i] {
 				_ = p.parent.Close()
 				_ = p.child.Close()
 			}
 			return pipes, err
-		}
-		if i == 0 {
-			pipes[i] = pipe{parent: w, child: r}
-		} else {
-			pipes[i] = pipe{parent: r, child: w}
 		}
 	}
 	return pipes, nil

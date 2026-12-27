@@ -29,6 +29,7 @@ import { useRequestNamespace } from '../../../../contexts/NamespaceContext';
 import { NAMESPACE_PARAM } from '@/lib/namespace';
 import { useUserPreferences } from '../../../../contexts/UserPreference';
 import { useStepLogSSE } from '../../../../hooks/useStepLogSSE';
+import { LOG_TAIL_LINES, useDefaultStream } from '../../hooks/useDefaultStream';
 import {
   type ForeachLogTarget,
   isSubDAGRun as isSubDAGRunDetails,
@@ -46,15 +47,12 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { LogChunks } from './LogChunks';
 import {
   awayKeys,
-  distanceFromLiveEnd,
   lineAt,
   LogOrderToggle,
   useLogOrder,
 } from './LogOrderToggle';
 import { LogViewModeSwitch, type LogViewMode } from './LogViewModeSwitch';
-
-const TAIL_THRESHOLD_PX = 4;
-const SSE_TAIL_LINES = 1000;
+import { useLiveEnd } from './useLiveEnd';
 
 // Extended Log type with pagination fields
 interface LogWithPagination {
@@ -81,7 +79,10 @@ type Props = {
   stepName: string;
   /** Full DAG-run details (optional) - used to determine if this is a sub DAG-run */
   dagRun?: components['schemas']['DAGRunDetails'];
-  /** Whether to show stdout or stderr logs */
+  /**
+   * The stream to show. Without it, the log shows stdout, or stderr as long as
+   * only stderr has content, until the reader chooses one.
+   */
   stream?: Stream;
   /** Node information (optional) - contains repeated log files */
   node?: components['schemas']['Node'];
@@ -103,6 +104,9 @@ type Props = {
 type ContentProps = Props & {
   /** Switches the shown stream; absent when the caller owns the stream. */
   onStreamChange?: (stream: Stream) => void;
+  /** Whether a running step shows new output: the state of the LIVE button. */
+  localLiveMode: boolean;
+  setLocalLiveMode: (live: boolean) => void;
 };
 
 /**
@@ -111,28 +115,6 @@ type ContentProps = Props & {
  */
 function StepLog(props: Props) {
   const remoteNode = useRemoteNode();
-  // The viewer switches streams itself unless a caller that follows the tail,
-  // such as Run progress, owns the stream. A new stream from the caller
-  // replaces the viewer's choice in the same render, so the previous stream
-  // is never read.
-  const ownsStream = props.followTail !== undefined;
-  const [selectedStream, setSelectedStream] = useState(
-    props.stream ?? Stream.stdout
-  );
-  const [streamProp, setStreamProp] = useState(props.stream);
-  if (streamProp !== props.stream) {
-    setStreamProp(props.stream);
-    setSelectedStream(props.stream ?? Stream.stdout);
-  }
-  const stream = ownsStream ? (props.stream ?? Stream.stdout) : selectedStream;
-  const { onStreamShown } = props;
-  const showStream = useCallback(
-    (next: Stream) => {
-      setSelectedStream(next);
-      onStreamShown?.(next);
-    },
-    [onStreamShown]
-  );
   // A log identity owns its search, cache and scroll position. The stream is
   // not part of it: a stream change swaps the content in place, so the viewer
   // never unmounts and the previous stream stays shown until the new one loads.
@@ -146,12 +128,56 @@ function StepLog(props: Props) {
     props.foreach?.stepName,
     props.foreach?.item,
   ]);
+  return <StepLogStreams key={identity} {...props} />;
+}
+
+/** The log in the stream that the caller, the reader, or its content picks. */
+function StepLogStreams(props: Props) {
+  // The viewer switches streams itself unless a caller that follows the tail,
+  // such as Run progress, owns the stream. A new stream from the caller
+  // replaces the viewer's choice in the same render, so the previous stream
+  // is never read.
+  const ownsStream = props.followTail !== undefined;
+  const [selectedStream, setSelectedStream] = useState(props.stream);
+  const [streamProp, setStreamProp] = useState(props.stream);
+  if (streamProp !== props.stream) {
+    setStreamProp(props.stream);
+    setSelectedStream(props.stream);
+  }
+  const chosenStream = ownsStream ? props.stream : selectedStream;
+  const isActive = isActiveNodeStatus(props.status ?? props.node?.status);
+  const [liveMode, setLiveMode] = useState(isActive);
+  useEffect(() => setLiveMode(isActive), [isActive]);
+  const [held, setHeld] = useState(false);
+  const defaultStream = useDefaultStream(props, {
+    enabled: chosenStream === undefined,
+    live: isActive && liveMode,
+    held: held || (isActive && !liveMode),
+  });
+  const stream = chosenStream ?? defaultStream;
+  const { onStreamShown, onFollowTailChange } = props;
+  const changeFollowTail = useCallback(
+    (following: boolean) => {
+      setHeld(!following);
+      onFollowTailChange?.(following);
+    },
+    [onFollowTailChange]
+  );
+  const showStream = useCallback(
+    (next: Stream) => {
+      setSelectedStream(next);
+      onStreamShown?.(next);
+    },
+    [onStreamShown]
+  );
   return (
     <StepLogContent
-      key={identity}
       {...props}
       stream={stream}
       onStreamChange={ownsStream ? undefined : showStream}
+      onFollowTailChange={changeFollowTail}
+      localLiveMode={liveMode}
+      setLocalLiveMode={setLiveMode}
     />
   );
 }
@@ -171,6 +197,8 @@ function StepLogContent({
   onStreamChange,
   pageView = true,
   toolbarExtra,
+  localLiveMode,
+  setLocalLiveMode,
 }: ContentProps) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
@@ -180,7 +208,7 @@ function StepLogContent({
   const { preferences, updatePreference } = useUserPreferences();
   const [viewMode, setViewMode] = useState<LogViewMode>('tail');
   const { newestFirst, toggle: toggleOrder } = useLogOrder();
-  const [pageSize, setPageSize] = useState(SSE_TAIL_LINES);
+  const [pageSize, setPageSize] = useState(LOG_TAIL_LINES);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageInput, setPageInput] = useState<number | ''>(1);
   const [jumpToLine, setJumpToLine] = useState<number | ''>('');
@@ -191,7 +219,6 @@ function StepLogContent({
   const showNavigation = !controlledFollowTail || navigationOpen;
   const isActive = isActiveNodeStatus(status ?? node?.status);
 
-  const [localLiveMode, setLocalLiveMode] = useState(isActive);
   const [localFollowing, setLocalFollowing] = useState(true);
   const following = followTail ?? localFollowing;
   const liveMode = controlledFollowTail || localLiveMode;
@@ -217,19 +244,12 @@ function StepLogContent({
     setLocalFollowing(true);
   }
 
-  useEffect(() => {
-    if (!isActive) {
-      setLocalLiveMode(false);
-    }
-  }, [isActive]);
-
   const isInitialLoad = useRef(true);
   const navigationTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const logContainerRef = useRef<HTMLDivElement>(null);
 
   const isSubDAGRun = isSubDAGRunDetails(dagRun);
 
-  // SSE supplies a fixed tail with stdout counts; other views use REST.
+  // SSE supplies a fixed tail of the stream; other views use REST.
   // Foreach body logs have no SSE topic and always poll.
   const shouldUseSSE =
     viewMode === 'tail' &&
@@ -237,12 +257,12 @@ function StepLogContent({
     isActive &&
     !isSubDAGRun &&
     !foreach &&
-    stream === Stream.stdout &&
-    pageSize === SSE_TAIL_LINES;
+    pageSize === LOG_TAIL_LINES;
   const sseResult = useStepLogSSE(
     dagName,
     dagRunId,
     stepName,
+    stream,
     shouldUseSSE,
     remoteNode
   );
@@ -298,13 +318,12 @@ function StepLogContent({
     if (!sseIsActive || !sseResult.data) {
       return null;
     }
+    const { stdoutContent, stderrContent, ...extent } = sseResult.data;
     return {
-      content: sseResult.data.stdoutContent,
-      lineCount: sseResult.data.lineCount,
-      totalLines: sseResult.data.totalLines,
-      hasMore: sseResult.data.hasMore,
+      content: stream === Stream.stderr ? stderrContent : stdoutContent,
+      ...extent,
     };
-  }, [sseIsActive, sseResult.data]);
+  }, [sseIsActive, sseResult.data, stream]);
   const previousRestData = useRef(data);
   // Retain streamed output until a fresh REST response replaces it. A query
   // without data and without error is still loading its new stream or page:
@@ -366,14 +385,15 @@ function StepLogContent({
     wasFollowing.current = following;
   }, [following, pausedData, loadedData, viewMode]);
 
-  // The live end of the log: the bottom when the oldest line is at the top,
-  // the top when the newest line is.
-  const scrollToLiveEnd = useCallback(() => {
-    const container = logContainerRef.current;
-    if (container) {
-      container.scrollTop = newestFirst ? 0 : container.scrollHeight;
-    }
-  }, [newestFirst]);
+  const {
+    container: logContainerRef,
+    scrollToLiveEnd,
+    onScroll,
+  } = useLiveEnd({
+    pinned: following && viewMode === 'tail',
+    newestFirst,
+    onLeave: pauseFollowing,
+  });
 
   // Handle data updates from either SSE or REST API
   useEffect(() => {
@@ -982,15 +1002,7 @@ function StepLogContent({
             pauseFollowing();
           }
         }}
-        onScroll={(event) => {
-          if (
-            following &&
-            distanceFromLiveEnd(event.currentTarget, newestFirst) >
-              TAIL_THRESHOLD_PX
-          ) {
-            pauseFollowing();
-          }
-        }}
+        onScroll={onScroll}
         className={`min-h-0 flex-1 overscroll-contain rounded-lg bg-muted pt-2 pr-4 pb-2 relative ${preferences.logWrap ? 'overflow-auto' : 'overflow-x-auto overflow-y-auto'}`}
       >
         {isNavigating && (

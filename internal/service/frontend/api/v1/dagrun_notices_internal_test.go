@@ -54,26 +54,32 @@ func TestRunNoticesKeepChangesNewestFirst(t *testing.T) {
 	assert.Greater(t, read.Changes[1].ChangedAt, read.Changes[2].ChangedAt)
 }
 
-// A change to waiting names the step that waits; the later end of the run
-// names none.
+// A change to waiting names the step that waits for a person, or the one on hold
+// when none does; the later end of the run names none.
 func TestRunNoticesNameTheWaitingStep(t *testing.T) {
 	t.Parallel()
 	notices := &runNotices{}
 	waiting := runEvent("deploy", "deploy-1", ir.Waiting, noticesStart)
 	waiting.Nodes = []eventstore.DAGRunNodeSnapshot{
-		{StepName: "build", Status: ir.NodeSucceeded},
+		{StepName: "build", Status: ir.NodeOnHold},
 		{StepName: "approve-prod", Status: ir.NodeWaiting},
 	}
+	held := runEvent("release", "release-1", ir.Waiting, noticesStart)
+	held.Nodes = []eventstore.DAGRunNodeSnapshot{{StepName: "ship", Status: ir.NodeOnHold}}
 
 	notices.record([]*eventstore.DAGRunStatusSnapshot{
+		held,
 		waiting,
 		runEvent("deploy", "deploy-1", ir.Succeeded, noticesStart),
 	})
 
 	read := notices.read(everyone)
-	require.Len(t, read.Changes, 2)
+	require.Len(t, read.Changes, 3)
 	assert.Nil(t, read.Changes[0].Run.WaitingStep)
 	assert.Equal(t, "approve-prod", valueOf(read.Changes[1].Run.WaitingStep))
+	assert.Nil(t, read.Changes[1].Run.OnHold)
+	assert.Equal(t, "ship", valueOf(read.Changes[2].Run.WaitingStep))
+	assert.True(t, valueOf(read.Changes[2].Run.OnHold))
 }
 
 // A change names the workspace of its DAG, from its workspace label, so a
