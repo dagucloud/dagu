@@ -60,3 +60,65 @@ steps:
 	require.JSONEq(t, `{"total":3}`, string(got["report"]))
 	require.JSONEq(t, `3`, string(got["count"]))
 }
+
+// A parent run and the outputs of the run itself hold the results that a DAG
+// declares, in place of any other value that its steps publish under those names.
+func TestDAGOutputsReachParentAndRun(t *testing.T) {
+	t.Parallel()
+
+	const child = `
+outputs:
+  total: ${count.outputs.orders}
+  report: ${count.outputs.report}
+steps:
+  - id: early
+    action: outputs.write
+    with:
+      values:
+        extra: kept
+  - id: count
+    depends: early
+    run: |
+      printf 'orders=12\n' >> "$DAGU_OUTPUT_FILE"
+      printf 'report={"rows":[1,2]}\n' >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: orders
+      - name: report
+        type: json
+  - id: late
+    depends: count
+    action: outputs.write
+    with:
+      values:
+        total: 99
+`
+
+	th := test.Setup(t)
+	run := th.DAG(t, child)
+	run.Agent().RunSuccess(t)
+	require.Equal(t, map[string]string{"total": "12", "report": `{"rows":[1,2]}`, "extra": "kept"}, run.ReadOutputs(t))
+
+	parent := th.DAG(t, `
+steps:
+  - id: single
+    action: dag.run
+    with:
+      dag: counted
+    output: SINGLE
+  - id: fan
+    depends: single
+    action: dag.run
+    with:
+      dag: counted
+    parallel:
+      items: [a]
+  - id: use
+    depends: fan
+    run: echo '${single.outputs.total}|${single.outputs.report}|${single.outputs.extra}|${SINGLE.outputValues.total}|${fan.outputs[0].total}'
+    output: SEEN
+---
+name: counted
+`+child)
+	parent.Agent().RunSuccess(t)
+	parent.AssertOutputs(t, map[string]any{"SEEN": `12|{"rows":[1,2]}|kept|12|12`})
+}

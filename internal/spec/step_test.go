@@ -728,6 +728,17 @@ func TestBuildStepRetryPolicy(t *testing.T) {
 			},
 		},
 		{
+			name: "PolicyWithStringInterval",
+			retryPolicy: &retryPolicy{
+				Limit:       3,
+				IntervalSec: "${RETRY_INTERVAL}",
+			},
+			expected: ir.RetryPolicy{
+				Limit:          3,
+				IntervalSecStr: "${RETRY_INTERVAL}",
+			},
+		},
+		{
 			name: "PolicyWithExitCodes",
 			retryPolicy: &retryPolicy{
 				Limit:       2,

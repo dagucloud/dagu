@@ -19,6 +19,8 @@
 //	switch kind {
 //	case wire.KindNetwork:
 //		go server.Serve(ctx, conn) // one egress.Server for each sandbox
+//	case wire.KindService:
+//		// the port of a running command, on the loopback of the host
 //	case wire.KindSession:
 //		idle <- conn // init keeps one session stream open for the next command
 //	}
@@ -49,6 +51,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -65,9 +68,17 @@ const killWait = 10 * time.Second
 // did, because the sandbox ended.
 var ErrEnded = errors.New("the sandbox ended while the command ran")
 
+// ErrSetupDone is the error of Start of a setup that the sandbox ran before,
+// which does not run again.
+var ErrSetupDone = errors.New("the sandbox ran the setup before")
+
 // Share is a folder or a file that the host shares with the sandbox, for the
 // command to see at its host path.
 type Share = wire.Share
+
+// Link is a symbolic link that the files of the sandbox have while a command
+// runs.
+type Link = wire.Link
 
 // TerminalSize is the size of a terminal in characters.
 type TerminalSize = wire.TerminalSize
@@ -120,7 +131,8 @@ type Cmd struct {
 	// Args are the command and its arguments. The sandbox looks the command
 	// up in the PATH of Env when it has no slash.
 	Args []string
-	// Env is the whole environment of the command.
+	// Env is the whole environment of the command. Of several entries for
+	// one name, only the last applies, as for exec.Cmd.
 	Env []string
 	// Dir is the absolute path of the working directory in the sandbox.
 	Dir string
@@ -128,16 +140,41 @@ type Cmd struct {
 	// paths. The command and its processes alone see them, until it ends.
 	Shares []Share
 	// Exclude are folders of Dir, as relative paths, at which the command
-	// sees a folder that the sandbox keeps for Dir, instead of the shared
-	// one (Spec 117, "Excluded Folders"). Each must be a folder before
-	// Start, which fails otherwise.
+	// sees the folder that the sandbox keeps for that path, instead of the
+	// shared one (Spec 117, "Excluded Folders"). Each must lie in a share.
+	// Start fails at one that is a file or a symbolic link, and leaves out
+	// one that is gone.
 	Exclude []string
+	// Hidden are absolute paths at which the command sees an empty folder
+	// that no program can write to, instead of what the sandbox or a share
+	// has there. Start fails where the sandbox has a file or a symbolic
+	// link at one.
+	Hidden []string
+	// Links are symbolic links that the files of the sandbox have while the
+	// command runs, where nothing else is: the programs of the sandbox see
+	// them too, but not where a link to a share leads. Start fails at one
+	// in a share or a hidden folder.
+	Links []Link
+	// Services are the ports of 127.0.0.1 of the host at which Dagu serves
+	// the command. The programs of the sandbox reach each at the same port of
+	// their own 127.0.0.1 while the command runs. A port that is taken in the
+	// sandbox fails Start.
+	Services []int
 	// Terminal, if set, gives the command a terminal of this size, which is
 	// its standard input, output, and error. Stdout then gets all output.
 	Terminal *TerminalSize
-	// Stdin is the input of the command. Nil gives it none. A read that
-	// fails ends the input, and Wait reports the failure. Wait does not wait
-	// for a read of Stdin that blocks.
+	// GitConfig, if not empty, is a configuration of git that ranks below
+	// every other one in the sandbox, for the command and those that start
+	// after it (Spec 117, "Git").
+	GitConfig string
+	// GitConfigFailed, if set, is called before Start returns when the
+	// sandbox did not keep GitConfig, with the reason. Git in the sandbox
+	// can then lack it.
+	GitConfigFailed func(reason string)
+	// Stdin is the input of the command. When it is nil, the command reads
+	// /dev/null, as in os/exec, and a terminal gets the end of the input. A
+	// read that fails ends the input, and Wait reports the failure. Wait does
+	// not wait for a read of Stdin that blocks.
 	Stdin io.Reader
 	// Stdout and Stderr get the output and the error output of the command.
 	// Nil discards it.
@@ -150,6 +187,20 @@ type Cmd struct {
 	// Limited, if set, is called each time the sandbox reached a limit
 	// while the command ran. Its calls come in order with the output.
 	Limited func(Limit)
+	// Setup, if not empty, makes the command a setup of the sandbox, named
+	// as wire.Start names it. It waits while another setup runs, and does
+	// not run when the sandbox recorded the name: Start then returns
+	// ErrSetupDone. The sandbox records the name once the command exits
+	// with 0.
+	Setup string
+	// Waiting, if set, is called when the command, a setup, waits until
+	// another setup ended, and Started once the command runs. Both are
+	// called before Start returns, and thus before any output.
+	Waiting, Started func()
+	// NotRecorded, if set, is called with the reason when the sandbox could
+	// not record the command, a setup that exited with 0, which then runs
+	// again. It is called after the output, before Wait returns.
+	NotRecorded func(reason string)
 
 	ctx      context.Context
 	conn     io.ReadWriteCloser
@@ -187,6 +238,23 @@ func Command(ctx context.Context, conn io.ReadWriteCloser, name string, arg ...s
 	}
 }
 
+// lastEntries returns the entries of env without those that a later entry for
+// the same name replaces. Programs disagree about which of two entries they
+// read.
+func lastEntries(env []string) []string {
+	entries := make([]string, 0, len(env))
+	seen := make(map[string]bool, len(env))
+	for _, entry := range slices.Backward(env) {
+		name, _, _ := strings.Cut(entry, "=")
+		if !seen[name] {
+			seen[name] = true
+			entries = append(entries, entry)
+		}
+	}
+	slices.Reverse(entries)
+	return entries
+}
+
 // Start starts the command and returns once it runs in the sandbox. A
 // command that does not start leaves nothing in the sandbox, and closes the
 // stream.
@@ -210,7 +278,9 @@ func (c *Cmd) StartContext(ctx context.Context) error {
 	c.creditAdded = make(chan struct{}, 1)
 	c.credit.Store(wire.StdinWindow)
 	go c.receive()
-	go c.sendStdin()
+	if !c.noStdin() {
+		go c.sendStdin()
+	}
 	c.stopKilling = context.AfterFunc(c.ctx, func() {
 		// The close comes first, since an init that reads nothing holds the
 		// kill.
@@ -237,11 +307,12 @@ func (c *Cmd) start(ctx context.Context) error {
 	end := func() { _ = c.conn.Close() }
 	stopCommand, stopStart := context.AfterFunc(c.ctx, end), context.AfterFunc(ctx, end)
 	err := c.messages.Write(wire.Start{
-		Args: c.Args, Env: c.Env, Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude, Terminal: c.Terminal,
+		Args: c.Args, Env: lastEntries(c.Env), Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude, Hidden: c.Hidden, Links: c.Links,
+		Services: c.Services, Terminal: c.Terminal, NoStdin: c.noStdin(), Setup: c.Setup, GitConfig: c.GitConfig,
 	})
 	var m wire.Message
 	if err == nil {
-		m, err = wire.NewClientReader(c.conn).Read()
+		m, err = c.answer()
 	}
 	commandEnded, startEnded := !stopCommand(), !stopStart()
 	switch {
@@ -252,14 +323,46 @@ func (c *Cmd) start(ctx context.Context) error {
 	}
 	switch m := m.(type) {
 	case wire.Started:
+		if m.GitConfigErr != "" && c.GitConfigFailed != nil {
+			c.GitConfigFailed(m.GitConfigErr)
+		}
+		if c.Started != nil {
+			c.Started()
+		}
 		return nil
 	case wire.StartFailed:
 		return fmt.Errorf("the sandbox did not start the command: %s", m.Reason)
+	case wire.SetupDone:
+		if c.Setup == "" {
+			return fmt.Errorf("%w: SetupDone for a command that is no setup", wire.ErrProtocol)
+		}
+		return ErrSetupDone
 	case nil:
 		return c.streamError(err)
 	default:
 		return fmt.Errorf("%w: %T before the command started", wire.ErrProtocol, m)
 	}
+}
+
+// answer reads the answer of init to Start, and calls Waiting for a setup
+// that waits first.
+func (c *Cmd) answer() (wire.Message, error) {
+	r := wire.NewClientReader(c.conn)
+	m, err := r.Read()
+	if _, waits := m.(wire.SetupWaits); !waits {
+		return m, err
+	}
+	if c.Setup == "" {
+		return nil, fmt.Errorf("%w: SetupWaits for a command that is no setup", wire.ErrProtocol)
+	}
+	if c.Waiting != nil {
+		c.Waiting()
+	}
+	m, err = r.Read()
+	if _, again := m.(wire.SetupWaits); again {
+		return nil, fmt.Errorf("%w: SetupWaits twice", wire.ErrProtocol)
+	}
+	return m, err
 }
 
 // LookUp returns, instead of starting the command, where it would find each
@@ -281,7 +384,7 @@ func (c *Cmd) LookUp(names ...string) ([]string, error) {
 		return nil, context.Cause(c.ctx)
 	}
 	stop := context.AfterFunc(c.ctx, func() { _ = c.conn.Close() })
-	err := c.messages.Write(wire.LookUp{Names: names, Env: c.Env, Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude})
+	err := c.messages.Write(wire.LookUp{Names: names, Env: lastEntries(c.Env), Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude})
 	var m wire.Message
 	if err == nil {
 		m, err = wire.NewClientReader(c.conn).Read()
@@ -410,6 +513,14 @@ func (c *Cmd) receive() {
 			if c.Limited != nil {
 				c.Limited(Limit{Kind: m.Kind, Text: m.Text})
 			}
+		case wire.SetupNotRecorded:
+			if c.Setup == "" {
+				c.result = fmt.Errorf("%w: SetupNotRecorded for a command that is no setup", wire.ErrProtocol)
+				return
+			}
+			if c.NotRecorded != nil {
+				c.NotRecorded(m.Reason)
+			}
 		case wire.Exit:
 			c.result = exitError(m, c.limit)
 			return
@@ -429,6 +540,12 @@ func (c *Cmd) output(w io.Writer, p []byte) {
 	if _, err := w.Write(p); err != nil {
 		c.outputErr = fmt.Errorf("write the output of the command: %w", err)
 	}
+}
+
+// noStdin reports whether the command reads /dev/null: it has no terminal,
+// whose input the host ends, and no Stdin.
+func (c *Cmd) noStdin() bool {
+	return c.Stdin == nil && c.Terminal == nil
 }
 
 // sendStdin sends Stdin as init grants credit, and then CloseStdin. A write

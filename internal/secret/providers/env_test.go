@@ -239,6 +239,46 @@ func TestEnvResolver_PresolvedPrefix(t *testing.T) {
 	})
 }
 
+// A DAG names the key, and no field of a DAG may read a credential that Dagu
+// has in its own environment, nor a variable that Dagu passes to itself. A
+// value that the DAG gives such a name is its own, and stays readable.
+func TestEnvResolver_CredentialsOfDagu(t *testing.T) {
+	ctx := context.Background()
+	resolver := NewRegistry("/tmp").Get("env")
+	require.NotNil(t, resolver)
+
+	for _, tt := range []struct {
+		name, key, variable, reason string
+	}{
+		{"SecretStoreKey", "DAGU_ENCRYPTION_KEY", "DAGU_ENCRYPTION_KEY", "credential of Dagu"},
+		{"Setting", "DAGU_PEER_TOKEN", "DAGU_PEER_TOKEN", "credential of Dagu"},
+		{"PresolvedByParent", "DAGU_PEER_TOKEN", PresolvedEnvPrefix + "DAGU_PEER_TOKEN", "credential of Dagu"},
+		{"InternalVariable", "_DAGU_INTERNAL_OPENCODE_PASSWORD", "_DAGU_INTERNAL_OPENCODE_PASSWORD", "not set"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(tt.variable, "server-credential")
+			ref := secretref.Ref{Name: "STOLEN", Provider: "env", Key: tt.key}
+
+			value, err := resolver.Resolve(ctx, ref)
+			assert.Empty(t, value)
+			for _, err := range []error{err, resolver.CheckAccessibility(ctx, ref)} {
+				require.ErrorContains(t, err, tt.key)
+				assert.ErrorContains(t, err, tt.reason)
+				assert.NotContains(t, err.Error(), "server-credential")
+			}
+		})
+	}
+
+	t.Run("OwnValueOfTheDAG", func(t *testing.T) {
+		t.Setenv("DAGU_PEER_TOKEN", "server-credential")
+		scope := cmnvalue.NewEnvScope(nil, true).WithEntry("DAGU_PEER_TOKEN", "own-value", cmnvalue.EnvSourceDAGEnv)
+
+		value, err := resolver.Resolve(cmnvalue.WithEnvScope(ctx, scope), secretref.Ref{Name: "OWN", Provider: "env", Key: "DAGU_PEER_TOKEN"})
+		require.NoError(t, err)
+		assert.Equal(t, "own-value", value)
+	})
+}
+
 func TestEnvResolver_OptionsIgnored(t *testing.T) {
 	ctx := context.Background()
 	registry := NewRegistry("/tmp")

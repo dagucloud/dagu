@@ -6,6 +6,7 @@ package ir
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
@@ -105,16 +106,21 @@ type Node struct {
 	// Epoch is the number of the step's current execution in its attempt, when a
 	// person ran the step again while the run was running, and 0 otherwise.
 	Epoch int `json:"epoch,omitempty"`
-	// RetryQueued reports that the failed step waits for a slot to run again.
-	RetryQueued    bool   `json:"retryQueued,omitempty"`
-	DoneCount      int    `json:"doneCount,omitempty"`
-	Repeated       bool   `json:"repeated,omitempty"`   // indicates if the node has been repeated
-	Continuous     bool   `json:"continuous,omitempty"` // the step repeats without a limit (spec 083)
-	SkippedByRetry bool   `json:"skippedByRetry,omitempty"`
-	Error          string `json:"error,omitempty"`
+	// RetryQueued reports that the step has ended and waits for a slot to run
+	// again.
+	RetryQueued bool `json:"retryQueued,omitempty"`
+	// Hold keeps the step from starting until a person releases or retries it.
+	// The step waits once the run reaches it. Every other retry keeps the hold.
+	Hold           *StepHold `json:"hold,omitempty"`
+	DoneCount      int       `json:"doneCount,omitempty"`
+	Repeated       bool      `json:"repeated,omitempty"`   // indicates if the node has been repeated
+	Continuous     bool      `json:"continuous,omitempty"` // the step repeats without a limit (spec 083)
+	SkippedByRetry bool      `json:"skippedByRetry,omitempty"`
+	Error          string    `json:"error,omitempty"`
 	// Unsettled records that the node failed after an attempt that may have
-	// changed something outside Dagu without confirming it, so automatic
-	// retries skip the run while manual retries remain available.
+	// changed something outside Dagu without confirming it, or because a person
+	// rejected its child run, so automatic retries skip the run while manual
+	// retries remain available.
 	Unsettled        bool                 `json:"unsettled,omitempty"`
 	StatusDetails    []NodeStatusDetail   `json:"statusDetails,omitempty"`
 	Build            *BuildExecution      `json:"build,omitempty"`
@@ -179,6 +185,9 @@ type Node struct {
 	// PushBackPreviousStdout stores the stdout log path from the execution that
 	// was reset by the latest push-back.
 	PushBackPreviousStdout string `json:"pushBackPreviousStdout,omitempty"`
+	// ReplacedSubRuns is set by each push-back that resets the step. Nil means
+	// that the step goes on with the child runs that it has.
+	ReplacedSubRuns *ReplacedSubRuns `json:"replacedChildren,omitempty"`
 	// Chat is the state of a chat step between its turns.
 	Chat *NodeChat `json:"chat,omitempty"`
 	// ChatMessages stores the session messages for chat/LLM steps.
@@ -229,6 +238,31 @@ type Node struct {
 	stepOutputsValueFrom string
 }
 
+// ReplacedSubRuns tells that a push-back made a step start its child runs over.
+type ReplacedSubRuns struct {
+	// Iteration is the push-back iteration that the current child runs of the
+	// step belong to. It is part of their IDs, so they are new runs, which a
+	// retry within the iteration finds again.
+	Iteration int `json:"iteration"`
+	// SubRuns are the child runs of the iterations before, oldest first.
+	SubRuns []SubDAGRun `json:"children,omitempty"`
+}
+
+// EarlierSubRuns returns the child runs of the earlier executions of the step:
+// those that push-backs replaced, then those of its repeats.
+func (n *Node) EarlierSubRuns() []SubDAGRun {
+	if n.ReplacedSubRuns == nil {
+		return n.SubRunsRepeated
+	}
+	return slices.Concat(n.ReplacedSubRuns.SubRuns, n.SubRunsRepeated)
+}
+
+// StepHold tells who put a step on hold, and when.
+type StepHold struct {
+	By string `json:"by,omitempty"`
+	At string `json:"at"`
+}
+
 // NodeConnection is the connection a step used (Spec 107 §Run Records).
 type NodeConnection struct {
 	Name string `json:"name"`
@@ -262,8 +296,15 @@ type NodeSandbox struct {
 	// Refused holds the destinations that the sandbox refused, as host:port,
 	// as many as the step's log names.
 	Refused []string `json:"refused,omitempty"`
+	// AllowedBy maps a refused destination to the entry of the key network
+	// that allows it. A destination that no entry allows has none.
+	AllowedBy map[string]string `json:"allowedBy,omitempty"`
 	// Limits names each limit that the sandbox reached: memory or disk.
 	Limits []string `json:"limits,omitempty"`
+	// NotSignedIn names each agent CLI that said that it has no sign-in and
+	// no key, which a person signs in for the namespace on the host of the
+	// sandbox.
+	NotSignedIn []string `json:"notSignedIn,omitempty"`
 }
 
 // Clone returns a copy of s.
@@ -273,13 +314,17 @@ func (s *NodeSandbox) Clone() *NodeSandbox {
 	}
 	clone := *s
 	clone.Refused = slices.Clone(s.Refused)
+	clone.AllowedBy = maps.Clone(s.AllowedBy)
 	clone.Limits = slices.Clone(s.Limits)
+	clone.NotSignedIn = slices.Clone(s.NotSignedIn)
 	return &clone
 }
 
 // MaskNodeSandbox returns a copy of s with mask applied to the text that
 // the step evaluated, which can hold a secret: the name, the image, and the
-// refused destinations.
+// refused destinations. A destination keeps its entry only where mask
+// changes neither: the entry goes into the YAML as it is, and one taken from
+// a destination that holds a secret can hold a part of it.
 func MaskNodeSandbox(s *NodeSandbox, mask func(string) string) *NodeSandbox {
 	if s == nil {
 		return nil
@@ -289,6 +334,12 @@ func MaskNodeSandbox(s *NodeSandbox, mask func(string) string) *NodeSandbox {
 	masked.Image = mask(masked.Image)
 	for i := range masked.Refused {
 		masked.Refused[i] = mask(masked.Refused[i])
+	}
+	clear(masked.AllowedBy)
+	for destination, entry := range s.AllowedBy {
+		if mask(destination) == destination && mask(entry) == entry {
+			masked.AllowedBy[destination] = entry
+		}
 	}
 	return masked
 }

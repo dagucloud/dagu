@@ -91,6 +91,14 @@ func WithManagerLibrary() ManagerOption {
 	}
 }
 
+// WithWorkerBell returns a Manager that rings the runs on workers with bell, which
+// tells their coordinator that the control log of run holds a command with the
+// operation op.
+func (m Manager) WithWorkerBell(bell func(ctx context.Context, run *ir.DAGRunStatus, op string) error) Manager {
+	m.workerBell = bell
+	return m
+}
+
 // AllHistory returns a Manager whose latest-status lookups search all retained
 // runs, whatever the latest_status_today setting says.
 func (m Manager) AllHistory() Manager {
@@ -134,6 +142,8 @@ type Manager struct {
 	// library reports that the Manager handles the runs of the library DAGs
 	// of its namespace.
 	library bool
+	// workerBell rings a run on a worker. It is nil when no coordinator is known.
+	workerBell func(ctx context.Context, run *ir.DAGRunStatus, op string) error
 	// dataDir is the data directory of the install, which keeps the control
 	// sockets of its runs apart from those of other installs on the host.
 	dataDir string
@@ -568,6 +578,16 @@ func (m *Manager) FindSubDAGRunStatus(ctx context.Context, rootDAGRun ir.DAGRunR
 	return m.resolveRunningStatus(ctx, dag, attempt, status, false), nil
 }
 
+// ChangeSubDAGRun applies mutate to status, the latest one of a sub dag-run of
+// root. It returns false when the sub dag-run has another attempt or status by now.
+func (m *Manager) ChangeSubDAGRun(
+	ctx context.Context, root ir.DAGRunRef, status *ir.DAGRunStatus, mutate func(*ir.DAGRunStatus) error,
+) (bool, error) {
+	_, swapped, err := m.dagRunRepository.CompareAndSwapLatestAttemptStatus(
+		ctx, status.DAGRun(), status.AttemptID, status.Status, mutate, persis.DAGRunCompareAndSwapOptions{RootDAGRun: root})
+	return swapped, err
+}
+
 // AttemptAlive implements dagrun.AttemptLiveness: the attempt runs while it
 // is the latest attempt of its DAG-run and the run's status, with a stale
 // local run repaired, is running.
@@ -648,13 +668,20 @@ const (
 	StepsEndedReply = "steps ended"
 )
 
-// RingRun makes the process that runs dagRun on this host read its control log
-// now. It returns dagrun.ErrCommandUnsupported when that process has none, and
-// dagrun.ErrStepsEnded once no step of the run can start. After any other error
-// the run can still read the log later.
-func (m *Manager) RingRun(ctx context.Context, dagRun ir.DAGRunRef) error {
+// RingRun makes the process of the DAG-run of status read its control log, which
+// holds cmd: now on this host, and with the next heartbeat on a worker. It returns
+// dagrun.ErrCommandUnsupported when that process does not take cmd, and
+// dagrun.ErrStepsEnded once no step of a run on this host can start. After any
+// other error the run can still read the log later.
+func (m *Manager) RingRun(ctx context.Context, status *ir.DAGRunStatus, cmd dagrun.Command) error {
+	if !isLocalWorkerID(status.WorkerID) {
+		if m.workerBell == nil {
+			return dagrun.ErrCommandUnsupported
+		}
+		return m.workerBell(ctx, status, cmd.Op)
+	}
 	err := sock.ErrNotSent
-	for _, addr := range m.stopSocketCandidates(dagRun, nil) {
+	for _, addr := range m.stopSocketCandidates(status.DAGRun(), nil) {
 		var reply string
 		if reply, err = sock.NewClient(addr).RequestContext(ctx, http.MethodPost, CommandsPath, nil); errors.Is(err, sock.ErrNotSent) {
 			continue

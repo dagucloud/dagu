@@ -114,6 +114,9 @@ func bootVM() (*vm, error) {
 	if err := switchRoot(); err != nil {
 		return nil, err
 	}
+	if err := confineKernelHelpers(); err != nil {
+		return nil, err
+	}
 	v := &vm{console: console, consoleClosed: make(chan struct{}), disk: disk}
 	v.limits, err = newLimits(disk, v.memoryHeld)
 	if err != nil {

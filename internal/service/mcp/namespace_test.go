@@ -6,19 +6,14 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"math"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 )
 
@@ -51,8 +46,11 @@ func TestChildRunLogsURI(t *testing.T) {
 func TestUnsubscribeKeepsOtherSessionsWatcher(t *testing.T) {
 	t.Parallel()
 
-	api := frontendapi.New(nil, nil, nil, nil, runtime.Manager{}, &config.Config{}, nil, nil, prometheus.NewRegistry(), nil, withDefaultNamespace(t))
-	svc := &Service{api: api, watchers: make(map[string]*resourceWatcher), watchPollInterval: time.Hour}
+	svc := &Service{
+		api:               newRunAPI(t, "etl", "r1", ir.Waiting),
+		watchers:          make(map[string]*resourceWatcher),
+		watchPollInterval: time.Hour,
+	}
 	const uri = "dagu://runs/etl/r1"
 	subscriber, other := &mcpsdk.ServerSession{}, &mcpsdk.ServerSession{}
 	ctx := context.Background()
@@ -80,12 +78,9 @@ func TestRunWatcherDropsEndedSessions(t *testing.T) {
 
 	const uri = "dagu://runs/etl/r1"
 	svc := &Service{
-		// No run r1 is stored, so each poll fails; polling errors must not
-		// end the watcher.
-		api:               emptyRunsAPI(t),
+		api:               newRunAPI(t, "etl", "r1", ir.Waiting),
 		watchers:          make(map[string]*resourceWatcher),
 		watchPollInterval: 10 * time.Millisecond,
-		watchMaxErrors:    math.MaxInt,
 	}
 	svc.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: "dagu", Version: "v0.0.0"}, &mcpsdk.ServerOptions{
 		Capabilities:       &mcpsdk.ServerCapabilities{Resources: &mcpsdk.ResourceCapabilities{Subscribe: true}},
@@ -162,17 +157,6 @@ func TestBackfillTakesNamespace(t *testing.T) {
 
 // withDefaultNamespace returns an option that makes an API serve the default
 // namespace of a registry of its own, as the API of every server does.
-// emptyRunsAPI returns an API of the default namespace whose run store holds
-// no run, so each read of a run fails.
-func emptyRunsAPI(t *testing.T) *frontendapi.API {
-	t.Helper()
-	cfg := &config.Config{}
-	cfg.Paths.DataDir = t.TempDir()
-	cfg.Paths.DAGRunsDir = filepath.Join(cfg.Paths.DataDir, "dag-runs")
-	return frontendapi.New(nil, persisfile.NewDAGRunRepository(cfg), nil, nil, runtime.Manager{}, cfg, nil, nil,
-		prometheus.NewRegistry(), nil, withDefaultNamespace(t))
-}
-
 func withDefaultNamespace(t *testing.T) frontendapi.APIOption {
 	t.Helper()
 	registry := namespaceregistry.New(t.TempDir())

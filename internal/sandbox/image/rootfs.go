@@ -39,14 +39,15 @@ type layer struct {
 // writeRootFS writes the file system that layers make, in order, to f as an
 // EROFS image. It reads the layers twice: first to learn which files stay,
 // then to copy their content, so it writes nothing that a later layer
-// removes. The uncompressed layers, and the image, may take at most maxSize
-// bytes. It stops when ctx ends.
-func writeRootFS(ctx context.Context, f io.WriterAt, layers []layer, blockSize, maxSize int64) error {
+// removes. The uncompressed layers may take at most maxSize bytes, and so
+// may the image together with the layersSize bytes of the blobs. It stops
+// when ctx ends.
+func writeRootFS(ctx context.Context, f io.WriterAt, layers []layer, blockSize, layersSize, maxSize int64) error {
 	t := newTree()
 	if err := readLayers(ctx, layers, maxSize, t.apply); err != nil {
 		return err
 	}
-	img, err := layOut(t, blockSize, maxSize)
+	img, err := layOut(t, blockSize, layersSize, maxSize)
 	if err != nil {
 		return err
 	}

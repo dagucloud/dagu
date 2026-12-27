@@ -238,10 +238,22 @@ Dagu runs on one machine, on temporary workers your platform creates for each ru
 - **Reproducibility:** Reproducible runs with pinned tools, plus automatic installation and caching on workers, eliminating the need to manually install dependencies on the server or workers.
 - **Human Tasks:** Pause a workflow for acknowledgement or typed operator input, then expose the response to downstream steps.
 - **Secret management:** Built-in secret management with secure log masking, preventing credentials from leaking into logs or the Web UI.
+- **Sandboxed steps (beta):** Run commands on a separate kernel with no Docker, daemon, or root. Of your files, a command sees only the working directory. You can restrict outbound connections to a list of hosts or block them all. See [Step Isolation](#step-isolation).
 - **Workload identity (beta):** Workflows sign in to AWS, Google Cloud, Azure, and Vault without stored keys. Included in the free license. See [Workload Identity](https://docs.dagu.sh/features/identity/).
 - **Self-hosted:** A single binary that runs on Linux, macOS, and Windows. Execution scales out to a fleet of workers.
 - **Permission Control:** RBAC and SSO support for team environments, controlling who can view, run, and edit workflows through granular permissions and audit logging.
 - **MCP Server:** Authenticated MCP clients can inspect workflows and runs, maintain Wiki pages, apply changes, and control runs.
+
+## Industry Standards for AI Agents
+
+Dagu implements the standard protocols and formats that AI agents use. Any client or agent that follows the same standards works with Dagu.
+
+| Standard | What you can do |
+|---|---|
+| [MCP](https://docs.dagu.sh/mcp/) | Write, run, and debug workflows from Claude Code, Codex, Cursor, ChatGPT, or any other MCP client. |
+| [A2A](https://docs.dagu.sh/ai/a2a/) | Let agents built with LangGraph, CrewAI, or any other A2A framework call your workflows, or hand work to them from a step. |
+| [Agent Client Protocol](https://docs.dagu.sh/step-types/harness/acp) | Run Codex, Gemini CLI, OpenCode, or any other ACP agent as a step, on the same host or a remote one. |
+| [Agent Skills](https://docs.dagu.sh/features/skills/) | Use skills written for Claude Code, Codex, Cursor, or any other agent that supports the format. |
 
 ## Architecture
 
@@ -313,6 +325,42 @@ Temporary workers:
   No coordinator, and no network path between the two.
 ```
 
+### Step Isolation
+
+By default, a step runs as a host process with the permissions of the user running Dagu. To isolate commands, set `container` or `sandbox` (beta) on a step or a whole workflow.
+
+| Setting | Runs in | Kernel | Requirements |
+| --- | --- | --- | --- |
+| None | Host process | Host | None |
+| `container` | Docker or Podman container | Container host | Docker or Podman |
+| `sandbox` (beta) | gVisor on Linux; Linux VM on macOS | Separate | Linux or Apple silicon Mac |
+
+In a sandbox, the command's system calls never reach the host kernel. On Linux, gVisor handles them; on macOS, a Linux VM on Apple's Virtualization framework does. Sandboxes need no Docker, no daemon, and no root. They do not work on Windows or when Dagu itself runs in a container. Run `dagu sandbox check` to test a host.
+
+<div align="center">
+  <img src="./assets/images/sandbox-layers.svg" width="720" alt="Three stacks. In a container, the command makes system calls to the Linux kernel that it shares with the host. In a sandbox on Linux, the gVisor kernel answers them, and a system call filter limits gVisor itself. In a sandbox on macOS, a Linux kernel in a virtual machine on Apple's Virtualization framework answers them.">
+</div>
+
+Only the command runs inside the sandbox. Scheduling, retries, logs, and outputs stay in Dagu.
+
+#### Files and network
+
+- **Files:** The working directory is mounted read-write at the same path. The home folder, other projects, and the Docker socket are not mounted.
+- **Network:** The sandbox is not attached to the host's network. Dagu checks each destination and opens every TCP connection on its behalf. Setting `network` to a list of hosts, such as `[api.openai.com, registry.npmjs.org]`, restricts the sandbox to those destinations and refuses all others. An empty list (`network: []`) refuses all connections. Without `network`, public addresses are allowed, while the host, private networks, and cloud metadata are refused. The step's details in the Web UI list the refused connections.
+
+#### Resource limits
+
+- **Per sandbox:** `cpus`, `memory`, and `disk` limit all programs in a sandbox together. They default to 2 CPUs, 4 GiB of memory, and 20 GiB of disk. At the memory limit, a process is killed; at the disk limit, writes fail.
+- **Per host:** `max_memory`, `max_cpus`, and `max_disk` limit all sandboxes on a host together. They default to half the host's memory, no CPU limit, and 60 GiB of disk. When memory or CPUs run short, Dagu stops idle sandboxes. If a new sandbox still does not fit, its step waits for its turn. Set each in the Web UI, the configuration file, or an environment variable. See [Sandbox Resources](https://docs.dagu.sh/writing-workflows/sandbox/resources).
+
+#### Lifetime and performance
+
+- **Lifetime:** The first step that uses a named sandbox starts it, and other steps, runs, and workflows can share it. It stops one minute after the last command. Installed tools are still there at the next start.
+- **Startup and idle cost:** A running sandbox takes the next command without a wait, while a stopped one starts in about a second or less. The first use of an image downloads and unpacks it. A stopped sandbox uses only disk.
+- **Runtime cost:** Workloads that start many processes or touch many small files run slower than on the host, several times slower in the worst case. Steps without `sandbox` cost nothing extra. See [Performance](https://docs.dagu.sh/writing-workflows/sandbox/compatibility#performance).
+
+Read more in [Sandbox Architecture](https://docs.dagu.sh/writing-workflows/sandbox/architecture) and the [security model](https://docs.dagu.sh/writing-workflows/sandbox/security), or try the [coding agent example](#coding-agent-in-a-sandbox).
+
 ## Parameter Definition
 
 Workflows can define parameters that render as typed input forms in the Web UI and can be referenced by steps.
@@ -381,6 +429,34 @@ steps:
 ```
 
 See the [Docker](https://docs.dagu.sh/step-types/docker) and [DAG Run Resource Limits](https://docs.dagu.sh/writing-workflows/dag-run-resource-limits) documentation for all configuration options.
+
+### Coding agent in a sandbox
+
+This workflow runs a coding agent and a test step in one sandbox on a separate kernel. Its [`network`](https://docs.dagu.sh/writing-workflows/sandbox/network) list allows connections only to `api.openai.com` and `registry.npmjs.org`, refusing every other destination. The sandbox sees only the working directory and runs within the configured CPU and memory limits.
+
+```yaml
+working_dir: ~/src/shop
+sandbox:
+  name: dev
+  network: [api.openai.com, registry.npmjs.org]
+  cpus: 2
+  memory: 4GiB
+
+steps:
+  - id: fix
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Fix the failing tests.
+
+  - id: test
+    depends: fix
+    run: npm ci && npm test
+```
+
+Dagu adds the Codex CLI to the sandbox, so the image does not need it. The `fix` step needs an OpenAI API key. See [agent authentication](https://docs.dagu.sh/writing-workflows/sandbox/agents#authentication) for that setup and other options, such as signing in from the Web UI.
+
+The agent can still delete or change everything in the working directory, and it can send the contents to any host it can reach. Commit first, and keep `network` short. Run `dagu sandbox check` to test your host, then see the [quickstart](https://docs.dagu.sh/writing-workflows/sandbox/quickstart).
 
 ### Parallel Sub-DAG execution
 
@@ -804,6 +880,10 @@ Dagu exposes Prometheus-compatible metrics:
 - `dagu_worker_running_tasks`: Running tasks per worker
 - `dagu_worker_oldest_running_task_age_seconds`: Age of the oldest running task per worker
 
+### OpenTelemetry Tracing
+
+Dagu can export a trace of each run to any OTLP backend, with a span per step. Programs that a step starts can join the same trace. See [OpenTelemetry Tracing](https://docs.dagu.sh/server-admin/opentelemetry).
+
 ### Dagu Console Monitoring
 
 Connected servers can report their health and run status to Dagu Console for one view across servers, trends, and alert emails. See [Monitor Every Server from One Place](#monitor-every-server-from-one-place).
@@ -917,11 +997,11 @@ The table lists the most common commands. The binary ships 36 in total, includin
 | `DAGU_CERT_FILE` | - | TLS certificate |
 | `DAGU_KEY_FILE` | - | TLS private key |
 | `DAGU_CORS_ALLOWED_ORIGINS` | - | Comma-separated list of allowed CORS origins (e.g. `https://app.example.com`). When unset, cross-origin browser access is disabled. Exact origins enable credentials. An explicit `*` allows every origin without credentials and emits a security warning. |
-| `DAGU_IP_ACCESS_ALLOWED_IPS` | - | Comma-separated IPv4/IPv6 addresses and CIDR ranges allowed to access the HTTP server. Empty disables filtering. |
+| `DAGU_IP_ACCESS_ALLOWED_IPS` | - | Comma-separated IPv4/IPv6 addresses and CIDR ranges allowed to reach the HTTP server. Empty disables filtering. |
 | `DAGU_IP_ACCESS_TRUSTED_PROXIES` | - | Comma-separated proxy addresses and CIDR ranges permitted to supply forwarded client IP headers. |
 | `DAGU_PUBLIC_URL` | - | External Web UI URL, base path included, used in generated links, including notification and incident DAG-run links and A2A agent URLs |
 | `DAGU_SERVER_METRICS` | `private` | Metrics endpoint access: `private` or `public` |
-| `DAGU_TERMINAL_ENABLED` | `false` | Enable the web-based terminal |
+| `DAGU_TERMINAL_ENABLED` | `false` | Let an admin open a shell on the server's host, with the rights of Dagu, in the web terminal. A shell in a sandbox needs no setting |
 | `DAGU_DEFAULT_SHELL` | `$SHELL`, then `sh` | Default shell for command steps |
 | `DAGU_ENV_PASSTHROUGH_PREFIXES` | - | Comma-separated env var prefixes forwarded to step execution |
 | `DAGU_DEBUG` | - | Enable debug mode |
@@ -939,11 +1019,51 @@ ip_access:
     - 10.42.0.0/16
 ```
 
-Forwarded addresses are used only when the direct peer matches
-`trusted_proxies`. The proxy must remove client-supplied forwarding headers and
-set or append the verified client address. Keep trusted proxy ranges narrow.
+The client of a request is its direct peer, unless the peer is a trusted proxy.
+Then the client is the rightmost `X-Forwarded-For` address that is not a
+trusted proxy, or `X-Real-IP` when the request has no `X-Forwarded-For`. Other
+forwarding headers, such as `True-Client-IP`, do not count. The allowlist
+trusts the proxies in `trusted_proxies`, and checks the direct peer when the
+list is empty. The limit on failed sign-ins and the audit log also trust
+loopback addresses, so a proxy on the same host need not be listed. The proxy
+must append the client's address to `X-Forwarded-For` or set the header to it:
+behind a proxy that sets only `X-Real-IP`, an `X-Forwarded-For` that the
+client sends decides its address. The limit on failed sign-ins does not count
+a request from a loopback address that carries neither `X-Forwarded-For` nor
+`X-Real-IP`, so a proxy on the same host that forwards no client address
+leaves sign-ins unlimited. A trusted proxy, and so any host in a listed range,
+can name any client, and each address that it names has a sign-in limit of its
+own: keep trusted proxy ranges narrow.
 Proxy authentication (`auth.proxy`) accepts identity headers only from
 `trusted_proxies`, or only from loopback peers when the list is empty.
+
+Requests through the Tailscale tunnel (`dagu server --tunnel`) have settings
+of their own:
+
+```yaml
+tunnel:
+  enabled: true
+  allowed_ips:          # clients of the tunnel; empty: ip_access
+    - 100.64.0.0/10
+  rate_limiting:        # failed sign-ins per client of the tunnel
+    enabled: true
+    login_attempts: 5
+    window_seconds: 300
+    block_duration_seconds: 900
+  allow_terminal: false # shell of the host through the tunnel
+```
+
+The client's address is the one the tunnel tells: the peer's tailnet address,
+or the visitor's under Funnel. Forwarding headers are dropped, so the access
+and audit logs show that address too. A `tunnel.allowed_ips` that is not empty
+replaces `ip_access.allowed_ips` for the tunnel; otherwise that list applies
+to the tunnel as well. While a list applies, a client whose address the tunnel
+cannot tell is refused. `rate_limiting` counts failed
+sign-ins at the built-in login and requires `auth.mode: builtin`. Without
+`rate_limiting`, the server's own limit of five failed sign-ins in 15 minutes
+applies to each client of the tunnel. Basic authentication has no limit. The
+shell of the host opens through the tunnel only with both `allow_terminal` and
+`terminal.enabled`; a shell in a sandbox needs neither.
 
 ### Paths
 
@@ -1194,6 +1314,8 @@ root, then follow [`ui/README.md`](./ui/README.md). See
 [`ARCHITECTURE.md`](./ARCHITECTURE.md) for a human-oriented repository map and
 [`CONTRIBUTING.md`](./CONTRIBUTING.md) for the focused first-PR workflow and
 code standards.
+
+The behavior of Dagu is written down in public [specifications](./specs/). The [conformance tests](./conformance/) check the built binary against them on Linux and Windows.
 
 ## Acknowledgements
 

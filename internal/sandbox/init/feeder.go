@@ -15,7 +15,8 @@ import (
 // feeder writes the input of a command as the host sends it, and grants the
 // host credit for each byte that it took. It holds what the command has not
 // read yet, so that the messages behind the input, such as a signal, still
-// arrive while the command does not read.
+// arrive while the command does not read. A nil feeder is that of a command
+// that gets no input, and grants the host no credit.
 type feeder struct {
 	f *os.File
 	// owns reports whether the feeder closes f when the input ends.
@@ -43,6 +44,9 @@ func newFeeder(f *os.File, owns bool, w *wire.Writer) *feeder {
 
 // push queues input, and reports whether the host kept to its credit.
 func (fd *feeder) push(p []byte) bool {
+	if fd == nil {
+		return false
+	}
 	fd.mu.Lock()
 	defer fd.mu.Unlock()
 	if fd.held+len(p) > wire.StdinWindow {
@@ -56,6 +60,9 @@ func (fd *feeder) push(p []byte) bool {
 
 // close ends the input after what is queued.
 func (fd *feeder) close() {
+	if fd == nil {
+		return
+	}
 	fd.mu.Lock()
 	defer fd.mu.Unlock()
 	fd.closed = true
@@ -64,6 +71,9 @@ func (fd *feeder) close() {
 
 // stop drops what is queued, once the command ended.
 func (fd *feeder) stop() {
+	if fd == nil {
+		return
+	}
 	fd.mu.Lock()
 	fd.stopped = true
 	fd.ready.Signal()

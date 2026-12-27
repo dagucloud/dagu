@@ -1,8 +1,4 @@
-# Spec: Sub-DAG Working Directory
-
-## Status
-
-Implemented.
+# Spec 019: Sub-DAG Working Directory
 
 ## Scope
 

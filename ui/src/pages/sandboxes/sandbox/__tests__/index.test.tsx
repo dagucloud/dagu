@@ -1,7 +1,14 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import React from 'react';
 import userEvent from '@/test/userEvent';
 import {
@@ -71,7 +78,9 @@ vi.mock('@/contexts/UserPreference', () => ({
 }));
 const session = vi.hoisted(() => ({
   role: 'admin' as string,
-  terminalEnabled: true,
+  authMode: 'builtin' as string,
+  sandboxSupported: true,
+  permissions: { writeDags: true, runDags: true },
 }));
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ user: { username: 'alice', role: session.role } }),
@@ -80,9 +89,12 @@ vi.mock('@/contexts/AuthContext', () => ({
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({
     basePath: '',
-    authMode: 'builtin',
-    terminalEnabled: session.terminalEnabled,
-    permissions: { runDags: true },
+    authMode: session.authMode,
+    // The shell of the host stays off, as by default: a shell in a sandbox
+    // needs no setting (Spec 117).
+    terminalEnabled: false,
+    sandboxSupported: session.sandboxSupported,
+    permissions: session.permissions,
   }),
 }));
 
@@ -90,6 +102,7 @@ const useQueryMock = useQuery as unknown as ReturnType<typeof vi.fn>;
 const useClientMock = useClient as unknown as ReturnType<typeof vi.fn>;
 
 type Sandbox = components['schemas']['Sandbox'];
+type SandboxHostCheck = components['schemas']['SandboxHostCheck'];
 
 function sandbox(name: string, overrides: Partial<Sandbox> = {}): Sandbox {
   return {
@@ -99,10 +112,61 @@ function sandbox(name: string, overrides: Partial<Sandbox> = {}): Sandbox {
     image: 'node:26',
     digest: 'sha256:abc',
     size: 0,
-    kept: false,
     uses: [],
     ...overrides,
   };
+}
+
+type SandboxHost = components['schemas']['SandboxHost'];
+
+const HOSTS: SandboxHost[] = [
+  {
+    id: 'host-of-server',
+    name: 'server',
+    server: true,
+    connected: true,
+    workers: [],
+  },
+  {
+    id: 'gpu',
+    name: 'gpu-1',
+    server: false,
+    ready: true,
+    connected: true,
+    workers: ['gpu-1@100'],
+  },
+];
+
+// The hosts of the server and of the worker gpu-1, whose host has the
+// sandboxes of read, or fails its read and its check with the error read.
+// The host of the server has none. Neither host has sign-ins.
+function answerWorker(read: Sandbox[] | { code: string; message: string }) {
+  const mutate = vi.fn();
+  useQueryMock.mockImplementation(
+    (path: string, request?: { params?: { query?: { host?: string } } }) => {
+      if (path === '/sandboxes/hosts') {
+        return { data: { hosts: HOSTS }, mutate };
+      }
+      if (path === '/sandboxes/sign-ins') {
+        return { data: { signIns: [] }, mutate };
+      }
+      // The settings of the hosts are not read yet.
+      if (path === '/sandboxes/settings') return { mutate };
+      const onWorker = request?.params?.query?.host === 'gpu';
+      if (path === '/sandboxes/check') {
+        return onWorker && !Array.isArray(read)
+          ? { error: read, mutate }
+          : { data: { supported: true, missing: [] }, mutate };
+      }
+      if (!onWorker) return { data: { sandboxes: [] }, mutate };
+      return Array.isArray(read)
+        ? { data: { sandboxes: read }, mutate }
+        : { error: read, mutate };
+    }
+  );
+  const DELETE = vi.fn().mockResolvedValue({ response: { status: 204 } });
+  useClientMock.mockReturnValue({ GET: vi.fn(), POST: vi.fn(), DELETE });
+  return { mutate, DELETE };
 }
 
 // A request of the API client or of useQuery, with the node it addresses.
@@ -136,13 +200,19 @@ function namespacesAnswer(
 // stops and deletes them. A change of them shows once a page reads them
 // again with mutate, or puts what it read with mutate. With node, only
 // that node lists them. The client also answers the namespaces of each
-// node, for the tree of the app.
+// node, for the tree of the app, and check is the check of the host, which
+// has no sign-ins.
 function answer(
   sandboxes: Sandbox[],
   {
     node,
     namespaces = { local: ['default', 'team'] },
-  }: { node?: string; namespaces?: Record<string, string[]> } = {}
+    check = { supported: true, missing: [] },
+  }: {
+    node?: string;
+    namespaces?: Record<string, string[]>;
+    check?: SandboxHostCheck;
+  } = {}
 ) {
   const server = { sandboxes, rerenders: new Set<() => void>() };
   const read = (request?: NodeRequest) => ({
@@ -151,15 +221,23 @@ function answer(
         ? server.sandboxes
         : [],
   });
-  const mutate = vi.fn(async (data?: { sandboxes: Sandbox[] }) => {
+  type List = { sandboxes: Sandbox[] };
+  // As SWR, mutate takes the data, or a function of the current data.
+  const mutate = vi.fn(async (update?: List | ((data: List) => List)) => {
+    const data = typeof update === 'function' ? update(read()) : update;
     if (data) server.sandboxes = data.sandboxes;
     for (const rerender of server.rerenders) rerender();
     return read();
   });
   useQueryMock.mockImplementation((path: string, request?: NodeRequest) => {
     const [, rerender] = React.useReducer((count: number) => count + 1, 0);
+    if (path === '/sandboxes/sign-ins') {
+      return { data: { signIns: [] }, mutate: vi.fn() };
+    }
+    // The settings of the host are not read yet.
+    if (path === '/sandboxes/settings') return { mutate: vi.fn() };
     if (path !== '/sandboxes') {
-      return { data: { missing: [] }, mutate: vi.fn() };
+      return { data: check, mutate: vi.fn() };
     }
     server.rerenders.add(rerender);
     return { data: read(request), mutate };
@@ -392,7 +470,9 @@ describe('SandboxPage', () => {
     useClientMock.mockReset();
     showToast.mockReset();
     session.role = UserRole.admin;
-    session.terminalEnabled = true;
+    session.authMode = 'builtin';
+    session.sandboxSupported = true;
+    session.permissions = { writeDags: true, runDags: true };
   });
 
   afterEach(() => {
@@ -407,6 +487,9 @@ describe('SandboxPage', () => {
       sandbox('dev', {
         namespace: 'team',
         image: 'ubuntu:24.04',
+        cpus: 2,
+        memory: 4 * 1024 ** 3,
+        disk: 20 * 1024 ** 3,
         uses: [
           {
             dagName: 'etl',
@@ -429,13 +512,19 @@ describe('SandboxPage', () => {
     expect(
       screen.getByText('sandbox: { name: "dev", image: "ubuntu:24.04" }')
     ).toBeVisible();
-    // A look at the page never starts or keeps the sandbox.
+    // The sizes that the sandbox got when Dagu made it.
+    const details = screen.getByText('Image').closest('dl') as HTMLElement;
+    expect(within(details).getByText('CPUs').nextSibling).toHaveTextContent(
+      '2'
+    );
+    expect(within(details).getByText('Memory').nextSibling).toHaveTextContent(
+      '4 GiB'
+    );
+    expect(within(details).getByText('Disk').nextSibling).toHaveTextContent(
+      '20 GiB'
+    );
+    // A look at the page never starts the sandbox.
     expect(sockets).toEqual([]);
-    expect(
-      screen.getByText(
-        'Dagu then keeps this sandbox until a person deletes it.'
-      )
-    ).toBeVisible();
 
     await userEvent.click(
       screen.getByRole('button', { name: 'Open terminal' })
@@ -466,12 +555,11 @@ describe('SandboxPage', () => {
         data: JSON.stringify({ type: 'output', data: stringToBase64('$ ') }),
       });
     });
-    server.set([sandbox('dev', { state: SandboxState.running, kept: true })]);
+    server.set([sandbox('dev', { state: SandboxState.running })]);
     act(() => vi.advanceTimersByTime(500));
 
     expect(server.mutate).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Running')).toBeVisible();
-    expect(screen.getByText('Kept')).toBeVisible();
   });
 
   it('offers to change the image after the sandbox could not be made', async () => {
@@ -514,10 +602,8 @@ describe('SandboxPage', () => {
   // The server refuses a stop or a deletion while a shell is open in the
   // sandbox.
   it('stops the sandbox once the person closed its terminal', async () => {
-    const server = answer([
-      sandbox('dev', { state: SandboxState.running, kept: true }),
-    ]);
-    server.client.POST.mockResolvedValue({});
+    const server = answer([sandbox('dev', { state: SandboxState.running })]);
+    server.client.POST.mockResolvedValue({ response: { status: 204 } });
     const sockets = recordSockets();
     renderPage('/sandboxes/dev');
 
@@ -552,7 +638,9 @@ describe('SandboxPage', () => {
   });
 
   it('returns to the list after the deletion', async () => {
-    answer([sandbox('dev')]).client.DELETE.mockResolvedValue({});
+    answer([sandbox('dev')]).client.DELETE.mockResolvedValue({
+      response: { status: 204 },
+    });
     renderPage('/sandboxes/dev');
 
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
@@ -563,6 +651,37 @@ describe('SandboxPage', () => {
     );
 
     expect(await screen.findByText('Sandboxes list')).toBeVisible();
+  });
+
+  // A deletion that the sandbox agreed to goes on while it stops, and the
+  // list shows it stopping until it is gone.
+  it('shows that the sandbox stops, and leaves it in the list while its deletion goes on', async () => {
+    const server = answer([sandbox('dev', { state: SandboxState.stopping })]);
+    server.client.DELETE.mockResolvedValue({ response: { status: 202 } });
+    renderPage('/sandboxes/dev');
+
+    expect(screen.getByText('Stopping')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await userEvent.click(
+      within(
+        screen.getByRole('dialog', { name: 'Delete sandbox dev' })
+      ).getByRole('button', { name: 'Delete' })
+    );
+
+    expect(await screen.findByText('Sandboxes list')).toBeVisible();
+    expect(server.mutate).toHaveBeenCalledWith();
+  });
+
+  it('says why the kept files of the sandbox may lack changes', () => {
+    const reason = 'the sandbox ended before Dagu saved them';
+    answer([sandbox('dev', { unsaved: reason })]);
+    renderPage('/sandboxes/dev');
+
+    const note = screen.getByRole('region', {
+      name: 'Its kept files may lack changes that steps made',
+    });
+    expect(within(note).getByText(reason)).toBeVisible();
   });
 
   // A link from elsewhere never makes a sandbox without a click.
@@ -605,6 +724,47 @@ describe('SandboxPage', () => {
       'The web terminal opens shells on this server, not on edge-1. On the host of edge-1, run:'
     );
   });
+
+  // Without built-in authentication, the server opens no web terminal.
+  it('gives the command of the shell, and why, without built-in authentication', () => {
+    session.authMode = 'basic';
+    answer([sandbox('dev')]);
+    const sockets = recordSockets();
+    renderPage('/sandboxes/dev');
+
+    expect(screen.queryByRole('button', { name: 'Open terminal' })).toBeNull();
+    expect(
+      screen.getByText(
+        'The web terminal opens only with built-in authentication, which tells people apart. On the host of this server, run:'
+      )
+    ).toBeVisible();
+    expect(screen.getByText('dagu sandbox shell dev')).toBeVisible();
+    expect(sockets).toEqual([]);
+  });
+
+  // A shell runs commands as a DAG would, so the server opens none while it
+  // lets nobody write or run DAGs.
+  it.each([
+    { writeDags: false, runDags: true },
+    { writeDags: true, runDags: false },
+  ])(
+    'gives the command of the shell, and why, on a server with %o',
+    (permissions) => {
+      session.permissions = permissions;
+      answer([sandbox('dev')]);
+      renderPage('/sandboxes/dev');
+
+      expect(
+        screen.queryByRole('button', { name: 'Open terminal' })
+      ).toBeNull();
+      expect(
+        screen.getByText(
+          'The web terminal opens no sandbox while this server does not let people write and run DAGs. On the host of this server, run:'
+        )
+      ).toBeVisible();
+      expect(screen.getByText('dagu sandbox shell dev')).toBeVisible();
+    }
+  );
 
   // A link names the node of its sandbox, as the one of a run of this
   // server while the app bar selects another node, whose namespaces differ:
@@ -773,10 +933,10 @@ describe('SandboxPage', () => {
 
   // An address can hold what no sandbox is called, such as a command that
   // the newline at its end would run once pasted.
-  it.each([false, true])(
-    'offers nothing to run or make for a name that no sandbox can have (web terminal on: %s)',
-    (terminalEnabled) => {
-      session.terminalEnabled = terminalEnabled;
+  it.each(['builtin', 'basic'])(
+    'offers nothing to run or make for a name that no sandbox can have (sign-in: %s)',
+    (authMode) => {
+      session.authMode = authMode;
       answer([]);
       const sockets = recordSockets();
       renderPage(
@@ -800,10 +960,38 @@ describe('SandboxPage', () => {
     }
   );
 
+  // A sandbox that another build of Dagu made in the same data directory is
+  // listed there, and a person can still stop and delete it.
+  it('offers no terminal, sandbox, or YAML where none ever runs', () => {
+    session.sandboxSupported = false;
+    answer([sandbox('dev')], {
+      check: {
+        supported: false,
+        missing: [{ what: 'Sandboxes do not run on Windows.' }],
+      },
+    });
+    const sockets = recordSockets();
+    renderPage('/sandboxes/dev');
+
+    expect(screen.getByText('Each sandboxed step fails here.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
+    expect(screen.queryByRole('region', { name: 'Terminal' })).toBeNull();
+    expect(screen.queryByText(/sandbox: \{/)).toBeNull();
+    cleanup();
+
+    renderPage('/sandboxes/other');
+    expect(
+      screen.getByRole('heading', { name: 'No sandbox named other' })
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Create/ })).toBeNull();
+    expect(screen.queryByText(/dagu sandbox shell/)).toBeNull();
+    expect(sockets).toEqual([]);
+  });
+
   // Only an admin makes a sandbox or opens a shell in one (Spec 117).
   it('opens no terminal for a user who is not an admin', () => {
     session.role = UserRole.operator;
-    answer([sandbox('dev', { state: SandboxState.running, kept: true })]);
+    answer([sandbox('dev', { state: SandboxState.running })]);
     const sockets = recordSockets();
     renderPage({ pathname: '/sandboxes/dev', state: createState('') });
 
@@ -860,5 +1048,85 @@ describe('SandboxPage', () => {
     expect(await screen.findByRole('heading', { name: 'dev' })).toBeVisible();
     expect(sockets.map(socketQuery)).toEqual(['?sandbox=dev&namespace=team']);
     expect(sockets[0]?.close).not.toHaveBeenCalled();
+  });
+
+  // The address names the host by the ID of its folder of sandboxes, which
+  // stays when its workers restart, and the terminal opens there.
+  it('shows a sandbox on the host of a worker, and opens its terminal there', async () => {
+    const { DELETE } = answerWorker([
+      sandbox('train', { state: SandboxState.running }),
+    ]);
+    const sockets = recordSockets();
+    renderPage('/sandboxes/train?host=gpu');
+
+    const details = screen.getByText('Host').closest('dl') as HTMLElement;
+    within(details).getByText('gpu-1');
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Open terminal' })
+    );
+    expect(socketQuery(sockets[0])).toBe(
+      '?sandbox=train&host=gpu&image=node%3A26'
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    act(() => sockets[0]!.onclose?.({ code: 1000 }));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    const dialog = screen.getByRole('dialog', { name: 'Delete sandbox train' });
+    within(dialog).getByText('It is on the host gpu-1.');
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete' })
+    );
+    expect(DELETE).toHaveBeenCalledWith('/sandboxes/{namespace}/{name}', {
+      params: {
+        path: { namespace: 'default', name: 'train' },
+        query: { remoteNode: 'local', host: 'gpu' },
+      },
+    });
+  });
+
+  // The host of a worker runs sandboxes also where the host of the server
+  // never runs one.
+  it('opens the terminal on the host of a worker where the server runs none', async () => {
+    session.sandboxSupported = false;
+    answerWorker([sandbox('train', { state: SandboxState.running })]);
+    const sockets = recordSockets();
+    renderPage('/sandboxes/train?host=gpu');
+
+    expect(screen.getByText(/sandbox: \{/)).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Open terminal' })
+    );
+    expect(socketQuery(sockets[0])).toBe(
+      '?sandbox=train&host=gpu&image=node%3A26'
+    );
+  });
+
+  // The check of the host fails as the read does, and the page says why
+  // once.
+  it('says when the worker of the host did not answer', () => {
+    answerWorker({ code: 'timeout', message: 'the worker did not answer' });
+    renderPage('/sandboxes/train?host=gpu');
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'gpu-1 did not answer in time.'
+    );
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+  });
+
+  // The server cannot tell such a namespace by name, so no shell opens in
+  // it, and no YAML of the server names it.
+  it('shows a sandbox of a namespace of the host alone without a shell or YAML', () => {
+    const hostNamespaceId = '7c1f2e3d-4b5a-6978-8a9b-0c1d2e3f4a5b';
+    answerWorker([
+      sandbox('dev', { namespace: 'lab', hostNamespaceId, image: 'lab:1' }),
+    ]);
+    renderPage(`/sandboxes/dev?host=gpu&hostNamespace=${hostNamespaceId}`, {
+      namespaces: namespacesOn,
+    });
+
+    expect(screen.getByText('lab:1')).toBeVisible();
+    expect(screen.getByText('Host only')).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Terminal' })).toBeNull();
+    expect(screen.queryByText(/sandbox: \{/)).toBeNull();
   });
 });

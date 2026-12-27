@@ -228,8 +228,8 @@ func TestMkdirAll(t *testing.T) {
 	})
 }
 
-// An excluded folder of a working directory that no sandbox has used yet:
-// below the working directory, no link is followed.
+// The folder at which a sandbox finds a share that lies in another shared
+// folder: below that folder, no link is followed.
 func TestMkdirAllIn(t *testing.T) {
 	t.Run("MakesFolder", func(t *testing.T) {
 		folders, dir := sandbox.NewFolders(tempDir(t)), tempDir(t)
@@ -370,6 +370,76 @@ func TestShare(t *testing.T) {
 	})
 }
 
+// The shared folder of a file or a folder is the innermost shared folder
+// that is it or holds it, also on a path through a link of the host, at
+// its last name too, and none when only folders below it are shared.
+func TestSharedFolder(t *testing.T) {
+	folders, dir := shared(t)
+	inner := filepath.Join(dir, "a", "inner")
+	require.NoError(t, os.MkdirAll(filepath.Join(inner, "b"), 0o750))
+	share(t, folders, inner)
+	file := filepath.Join(inner, "b", "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	host := tempDir(t)
+	require.NoError(t, os.Symlink(dir, filepath.Join(host, "project")))
+	require.NoError(t, os.Symlink(file, filepath.Join(host, "file")))
+
+	for path, want := range map[string]string{
+		dir:                                 dir,
+		filepath.Join(dir, "a"):             dir,
+		inner:                               inner,
+		filepath.Join(inner, "b"):           inner,
+		file:                                inner,
+		filepath.Join(host, "project", "a"): dir,
+		filepath.Join(host, "file"):         inner,
+		filepath.Dir(dir):                   "",
+		host:                                "",
+	} {
+		got, err := folders.SharedFolder(path)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, path)
+	}
+
+	// A link that a program of a sandbox can have made is not followed.
+	link := filepath.Join(dir, "home")
+	require.NoError(t, os.Symlink(host, link))
+	_, err := folders.SharedFolder(filepath.Join(link, "x"))
+	requireRefused(t, err, link, dir)
+}
+
+// Many file systems give the inode number of a deleted folder to the next new
+// one. A new folder is not the shared one that had its number.
+func TestSharedFolderDeleted(t *testing.T) {
+	root := tempDir(t)
+	folders := sandbox.NewFolders(tempDir(t))
+	inode := func(path string) uint64 {
+		var st unix.Stat_t
+		require.NoError(t, unix.Stat(path, &st))
+		return st.Ino
+	}
+	gone := filepath.Join(root, "gone")
+	require.NoError(t, os.Mkdir(gone, 0o750))
+	number := inode(gone)
+	share(t, folders, gone)
+	require.NoError(t, os.Remove(gone))
+	// Linux takes the time of birth from a clock that ticks each 10 ms at the
+	// slowest.
+	time.Sleep(20 * time.Millisecond)
+
+	for i := range 100 {
+		dir := filepath.Join(root, fmt.Sprintf("new%d", i))
+		require.NoError(t, os.Mkdir(dir, 0o750))
+		if inode(dir) != number {
+			continue
+		}
+		got, err := folders.SharedFolder(dir)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+		return
+	}
+	t.Skip("this file system did not give the inode number to a new folder")
+}
+
 // A program of a sandbox swaps a folder of a shared folder with a link to a
 // folder of the host while the host opens a file below it. The host opens
 // the file of the folder, or fails as the folder moves, but never follows
@@ -441,13 +511,16 @@ func TestSweep(t *testing.T) {
 		require.NoError(t, os.Mkdir(dirs[i], 0o750))
 		share(t, folders, dirs[i])
 	}
+	// Made before the removals, since a new folder can get the inode of a removed one.
+	replacement := filepath.Join(tempDir(t), "replacement")
+	require.NoError(t, os.Mkdir(replacement, 0o750))
 	for _, dir := range dirs[:100] {
 		require.NoError(t, os.Remove(dir))
 	}
 	// The folder that took the path of a shared one keeps the entry of the
 	// path, but not the one of the identity.
 	require.NoError(t, os.Remove(dirs[100]))
-	require.NoError(t, os.Mkdir(dirs[100], 0o750))
+	require.NoError(t, os.Rename(replacement, dirs[100]))
 
 	removed, err := folders.Sweep()
 	require.NoError(t, err)

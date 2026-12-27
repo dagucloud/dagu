@@ -55,6 +55,7 @@ func init() {
 			BridgeMissed:  bridgeUnreached,
 			GatewayMissed: gatewayUnreached,
 			ToolCalls:     streamCalls,
+			SystemDir:     geminiSystemDir,
 		},
 		Sandbox: &Sandbox{
 			Unattended:  map[string]any{"yolo": true},
@@ -96,6 +97,10 @@ func useGeminiConnection(a *Attempt, route Route) {
 	}
 }
 
+// geminiSystemDir is the folder of the system that gemini reads on Linux,
+// which holds its policies.
+const geminiSystemDir = "/etc/gemini-cli"
+
 // geminiHostPolicies returns the folder of the policies of the system that
 // gemini reads on this OS. gemini ranks them above the policies of the
 // attempt, and no switch of the CLI skips them.
@@ -106,7 +111,7 @@ func geminiHostPolicies() []string {
 	case "windows":
 		return []string{`C:\ProgramData\gemini-cli\policies`}
 	}
-	return []string{"/etc/gemini-cli/policies"}
+	return []string{geminiSystemDir + "/policies"}
 }
 
 // checkGeminiHost is the HostCheck of gemini: a policy of the system that

@@ -205,7 +205,9 @@ function Skill({
   const canChange = canWrite && !busy && !conflict && !dirty && !!data;
 
   const { setDirty, guard, confirmDialog } = useSettingsLeaveGuard();
-  React.useEffect(() => {
+  // The guard changes with the screen: a click right after a save ends must not
+  // ask about the draft that the save removed.
+  React.useLayoutEffect(() => {
     setDirty('page', dirty);
     return () => setDirty('page', false);
   }, [dirty, setDirty]);

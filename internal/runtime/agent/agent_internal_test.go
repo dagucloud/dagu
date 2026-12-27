@@ -55,6 +55,23 @@ func TestMailerConfigFromSMTP(t *testing.T) {
 	assert.NotNil(t, config.Token)
 }
 
+func TestEvaluateRegistryAuths(t *testing.T) {
+	t.Parallel()
+
+	// The value of a secret can hold text that looks like a reference.
+	const token = "t$DAG_NAME-${DAG_NAME}"
+	a := &Agent{dag: &ir.DAG{Name: "pull", RegistryAuths: map[string]*ir.AuthConfig{
+		"ghcr.io":              {Username: "puller", PasswordSecret: "ci/ghcr"},
+		"registry.example.com": {AuthSecret: "ci/example"},
+	}}}
+	ctx := runtime.NewContext(context.Background(), a.dag, "run-1", "")
+	require.NoError(t, a.evaluateRegistryAuths(ctx, map[string]string{"ci/ghcr": token, "ci/example": "encoded"}))
+	assert.Equal(t, map[string]*ir.AuthConfig{
+		"ghcr.io":              {Username: "puller", Password: token},
+		"registry.example.com": {Auth: "encoded"},
+	}, a.evaluatedRegistryAuths)
+}
+
 func TestErrorString(t *testing.T) {
 	t.Parallel()
 

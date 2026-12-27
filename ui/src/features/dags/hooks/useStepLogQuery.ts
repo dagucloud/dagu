@@ -58,7 +58,8 @@ export function isSubDAGRun(dagRun?: DAGRunDetails): boolean {
 export function useStepLogQuery(
   source: StepLogSource,
   query: LogQuery,
-  swrOptions: SWROptions
+  swrOptions: SWROptions,
+  enabled = true
 ) {
   const remoteNode = useRemoteNode();
   const { dagName, dagRunId, stepName, dagRun, foreach } = source;
@@ -72,14 +73,14 @@ export function useStepLogQuery(
 
   const stepQuery = useQuery(
     '/dag-runs/{name}/{dagRunId}/steps/{stepName}/log',
-    whenEnabled(!sub && !foreach, {
+    whenEnabled(enabled && !sub && !foreach, {
       params: { query: queryParams, path: { ...rootPath, stepName } },
     }),
     swrOptions
   );
   const subStepQuery = useQuery(
     '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/log',
-    whenEnabled(sub && !foreach, {
+    whenEnabled(enabled && sub && !foreach, {
       params: {
         query: queryParams,
         path: { ...rootPath, subDAGRunId, stepName },
@@ -89,7 +90,7 @@ export function useStepLogQuery(
   );
   const foreachQuery = useQuery(
     '/dag-runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}/steps/{bodyStepName}/log',
-    whenEnabled(!sub && !!foreach, {
+    whenEnabled(enabled && !sub && !!foreach, {
       params: {
         query: queryParams,
         path: {
@@ -104,7 +105,7 @@ export function useStepLogQuery(
   );
   const subForeachQuery = useQuery(
     '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/foreach/{item}/steps/{bodyStepName}/log',
-    whenEnabled(sub && !!foreach, {
+    whenEnabled(enabled && sub && !!foreach, {
       params: {
         query: queryParams,
         path: {

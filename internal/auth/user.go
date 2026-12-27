@@ -64,6 +64,17 @@ type User struct {
 	PasswordChangedAt *time.Time `json:"password_changed_at,omitempty"`
 }
 
+// SameAccess reports whether a and b are one user with the same role and
+// grants. No user is the same as no user.
+func SameAccess(a, b *User) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.ID == b.ID && a.Role == b.Role &&
+		WorkspaceAccessEqual(a.WorkspaceAccess, b.WorkspaceAccess) &&
+		NamespaceGrantsEqual(a.NamespaceGrants, b.NamespaceGrants)
+}
+
 // NewUser creates a User with a new UUID and sets CreatedAt and UpdatedAt to the current UTC time.
 // The provided username, passwordHash, and role are assigned to the corresponding fields.
 func NewUser(username string, passwordHash string, role Role) *User {

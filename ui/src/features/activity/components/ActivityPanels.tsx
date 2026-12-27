@@ -285,7 +285,8 @@ export function NeedsAttention({
                   {item.kind === 'serviceFailing' && (
                     <ServiceDAGFailure dag={item.dag} />
                   )}
-                  {item.kind === 'waiting' && ts('Waiting for input')}
+                  {item.kind === 'waiting' &&
+                    ts(item.run.onHold ? 'On hold' : 'Waiting for input')}
                   {item.kind === 'slow' && (
                     <Ticker intervalMs={1000}>
                       {() => (

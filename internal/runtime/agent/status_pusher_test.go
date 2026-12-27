@@ -5,11 +5,14 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -194,6 +197,93 @@ func TestRecordCurrentStatusWithheldWhileTerminalDelayed(t *testing.T) {
 	_, err = a.recordCurrentStatus(t.Context(), nil)
 	require.NoError(t, err)
 	require.Equal(t, 1, pusher.count())
+}
+
+// An answer to a command is saved at once, also when the run is about to wait or
+// end, and never after the last status of the run.
+func TestRecordAnswer(t *testing.T) {
+	step := ir.Step{Name: "gate"}
+	plan, err := runtime.NewPlan(step)
+	require.NoError(t, err)
+	plan.Nodes()[0].SetStatus(ir.NodeWaiting)
+	pusher := &recordingStatusPusher{}
+	a := &Agent{
+		dag:          &ir.DAG{Name: "gated", Steps: []ir.Step{step}},
+		dagRunID:     "run-1",
+		rootDAGRun:   ir.NewDAGRunRef("gated", "run-1"),
+		plan:         plan,
+		runner:       runtime.New(&runtime.Config{}),
+		statusPusher: pusher,
+	}
+
+	require.NoError(t, a.recordAnswer(t.Context(), nil))
+	require.Equal(t, 1, pusher.count())
+	require.Equal(t, ir.Running, pusher.statuses[0].Status)
+
+	plan.Finish()
+	require.ErrorIs(t, a.recordAnswer(t.Context(), nil), dagrun.ErrStepsEnded)
+	require.Equal(t, 1, pusher.count())
+}
+
+// failingStatusPusher returns errs in turn, and then takes each status.
+type failingStatusPusher struct {
+	recordingStatusPusher
+	errs []error
+}
+
+func (p *failingStatusPusher) Push(ctx context.Context, status ir.DAGRunStatus) error {
+	if len(p.errs) > 0 {
+		err := p.errs[0]
+		p.errs = p.errs[1:]
+		return err
+	}
+	return p.recordingStatusPusher.Push(ctx, status)
+}
+
+type rejectedPush struct{}
+
+func (rejectedPush) Error() string                 { return "rejected" }
+func (rejectedPush) AttemptRejectedReason() string { return "superseded" }
+
+// A push that failed can have reached the coordinator, so it is repeated until the
+// outcome is known. A rejection is one.
+func TestRecordAnswerRepeatsPush(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err   error
+		saved int
+	}{
+		"Unavailable": {errors.New("unavailable"), 1},
+		"Rejected":    {rejectedPush{}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			step := ir.Step{Name: "gate"}
+			plan, err := runtime.NewPlan(step)
+			require.NoError(t, err)
+			pusher := &failingStatusPusher{errs: []error{tc.err}}
+			a := &Agent{
+				dag:          &ir.DAG{Name: "gated", Steps: []ir.Step{step}},
+				dagRunID:     "run-1",
+				rootDAGRun:   ir.NewDAGRunRef("gated", "run-1"),
+				plan:         plan,
+				runner:       runtime.New(&runtime.Config{}),
+				statusPusher: pusher,
+			}
+
+			err = a.recordAnswer(t.Context(), nil)
+
+			if tc.saved == 0 {
+				require.ErrorIs(t, err, tc.err)
+				// The rejection stops the run in the background. Wait for that
+				// stop, so a failure in it fails this test and not a later one.
+				stopped := a.requestStop(t.Context(), syscall.SIGTERM, true)
+				require.NotNil(t, stopped)
+				<-stopped
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tc.saved, pusher.count())
+		})
+	}
 }
 
 type unusedStepSecrets struct{}

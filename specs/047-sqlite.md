@@ -1,13 +1,4 @@
-# Spec: SQLite Actions
-
-## Status
-
-Partially implemented.
-
-Conformance covers a parameterized query, CSV import followed by a query,
-relative DSN, import, and output paths resolved from the step working
-directory, and required fields. Locking, connection lifetime, transaction behavior, import
-formats, and output permutations belong in SQL executor tests.
+# Spec 047: SQLite Actions
 
 ## Scope
 

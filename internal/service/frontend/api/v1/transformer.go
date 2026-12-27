@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/rerun"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agentloop"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 const maxIntValue = int(^uint(0) >> 1)
@@ -507,7 +508,7 @@ func toDAGRunsPageResponse(page persis.DAGRunStatusPage) api.DAGRunsPageResponse
 func ToDAGRunDetails(s ir.DAGRunStatus) api.DAGRunDetails {
 	details := toDAGRunDetails(s, toNodeWithRuns)
 	if s.Status == ir.Running {
-		setRetryRefusals(&details, rerun.Refusals(context.Background(), &s, nil))
+		setRetryRefusals(&details, rerun.Refusals(context.Background(), &s))
 	}
 	return details
 }
@@ -705,7 +706,7 @@ func toNode(node *ir.Node) api.Node {
 		Step:                   step,
 		Error:                  ptrOf(node.Error),
 		SubRuns:                ptrOf(toSubDAGRuns(node.SubRuns)),
-		SubRunsRepeated:        ptrOf(toSubDAGRuns(node.SubRunsRepeated)),
+		SubRunsRepeated:        ptrOf(toSubDAGRuns(node.EarlierSubRuns())),
 		Continuous:             continuousFlag(isContinuousNode(node)),
 		HumanTaskCompletedBy:   ptrOf(node.HumanTaskCompletedBy),
 		HumanTaskCompletedById: ptrOf(node.HumanTaskCompletedByID),
@@ -720,6 +721,9 @@ func toNode(node *ir.Node) api.Node {
 		RejectedById:           ptrOf(node.RejectedByID),
 		RejectionReason:        ptrOf(node.RejectionReason),
 		ApprovalIteration:      ptrOf(node.ApprovalIteration),
+	}
+	if hold := node.Hold; hold != nil {
+		result.Hold = &api.StepHold{By: ptrOf(hold.By), At: hold.At}
 	}
 	if node.AgentSession != nil {
 		result.AgentSession = toAgentSession(node.AgentSession)
@@ -760,11 +764,13 @@ func toNode(node *ir.Node) api.Node {
 			limits = append(limits, api.SandboxLimit(limit))
 		}
 		result.Sandbox = &api.NodeSandbox{
-			Name:    ptrOf(sb.Name),
-			Image:   ptrOf(sb.Image),
-			Digest:  ptrOf(sb.Digest),
-			Refused: ptrOf(sb.Refused),
-			Limits:  ptrOf(limits),
+			Name:        ptrOf(sb.Name),
+			Image:       ptrOf(sb.Image),
+			Digest:      ptrOf(sb.Digest),
+			Refused:     ptrOf(sb.Refused),
+			AllowedBy:   ptrOf(sb.AllowedBy),
+			Limits:      ptrOf(limits),
+			NotSignedIn: ptrOf(sb.NotSignedIn),
 		}
 	}
 	if node.Build != nil {
@@ -920,11 +926,11 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 	}
 
 	steps := make([]api.Step, len(dag.Steps))
-	for i, step := range dag.Steps {
-		steps[i] = toStep(step)
+	for i := range dag.Steps {
+		steps[i] = toDefinedStep(dag, &dag.Steps[i])
 	}
 
-	handlerOn := toHandlerOn(dag.HandlerOn)
+	handlerOn := toHandlerOn(dag)
 
 	schedules := make([]api.Schedule, len(dag.Schedule))
 	for i, s := range dag.Schedule {
@@ -1220,21 +1226,30 @@ func toParamScalarUint64(value uint64) (api.ParamScalar, bool) {
 	return scalar, scalar.FromParamScalar1(int(value)) == nil
 }
 
-func toHandlerOn(handlers ir.HandlerOn) api.HandlerOn {
-	handlerOn := api.HandlerOn{}
-	if handlers.Failure != nil {
-		handlerOn.Failure = ptrOf(toStep(*handlers.Failure))
+func toHandlerOn(dag *ir.DAG) api.HandlerOn {
+	handler := func(step *ir.Step) *api.Step {
+		if step == nil {
+			return nil
+		}
+		return ptrOf(toDefinedStep(dag, step))
 	}
-	if handlers.Success != nil {
-		handlerOn.Success = ptrOf(toStep(*handlers.Success))
+	handlers := dag.HandlerOn
+	return api.HandlerOn{
+		Init:    handler(handlers.Init),
+		Failure: handler(handlers.Failure),
+		Success: handler(handlers.Success),
+		Abort:   handler(handlers.Abort),
+		Exit:    handler(handlers.Exit),
+		Wait:    handler(handlers.Wait),
 	}
-	if handlers.Abort != nil {
-		handlerOn.Abort = ptrOf(toStep(*handlers.Abort))
-	}
-	if handlers.Exit != nil {
-		handlerOn.Exit = ptrOf(toStep(*handlers.Exit))
-	}
-	return handlerOn
+}
+
+// toDefinedStep converts a step or handler of the definition of dag, with
+// whether a sandbox of dag is its default.
+func toDefinedStep(dag *ir.DAG, step *ir.Step) api.Step {
+	result := toStep(*step)
+	result.DagSandboxDefault = new(spec.DefaultSandboxApplies(dag, step))
+	return result
 }
 
 func toChatMessages(messages []ir.LLMMessage) []api.ChatMessage {

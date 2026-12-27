@@ -25,7 +25,7 @@ func init() {
 	define(CLI{
 		Name:       "claude",
 		Harness:    claudeHarness,
-		SkillAgent: &SkillAgent{ID: "claude-code", Root: ".claude"},
+		SkillAgent: &SkillAgent{ID: "claude-code", Root: ".claude", DirOption: "--add-dir"},
 		Model: &ModelAdapter{
 			Protocols: []connection.Protocol{connection.ProtocolAnthropicMessages},
 			Aliases:   []string{"fable", "haiku", "opus", "sonnet"},
@@ -34,6 +34,12 @@ func init() {
 			Environ:   claudeEnvironment,
 		},
 		Telemetry: &Telemetry{Environ: claudeTelemetryEnviron, Usage: claudeRequestUsage},
+		Live: &Live{
+			Args:       claudeStreamArgs,
+			Format:     Refusal{"outputformat"},
+			Activities: claudeActivities,
+			Text:       claudeText,
+		},
 		MCP: &MCP{
 			Prefix:      mcpToolPrefix,
 			MaxToolName: 64,
@@ -44,6 +50,8 @@ func init() {
 			},
 		},
 		Agent: &Driver{
+			// The managed settings, MCP servers and memory of the system.
+			SystemDir:     "/etc/claude-code",
 			Build:         claudeCommand,
 			Read:          parseClaudeStream,
 			Watch:         claudeWatch,
@@ -57,11 +65,12 @@ func init() {
 			ToolCalls:     streamCalls,
 		},
 		Conversation: &Conversation{
-			NewID:   derivedConversationID,
-			Place:   claudeConversationPlace,
-			Files:   claudeConversationFiles,
-			Discard: claudeSessionState,
-			Args:    claudeTurnArgs,
+			NewID:       derivedConversationID,
+			Place:       claudeConversationPlace,
+			RealWorkDir: true,
+			Files:       claudeConversationFiles,
+			Discard:     claudeSessionState,
+			Args:        claudeTurnArgs,
 			// --resume-session-at rewinds the session, --from-pr and
 			// --teleport resume another one, and --cloud,
 			// --environment, and --bg run one away from the files of the
@@ -85,6 +94,22 @@ func init() {
 			Release:     &claudeRelease,
 			NotSignedIn: "Not logged in · Please run /login",
 			KeyEnv:      "ANTHROPIC_API_KEY",
+			// Each wins over a sign-in in the order of credentials of
+			// Claude Code: a token, a profile, workload identity
+			// federation, or another provider.
+			CredentialEnv: []string{
+				"ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID",
+				"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+				"CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+			},
+			// Claude Code 2.1.144 and later find the credential store in
+			// the folder of this variable, and the rest in
+			// CLAUDE_CONFIG_DIR. An earlier one ignores it.
+			SignIn: &SignIn{
+				Files: []string{".credentials.json"},
+				Env:   "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+				Args:  []string{"auth", "login"},
+			},
 		},
 	})
 }
@@ -269,11 +294,11 @@ func claudeRequestUsage(event TelemetryEvent) (ir.ModelUsage, bool) {
 	if event.Name != "api_request" {
 		return ir.ModelUsage{}, false
 	}
-	read, written := event.Int("cache_read_tokens"), event.Int("cache_creation_tokens")
+	read, written := event.Tokens("cache_read_tokens"), event.Tokens("cache_creation_tokens")
 	return ir.ModelUsage{
 		Model: event.Attrs["model"], Calls: 1,
-		InputTokens: event.Int("input_tokens") + read + written, CachedInputTokens: read, CacheWriteTokens: written,
-		OutputTokens: event.Int("output_tokens"),
+		InputTokens: event.Tokens("input_tokens") + read + written, CachedInputTokens: read, CacheWriteTokens: written,
+		OutputTokens: event.Tokens("output_tokens"),
 	}, true
 }
 
@@ -353,7 +378,7 @@ const claudeSkillsDir = "skills"
 // of a conversation keeps its session, with the arguments of its turn in
 // place of --no-session-persistence.
 func claudeCommand(in Input) (Command, error) {
-	args := append(slices.Clone(in.Args), "-p", "--output-format", "stream-json", "--verbose")
+	args := slices.Concat(in.Args, []string{"-p"}, claudeStreamArgs)
 	if in.Turn != nil {
 		args = append(args, claudeTurnArgs(*in.Turn)...)
 	} else {
@@ -491,26 +516,17 @@ func claudeTurnArgs(turn Turn) []string {
 // claudeConversationPlace places the sessions in the config directory that
 // env gives claude, CLAUDE_CONFIG_DIR or .claude in the home directory,
 // under projects/ in the folder that CLAUDE_CODE_PROJECT_DIR_NAME of env
-// names, or else in the folder of workDir. The CLI runs in workDir with
-// every symbolic link resolved, the form after which claude names the
-// folder, so the name does not depend on how claude resolves a path.
+// names, or else in the folder of workDir.
 func claudeConversationPlace(env []string, workDir string) (Placement, error) {
 	config, err := configDir(env, claudeConfigDirEnv, claudeHomeConfigDir)
 	if err != nil {
 		return Placement{}, fmt.Errorf("find the config directory of claude: %w", err)
 	}
-	dir, err := filepath.Abs(workDir)
-	if err != nil {
-		return Placement{}, err
-	}
-	if dir, err = filepath.EvalSymlinks(dir); err != nil {
-		return Placement{}, fmt.Errorf("resolve the working directory of claude: %w", err)
-	}
 	folder := envValue(env, claudeProjectDirNameEnv)
 	if !claudeProjectDirName(folder) {
-		folder = claudeProjectFolder(dir)
+		folder = claudeProjectFolder(workDir)
 	}
-	return Placement{Dir: filepath.Join(config, claudeProjectsDir, folder), WorkDir: dir, StateDir: config}, nil
+	return Placement{Dir: filepath.Join(config, claudeProjectsDir, folder), StateDir: config}, nil
 }
 
 // claudeProjectDirName reports whether claude takes name, the value of

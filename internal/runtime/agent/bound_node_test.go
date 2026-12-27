@@ -16,7 +16,6 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
@@ -267,14 +266,13 @@ func TestAgent_BoundRunFailsBeforeAnyStep(t *testing.T) {
 func TestAgent_BoundRunSandbox(t *testing.T) {
 	t.Parallel()
 
-	sandboxes := test.WithConfigMutator(func(cfg *config.Config) { cfg.SandboxEnabled = true })
 	t.Run("OfDAG", func(t *testing.T) {
 		t.Parallel()
 
 		node, server := startNode(t, "web01")
 		resolver := newCountingSecretResolver(map[string]string{passwordRef: nodePassword})
 		dagAgent, _ := runBound(t, nodeInventory{node},
-			"sandbox: { image: 'node:22' }\nsteps:\n  - id: restart\n    run: echo restarted\n", resolver, sandboxes)
+			"sandbox: { image: 'node:22' }\nsteps:\n  - id: restart\n    run: echo restarted\n", resolver)
 		dagAgent.RunSuccess(t)
 		require.Len(t, server.Commands(), 1)
 	})
@@ -284,7 +282,7 @@ func TestAgent_BoundRunSandbox(t *testing.T) {
 		node, server := startNode(t, "web01")
 		resolver := newCountingSecretResolver(map[string]string{passwordRef: nodePassword})
 		dagAgent, _ := runBound(t, nodeInventory{node},
-			"steps:\n  - id: drain\n    action: noop\n  - id: restart\n    sandbox: { image: 'node:22' }\n    run: echo restarted\n", resolver, sandboxes)
+			"steps:\n  - id: drain\n    action: noop\n  - id: restart\n    sandbox: { image: 'node:22' }\n    run: echo restarted\n", resolver)
 		dagAgent.RunCheckErr(t, `step "restart" cannot run in a sandbox: the run is bound to node "web01", where its command runs`)
 		for _, n := range dagAgent.Status(context.Background()).Nodes {
 			require.Equal(t, ir.NodeNotStarted, n.Status, "step %q ran", n.Step.Name)

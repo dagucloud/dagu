@@ -76,6 +76,7 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 		FinishedAt:             finishedAt,
 		RetriedAt:              retriedAt,
 		RetryCount:             n.RetryCount,
+		Hold:                   n.Hold,
 		DoneCount:              n.DoneCount,
 		Repeated:               n.Repeated,
 		Continuous:             n.Continuous,
@@ -124,6 +125,7 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 		PushBackInputs:         n.PushBackInputs,
 		PushBackHistory:        dagrun.ClonePushBackHistory(n.PushBackHistory),
 		PushBackPreviousStdout: n.PushBackPreviousStdout,
+		ReplacedSubRuns:        n.ReplacedSubRuns,
 		Chat:                   n.Chat.Clone(),
 	})
 }
@@ -157,6 +159,7 @@ func newNode(node runtime.NodeData) *ir.Node {
 		RetryCount:             node.State.RetryCount,
 		Epoch:                  node.State.Epoch,
 		RetryQueued:            node.State.RetryQueued,
+		Hold:                   node.State.Hold,
 		DoneCount:              node.State.DoneCount,
 		Repeated:               node.State.Repeated,
 		Continuous:             node.State.Continuous,
@@ -205,6 +208,7 @@ func newNode(node runtime.NodeData) *ir.Node {
 		PushBackInputs:         node.State.PushBackInputs,
 		PushBackHistory:        dagrun.ClonePushBackHistory(node.State.PushBackHistory),
 		PushBackPreviousStdout: node.State.PushBackPreviousStdout,
+		ReplacedSubRuns:        node.State.ReplacedSubRuns,
 		Chat:                   node.State.Chat.Clone(),
 	}
 }

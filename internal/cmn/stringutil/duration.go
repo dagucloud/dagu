@@ -6,6 +6,9 @@ package stringutil
 import (
 	"fmt"
 	"math"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -45,4 +48,36 @@ func FormatDuration(d time.Duration) string {
 	hours := int(d.Hours())
 	mins := int(d.Minutes()) % 60
 	return fmt.Sprintf("%dh %dm", hours, mins)
+}
+
+// Match every digit and dot before "d" so ParseFloat validates the whole number.
+var reDays = regexp.MustCompile(`([\d.]+)d`)
+
+// ParseDuration extends time.ParseDuration with support for "d" (days = 24h).
+// Rejects empty strings and zero/negative durations.
+func ParseDuration(s string) (time.Duration, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, fmt.Errorf("empty duration string")
+	}
+	var convErr error
+	s = reDays.ReplaceAllStringFunc(s, func(v string) string {
+		n, err := strconv.ParseFloat(strings.TrimSuffix(v, "d"), 64)
+		if err != nil {
+			convErr = fmt.Errorf("invalid day value in %q: %w", v, err)
+			return v
+		}
+		return strconv.FormatFloat(n*24, 'f', -1, 64) + "h"
+	})
+	if convErr != nil {
+		return 0, convErr
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, err
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("duration must be positive")
+	}
+	return d, nil
 }

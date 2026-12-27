@@ -4072,6 +4072,18 @@ steps: [{run: "true"}]
 tools: [jqlang/jq@latest#` + digest + `]
 steps: [{run: "true"}]
 `, false},
+		{"zero step policy values", `
+defaults: {repeat_policy: {repeat: while, exit_code: [1], interval_sec: 0, max_interval_sec: 0}}
+steps:
+  - {run: "true", retry_policy: {limit: 0, interval_sec: 0}}
+  - {run: "true", repeat_policy: {repeat: while, exit_code: [1], interval_sec: 0, max_interval_sec: 0}}
+`, true},
+		{"negative step policy values", `
+defaults: {repeat_policy: {repeat: while, exit_code: [1], interval_sec: -1, max_interval_sec: -1}}
+steps:
+  - {run: "true", retry_policy: {limit: -1, interval_sec: -1}}
+  - {run: "true", repeat_policy: {repeat: while, exit_code: [1], interval_sec: -1, max_interval_sec: -1}}
+`, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -4089,7 +4101,7 @@ steps: [{run: "true"}]
 	}
 }
 
-func TestDAGSchemaSSHCredentials(t *testing.T) {
+func TestDAGSchemaCredentials(t *testing.T) {
 	t.Parallel()
 
 	resolved := mustResolveDAGSchema(t)
@@ -4116,6 +4128,27 @@ ssh:
 steps:
   - run: hostname
 `,
+		},
+		{
+			name: "RegistryAuths",
+			spec: `
+registry_auths:
+  ghcr.io: {username: puller, password: {secret: ci/ghcr}}
+  quay.io: {username: puller, password: "${env.QUAY_TOKEN}"}
+  registry.example.com: {auth: {secret: ci/example}}
+steps:
+  - run: hostname
+`,
+		},
+		{
+			name: "RegistryAuthsRejectFile",
+			spec: `
+registry_auths:
+  ghcr.io: {username: puller, password: {file: /token}}
+steps:
+  - run: hostname
+`,
+			wantErr: true,
 		},
 		{
 			name: "SSHRunCredentials",
