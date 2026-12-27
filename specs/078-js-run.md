@@ -1,9 +1,5 @@
 # Spec 078: JS Run Action
 
-## Status
-
-Implemented.
-
 ## Scope
 
 This spec covers `js.run` input binding, output publication, sandbox
@@ -114,11 +110,3 @@ steps:
         return urls;
     output: LINKS
 ```
-
-## Conformance
-
-`conformance/spec078_js_run/` runs fixtures with `dagu start` and checks the
-written stdout for each output shape, inline and file input, template
-literals, console output, `Date` local time under a DAG and a step `TZ`, and
-failures from thrown errors and timeouts. It
-checks `dagu validate` for the configuration errors above.

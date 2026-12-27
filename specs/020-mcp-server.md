@@ -1,379 +1,441 @@
-# Spec: MCP Server
+# Spec 020: MCP Server
 
-Status: Draft.
+Every Dagu server has a built-in MCP server. Through it, an AI agent such as Claude Code can read, change and run
+the workflows of this Dagu. MCP, the Model Context Protocol, is the standard way in which AI agents use other
+programs.
 
 ## Scope
 
-This spec defines the MCP endpoint, authentication contract, API-key surface
-acceptance, `dagu://` resource reads, and the bundled skill that Dagu serves
-through the MCP Skills extension.
+This spec defines what all MCP tools of Dagu have in common:
 
-This spec does not define the MCP tool specs (`dagu_read`, `dagu_change`,
-`dagu_execute`, `dagu_watch`, or `dagu_sync`), prompts, subscription semantics, audit
-events, Web UI behavior, storage internals, or MCP SDK internals.
+- the address, and how a client signs in
+- which tools an agent gets, and what no tool can do
+- the protocol versions, sessions and event streams
+- the resources, the prompts and the skill that a client can load
+- the rules for calls and errors
+- what can change from one Dagu version to the next
+
+Other specs define these neighbouring topics:
+
+| Topic | Spec |
+| --- | --- |
+| The fields, results and errors of each tool | The specs in the [table of tools](#the-tools) |
+| API keys and service accounts | [Spec 112](112-api-keys-and-service-accounts.md) |
+| Namespaces, and roles in them | [Spec 102](102-namespaces.md) |
+| `dagu mcp`, which connects a client to the Dagu on the same computer | [Spec 110](110-desktop-mode.md#how-to-connect-an-mcp-client) |
+| The stricter rules for calls that come through Dagu Cloud | [Spec 036](036-mcp-execute-tool.md#calls-from-dagu-cloud) |
+| The other direction: a workflow that uses another MCP server | [Spec 098](098-mcp-call.md), and [Spec 107](107-connections.md) for its sign-in |
 
 ## Goal
 
-Dagu exposes MCP through one authenticated endpoint. MCP clients read Dagu
-objects through `dagu://` resource URIs instead of depending on REST paths,
-local files, or generated API structs.
+An agent needs one address and one sign-in to work with everything in Dagu. It does not need to know the REST API or
+the files of the server.
 
-## Behavior
+### Example: connect an agent and make a first call
 
-### Endpoint
+**1. Create an API key.** On the page **API Keys** of the web UI, an admin creates a key with the role **Viewer** and
+the surface **MCP**. With this key, the agent can look at the workflows, but change nothing. API keys need the built-in
+sign-in of Dagu. [Signing in](#signing-in) shows the other ways.
 
-Dagu exposes MCP over Streamable HTTP.
-
-Rules:
-
-- The MCP endpoint path is `/mcp` when the Dagu HTTP server has no base path.
-- When the Dagu HTTP server is mounted under a base path, the MCP endpoint path
-  is that base path followed by `/mcp`.
-- The MCP endpoint belongs to the same Dagu server origin as the REST API and
-  Web UI.
-- Requests sent to any other path are outside this spec.
-- The endpoint must not expose filesystem paths or storage paths as MCP route
-  structure.
-- The endpoint serves MCP protocol revision `2026-07-28` and the earlier
-  revisions the server supports.
-- A request whose `Mcp-Protocol-Version` header names `2026-07-28` or a later
-  revision is served without a session. `server/discover` lists `2026-07-28`
-  in `supportedVersions`, and responses carry no `Mcp-Session-Id`.
-- A client on an earlier revision initializes a session, and its later
-  requests carry the session's `Mcp-Session-Id`.
-- A session ends once none of its requests has been in flight for one hour. An
-  open standalone event stream (`GET`) is a request in flight. A request that
-  carries the `Mcp-Session-Id` of an ended session receives `404 Not Found`, and
-  the client initializes a new session.
-- A session serves only the caller that initialized it: the user, the API key
-  if one was used, and the access they had. A request of another caller, or of
-  the same one after its access changed, receives `404 Not Found` as for an
-  ended session, and leaves the session as it is.
-- A client gets the same tools, resources, prompts, and resource update
-  notifications on every revision. On `2026-07-28` it receives the
-  notifications on a `subscriptions/listen` stream.
-- While an event stream is open, whether a standalone event stream (`GET`) or a
-  `subscriptions/listen` stream, the server writes an SSE comment immediately
-  after the response headers and again at intervals of no more than 30
-  seconds. Clients ignore SSE comments.
-
-### Authentication
-
-MCP requests use the Dagu server's configured authentication mode.
-
-Rules:
-
-- MCP requests are authenticated by the Dagu HTTP server before MCP request
-  handling.
-- When authentication is disabled for the Dagu server, the MCP endpoint accepts
-  requests without credentials.
-- `Authorization` is the canonical credential carrier.
-- Built-in authentication uses `Authorization: Bearer <token>`, where
-  `<token>` is a Dagu login token or a Dagu API key.
-- Basic authentication uses
-  `Authorization: Basic <base64(username:password)>`.
-- For clients that cannot send headers, the server may accept `?token=<token>`
-  as a bearer-token fallback when no `Authorization` header is present.
-- An accepted credential establishes identity only. Requested Dagu operations
-  still apply normal authorization checks.
-
-This spec does not define token issuance, token internals, API-key storage,
-OIDC login flow, or exact HTTP challenge bodies.
-
-### API-Key Surface
-
-API keys can restrict which server surfaces accept them.
-
-Rules:
-
-- The MCP endpoint accepts an API key only when that key is valid and includes
-  the `mcp` surface.
-- An API key that includes only the `rest_api` surface is not accepted by the
-  MCP endpoint.
-- An API key that includes only the `mcp` surface is not accepted by REST API
-  routes solely because it is valid for MCP.
-- Surface acceptance is checked by the Dagu HTTP server before an MCP request
-  is handled.
-
-### Resource URI Model
-
-Dagu MCP resources use the `dagu` URI scheme, except the skill files that
-[Skills](#skills) defines.
-
-URI identity rules:
-
-- Resource URIs outside [Skills](#skills) must use the `dagu` scheme.
-- The URI host identifies the resource family.
-- Path segments identify a resource inside that family.
-- DAG names, DAG-run IDs, and reference topic names that contain URI-reserved
-  characters must be percent-encoded as path segments.
-- A resource URI identifies current Dagu state at read time. It is not a
-  historical snapshot unless the named Dagu object is itself historical.
-- Resource reads are read-only. Resource URIs do not define mutation or run
-  control behavior.
-
-Collection resource rules:
-
-- Collection resource reads enumerate resources visible to the caller. They
-  remain resource reads and are not tool calls.
-- Collection resources may accept query parameters supported by the
-  corresponding Dagu list API.
-
-Query parameter rules:
-
-- Query parameters are unsupported unless a resource family explicitly allows
-  them.
-- Query strings use normal URL query encoding.
-- Unknown or malformed query parameters fail with `invalid_resource_uri`.
-- Query parameters must not change the identity of a singular resource.
-
-Invalid URI rules:
-
-- Unsupported URI hosts, unsupported path shapes, and malformed URIs fail with
-  `invalid_resource_uri`.
-
-Supported resource families:
-
-| Family | URI shape | MIME type | Content |
-| --- | --- | --- | --- |
-| Reference collection | `dagu://reference` | `application/json` | Available built-in MCP reference resources. |
-| Reference topic | `dagu://reference/{topic}` | `text/markdown` | Built-in MCP reference text for a server-advertised topic. |
-| DAG collection | `dagu://dags` | `application/json` | DAG summaries visible to the caller. |
-| DAG spec | `dagu://dags/{name}/spec` | `application/yaml` | Current YAML specification for the named DAG. |
-| Run collection | `dagu://runs` | `application/json` | DAG-run summaries visible to the caller. |
-| Run details | `dagu://runs/{name}/{dagRunId}` | `application/json` | Current DAG-run details for the named DAG run, plus the run's `outputs`, `outputsOmitted`, and `outputsError` fields under the Spec 021 rules. These fields sit at the top level of the JSON body beside `dagRunDetails`, not inside it, and are absent when Spec 021 leaves them out. |
-| Run logs | `dagu://runs/{name}/{dagRunId}/logs` | `application/json` | Current log data for the named DAG run. |
-| Step log | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/logs` | `application/json` | Current stdout and stderr data for one DAG-run step. |
-| Child run details | `dagu://runs/{name}/{dagRunId}/sub/{subRunId}` | `application/json` | Current details for a child DAG run addressed under its root run, plus top-level `outputs`, `outputsOmitted`, and `outputsError` fields beside `dagRunDetails`, as for run details. |
-| Child run logs | `dagu://runs/{name}/{dagRunId}/sub/{subRunId}/logs` | `application/json` | Current scheduler log of a child DAG run addressed under its root run, in the run log model. |
-| Child step log | `dagu://runs/{name}/{dagRunId}/sub/{subRunId}/steps/{stepName}/logs` | `application/json` | Current stdout and stderr data for one child-run step. |
-| Foreach items | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach` | `application/json` | Items of a foreach step with the status each body run reached. |
-| Foreach item | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}` | `application/json` | One foreach item with the status of each body step. |
-| Foreach step log | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}/steps/{bodyStepName}/logs` | `application/json` | Current stdout and stderr data for one body step of a foreach item. |
-| Child foreach items, item, and step log | The three foreach shapes under `dagu://runs/{name}/{dagRunId}/sub/{subRunId}` | `application/json` | The same for a foreach step of a child run. |
-| Wiki collection | `dagu://wiki` and `dagu://wiki/{workspace}` | `application/json` | Wiki pages visible to the caller. |
-| Wiki page | `dagu://wiki/{workspace}/{path}` | `text/markdown` | Current Markdown content for the named Wiki page. |
-
-### Resource Content
-
-Rules:
-
-- Reference collection resources return the available reference resource URIs
-  and titles or descriptions when available.
-- The built-in reference topic set includes `authoring`, `tools`, `apps`,
-  `read-tool`, `change-tool`, `execute-tool`, `watch-tool`, `sync-tool`,
-  and `notifications`.
-- Reference topic resources return Markdown text owned by the Dagu MCP server.
-- DAG collection resources return a paginated or bounded list of DAG summaries
-  visible to the caller.
-- DAG spec resources return a YAML document representing the current stored DAG
-  specification.
-- Run collection resources return a paginated or bounded list of DAG-run
-  summaries visible to the caller.
-- Run detail resources return JSON using Dagu's run-inspection model.
-- Run log resources return JSON using Dagu's run-log model.
-- This spec does not freeze the exact JSON field set or generated schema for
-  collection, run detail, or run log resources.
-- Run log and step log resources may accept query parameters supported by the
-  Dagu log reader.
-
-### Namespaces
-
-While `experimental_namespaces` is on ([Spec 102](102-namespaces.md)), DAGs,
-runs, and Wiki pages belong to a namespace, and MCP addresses them as the
-API does:
-
-- Every DAG and run resource takes the `namespace` query parameter, a namespace
-  name matched without regard to case, and `library=true` for the library
-  DAGs that run in the namespace and their runs there. Without `namespace`, a
-  resource addresses the default namespace. The parameters select the
-  namespace; they do not change the identity of the resource inside it.
-- Every DAG and run URI that a tool result or a resource returns carries
-  the `namespace` and `library` parameters of the call that made it, so it
-  reads back the same namespace. A result of a search of every namespace names
-  its own namespace.
-- Wiki URIs are `dagu://wiki/{namespace}` for a namespace's page tree and
-  `dagu://wiki/{namespace}/{path}` for a page. `dagu://wiki` is the default
-  namespace's page tree. No workspace narrows a namespace's Wiki: a page of a
-  v2 workspace in the default namespace is addressed by its path, such as
-  `ops/runbook`.
-- A resource of a namespace the caller cannot see is not found, as for a
-  namespace that does not exist. A resource of a namespace whose stores are not
-  open fails as unavailable.
-- Reference resources and skills belong to no namespace.
-- The tool descriptions, the tool reference topics, and the prompts state
-  these rules.
-
-While `experimental_namespaces` is off, no URI takes `namespace` or `library`,
-and the first segment of a Wiki URI names a workspace.
-
-### Skills
-
-Dagu serves the skill embedded in its binary through the MCP Skills extension
-(`io.modelcontextprotocol/skills`, base protocol revision `2026-07-28`). The
-Agent Skills specification defines the skill format.
-
-Capability rules:
-
-- The server declares `"io.modelcontextprotocol/skills": {}` in the
-  `extensions` field of its capabilities.
-- The server does not declare `directoryRead` and does not implement
-  `resources/directory/read`.
-
-Skill rules:
-
-- The server serves one skill, `dagu`: the `SKILL.md` and `references/*.md`
-  files embedded in the Dagu binary.
-- The server does not serve the skills directory that Spec 096 defines.
-- Each file of the skill is a resource at `skill://dagu/{path}`, where `{path}`
-  is the file path relative to the skill directory with `/` separators.
-- Skill file resources have MIME type `text/markdown` and are read with
-  `resources/read`. They accept no query parameters.
-- The `skill://dagu/SKILL.md` resource takes its `name` and `description` from
-  the `SKILL.md` frontmatter.
-- The skill content changes only when the Dagu binary changes and is the same
-  for every caller.
-
-Method rules:
-
-- `skills/list` returns one `Skill` entry for `skill://dagu/SKILL.md`. The
-  listing is a single page and carries no `nextCursor`.
-- The entry's `frontmatter` is the `SKILL.md` YAML frontmatter as a JSON
-  object, with every field the file holds.
-- The entry's `resources` lists every file of the skill once, `SKILL.md`
-  included, with a `sha256:{hex}` digest of its bytes and its size in bytes.
-- `skills/get` with `uri` set to `skill://dagu/SKILL.md` returns the same entry
-  under `skill`.
-- `skills/list` and `skills/get` results carry `resultType: "complete"`,
-  `cacheScope: "public"`, and `ttlMs: 3600000`. Reads of skill files carry the
-  same `cacheScope` and `ttlMs`.
-- `skills/get` with any other `uri`, and `skills/list` with a `cursor`, fail
-  with JSON-RPC error `-32602` (Invalid params). These errors are JSON-RPC
-  errors, not Dagu MCP error objects.
-- The `dagu://reference` resources and `dagu_read target=reference` stay
-  available for clients that do not support the extension.
-
-## Errors
-
-Server-level failures and resource-read failures return a Dagu MCP error
-object, not resource content:
+**2. Add Dagu to the client.** Many clients take a configuration like this one:
 
 ```json
 {
-  "code": "invalid_resource_uri",
-  "message": "Resource URI is malformed.",
-  "resourceUri": "dagu://runs/example/run-id/logs",
-  "operation": "resources/read",
-  "details": {
-    "field": "uri"
+  "mcpServers": {
+    "dagu": {
+      "type": "http",
+      "url": "http://localhost:8080/mcp",
+      "headers": { "Authorization": "Bearer dagu_..." }
+    }
   }
 }
 ```
 
-`resourceUri`, `operation`, and `details` are omitted when they do not apply.
+**3. Ask the agent**, for example: "Which workflows failed today?" The agent calls the tool `dagu_read`. The status 2
+means `failed`:
 
-Clients must branch on `code`, not parse `message`.
+```json
+{
+  "target": "runs",
+  "query": "status=2"
+}
+```
 
-Required error codes for this spec:
+**4. Dagu answers** with the failed runs of today:
 
-`unauthenticated`, `unauthorized`, `invalid_api_key_surface`,
-`invalid_resource_uri`, `unsupported_resource`, `resource_not_found`,
-`resource_unavailable`, `internal_error`.
+```json
+{
+  "target": "runs",
+  "data": {
+    "items": [
+      {
+        "name": "nightly-report",
+        "dagRunId": "06hT3kQmXz7LpWvR9sNd2B",
+        "uri": "dagu://runs/nightly-report/06hT3kQmXz7LpWvR9sNd2B",
+        "status": 2,
+        "statusLabel": "failed",
+        "startedAt": "2026-10-27T01:00:00.120Z",
+        "finishedAt": "2026-10-27T01:00:04.518Z"
+      }
+    ]
+  },
+  "references": [
+    "dagu://reference/authoring",
+    "dagu://reference/tools",
+    "dagu://reference/notifications"
+  ]
+}
+```
 
-Common conditions map to codes as follows:
+The `uri` leads to the details of the run. The agent can read them next, to find out why the run failed.
 
-| Condition | Code |
+## Terms
+
+- **Client**: the program that connects to Dagu, such as Claude Code. The **agent** is the AI that works in it.
+- **Caller**: the user or the service account that the client signs in as.
+- **Tool**: an action that an agent can call by name, with input fields.
+- **Resource**: something that a client can read by its URI, such as the log of a run.
+- **DAG**: a workflow, written in a YAML file.
+- **Run**: one execution of a DAG. A **child run** is a run that a step of another run starts.
+- **Skill**: a folder with instructions that an agent can load. Its main file is `SKILL.md`.
+- **Workspace**: a named group of DAGs and Wiki pages, for example those of one team.
+- **Namespace**: a separate area with its own DAGs, runs and Wiki. While [namespaces](#namespaces) are on, they take
+  the place of workspaces.
+
+## What an agent can do
+
+### The tools
+
+| Tool | What it does | Changes something | Spec |
+| --- | --- | --- | --- |
+| `dagu_read` | Reads DAGs, runs, logs, Wiki pages, skills, connections and more | No | [021](021-mcp-read-tool.md) |
+| `dagu_watch` | Waits until a run or a DAG changes | No | [113](113-mcp-watch-tool.md) |
+| `dagu_change` | Creates, edits, renames and deletes DAGs, Wiki pages and skills | Yes | [022](022-mcp-change-tool.md) |
+| `dagu_execute` | Starts, stops and retries runs, answers steps that wait for a person, holds steps, sets their status, and does a few tasks on the server, such as an upgrade | Yes | [036](036-mcp-execute-tool.md) |
+| `dagu_sync` | Publishes, pulls and discards changes with Git | Yes | [115](115-mcp-sync-tool.md) |
+
+Every client sees all five tools. The rights of the caller decide which calls succeed.
+
+### What each role allows
+
+An agent has exactly the rights of its caller, and Dagu checks them at each call. With an API key, they are the rights
+of the [key](112-api-keys-and-service-accounts.md). Each role can also do everything that the roles above it in this
+table can do:
+
+| Role | What the agent can do |
 | --- | --- |
-| Authentication is required and the request is not authenticated. | `unauthenticated` |
-| The accepted credential is not authorized for the requested operation. | `unauthorized` |
-| A valid API key is not accepted for the `mcp` surface. | `invalid_api_key_surface` |
-| The resource URI is malformed, uses the wrong scheme, or has an unsupported path shape. | `invalid_resource_uri` |
-| The resource URI host is not a supported resource family. | `unsupported_resource` |
-| The named resource does not exist. | `resource_not_found` |
-| The resource exists but cannot currently be read. | `resource_unavailable` |
-| The server fails unexpectedly while handling the request. | `internal_error` |
+| `viewer` | Read and watch |
+| `operator` | Start, stop and retry runs of stored DAGs, run backfills, answer steps that wait for a person, and stop a sandbox |
+| `developer` | Change DAGs, Wiki pages and skills, start a run from YAML that is not stored, and use `dagu_sync` |
+| `manager` | Set the default profile of a DAG |
+| `admin` | Change DAGs of the shared library, add a worker, upgrade Dagu, and delete a sandbox |
 
-## Examples
+- **Where a role counts.** A role can hold for the whole server, for a workspace or for a
+  [namespace](102-namespaces.md#roles).
+- **Exceptions.** A few calls need more, such as reading a workbook. The specs of the tools list them.
+- **Settings of the server.** While its permission `write_dags` is off, nobody can change DAGs, not even an admin. While
+  `run_dags` is off, nobody can run them.
+- **External authorization.** A server can ask an external service what a caller may do. This service must then allow
+  the use of MCP, and also each operation.
 
-Default endpoint:
+**A role that can change DAGs can run any command.** With the role `developer` or higher, an agent can write a DAG and
+start it. The commands of the DAG run with the rights of the Dagu process. Give such a key only to an agent that you
+trust with that.
 
-```text
-http://localhost:8080/mcp
-```
+### What no tool can do
 
-Endpoint under a server base path:
+With any role, no tool can:
 
-```text
-https://dagu.example.com/dagu/mcp
-```
+- show the value of a stored secret, an API key, or the token of a connection
+- create or change users, roles, API keys or service accounts
+- create, change or delete a connection, or what is in a runtime profile
+- change the settings of the server, of a namespace or of Git sync
+- create or delete a namespace
+- delete runs or their logs
 
-Built-in reference collection:
+### How a person keeps control
 
-```text
-dagu://reference
-```
+- **Approval in the client.** `dagu_read` and `dagu_watch` are marked as tools that only read. The other three are
+  marked as tools that can destroy data. A client can use these marks to ask a person before a call. Dagu does not ask.
+- **Audit log.** When the server has an audit log, it records each tool call with a correct input, each read of a
+  `dagu://` resource, each subscription to a run, and each refused sign-in. An entry names the caller and the client,
+  when they are known. It does not have the text that a call writes.
 
-Built-in reference topic:
+## Endpoint
 
-```text
-dagu://reference/authoring
-```
+The MCP server has the same address as the web UI and the REST API, with the path `/mcp`. When Dagu runs under a base
+path, `/mcp` follows it:
 
-Detailed tool reference topics:
+| Dagu | MCP endpoint |
+| --- | --- |
+| `http://localhost:8080` | `http://localhost:8080/mcp` |
+| `https://dagu.example.com/dagu` | `https://dagu.example.com/dagu/mcp` |
 
-```text
-dagu://reference/read-tool
-dagu://reference/change-tool
-dagu://reference/execute-tool
-dagu://reference/watch-tool
-dagu://reference/sync-tool
-```
+## Signing in
 
-DAG collection with list filters:
+The endpoint uses the sign-in that `auth.mode` sets for the whole server:
+
+| `auth.mode` | What the client sends | Whose rights the agent has |
+| --- | --- | --- |
+| `builtin` | `Authorization: Bearer <token>`, where the token is an API key or the login token of a user | Those of the key or the user |
+| `basic` | `Authorization: Basic <credentials>`, where the credentials are `username:password` in Base64 | Those of an admin |
+| `none` | Nothing | Those of an admin. Everyone who reaches the address has them. |
+
+- **A key for MCP.** An API key works here only when `mcp` is one of its surfaces. A key with only `rest_api` is
+  refused. In the same way, the REST API refuses a key with only `mcp`.
+- **Clients that cannot send headers.** With built-in sign-in, they can add the token to the address, as
+  `/mcp?token=<token>`. Dagu ignores this token when the request has an `Authorization` header.
+
+### Refused requests
+
+Dagu checks the sign-in before it looks at the MCP message. A refused request gets an HTTP status and no MCP answer:
+
+| Status | Cause | What to do |
+| --- | --- | --- |
+| `400` | Sign-in is off, and the server does not know the host name in the address. | Add the name to `allowed_hosts`, or set `public_url`. |
+| `401` | The credential is missing or wrong, or the key has expired. | Check the key. |
+| `403` | The API key does not have the surface `mcp`, or the external service refuses the use of MCP. | Add the surface to the key, or ask an admin. |
+| `403` with `invalid Host header` | The request reaches Dagu at a loopback address, such as from a reverse proxy on the same host, but names another host. | Let the proxy send `Host: localhost`. The setting `allowed_hosts` does not help here. |
+| `503` | The external service gives no decision. | Try again later. |
+
+## Protocol versions and sessions
+
+Dagu speaks MCP over Streamable HTTP. It supports the protocol versions from `2024-11-05` to `2026-07-28`. The version
+decides whether the client needs a session:
+
+| Version in the header `Mcp-Protocol-Version` | Session | Where [update notices](#updates-of-a-run) arrive |
+| --- | --- | --- |
+| `2026-07-28` or later | None. Each request stands alone, and no answer has an `Mcp-Session-Id`. | On a `subscriptions/listen` stream |
+| Earlier | The client starts one with `initialize`, and sends its `Mcp-Session-Id` with every later request. | On the event stream that the client opens with `GET` |
+
+- **Same features.** A client gets the same tools, resources, prompts and update notices with every version.
+- **Discovery.** `server/discover` lists `2026-07-28` in `supportedVersions`.
+
+### End of a session
+
+A session ends when none of its requests has been open for one hour. An open event stream counts as an open request.
+
+A session belongs to the caller that started it, with the API key and the access that the caller had then. A request
+of another caller does not work in it. The same is true for the first caller after its access has changed. The session
+itself goes on.
+
+In all these cases, the request gets `404 Not Found`. The client then starts a new session.
+
+### Open event streams
+
+While an event stream is open, the server sends a comment at once, and then at least every 30 seconds. This keeps a
+quiet connection open. A client ignores these comments, as the format of server-sent events requires.
+
+## Calling a tool
+
+These rules hold for every tool:
+
+- The input is a JSON object. A field that the tool does not know is an error.
+- A field that is `null` counts as absent.
+- A result has the data as structured content, and a short text.
+- A client must ignore fields of a result that it does not know.
+- A failed call returns a tool result with `isError: true` and an [error object](#errors).
+
+## Resource URI model
+
+A resource URI names one thing in Dagu, such as a run or a Wiki page. The results of the tools have many such URIs. A
+client reads one with `resources/read`, or passes it to `dagu_read` as `uri`.
+
+- **Form.** A URI is `dagu://`, then the kind of thing, then its name: `dagu://runs/{name}/{dagRunId}`. It never has
+  the path of a file on the server. Only the files of the [skill](#skill) and the [run inspector](#run-inspector) have
+  another scheme.
+- **Special characters.** Each part between two slashes is percent-encoded. This also covers the `/` in the path of a
+  Wiki page: `dagu://wiki/operations/runbooks%2Frestart`.
+- **Current state.** A read returns the thing as it is now, not as it was when the client got the URI.
+- **Only reading.** Reading a URI never changes or starts anything.
+- **Rights.** A list has only what the caller can see.
+
+### Resources
+
+JSON stands for the type `application/json`, YAML for `application/yaml`, and Markdown for `text/markdown`.
+
+| URI | Content | Type | Parameters |
+| --- | --- | --- | --- |
+| `dagu://dags` | The list of DAGs | JSON | Yes |
+| `dagu://dags/{name}/spec` | The YAML of a DAG | YAML | No |
+| `dagu://runs` | The list of runs | JSON | Yes |
+| `dagu://runs/{name}/{dagRunId}` | The details and the outputs of a run | JSON | No |
+| `dagu://runs/{name}/{dagRunId}/logs` | The log of a run | JSON | Yes |
+| `dagu://runs/{name}/{dagRunId}/steps/{stepName}/logs` | The output of a step | JSON | Yes |
+| `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach` | The items of a `foreach` step, with their status | JSON | Yes |
+| `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}` | One item, with the status of each of its steps | JSON | No |
+| `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}/steps/{bodyStepName}/logs` | The output of one step of an item | JSON | Yes |
+| `dagu://wiki` | The Wiki pages of all workspaces | JSON | Yes |
+| `dagu://wiki/{workspace}` | The Wiki pages of a workspace | JSON | Yes |
+| `dagu://wiki/{workspace}/{path}` | The text of a Wiki page | Markdown | No |
+| `dagu://reference` | The list of built-in guides for agents | JSON | No |
+| `dagu://reference/{topic}` | One [guide](021-mcp-read-tool.md#reference-topics) | Markdown | No |
+
+**Child runs.** Every URI of a run also works for a child run, with `/sub/{subRunId}` after the ID of the root run.
+The root run is the run at the top, which no step started. An example is
+`dagu://runs/{name}/{dagRunId}/sub/{subRunId}/logs`.
+
+### Parameters
+
+Parameters follow a `?`, as in any URL. They filter a list, or choose a part of a log:
 
 ```text
 dagu://dags?name=nightly&perPage=20
-```
-
-DAG spec resource:
-
-```text
-dagu://dags/nightly-report/spec
-```
-
-Run collection with list filters:
-
-```text
 dagu://runs?name=nightly-report&limit=20
-```
-
-Run detail resource:
-
-```text
-dagu://runs/nightly-report/20260701T010000Z
-```
-
-Run log resource with a log-reader query:
-
-```text
 dagu://runs/nightly-report/20260701T010000Z/logs?tail=100
 ```
 
-Bundled skill files:
+A URI takes the parameters that [Spec 021](021-mcp-read-tool.md#targets) lists for the same thing under `query`. An
+unknown or wrong parameter fails with `invalid_resource_uri`. So does any parameter on a URI that takes none.
+[Namespaces](#namespaces) add two parameters to all URIs of DAGs and runs.
 
-```text
-skill://dagu/SKILL.md
-skill://dagu/references/cli.md
-```
+### JSON of a resource
 
-An API key with only this accepted surface can be used at the MCP endpoint:
+The JSON that `resources/read` returns is not always the same as `data` in a result of `dagu_read`:
+
+| Resource | JSON |
+| --- | --- |
+| The lists of DAGs, runs, Wiki pages and guides | The same as `data` |
+| A run or a child run | `dagRunDetails` with the details as the REST API returns them. Beside it are `outputs`, `outputsOmitted` and `outputsError`, by the [rules of Spec 021](021-mcp-read-tool.md#outputs-of-a-run). |
+| Logs and `foreach` items | As the REST API returns them |
+
+## Updates of a run
+
+A client can subscribe to the URI of a run. The server then sends a notice that the resource was updated:
+
+- when the run ends, with any result
+- each time the run stops to wait for a person
+
+After the end of the run, no more notices follow. When the run has already ended, the client gets one notice soon after
+it subscribes. A notice does not say what happened, so the client reads the run again.
+
+Only the URI of a run, `dagu://runs/{name}/{dagRunId}`, and that of its log bring these notices. A client can also
+subscribe to another resource, such as a child run, but gets no notice for it. [`dagu_watch`](113-mcp-watch-tool.md)
+can wait for a child run and for a DAG.
+
+## Prompts
+
+A prompt is a ready-made instruction that a person can pick in the client. All fields in this table are required:
+
+| Prompt | Fields | What it asks the agent to do |
+| --- | --- | --- |
+| `dagu_create_dag` | `goal` | Write a new DAG |
+| `dagu_edit_dag` | `name`, `change` | Make one change to a DAG |
+| `dagu_create_wiki_page` | `workspace`, `path`, `goal` | Write a new Wiki page |
+| `dagu_edit_wiki_page` | `workspace`, `path`, `change` | Make one change to a Wiki page |
+| `dagu_debug_failed_run` | `name`, `dagRunId` | Find out why a run failed, and propose the next step |
+
+The first four tell the agent to preview the change, and to apply it only when the person wants that.
+
+## Run inspector
+
+The run inspector is a small interactive view of runs, their steps and their logs. A client that supports the MCP
+extension for apps, `io.modelcontextprotocol/ui`, can show it for results of `dagu_read` and `dagu_execute`. Other
+clients show the plain result.
+
+- The view can refresh, stop and retry a run. It uses the same tools as the agent, with the same rights.
+- The definitions of the two tools name the URI of the view. A client takes it from there, since it changes between
+  versions.
+
+## Skill
+
+Dagu serves one skill, `dagu`, which teaches an agent to write and run DAGs. It is a part of the Dagu program, so it is
+the same for every caller and changes only with the Dagu version. The skills that people
+[store in Dagu](096-skills.md) are not served here. An agent reads them with `dagu_read`.
+
+A client loads the skill through the MCP extension for skills, which the server announces as
+`"io.modelcontextprotocol/skills": {}`:
+
+| Method | Result |
+| --- | --- |
+| `skills/list` | One entry, for `skill://dagu/SKILL.md`. There is never a second page. |
+| `skills/get` with this `uri` | The same entry, in `skill` |
+| `resources/read` with the `uri` of a file | The text of the file, as `text/markdown` |
+
+- **Entry.** `frontmatter` has all fields from the head of `SKILL.md`, such as `name` and `description`. `resources`
+  lists every file of the skill, `SKILL.md` included. Each has a digest in the form `sha256:{hex}`, and its size in
+  bytes.
+- **Files.** A file has the URI `skill://dagu/{path}`, such as `skill://dagu/references/cli.md`. It takes no
+  parameters.
+- **Caching.** A client can keep the answers of all three methods for one hour, and share them between callers. They
+  have `cacheScope: "public"` and `ttlMs: 3600000`. The first two also have `resultType: "complete"`.
+- **Errors.** `skills/get` with another `uri`, and `skills/list` with a `cursor`, fail with the JSON-RPC error
+  `-32602`.
+- **Folders.** The server does not list folders of a skill. It has no `directoryRead` and no
+  `resources/directory/read`.
+
+A client without this extension can use the guides under `dagu://reference` instead.
+
+## Namespaces
+
+[Namespaces](102-namespaces.md) divide the DAGs, the runs and the Wiki of a server. While `experimental_namespaces` is
+on, these rules hold for all tools, resources and prompts:
+
+- **Choosing a namespace.** Tools and prompts take the field `namespace`. The URIs of DAGs and runs take it as a
+  parameter, such as `dagu://runs?namespace=intraday`. Upper and lower case make no difference. The default is the
+  namespace `default`.
+- **Library.** `library=true` in a URI selects the DAGs of the shared [library](102-namespaces.md#library), or their
+  runs in the namespace. Some tools take `library` as a field.
+- **Exceptions.** The specs of the tools list the calls that do not take `namespace` or `library`.
+- **URIs in results.** Each URI of a DAG or a run has the parameters that lead back to the same thing. When a search
+  covers all namespaces, each result names its own.
+- **Wiki.** `dagu://wiki/{namespace}` lists the pages of a namespace, and `dagu://wiki/{namespace}/{path}` is one page.
+  `dagu://wiki` lists those of the namespace `default`.
+- **No workspaces.** A page that was in a workspace has the name of the workspace at the start of its path, such as
+  `ops/runbook`. The two Wiki prompts take an optional `namespace` in place of `workspace`.
+- **No access.** A namespace that the caller cannot see fails with `resource_not_found`, like one that does not exist.
+- **Closed data.** When Dagu cannot open the data of a namespace, a read fails with `resource_unavailable`.
+- **Outside of namespaces.** The guides and the skill belong to no namespace.
+
+The descriptions of the tools, the guides and the prompts explain these rules to the agent.
+
+While `experimental_namespaces` is off, `namespace` and `library` are unknown fields and parameters.
+
+## Errors
+
+A failed read of a resource returns an error object in place of the content:
 
 ```json
-["mcp"]
+{
+  "code": "invalid_resource_uri",
+  "message": "Unsupported DAG resource path.",
+  "resourceUri": "dagu://dags/nightly-report/yaml",
+  "operation": "resources/read",
+  "details": { "field": "uri" }
+}
 ```
 
-An API key with only this accepted surface is rejected by the MCP endpoint:
+A failed call of a tool also has `code` and `message`. The spec of the tool defines its other fields.
 
-```json
-["rest_api"]
-```
+| Field | Meaning |
+| --- | --- |
+| `code` | Always present. A client decides by this field. |
+| `message` | Always present. A text for the reader, which a client must not parse. |
+| `resourceUri` | When it applies: the URI that could not be read |
+| `operation` | When it applies: the MCP method that failed |
+| `details` | When it applies: more about the problem |
+
+A read of a resource can fail with these codes. The tools use the same codes where they apply, and have more of their
+own:
+
+| Code | Cause |
+| --- | --- |
+| `invalid_resource_uri` | The URI is malformed, has another scheme or an unknown form, or has a wrong parameter. |
+| `unsupported_resource` | The URI names a kind of thing that Dagu does not have as a resource. |
+| `resource_not_found` | The thing does not exist, or the caller must not know that it exists. |
+| `resource_unavailable` | The thing exists but cannot be read now. |
+| `unauthenticated` | The server needs a sign-in, and the request has none. |
+| `unauthorized` | The caller lacks the right to do this. |
+| `internal_error` | The server failed unexpectedly. |
+
+## What can change between versions
+
+An agent sees the tools as the server describes them when it connects. A client that has its own code for Dagu must
+expect these changes in a new version:
+
+- **More fields.** A result can get new fields.
+- **JSON of resources.** This spec does not fix the fields in the JSON of lists, runs and logs. For the results of
+  `dagu_read`, [Spec 021](021-mcp-read-tool.md) defines them.
+- **Texts.** The wording of messages, tool descriptions, guides, prompts and the skill can change.
+- **Old names.** Until v3.1, Dagu accepts `project` as the [old
+  name](102-namespaces.md#old-names-from-before-the-rename) of `namespace`.
