@@ -1034,8 +1034,10 @@ func (d *Data) finishChatTurn() {
 	d.inner.State.Chat = nil
 }
 
-// stashChatOutputs moves the outputs that the node holds aside for the turn
-// that starts, once per turn: an attempt that retries keeps the first stash.
+// stashChatOutputs copies the outputs that the node holds for the turn that
+// starts, once per turn: an attempt that retries keeps the first stash. The
+// node keeps them while the turn runs, so a snapshot or a crash then still
+// has the last successful ones.
 func (d *Data) stashChatOutputs() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -1044,6 +1046,26 @@ func (d *Data) stashChatOutputs() {
 	}
 	st := &d.inner.State
 	d.chatOutputs = &chatOutputs{st.OutputVariables, st.OutputValue, st.OutputsValue, st.StepOutputsValue, st.MaskedOutputs}
+}
+
+// holdsStashedChatOutputs tells that a turn of a chat step stashed the
+// outputs that the node still holds, which the turn drops once it returned.
+func (d *Data) holdsStashedChatOutputs() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.chatOutputs != nil
+}
+
+// dropStashedChatOutputs clears the outputs of the node once the executor of
+// a turn returned, so that the turn captures its own and none of an earlier
+// turn stays. A failed turn gets the stashed ones back.
+func (d *Data) dropStashedChatOutputs() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.chatOutputs == nil {
+		return
+	}
+	st := &d.inner.State
 	st.OutputVariables, st.OutputValue, st.OutputsValue, st.StepOutputsValue, st.MaskedOutputs = nil, nil, nil, nil, nil
 }
 

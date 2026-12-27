@@ -202,6 +202,11 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	}
 	exitCode, err := node.runCommand(ctx, cmd, stepTimeout)
 	err = afterKeptTurn(err)
+	if !executor.IsChatWaits(err) {
+		// A turn that leaves its chat waiting keeps the outputs until the
+		// runner restores them.
+		node.dropStashedChatOutputs()
+	}
 	var failOnErr error
 	if err == nil {
 		failOnErr = afterKeptTurn(node.failOnError(cmd, exitCode))

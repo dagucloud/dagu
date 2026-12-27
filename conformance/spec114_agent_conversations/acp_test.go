@@ -151,6 +151,9 @@ steps:
     depends: [first]
     output: SECOND
     with: { provider: fake, prompt: two, conversation: main }
+  - id: check
+    depends: [second]
+    command: printf '%%s' "$SECOND" > second.out
 `, python, args)
 }
 
@@ -169,6 +172,7 @@ func TestACPConversationContinues(t *testing.T) {
 	dagu.ExpectFileContent("new.log", "new\n")
 	dagu.ExpectFileContent("load.log", "conformance-session\n")
 	dagu.ExpectFileContent("prompts.log", "one\ntwo\n")
+	dagu.ExpectFileContent("second.out", "answer to two")
 }
 
 // A step whose agent died after its prompt marker fails without a retry of

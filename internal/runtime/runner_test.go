@@ -6979,6 +6979,52 @@ func TestRunner_ChatStepTimeoutWaits(t *testing.T) {
 	assert.ErrorContains(t, node.State().Error, "deadline exceeded")
 }
 
+// The last successful outputs stay in the node while a later turn runs, so a
+// progress snapshot taken then, or a crash, keeps them.
+func TestRunner_ChatStepKeepsOutputsWhileTurnRuns(t *testing.T) {
+	t.Parallel()
+
+	r := setupRunner(t, withMessagesHandler(newMockMessagesHandler()))
+	step := newStep("plan", withExecutorType(chat.MockExecutorType))
+	step.Chat = true
+	step.Timeout = 400 * time.Millisecond
+	plan := r.newPlan(t, step)
+	node := plan.GetNodeByName("plan")
+	node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: chat.MockSlowPrompt}})
+	node.SetOutputValue(new("earlier"))
+
+	var mu sync.Mutex
+	var seen []*string
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+			if st := node.State(); st.Status == ir.NodeRunning {
+				mu.Lock()
+				seen = append(seen, st.OutputValue)
+				mu.Unlock()
+			}
+		}
+	}()
+	plan.assertRun(t, ir.Waiting)
+	close(stop)
+	<-done
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotEmpty(t, seen)
+	for _, value := range seen {
+		require.NotNil(t, value)
+		assert.Equal(t, "earlier", *value)
+	}
+}
+
 // The outputs of the last successful turn stay through a failed turn, and a
 // successful turn replaces them whole, so no key of an earlier turn lingers.
 func TestRunner_ChatStepOutputsOfLastTurn(t *testing.T) {
