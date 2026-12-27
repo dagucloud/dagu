@@ -254,3 +254,51 @@ func readStepExecutionCounts(t *testing.T, workDir string, steps ...string) map[
 	}
 	return counts
 }
+
+// No file of a run holds the value of an env secret that an env entry copies.
+// A retry gives the steps the same env as the first attempt.
+func TestRunFilesHoldNoCopiedEnvSecret(t *testing.T) {
+	const value = "s3cret-value"
+	th := test.SetupCommand(t)
+	t.Setenv("DB_PW", value)
+	t.Setenv("DB_HOST", "db1")
+	seen := filepath.Join(t.TempDir(), "seen")
+	show := test.ForOS(
+		fmt.Sprintf(`echo "${URL}" >> %s`, test.PosixQuote(test.ShellPath(seen))),
+		fmt.Sprintf(`Add-Content -Path %s -Value $env:URL`, test.PowerShellQuote(seen)),
+	)
+	th.CreateDAGFile(t, "copied_secret.yaml", fmt.Sprintf(`secrets: [{name: DB_PW, provider: env, key: DB_PW}]
+env:
+  - PW: ${DB_PW}
+  - HOST: ${DB_HOST}
+  - URL: u:${PW}@${HOST}
+steps:
+  - name: show
+    run: |
+%s
+    with:
+      shell: %s
+`, indentTestScript(show, 6), test.ForOS("sh", "powershell")))
+
+	dagRunID := uuid.Must(uuid.NewV7()).String()
+	th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id", dagRunID, "copied_secret"}})
+	t.Setenv("DB_HOST", "db2")
+	th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id", dagRunID, "--step", "show", "copied_secret"}})
+
+	data, err := os.ReadFile(seen)
+	require.NoError(t, err)
+	require.Equal(t, []string{"u:" + value + "@db1", "u:" + value + "@db1"}, strings.Fields(string(data)))
+	stored := 0
+	require.NoError(t, filepath.WalkDir(th.Config.Paths.DataDir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		require.NotContains(t, string(data), value, path)
+		if entry.Name() == "dag.json" {
+			stored++
+		}
+		return err
+	}))
+	require.Equal(t, 2, stored)
+}

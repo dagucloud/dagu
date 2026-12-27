@@ -115,6 +115,12 @@ func reloadFromYAML(ctx context.Context, dag *ir.DAG, params any, extra ...LoadO
 			}
 		}
 	}
+	// fresh captures all of these entries but the ones with a secret, which an
+	// older version stored.
+	maps.DeleteFunc(dag.PresolvedBuildEnv, func(key, _ string) bool {
+		_, captured := fresh.PresolvedBuildEnv[key]
+		return !captured
+	})
 	dag.RestoreUnpersistedFrom(fresh)
 	dag.DeferredParams = fresh.DeferredParams
 	// Env is the one restored field that is merged rather than replaced, so it is
