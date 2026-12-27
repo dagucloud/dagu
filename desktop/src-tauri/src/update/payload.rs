@@ -49,12 +49,14 @@ impl Payloads {
         release.holds(payload).then_some(path)
     }
 
-    /// Keeps data as the payload of version, in place of any other, and
-    /// returns its path.
+    /// Keeps data as the payload of version, in place of any other payload,
+    /// and returns its path.
     pub(super) fn keep(&self, version: &str, data: &[u8]) -> io::Result<PathBuf> {
         let path = self.0.join(version);
         service::write_private(&path, data)?;
-        self.remove(|name| name != version);
+        // An earlier update may be installing, whose record the next start
+        // reads.
+        self.remove(|name| name != version && name != RECORD);
         Ok(path)
     }
 
@@ -153,6 +155,22 @@ mod tests {
         assert_eq!(payloads.start("2.33.0"), Some(installed()));
         assert_eq!(payloads.start("2.33.0"), None);
         assert!(!payloads.0.join("2.33.0").exists());
+    }
+
+    // The checker may download a newer update while one installs.
+    #[test]
+    fn a_new_payload_leaves_the_record() {
+        let folder = Folder::new("record");
+        let payloads = &folder.0;
+        let installed = || Installed {
+            version: "2.33.0".to_owned(),
+            window: true,
+        };
+        payloads.record(&installed()).unwrap();
+
+        payloads.keep("2.34.0", b"app").unwrap();
+
+        assert_eq!(payloads.start("2.33.0"), Some(installed()));
     }
 
     // An install that did not go through leaves the previous app.
