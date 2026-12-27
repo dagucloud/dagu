@@ -11,15 +11,15 @@ import (
 	"os"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 var _ executor.DAGExecutor = (*dagExecutor)(nil)
@@ -38,8 +38,6 @@ type dagExecutor struct {
 	result    *ir.RunStatus
 	outputs   map[string]any
 	cancel    context.CancelFunc
-	// workspace decides which child run causes the step takes.
-	workspace causeWorkspace
 }
 
 // declaredChildOutputs returns the outputs a child run published explicitly,
@@ -134,10 +132,9 @@ func newDAGExecutor(ctx context.Context, step ir.Step) (executor.Executor, error
 	}
 
 	return &dagExecutor{
-		child:     child,
-		workDir:   dir,
-		step:      step,
-		workspace: runCauseWorkspace(ctx),
+		child:   child,
+		workDir: dir,
+		step:    step,
 	}, nil
 }
 
@@ -234,7 +231,10 @@ func isIncomplete(result *ir.RunStatus) bool {
 func (e *dagExecutor) ConnectionCause() []string {
 	e.lock.Lock()
 	defer e.lock.Unlock()
-	return e.workspace.of(e.result)
+	if e.result == nil {
+		return nil
+	}
+	return e.result.ConnectionCause
 }
 
 // DetermineNodeStatus implements NodeStatusDeterminer.

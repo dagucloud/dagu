@@ -13,16 +13,16 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
-	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	profilepkg "github.com/dagucloud/dagu/v3/internal/profile"
+	authservice "github.com/dagucloud/dagu/v3/internal/service/auth"
 	"github.com/google/uuid"
 	openapitypes "github.com/oapi-codegen/runtime/types"
 )
@@ -790,7 +790,7 @@ func (a *API) triggerWebhook(
 		}
 	}
 
-	profileName, err := a.webhookRunProfile(ctx, target, authz, request.FileName, dagWorkspaceName(dag), requestedProfile)
+	profileName, err := a.webhookRunProfile(ctx, target, authz, request.FileName, requestedProfile)
 	if err != nil {
 		return nil, err
 	}
@@ -896,7 +896,6 @@ func (a *API) webhookRunProfile(
 	target *WebhookNamespace,
 	authz *authservice.WebhookAuthorization,
 	dagName string,
-	workspaceName string,
 	requestedProfile string,
 ) (string, error) {
 	if token := authz.ProfileToken; token != nil {
@@ -910,7 +909,7 @@ func (a *API) webhookRunProfile(
 		return a.ensureRunnableProfileIn(ctx, target.ProfileStore, token.Profile, false)
 	}
 	if requestedProfile == "" {
-		return a.defaultRunProfileNameIn(ctx, target.DAGSettingsStore, target.ProfileStore, dagName, workspaceName)
+		return a.defaultRunProfileNameIn(ctx, target.DAGSettingsStore, target.ProfileStore, dagName)
 	}
 	if !slices.Contains(authz.Webhook.AllowedProfiles, requestedProfile) {
 		return "", &Error{

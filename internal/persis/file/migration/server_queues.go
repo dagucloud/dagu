@@ -13,17 +13,17 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/queue"
 )
 
 // serverQueuesPlanner returns the planner that moves the items of the
@@ -38,9 +38,6 @@ import (
 // where it is, and is logged with its file and why.
 func serverQueuesPlanner(cfg *config.Config, held func() error) func(context.Context) ([]move, error) {
 	return func(ctx context.Context) ([]move, error) {
-		if !cfg.NamespacesEnabled {
-			return nil, nil
-		}
 		server := persisfile.NewServerStores(cfg)
 		owners, err := openRunOwners(ctx, cfg, server)
 		if err != nil {

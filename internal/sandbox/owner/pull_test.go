@@ -29,10 +29,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/image/imagetest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/image/imagetest"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/ownerwire"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
 )
 
 // While a new sandbox gets its image, each step that asks for the sandbox
@@ -218,8 +218,8 @@ func TestPullTurnUntilMade(t *testing.T) {
 }
 
 // A step whose new image finds no room fails before the download, with the
-// error of the space check as it is: whole, and not as a failed pull. While
-// namespaces are on, the command that it names names the namespace.
+// error of the space check as it is: whole, and not as a failed pull. The
+// command that it names names the namespace.
 func TestPullFull(t *testing.T) {
 	host := tempDir(t)
 	addBox(t, host, "shell", digest.FromString("gone"), 100*mib, time.Now())
@@ -230,7 +230,7 @@ func TestPullFull(t *testing.T) {
 	set := testSettings()
 	set.Image = ref
 
-	ask := &ownerwire.LeaseRequest{Build: "test", Settings: set, Configured: configured(lim), Defaults: testDefaults, Namespaces: true}
+	ask := &ownerwire.LeaseRequest{Build: "test", Settings: set, Configured: configured(lim), Defaults: testDefaults}
 	err := receive(t, askAsync(t.Context(), o, ask, io.Discard))
 	require.Error(t, err)
 	assert.True(t, strings.HasPrefix(err.Error(), "the images, builds of agent CLIs, and sandboxes of this host take"), err.Error())

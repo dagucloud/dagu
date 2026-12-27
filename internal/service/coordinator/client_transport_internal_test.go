@@ -34,10 +34,10 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/test/peercert"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/test/peercert"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 // Each row of Spec 108 §Client Transport, in its order of precedence.

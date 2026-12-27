@@ -3,13 +3,13 @@
 
 // Package runpath converts the log, step output, and artifact paths of run
 // records between the absolute paths callers use and the paths a record
-// stores.
+// stores, and finds the work directory of a v2 run where migration put it.
 //
 // A stored path takes one of three forms:
 //
 //	./etl/dag-run_.../dag-run_....log   relative to the namespace's log or
 //	                                    artifact directory; written only
-//	                                    while namespaces are on
+//	                                    in a namespace's run records
 //	/srv/dagu/logs/etl/...              absolute; read under the namespace's
 //	                                    directory when it lies under a v2
 //	                                    directory
@@ -32,13 +32,18 @@ const relativePrefix = "./"
 type Mapper struct {
 	logs      root
 	artifacts root
+	runs      root
+	work      root
 	relative  bool
 }
 
-// Dirs names a log directory and an artifact directory.
+// Dirs names a log directory, an artifact directory, a run history, and the
+// directory of the runs' work directories.
 type Dirs struct {
 	Log      string
 	Artifact string
+	Runs     string
+	Work     string
 }
 
 // root is a namespace's directory and the v2 directory it replaces.
@@ -58,6 +63,8 @@ func New(namespace, legacy Dirs, relative bool) Mapper {
 	return Mapper{
 		logs:      newRoot(namespace.Log, legacy.Log),
 		artifacts: newRoot(namespace.Artifact, legacy.Artifact),
+		runs:      newRoot(namespace.Runs, legacy.Runs),
+		work:      newRoot(namespace.Work, legacy.Work),
 		relative:  relative,
 	}
 }
@@ -102,6 +109,21 @@ func (m Mapper) ResolveArtifact(path string) string {
 	return m.artifacts.resolve(path)
 }
 
+// ResolveWorkDir returns the path that a stored working directory names. A
+// record stores a working directory as given. Up to v2.13, a run's own one
+// lay in the run history.
+func (m Mapper) ResolveWorkDir(path string) string {
+	for _, r := range []root{m.work, m.runs} {
+		if _, ok := within(r.dir, path); ok {
+			return path
+		}
+		if rel, ok := within(r.legacy, path); ok {
+			return filepath.Join(r.dir, rel)
+		}
+	}
+	return path
+}
+
 func (r root) store(path string, relative bool) string {
 	if !relative {
 		return path
@@ -124,7 +146,7 @@ func (r root) resolve(path string) string {
 		return path
 	}
 	// A namespace directory may lie inside its v2 directory, as
-	// <log_dir>/.namespaces/<name> does in <log_dir>.
+	// <log_dir>/namespaces/<name> does in <log_dir>.
 	if _, ok := within(r.dir, path); ok {
 		return path
 	}

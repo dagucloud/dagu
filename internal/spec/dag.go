@@ -18,15 +18,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
-	"github.com/dagucloud/dagu/v2/internal/spec/types"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/cmn/buildenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer/oauthconfig"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/spec/types"
 	"github.com/go-viper/mapstructure/v2"
 )
 
@@ -1578,7 +1580,6 @@ func (s *dagBuildState) validateResult() {
 		}
 		s.errs = append(s.errs, validateToolInputSecrets(s.result)...)
 		s.errs = append(s.errs, validateCLIMCPSecrets(s.result)...)
-		s.errs = append(s.errs, validateWorkspaceNodes(s.result)...)
 	}
 
 	if s.result.RestartPolicy.Enabled() && s.result.RestartWait < time.Second {
@@ -1598,6 +1599,9 @@ func (s *dagBuildState) validateResult() {
 	s.errs = append(s.errs, validateAgentRunSteps(s.result)...)
 }
 
+// capturePresolvedBuildEnv keeps the resolved env entries for a rebuild. They
+// are stored with a run, so an entry that holds the value of an env secret is
+// left out. A rebuild reads its variable again, as the secret does.
 func (s *dagBuildState) capturePresolvedBuildEnv() {
 	if s.ctx.opts.Has(buildFlagNoEval) {
 		return
@@ -1605,6 +1609,13 @@ func (s *dagBuildState) capturePresolvedBuildEnv() {
 	if len(s.ctx.envScope.buildEnv) > 0 {
 		s.result.PresolvedBuildEnv = maps.Clone(s.ctx.envScope.buildEnv)
 	}
+	if len(s.result.PresolvedBuildEnv) == 0 {
+		return
+	}
+	// A secret reads the env of the DAG before that of the process.
+	scope := s.ctx.envScope.scope.WithEntries(buildenv.ToMap(s.result.Env), cmnvalue.EnvSourceDAGEnv)
+	secrets := masking.NewValueMasker(slices.Collect(maps.Values(s.envSecretMasks(scope))))
+	maps.DeleteFunc(s.result.PresolvedBuildEnv, func(_, value string) bool { return secrets.Matches(value) })
 }
 
 func (s *dagBuildState) keepGivenParams() {
@@ -1703,6 +1714,14 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	}
 	if currentSpec.Queue != nil {
 		effective.Queue = current.Queue
+	}
+	// worker_selector is either labels or local, so one form replaces the
+	// other. Labels add to inherited labels.
+	switch {
+	case current.ForceLocal:
+		effective.WorkerSelector = nil
+	case len(current.WorkerSelector) > 0:
+		effective.ForceLocal = false
 	}
 	// A service DAG is neither scheduled nor retried at the DAG level, so what the
 	// base configuration adds is dropped.

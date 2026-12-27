@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/test/nettest"
+	"github.com/dagucloud/dagu/v3/internal/test/nettest"
 )
 
 func TestStatusFor(t *testing.T) {

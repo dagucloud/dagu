@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/artifact"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/dagrunindex"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/artifactpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logpath"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/artifact"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/dagrun/dagrunindex"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/runpath"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,7 +28,7 @@ const runPathsDAG = "etl"
 var runPathsStartedAt = time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 
 // runPathsFixture is a v2 install and the state directory its default
-// namespace uses once namespaces are on.
+// namespace uses once migrated.
 type runPathsFixture struct {
 	runsDir   string
 	namespace runpath.Dirs
@@ -42,10 +42,18 @@ func newRunPathsFixture(t *testing.T) runPathsFixture {
 	home := t.TempDir()
 	state := filepath.Join(home, "data", "namespaces", "default")
 	return runPathsFixture{
-		runsDir:   filepath.Join(home, "data", "dag-runs"),
-		namespace: runpath.Dirs{Log: filepath.Join(state, "logs"), Artifact: filepath.Join(state, "artifacts")},
-		legacy:    runpath.Dirs{Log: filepath.Join(home, "logs"), Artifact: filepath.Join(home, "data", "artifacts")},
-		outside:   filepath.Join(t.TempDir(), "custom", "load.out"),
+		runsDir: filepath.Join(home, "data", "dag-runs"),
+		namespace: runpath.Dirs{
+			Log:      filepath.Join(state, "logs"),
+			Artifact: filepath.Join(state, "artifacts"),
+			Work:     filepath.Join(state, "state", "dag-run-work"),
+		},
+		legacy: runpath.Dirs{
+			Log:      filepath.Join(home, "logs"),
+			Artifact: filepath.Join(home, "data", "artifacts"),
+			Work:     filepath.Join(home, "data", "dag-run-work"),
+		},
+		outside: filepath.Join(t.TempDir(), "custom", "load.out"),
 	}
 }
 
@@ -59,10 +67,12 @@ func (f runPathsFixture) repository(paths runpath.Mapper, artifactDir string) *p
 	)
 }
 
-// status returns a finished run whose log, step output, and artifacts lie in
-// dirs, apart from one step that writes to the fixture's outside path.
+// status returns a finished run whose log, step output, artifacts, and work
+// directory lie in dirs, apart from one step that writes to the fixture's
+// outside path and runs beside it.
 func (f runPathsFixture) status(dirs runpath.Dirs, dagRunID string) ir.DAGRunStatus {
 	logDir := filepath.Join(dirs.Log, runPathsDAG, "dag-run_"+dagRunID)
+	workDir := filepath.Join(dirs.Work, runPathsDAG, dagRunID, "root")
 	return ir.DAGRunStatus{
 		Name:       runPathsDAG,
 		DAGRunID:   dagRunID,
@@ -70,14 +80,16 @@ func (f runPathsFixture) status(dirs runpath.Dirs, dagRunID string) ir.DAGRunSta
 		Status:     ir.Succeeded,
 		Log:        filepath.Join(logDir, "dag-run.log"),
 		ArchiveDir: filepath.Join(dirs.Artifact, "2026", "11", "25", "120000_etl_"+artifactpath.RunSuffix(dagRunID)),
+		WorkingDir: workDir,
 		Nodes: []*ir.Node{
 			{
 				Step:   ir.Step{Name: "extract"},
 				Stdout: filepath.Join(logDir, "extract.out"), Stderr: filepath.Join(logDir, "extract.err"),
 				PushBackPreviousStdout: filepath.Join(logDir, "extract.1.out"),
 				RetryNodeRunsDir:       logpath.NodeRunsDir(logDir, "extract"),
+				WorkingDir:             workDir,
 			},
-			{Step: ir.Step{Name: "load"}, Stdout: f.outside, Stderr: f.outside},
+			{Step: ir.Step{Name: "load"}, Stdout: f.outside, Stderr: f.outside, WorkingDir: filepath.Dir(f.outside)},
 		},
 		OnExit: &ir.Node{Step: ir.Step{Name: "onExit"}, Stdout: filepath.Join(logDir, "on_exit.log"), Stderr: filepath.Join(logDir, "on_exit.log")},
 	}
@@ -108,12 +120,14 @@ func assertRunPaths(t *testing.T, want ir.DAGRunStatus, got *ir.DAGRunStatus) {
 	t.Helper()
 	assert.Equal(t, want.Log, got.Log)
 	assert.Equal(t, want.ArchiveDir, got.ArchiveDir)
+	assert.Equal(t, want.WorkingDir, got.WorkingDir)
 	require.Len(t, got.Nodes, len(want.Nodes))
 	for i := range want.Nodes {
 		assert.Equal(t, want.Nodes[i].Stdout, got.Nodes[i].Stdout)
 		assert.Equal(t, want.Nodes[i].Stderr, got.Nodes[i].Stderr)
 		assert.Equal(t, want.Nodes[i].PushBackPreviousStdout, got.Nodes[i].PushBackPreviousStdout)
 		assert.Equal(t, want.Nodes[i].RetryNodeRunsDir, got.Nodes[i].RetryNodeRunsDir)
+		assert.Equal(t, want.Nodes[i].WorkingDir, got.Nodes[i].WorkingDir)
 	}
 	require.NotNil(t, got.OnExit)
 	assert.Equal(t, want.OnExit.Stdout, got.OnExit.Stdout)
@@ -144,9 +158,9 @@ func TestRunPathsStoredRelative(t *testing.T) {
 		"the status written is left as it is")
 }
 
-// With namespaces off, a record is the one an install without namespaces
-// writes, so an older binary reads it.
-func TestRunPathsStoredAsGivenWithNamespacesOff(t *testing.T) {
+// A record of v2's run directories, which the embedded engine keeps, is the
+// one v2 writes, so an older binary reads it.
+func TestRunPathsStoredAsGivenInV2Layout(t *testing.T) {
 	t.Parallel()
 
 	v2 := newRunPathsFixture(t)

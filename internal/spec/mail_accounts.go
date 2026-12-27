@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer/oauthconfig"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/go-viper/mapstructure/v2"
 )
 
@@ -146,7 +146,7 @@ func parseMailAccount(value any) (*ir.MailAccount, error) {
 			return nil, fmt.Errorf("connection %w", err)
 		}
 	case hasPassword == (cfg.OAuth != nil):
-		return nil, fmt.Errorf("set exactly one of password or oauth")
+		return nil, fmt.Errorf("set exactly one of password, oauth, or connection")
 	}
 	if err := oauthconfig.ValidateMailAccount(cfg.OAuth); err != nil {
 		return nil, err

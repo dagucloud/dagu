@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/dagtest"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/dagtest"
 )
 
 // runChildTestFile runs every case of a test file whose tested DAG is the

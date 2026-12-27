@@ -18,13 +18,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/llm/llmtest"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/aigateway"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/llm/llmtest"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 )
 
 const connectionKey = "sk-ant-connection-key"
@@ -136,7 +136,7 @@ func gatewayContext(t *testing.T, baseURL string, allowedModels ...string) (cont
 	require.NoError(t, err)
 	recorder := &recordingGateway{local: aigateway.NewLocal(gateway, "run-1", "release")}
 	conn := &connection.Connection{
-		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "custom", AllowedModels: allowedModels, Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolAnthropicMessages: {Origin: baseURL, Auth: connection.AuthXAPIKey},
 		}},

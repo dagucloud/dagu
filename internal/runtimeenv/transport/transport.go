@@ -7,18 +7,17 @@ package transport
 import (
 	"context"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/buildenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtimeenv"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // Options controls how a DAG source is reloaded while preparing its environment.
 type Options struct {
-	BaseConfig             string
-	WorkspaceBaseConfigDir string
+	BaseConfig string
 }
 
 // Resolve returns the complete per-run environment without mutating dag.
@@ -31,8 +30,7 @@ func Resolve(ctx context.Context, dag *ir.DAG, params any, opts Options) (runtim
 	}
 
 	reloadOpts := spec.ResolveRuntimeParamsOptions{
-		BaseConfig:             opts.BaseConfig,
-		WorkspaceBaseConfigDir: opts.WorkspaceBaseConfigDir,
+		BaseConfig: opts.BaseConfig,
 	}
 	cloned := dag.Clone()
 	if hasDAGSource(dag) {

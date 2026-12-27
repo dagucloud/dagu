@@ -168,8 +168,7 @@ While publishing is off, only `pull` works:
 | `pull` | Works |
 | `discard` | Fails with `unauthorized` |
 
-- **Namespaces.** While [namespaces](102-namespaces.md) are on, the role of the caller in the namespace counts.
-  While they are off, the caller also needs access to all workspaces.
+- **Namespaces.** The role of the caller in the [namespace](102-namespaces.md) counts.
 - **External authorization.** A server can ask an external service what a caller may do. That service must then
   allow both `sync.read` and `sync.write` on the namespace, also for a preview. The permission to use MCP is not
   enough. The targets `sync` and `sync_item` of `dagu_read` need `sync.read`.
@@ -527,13 +526,11 @@ The whole text has at most 64 KiB. `diffTruncated: true` means that it leaves so
 
 ## Namespaces
 
-While `experimental_namespaces` is on, each [namespace](102-namespaces.md) has its own Git sync. The field
-`namespace` names the one to use. Upper and lower case make no difference, and the default is `default`.
+Each [namespace](102-namespaces.md) has its own Git sync. The field `namespace` names the one to use. Upper and
+lower case make no difference, and the default is `default`.
 
 - The role of the caller in the namespace decides what is allowed.
 - A namespace that the caller cannot see fails with `resource_not_found`, like one that does not exist.
-
-While `experimental_namespaces` is off, a call with `namespace` fails like a call with any unknown field.
 
 ## Errors
 

@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
 )
 
 // The processes that share a folder of sandboxes get one ID for it, also
@@ -33,7 +33,7 @@ func TestHostID(t *testing.T) {
 	for _, id := range ids {
 		assert.Equal(t, ids[0], id)
 	}
-	again, err := storage.Host{Dir: shared.Dir, Namespaces: true}.ID()
+	again, err := storage.Host{Dir: shared.Dir}.ID()
 	require.NoError(t, err)
 	assert.Equal(t, ids[0], again)
 

@@ -19,9 +19,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/gitsync"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
+	"github.com/dagucloud/dagu/v3/internal/gitsync"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
 )
 
 const (

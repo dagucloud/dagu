@@ -22,21 +22,21 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/clicache"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/docker"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/clicache"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/image"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
 )
 
 const (
@@ -696,13 +696,12 @@ func HostOf(cfg *config.Config) storage.Host {
 			DefaultMemory: cfg.Sandbox.DefaultMemory,
 			DefaultDisk:   cfg.Sandbox.DefaultDisk,
 		},
-		Namespaces: cfg.NamespacesEnabled,
 	}
 }
 
 // namespaceOf returns the namespace of the sandboxes of the run of ctx: the
 // one of WithNamespace, or else that of the run on this host, the default
-// one with namespaces off. A run on a worker without the namespace of
+// one when the run names none. A run on a worker without the namespace of
 // WithNamespace, or without its name, which a coordinator of an older
 // release does not give, gets errNoNamespace: the namespace of the worker's
 // own runs is not that of the run.

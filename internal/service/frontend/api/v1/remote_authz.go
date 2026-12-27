@@ -13,9 +13,9 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/routers"
 	"github.com/getkin/kin-openapi/routers/gorillamux"
@@ -136,7 +136,6 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"DownloadSkill":                   remoteNodeAccessRead,
 	"DownloadSkills":                  remoteNodeAccessRead,
 	"GetSchedulerPauseState":          remoteNodeAccessRead,
-	"GetWorkspaceBaseConfig":          remoteNodeAccessRead,
 	"GetSyncConfig":                   remoteNodeAccessRead,
 	"GetSyncItemDiff":                 remoteNodeAccessRead,
 	"GetSyncStatus":                   remoteNodeAccessRead,
@@ -149,8 +148,6 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"GetWikiPageRevision":             remoteNodeAccessRead,
 	"ListWikiPageRevisions":           remoteNodeAccessRead,
 	"SearchWikiPages":                 remoteNodeAccessRead,
-	"ListWorkspaces":                  remoteNodeAccessRead,
-	"GetWorkspace":                    remoteNodeAccessRead,
 	"ListSandboxes":                   remoteNodeAccessRead,
 	"CheckSandboxHost":                remoteNodeAccessRead,
 	"ListSandboxHosts":                remoteNodeAccessRead,
@@ -243,9 +240,6 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"GetSchedulerStatus":   remoteNodeAccessDeveloper,
 	"GetTunnelStatus":      remoteNodeAccessDeveloper,
 	"GetWorkers":           remoteNodeAccessDeveloper,
-	"CreateWorkspace":      remoteNodeAccessDeveloper,
-	"DeleteWorkspace":      remoteNodeAccessDeveloper,
-	"UpdateWorkspace":      remoteNodeAccessDeveloper,
 
 	// Audit and event logs, open to managers and above.
 	"ListAuditLogs": remoteNodeAccessManager,

@@ -7,9 +7,9 @@ import (
 	"encoding/json"
 	"testing"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/conformance/mcptest"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/conformance/mcptest"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,7 +22,7 @@ func TestReadConnectionTargets(t *testing.T) {
 	server.CreateConnection(t, "work", connectionClientSecret)
 	session := server.Connect(t, server.CreateAPIKey(t, "viewer", api.CreateAPIKeyRequestAllowedSurfacesMcp))
 
-	t.Run("connections lists the workspace's connections", func(t *testing.T) {
+	t.Run("connections lists the namespace's connections", func(t *testing.T) {
 		data := requireData(t, requireReadSuccess(t, callRead(t, session, map[string]any{"target": "connections"}), "connections", "", "", ""))
 		item := requireItem(t, requireItems(t, data), "name", "work")
 		require.Equal(t, "google", item["provider"])

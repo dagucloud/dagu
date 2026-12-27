@@ -10,9 +10,9 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
-	"github.com/dagucloud/dagu/v2/internal/gitsync"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v3/internal/gitsync"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 const gitSyncRecordID = "config"

@@ -15,20 +15,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/backfill"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
-	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/backfill"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filebackfill "github.com/dagucloud/dagu/v3/internal/persis/file/backfill"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	persistestutil "github.com/dagucloud/dagu/v3/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	localapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -65,7 +65,7 @@ steps:
 	id := submitted.Backfill.Id
 	// The scheduler finds the DAG's file from the record, so the record
 	// names the file, not the name in the URL.
-	record, err := filebackfill.New(filebackfill.Dir(server.Config.Paths.DataDir)).Get(context.Background(), id)
+	record, err := filebackfill.New(filebackfill.Dir(server.NamespacePaths.OtherStateDir)).Get(context.Background(), id)
 	require.NoError(t, err)
 	assert.FileExists(t, record.DAGFile)
 	assert.Equal(t, api.BackfillStatusWaitingForScheduler, submitted.Backfill.Status)
@@ -129,7 +129,7 @@ func TestListDAGRunsOfABackfill(t *testing.T) {
 	now := time.Now()
 	// Run directories name their creation to the second.
 	submitted := now.Add(-48 * time.Hour).Truncate(time.Second).Add(500 * time.Millisecond)
-	store := filebackfill.New(filebackfill.Dir(server.Config.Paths.DataDir))
+	store := filebackfill.New(filebackfill.Dir(server.NamespacePaths.OtherStateDir))
 	slots := []backfill.RecordSlot{
 		{At: time.Date(2025, 10, 1, 2, 0, 0, 0, time.UTC)},
 		{At: time.Date(2025, 10, 2, 2, 0, 0, 0, time.UTC)},
@@ -586,7 +586,7 @@ steps:
 	}).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &submitted)
 	require.NotNil(t, submitted.Backfill)
 	require.Len(t, submitted.Plan.Slots, 1)
-	record, err := filebackfill.New(filebackfill.Dir(server.Config.Paths.DataDir)).Get(context.Background(), submitted.Backfill.Id)
+	record, err := filebackfill.New(filebackfill.Dir(server.NamespacePaths.OtherStateDir)).Get(context.Background(), submitted.Backfill.Id)
 	require.NoError(t, err)
 	assert.Equal(t, "prod", record.Options.Profile)
 

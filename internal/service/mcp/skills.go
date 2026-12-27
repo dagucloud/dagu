@@ -18,7 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	bundledskills "github.com/dagucloud/dagu/v2/skills"
+	bundledskills "github.com/dagucloud/dagu/v3/skills"
 	"github.com/goccy/go-yaml"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"

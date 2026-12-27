@@ -19,11 +19,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/clicache"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/image/imagetest"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/clicache"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/image"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/image/imagetest"
 )
 
 // Dagu deletes a named sandbox that no step and no shell used for
@@ -164,7 +164,7 @@ func TestFitFull(t *testing.T) {
 	lim := testLimits
 	lim.MaxDisk = 50 * mib
 	s := testSpace(t, host, lim)
-	s.Namespace, s.Namespaces = created, true
+	s.Namespace = created
 	u, err := s.Usage(Box{})
 	require.NoError(t, err)
 
@@ -179,7 +179,7 @@ func TestFitFull(t *testing.T) {
 	err = s.Fit(context.Background(), u, imgNew)
 	require.ErrorContains(t, err, `or with "dagu sandbox rm --namespace 0b6d1a3e-5c1f-4e7a-9d0b-2f8c1e6a7b3d shell"`)
 
-	s.Namespace, s.Namespaces = Namespace{Name: "default"}, false
+	s.Namespace = Namespace{Name: "default"}
 	err = s.Fit(context.Background(), u, img)
 	require.ErrorContains(t, err, "and sandbox.max_disk is 50MiB: Dagu deleted each image that no sandbox needs and each build of an agent CLI that no step or shell uses, and never deletes a sandbox for space. "+
 		"Named sandboxes of other namespaces take 370MiB")

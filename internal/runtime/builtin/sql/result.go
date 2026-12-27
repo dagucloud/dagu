@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
 )
 
 // JSON formatting constants

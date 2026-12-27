@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/ownerwire"
 )
 
 // vmProcess is the command of the process in which the Virtualization

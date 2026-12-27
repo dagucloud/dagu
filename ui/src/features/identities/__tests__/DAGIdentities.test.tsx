@@ -46,8 +46,8 @@ vi.mock('@/hooks/api', () => ({
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ user: null }),
   useIsAdmin: () => mocks.isAdmin,
-  useCanWriteForWorkspace: () => true,
-  useCanExecuteForWorkspace: () => true,
+  useCanWrite: () => true,
+  useCanExecute: () => true,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ authMode: 'none' }),
@@ -102,7 +102,7 @@ function renderDAG(value: DAG, remoteNode = 'local') {
         value={{ selectedRemoteNode: remoteNode } as never}
       >
         <MemoryRouter>
-          <DAGIdentities dag={value} fileName="nightly" workspace="ops" />
+          <DAGIdentities dag={value} fileName="nightly" />
         </MemoryRouter>
       </AppBarContext.Provider>
     </SWRConfig>
@@ -142,9 +142,8 @@ describe('DAGIdentities', () => {
     expect(vault.getByText(TRUST_BOUNDARY)).toBeVisible();
     // Vault holds the keys that it verifies with.
     expect(vault.getByText(/After a key rotation, run/)).toBeVisible();
-    // The workspace is the file's: a DAG inside another's file has no label.
     const request = {
-      params: { query: { remoteNode: 'local', workspace: 'ops' } },
+      params: { query: { remoteNode: 'local' } },
       body: { identity: dag.identities![1]!.name, dag: 'nightly' },
     };
     expect(mocks.requests).toEqual([{ path: '/identity/setup', ...request }]);
@@ -218,7 +217,7 @@ describe('DAGIdentities', () => {
     await user.click(screen.getByRole('button', { name: /warehouse/ }));
     expect(
       screen.getByRole('link', { name: 'Open the connection' })
-    ).toHaveAttribute('href', '/connections/warehouse?workspace=ops');
+    ).toHaveAttribute('href', '/connections/warehouse');
     expect(await screen.findByText('Microsoft Entra ID')).toBeVisible();
     expect(mocks.requests.map((request) => request.body)).toEqual([
       { identity: 'warehouse', dag: 'nightly' },

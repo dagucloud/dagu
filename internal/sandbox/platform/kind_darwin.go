@@ -17,9 +17,9 @@ import (
 	"strconv"
 	"syscall"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/vm"
-	"github.com/dagucloud/dagu/v2/internal/upgrade"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/vm"
+	"github.com/dagucloud/dagu/v3/internal/upgrade"
 )
 
 // self is the executable of this process as it was when the process

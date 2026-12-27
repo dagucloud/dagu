@@ -17,7 +17,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
 )
 
 // lockPoll is how often a start checks whether a VM still has the disk.

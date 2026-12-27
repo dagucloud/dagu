@@ -702,6 +702,8 @@ an installation that meets all these conditions:
 - The Dagu installer installed the binary, and a service runs it and starts it again when it exits.
 - Dagu can write its own binary.
 - The configuration has `allow_web_upgrade: true`.
+- The latest release has the same major version. A new major version can convert the data, so a person installs
+  it on the host with `dagu upgrade`, after a backup.
 
 Otherwise, the call fails with `conflict`. `message` gives the reason and another way to update. A client can
 read the same text before with `dagu_read` and `target: upgrade`, as `unavailableReason`. While an upgrade is
@@ -754,8 +756,8 @@ one.
 
 ## Namespaces
 
-[Namespaces](102-namespaces.md) divide the DAGs and runs of a server. These parameters exist only while
-`experimental_namespaces` is on. Otherwise, a call that has one fails like a call with any unknown parameter.
+[Namespaces](102-namespaces.md) divide the DAGs and runs of a server. Two parameters choose where an action
+works.
 
 **`namespace`** is the name of the namespace in which the action works. Upper and lower case make no
 difference. The default is `default`.

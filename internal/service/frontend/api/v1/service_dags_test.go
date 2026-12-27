@@ -13,17 +13,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
-	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/proc"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	localapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -130,28 +130,6 @@ func TestListServiceDAGsSeesTheLatestRunOfAnEarlierDay(t *testing.T) {
 	require.NotNil(t, list.Dags[0].LatestRun)
 	assert.Equal(t, "run-old", list.Dags[0].LatestRun.DagRunId)
 	assert.NotEqual(t, api.ServiceDAGStatePending, list.Dags[0].State)
-}
-
-// A run keeps the workspace its DAG had when it started. After the DAG moves
-// to another workspace, a viewer of that workspace does not see the runs it
-// made in the previous one.
-func TestListServiceDAGsHidesRunsOfAnotherWorkspace(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	helper := test.Setup(t, test.WithStatusPersistence())
-	helper.CreateDAGFile(t, helper.Config.Paths.DAGsDir, "svc-moved", []byte("labels:\n  - workspace=dev\n"+serviceDAGSpec))
-	seedRunAt(t, helper, "svc-moved", "run-ops", ir.Running, ir.TriggerTypeRestart, time.Now(), "workspace=ops")
-
-	dev := api.Workspace("dev")
-	resp, err := newServiceDAGAPI(helper).ListServiceDAGs(ctx, api.ListServiceDAGsRequestObject{
-		Params: api.ListServiceDAGsParams{Workspace: &dev},
-	})
-	require.NoError(t, err)
-	list, ok := resp.(api.ListServiceDAGs200JSONResponse)
-	require.True(t, ok, "expected 200 response, got %T", resp)
-	require.Len(t, list.Dags, 1)
-	assert.Nil(t, list.Dags[0].LatestRun)
-	assert.Equal(t, api.ServiceDAGStatePending, list.Dags[0].State)
 }
 
 func TestListServiceDAGs(t *testing.T) {

@@ -88,10 +88,8 @@ const TOOL_CALL_TIMEOUT_MS = SERVER_CALL_WAIT_MS + 5_000;
  */
 export function ConnectionTools({
   name,
-  workspace,
 }: {
   name: string;
-  workspace: string;
 }): React.ReactElement {
   const { ts } = useI18n();
   const { data, error, isLoading, mutate } = useQuery(
@@ -99,7 +97,7 @@ export function ConnectionTools({
     {
       params: {
         path: { name },
-        query: { workspace, remoteNode: LOCAL_NODE },
+        query: { remoteNode: LOCAL_NODE },
       },
     }
   );
@@ -148,7 +146,6 @@ export function ConnectionTools({
                 <ToolItem
                   key={tool.name}
                   connection={name}
-                  workspace={workspace}
                   server={server.server}
                   tool={tool}
                 />
@@ -163,12 +160,10 @@ export function ConnectionTools({
 
 function ToolItem({
   connection,
-  workspace,
   server,
   tool,
 }: {
   connection: string;
-  workspace: string;
   server: string;
   tool: ConnectionTool;
 }): React.ReactElement {
@@ -199,12 +194,7 @@ function ToolItem({
         </p>
       )}
       {open && (
-        <ToolPanel
-          connection={connection}
-          workspace={workspace}
-          server={server}
-          tool={tool}
-        />
+        <ToolPanel connection={connection} server={server} tool={tool} />
       )}
     </li>
   );
@@ -217,12 +207,10 @@ function ToolItem({
  */
 function ToolPanel({
   connection,
-  workspace,
   server,
   tool,
 }: {
   connection: string;
-  workspace: string;
   server: string;
   tool: ConnectionTool;
 }): React.ReactElement {
@@ -236,7 +224,7 @@ function ToolPanel({
   const [asking, setAsking] = useState<FormData | null>(null);
   const [state, setState] = useState<CallState>({ kind: 'idle' });
   const { copied, copy } = useCopyFeedback();
-  const query = { workspace, remoteNode: LOCAL_NODE };
+  const query = { remoteNode: LOCAL_NODE };
 
   // The call ID of the form on show, cancelled if the panel closes first.
   const pending = useRef<string | null>(null);

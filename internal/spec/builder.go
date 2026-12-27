@@ -10,11 +10,11 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
-	"github.com/dagucloud/dagu/v2/internal/spec/types"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/spec/types"
 	"github.com/go-viper/mapstructure/v2"
 )
 
@@ -133,8 +133,6 @@ type buildOpts struct {
 	// BaseConfigContent is the raw base config YAML content.
 	// When set, this takes precedence over Base file path.
 	BaseConfigContent []byte
-	// WorkspaceBaseConfigDir contains per-workspace base configs at <workspace>/base.yaml.
-	WorkspaceBaseConfigDir string
 	// Calendars loads the calendar files that schedules name.
 	Calendars *CalendarSource
 	// Parameters specifies the Parameters to the DAG.
@@ -185,7 +183,7 @@ func (o buildOpts) Has(flag buildFlag) bool {
 // namesBaseConfig reports whether the load was told where the base config is.
 // Without it, settings that the base config gives are missing from the DAG.
 func (o buildOpts) namesBaseConfig() bool {
-	return o.Base != "" || len(o.BaseFallback) > 0 || len(o.BaseConfigContent) > 0 || o.WorkspaceBaseConfigDir != ""
+	return o.Base != "" || len(o.BaseFallback) > 0 || len(o.BaseConfigContent) > 0
 }
 
 // parsePrecondition parses the precondition field.

@@ -17,8 +17,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
 )
 
 const (
@@ -97,8 +97,7 @@ type MintRequest struct {
 	// Identity is the connection's name, or the provider of an inline
 	// identity.
 	Identity string
-	// Namespace is the run's namespace, or, while namespaces are off, the
-	// DAG's workspace. Empty means the default namespace.
+	// Namespace is the run's namespace. Empty means the default namespace.
 	Namespace string
 	// DAG is zero only for a test of a scope whose subject names no DAG.
 	DAG       DAGRef

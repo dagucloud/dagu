@@ -15,10 +15,10 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/computerhost"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/computerhost"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 )
 
 const (

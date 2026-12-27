@@ -11,8 +11,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 const (
@@ -46,7 +46,6 @@ func (t reportTime) MarshalJSON() ([]byte, error) {
 // activeRun is a top-level DAG-run attempt in progress: queued, running, or
 // waiting.
 type activeRun struct {
-	// Namespace is zero while namespaces are off.
 	Namespace   reportedNamespace `json:"namespace,omitzero"`
 	Workflow    string            `json:"workflow"`
 	DAGRunID    string            `json:"dag_run_id"`

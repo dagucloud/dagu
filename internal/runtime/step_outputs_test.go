@@ -12,16 +12,16 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
 
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/outputs"
-	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/outputs"
+	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/stepmock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

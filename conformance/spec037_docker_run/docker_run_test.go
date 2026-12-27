@@ -6,7 +6,7 @@ package spec037_docker_run_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 // Configuration checks run without a container daemon or image downloads.

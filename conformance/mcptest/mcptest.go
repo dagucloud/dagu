@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -143,7 +143,7 @@ func (s *Server) CreateAPIKey(t *testing.T, name string, surfaces ...api.CreateA
 	token := s.adminToken(t)
 	resp := s.server.Client().Post("/api/v1/api-keys", api.CreateAPIKeyRequest{
 		Name:             name,
-		Role:             api.UserRoleViewer,
+		Role:             new(api.UserRoleViewer),
 		AllowedSurfaces:  surfaces,
 		AttributionClass: api.CreateAPIKeyRequestAttributionClassServiceAccount,
 	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
@@ -164,8 +164,8 @@ func (s *Server) ImportInventories(t *testing.T, inventories []map[string]any) {
 }
 
 // CreateConnection registers an OAuth app with clientSecret and creates the
-// pending connection name on it, for DAGs without a workspace label, as
-// the administrator of a server from NewAuthServer.
+// pending connection name on it, in the default namespace, as the
+// administrator of a server from NewAuthServer.
 func (s *Server) CreateConnection(t *testing.T, name, clientSecret string) {
 	t.Helper()
 

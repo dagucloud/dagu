@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	openapiv1 "github.com/dagucloud/dagu/v3/api/v1"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 type screenClient struct {

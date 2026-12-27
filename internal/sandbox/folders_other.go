@@ -11,7 +11,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 )
 
 // No sandbox runs on this system, so no program of one puts a symbolic link

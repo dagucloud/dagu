@@ -31,11 +31,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	secretpkg "github.com/dagucloud/dagu/v3/internal/secret"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/test"
 )
 
 const (

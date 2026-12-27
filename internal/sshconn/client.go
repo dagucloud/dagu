@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )

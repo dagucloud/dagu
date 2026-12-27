@@ -71,8 +71,8 @@ Each kind of reader finds their part here:
 - **OAuth app**, or app: a client that someone registered at a provider for Dagu, with an ID and mostly a
   secret. Many connections can use one app.
 - **Bound host**: a host that can receive the token of a connection.
-- **Namespace**: a part of a Dagu server with its own DAGs and connections. On a server without
-  namespaces, a workspace takes its place ([Spec 102](102-namespaces.md)).
+- **Namespace**: a part of a Dagu server with its own DAGs and connections
+  ([Spec 102](102-namespaces.md)).
 - **Public URL**: the address at which browsers reach the server. It is `public_url` in the
   configuration, or else the URL of the tunnel.
 - **Worker** and **coordinator**: a worker is a Dagu process that runs steps on another host. The
@@ -95,20 +95,15 @@ of the run, and nothing else.
 
 - Namespaces do not share connections. A second namespace that needs the same account connects it again,
   with a sign-in of its own. A reconnect or a remove in one namespace leaves the other one working.
+- The connections of the default namespace are not a fallback. A DAG in the namespace `ops` does not find
+  them.
 - OAuth apps belong to the server. A connection in any namespace can use them.
 - A namespace that owns connections cannot be deleted. The error names them, and the delete works after
   someone removes them.
 
-On a server without namespaces:
-
-- A DAG with a `workspace` label uses the connections of that workspace. A DAG without the label uses
-  those of `global`.
-- The connections of `global` are not a fallback. A DAG in the workspace `ops` does not find them.
-- A workspace must exist before it gets a connection. While it owns one, it can be neither deleted nor
-  renamed.
-
-When a server starts to use namespaces, its connections [move with their
-workspaces](102-namespaces.md#what-moves) and keep working.
+At the first start of v3.0, the connections of each v2 workspace [move to its
+namespace](102-namespaces.md#what-moves). Those of `global`, which served DAGs without a workspace, move to
+the default namespace. All of them keep working.
 
 ### Providers
 
@@ -519,8 +514,6 @@ These cases differ:
   warnings.
 - A mail account and `smtp` are checked only when something uses them. A DAG that sends no mail runs
   without the connection.
-- A DAG whose `workspace` label is malformed, or that names two workspaces, fails these checks on a server
-  without namespaces.
 - A [workflow test](101-workflow-tests.md) checks no connection.
 
 ### Checks at use
@@ -718,14 +711,13 @@ Dagu sends a message when a connection breaks and when it works again:
 The server can send its notification mail through a connection. This connection belongs to the notification
 settings, not to a namespace, and no DAG can use it.
 
-- Whoever can change the notification settings manages it, on the page of these settings, with
-  `dagu connection` and `--notifications`, or through the API.
-- It uses an `oauth2` app, with the grant `authorization_code` or `client_credentials`. Only an admin adds
-  or renews one with `client_credentials`.
+- Only admins manage it, on the page of these settings, with `dagu connection` and `--notifications`, or
+  through the API.
+- It uses an `oauth2` app, with the grant `authorization_code` or `client_credentials`.
 - In the mail settings, `connection: true` replaces the password. `host` must be a bound host, and
   `username` is required.
-- Its events go through the notification routes of the default namespace, or of the server when it has no
-  namespaces. They reach every channel except email, which would need the broken connection.
+- Its events go through the notification routes of the default namespace. They reach every channel except
+  email, which would need the broken connection.
 
 ### Audit
 
@@ -760,8 +752,7 @@ It does not record each token that a run gets.
 | `GET /connection-attention` | Counts the connections that need a person. |
 | `GET /connection-templates` | Returns example DAGs that use a connection, as `dagu example` does. |
 
-- The query parameter `namespace` selects the namespace of `{name}`. On a server without namespaces, it is
-  `workspace`.
+- The query parameter `namespace` selects the namespace of `{name}`.
 - [Spec 093](093-model-connections.md#rest-api) has the routes for shared model keys and for the models of a
   connection.
 - `/notification-settings/connection` has the routes to create, read, remove and sign in the notification
@@ -780,7 +771,7 @@ Errors have these status codes:
 | 400 | A field is wrong, or the redirect mode does not fit. Or the provider refused a sign-in or did not answer it. |
 | 403 | The role is too low, or someone else started the sign-in or the call. |
 | 404 | The connection, the app or the sign-in does not exist, or connections are turned off. |
-| 409 | The name is taken, an app or a workspace is in use, the token is imported already, or the sign-in has ended. Or the connection needs a sign-in first. |
+| 409 | The name is taken, an app or a namespace is in use, the token is imported already, or the sign-in has ended. Or the connection needs a sign-in first. |
 | 413 | The request is too large. |
 | 429 | Too many device code sign-ins or tried tools are open. |
 | 502 | The provider refused another request or did not answer it, such as a refresh of a token or the search for the sign-in server of an MCP server. |
@@ -866,7 +857,7 @@ The options of `add` and `import`:
 | `--key-stdin`, `--no-key` | `model` | Read the key from the standard input, or set none. `rotate` also takes `--key-stdin`. |
 
 - In the local context, `--namespace` selects the namespace, as for
-  [every command](102-namespaces.md#cli). On a server without namespaces, it is `--workspace`.
+  [every command](102-namespaces.md#cli).
 - On a terminal, `add` asks for what is missing. Without a terminal, it fails and names it.
 - No option takes a secret as its value. The CLI reads a secret from the terminal without showing it, or
   from the standard input.
@@ -927,6 +918,6 @@ A role counts in the namespace of the connection.
 | Change the access of a `github` connection | `admin` |
 | Add, change or delete an OAuth app | `admin` |
 | Read the OAuth apps, without their secrets | `developer` or higher on the whole server, or `manager` or higher in any namespace |
-| Manage the notification connection | Whoever can change the notification settings: `admin`, or `developer` or higher on a server without namespaces |
+| Manage the notification connection | `admin` |
 
 A manager can connect an MCP server without an admin, since Dagu finds or registers the client itself.

@@ -17,10 +17,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
 )
 
 // A tool that unattended does not name gets approval_required, and the
@@ -356,7 +356,7 @@ func newMCPFixture(t *testing.T, tools ...MCPTool) *mcpFixture {
 	clock := &fakeClock{at: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	gateway := &fakeGateway{}
 	log := &bytes.Buffer{}
-	conn := &connection.Connection{Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP}
+	conn := &connection.Connection{Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP}
 	session := newMCPSession(context.Background(), gateway, []MCPServer{{
 		Connection: conn, Catalog: catalogWith(clock.now()), Tools: tools,
 	}}, log, clock.now)

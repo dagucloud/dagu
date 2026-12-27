@@ -20,8 +20,8 @@ import (
 
 	"github.com/opencontainers/go-digest"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
 )
 
 // Box is the folder of a sandbox, named or of a DAG run, which layout.go

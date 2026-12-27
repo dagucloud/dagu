@@ -11,16 +11,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator/subflow"
+	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/modelusage"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator/subflow"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -754,33 +754,6 @@ func TestRunnerRunPreservesDAGBaseConfigWithWorkspace(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, dispatcher.dispatches, 1)
 	assert.Equal(t, string(baseConfig), dispatcher.dispatches[0].BaseConfig)
-}
-
-func TestRunnerRunBaseWorkspace(t *testing.T) {
-	t.Parallel()
-	parentWorkspace := "ops"
-	globalWorkspace := ""
-	for _, childWorkspace := range []*string{nil, &globalWorkspace} {
-		dispatcher := &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
-			{Found: false}, {Found: true, Status: &ir.DAGRunStatus{Status: ir.Succeeded}},
-		}}
-		runner := newFastRunner(dispatcher)
-		_, err := runner.Run(context.Background(), runtimeexec.SubWorkflowRequest{
-			DAG: &ir.DAG{
-				Name: "child", YamlData: []byte("name: child\nsteps: []\n"),
-				BaseConfigData: []byte("{}"), BaseConfigWorkspace: childWorkspace,
-			},
-			ParentDAG:  &ir.DAG{BaseConfigWorkspace: &parentWorkspace},
-			RootDAGRun: ir.NewDAGRunRef("parent", "root-1"), RunID: "child-1",
-		})
-		require.NoError(t, err)
-		require.Len(t, dispatcher.dispatches, 1)
-		want := childWorkspace
-		if want == nil {
-			want = &parentWorkspace
-		}
-		assert.Equal(t, want, dispatcher.dispatches[0].BaseConfigWorkspace)
-	}
 }
 
 func TestRunnerRunRejectsBuildWorkflow(t *testing.T) {

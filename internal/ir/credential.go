@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
+	secretpkg "github.com/dagucloud/dagu/v3/internal/secret"
 )
 
 const (

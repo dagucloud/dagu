@@ -6,7 +6,7 @@ package desktop
 import (
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
 )
 
 // NormalizeText returns text as it is compared: full-width letters, digits,

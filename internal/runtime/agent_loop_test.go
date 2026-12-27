@@ -17,26 +17,26 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agentloop"
-	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
-	"github.com/dagucloud/dagu/v2/internal/runtime/runstate/memstore"
-	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agentloop"
+	"github.com/dagucloud/dagu/v3/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v3/internal/runtime/runstate/memstore"
+	"github.com/dagucloud/dagu/v3/internal/runtime/transform"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	_ "github.com/dagucloud/dagu/v2/internal/llm/allproviders"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
+	_ "github.com/dagucloud/dagu/v3/internal/llm/allproviders"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin"
 )
 
 // turn is one scripted agent decision returned by the fake model.
@@ -1587,7 +1587,7 @@ func TestAgentLoop_StepSecrets(t *testing.T) {
 				ch.secrets = ch.secrets[:1]
 				ch.runSecrets = func() *runctx.RunSecrets {
 					return runctx.NewRunSecrets(
-						[]secretref.Ref{{Name: "DEPLOY_TOKEN", Ref: "prod/deploy"}}, fixedStepSecret("deploy-secret"))
+						[]secretref.Ref{{Name: "DEPLOY_TOKEN", Ref: "prod/deploy"}}, fixedStepSecret("deploy-secret"), nil)
 				}
 			}
 

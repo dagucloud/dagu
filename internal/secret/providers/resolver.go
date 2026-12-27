@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"sync"
 
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 )
 
 // CheckCapability describes whether a provider can check access without

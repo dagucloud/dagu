@@ -9,12 +9,12 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity/probe"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
 )
 
 // TestIdentity trades a token with the provider of an identity, as a run of its
@@ -25,7 +25,7 @@ func (a *API) TestIdentity(ctx context.Context, request api.TestIdentityRequestO
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err
 	}
-	id, err := a.namedIdentity(ctx, request.Params.Workspace, request.Body)
+	id, err := a.namedIdentity(ctx, request.Body)
 	if err != nil {
 		return nil, err
 	}

@@ -6,7 +6,7 @@ package audit
 import (
 	"encoding/json"
 
-	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/audit"
 )
 
 // storedEntry is an entry as an audit file holds it, with the keys that

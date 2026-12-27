@@ -13,21 +13,21 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	queuedomain "github.com/dagucloud/dagu/v3/internal/queue"
 )
 
-// While namespaces are on, the runs of every namespace wait together in each
-// queue defined in config.yaml. The supervisor's processor admits them
-// oldest first under the queue's limit and hands each run to its namespace's
-// processor, which launches it as it launches the runs of its own queues:
+// The runs of every namespace wait together in each queue defined in
+// config.yaml. The supervisor's processor admits them oldest first under
+// the queue's limit and hands each run to its namespace's processor, which
+// launches it as it launches the runs of its own queues:
 //
 //	server store   items of every namespace, and the runs admitted to each queue
 //	 |

@@ -9,18 +9,18 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/backfill"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/slotindex"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/backfill"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filebackfill "github.com/dagucloud/dagu/v3/internal/persis/file/backfill"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/runpath"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/slotindex"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
 )
 
 // slotIndexDirName is the slot index directory under the data directory.
@@ -59,10 +59,12 @@ func WithDAGRunLatestStatusToday(latestStatusToday bool) DAGRunRepositoryOption 
 	}
 }
 
-// NewDAGRunRepository connects file storage to the shared DAG-run repository.
+// NewDAGRunRepository opens the runs in the directories the paths settings
+// name, as v2 lays them out. Namespace stores open their runs with
+// NewNamespaceStores.
 func NewDAGRunRepository(cfg *config.Config, opts ...DAGRunRepositoryOption) *persis.DAGRunRepository {
 	paths := v2NamespacePaths(cfg.Paths)
-	return newDAGRunRepository(cfg, paths, EphemeralDAGRunsDir(paths.DAGRunsDir), runPaths(cfg, paths, true), opts...)
+	return newDAGRunRepository(cfg, paths, EphemeralDAGRunsDir(paths.DAGRunsDir), v2RunPaths(paths), opts...)
 }
 
 // newDAGRunRepository opens the runs of the namespace whose directories are p.
@@ -122,8 +124,7 @@ func newDAGRunRepository(
 }
 
 // NamespaceRunStores returns the run stores of each of namespaces and of the
-// library DAGs that run in it: their histories and their ephemeral runs. It
-// fails while namespaces are off.
+// library DAGs that run in it: their histories and their ephemeral runs.
 func NamespaceRunStores(cfg *config.Config, namespaces []namespace.Namespace) ([]persis.DAGRunStore, error) {
 	var stores []persis.DAGRunStore
 	for _, p := range namespaces {
@@ -145,16 +146,27 @@ func NamespaceRunStores(cfg *config.Config, namespaces []namespace.Namespace) ([
 }
 
 // runPaths returns how the run records of the namespace whose directories are
-// p store the paths of logs, step output, and artifacts. Records store them
-// relative to p's log and artifact directories while namespaces are on. With
-// v2Runs, an absolute path under a v2 directory reads as the same path under
+// p store the paths of logs, step output, and artifacts: relative to p's log
+// and artifact directories. With v2Runs, an absolute path under a v2
+// directory, a run's working directory included, reads as the same path under
 // p's.
 func runPaths(cfg *config.Config, p config.NamespacePaths, v2Runs bool) runpath.Mapper {
 	var v2 runpath.Dirs
 	if v2Runs {
-		v2 = runpath.Dirs{Log: cfg.Paths.LogDir, Artifact: cfg.Paths.ArtifactDir}
+		v2 = runpath.Dirs{
+			Log:      cfg.Paths.LogDir,
+			Artifact: cfg.Paths.ArtifactDir,
+			Runs:     cfg.Paths.DAGRunsDir,
+			Work:     cfg.Paths.DAGRunWorkDir,
+		}
 	}
-	return runpath.New(runpath.Dirs{Log: p.LogDir, Artifact: p.ArtifactDir}, v2, cfg.NamespacesEnabled)
+	return runpath.New(runpath.Dirs{Log: p.LogDir, Artifact: p.ArtifactDir, Runs: p.DAGRunsDir, Work: p.DAGRunWorkDir}, v2, true)
+}
+
+// v2RunPaths returns how run records in the v2 directories p store the paths
+// of logs, step output, and artifacts: as given, as v2 stores them.
+func v2RunPaths(p config.NamespacePaths) runpath.Mapper {
+	return runpath.New(runpath.Dirs{Log: p.LogDir, Artifact: p.ArtifactDir}, runpath.Dirs{}, false)
 }
 
 // followBackfillRetry has the backfill of a retried run follow the retry.

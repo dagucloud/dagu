@@ -7,8 +7,8 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
 )
 
 // ListAuditLogs returns audit log entries matching the filter criteria.
@@ -58,9 +58,6 @@ func (a *API) ListAuditLogs(ctx context.Context, request api.ListAuditLogsReques
 	}
 	if request.Params.ResourceId != nil {
 		filter.ResourceID = *request.Params.ResourceId
-	}
-	if request.Params.Workspace != nil {
-		filter.Workspace = *request.Params.Workspace
 	}
 	if request.Params.CredentialId != nil {
 		filter.CredentialID = *request.Params.CredentialId

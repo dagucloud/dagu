@@ -147,7 +147,8 @@ impl Fixture {
 }
 
 impl Service {
-    /// Starts the service and waits until it answers on the local socket.
+    /// Starts the service and waits until it answers on the local socket and
+    /// has no migration to wait for.
     pub(super) fn start(&mut self) -> Result<(), String> {
         let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .and_then(|listener| listener.local_addr())
@@ -165,14 +166,16 @@ impl Service {
         let locator = Locator::open();
         let started = Instant::now();
         loop {
-            let Err(unavailable) = locator.verify() else {
-                return Ok(());
+            let waiting = match locator.verify() {
+                Ok(health) if !health.migrating() => return Ok(()),
+                Ok(_) => "it is updating its data".to_owned(),
+                Err(unavailable) => unavailable.0,
             };
             if let Ok(Some(status)) = child.try_wait() {
                 return Err(format!("dagu start-all exited with {status}"));
             }
             if started.elapsed() > START_TIMEOUT {
-                return Err(format!("Dagu did not answer: {}", unavailable.0));
+                return Err(format!("Dagu did not answer: {waiting}"));
             }
             thread::sleep(POLL);
         }

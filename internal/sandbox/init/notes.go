@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/wire"
 )
 
 // maxNotes bounds the destinations that one command hears of (Spec 117,

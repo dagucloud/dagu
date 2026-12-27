@@ -16,8 +16,8 @@ import (
 	alibabakms "github.com/alibabacloud-go/kms-20160120/v4/client"
 	"github.com/alibabacloud-go/tea/dara"
 	"github.com/aliyun/credentials-go/credentials"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 )
 
 const alibabaKMSProvider = "alibaba"

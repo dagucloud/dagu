@@ -816,7 +816,7 @@ names the worker on whose host the command must run.
 ### Sign-in for a namespace
 
 A person can sign `claude` and `codex` in once for all steps of a namespace on a host. This command signs
-`codex` in for the namespace `shop`. While namespaces are off, leave out `--namespace`:
+`codex` in for the namespace `shop`:
 
 ```sh
 dagu sandbox sign-in --namespace shop codex

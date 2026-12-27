@@ -11,7 +11,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/yamlutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/yamlutil"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"

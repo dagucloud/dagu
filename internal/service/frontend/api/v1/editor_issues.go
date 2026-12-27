@@ -15,11 +15,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/cmn/yamlutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/cmn/yamlutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/goccy/go-yaml"
 )
@@ -559,7 +559,6 @@ func (a *API) specValueReferenceNotices(ctx context.Context, name, source string
 		spec.WithName(name),
 		spec.WithAllowBuildErrors(),
 		spec.WithoutEval(),
-		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 	}
 	opts = append(opts, a.dagsDirLoadOptions()...)
 	if a.config.Paths.BaseConfig != "" {

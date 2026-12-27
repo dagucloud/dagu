@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/desktop"
+	"github.com/dagucloud/dagu/v3/internal/desktop"
 )
 
 // A step works in the applications it launches, the one the run's step

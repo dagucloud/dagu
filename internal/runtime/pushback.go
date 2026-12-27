@@ -6,8 +6,8 @@ package runtime
 import (
 	"encoding/json"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // maxPushBackPayloadSize bounds DAG_PUSHBACK below the 32,767-character limit

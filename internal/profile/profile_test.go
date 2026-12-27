@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/profile"
 )
 
 func TestNewValidatesProfile(t *testing.T) {

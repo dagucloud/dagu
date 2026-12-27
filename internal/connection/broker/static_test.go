@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
 )
 
 var docsCredential = connection.StaticCredential{
@@ -26,7 +26,7 @@ func (f *fixture) staticConnection(t *testing.T, status connection.TokenStatus) 
 	t.Helper()
 	ctx := context.Background()
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 		Resource: "https://docs.example.com",
 	})
 	require.NoError(t, err)

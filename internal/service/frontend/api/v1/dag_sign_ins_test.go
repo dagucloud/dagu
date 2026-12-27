@@ -12,11 +12,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
+	"github.com/dagucloud/dagu/v3/internal/test"
 )
 
 // agentDAG is a DAG whose steps run in its sandbox, with head before its
@@ -199,7 +199,7 @@ steps:
 	assert.Equal(t, []api.MissingSignIn{{Cli: "claude", Step: "fix", Connection: true}}, signIns.Missing)
 
 	// The default profile of the DAG gives its variables to a run that
-	// names no profile, and the global defaults to every run.
+	// names no profile, and the defaults of the namespace to every run.
 	writeDAG(t, dir, "profiled.yaml", agentDAG("sandbox: true\n", "provider: claude"))
 	server.Client().Post("/api/v1/profiles", api.CreateRuntimeProfileJSONRequestBody{Name: "prod"}).
 		ExpectStatus(http.StatusCreated).Send(t)
@@ -212,11 +212,11 @@ steps:
 	assert.Empty(t, signIns.Missing)
 
 	writeDAG(t, dir, "global.yaml", agentDAG("sandbox: true\n", "provider: codex"))
-	server.Client().Put("/api/v1/profiles/_global/variables/OPENAI_API_KEY", api.SetRuntimeProfileVariableRequest{Value: "a-key"}).
+	server.Client().Put("/api/v1/profiles/_defaults/variables/OPENAI_API_KEY", api.SetRuntimeProfileVariableRequest{Value: "a-key"}).
 		ExpectStatus(http.StatusOK).Send(t)
 	_, signIns = signInsOf(t, server, "global")
 	assert.Equal(t, []api.MissingSignIn{{Cli: "codex", Step: "review", Connection: true}}, signIns.Missing)
-	server.Client().Put("/api/v1/profiles/_global/variables/CODEX_API_KEY", api.SetRuntimeProfileVariableRequest{Value: "a-key"}).
+	server.Client().Put("/api/v1/profiles/_defaults/variables/CODEX_API_KEY", api.SetRuntimeProfileVariableRequest{Value: "a-key"}).
 		ExpectStatus(http.StatusOK).Send(t)
 	_, signIns = signInsOf(t, server, "global")
 	assert.Empty(t, signIns.Missing)

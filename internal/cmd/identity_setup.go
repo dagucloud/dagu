@@ -13,8 +13,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
 )
 
 // The forms of a setup, as --format names them.
@@ -41,7 +41,7 @@ var (
 			identityFormKeys + ", a script that only sends the server's keys to Google Cloud or Vault",
 	}
 	// identityRequestFlags are the flags that newIdentityCall reads.
-	identityRequestFlags = []commandLineFlag{identityNameFlag, identityLibraryFlag, connectionWorkspaceFlag}
+	identityRequestFlags = []commandLineFlag{identityNameFlag, identityLibraryFlag}
 )
 
 func identitySetupCommand() *cobra.Command {

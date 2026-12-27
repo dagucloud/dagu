@@ -20,13 +20,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/skill"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	localapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/skill"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -217,7 +217,7 @@ func TestSkillImport(t *testing.T) {
 	helper := test.Setup(t)
 	helper.Config.Server.APIBasePath = "/api/v1"
 	helper.Config.Server.Auth.Mode = config.AuthModeNone
-	a := newSkillsAPI(helper)
+	a := newSkillsAPI(helper, localapi.WithNamespacesForTest(t))
 	router := chi.NewRouter()
 	router.Route("/api/v1", func(r chi.Router) {
 		require.NoError(t, a.ConfigureRoutes(t.Context(), r, time.Second))

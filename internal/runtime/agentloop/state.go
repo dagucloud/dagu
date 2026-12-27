@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // TaskStatus is where a goal stands. A run ends once no task is open.

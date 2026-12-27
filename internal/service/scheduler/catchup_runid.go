@@ -39,9 +39,9 @@ func GenerateCatchupRunID(dagName string, scheduledTime time.Time) string {
 
 // GenerateSlotRunID produces the run ID of one slot of a recurring schedule. A
 // live run and a catch-up of the slot share it, so whichever comes second is
-// rejected as a duplicate. seed is the slot seed of the DAG's namespace, or
-// paths.data_dir while namespaces are off. It keeps installations on one host
-// from sharing an ID, and with it a control socket.
+// rejected as a duplicate. seed is the slot seed of the DAG's namespace. It
+// keeps installations on one host from sharing an ID, and with it a
+// control socket.
 func GenerateSlotRunID(seed, dagName string, scheduledTime time.Time) string {
 	return generateScheduledRunID(slotPrefix, seed+":"+dagName, scheduledTime)
 }

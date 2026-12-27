@@ -28,7 +28,7 @@ type RunProgressItem = {
   fileName?: string;
   dagRunId: string;
   remoteNode: string;
-  /** The namespace the run started in, or '' while namespaces are off. */
+  /** The namespace the run started in, or '' when requests name none. */
   namespace: string;
 };
 

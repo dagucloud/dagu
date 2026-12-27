@@ -32,9 +32,9 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/dagucloud/dagu/v2/internal/cloudconn"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/oauthrefresh"
+	"github.com/dagucloud/dagu/v3/internal/cloudconn"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/oauthrefresh"
 )
 
 // ExportMinTTL is the minTTL that a token exported to a step's environment

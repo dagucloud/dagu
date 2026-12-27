@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/mcptest"
+	"github.com/dagucloud/dagu/v3/conformance/mcptest"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 )
@@ -41,7 +41,8 @@ func TestChangeToolIdentityAndInputSchema(t *testing.T) {
 
 	properties, ok := schema["properties"].(map[string]any)
 	require.True(t, ok)
-	for _, field := range []string{"mode", "type", "name", "spec", "newName", "profile", "workspace", "path", "content", "newPath"} {
+	// Namespaces are always on, so Wiki changes name a namespace, not a workspace.
+	for _, field := range []string{"mode", "type", "name", "spec", "newName", "profile", "namespace", "path", "content", "newPath"} {
 		property, ok := properties[field].(map[string]any)
 		require.True(t, ok)
 		require.Equal(t, "string", property["type"])

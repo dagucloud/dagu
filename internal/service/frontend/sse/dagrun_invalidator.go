@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 const defaultDAGRunInvalidationPollInterval = time.Second
@@ -274,6 +274,7 @@ func handleDAGRunEvents(w runWakes, events []*eventstore.Event, serviceDAGs Serv
 	if len(changes) > 0 {
 		w.mux.WakeTopicType(w.scope, TopicTypeDAGRunChanges)
 		w.mux.WakeTopicType(w.scope, TopicTypeDAGRunNotices)
+		w.mux.WakeTopicType(EveryNamespaceScope, TopicTypeDAGRunNotices)
 	}
 	if len(events) == 0 {
 		return

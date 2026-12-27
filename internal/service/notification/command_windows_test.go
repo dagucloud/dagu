@@ -13,8 +13,8 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 )

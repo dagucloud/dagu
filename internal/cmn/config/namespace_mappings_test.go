@@ -11,8 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const namespacesOn = "experimental_namespaces: true\n"
-
 const workspaceAccessYAML = `
 auth:
   mode: builtin
@@ -38,50 +36,8 @@ auth:
       default_workspace_access: all
 `
 
-// With namespaces off, the namespace keys are not read and the workspace keys
-// keep their v2 meaning with no warning.
-func TestLoad_NamespaceAccessKeysWhileNamespacesOff(t *testing.T) {
-	cfg := loadFromYAML(t, workspaceAccessYAML+`
-      namespace_mappings:
-        Team:
-          - namespace: payments
-            role: viewer
-`)
-
-	oidc, proxy := cfg.Server.Auth.OIDC.RoleMapping, cfg.Server.Auth.Proxy.RoleMapping
-	require.Nil(t, oidc.NamespaceMappings)
-	require.Empty(t, oidc.DefaultNamespaceAccess)
-	require.Nil(t, proxy.NamespaceMappings)
-	require.Empty(t, proxy.DefaultNamespaceAccess)
-	require.Equal(t, map[string][]OIDCWorkspaceGrant{"sre": {{Workspace: "payments", Role: "operator"}}}, oidc.WorkspaceMappings)
-	require.Equal(t, OIDCDefaultWorkspaceAccessNone, oidc.DefaultWorkspaceAccess)
-	require.Equal(t, TrustedProxyDefaultWorkspaceAccessAll, proxy.DefaultWorkspaceAccess)
-	for _, warning := range cfg.Warnings {
-		require.NotContains(t, warning, "namespace")
-	}
-}
-
-// With namespaces off, the namespace mapping variables are not read, so a value
-// v2 never parsed cannot stop the config from loading.
-func TestLoad_NamespaceMappingEnvironmentWhileNamespacesOff(t *testing.T) {
-	t.Setenv("DAGU_AUTH_OIDC_NAMESPACE_MAPPINGS", "not json")
-	t.Setenv("DAGU_AUTH_PROXY_NAMESPACE_MAPPINGS", "not json")
-
-	cfg := loadFromYAML(t, "auth:\n  mode: builtin\n")
-	require.Nil(t, cfg.Server.Auth.OIDC.RoleMapping.NamespaceMappings)
-	require.Nil(t, cfg.Server.Auth.Proxy.RoleMapping.NamespaceMappings)
-
-	configFile := filepath.Join(t.TempDir(), "config.yaml")
-	require.NoError(t, os.WriteFile(configFile, []byte("auth:\n  mode: builtin\n"), 0600))
-	_, err := NewOIDCPolicyLoader([]string{configFile}, OIDCPolicy{}, false).Load()
-	require.NoError(t, err)
-
-	err = loadWithErrorFromYAML(t, namespacesOn+"auth:\n  mode: builtin\n")
-	require.ErrorContains(t, err, "DAGU_AUTH_OIDC_NAMESPACE_MAPPINGS")
-}
-
 func TestLoad_NamespaceAccessKeys(t *testing.T) {
-	cfg := loadFromYAML(t, namespacesOn+`
+	cfg := loadFromYAML(t, `
 auth:
   mode: builtin
   oidc:
@@ -122,7 +78,7 @@ auth:
 }
 
 func TestLoad_NamespaceAccessDefaults(t *testing.T) {
-	cfg := loadFromYAML(t, namespacesOn+"auth:\n  mode: builtin\n")
+	cfg := loadFromYAML(t, "auth:\n  mode: builtin\n")
 
 	require.Equal(t, namespaceAccessAll, cfg.Server.Auth.OIDC.RoleMapping.DefaultNamespaceAccess)
 	require.Equal(t, namespaceAccessNone, cfg.Server.Auth.Proxy.RoleMapping.DefaultNamespaceAccess)
@@ -132,7 +88,7 @@ func TestLoad_NamespaceAccessDefaults(t *testing.T) {
 // on the default namespace, which v2 showed to every user limited to
 // workspaces. Workspace names differing in case only are two workspaces.
 func TestLoad_WorkspaceKeysReadAsNamespaceKeys(t *testing.T) {
-	cfg := loadFromYAML(t, namespacesOn+workspaceAccessYAML)
+	cfg := loadFromYAML(t, workspaceAccessYAML)
 
 	oidc, proxy := cfg.Server.Auth.OIDC.RoleMapping, cfg.Server.Auth.Proxy.RoleMapping
 	require.Equal(t, map[string][]NamespaceMappingGrant{"sre": {
@@ -171,7 +127,7 @@ func TestLoad_WorkspaceKeysReadAsNamespaceKeys(t *testing.T) {
 // keeps v2's built-in none, which gave an unmatched user viewer on the DAGs
 // without a workspace.
 func TestLoad_ProxyWorkspaceMappingsKeepBuiltInDefault(t *testing.T) {
-	cfg := loadFromYAML(t, namespacesOn+`
+	cfg := loadFromYAML(t, `
 auth:
   mode: builtin
   proxy:
@@ -202,21 +158,21 @@ auth:
     enabled: true
     headers: {user: X-User, groups: X-Groups}
 `
-	cfg := loadFromYAML(t, namespacesOn+proxyYAML)
+	cfg := loadFromYAML(t, proxyYAML)
 	require.True(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
 	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessFromWorkspaceKey)
 
-	cfg = loadFromYAML(t, namespacesOn+proxyYAML+"    role_mapping:\n      default_namespace_access: none\n")
+	cfg = loadFromYAML(t, proxyYAML+"    role_mapping:\n      default_namespace_access: none\n")
 	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
 
 	// An explicit namespace_mappings, even empty, is the namespace key, whose
 	// default gives no role.
-	cfg = loadFromYAML(t, namespacesOn+proxyYAML+"    role_mapping:\n      namespace_mappings: {}\n")
+	cfg = loadFromYAML(t, proxyYAML+"    role_mapping:\n      namespace_mappings: {}\n")
 	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
 
 	// An empty workspace_mappings maps nothing, so it is no reason to keep
 	// v2's meaning.
-	cfg = loadFromYAML(t, namespacesOn+proxyYAML+"    role_mapping:\n      workspace_mappings: {}\n")
+	cfg = loadFromYAML(t, proxyYAML+"    role_mapping:\n      workspace_mappings: {}\n")
 	require.True(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
 	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessFromWorkspaceKey)
 	require.Contains(t, cfg.Warnings, "auth.proxy.role_mapping.workspace_mappings maps no group; "+
@@ -224,7 +180,7 @@ auth:
 }
 
 func TestLoad_WorkspaceKeysReadAsNamespaceKeysFromEnvironment(t *testing.T) {
-	cfg := loadWithEnv(t, namespacesOn+"auth:\n  mode: builtin\n", map[string]string{
+	cfg := loadWithEnv(t, "auth:\n  mode: builtin\n", map[string]string{
 		"DAGU_AUTH_OIDC_WORKSPACE_MAPPINGS":        `{"sre":[{"workspace":"payments","role":"viewer"}]}`,
 		"DAGU_AUTH_OIDC_DEFAULT_NAMESPACE_ACCESS":  "none",
 		"DAGU_AUTH_PROXY_NAMESPACE_MAPPINGS":       `{"Team":[{"namespace":"payments","role":"manager"}]}`,
@@ -346,7 +302,7 @@ auth:
 			for key, value := range tt.env {
 				t.Setenv(key, value)
 			}
-			err := loadWithErrorFromYAML(t, namespacesOn+tt.yaml)
+			err := loadWithErrorFromYAML(t, tt.yaml)
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
@@ -365,7 +321,7 @@ auth:
       default_namespace_access: none
 `), 0600))
 
-	policy, err := NewOIDCPolicyLoader([]string{configFile}, OIDCPolicy{}, true).Load()
+	policy, err := NewOIDCPolicyLoader([]string{configFile}, OIDCPolicy{}).Load()
 	require.NoError(t, err)
 	require.Equal(t, map[string][]NamespaceMappingGrant{"sre": {
 		{Namespace: "payments", Role: "developer"}, {Namespace: "default", Role: "viewer"},
@@ -373,8 +329,4 @@ auth:
 	require.Equal(t, namespaceAccessNone, policy.RoleMapping.DefaultNamespaceAccess)
 	require.False(t, policy.RoleMapping.DefaultAccessFromWorkspaceKey, "default_namespace_access is the namespace key")
 
-	// While namespaces are off, the workspace rules apply and the namespace key
-	// does not stand in for default_workspace_access.
-	_, err = NewOIDCPolicyLoader([]string{configFile}, OIDCPolicy{}, false).Load()
-	require.ErrorContains(t, err, "defaultWorkspaceAccess must be explicitly set")
 }

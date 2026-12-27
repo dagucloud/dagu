@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/pagination"
-	"github.com/dagucloud/dagu/v2/internal/textsearch"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
+	"github.com/dagucloud/dagu/v3/internal/textsearch"
 )
 
 // Sentinel errors for page store operations.

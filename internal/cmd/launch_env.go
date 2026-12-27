@@ -6,7 +6,7 @@ package cmd
 import (
 	"os"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 )
 
 // launchEnv is what a Dagu process that launched this command passed to it

@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/dagucloud/dagu/v2/internal/browserhost"
-	"github.com/dagucloud/dagu/v2/internal/cmn/replaycache"
-	"github.com/dagucloud/dagu/v2/internal/computerhost"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
+	"github.com/dagucloud/dagu/v3/internal/computerhost"
 )
 
 // namedReplayCache is the replay cache of one step type, such as browser.

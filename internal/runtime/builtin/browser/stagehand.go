@@ -23,15 +23,15 @@ import (
 	"time"
 
 	stagehand "github.com/browserbase/stagehand/packages/sdk-go/v4"
-	"github.com/dagucloud/dagu/v2/internal/browserhost"
-	"github.com/dagucloud/dagu/v2/internal/browserhost/certproxy"
-	"github.com/dagucloud/dagu/v2/internal/browserhost/writegate"
-	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/hostpattern"
-	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
-	"github.com/dagucloud/dagu/v2/internal/sysproxy"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/certproxy"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
+	cmnconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/hostpattern"
+	"github.com/dagucloud/dagu/v3/internal/cmn/netutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v3/internal/sysproxy"
 )
 
 // extractBatchSource runs an extract with a schema chosen at run time. The

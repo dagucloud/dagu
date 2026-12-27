@@ -22,13 +22,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/gitsync"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	filewiki "github.com/dagucloud/dagu/v2/internal/persis/file/wiki"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/gitsync"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
+	filewiki "github.com/dagucloud/dagu/v3/internal/persis/file/wiki"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 )
 
 // An agent writes a DAG, publishes the items the write returned, and the
@@ -101,7 +101,7 @@ func TestSyncToolPublishesWikiFolderRename(t *testing.T) {
 	require.False(t, pulled.IsError, structuredJSON(t, pulled))
 
 	renamed := callTool(t, ctx, session, toolChange, changeInput{
-		Type: changeTypeRenameWikiPage, Workspace: defaultWikiWorkspace, Path: "guides", NewPath: "handbook", Mode: changeModeApply,
+		Type: changeTypeRenameWikiPage, Path: "guides", NewPath: "handbook", Mode: changeModeApply,
 	})
 	require.False(t, renamed.IsError, structuredJSON(t, renamed))
 	items := gitItems(t, renamed)
@@ -270,7 +270,7 @@ func newSyncToolTest(t *testing.T) syncToolTest {
 	wikiStore, err := filewiki.New(wikiDir)
 	require.NoError(t, err)
 	env.api = frontendapi.New(store, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil,
-		frontendapi.WithSyncService(apiSyncService{syncService}), frontendapi.WithWikiStore(wikiStore))
+		frontendapi.WithSyncService(apiSyncService{syncService}), frontendapi.WithWikiStore(wikiStore), withDefaultNamespace(t))
 	return env
 }
 
@@ -334,11 +334,11 @@ func gitItems(t *testing.T, result *mcpsdk.CallToolResult) []map[string]any {
 func TestSyncToolInputNamesNamespaceProject(t *testing.T) {
 	t.Parallel()
 
-	input, err := parseSyncToolInput(json.RawMessage(`{"action":"pull","project":"infra"}`), true)
+	input, err := parseSyncToolInput(json.RawMessage(`{"action":"pull","project":"infra"}`))
 	require.Nil(t, err)
 	assert.Equal(t, "infra", input.Namespace)
 
-	_, err = parseSyncToolInput(json.RawMessage(`{"action":"pull","project":"infra","namespace":"ops"}`), true)
+	_, err = parseSyncToolInput(json.RawMessage(`{"action":"pull","project":"infra","namespace":"ops"}`))
 	require.NotNil(t, err)
 	assert.Equal(t, fieldNamespace, err.Field)
 }

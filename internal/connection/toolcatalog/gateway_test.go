@@ -19,11 +19,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
-	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection/mcpclient/mcpprobe"
+	"github.com/dagucloud/dagu/v3/internal/connection/toolcatalog"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
 )
 
 const (
@@ -426,7 +426,7 @@ func newGatewayFixtureAt(t *testing.T, list listFunc, tokenURL string, state fun
 	})
 	require.NoError(t, err)
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, App: app.ID,
+		Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP, App: app.ID,
 		Grant: connection.GrantAuthorizationCode, Resource: srv.srv.URL + gatewayPath,
 	})
 	require.NoError(t, err)

@@ -24,7 +24,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
 )
 
 type namespaceKey struct{}
@@ -181,7 +181,7 @@ func TestConnectionAttentionInNamespace(t *testing.T) {
 	assert.Contains(t, string(readTestMessage(t, reader).data), `"namespace":"a"`)
 
 	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
-	change := eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Workspace: "a", Name: "work"}}}
+	change := eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Namespace: "a", Name: "work"}}}
 	wakeForConnectionEvents(defaultRunWakes(mux), []*eventstore.Event{
 		eventstore.NewConnectionEvent(source, eventstore.TypeConnectionNeedsAttention, change, time.Now()),
 	}, nil)

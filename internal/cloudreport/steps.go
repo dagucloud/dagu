@@ -9,10 +9,10 @@ import (
 	"sort"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 const (
@@ -204,8 +204,8 @@ type readSteps struct {
 // stepReader reads the steps of the runs in progress, reusing a read for
 // activeStepsEvery.
 type stepReader struct {
-	// runs returns what reads the runs of the namespace with the given ID, ""
-	// while namespaces are off, or nil when none does.
+	// runs returns what reads the runs of the namespace with the given ID, or
+	// nil when none does.
 	runs func(namespaceID string) RunFinder
 	// read holds the last read of each run listed, by the run as listed, so
 	// a run whose status changed is read again.

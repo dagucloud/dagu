@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 )
 
 // vsockHostPrefix starts an SSH host that is an AF_VSOCK address, written

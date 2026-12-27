@@ -15,10 +15,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/skill"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/skill"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -218,7 +218,7 @@ func TestSkillChangeInputErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, changeErr := parseChangeToolInput(json.RawMessage(tt.input), false)
+			_, changeErr := parseChangeToolInput(json.RawMessage(tt.input))
 			require.NotNil(t, changeErr)
 			assert.Equal(t, changeErrorInvalidToolInput, changeErr.Code)
 			assert.Equal(t, tt.field, changeErr.Field)
@@ -232,7 +232,7 @@ func newSkillMCPTest(t *testing.T, writeDAGs bool) (*mcpsdk.ClientSession, strin
 	cfg := &config.Config{}
 	cfg.Paths.DAGsDir = t.TempDir()
 	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: writeDAGs}
-	api := frontendapi.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil)
+	api := frontendapi.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil, withDefaultNamespace(t))
 	session := connectTestClient(t, context.Background(), NewServer(api))
 	return session, filepath.Join(cfg.Paths.DAGsDir, "skills")
 }

@@ -22,10 +22,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect"
-	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect"
+	"github.com/dagucloud/dagu/v3/internal/connection/mcpclient/mcpprobe"
 )
 
 const (
@@ -118,7 +118,7 @@ func newStaticFixture(t *testing.T) (*fixture, *mcpServer) {
 func (f *fixture) staticConnection(t *testing.T, srv *mcpServer) *connection.Connection {
 	t.Helper()
 	conn, err := f.store.Create(context.Background(), &connection.Connection{
-		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 		Resource: srv.srv.URL,
 	})
 	require.NoError(t, err)

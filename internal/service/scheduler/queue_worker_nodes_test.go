@@ -15,16 +15,16 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	queuedomain "github.com/dagucloud/dagu/v3/internal/queue"
 )
 
 // fixedNodes is a namespace of fixed nodes, read by name as the store reads
@@ -134,7 +134,7 @@ func TestQueueProcessor_FailsWorkerBoundRunOfUnfitWorker(t *testing.T) {
 	for name, refusal := range map[string]string{
 		"Removing": `worker node "gw-1" is being removed`,
 		"WithoutNamespaces": `worker node "gw-1": no workers match the required selector: the run belongs to another namespace than the default one, ` +
-			`and no matching worker has namespaces on: gw-1 (Dagu 2.28.1); upgrade them to Dagu 3.0.0 and turn namespaces on`,
+			`and no matching worker supports namespaces: gw-1 (Dagu 2.28.1); upgrade them to Dagu 3.0.0`,
 		"WithoutConnections": `worker node "gw-1": no workers match the required selector: the DAG declares connections, which no matching worker supports; upgrade the matching workers`,
 		"WithoutIdentities":  `worker node "gw-1": no workers match the required selector: the DAG uses an identity, which no matching worker supports; upgrade the matching workers`,
 		"WithoutAgentRun":    `worker node "gw-1": no worker runs agent.run: upgrade the matching workers`,

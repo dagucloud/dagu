@@ -21,20 +21,20 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/oauthrefresh"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	rtagent "github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/aigateway"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection/oauthrefresh"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	rtagent "github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 // maxCachedConnectionTokens bounds the tokens one run keeps. A run asks
@@ -520,10 +520,10 @@ func (g relayGateway) Transport(step string, conn *connection.Connection, protoc
 	}, conn, protocol, stepLog)
 }
 
-// CheckConnection asks the coordinator to check ref. The coordinator reads
-// the workspace from the run's DAG snapshot, which the workspace given here
-// also comes from. Under a coordinator that cannot check connections, the
-// check is skipped, and a step that uses ref fails when it asks for a token.
+// CheckConnection asks the coordinator to check ref in the namespace of the
+// run's attempt, which the namespace given here also names. Under a
+// coordinator that cannot check connections, the check is skipped, and a
+// step that uses ref fails when it asks for a token.
 func (c *remoteConnections) CheckConnection(ctx context.Context, _ string, ref ir.ConnectionRef) error {
 	// A coordinator that does not serve the MCP gateway denies a connection
 	// that the DAG names only in mcp_servers, so it is not asked; each step
@@ -542,7 +542,7 @@ func (c *remoteConnections) CheckConnection(ctx context.Context, _ string, ref i
 }
 
 // Connections returns c: the coordinator resolves each name in the run's
-// workspace.
+// namespace.
 func (c *remoteConnections) Connections(string) runtime.Connections {
 	return c
 }
@@ -658,8 +658,8 @@ func (c *remoteConnections) send(ctx context.Context, req *coordinatorv1.Resolve
 }
 
 // bindingConnection returns the connection named name that binding
-// describes. Its workspace is left empty: the coordinator resolves the name
-// in the run's workspace. It fails for the settings of an identity that this
+// describes. Its namespace is left empty: the coordinator resolves the name
+// in the run's namespace. It fails for the settings of an identity that this
 // build does not know.
 func bindingConnection(name string, binding *coordinatorv1.ConnectionBinding) (*connection.Connection, error) {
 	conn := &connection.Connection{

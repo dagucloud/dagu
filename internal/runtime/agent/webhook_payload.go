@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 )
 
 const webhookPayloadParam = "WEBHOOK_PAYLOAD"

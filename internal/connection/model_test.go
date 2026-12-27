@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 )
 
 func TestValidateKey(t *testing.T) {
@@ -170,7 +170,7 @@ func TestModelConnectionValidate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			conn := &connection.Connection{
-				Workspace: "ops",
+				Namespace: "ops",
 				Name:      "anthropic-main",
 				Provider:  connection.ProviderModel,
 				Grant:     connection.GrantAPIKey,

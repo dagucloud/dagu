@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
 )
 
 func artifactOutputFilePath(ctx context.Context, raw string) (string, error) {

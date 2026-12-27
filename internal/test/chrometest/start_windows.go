@@ -8,7 +8,7 @@ package chrometest
 import (
 	"os/exec"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
 )
 
 // startBrowser starts cmd in a job object and returns a func that ends every

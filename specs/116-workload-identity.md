@@ -91,9 +91,9 @@ workers](#runs-on-workers) and [What an identity protects against](#what-an-iden
 - **Signing key**: the private key with which the server signs tokens. A provider checks a token with the
   public key that belongs to it.
 - **Server ID**: a random ID (UUID) that Dagu creates once and keeps in its data directory.
-- **Namespace**: a part of a Dagu server with its own DAGs and connections. On a server without
-  namespaces, a workspace takes its place ([Spec 102](102-namespaces.md)).
-- **Base config**: settings that all DAGs of a server or a namespace share.
+- **Namespace**: a part of a Dagu server with its own DAGs and connections
+  ([Spec 102](102-namespaces.md)).
+- **Base config**: settings that all DAGs of a namespace share.
 - **Worker** and **coordinator**: a worker is a Dagu process that runs steps on another host. The
   coordinator is the Dagu process that sends runs to the workers.
 - **Dagu Cloud**: the hosted service of Dagu. It publishes the public keys of the server.
@@ -228,7 +228,8 @@ steps:
 ### Identities from a base config
 
 A base config can set `identity` too. The `identity` of a DAG replaces the whole `identity` of its base
-configs, and that of the namespace replaces that of the server. The values are never merged.
+config. In a [migrated namespace](102-namespaces.md#base-config-of-migrated-namespaces) with two base
+configs, that of the second replaces that of the first. The values are never merged.
 
 A DAG can change a handler that its base config defines. Whether the handler keeps its `identity` depends
 on the command:
@@ -239,9 +240,9 @@ on the command:
 | A new command, such as `run` | The identity of the DAG, if it inherits |
 | `identity` | That identity |
 
-The same holds when the base config of a namespace changes a handler, a step of a `steps` map or a custom
-action from the base config of the server. A step that keeps `action: deploy` keeps its command, even
-when the base config changes what `deploy` runs.
+The same holds when the second of these base configs changes a handler, a step of a `steps` map or a custom
+action from the first one. A step that keeps `action: deploy` keeps its command, even when the base config
+changes what `deploy` runs.
 
 ## Using an identity in a step
 
@@ -658,10 +659,7 @@ A token is signed with RS256. It always has these claims:
 - The keys `name` and `working_dir` do not change the subject of a file.
 - Anyone who may run a definition from a request can choose its name. So a trust for an `inline` subject
   covers every such definition with this name in the namespace.
-
-On a server without namespaces, `<namespace>` is the workspace of the file, which is that of the first
-DAG in it. It is `default` for a file without a workspace. The DAG of a remote action, such as `dbt@v1`,
-has the workspace of the DAG that uses the action.
+- A `workspace` label does not change the subject.
 
 ### When a subject changes
 
@@ -680,9 +678,7 @@ A DAG gets no token, with any scope, in these cases:
 
 - The path of its file has a character other than letters, digits, `-`, `_`, `.` and `/`. A space is an
   example.
-- The name of its namespace or workspace has a character other than letters, digits, `-` and `_`.
-- On a server without namespaces, the run has a `workspace` label that differs from the workspace of the
-  DAG file.
+- The name of its namespace has a character other than letters, digits, `-` and `_`.
 
 ## Dagu Cloud
 
@@ -889,7 +885,7 @@ private key.
 | `<dag>` | The name of the DAG file, without a path. A file in a subdirectory is not found. |
 | `--identity` | Which identity, when the DAG has several: the name of a connection, or the target, such as the ARN of a role. Without it, the error lists the names. |
 | `--library` | The DAG is in the library. |
-| `--namespace` | The namespace. On a server without namespaces, it is `--workspace`. |
+| `--namespace` | The namespace. |
 
 - `--identity` can name a connection that the DAG does not use. So the trust can exist before the DAG
   needs it.
@@ -931,15 +927,14 @@ a `next` key, or any step before the first key exists.
 | `dag` | The name of the DAG file. It is optional for a connection whose `scope` is `namespace` or `server`. |
 | `identity` | Which identity, as in `--identity`. It is optional for a DAG that has one identity. |
 
-- The query parameter `namespace` selects the namespace. On a server without namespaces, it is
-  `workspace`.
+- The query parameter `namespace` selects the namespace.
 - `library=true` finds the DAG in the library.
 - The identities of a DAG include those of its steps, handlers and secrets, and those of the other DAGs
   in its file.
 
 | Status | When |
 | --- | --- |
-| 400 | The request matches no identity or several, names a connection with the scope `dag` without a DAG, or has a `workspace` that is not that of the DAG. |
+| 400 | The request matches no identity or several, or names a connection with the scope `dag` without a DAG. |
 | 403 | The caller lacks a [permission](#permissions). |
 | 404 | The DAG or the connection does not exist, or the caller may not see it. |
 
@@ -1009,7 +1004,7 @@ A role counts in the namespace of the DAG or the connection.
 | Read the setup of an identity | `viewer` or higher |
 | Read a setup that creates the first key of the server | `manager` or higher |
 | Test an identity | `developer` or higher |
-| Test an identity of a DAG in the library, on a server with namespaces | `admin` |
+| Test an identity of a DAG in the library | `admin` |
 | Create, change or remove an identity connection | `manager` or higher |
 | See the state of the server, or rotate the keys | `admin` |
 

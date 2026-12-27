@@ -12,7 +12,7 @@ import (
 	"io/fs"
 	"path/filepath"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 )
 
 // publishedCAFileMode lets every user that shares the data directory read

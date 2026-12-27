@@ -10,7 +10,7 @@ import (
 )
 
 // ContextKey derives a storage-safe key from the authenticated subject,
-// namespace (empty while namespaces are off), agent, and effective context ID.
+// namespace, agent, and effective context ID.
 func ContextKey(subject Subject, namespaceID, agentID, contextID string) string {
 	data, _ := json.Marshal([]string{subject.Type, subject.ID, namespaceID, agentID, contextID})
 	return fmt.Sprintf("%x", sha256.Sum256(data))

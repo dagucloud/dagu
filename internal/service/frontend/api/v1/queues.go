@@ -14,15 +14,15 @@ import (
 	"sort"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/pagination"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
 )
 
 const (
@@ -241,7 +241,7 @@ type queueInfo struct {
 	// workerBlockReason is why a counted queued run cannot start for want
 	// of a worker, or empty when none it read says so.
 	workerBlockReason string
-	// shared reports a queue defined in config.yaml while namespaces are on.
+	// shared reports a queue defined in config.yaml.
 	// Its runs of the namespaces the caller cannot see are only counted:
 	// hiddenRunning hold its slots, and hiddenQueued wait. held counts
 	// every run that holds one of its slots, listed or not.

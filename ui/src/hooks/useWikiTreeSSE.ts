@@ -15,7 +15,6 @@ export function useWikiTreeSSE(
     sort?: PathsWikiGetParametersQuerySort;
     order?: PathsWikiGetParametersQueryOrder;
     remoteNode?: components['parameters']['RemoteNode'];
-    workspace?: components['parameters']['Workspace'];
   } = {},
   enabled: boolean = true
 ): SSEState<WikiPageListResponse> {

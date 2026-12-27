@@ -158,14 +158,9 @@ A person can still run a slot again, for example with a [backfill](086-backfill.
 ### The run ID of a slot
 
 The ID has the form `sched-<hash>-<time>`, with the time of the slot in UTC. The hash comes from the name of the DAG and
-a **slot seed**:
+the **slot seed** of its namespace, as in [Spec 102](102-namespaces.md#scheduling).
 
-| Namespaces | Slot seed |
-| --- | --- |
-| Off | The path of the data directory |
-| On | The slot seed of the namespace, as in [Spec 102](102-namespaces.md#scheduling) |
-
-So two Dagu installations with different data directories never use the same ID.
+Two Dagu installations with different data directories never use the same ID.
 
 ## Missed slots
 
@@ -181,7 +176,8 @@ The 2 minutes are the setting `scheduler.failover_recovery_window`. With the def
 that, so a DAG needs no `catchup_window` for it.
 
 - **The default window.** The base config that Dagu creates on its first start sets `catchup_window: "6h"`. It holds for
-  every DAG that does not set the key itself. `catchup_window: ""` turns it off for one DAG.
+  every DAG that gets this [base config](102-namespaces.md#base-config) and does not set the key itself.
+  `catchup_window: ""` turns it off for one DAG.
 - **The first start.** The first scheduler of a new data directory also makes up for the slots in the `catchup_window`,
   although no scheduler ran before.
 - **The current minute.** The new scheduler also starts the runs that are due in the minute in which it becomes active,

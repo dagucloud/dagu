@@ -15,10 +15,10 @@ import (
 	"strings"
 	"time"
 
-	daguapi "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	daguapi "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -120,7 +120,7 @@ type executeInput struct {
 	AddWorker addWorkerInput
 	// Host is the ID of the worker host whose sandbox the action is on.
 	Host string
-	// Namespace names the namespace of the action while namespaces are on.
+	// Namespace names the namespace of the action.
 	Namespace string
 	// Library addresses the library DAGs that run in the namespace.
 	Library bool
@@ -162,7 +162,7 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"singleton": {
 				"type": "boolean",
-				"description": "Prevent duplicate running or queued DAG-runs when supported by the action."
+				"description": "Refuse start while a run of the DAG is running, and enqueue also while one is queued."
 			},
 			"noReuse": {
 				"type": "boolean",
@@ -341,7 +341,7 @@ func (svc *Service) executeTool(ctx context.Context, req *mcpsdk.CallToolRequest
 		raw = req.Params.Arguments
 	}
 
-	input, executeErr := parseExecuteToolInput(raw, svc.namespacesEnabled())
+	input, executeErr := parseExecuteToolInput(raw)
 	if executeErr != nil {
 		return executeErrorResult(executeErr), nil
 	}
@@ -654,9 +654,8 @@ func isTransientWaitError(action string, err error) bool {
 		errors.Is(err, dagrun.ErrNoStatusData)
 }
 
-// parseExecuteToolInput parses the execute tool's arguments. While namespaces
-// are on, it takes namespace and library too.
-func parseExecuteToolInput(raw json.RawMessage, namespaces bool) (executeInput, *executeToolError) {
+// parseExecuteToolInput parses the execute tool's arguments.
+func parseExecuteToolInput(raw json.RawMessage) (executeInput, *executeToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
@@ -668,10 +667,8 @@ func parseExecuteToolInput(raw json.RawMessage, namespaces bool) (executeInput, 
 			Message: "Tool input must be a JSON object.",
 		}
 	}
-	if namespaces {
-		if msg := aliasLegacyNamespace(fields); msg != "" {
-			return executeInput{}, &executeToolError{Code: executeErrorInvalidToolInput, Message: msg}
-		}
+	if msg := aliasLegacyNamespace(fields); msg != "" {
+		return executeInput{}, &executeToolError{Code: executeErrorInvalidToolInput, Message: msg}
 	}
 
 	var input executeInput
@@ -769,16 +766,8 @@ func parseExecuteToolInput(raw json.RawMessage, namespaces bool) (executeInput, 
 		case executeFieldBypassPreconditions:
 			input.BypassPreconditions, parseErr = executeBoolField(field, value)
 		case fieldNamespace:
-			if !namespaces {
-				parseErr = unknownFieldError(field)
-				break
-			}
 			input.Namespace, parseErr = executeStringField(field, value)
 		case fieldLibrary:
-			if !namespaces {
-				parseErr = unknownFieldError(field)
-				break
-			}
 			input.Library, parseErr = executeBoolField(field, value)
 		default:
 			if isBackfillField(field) {

@@ -6,8 +6,8 @@ package agenttools
 import (
 	"context"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // The keys agent_tools.max_tools and agent_tools.tool_result_max_bytes of the

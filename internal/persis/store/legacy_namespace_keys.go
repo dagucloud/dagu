@@ -6,8 +6,8 @@ package store
 import (
 	"encoding/json"
 
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
 )
 
 // The records below also read the keys that older versions wrote for a

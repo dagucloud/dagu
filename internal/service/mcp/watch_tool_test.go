@@ -12,11 +12,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	daguapi "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
+	daguapi "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/sse"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -236,11 +236,11 @@ func TestWatchToolRefusesInput(t *testing.T) {
 func TestWatchToolInputNamesNamespaceProject(t *testing.T) {
 	t.Parallel()
 
-	input, err := parseWatchToolInput(json.RawMessage(`{"target":"dag","name":"pipeline","project":"infra"}`), true)
+	input, err := parseWatchToolInput(json.RawMessage(`{"target":"dag","name":"pipeline","project":"infra"}`))
 	require.Nil(t, err)
 	assert.Equal(t, "infra", input.read.Namespace)
 
-	_, err = parseWatchToolInput(json.RawMessage(`{"target":"dag","name":"pipeline","project":"infra","namespace":"ops"}`), true)
+	_, err = parseWatchToolInput(json.RawMessage(`{"target":"dag","name":"pipeline","project":"infra","namespace":"ops"}`))
 	require.NotNil(t, err)
 	assert.Equal(t, readErrorInvalidToolInput, err.Code)
 	assert.Equal(t, fieldNamespace, err.Field)

@@ -16,10 +16,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 // docsConnections serves the mcp connection of the steps with mcp_servers.
@@ -27,7 +27,7 @@ type docsConnections struct{ runtime.Connections }
 
 func (docsConnections) Connection(_ context.Context, name string) (*connection.Connection, error) {
 	if name == gatewayConnection {
-		return &connection.Connection{Workspace: "ops", Name: name, Provider: connection.ProviderMCP}, nil
+		return &connection.Connection{Namespace: "ops", Name: name, Provider: connection.ProviderMCP}, nil
 	}
 	return nil, connection.ErrNotFound
 }

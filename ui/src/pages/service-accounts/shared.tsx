@@ -60,40 +60,23 @@ export function refusalMessage(result: APIResult, request: Request): string {
       // A key refusal, the install's key limit included, keeps the
       // server's words.
       if (request === 'account') {
-        return 'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a namespace you do not manage.';
+        return 'Only an admin can give a service account a server-wide role, or a grant on a namespace you do not manage.';
       }
   }
   return result.error?.message || 'The request failed.';
 }
 
-/** Shows an account's role, and each of its namespace and workspace grants. */
+/** Shows an account's role, and each of its namespace grants. */
 export function AccessSummary({ account }: { account: ServiceAccount }) {
-  const grants = [
-    ...(account.namespaceGrants ?? []).map((grant) => ({
-      type: 'Namespace',
-      name: grant.namespace,
-      role: grant.role,
-    })),
-    ...(account.workspaceAccess.all ? [] : account.workspaceAccess.grants).map(
-      (grant) => ({
-        type: 'Workspace',
-        name: grant.workspace,
-        role: grant.role,
-      })
-    ),
-  ];
   return (
     <div className="flex flex-col items-start gap-0.5">
-      <RoleBadge
-        role={account.role}
-        workspaceAccess={account.workspaceAccess}
-      />
-      {grants.map((grant) => (
+      <RoleBadge role={account.role} />
+      {(account.namespaceGrants ?? []).map((grant) => (
         <span
-          key={`${grant.type}:${grant.name}`}
+          key={grant.namespace}
           className="whitespace-normal break-words text-xs text-muted-foreground"
         >
-          <I18nText text={grant.type} /> {grant.name}: {grant.role}
+          <I18nText text={'Namespace'} /> {grant.namespace}: {grant.role}
         </span>
       ))}
     </div>

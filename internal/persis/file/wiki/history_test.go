@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	wikimodel "github.com/dagucloud/dagu/v2/internal/wiki"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	wikimodel "github.com/dagucloud/dagu/v3/internal/wiki"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

@@ -15,9 +15,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
 )
 
 // bodyWorkerIDs are worker IDs that a path segment could not carry
@@ -41,6 +41,7 @@ func workerAccessServer(t *testing.T, coordinatorCli coordinator.Client, role au
 	a.authService = remoteSyncAuthService{user: &auth.User{
 		ID: "user-1", Username: "user", Role: role, WorkspaceAccess: auth.AllWorkspaceAccess(),
 	}}
+	WithNamespacesForTest(t)(a)
 	router := chi.NewRouter()
 	router.Route("/api/v1", func(r chi.Router) {
 		require.NoError(t, a.ConfigureRoutes(t.Context(), r, time.Second))

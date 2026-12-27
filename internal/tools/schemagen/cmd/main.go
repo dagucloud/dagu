@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/dagucloud/dagu/v2/internal/tools/schemagen"
+	"github.com/dagucloud/dagu/v3/internal/tools/schemagen"
 )
 
 func main() {

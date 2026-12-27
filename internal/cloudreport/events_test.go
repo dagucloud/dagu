@@ -18,15 +18,17 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
-	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	fileeventstore "github.com/dagucloud/dagu/v3/internal/persis/file/eventstore"
+	filemonitor "github.com/dagucloud/dagu/v3/internal/persis/file/monitor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/errgroup"
@@ -92,6 +94,7 @@ func TestReportRuns(t *testing.T) {
 	finished := decodeFinished(t, report)
 	assert.JSONEq(t, `[
 		{
+			"namespace": {"id": "id-default", "name": "default", "display_name": "Default"},
 			"workflow": "etl", "dag_run_id": "run-1", "attempt_id": "attempt-1", "status": "failed",
 			"trigger_type": "webhook", "queued_at": "2026-10-10T08:59:00Z", "started_at": "2026-10-10T09:00:00Z",
 			"finished_at": "2026-10-10T09:05:00Z", "failed_steps": ["load", "notify", "on_failure"],
@@ -110,10 +113,12 @@ func TestReportRuns(t *testing.T) {
 	wantActive := `{
 		"active": [
 			{
+				"namespace": {"id": "id-default", "name": "default", "display_name": "Default"},
 				"workflow": "report", "dag_run_id": "run-3", "attempt_id": "attempt-3", "status": "running",
 				"trigger_type": "scheduler", "queued_at": null, "started_at": "2026-10-10T09:10:00Z"
 			},
 			{
+				"namespace": {"id": "id-default", "name": "default", "display_name": "Default"},
 				"workflow": "etl", "dag_run_id": "run-2", "attempt_id": "attempt-2", "status": "queued",
 				"trigger_type": "", "queued_at": "2026-10-10T09:08:00Z", "started_at": null
 			}
@@ -168,6 +173,25 @@ func TestReportRunsWithErrors(t *testing.T) {
 	assert.True(t, strings.HasPrefix(runs[0].Errors[1].Message, "…é"), "a message is cut between characters")
 	assert.True(t, strings.HasSuffix(runs[0].Errors[1].Message, "Error: disk full"))
 	assert.Equal(t, []stepError{{Message: "the run timed out"}}, runs[1].Errors)
+}
+
+// Errors are sent with common token formats masked, since a program can print
+// a token that is no secret of the workflow. The mask comes before the cut,
+// which would leave the end of a token that nothing recognizes.
+func TestRunErrorsMaskTokens(t *testing.T) {
+	t.Parallel()
+
+	token := "ghp_" + strings.Repeat("a", 36)
+	errs := runErrors(&ir.DAGRunStatus{Nodes: []*ir.Node{
+		{Step: ir.Step{Name: "push"}, Status: ir.NodeFailed, Error: "denied for " + token},
+		{Step: ir.Step{Name: "cut"}, Status: ir.NodeFailed, Error: token + " " + strings.Repeat("b", maxErrorBytes-20)},
+	}})
+	require.Len(t, errs, 2)
+	assert.Equal(t, "denied for "+masking.DefaultMaskString, errs[0].Message)
+	assert.NotContains(t, errs[1].Message, "aaaa")
+
+	errs = runErrors(&ir.DAGRunStatus{Error: "denied for " + token})
+	assert.Equal(t, []stepError{{Message: "denied for " + masking.DefaultMaskString}}, errs)
 }
 
 // A read that finds only events that reports leave out still moves the
@@ -492,7 +516,7 @@ func TestReportRunsBacklog(t *testing.T) {
 	console := newFakeConsole(t)
 	// Reports of a few runs show the cap without a backlog of thousands.
 	const perReport = 5
-	feed := newEventFeed(dir.events(), nil)
+	feed := dir.feed()
 	feed.maxRuns = perReport
 	_, clock := startFeedReporter(t, console.credentials, feed, testClockStart, config.ReportRuns)
 	ids := dir.emitSucceeded(2*perReport + 1)
@@ -518,7 +542,7 @@ func TestReportRunsBacklogInProgress(t *testing.T) {
 	dir := newEventDir(t)
 	console := newFakeConsole(t)
 	const perReport = 5
-	feed := newEventFeed(dir.events(), nil)
+	feed := dir.feed()
 	feed.maxRuns = perReport
 	_, clock := startFeedReporter(t, console.credentials, feed, testClockStart, config.ReportRuns)
 	dir.emit(eventstore.TypeDAGRunRunning, run("etl", "short", ir.Running))
@@ -743,10 +767,9 @@ func TestReportRunsInProgressCarryTheirSteps(t *testing.T) {
 	latest := *retried
 	latest.AttemptID = "attempt-2"
 	runs := &fakeRuns{statuses: map[string]*ir.DAGRunStatus{"run-1": running, "run-3": &latest}}
-	events := dir.events()
-	events.Runs = runs
+	dir.runs = runs
 	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-	r.events = newEventFeed(events, nil)
+	r.events = dir.feed()
 	clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
 	clock.wait()
 
@@ -755,10 +778,12 @@ func TestReportRunsInProgressCarryTheirSteps(t *testing.T) {
 	want := `{
 		"active": [
 			{
+				"namespace": {"id": "id-default", "name": "default", "display_name": "Default"},
 				"workflow": "report", "dag_run_id": "run-3", "attempt_id": "attempt-1", "status": "running",
 				"trigger_type": "", "queued_at": "2026-10-10T08:59:00Z", "started_at": "2026-10-10T09:10:00Z"
 			},
 			{
+				"namespace": {"id": "id-default", "name": "default", "display_name": "Default"},
 				"workflow": "etl", "dag_run_id": "run-1", "attempt_id": "attempt-1", "status": "running",
 				"trigger_type": "", "queued_at": "2026-10-10T08:59:00Z", "started_at": "2026-10-10T09:00:00Z",
 				"steps": [
@@ -853,7 +878,7 @@ func TestReportRunsWarnOfARunKey(t *testing.T) {
 		events := dir.events()
 		events.RunKeySet = runKey
 		r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-		r.events = newEventFeed(events, nil)
+		r.events = newEventFeed(events, dir.namespaces)
 		clock := startReporterAt(ctx, t, r, noJitter, testClockStart)
 		clock.wait()
 		return clock, console, logs
@@ -872,35 +897,6 @@ func TestReportRunsWarnOfARunKey(t *testing.T) {
 	clock, console, logs := start(newEventDir(t), false)
 	nextReport(t, clock, console)
 	assert.NotContains(t, logs.String(), warnRunKeyOnServer)
-}
-
-// An event store whose events cannot be read leaves runs out of reports, even
-// the runs in progress known from before, and the failure is logged once.
-func TestReportRunsUnreadable(t *testing.T) {
-	t.Parallel()
-
-	dir := newEventDir(t)
-	dir.statuses.set(etlRun(ir.Running))
-	console := newFakeConsole(t)
-	var logs bytes.Buffer
-	ctx := logger.WithLogger(t.Context(), logger.NewLogger(
-		logger.WithFormat("text"),
-		logger.WithWriter(&logs),
-		logger.WithQuiet(),
-	))
-	events := dir.events()
-	events.Reader = failingReader{}
-	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-	r.events = newEventFeed(events, nil)
-	clock := startReporterAt(ctx, t, r, noJitter, testClockStart)
-	clock.wait()
-
-	for range 3 {
-		report := nextReport(t, clock, console)
-		assert.Equal(t, finishedReport{}, decodeFinished(t, report))
-		assert.Nil(t, decodeActive(t, report).ids(t))
-	}
-	assert.Equal(t, 1, strings.Count(logs.String(), warnRead))
 }
 
 func TestReportWithoutEvents(t *testing.T) {
@@ -1000,7 +996,7 @@ func TestReportActiveRebuildInBackground(t *testing.T) {
 	release := dir.statuses.hold()
 	console := newFakeConsole(t)
 	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-	r.events = newEventFeed(dir.events(), nil)
+	r.events = dir.feed()
 	rebuilt := make(chan struct{}, 1)
 	clock := startReporterSpawning(t.Context(), t, r, noJitter, testClockStart, func(fn func()) {
 		go func() {
@@ -1041,7 +1037,7 @@ func TestReportActiveRebuildRetries(t *testing.T) {
 		logger.WithQuiet(),
 	))
 	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-	r.events = newEventFeed(dir.events(), nil)
+	r.events = dir.feed()
 	clock := startReporterAt(ctx, t, r, noJitter, testClockStart)
 	clock.wait()
 
@@ -1065,7 +1061,7 @@ func TestReportRunsPaused(t *testing.T) {
 	console := newFakeConsole(t, consoleResponse{status: http.StatusOK, body: `{"runs_paused_until": "2026-10-11T00:00:00Z"}`})
 	m := fixedLevel(config.ReportRuns)
 	r := newReporter(console.credentials, nil, m)
-	r.events = newEventFeed(dir.events(), nil)
+	r.events = dir.feed()
 	clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
 	clock.wait()
 	nextReport(t, clock, console)
@@ -1089,7 +1085,12 @@ type eventDir struct {
 	storeDir  string
 	stateFile string
 	statuses  *fakeStatuses
-	recorded  int
+	// runs reads the runs whose events the store holds; nil leaves out
+	// their steps.
+	runs RunFinder
+	// services reads the service DAGs; nil lists none.
+	services ServiceDAGs
+	recorded int
 }
 
 func newEventDir(t *testing.T) *eventDir {
@@ -1123,8 +1124,19 @@ func (d *eventDir) events() Events {
 		State:         filemonitor.NewStateStore(d.stateFile),
 		Stale:         filemonitor.NewStateStore(d.stateFile + ".stale"),
 		Lease:         filemonitor.NewLease(d.stateFile, nil),
-		Statuses:      d.statuses,
 	}
+}
+
+// namespaces lists the default namespace, whose events and runs d holds.
+func (d *eventDir) namespaces() ([]Namespace, bool) {
+	ns := testNamespace(namespace.DefaultName, d)
+	ns.Services = d.services
+	return []Namespace{ns}, true
+}
+
+// feed is a feed of the default namespace's events in d.
+func (d *eventDir) feed() *eventFeed {
+	return newEventFeed(d.events(), d.namespaces)
 }
 
 // emit stores the event of a status change.
@@ -1225,7 +1237,7 @@ func newEventReporterAt(
 	level config.ReportLevel,
 ) (*Reporter, *fakeClock) {
 	t.Helper()
-	return startFeedReporter(t, credentials, newEventFeed(dir.events(), nil), start, level)
+	return startFeedReporter(t, credentials, dir.feed(), start, level)
 }
 
 // startFeedReporter starts a reporter of feed at level, and returns it and its

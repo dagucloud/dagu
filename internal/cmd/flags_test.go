@@ -6,7 +6,7 @@ package cmd_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/cmd"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -55,14 +55,13 @@ func TestHiddenHierarchyFlagsStillParse(t *testing.T) {
 	assert.Equal(t, "root-dag:root-run", rootRetry)
 }
 
-// Commands that take --dags also take --namespaces-dir, kept out of usage
-// while namespaces are off by default.
-func TestNamespacesDirFlagHiddenFromUsage(t *testing.T) {
+// Commands that take --dags also take --namespaces-dir and list it in usage.
+func TestNamespacesDirFlag(t *testing.T) {
 	t.Parallel()
 
 	for _, command := range []*cobra.Command{cmd.Server(), cmd.Scheduler(), cmd.StartAll()} {
 		require.NotNil(t, command.Flags().Lookup("namespaces-dir"), command.Name())
-		assert.NotContains(t, command.UsageString(), "--namespaces-dir", command.Name())
+		assert.Contains(t, command.UsageString(), "--namespaces-dir", command.Name())
 	}
 }
 

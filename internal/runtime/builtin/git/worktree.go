@@ -19,7 +19,7 @@ import (
 
 	"github.com/gofrs/flock"
 
-	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
+	cmnconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
 )
 
 const (

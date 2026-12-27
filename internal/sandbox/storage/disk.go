@@ -19,11 +19,11 @@ import (
 
 	"github.com/opencontainers/go-digest"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/clicache"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/clicache"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/image"
 )
 
 // The space in use on a host is that of its images, as the store measures
@@ -56,10 +56,8 @@ type Space struct {
 	Images *image.Store
 	Limits Limits
 	// Namespace is the namespace of the step or the shell that needs the
-	// space, and Namespaces tells that namespaces are on, so that the
-	// command that an error names names it.
-	Namespace  Namespace
-	Namespaces bool
+	// space, which the command that an error names names.
+	Namespace Namespace
 }
 
 // Usage is what takes space on a host.
@@ -353,7 +351,7 @@ func (s Space) Fit(ctx context.Context, u *Usage, keep digest.Digest) error {
 // fullError is the error of Fit when the space in use stays at or over
 // max_disk with u, and keep is the image of the new sandbox.
 func (s Space) fullError(u *Usage, keep digest.Digest) error {
-	e := &diskFullError{used: u.total, max: s.Limits.MaxDisk, newImage: keep != "" && u.needs[keep] == 0, rm: RmCommand(s.Namespace, s.Namespaces)}
+	e := &diskFullError{used: u.total, max: s.Limits.MaxDisk, newImage: keep != "" && u.needs[keep] == 0, rm: RmCommand(s.Namespace)}
 	for _, b := range u.named {
 		if !s.Namespace.holds(s.Host, b.dir) {
 			e.others += b.size
@@ -476,7 +474,7 @@ func withUsage(ctx context.Context, host Host, ns Namespace, fn func(Space, *Usa
 	if err != nil {
 		return err
 	}
-	disk := Space{Host: host.Dir, Images: images, Limits: lim, Namespace: ns, Namespaces: host.Namespaces}
+	disk := Space{Host: host.Dir, Images: images, Limits: lim, Namespace: ns}
 	return WithDiskLock(ctx, host.Dir, func() error {
 		u, err := disk.Usage(Box{})
 		if err != nil {

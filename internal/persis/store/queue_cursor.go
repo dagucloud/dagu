@@ -3,7 +3,7 @@
 
 package store
 
-import "github.com/dagucloud/dagu/v2/internal/pagination"
+import "github.com/dagucloud/dagu/v3/internal/pagination"
 
 type queueReadCursor struct {
 	Version     int    `json:"version"`

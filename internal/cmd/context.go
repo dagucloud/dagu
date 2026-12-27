@@ -18,30 +18,30 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/signalctx"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	fileartifact "github.com/dagucloud/dagu/v2/internal/persis/file/artifact"
-	filebaseconfig "github.com/dagucloud/dagu/v2/internal/persis/file/baseconfig"
-	"github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/cmn/artifactpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/buildenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/signalctx"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	fileartifact "github.com/dagucloud/dagu/v3/internal/persis/file/artifact"
+	filebaseconfig "github.com/dagucloud/dagu/v3/internal/persis/file/baseconfig"
+	"github.com/dagucloud/dagu/v3/internal/proc"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -358,6 +358,24 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 			Scope:               scope,
 		}, nil
 	}
+	// dagu config and the static commands read no state, so they neither
+	// migrate nor open a store that would create a namespace's state before
+	// the first start moves it.
+	if commandName == "config" || scope == commandScopeStatic {
+		return &Context{
+			Context:             ctx,
+			Command:             cmd,
+			Config:              cfg,
+			Quiet:               quiet,
+			Flags:               flags,
+			configLoader:        loader,
+			EventSourceInstance: eventSourceInstance,
+			ContextStore:        contextStore,
+			CLIContext:          selectedContext,
+			ContextName:         selectedContextName,
+			Scope:               scope,
+		}, nil
+	}
 	// A run that the desktop service launched reaches its coordinator, and
 	// the desktop CLI the one its private discovery record names.
 	desktopCoord, err := desktopCoordinatorAt(launcher.Coordinator())
@@ -487,7 +505,7 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 		ArtifactRecordCache: artifactRecordCache,
 	}
 	addressed := defaultNamespace()
-	if cfg.NamespacesEnabled && !servesNamespaces(cmd.Name()) && !managesNamespaces(commandName) && !findsSandboxNamespace(commandName) {
+	if !servesNamespaces(cmd.Name()) && !managesNamespaces(commandName) && !findsSandboxNamespace(commandName) {
 		if addressed, err = addressedNamespace(ctx, cmd, cfg, serverStores.DAGOwners()); err != nil {
 			return nil, err
 		}
@@ -1016,9 +1034,6 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 		// copies it, so no step of the run inherits them.
 		launch := claimLaunchEnv()
 		ctx, err := newContext(cmd, flags, launch.runPlaced)
-		if errors.Is(err, errNamespaceFlagUnknown) || errors.Is(err, errLegacyNamespaceFlagUnknown) {
-			return cmd.FlagErrorFunc()(cmd, err)
-		}
 		if errors.Is(err, errStoppedStarting) {
 			// The desktop service stopped before it started.
 			return nil

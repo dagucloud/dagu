@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // DAGRepository provides application-level access to DAG definitions.
@@ -36,9 +36,6 @@ func (r *DAGRepository) loadOptions(opts ...spec.LoadOption) []spec.LoadOption {
 	}
 	if len(r.options.BaseConfigFallback) > 0 {
 		loadOpts = append(loadOpts, spec.WithBaseConfigFallback(r.options.BaseConfigFallback...))
-	}
-	if r.options.WorkspaceBaseConfigDir != "" {
-		loadOpts = append(loadOpts, spec.WithWorkspaceBaseConfigDir(r.options.WorkspaceBaseConfigDir))
 	}
 	if r.options.DAGsDir != "" {
 		loadOpts = append(loadOpts, spec.WithDAGsDir(r.options.DAGsDir))

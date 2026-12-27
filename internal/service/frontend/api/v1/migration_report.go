@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/migration"
 )
 
 // GetNamespacesMigrationReport returns the report that the migration to
@@ -52,6 +52,7 @@ func toAPIMigrationReport(report *migration.Report) api.MigrationReport {
 			ProfileDefaults:    p.ProfileDefaults,
 			NotificationRoutes: p.NotificationRoutes,
 			IncidentPolicies:   p.IncidentPolicies,
+			Views:              p.Views,
 		})
 	}
 	for _, mv := range report.Moves {

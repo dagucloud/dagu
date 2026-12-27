@@ -21,8 +21,8 @@ import (
 	"time"
 
 	"github.com/adrg/xdg"
-	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	authmodel "github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
@@ -51,7 +51,8 @@ const (
 	ServiceWorker
 
 	// ServiceCoordinator is the coordinator gRPC server for distributed execution.
-	// Requires: Core, Paths, Coordinator
+	// Requires: Core, Paths, Coordinator, Queues (its first start may migrate
+	// queued runs)
 	ServiceCoordinator
 
 	// ServiceAgent is for the DAG runtime executor.
@@ -181,7 +182,7 @@ var serviceRequirements = map[Service]ConfigSection{
 	ServiceServer:      SectionServer | SectionScheduler | SectionCoordinator | SectionUI | SectionQueues | SectionMonitoring | SectionGitSync | SectionTunnel | SectionLicense | SectionProc,
 	ServiceScheduler:   SectionScheduler | SectionCoordinator | SectionQueues | SectionProc,
 	ServiceWorker:      SectionWorker | SectionCoordinator | SectionProc | SectionQueues,
-	ServiceCoordinator: SectionCoordinator | SectionProc,
+	ServiceCoordinator: SectionCoordinator | SectionProc | SectionQueues,
 	ServiceAgent:       SectionQueues | SectionProc | SectionLicense,
 }
 
@@ -494,27 +495,18 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	if err := l.loadOIDCWorkspaceMappingsEnv(); err != nil {
 		return nil, err
 	}
-	// While namespaces are off, the namespace mapping variables are not read.
-	namespaces, err := l.readNamespacesSwitch()
-	if err != nil {
+	if err := l.loadOIDCNamespaceMappingsEnv(); err != nil {
 		return nil, err
-	}
-	if namespaces {
-		if err := l.loadOIDCNamespaceMappingsEnv(); err != nil {
-			return nil, err
-		}
 	}
 	if l.requires(SectionServer) {
 		if err := l.loadTrustedProxyMappingsEnv(); err != nil {
 			return nil, err
 		}
-		if namespaces {
-			if err := l.loadTrustedProxyNamespaceMappingsEnv(); err != nil {
-				return nil, err
-			}
+		if err := l.loadTrustedProxyNamespaceMappingsEnv(); err != nil {
+			return nil, err
 		}
 	}
-	if err := l.readRenamedKeys(renamedKeys, namespaces); err != nil {
+	if err := l.readRenamedKeys(renamedKeys); err != nil {
 		return nil, err
 	}
 	if l.requires(SectionServer) {
@@ -531,10 +523,8 @@ func (l *ConfigLoader) Load() (*Config, error) {
 		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
 	}
 	l.applyTrustedProxyMappings(&def)
-	if namespaces {
-		if err := l.readLegacyGrants(&def); err != nil {
-			return nil, err
-		}
+	if err := l.readLegacyGrants(&def); err != nil {
+		return nil, err
 	}
 
 	cfg, err := l.buildConfig(def)
@@ -560,7 +550,6 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	cfg.Notices = l.notices
 	cfg.Warnings = l.warnings
 	cfg.Sources = l.sources
-	cfg.WorkspaceAccessKeys = l.workspaceAccessKeys()
 	if !l.withoutDesktop {
 		if cfg.Desktop, err = l.desktopMode(cfg); err != nil {
 			return nil, err
@@ -569,24 +558,6 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	l.warnIgnoredVariables(cfg)
 
 	return cfg, nil
-}
-
-// workspaceAccessKeys returns the workspace access keys set by a config
-// file or the environment.
-func (l *ConfigLoader) workspaceAccessKeys() []string {
-	const proxyWorkspaceMappings = "auth.proxy.role_mapping.workspace_mappings"
-	var keys []string
-	for _, key := range []string{
-		"auth.oidc.role_mapping.workspace_mappings",
-		"auth.oidc.role_mapping.default_workspace_access",
-		proxyWorkspaceMappings,
-		"auth.proxy.role_mapping.default_workspace_access",
-	} {
-		if l.v.IsSet(key) || key == proxyWorkspaceMappings && l.trustedProxyWorkspaceMappingsSet {
-			keys = append(keys, key)
-		}
-	}
-	return keys
 }
 
 // buildConfig transforms the Definition into a validated Config structure,
@@ -615,7 +586,6 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	if err := l.loadPathsConfig(&cfg, def); err != nil {
 		return nil, err
 	}
-	cfg.NamespacesEnabled = l.v.GetBool(namespacesSwitchKey)
 	cfg.ConnectionsEnabled = l.v.GetBool(connectionsSwitchKey)
 	if err := l.loadSandboxConfig(&cfg); err != nil {
 		return nil, err
@@ -2491,7 +2461,23 @@ func (l *ConfigLoader) explicitPaths(paths PathsConfig, def Definition) Explicit
 		QueueDir:        paths.QueueDir != "",
 		SuspendFlagsDir: paths.SuspendFlagsDir != "",
 		ProcDir:         paths.ProcDir != "",
+		EventStoreDir:   l.eventStoreDirSet(),
 	}
+}
+
+// eventStoreDirSet reports whether the configuration sets
+// paths.event_store_dir, or a deprecated name of it, to a value that is not
+// empty. A desktop profile does not count: it records the folder even when
+// nothing sets it.
+func (l *ConfigLoader) eventStoreDirSet() bool {
+	const key = "paths.event_store_dir"
+	if l.desktop != nil {
+		if _, recorded := l.desktop.paths[key]; recorded {
+			return false
+		}
+	}
+	_, legacy := l.legacySettings[key]
+	return legacy || (l.setBySource(key) && l.v.GetString(key) != "")
 }
 
 // setBySource reports whether a flag, the environment, or a config file sets
@@ -2905,9 +2891,6 @@ type envBinding struct {
 	// secret marks a setting that carries a credential, which workflow steps
 	// never inherit; see IsCredentialEnv.
 	secret bool
-	// namespaces marks a setting that Settings reports only while namespaces
-	// are on.
-	namespaces bool
 }
 
 var envBindings = []envBinding{
@@ -3049,8 +3032,8 @@ var envBindings = []envBinding{
 	{key: "auth.oidc.role_mapping.groups_claim", env: "AUTH_OIDC_GROUPS_CLAIM"},
 	{key: "auth.oidc.role_mapping.group_mappings", env: "AUTH_OIDC_GROUP_MAPPINGS"},
 	{key: "auth.oidc.role_mapping.default_workspace_access", env: "AUTH_OIDC_DEFAULT_WORKSPACE_ACCESS"},
-	{key: "auth.oidc.role_mapping.default_namespace_access", env: "AUTH_OIDC_DEFAULT_NAMESPACE_ACCESS", namespaces: true},
-	{key: "auth.oidc.role_mapping.default_project_access", env: "AUTH_OIDC_DEFAULT_PROJECT_ACCESS", namespaces: true},
+	{key: "auth.oidc.role_mapping.default_namespace_access", env: "AUTH_OIDC_DEFAULT_NAMESPACE_ACCESS"},
+	{key: "auth.oidc.role_mapping.default_project_access", env: "AUTH_OIDC_DEFAULT_PROJECT_ACCESS"},
 	{key: "auth.oidc.role_mapping.role_attribute_path", env: "AUTH_OIDC_ROLE_ATTRIBUTE_PATH"},
 	{key: "auth.oidc.role_mapping.role_attribute_strict", env: "AUTH_OIDC_ROLE_ATTRIBUTE_STRICT"},
 	{key: "auth.oidc.role_mapping.skip_org_role_sync", env: "AUTH_OIDC_SKIP_ORG_ROLE_SYNC"},
@@ -3063,8 +3046,8 @@ var envBindings = []envBinding{
 	{key: "auth.proxy.auto_signup", env: "AUTH_PROXY_AUTO_SIGNUP", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.default_role", env: "AUTH_PROXY_DEFAULT_ROLE", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.default_workspace_access", env: "AUTH_PROXY_DEFAULT_WORKSPACE_ACCESS", requires: SectionServer},
-	{key: "auth.proxy.role_mapping.default_namespace_access", env: "AUTH_PROXY_DEFAULT_NAMESPACE_ACCESS", requires: SectionServer, namespaces: true},
-	{key: "auth.proxy.role_mapping.default_project_access", env: "AUTH_PROXY_DEFAULT_PROJECT_ACCESS", requires: SectionServer, namespaces: true},
+	{key: "auth.proxy.role_mapping.default_namespace_access", env: "AUTH_PROXY_DEFAULT_NAMESPACE_ACCESS", requires: SectionServer},
+	{key: "auth.proxy.role_mapping.default_project_access", env: "AUTH_PROXY_DEFAULT_PROJECT_ACCESS", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.require_mapping", env: "AUTH_PROXY_REQUIRE_MAPPING", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.skip_org_role_sync", env: "AUTH_PROXY_SKIP_ORG_ROLE_SYNC", requires: SectionServer},
 	// Auth (builtin)
@@ -3082,8 +3065,8 @@ var envBindings = []envBinding{
 	// Paths
 	{key: "paths.dags_dir", env: "DAGS", isPath: true},
 	{key: "paths.dags_dir", env: "DAGS_DIR", isPath: true},
-	{key: "paths.namespaces_dir", env: "NAMESPACES_DIR", isPath: true, namespaces: true},
-	{key: "paths.projects_dir", env: "PROJECTS_DIR", isPath: true, namespaces: true},
+	{key: "paths.namespaces_dir", env: "NAMESPACES_DIR", isPath: true},
+	{key: "paths.projects_dir", env: "PROJECTS_DIR", isPath: true},
 	{key: "paths.alt_dags_dir", env: "ALT_DAGS_DIR", isPath: true},
 	{key: "paths.wiki_dir", env: "WIKI_DIR", isPath: true},
 	{key: "paths.docs_dir", env: "DOCS_DIR", isPath: true},

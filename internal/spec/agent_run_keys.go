@@ -6,7 +6,7 @@ package spec
 import (
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
 )
 
 // AgentRunKeys returns the keys of the with of an agent.run step that need a

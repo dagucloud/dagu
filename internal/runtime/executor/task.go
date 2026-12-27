@@ -7,11 +7,11 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
 )
 
 // CreateTask creates a dispatch task from this DAG for distributed execution.
@@ -217,12 +217,11 @@ func WithTriggerType(triggerType ir.TriggerType) TaskOption {
 	}
 }
 
-// WithBaseConfig sets the effective base configuration and optional workspace provenance.
+// WithBaseConfig sets the effective base configuration.
 // This allows workers to apply base config without needing local base config files.
-func WithBaseConfig(content string, workspace *string) TaskOption {
+func WithBaseConfig(content string) TaskOption {
 	return func(task *dispatch.DispatchTask) {
 		task.BaseConfig = content
-		task.BaseConfigWorkspace = workspace
 	}
 }
 

@@ -7,7 +7,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
 )
 
 // reportedConversations are the conversations of a run whose status goes to

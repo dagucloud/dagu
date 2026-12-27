@@ -10,20 +10,20 @@ import (
 	"testing"
 	"time"
 
-	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/computerhost"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	openapiv1 "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/computerhost"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	runtimepkg "github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -38,7 +38,7 @@ func TestChatMessageRetryExitsEarly(t *testing.T) {
 	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{
 		ResumeWatches: store.NewResumeWatchStore(file.NewCollection(t.TempDir())),
 	})
-	dag := &ir.DAG{Name: "chat", BaseConfigWorkspace: new(""), Steps: []ir.Step{{Name: "plan", Chat: true}}}
+	dag := &ir.DAG{Name: "chat", Steps: []ir.Step{{Name: "plan", Chat: true}}}
 	attempt, err := repository.CreateAttempt(t.Context(), dag, time.Now(), "run", persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 	status := ir.DAGRunStatus{Name: dag.Name, DAGRunID: "run", AttemptID: attempt.ID(), Status: ir.Waiting, FinishedAt: time.Now().Format(time.RFC3339),
@@ -281,7 +281,7 @@ func newWorkerChatFixture(t *testing.T, scheduler, repeats bool) *workerChatFixt
 	}
 	nodes := map[ir.DAGRunRef][]*ir.Node{workerChatRoot: {plan, call}, workerChatChild: {plan}}
 	for _, ref := range []ir.DAGRunRef{workerChatRoot, workerChatChild} {
-		dag := &ir.DAG{Name: ref.Name, BaseConfigWorkspace: new(""), WorkerSelector: map[string]string{"gpu": "true"}}
+		dag := &ir.DAG{Name: ref.Name, WorkerSelector: map[string]string{"gpu": "true"}}
 		for _, node := range nodes[ref] {
 			dag.Steps = append(dag.Steps, node.Step)
 		}

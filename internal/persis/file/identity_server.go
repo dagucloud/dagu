@@ -10,19 +10,20 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cloudconn"
-	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/cloudconn"
+	"github.com/dagucloud/dagu/v3/internal/cloudidentity"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity/probe"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	fileaudit "github.com/dagucloud/dagu/v3/internal/persis/file/audit"
 )
 
 // IdentityServer returns what the issuer and the subjects of the server's
@@ -73,10 +74,10 @@ func (s *NamespaceStores) IdentitySigner() *identity.Signer {
 }
 
 // IdentitySigner returns the signer of the identity tokens of the runs in
-// runs, whose DAGs are in the configured DAG directory, while namespaces are
-// off.
+// runs, which are of the default namespace and whose DAGs are in the configured
+// DAG directory.
 func (s *ServerStores) IdentitySigner(runs *persis.DAGRunRepository) *identity.Signer {
-	return s.identitySigner("", s.cfg.Paths.DAGsDir, runs)
+	return s.identitySigner(namespace.DefaultName, s.cfg.Paths.DAGsDir, runs)
 }
 
 func (s *ServerStores) identitySigner(namespaceName, dagsDir string, runs *persis.DAGRunRepository) *identity.Signer {

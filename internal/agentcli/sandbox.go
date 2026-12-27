@@ -7,7 +7,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // Sandbox is how harness.run runs a CLI in a sandbox (Spec 117, "Agents").

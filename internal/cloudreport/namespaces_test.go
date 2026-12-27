@@ -17,17 +17,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// With namespaces on, reports speak protocol 4: every namespace's runs, oldest
+// With namespaces, reports speak protocol 4: every namespace's runs, oldest
 // first whatever their namespace, each naming its namespace, so that one DAG
 // name in two namespaces is two workflows.
 func TestReportNamespaceRuns(t *testing.T) {
@@ -45,7 +45,7 @@ func TestReportNamespaceRuns(t *testing.T) {
 
 	report := nextReport(t, clock, console)
 
-	assert.Equal(t, namespacesProtocolVersion, decodeReport(t, report).Protocol)
+	assert.Equal(t, protocolVersion, decodeReport(t, report).Protocol)
 	assert.Equal(t, []string{"default/run-1", "weather/run-3", "default/run-5"}, finishedNamespaceRuns(t, report))
 	assert.Equal(t, []string{"weather/run-2", "default/run-4"}, activeNamespaceRuns(t, report))
 	assert.Contains(t, report.body, `"namespace":{"id":"id-weather","name":"weather","display_name":"Weather"}`)
@@ -187,28 +187,27 @@ func TestReportNamespacesGapEarliest(t *testing.T) {
 	assert.Equal(t, &reportGap{Since: "2026-10-10T09:01:00Z"}, decodeFinished(t, gap).Gap)
 }
 
-// Turning namespaces on starts every namespace at its newest event, and reports
-// the runs that finished since the last report without namespaces as a gap.
+// A server whose last report spoke protocol 2 starts every namespace at its
+// newest event, and reports the runs that finished since that report as a
+// gap.
 func TestReportNamespacesTurnedOn(t *testing.T) {
 	t.Parallel()
 
 	p := newNamespaceStores(t)
 	p.add("weather")
-	console := newFakeConsole(t)
-	reporter, clock := newEventReporter(t, console.credentials, p.server, testClockStart)
-	p.emit(namespace.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", "run-1", ir.Succeeded))
-	before := nextReport(t, clock, console)
-	reporter.Stop()
-
+	// The state that the server's last report of protocol 2 left, after
+	// Dagu Console acknowledged an event that occurred at 09:05.
+	last := `{"version":2,"server_id":"srv-1","cursor":{},` +
+		`"caught_up_at":"2026-10-10T09:05:00Z","last_event_at":"2026-10-10T09:05:00Z"}`
+	require.NoError(t, p.server.events().State.Save(t.Context(), []byte(last)))
 	p.emit(namespace.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", "run-2", ir.Succeeded))
 	p.emit("weather", eventstore.TypeDAGRunSucceeded, run("etl", "run-3", ir.Succeeded))
-	_, clock = p.start(t.Context(), console.credentials, p.feed(), clock.now())
+	console := newFakeConsole(t)
+	_, clock := p.start(t.Context(), console.credentials, p.feed(), testClockStart)
 	gap := nextReport(t, clock, console)
 	p.emit("weather", eventstore.TypeDAGRunSucceeded, run("etl", "run-4", ir.Succeeded))
 	after := nextReport(t, clock, console)
 
-	assert.Equal(t, protocolVersion, decodeReport(t, before).Protocol)
-	assert.NotContains(t, before.body, `"namespace"`)
 	assert.Equal(t, &reportGap{Since: "2026-10-10T09:05:00Z"}, decodeFinished(t, gap).Gap)
 	assert.Nil(t, finishedNamespaceRuns(t, gap))
 	assert.Equal(t, []string{"weather/run-4"}, finishedNamespaceRuns(t, after))
@@ -315,7 +314,7 @@ func TestReportNamespacesRefused(t *testing.T) {
 	var waits []time.Duration
 	for range 3 {
 		report, waited := clock.nextReport(console)
-		assert.Equal(t, namespacesProtocolVersion, decodeReport(t, report).Protocol)
+		assert.Equal(t, protocolVersion, decodeReport(t, report).Protocol)
 		waits = append(waits, waited)
 	}
 	refusedStatus, err := reporter.monitoring.Status(ctx)
@@ -367,8 +366,13 @@ func testNamespace(name string, dir *eventDir) Namespace {
 		DisplayName: strings.ToUpper(name[:1]) + name[1:],
 		Events:      dir.store,
 		Statuses:    dir.statuses,
+		Runs:        dir.runs,
 	}
 }
+
+// inDefault is the default namespace as reports name it when testNamespace
+// lists it.
+var inDefault = reportedNamespace{ID: "id-default", Name: namespace.DefaultName, DisplayName: "Default"}
 
 // add lists a new namespace called name.
 func (p *namespaceStores) add(name string) {
@@ -452,7 +456,7 @@ func (p *namespaceStores) feed() *eventFeed {
 	return newEventFeed(p.server.events(), p.namespaces)
 }
 
-// start starts a reporter of feed at the runs level with namespaces on, and
+// start starts a reporter of feed at the runs level with p's namespaces, and
 // returns it and its clock once it waits.
 func (p *namespaceStores) start(
 	ctx context.Context,

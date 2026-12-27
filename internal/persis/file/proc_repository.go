@@ -4,9 +4,9 @@
 package file
 
 import (
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	procstore "github.com/dagucloud/dagu/v2/internal/persis/file/proc"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	procstore "github.com/dagucloud/dagu/v3/internal/persis/file/proc"
 )
 
 // NewProcRepository connects the released .proc file layout to the shared repository.

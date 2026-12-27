@@ -13,12 +13,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -169,11 +169,6 @@ func (e *Executor) runActionDAG(ctx context.Context, bundle *actionBundle, m *ma
 	}
 	if err := validateActionDAG(dag); err != nil {
 		return err
-	}
-	// An action has the identities of the DAG that runs it.
-	dag.IdentityWorkspace = nil
-	if caller := runtime.GetDAGContext(ctx).DAG; caller != nil {
-		dag.IdentityWorkspace = caller.IdentityWorkspace
 	}
 	child, err := runtimeexec.NewSubDAGExecutorForDAG(ctx, dag)
 	if err != nil {

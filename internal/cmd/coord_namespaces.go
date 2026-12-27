@@ -10,15 +10,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	namespacepkg "github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	namespacepkg "github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -47,11 +47,8 @@ type openedNamespaceStores struct {
 }
 
 // coordinatorNamespaceSource returns the coordinator's source of the stores
-// that cache holds, or nil while namespaces are off and there is no cache.
+// that cache holds.
 func coordinatorNamespaceSource(cfg *config.Config, cache *file.NamespaceStoreCache) coordinator.NamespaceSource {
-	if cache == nil {
-		return nil
-	}
 	return &coordinatorNamespaces{cfg: cfg, cache: cache, opened: make(map[dispatch.NamespaceScope]openedNamespaceStores)}
 }
 

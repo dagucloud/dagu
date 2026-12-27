@@ -6,12 +6,13 @@ package cmd_test
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/proc"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -84,6 +85,9 @@ steps:
 		assert.Contains(t, out, dag.Name)
 		assert.Contains(t, out, runID)
 		assert.Contains(t, out, startedAt.Format(time.RFC3339))
+		// The help lists the columns in the order the table prints them.
+		header := strings.Fields(strings.SplitN(out, "\n", 2)[0])
+		assert.Contains(t, cmd.Ps().Long, "Columns: "+strings.Join(header, ", "))
 
 		out = runPsWithStdout(t, th, cmd.Ps(), []string{"ps", "-d", dag.Name, "-r", "ps-run"})
 		assert.Contains(t, out, dag.Name)

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

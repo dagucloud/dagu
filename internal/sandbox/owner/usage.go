@@ -3,7 +3,7 @@
 
 package owner
 
-import "github.com/dagucloud/dagu/v2/internal/sandbox"
+import "github.com/dagucloud/dagu/v3/internal/sandbox"
 
 // measure records the bytes that the sandbox takes on the disk of the
 // host, unless it took as many when it was last measured.

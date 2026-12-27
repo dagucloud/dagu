@@ -16,15 +16,15 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 var errParallelCancelled = errors.New("parallel execution cancelled")
@@ -60,9 +60,6 @@ type parallelExecutor struct {
 
 	// nodes is set for a step with nodes, which runs one child per node.
 	nodes *nodeDispatch
-
-	// workspace decides which child run causes the step takes.
-	workspace causeWorkspace
 }
 
 type scheduledAttempt struct {
@@ -111,7 +108,6 @@ func newParallelExecutor(
 		runDone:       make(chan struct{}),
 		children:      make(map[string]*executor.SubDAGExecutor),
 		cancel:        make(chan struct{}),
-		workspace:     runCauseWorkspace(ctx),
 	}, nil
 }
 
@@ -535,7 +531,7 @@ func (e *parallelExecutor) ConnectionCause() []string {
 		if result.Status.IsSuccess() || result.Status == ir.Waiting {
 			continue
 		}
-		cause := e.workspace.of(result)
+		cause := result.ConnectionCause
 		if len(cause) == 0 {
 			return nil
 		}

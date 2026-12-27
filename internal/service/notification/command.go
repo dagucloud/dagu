@@ -17,10 +17,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
-	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	notificationmodel "github.com/dagucloud/dagu/v3/internal/notification"
+	"github.com/dagucloud/dagu/v3/internal/service/chatbridge"
 )
 
 const (
@@ -58,9 +58,8 @@ var commandEnvFields = []commandEnvField{
 	{"SUCCEEDED_STEPS", "run.succeeded_steps"},
 }
 
-// namespaceCommandEnvFields name a run's namespace. A run has one only while
-// namespaces are on; otherwise the variables stay as the server's
-// environment has them.
+// namespaceCommandEnvFields name a run's namespace. A run without one leaves
+// the variables as the server's environment has them.
 var namespaceCommandEnvFields = []commandEnvField{
 	{"NAMESPACE_NAME", "namespace.name"},
 	{"NAMESPACE_DISPLAY_NAME", "namespace.displayName"},

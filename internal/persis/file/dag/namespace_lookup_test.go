@@ -10,18 +10,18 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const namespaceDAG = "steps:\n  - run: echo ok\n"
 
-// namespaceLayout is an install with namespaces on: the default namespace's DAG
-// directory, two registered namespaces, and the library.
+// namespaceLayout is an install with the default namespace's DAG directory,
+// two registered namespaces, and the library.
 type namespaceLayout struct {
 	dags       string
 	namespaces string
@@ -277,9 +277,9 @@ func TestNamespaceLookupNestedRoots(t *testing.T) {
 	}
 }
 
-// With namespaces on, no lookup follows a symbolic link out of the namespace's
-// DAG directory, whatever dag_discovery.symlinks says. A path target is
-// checked once its links resolve.
+// No lookup follows a symbolic link out of the namespace's DAG directory,
+// whatever dag_discovery.symlinks says. A path target is checked once its
+// links resolve.
 func TestNamespaceLookupSymlinks(t *testing.T) {
 	t.Parallel()
 

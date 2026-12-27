@@ -10,7 +10,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/imagefit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/imagefit"
 )
 
 // ErrNoWindows reports applications that show no window on the primary

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/backfill"
-	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
+	openapiv1 "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/backfill"
+	filebackfill "github.com/dagucloud/dagu/v3/internal/persis/file/backfill"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

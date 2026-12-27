@@ -6,7 +6,7 @@ package mcp
 import (
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -193,7 +193,7 @@ Authoring rules:
 - Computer steps use the provider's native computer-use tool for anthropic, openai, and gemini, and plain function tools with any vision model for other providers or with mode: generic. Pass secrets through with.variables as %name%; the model sees only the placeholder, which is typed as the value. with.visible lists variables that are not secret whose values the model may see, such as an item to choose from a list; an element it chooses by that value is recorded by the placeholder. Typed values can still appear in later screenshots. Extract schema properties become ${steps.step_id.outputs.name}. Successful acts are replayed from a per-host cache while the screens match (with.ai: on_miss, the default; every_run asks the model every run; never replays only, fails on a miss with the reason, and needs no llm when nothing in the step calls the model; a statement expect or when needs the model, so a step-level never refuses statements, while exact checks are allowed; a successful extract binds each scalar field (string, number, integer, boolean) to the element its value was read from, and a table field (an array of objects of scalars) to a grid, table, or list read by column header up to with.max_rows (default 10000; extract.max_rows for one extract), so under never it reads the bound elements with no model and fails only when a field's element or a column header is missing, and an extract under never whose schema lists a plain object or a free array is refused); a learned step travels across devices by pinning it into the step keyed by system (windows or macos): an act takes recorded (a list of click/double_click/right_click selectors, check/uncheck selectors that leave a checkbox in that state and click it only when it is not, type {into,text}, key chord, scroll {on,dy}, or wait) run ahead of the device's own recording, and an extract takes fields (each output a selector, or {container,columns} for a table) read with no model; expect and when also take exact checks that read the window's elements without a model on macOS and 64-bit Windows: {text} for text a visible element shows, {element: {role, name | id | near, in, nth, enabled}} for a selector that must match exactly one element, where enabled: false holds only while the element is grayed out, or {window} for the title in front, each with within; an exact expect keeps looking until within or the operation timeout, an exact when keeps looking for two seconds; a check on the step's data, {value, equals} or {value, not_equals}, compares a parameter or %name% variable as written, decided at once with no screen and no model, so a part only some runs need is an operation of its own with when on its value, such as when: {value: "${params.SECOND_CONTACT}", not_equals: ""} to fill a second contact only when one is given, or an act holding check and another holding uncheck, each with when: {value: "%same%", equals: "yes"} or "no", since pinned steps inside one act take no condition; a replay acts on the elements the model's actions landed on and matches the window by its application, not its title, so a moved window, another display, or a title that changes with the document's contents still replays, and with.find_within (default 10s; act.find_within for one act) bounds the wait for an element; with.input: direct (or act.input) has a replayed element act itself through its automation pattern instead of the pointer and keys (a click the model carried out through the element replays that way under either input), invoking a button, toggling a checkbox, selecting a list item, opening a combo box, or setting a field's value at once when the recording showed the typed text became the value, with the screen as the fallback for an element without the pattern; screen stays the default since an application that reacts to each key or the pointer alone sees nothing; with.handle lists screens that may come up at any point, such as a confirmation an application shows only sometimes: each {name, when: an exact check without within, recorded: pinned steps keyed by system} runs whenever the step looks at the screen (an element, a check, a table, a replayed screen, or the screenshot a model sees) or acts without an element, when its check holds in the front window, so a run that never meets the screen waits nothing for it, and a screen still there after 20 runs of its handler fails the step; a dialog that holds the window a replayed element is in (a macOS sheet or modal alert, or a Windows dialog that disables its owner) and that no with.handle handler clears stops the replay there: the step never raises its window over the dialog, so the element is a miss whose reason quotes the dialog's text, while a dialog of another application holds nothing and the window is raised as usual; a check that fails while a dialog is in front names it too; dagu computer check verifies the desktop and permissions. Steps wait until nobody has touched the desktop for with.idle (default 5s; 0 turns it off) before sending input. A replay by pixels compares only the application window the turn was recorded on and clicks relative to its corner, so a moved window or a change elsewhere on the screen still replays, while a window of another size is a miss. with.maximize (default true; act.maximize or extract.maximize for one operation) maximizes the window in front before an operation looks at the screen, filling the screen between the menu bar and the Dock on macOS; dialogs, windows of fixed size, and the windows of apps named in DAGU_DESKTOP_PROTECTED_APPS or with a title matching one in DAGU_DESKTOP_PROTECTED_TITLES are left as they are, and a step never operates a protected window.
 - mcp.call calls one named tool on a remote MCP server over Streamable HTTP, without an LLM. with takes url, tool, arguments (JSON object), headers (use ${SECRET} references for credentials, never the URL), include_raw, and save_binary. With output: NAME, later steps read ${NAME.content}, ${NAME.structured_content}, and ${NAME.is_error}; when a tool returns JSON as its only text item and no structured content, ${NAME.json.field} reads it. save_binary: true saves image, audio, and blob data to the run artifacts and gives each item a path relative to $DAG_RUN_ARTIFACTS_DIR instead of base64. The step fails on a tool error (is_error true), auth, protocol, transport, timeout, or canceled failure, and the message names the kind. It never retries on its own; set retry_policy explicitly.
 - Workload identity: when a step or a secret needs AWS, Google Cloud, Azure, Vault, or another service that accepts OIDC tokens, prefer identity over stored cloud keys. Set it on the DAG or on a step, with literal values, such as identity: {aws: "arn:aws:iam::111122223333:role/dagu-etl"}; the step gets short-lived credentials. identity: false on a step turns the DAG's off. harness.run and agent.run take it only on the step itself, and steps such as http.request, ssh.run, and dag.run take none. The provider must trust the DAG first: dagu identity setup <dag> prints the script, and dagu identity test <dag> checks the result. The script changes the user's cloud account, so do not run it without being asked. Read skill://dagu/references/identity.md for the targets, secrets, scopes, and errors.
-- Connections: a connection is a named OAuth sign-in whose tokens Dagu keeps and refreshes. Never ask the user for a token or write one into a DAG. Set with.connection on mcp.call or http.request to the connection's name instead of credentials in headers; Dagu sends and masks the token, and headers may not set Authorization beside it. The name is a literal that resolves in the DAG's workspace (global for a DAG without a workspace label), and the run checks it before its first step. For mcp.call, with.server names one of the connection's services that has an MCP server; otherwise with.url must be HTTPS on the connection's bound hosts. Find names with dagu_read target=connections and a connection's services and tools with target=connection. dagu example lists connection-mcp-call, a starter DAG that names a connection.
+- Connections: a connection is a named OAuth sign-in whose tokens Dagu keeps and refreshes. Never ask the user for a token or write one into a DAG. Set with.connection on mcp.call or http.request to the connection's name instead of credentials in headers; Dagu sends and masks the token, and headers may not set Authorization beside it. The name is a literal that resolves in the run's namespace, and the run checks it before its first step. For mcp.call, with.server names one of the connection's services that has an MCP server; otherwise with.url must be HTTPS on the connection's bound hosts. Find names with dagu_read target=connections and a connection's services and tools with target=connection. dagu example lists connection-mcp-call, a starter DAG that names a connection.
 - a2a.send and a2a.get_task call a remote A2A 1.0 agent over JSON-RPC and HTTPS without an LLM. Both read the Agent Card from /.well-known/agent-card.json below agent_url and use its JSON-RPC interface. with takes agent_url, headers (use ${SECRET} references for credentials, never the URL; they go only to the agent_url origin and a card that advertises another origin is refused, so set agent_url in the DAG, such as in env, not from params; agent_url takes no query string; Content-Type, Accept, A2A-Version, Host, Content-Length, Idempotency-Key, and X-Idempotency-Key cannot be set; values of headers whose name contains auth, cookie, key, token, secret, or password are masked in string values of output; other headers, object keys, and non-string JSON values are not masked), and optional tenant. a2a.send also takes message, optional context_id, optional message_id (sent as given; defaults to a UUIDv5 of the run attempt ID, step name, repeat index, and message, so a retry_policy retry resends the same ID and an agent that deduplicates by messageId runs it once), and return_immediately (default true); a2a.get_task takes task_id and optional history_length; set history_length: 0 when polling unless a later step reads history. a2a.send writes kind task or message: a task has task_id, context_id, state, history, and artifacts; a message has message_id, parts, and text, and needs no polling. a2a.get_task writes the same task fields. States are submitted, working, completed, failed, canceled, rejected, input-required, and auth-required; they are data, so the step succeeds whatever the state, and a later step must test for completed. Poll with repeat_policy until a terminal or interrupted state. Pass remote text to scripts through env, not inline. a2a.send never retries: a dropped response fails the step with the outcome unknown, and a retry_policy resends the same messageId, which an agent that does not deduplicate can run twice. Keep task_id, context_id, and tenant to recover in a new run that starts at a2a.get_task with the same agent_url set in its DAG. Without timeout_sec the call is bounded by the DAG timeout when one is set, otherwise by a 60 second default. Failures write {"error": {"kind": "..."}} where kind is discovery, auth, not_found, remote, protocol, transport, timeout, canceled, or output_limit.
 - mail.search and mail.organize read and organize a mailbox over IMAP, or through the Gmail API for a Google account signed in with OAuth. The mailbox field names an entry of the DAG-level or base-config mail_accounts map, keyed by email address; provider google or microsoft fills in the servers, and credentials are password or oauth (google_refresh or microsoft_refresh with a refresh token; microsoft_refresh accepts optional scopes). A provider google account with oauth uses the Gmail API instead, takes no imap, smtp, or username, and treats folders as Gmail labels; its grant needs https://www.googleapis.com/auth/gmail.modify or https://mail.google.com/, and the Google Cloud project of its client_id must have the Gmail API enabled. mail.send with mailbox sends through that account; add in_reply_to (a found email's id) to reply: to defaults to the email's reply address, subject to Re: and its subject, and the reply is threaded under the email.
 - mail.search publishes messages (oldest first; each has id, message_id, folder, from_name, from_address, to, cc, subject, date, unread, flagged, text, attachments), count, and truncated; do not declare outputs on the step. Searching never marks email read.
@@ -217,7 +217,7 @@ Authoring rules:
 The server intentionally exposes five tools.
 
 - dagu_read: read DAGs, DAG specs, DAG default profiles, Wiki pages, skills, DAG-runs, failure diagnosis, logs, list views, the state of a Dagu upgrade, node inventories, named sandboxes, connections, and reference resources.
-- dagu_change: preview or apply DAG YAML, DAG default profile, workspace-aware Wiki, and skill changes.
+- dagu_change: preview or apply DAG YAML, DAG default profile, Wiki, and skill changes.
 - dagu_execute: start, enqueue, retry, or stop a DAG-run, approve, reject, or push back a step that waits for a person, answer or end a waiting chat, add a worker on another host, upgrade Dagu, or stop or delete a named sandbox.
 - dagu_watch: wait until a DAG-run, a child run, a DAG, or a DAG's YAML changes, instead of polling dagu_read.
 - dagu_sync: publish changes to the git sync repository in one commit, pull the branch, or discard local changes.
@@ -272,7 +272,6 @@ Fields:
 - item: foreach item path. Required for foreach_item; optional for step_log together with bodyStepName. A top-level item is its index; an item of a nested foreach is the foreachParent its body step reports, a dot, and the index, such as 2.inner.0. For sync_item, the git sync item ID, which it requires.
 - bodyStepName: body step inside a foreach item for step_log. Requires item. Forbidden for other targets.
 - query: URL query string without a leading question mark. Allowed for dags, wiki, runs, run_logs, step_log, foreach_items, nodes, and connections.
-- workspace: all, default, or a workspace name. Optional for wiki, wiki_search, and dag_search; omitted means all accessible workspaces. Required for wiki_page, where all is not allowed. For connections and connection, global (when omitted; the connections of DAGs without a workspace label) or a workspace name; default is not accepted.
 - path: Wiki page path without .md, required for wiki_page; a workbook file path on the server, required for workbook; or the path of a file of a skill, such as references/guide.md, required for skill_file.
 - password: optional for workbook, the password of a protected workbook. Forbidden for other targets. It is not recorded in the audit log.
 - search: search text. Required for wiki_search and dag_search.
@@ -288,11 +287,11 @@ Targets:
 - dags lists DAGs.
 - dag reads DAG details.
 - dag_spec reads the current DAG YAML.
-- dag_profile reads the DAG's configured profile, effective profile, and source. The source is dag, workspace, or none.
-- dag_search searches DAG definition content and returns matching DAGs with line-level snippets. Continue with nextCursor while keeping search and workspace unchanged.
-- wiki lists the Wiki tree or a flat page list. In tree mode, page and perPage select direct children of the workspace or prefix, and each returned directory includes its descendants. In flat mode, they select individual pages.
+- dag_profile reads the DAG's configured profile, effective profile, and source. The source is dag, namespace, or none.
+- dag_search searches DAG definition content and returns matching DAGs with line-level snippets. Continue with nextCursor while keeping search unchanged.
+- wiki lists the Wiki tree or a flat page list. In tree mode, page and perPage select direct children of the Wiki root or prefix, and each returned directory includes its descendants. In flat mode, they select individual pages.
 - wiki_page reads one Markdown Wiki page.
-- wiki_search searches accessible Wiki pages in stable path order. Continue with nextCursor while keeping search, workspace, and prefix unchanged.
+- wiki_search searches accessible Wiki pages in stable path order. Continue with nextCursor while keeping search and prefix unchanged.
 - workbook inspects an .xlsx file on the server: for each sheet its used range, detected data block, header row, headers, whether it is hidden, how many of its rows are hidden by a filter or by hand, column types, a profile of each column over up to 5000 rows (filled, blank, distinct, the values when a few repeat, min and max, and odd cells that do not read as the type, such as 未定 in a number column), row count, tables, and five typed sample rows; plus named ranges and the date system. The path is any file the server process can read and is recorded in the audit log. An optional password opens a protected workbook and is not recorded. Use the result to write xlsx.read with the right sheet, range, columns, and types.
 - skills lists the skills of the Skills page by name, the skills that break the Agent Skills format included: name, description, hash, valid, errors, warnings, fileCount, and totalBytes. A step refuses a skill that is not valid.
 - skill reads one skill: SKILL.md as content, hash, valid, errors, warnings, and files with path, size, sha256, and text.
@@ -311,8 +310,8 @@ Targets:
 - node reads one node by name, compared without case.
 - inventories lists every inventory with its id, name, description, nodeCount, and version.
 - sandboxes lists the hosts that keep named sandboxes, this server's first, then those of workers: name, id (absent for this server), connected, workers, canRun, missing (what the host lacks to run a sandbox, each with a fix when there is one), settings, sandboxes, and error. A host with error did not answer in full; without sandboxes, they are unknown, not none. settings has, in bytes, CPUs, and seconds, maxMemory, maxCpus, and maxDisk (each with value, absent for no limit, default, source, used by the sandboxes now, and total of the host), keepUnused (value, absent when Dagu never deletes an unused sandbox), and defaultImage, defaultCpus, defaultMemory, and defaultDisk, what a new sandbox gets for a key that its description leaves out, but no more than the limits allow. source says what sets a value: env with the variable, file with the config file, ui, or default. Each sandbox has name, namespace, state (running, stopping while it saves its files and stops, or stopped), image, digest, size, cpus, memory, and disk (the sizes with which it last started, absent before its first start), lastUsed, uses (the steps that run in it now), and unsaved (only for a stopped sandbox whose kept files may lack changes of steps: why). Sandboxes without a name belong to one run and are not listed. The read covers every namespace you can see, and starts a probe on a host to learn whether it can run a sandbox, so do not poll it. workersError says that the hosts of some workers are missing.
-- connections lists the connections of one workspace in name order, one page at a time, as the Connections page does: name, workspace, provider, account, services with their access and missingScopes, boundHosts, resource, status, and statusReason, with pagination. A with.url beside with.connection must be on the hosts of the services, boundHosts, or resource. It needs viewer or above in the workspace and returns no tools.
-- connection reads one connection with the same fields, plus tools: for each MCP service, the tools of its last saved catalog with their input schemas, and listedAt. Dagu never lists a server for this read, so a service not listed yet carries an error instead. Tools need developer or above in the workspace; a viewer gets toolsOmitted instead. Neither target returns a token, client secret, or key.
+- connections lists the connections of the namespace in name order, one page at a time, as the Connections page does: name, namespace, provider, account, services with their access and missingScopes, boundHosts, resource, status, and statusReason, with pagination. A with.url beside with.connection must be on the hosts of the services, boundHosts, or resource. It needs viewer or above in the namespace and returns no tools.
+- connection reads one connection with the same fields, plus tools: for each MCP service, the tools of its last saved catalog with their input schemas, and listedAt. Dagu never lists a server for this read, so a service not listed yet carries an error instead. Tools need developer or above in the namespace; a viewer gets toolsOmitted instead. Neither target returns a token, client secret, or key.
 
 Query parameters:
 
@@ -332,7 +331,7 @@ Output:
 - Structured output has target, data, references, and uri when the read has a canonical resource URI.
 - Child run and step-log URIs use dagu://runs/{name}/{dagRunId}/sub/{subRunId} under the root run address.
 - Reference URIs in references point to built-in guidance resources.
-- Wiki list and search entries include canonical dagu://wiki/{workspace}/{path} URIs. Nested page paths are encoded as one URI segment.
+- Wiki list and search entries include canonical dagu://wiki/{namespace}/{path} URIs. Nested page paths are encoded as one URI segment.
 - Wiki search output includes result snippets, modification times, hasMore, and nextCursor when another page is available.
 
 Errors:
@@ -363,7 +362,6 @@ Fields:
 - spec: complete DAG YAML. Required for upsert_dag.
 - newName: destination DAG name. Required for rename_dag.
 - profile: selectable runtime profile name. Required for set_dag_profile and forbidden for clear_dag_profile.
-- workspace: default or a named workspace. Required for Wiki changes; all is not allowed.
 - path: Wiki page or directory path without .md. Required for Wiki changes. For upsert_skill_file and delete_skill_file, the path of a file of the skill, such as references/guide.md; required.
 - content: full Markdown content. Required for upsert_wiki_page; empty content is allowed. For upsert_skill, the whole SKILL.md with its front matter; for upsert_skill_file, the whole text of the file. Both require it.
 - newPath: destination Wiki page or directory path. Required for rename_wiki_page.
@@ -371,7 +369,7 @@ Fields:
 Mode behavior:
 
 - preview validates the requested operation and reads the required current state without writing. upsert_dag gives the errors of dagu validate, so it refuses some YAML that the web editor saves, such as a new name in the first document.
-- apply repeats validation and performs the requested operation through Dagu's API; Wiki operations remain workspace-aware.
+- apply repeats validation and performs the requested operation through Dagu's API.
 - set_dag_profile and clear_dag_profile change server-side DAG settings, not YAML. The scheduler reads the change on its next minute tick.
 - rename_dag changes the stored DAG identifier without rewriting the YAML name or historical runs.
 - delete_dag removes the DAG definition using Dagu's existing deletion behavior.
@@ -386,7 +384,7 @@ Output:
 - DAG output has dagName, valid, and applied. Definition changes include dagUri while the target exists. Profile changes include profile, which is null when clearing.
 - A valid upsert_dag that has something to fix or check has warnings, each with code and message, in preview and apply; the result text lists the messages. They are the warnings of dagu validate, such as deprecated syntax and references that no run can resolve, and those that depend on the server, such as a command its host lacks.
 - A valid upsert with profile-scoped schedules includes warning code profile_scoped_schedule_requires_default and the sorted profile names. Set a matching effective default with set_dag_profile when the schedule should be active.
-- Wiki output has workspace, path, valid, applied, and wikiPageUri when the target is a page. docUri remains as a compatibility alias.
+- Wiki output has namespace, path, valid, applied, and wikiPageUri when the target is a page. docUri remains as a compatibility alias.
 - Skill output has skillName, path for a file, valid, and applied. An upsert also has created, updated, and the errors and warnings of the content; valid is false when an error refuses it. After an apply that writes a file, skill holds the new hash of the skill, and its valid, errors, and warnings: a step refuses a skill that is not valid.
 - While git sync is on, an apply of a DAG, Wiki, or skill change has git.items: each git sync item the change wrote or removed that is not synced, with id, revision, and status. A rename lists the old item as missing with revision deleted and the new one as untracked or modified. Pass the items to dagu_sync action=publish to commit them. git.error says why the items could not be read, such as git sync being busy with a pull; the change itself was applied. Profile changes and previews have no git field.
 
@@ -456,7 +454,7 @@ Action behavior:
   1. Call it without address. coordinators lists each coordinator with ready, its report, and, when not ready, changes or error and errorReason to show the user. Each change needs a restart of the coordinator; call add_worker again after it. notes hold reminders that apply even when ready, such as publishing the port of a container.
   2. Ask the user for the address workers dial. addressOptions.initial is the address of the last invite or coordinator.advertise; addressOptions.suggestions are the coordinators' own addresses. In a container there are none, and addressOptions.note says to ask for the address of the machine that runs it. Never fill in a host name the result does not give.
   3. Call it with address, reusable, and labels. Once every coordinator is ready, it creates the invite and returns inviteId, invite, kind, expiresAt when the invite expires, and commands: linux and docker, and kubernetes (a manifest) for a reusable invite only, since a new pod has no certificate. The container commands use the image of this server's release; a development build has no published image, so commands has only linux and imageUnavailable says why. While a coordinator is not ready, it creates nothing and returns step 1 again.
-- upgrade is admin only and takes no other field. Ask the user before calling it. It upgrades Dagu to the latest stable release, as Update now in the web UI does, when this is a binary install run by its installer's service with allow_web_upgrade on. Read dagu_read target=upgrade first: it shows currentVersion and latestVersion, and unavailableReason when the install cannot upgrade itself. Dagu exits once the new binary is installed and its service restarts it, which ends the MCP session. Runs in progress keep running, unless restartStopsRuns is true: then tell the user that the restart ends them before upgrading; https://docs.dagu.sh/server-admin/upgrades#keep-runs-across-restarts shows how to keep them. Follow the upgrade with dagu_read target=upgrade. Reads fail while Dagu restarts, and the restart may come before a read shows state restarting: read again once Dagu answers, and compare currentVersion with the version before the upgrade. A failed upgrade has state failed and error; the previous binary stays in place unless error says restoring it failed, which needs repair on the host.
+- upgrade is admin only and takes no other field. Ask the user before calling it. It upgrades Dagu to the latest stable release, as Update now in the web UI does, when this is a binary install run by its installer's service with allow_web_upgrade on. A new major version is installed on the host alone, with dagu upgrade, after a backup of the data. Read dagu_read target=upgrade first: it shows currentVersion and latestVersion, and unavailableReason when the install cannot upgrade itself. Dagu exits once the new binary is installed and its service restarts it, which ends the MCP session. Runs in progress keep running, unless restartStopsRuns is true: then tell the user that the restart ends them before upgrading; https://docs.dagu.sh/server-admin/upgrades#keep-runs-across-restarts shows how to keep them. Follow the upgrade with dagu_read target=upgrade. Reads fail while Dagu restarts, and the restart may come before a read shows state restarting: read again once Dagu answers, and compare currentVersion with the version before the upgrade. A failed upgrade has state failed and error; the previous binary stays in place unless error says restoring it failed, which needs repair on the host.
 - stop_sandbox and delete_sandbox take only name and host. Read dagu_read target=sandboxes first: the same name on two hosts is two sandboxes. stop_sandbox keeps the files, and the next step that names the sandbox starts it again; it needs the right to run DAGs. delete_sandbox is admin only and deletes the files, installed tools and sign-ins included, and the next step makes the sandbox anew from its image: ask the user before calling it. Both are refused with conflict while a step or a shell uses the sandbox. On the host of a worker, resource_unavailable says whether nothing ran or the answer was lost; when it was lost, read the sandboxes again before trying once more.
 - The docker command mounts the volume dagu-worker. For a second worker on the same host, change the volume name, since two workers cannot share one.
 - Only the add_worker result that creates the invite contains it. Show it to the user once; no later read returns it. A worker that joins with it lists its inviteId.
@@ -478,7 +476,7 @@ Errors:
 - invalid_tool_input for missing fields, unknown action, unsupported targetType, or malformed input, when reject targets a human task, when inputs do not fit the waiting step, when the step waits for a child DAG-run that it called, which the message names and whose waiting step is decided instead, or when set_status lacks an output that the workflow reads, which details.outputs lists.
 - unauthorized when the caller cannot perform the requested execution operation, such as add_worker, upgrade, or delete_sandbox by a non-admin.
 - resource_not_found when the named DAG, DAG-run, or step does not exist. A misspelled stored-DAG name carries close existing names under details.didYouMean.
-- conflict when every coordinator runs an earlier Dagu release without worker invites or refuses to create one, when a singleton run is already running or queued, when a DAG with a restart_policy has an active run, when the step to decide is not waiting for a person, when a step whose chat does not wait gets send_message or end_chat, when a step to hold has started, when the step of set_status cannot change now, or when attemptId differs from the run's current attempt, which details.attemptId reports. upgrade returns conflict when this install cannot upgrade itself, with the reason in message, or while an upgrade runs. stop_sandbox and delete_sandbox return conflict while a step or a shell uses the sandbox.
+- conflict when every coordinator runs an earlier Dagu release without worker invites or refuses to create one, when singleton is set and a run of the DAG is running, or for enqueue also queued, when a DAG with a restart_policy has an active run, when the step to decide is not waiting for a person, when a step whose chat does not wait gets send_message or end_chat, when a step to hold has started, when the step of set_status cannot change now, or when attemptId differs from the run's current attempt, which details.attemptId reports. upgrade returns conflict when this install cannot upgrade itself, with the reason in message, or while an upgrade runs. stop_sandbox and delete_sandbox return conflict while a step or a shell uses the sandbox.
 - resource_unavailable when no coordinator is running or reachable, or the server lacks the peer token, for add_worker; resource_unavailable or internal_error for other runtime failures.
 - An add_worker error carries reason, a stable name such as no_coordinator, older_coordinator, coordinator_refused, coordinator_conflict, or retry_later, when the REST API gives one; after retry_later, call again shortly. Branch on reason, not message.`,
 		},
@@ -600,12 +598,9 @@ func referenceByTopic(topic string) (referenceResource, bool) {
 	return referenceResource{}, false
 }
 
-// promptNamespace returns the namespace a prompt names while namespaces are on,
-// and the text that passes it to a tool call.
-func promptNamespace(req *mcpsdk.GetPromptRequest, namespaces bool) (namespaceRef, string) {
-	if !namespaces {
-		return namespaceRef{}, ""
-	}
+// promptNamespace returns the namespace a prompt names and the text that passes
+// it to a tool call.
+func promptNamespace(req *mcpsdk.GetPromptRequest) (namespaceRef, string) {
 	name := req.Params.Arguments[fieldNamespace]
 	if name == "" {
 		name = req.Params.Arguments[legacyFieldNamespace]
@@ -617,66 +612,62 @@ func promptNamespace(req *mcpsdk.GetPromptRequest, namespaces bool) (namespaceRe
 	return ref, ", namespace=" + ref.name
 }
 
-func promptCreateDAG(req *mcpsdk.GetPromptRequest, namespaces bool) *mcpsdk.GetPromptResult {
+func promptCreateDAG(req *mcpsdk.GetPromptRequest) *mcpsdk.GetPromptResult {
 	goal := strings.TrimSpace(req.Params.Arguments["goal"])
 	if goal == "" {
 		goal = "Create a Dagu DAG from the user's request."
 	}
-	_, namespace := promptNamespace(req, namespaces)
+	_, namespace := promptNamespace(req)
 	return promptResult("Create a Dagu DAG", "Use dagu://reference/authoring. Draft a YAML spec for this goal: "+goal+"\n\nCall dagu_change with mode=preview"+namespace+" first. Apply only when the user wants the file written.")
 }
 
-func promptEditDAG(req *mcpsdk.GetPromptRequest, namespaces bool) *mcpsdk.GetPromptResult {
+func promptEditDAG(req *mcpsdk.GetPromptRequest) *mcpsdk.GetPromptResult {
 	name := strings.TrimSpace(req.Params.Arguments["name"])
 	change := strings.TrimSpace(req.Params.Arguments["change"])
 	if change == "" {
 		change = "Apply the requested DAG edit."
 	}
-	ref, namespace := promptNamespace(req, namespaces)
+	ref, namespace := promptNamespace(req)
 	return promptResult("Edit a Dagu DAG", "Read "+ref.scopeURI(dagSpecURI(name))+", make only this change: "+change+"\n\nValidate with dagu_change mode=preview"+namespace+". Apply only when the user wants the edit written.")
 }
 
 // promptWikiPage returns the URI of the page a Wiki prompt names, and the
-// text that passes its workspace or namespace to dagu_change.
-func promptWikiPage(req *mcpsdk.GetPromptRequest, namespaces bool) (string, string) {
+// text that passes its namespace and path to dagu_change.
+func promptWikiPage(req *mcpsdk.GetPromptRequest) (string, string) {
 	path := strings.TrimSpace(req.Params.Arguments["path"])
-	if namespaces {
-		ref, namespace := promptNamespace(req, namespaces)
-		space := wikiSpace{name: ref.namespaceName(), namespace: true}
-		return space.pageURI(space.name, path), strings.TrimPrefix(namespace, ", ") + ", path=" + path
-	}
-	workspace := strings.TrimSpace(req.Params.Arguments["workspace"])
-	return wikiPageURI(workspace, path), "workspace=" + workspace + ", path=" + path
+	ref, namespace := promptNamespace(req)
+	space := wikiSpace{name: ref.namespaceName()}
+	return space.pageURI(space.name, path), strings.TrimPrefix(namespace, ", ") + ", path=" + path
 }
 
-func promptCreateWikiPage(req *mcpsdk.GetPromptRequest, namespaces bool) *mcpsdk.GetPromptResult {
+func promptCreateWikiPage(req *mcpsdk.GetPromptRequest) *mcpsdk.GetPromptResult {
 	goal := strings.TrimSpace(req.Params.Arguments["goal"])
 	if goal == "" {
 		goal = "Create the Wiki page requested by the user."
 	}
-	_, fields := promptWikiPage(req, namespaces)
+	_, fields := promptWikiPage(req)
 	return promptResult(
 		"Create a Dagu Wiki page",
 		"Draft Markdown for this goal: "+goal+"\n\nCall dagu_change with mode=preview, type=upsert_wiki_page, "+strings.TrimPrefix(fields, ", ")+", and content set to the complete drafted Markdown. Apply only when the user wants the page written.",
 	)
 }
 
-func promptEditWikiPage(req *mcpsdk.GetPromptRequest, namespaces bool) *mcpsdk.GetPromptResult {
+func promptEditWikiPage(req *mcpsdk.GetPromptRequest) *mcpsdk.GetPromptResult {
 	change := strings.TrimSpace(req.Params.Arguments["change"])
 	if change == "" {
 		change = "Apply the requested Wiki page edit."
 	}
-	uri, fields := promptWikiPage(req, namespaces)
+	uri, fields := promptWikiPage(req)
 	return promptResult(
 		"Edit a Dagu Wiki page",
 		"Read "+uri+", preserve unrelated content, and make only this change: "+change+"\n\nCall dagu_change with mode=preview, type=upsert_wiki_page, "+strings.TrimPrefix(fields, ", ")+", and content set to the complete edited Markdown. Apply only when the user wants the edit written.",
 	)
 }
 
-func promptDebugRun(req *mcpsdk.GetPromptRequest, namespaces bool) *mcpsdk.GetPromptResult {
+func promptDebugRun(req *mcpsdk.GetPromptRequest) *mcpsdk.GetPromptResult {
 	name := strings.TrimSpace(req.Params.Arguments["name"])
 	dagRunID := strings.TrimSpace(req.Params.Arguments["dagRunId"])
-	ref, namespace := promptNamespace(req, namespaces)
+	ref, namespace := promptNamespace(req)
 	runURI := ref.scopeURI(runURI(name, dagRunID))
 	logsURI := ref.scopeURI(runLogsURI(name, dagRunID))
 	return promptResult("Debug a Dagu run", "Read "+runURI+" and "+logsURI+". Identify the failing step, summarize the likely cause, and propose the smallest next action. Use dagu_execute action=retry or action=stop"+namespace+" only when the user asks for it.")

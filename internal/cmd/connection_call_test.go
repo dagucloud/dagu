@@ -22,7 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
+	api "github.com/dagucloud/dagu/v3/api/v1"
 )
 
 const (
@@ -251,13 +251,13 @@ func TestConnectionCallNoTerminal(t *testing.T) {
 	c, _ := testConnectionCLI(client, strings.NewReader(""), nil)
 
 	require.ErrorContains(t, c.call(context.Background(), "work", "gmail", "send_message", "", false), "pass --yes")
-	assert.NotContains(t, fake.sent(), callPath+"?workspace=ops")
+	assert.NotContains(t, fake.sent(), callPath+"?namespace=ops&project=ops")
 
 	err := c.call(context.Background(), "work", "gmail", "send_message", "", true)
 	require.ErrorContains(t, err, "confirmation_required")
 	answers := 0
 	for _, sent := range fake.sent() {
-		if sent == answerPath+"?workspace=ops" {
+		if sent == answerPath+"?namespace=ops&project=ops" {
 			answers++
 		}
 	}

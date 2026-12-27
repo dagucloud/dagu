@@ -16,14 +16,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // One scheduler process schedules every namespace. The scheduler holds what
@@ -49,17 +49,16 @@ const missingCheckInterval = time.Minute
 type scope struct {
 	// namespace names the namespace, or is "" for the default namespace, which
 	// child processes address unless told otherwise.
-	namespace              string
-	namespaceID            string // The namespace's ID, or "" for the default namespace
-	dagsDir                string
-	logDir                 string
-	artifactDir            string
-	baseConfig             string
-	baseConfigFallback     []string // The base config while baseConfig does not exist
-	workspaceBaseConfigDir string
-	slotSeed               string
+	namespace          string
+	namespaceID        string // The namespace's ID, or "" for the default namespace
+	dagsDir            string
+	logDir             string
+	artifactDir        string
+	baseConfig         string
+	baseConfigFallback []string // The base config while baseConfig does not exist
+	slotSeed           string
 	// displayName reads the namespace's display name as the registry holds
-	// it now, or is nil while namespaces are off.
+	// it now, or is nil.
 	displayName func() string
 }
 
@@ -67,28 +66,25 @@ type scope struct {
 func configScope(cfg *config.Config) scope {
 	logDir, artifactDir := runDirs(cfg)
 	return scope{
-		dagsDir:                cfg.Paths.DAGsDir,
-		logDir:                 logDir,
-		artifactDir:            artifactDir,
-		baseConfig:             cfg.Paths.BaseConfig,
-		workspaceBaseConfigDir: cfg.WorkspaceBaseConfigDir(),
-		slotSeed:               cfg.Paths.DataDir,
+		dagsDir:     cfg.Paths.DAGsDir,
+		logDir:      logDir,
+		artifactDir: artifactDir,
+		baseConfig:  cfg.Paths.BaseConfig,
+		slotSeed:    cfg.Paths.DataDir,
 	}
 }
 
 // namespaceScope is the scope of namespace p, whose stores are given.
 func namespaceScope(p namespace.Namespace, stores *persisfile.NamespaceStores) scope {
-	baseConfig, workspaceDir := stores.BaseConfig()
 	return scope{
-		namespace:              p.Name,
-		namespaceID:            p.ID,
-		dagsDir:                stores.Paths.DAGsDir,
-		logDir:                 stores.Paths.LogDir,
-		artifactDir:            stores.Paths.ArtifactDir,
-		baseConfig:             baseConfig,
-		baseConfigFallback:     stores.BaseConfigFallback(),
-		workspaceBaseConfigDir: workspaceDir,
-		slotSeed:               p.SlotSeed,
+		namespace:          p.Name,
+		namespaceID:        p.ID,
+		dagsDir:            stores.Paths.DAGsDir,
+		logDir:             stores.Paths.LogDir,
+		artifactDir:        stores.Paths.ArtifactDir,
+		baseConfig:         stores.BaseConfig(),
+		baseConfigFallback: stores.BaseConfigFallback(),
+		slotSeed:           p.SlotSeed,
 	}
 }
 
@@ -99,7 +95,6 @@ func (sc scope) dagLoadOptions() []spec.LoadOption {
 	opts := []spec.LoadOption{
 		spec.WithoutEval(),
 		spec.WithDAGsDir(sc.dagsDir),
-		spec.WithWorkspaceBaseConfigDir(sc.workspaceBaseConfigDir),
 	}
 	if sc.baseConfig != "" {
 		opts = append(opts, spec.WithBaseConfig(sc.baseConfig))

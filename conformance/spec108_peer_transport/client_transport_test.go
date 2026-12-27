@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -22,8 +23,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 const (
@@ -39,7 +40,8 @@ type startAll struct {
 	server      string
 	coordinator string
 	// home is the Dagu home, and so the data directory, it shares with the
-	// processes that get it.
+	// processes that get it. It lies outside the namespace directory, which
+	// is the DAG directory and must not contain state.
 	home string
 }
 
@@ -50,7 +52,7 @@ func startStartAll(t *testing.T, dagu *harness.Runner, env ...string) startAll {
 	s := startAll{
 		server:      fmt.Sprintf("127.0.0.1:%d", harness.FreePort(t)),
 		coordinator: fmt.Sprintf("127.0.0.1:%d", harness.FreePort(t)),
-		home:        dagu.ProjectPath("home"),
+		home:        filepath.Join(t.TempDir(), "home"),
 	}
 	_, serverPort, _ := net.SplitHostPort(s.server)
 	_, coordinatorPort, _ := net.SplitHostPort(s.coordinator)

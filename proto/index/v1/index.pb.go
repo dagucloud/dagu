@@ -684,7 +684,7 @@ const file_proto_index_v1_index_proto_rawDesc = "" +
 	"backfillId\x12\x1d\n" +
 	"\n" +
 	"dates_json\x18  \x01(\tR\tdatesJson\x12%\n" +
-	"\x0eretry_disabled\x18! \x01(\bR\rretryDisabledB5Z3github.com/dagucloud/dagu/v2/proto/index/v1;indexv1b\x06proto3"
+	"\x0eretry_disabled\x18! \x01(\bR\rretryDisabledB5Z3github.com/dagucloud/dagu/v3/proto/index/v1;indexv1b\x06proto3"
 
 var (
 	file_proto_index_v1_index_proto_rawDescOnce sync.Once

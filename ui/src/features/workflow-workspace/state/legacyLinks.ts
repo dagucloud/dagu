@@ -5,6 +5,7 @@ import {
   buildDAGRunPageURL,
   fileGivesRunName,
 } from '@/features/dag-runs/lib/dagRunUrls';
+import { NAMESPACE_PARAM } from '@/lib/namespace';
 
 export type LegacyResult =
   | { kind: 'none' }
@@ -67,13 +68,13 @@ function text(search: URLSearchParams, key: string): string | null {
   return value ? value : null;
 }
 
-/** The query keys that every redirect keeps: remoteNode and workspace. */
+/** The query keys that every redirect keeps: remoteNode and namespace. */
 function carried(search: URLSearchParams): URLSearchParams {
   const query = new URLSearchParams();
   const remoteNode = text(search, 'remoteNode');
   if (remoteNode !== null) query.set('remoteNode', remoteNode);
-  const workspace = text(search, 'workspace');
-  if (workspace !== null) query.set('workspace', workspace);
+  const namespace = text(search, NAMESPACE_PARAM);
+  if (namespace !== null) query.set(NAMESPACE_PARAM, namespace);
   return query;
 }
 
@@ -148,9 +149,12 @@ function runPage(
 export function resolveLegacyLink(
   fileName: string,
   tab: string | undefined,
-  search: URLSearchParams,
+  linked: URLSearchParams,
   ctx: { dagName: string | null }
 ): LegacyResolution {
+  // ?workspace, the v2 scope that namespaces replace, names nothing now.
+  const search = new URLSearchParams(linked);
+  search.delete('workspace');
   const dagRunId = text(search, 'dagRunId');
   const subDAGRunId = text(search, 'subDAGRunId');
   const rootName = text(search, 'dagRunName') ?? ctx.dagName;
@@ -224,7 +228,7 @@ export function resolveLegacyLink(
   return redirect(join(dagPath(fileName), search));
 }
 
-/** Pure. Every redirect keeps remoteNode and workspace. rootName = dagRunName ?? dagName. */
+/** Pure. Every redirect keeps remoteNode and namespace. rootName = dagRunName ?? dagName. */
 export function legacyToWorkspaceUrl(
   fileName: string,
   tab: string | undefined,

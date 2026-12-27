@@ -9,7 +9,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
 )
 
 // KeyStore is an identity.KeyStore in memory. The zero value is empty and

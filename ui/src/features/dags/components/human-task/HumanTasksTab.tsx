@@ -5,7 +5,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { Markdown } from '@/components/ui/markdown';
-import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
+import { useCanExecute } from '@/contexts/AuthContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { getManualActionState } from '@/features/dag-runs/lib/manualActionState';
 import { useClient } from '@/hooks/api';
@@ -597,7 +597,7 @@ export function HumanTasksTab({
   stepName,
   bare,
 }: HumanTasksTabProps) {
-  const canExecute = useCanExecuteForWorkspace(dagRun.workspace);
+  const canExecute = useCanExecute();
   const { takesDecisions, waitingHumanTaskNodes } =
     getManualActionState(dagRun);
   const waitingTasks =

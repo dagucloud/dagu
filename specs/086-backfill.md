@@ -63,7 +63,8 @@ dagu backfill start etl --by target_day --from 2026-10-01 --to 2026-10-31
 - **Queue**: the line in which runs wait. It has a limit for how many of them execute at once.
 - **Suspended DAG**: a DAG whose schedule a person has switched off for a while.
 - **Paused scheduler**: a scheduler that a person has told to start no run of any DAG for a while.
-- **Workspace**: a named group of DAGs, for example those of one team.
+- **Namespace**: a part of a Dagu server with its own DAGs, for example those of one team
+  ([Spec 102](102-namespaces.md)).
 
 ## Which slots a backfill runs
 
@@ -355,7 +356,7 @@ backfill.
 A backfill that ends as `succeeded` or `failed` sends one summary. A cancelled backfill sends none.
 
 The summary goes to the targets that a run with the same result notifies: those in the notification settings of
-the DAG, or else the routes of its workspace. Slack, Teams, Telegram, email and webhook targets get it. Command
+the DAG, or else the routes of its namespace. Slack, Teams, Telegram, email and webhook targets get it. Command
 targets and the `mail_on` of the DAG do not.
 
 It has:
@@ -563,7 +564,7 @@ there. If a deleted DAG left a webhook under the new name, that webhook now star
 - **Slots.** Runs and slots belong to the name of the DAG. This is its key `name`, or else the name of its file.
   When the name changes, a new backfill sees the earlier slots as missing.
 - **Runs in progress.** Dagu itself refuses to rename a DAG while its latest run is running. In other cases, a
-  queued or running run keeps the old name. Its alerts can then follow the settings of the workspace instead of
+  queued or running run keeps the old name. Its alerts can then follow the settings of the namespace instead of
   those of the DAG.
 
 The old name of a suspended DAG stays suspended too. This holds back runs that are still queued or retried under
@@ -660,7 +661,7 @@ returns. A change to a run of the backfill arrives within seconds, and any other
 
 ### Rights
 
-To plan, start, cancel, resume or dismiss, a user needs the role `operator` or higher in the workspace of the
+To plan, start, cancel, resume or dismiss, a user needs the role `operator` or higher in the namespace of the
 DAG, and the server must have the permission `run_dags`. The slots of a DAG can be listed only with this role
 too. Only an administrator can choose a protected profile. A user who can see the DAG but lacks these rights
 sees the notices without their actions.
@@ -672,7 +673,7 @@ The audit log records each start, cancel, resume and dismissal.
 | Code | Cause |
 | --- | --- |
 | `400` | An option or a time is wrong, or the DAG [cannot be backfilled](#errors). |
-| `403` | The user lacks the right. This is also the answer when a user starts a backfill of a DAG in a workspace that they cannot see, or lists its slots. |
+| `403` | The user lacks the right. |
 | `404` | The DAG or the backfill does not exist, or the user cannot see it. |
 | `409` | The plan has changed, the backfill to cancel has ended, or the backfill to dismiss is still open. |
 

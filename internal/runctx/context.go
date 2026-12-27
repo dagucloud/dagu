@@ -14,21 +14,21 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/build"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
-	"github.com/dagucloud/dagu/v2/internal/tools"
+	"github.com/dagucloud/dagu/v3/internal/build"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v3/internal/tools"
 )
 
 const runtimeProfileOrigin = "runtime_profile"
@@ -43,8 +43,8 @@ type Context struct {
 	BypassPreconditions bool
 	AttemptID           string
 	WorkerID            string
-	// Namespace names the run's namespace while namespaces are on. It is empty
-	// for a run on a worker.
+	// Namespace names the run's namespace. It is empty for a run on a worker or
+	// in the embedded engine.
 	Namespace string
 	// NamespaceID is the ID of the run's namespace, or empty for the default
 	// namespace. A namespace created again under the name of a deleted one
@@ -84,12 +84,10 @@ type Context struct {
 	// Conversations keeps the agent conversations of chat steps (RFC 040),
 	// and RunConversations are those of the root DAG-run of the run. Both
 	// are nil where no chat step runs, such as on a worker. Attempts tells
-	// whether an attempt of a DAG-run of the root DAG-run still runs, and
-	// RunStatuses reads the status of the root DAG-run.
+	// whether an attempt of a DAG-run of the root DAG-run still runs.
 	Conversations        dagrun.ConversationStore
 	RunConversations     dagrun.RunConversations
 	Attempts             dagrun.AttemptLiveness
-	RunStatuses          dagrun.RunStatuses
 	MaterializationStore build.MaterializationStore
 	DAGRunLogDir         string
 	DAGRunArtifactDir    string
@@ -640,13 +638,6 @@ func WithConversations(store dagrun.ConversationStore, run dagrun.RunConversatio
 func WithAttemptLiveness(attempts dagrun.AttemptLiveness) ContextOption {
 	return func(o *contextOptions) {
 		o.Attempts = attempts
-	}
-}
-
-// WithRunStatuses sets what reads the status of the root DAG-run.
-func WithRunStatuses(statuses dagrun.RunStatuses) ContextOption {
-	return func(o *contextOptions) {
-		o.RunStatuses = statuses
 	}
 }
 

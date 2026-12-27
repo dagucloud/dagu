@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/hostpattern"
+	cmnconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/hostpattern"
 	"software.sslmate.com/src/go-pkcs12"
 )
 

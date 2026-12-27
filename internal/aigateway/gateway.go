@@ -18,10 +18,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
 )
 
 // KeySource gives the gateway the key of a model connection, with the base
@@ -200,7 +200,7 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 	start := time.Now()
 	record := auditRecord{
 		RunID: req.RunID, DAGName: req.DAGName, StepName: req.StepName, WorkerID: req.WorkerID,
-		Connection: req.Connection.Name, Namespace: req.Connection.Workspace, Method: req.Method, started: start,
+		Connection: req.Connection.Name, Namespace: req.Connection.Namespace, Method: req.Method, started: start,
 	}
 	defer func() {
 		record.DurationMs = time.Since(start).Milliseconds()
@@ -613,8 +613,7 @@ func (g *Gateway) writeAudit(ctx context.Context, r auditRecord) {
 		{"step", r.StepName},
 		{"worker_id", r.WorkerID},
 		{"connection", r.Connection},
-		// The key keeps the name that Spec 094 and earlier releases log, which
-		// names a workspace while namespaces are off.
+		// The key keeps the name that Spec 094 and earlier releases log.
 		{"project", r.Namespace},
 		{"method", r.Method},
 		{"route", r.Route},

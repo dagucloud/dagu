@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/require"
 )
 
@@ -209,7 +209,7 @@ func TestRestartCommand_NotRunningWithoutSnapshot(t *testing.T) {
 `)
 	th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", dag.Location}})
 
-	snapshots, err := filepath.Glob(filepath.Join(th.Config.Paths.DAGRunsDir, "*", "dag-runs", "*", "*", "*", "*", "*", "dag.json"))
+	snapshots, err := filepath.Glob(filepath.Join(th.NamespacePaths.DAGRunsDir, "*", "dag-runs", "*", "*", "*", "*", "*", "dag.json"))
 	require.NoError(t, err)
 	require.Len(t, snapshots, 1)
 	require.NoError(t, os.Remove(snapshots[0]))

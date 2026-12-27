@@ -9,7 +9,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // MaxSandboxRefusals bounds the refused destinations that the log of a step

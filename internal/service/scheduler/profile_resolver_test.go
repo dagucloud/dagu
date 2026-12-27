@@ -8,16 +8,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/service/scheduler"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// The default profile that workspace ops names applies to a DAG labelled
-// with ops only while namespaces are off.
+// The default profile that workspace ops names applies to no DAG, whatever
+// workspace its label names: a namespace's DAGs take the namespace's default.
 func TestDAGProfileResolverWorkspaceDefault(t *testing.T) {
 	t.Parallel()
 
@@ -37,9 +37,7 @@ func TestDAGProfileResolverWorkspaceDefault(t *testing.T) {
 	defaults.DefaultProfile = "prod"
 	require.NoError(t, profileStore.Create(ctx, defaults))
 
-	for namespacesOn, want := range map[bool]string{false: "prod", true: ""} {
-		resolved, err := scheduler.NewDAGProfileResolver(settingsStore, profileStore, namespacesOn).ResolveProfile(ctx, "example", "ops")
-		require.NoError(t, err)
-		assert.Equal(t, want, resolved, "namespaces on: %t", namespacesOn)
-	}
+	resolved, err := scheduler.NewDAGProfileResolver(settingsStore, profileStore).ResolveProfile(ctx, "example")
+	require.NoError(t, err)
+	assert.Empty(t, resolved)
 }

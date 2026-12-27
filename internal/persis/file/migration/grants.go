@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 )
 
 // grantWorkspaceRoles gives each v2 user, API key, and service account
@@ -21,9 +21,8 @@ import (
 // holds the DAGs without a workspace that v2 showed it. Namespace access reads such a user
 // or key as having no server-wide role. An account limited to no workspace,
 // as v2's OIDC mapping left a user that no group matched, gets viewer on the
-// default namespace alone. An account that has a namespace grant already was
-// made or changed with namespaces on, and keeps its grants as they are, so a
-// second run changes nothing.
+// default namespace alone. An account that has a namespace grant already keeps
+// its grants as they are, so a second run changes nothing.
 func grantWorkspaceRoles(
 	ctx context.Context, cfg *config.Config, server *persisfile.ServerStores,
 	registry *namespaceregistry.Registry, migrated []namespace.Namespace, held func() error,

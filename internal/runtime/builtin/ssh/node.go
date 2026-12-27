@@ -12,9 +12,9 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/sshconn"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/sshconn"
 )
 
 type nodeConnectionCtxKey struct{}

@@ -15,17 +15,17 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	fileartifact "github.com/dagucloud/dagu/v2/internal/persis/file/artifact"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/dag/dagindex"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/cmn/artifactpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	fileartifact "github.com/dagucloud/dagu/v3/internal/persis/file/artifact"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/dag/dagindex"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/runpath"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
 )
 
 // DAGStatePath is a file or directory that holds state of one DAG in the
@@ -67,7 +67,7 @@ var legacyArtifactDirPattern = regexp.MustCompile(`^[0-9]{4}$`)
 // DAG name of keys keys in the stores on from, paired with where the stores
 // on to keep it: its runs, ephemeral runs, run work directories, logs,
 // artifacts, queue, the DAG state it keeps for itself and for its sub-DAG
-// runs, and slot index. Both are a namespace's paths while namespaces are on.
+// runs, and slot index. Both are a namespace's paths.
 // A path that does not exist is left out. DAGFileStatePaths returns the
 // state that a DAG's file name keys.
 func DAGStatePaths(from, to config.NamespacePaths, keys DAGStateKeys) ([]DAGStatePath, error) {

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/dagucloud/dagu/v2/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
 )
 
 // httpErrorCode is the error Chrome shows for an HTTP error answer without

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/engine"
-	"github.com/dagucloud/dagu/v2/internal/runtime/runstate/memstore"
+	"github.com/dagucloud/dagu/v3/internal/engine"
+	"github.com/dagucloud/dagu/v3/internal/runtime/runstate/memstore"
 	"github.com/stretchr/testify/require"
 )
 

@@ -27,11 +27,11 @@ import (
 	"google.golang.org/grpc/health"
 	"google.golang.org/grpc/health/grpc_health_v1"
 
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/test/nettest"
-	"github.com/dagucloud/dagu/v2/internal/test/peercert"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/test/nettest"
+	"github.com/dagucloud/dagu/v3/internal/test/peercert"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 var loopback = []net.IP{net.IPv4(127, 0, 0, 1)}
@@ -99,9 +99,9 @@ func TestCheckDialTimeout(t *testing.T) {
 	assert.EqualError(t, result.DialErr, "the coordinator did not answer within 10s")
 }
 
-// A worker with namespaces on takes no task from a coordinator that answers
-// without namespaces, as an older one does, so its check fails there with the
-// worker's own reason. A worker with namespaces off checks as before.
+// A worker takes no task from a coordinator that answers without namespaces,
+// as an older one does, so its check fails there with the worker's own
+// reason. A check for a client that is not a worker passes there.
 func TestCheckCoordinatorWithoutNamespaces(t *testing.T) {
 	t.Parallel()
 
@@ -122,7 +122,7 @@ func TestCheckCoordinatorWithoutNamespaces(t *testing.T) {
 
 	result := coordinator.Check(t.Context(), worker, checkMember(t, older))
 	assert.False(t, result.Passed())
-	assert.EqualError(t, result.AnswerErr, "serving, but the worker takes no task from it: it answers without namespaces, as it runs a Dagu version older than this worker's or has namespaces off; upgrade it to the worker's version and turn namespaces on")
+	assert.EqualError(t, result.AnswerErr, "serving, but the worker takes no task from it: it answers without namespaces, as it runs a Dagu version older than this worker's; upgrade it to the worker's version")
 
 	result = coordinator.Check(t.Context(), worker, checkMember(t, current))
 	assert.True(t, result.Passed(), "%+v", result)

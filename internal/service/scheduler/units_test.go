@@ -17,19 +17,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/publicwebhook"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
 )
 
 // The scheduler runs a unit for each registered namespace other than the
@@ -547,7 +547,7 @@ func newIdleUnitsFixture(t *testing.T, recovery time.Duration) *unitsFixture {
 	t.Helper()
 	root := t.TempDir()
 	data := filepath.Join(root, "data")
-	cfg := &config.Config{NamespacesEnabled: true}
+	cfg := &config.Config{}
 	cfg.Core.SkipExamples = true
 	cfg.Core.Location = time.UTC
 	cfg.Queues.Enabled = true
@@ -611,14 +611,14 @@ func (f *unitsFixture) openUnit(_ context.Context, p namespace.Namespace, stores
 	if f.failOpen[p.Name] {
 		return nil, errors.New("the unit cannot be built")
 	}
-	baseConfig, workspaceDir := stores.BaseConfig()
+	baseConfig := stores.BaseConfig()
 	var readerOpts []filedag.EntryReaderOption
 	if p.MigratedFrom != "" {
 		readerOpts = append(readerOpts, filedag.IncludeFilesInPlace())
 	}
 	unit, err := f.process.newUnit(f.cfg, p, stores, Dependencies{
 		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
-			false, baseConfig, workspaceDir, readerOpts...),
+			false, baseConfig, readerOpts...),
 		DAGRunManager:       runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, f.cfg),
 		DAGRepository:       stores.DAGRepository,
 		DAGRunRepository:    stores.DAGRunRepository,
@@ -874,7 +874,7 @@ func TestUnitReadsItsNamespacesDistributedState(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
-	cfg := &config.Config{NamespacesEnabled: true}
+	cfg := &config.Config{}
 	cfg.Core.Location = time.UTC
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:       filepath.Join(root, "dags"),
@@ -894,10 +894,10 @@ func TestUnitReadsItsNamespacesDistributedState(t *testing.T) {
 	}))
 
 	process := &Scheduler{clock: time.Now, dagExecutor: &DAGExecutor{}}
-	baseConfig, workspaceDir := stores.BaseConfig()
+	baseConfig := stores.BaseConfig()
 	unit, err := process.newUnit(cfg, weather, stores, Dependencies{
 		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
-			false, baseConfig, workspaceDir),
+			false, baseConfig),
 		DAGRunManager:     runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg),
 		DAGRepository:     stores.DAGRepository,
 		DAGRunRepository:  stores.DAGRunRepository,
@@ -925,7 +925,7 @@ func newLeasedUnit(t *testing.T, lock dirlock.DirLock) (*Scheduler, *mockStateSt
 	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
-	cfg := &config.Config{NamespacesEnabled: true}
+	cfg := &config.Config{}
 	cfg.Core.Location = time.UTC
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:       filepath.Join(root, "dags"),
@@ -945,10 +945,10 @@ func newLeasedUnit(t *testing.T, lock dirlock.DirLock) (*Scheduler, *mockStateSt
 	process.lease.Store(lease)
 
 	store := &mockStateStore{state: newMockState(time.Now().Truncate(time.Minute))}
-	baseConfig, workspaceDir := stores.BaseConfig()
+	baseConfig := stores.BaseConfig()
 	unit, err := process.newUnit(cfg, weather, stores, Dependencies{
 		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
-			false, baseConfig, workspaceDir),
+			false, baseConfig),
 		DAGRunManager:       runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg),
 		DAGRepository:       stores.DAGRepository,
 		DAGRunRepository:    stores.DAGRunRepository,

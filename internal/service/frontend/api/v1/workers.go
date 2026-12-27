@@ -8,12 +8,12 @@ import (
 	"errors"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/upgrade"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/upgrade"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 // workerConnections maps how a worker connects from the coordinator's report.
@@ -119,12 +119,8 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 }
 
 // runningTaskNamespaces returns the name of each namespace the caller can see,
-// by the namespace ID that a running task records for it, or nil while
-// namespaces are off.
+// by the namespace ID that a running task records for it.
 func (a *API) runningTaskNamespaces(ctx context.Context) (map[string]string, error) {
-	if !a.NamespacesEnabled() {
-		return nil, nil
-	}
 	user, err := a.namespaceCaller(ctx)
 	if err != nil {
 		return nil, err
@@ -155,13 +151,11 @@ func transformRunningTasks(tasks []*coordinatorv1.RunningTask, namespaces map[st
 			ParentDagRunName: &task.ParentDagRunName,
 			ParentDagRunId:   &task.ParentDagRunId,
 		}
-		if namespaces != nil {
-			name, ok := namespaces[task.GetNamespace().GetNamespaceId()]
-			if !ok {
-				continue
-			}
-			item.Namespace = &name
+		name, ok := namespaces[task.GetNamespace().GetNamespaceId()]
+		if !ok {
+			continue
 		}
+		item.Namespace = &name
 		result = append(result, item)
 	}
 	return result

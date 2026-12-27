@@ -12,14 +12,14 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	sqlexec "github.com/dagucloud/dagu/v2/internal/runtime/builtin/sql"
+	sqlexec "github.com/dagucloud/dagu/v3/internal/runtime/builtin/sql"
 	// Import drivers for testing
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/sql/drivers/sqlite"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/sql/drivers/sqlite"
 )
 
 // TestRace_ConcurrentExecutors tests that multiple executors can run concurrently

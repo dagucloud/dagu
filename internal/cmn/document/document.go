@@ -24,8 +24,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/imagefit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/textenc"
+	"github.com/dagucloud/dagu/v3/internal/cmn/imagefit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/textenc"
 	"github.com/xuri/excelize/v2"
 	_ "golang.org/x/image/webp" // decoded by image.Decode
 )

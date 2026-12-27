@@ -8,8 +8,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/runstate"
 )
 
 // pushedAttempt is the attempt of a run that keeps no run state of its own,

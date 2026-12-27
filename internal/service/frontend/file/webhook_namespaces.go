@@ -11,14 +11,14 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 )
 
 // webhookNamespaces lets webhook requests reach the registered namespaces other
@@ -119,7 +119,7 @@ func (w *webhookNamespaces) target(ctx context.Context, p namespace.Namespace) (
 	if err != nil {
 		return nil, fmt.Errorf("open the DAG settings of namespace %s: %w", p.Name, err)
 	}
-	baseConfig, _ := stores.BaseConfig()
+	baseConfig := stores.BaseConfig()
 	target := &apiv1.WebhookNamespace{
 		Name:             p.Name,
 		Webhooks:         webhooks,

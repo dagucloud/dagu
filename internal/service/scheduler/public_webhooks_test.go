@@ -14,20 +14,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
-	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/publicwebhook"
+	queuedomain "github.com/dagucloud/dagu/v3/internal/queue"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 type profileResolverFunc func() (string, error)
 
-func (f profileResolverFunc) ResolveProfile(context.Context, string, string) (string, error) {
+func (f profileResolverFunc) ResolveProfile(context.Context, string) (string, error) {
 	return f()
 }
 
@@ -38,13 +38,11 @@ func TestWebhookRunsProfileErrors(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		labels  []string
 		err     error
 		invalid bool
 	}{
 		{name: "disabled profile", err: fmt.Errorf("runtime profile prod: %w", profile.ErrDisabled), invalid: true},
 		{name: "missing profile", err: fmt.Errorf("runtime profile prod: %w", profile.ErrNotFound), invalid: true},
-		{name: "invalid workspace label", labels: []string{"workspace=bad/name"}, invalid: true},
 		{name: "unreadable profile store", err: errors.New("read profiles: input/output error")},
 	}
 	for _, tc := range tests {
@@ -52,7 +50,7 @@ func TestWebhookRunsProfileErrors(t *testing.T) {
 			t.Parallel()
 			runs := &webhookRuns{dagExecutor: NewDAGExecutor(nil, nil, "", "",
 				WithDAGExecutorProfileResolver(profileResolverFunc(func() (string, error) { return "", tc.err })))}
-			dag := &ir.DAG{Name: "ci", Labels: ir.NewLabels(tc.labels)}
+			dag := &ir.DAG{Name: "ci"}
 
 			err := runs.Enqueue(context.Background(), &auth.Webhook{DAGName: "ci.yaml"}, dag, "delivery-1", "")
 			require.Error(t, err)

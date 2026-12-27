@@ -7,10 +7,10 @@ import (
 	"context"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/pathresume"
-	"github.com/dagucloud/dagu/v2/internal/rerun"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/pathresume"
+	"github.com/dagucloud/dagu/v3/internal/rerun"
 )
 
 const (

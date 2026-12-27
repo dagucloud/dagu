@@ -28,10 +28,6 @@ import {
   type ArtifactsFilterView,
 } from '@/features/artifacts/lib/artifactViews';
 import { ViewSelector } from '@/features/views/ViewSelector';
-import {
-  viewMatchesScope,
-  viewScopeForSelection,
-} from '@/features/views/viewScope';
 import { useViews, type View } from '@/hooks/useViews';
 import { ViewSpecType } from '@/api/v1/schema';
 import { ArtifactFilePreview } from '@/features/dags/components/artifacts/ArtifactFilePreview';
@@ -56,10 +52,6 @@ import { buildDAGPageURL } from '../../features/dag-runs/lib/dagRunUrls';
 import { useCanManageViews } from '../../contexts/AuthContext';
 import { useConfig } from '../../contexts/ConfigContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
-import {
-  workspaceSelectionKey,
-  workspaceSelectionQuery,
-} from '../../lib/workspace';
 import { cn } from '@/lib/utils';
 
 const ARTIFACT_LIST_LIMIT = 100;
@@ -223,19 +215,11 @@ function Artifacts() {
   const { ts } = useI18n();
   const appBarContext = React.useContext(AppBarContext);
   const config = useConfig();
-  const workspaceSelection = appBarContext.workspaceSelection;
-  const workspaceQuery = React.useMemo(
-    () => workspaceSelectionQuery(workspaceSelection),
-    [workspaceSelection]
-  );
   const location = useLocation();
   const navigate = useNavigate();
   const searchState = useSearchState();
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
-  const searchStateScope = JSON.stringify({
-    remoteNode,
-    workspace: workspaceSelectionKey(workspaceSelection),
-  });
+  const searchStateScope = JSON.stringify({ remoteNode });
   const [searchText, setSearchText] = React.useState('');
   const [apiSearchText, setApiSearchText] = React.useState('');
   const [fileNameText, setFileNameText] = React.useState('');
@@ -251,13 +235,7 @@ function Artifacts() {
   const [apiFromDate, setApiFromDate] = React.useState<string | undefined>();
   const [apiToDate, setApiToDate] = React.useState<string | undefined>();
 
-  const artifactViewScope = React.useMemo(
-    () => viewScopeForSelection(workspaceSelection),
-    [workspaceSelection]
-  );
-  const canManageArtifactViews = useCanManageViews(
-    artifactViewScope.workspace
-  );
+  const canManageArtifactViews = useCanManageViews();
   const {
     views: sharedArtifactViews,
     isLoading: artifactViewsLoading,
@@ -265,18 +243,11 @@ function Artifacts() {
     updateView,
     deleteView,
   } = useViews(ViewSpecType.artifact);
-  const scopedArtifactViews = React.useMemo(
-    () =>
-      sharedArtifactViews.filter((view) =>
-        viewMatchesScope(view, artifactViewScope)
-      ),
-    [sharedArtifactViews, artifactViewScope]
-  );
   const artifactViews = React.useMemo(
-    () => scopedArtifactViews.map(artifactsFilterViewFromView),
-    [scopedArtifactViews]
+    () => sharedArtifactViews.map(artifactsFilterViewFromView),
+    [sharedArtifactViews]
   );
-  const defaultArtifactViewId = scopedArtifactViews.find(
+  const defaultArtifactViewId = sharedArtifactViews.find(
     (view) => view.isDefault
   )?.id;
   const [activeArtifactViewId, setActiveArtifactViewId] = React.useState<
@@ -367,9 +338,9 @@ function Artifacts() {
       return;
     }
 
-    // URL parameters belong to the previous workspace when the scope has just
+    // URL parameters belong to the previous node when the scope has just
     // changed; drop them and start from the destination's default view (or All
-    // artifacts), so another workspace's filters cannot leak in.
+    // artifacts), so another node's filters cannot leak in.
     const scopeChanged = previousArtifactScopeRef.current !== searchStateScope;
     if (scopeChanged) {
       previousArtifactScopeRef.current = searchStateScope;
@@ -684,8 +655,7 @@ function Artifacts() {
           name,
           currentFiltersRef.current,
           makeDefault,
-          pinned,
-          artifactViewScope
+          pinned
         )
       );
       applyArtifactView(artifactsFilterViewFromView(view));
@@ -698,7 +668,7 @@ function Artifacts() {
   };
 
   const handleUpdateArtifactView = async (): Promise<void> => {
-    const view = scopedArtifactViews.find(
+    const view = sharedArtifactViews.find(
       (item) => item.id === activeArtifactViewId
     );
     if (!view) {
@@ -712,8 +682,7 @@ function Artifacts() {
           view.name,
           currentFiltersRef.current,
           view.isDefault ?? false,
-          view.pinned ?? false,
-          artifactViewScope
+          view.pinned ?? false
         )
       );
       applyArtifactView(artifactsFilterViewFromView(updated));
@@ -730,7 +699,7 @@ function Artifacts() {
   const handleSetDefaultArtifactView = async (
     viewId: string | undefined
   ): Promise<void> => {
-    const target = scopedArtifactViews.find(
+    const target = sharedArtifactViews.find(
       (view) => view.id === (viewId ?? defaultArtifactViewId)
     );
     if (!target) {
@@ -744,8 +713,7 @@ function Artifacts() {
           target.name,
           artifactsFilterSetFromView(target),
           viewId !== undefined,
-          target.pinned ?? false,
-          artifactViewScope
+          target.pinned ?? false
         )
       );
     } catch (error) {
@@ -762,7 +730,7 @@ function Artifacts() {
     viewId: string,
     pinned: boolean
   ): Promise<void> => {
-    const target = scopedArtifactViews.find((view) => view.id === viewId);
+    const target = sharedArtifactViews.find((view) => view.id === viewId);
     if (!target) {
       return;
     }
@@ -774,8 +742,7 @@ function Artifacts() {
           target.name,
           artifactsFilterSetFromView(target),
           target.isDefault ?? false,
-          pinned,
-          artifactViewScope
+          pinned
         )
       );
     } catch (error) {
@@ -830,7 +797,6 @@ function Artifacts() {
       fromDate: formatDateForApi(apiFromDate),
       toDate: formatDateForApi(apiToDate),
       limit: ARTIFACT_LIST_LIMIT,
-      ...workspaceQuery,
     }),
     [
       apiFileNameText,
@@ -839,7 +805,6 @@ function Artifacts() {
       apiToDate,
       appBarContext.selectedRemoteNode,
       formatDateForApi,
-      workspaceQuery,
     ]
   );
 

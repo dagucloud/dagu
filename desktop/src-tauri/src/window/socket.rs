@@ -9,6 +9,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
@@ -28,7 +29,7 @@ const MAX_HEALTH_SIZE: u64 = 64 << 10;
 /// The longest error reply that the app reads for its own requests.
 pub(super) const MAX_ERROR_SIZE: u64 = 64 << 10;
 /// The most bytes that the run activity takes, which lists a few hundred
-/// runs at most.
+/// runs at most, or the list of namespaces.
 const MAX_ACTIVITY_SIZE: u64 = 1 << 20;
 /// A profile ID is the hexadecimal SHA-256 of the profile.
 const PROFILE_ID_LENGTH: usize = 64;
@@ -55,6 +56,8 @@ const PAUSE_REASON: &str = "Paused from Dagu Desktop";
 /// The route of the run activity of the last 24 hours without the runs of
 /// service DAGs, as the web UI reads it.
 const RUN_ACTIVITY: &str = "dag-run-activity?excludeServiceDAGRuns=true&hours=24";
+/// The route of the namespaces that the caller can see.
+const NAMESPACES: &str = "namespaces";
 /// The route of the server's event stream, which carries the topics that
 /// a request names.
 const EVENT_STREAM: &str = "events/stream";
@@ -90,6 +93,8 @@ pub(crate) struct Locator {
     profile: Mutex<Result<String, String>>,
     /// The server that the latest check accepted.
     server: Mutex<Option<Server>>,
+    /// Whether the window shows the splash in place of the server's pages.
+    holds_pages: AtomicBool,
 }
 
 /// A server that a private discovery record of the profile names, whose
@@ -300,6 +305,7 @@ impl Locator {
                 run: PathBuf::new(),
                 profile: Mutex::new(Err(tf("error.desktopFolder", &[("err", &err)]))),
                 server: Mutex::default(),
+                holds_pages: AtomicBool::default(),
             },
         }
     }
@@ -311,7 +317,23 @@ impl Locator {
             desktop,
             profile: Mutex::new(profile),
             server: Mutex::default(),
+            holds_pages: AtomicBool::default(),
         }
+    }
+
+    /// Keeps the window on the splash until release_pages, as while the
+    /// server that answers is about to be replaced.
+    pub(crate) fn hold_pages(&self) {
+        self.holds_pages.store(true, Ordering::Relaxed);
+    }
+
+    /// Lets the window load the pages of the server.
+    pub(crate) fn release_pages(&self) {
+        self.holds_pages.store(false, Ordering::Relaxed);
+    }
+
+    pub(super) fn holds_pages(&self) -> bool {
+        self.holds_pages.load(Ordering::Relaxed)
     }
 
     /// Makes id the profile whose server the locator finds, in place of the
@@ -455,14 +477,22 @@ impl Locator {
         Ok(pause.paused)
     }
 
-    /// Reads the run activity of the last 24 hours as the desktop user,
-    /// without the runs of service DAGs.
-    pub(crate) fn run_activity<T: DeserializeOwned>(&self) -> Result<T, String> {
+    /// Reads the run activity of the last 24 hours of the namespace as the
+    /// desktop user, without the runs of service DAGs.
+    pub(crate) fn run_activity<T: DeserializeOwned>(&self, namespace: &str) -> Result<T, String> {
+        let namespace = utf8_percent_encode(namespace, NON_ALPHANUMERIC);
+        self.read_api(&format!("{RUN_ACTIVITY}&namespace={namespace}"))
+    }
+
+    /// Reads the namespaces that the desktop user can see.
+    pub(crate) fn namespaces<T: DeserializeOwned>(&self) -> Result<T, String> {
+        self.read_api(NAMESPACES)
+    }
+
+    /// Reads the route of the REST API as the desktop user.
+    fn read_api<T: DeserializeOwned>(&self, route: &str) -> Result<T, String> {
         let connection = self.connect().map_err(|err| err.0)?;
-        let target = format!(
-            "{}/{RUN_ACTIVITY}",
-            connection.api_path.trim_end_matches('/')
-        );
+        let target = format!("{}/{route}", connection.api_path.trim_end_matches('/'));
         let (status, reply) = exchange_up_to(
             &connection.socket,
             "GET",

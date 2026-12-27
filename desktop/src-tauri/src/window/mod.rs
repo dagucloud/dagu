@@ -89,9 +89,6 @@ const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'~');
 
-/// The namespace whose runs the app follows (crate::runs). A link names it,
-/// so that the UI opens the run there whichever namespace the user chose.
-const RUN_NAMESPACE: &str = "default";
 /// The node whose runs the app follows. A run link names it, so that the UI
 /// reads the run there whichever node the user chose.
 const RUN_NODE: &str = "local";
@@ -117,13 +114,13 @@ const GO_TO_PAGE: &str = r"(() => {
 pub(crate) fn run(hidden: bool) {
     #[cfg(windows)]
     webview2::clear_arguments_variable();
-    let chosen = crate::service::desktop_folder()
+    let settings = crate::service::desktop_folder()
         .and_then(|desktop| {
             crate::service::settings::read(&crate::service::settings_file(&desktop))
         })
-        .ok()
-        .and_then(|settings| settings.locale);
-    crate::i18n::init(chosen.as_deref());
+        .unwrap_or_default();
+    crate::i18n::init(settings.locale.as_deref());
+    let hands_over = settings.hands_over(env!("CARGO_PKG_VERSION"));
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.menu(shortcuts::menu);
@@ -145,6 +142,10 @@ pub(crate) fn run(hidden: bool) {
                 let hidden = installed.as_ref().map_or(hidden, |update| !update.window);
                 // Without a tray, nothing but the window shows the app.
                 let hidden = tray::setup(app.handle()) && hidden;
+                // The start replaces the Dagu that answers now.
+                if hands_over {
+                    app.state::<Arc<Locator>>().hold_pages();
+                }
                 if !hidden {
                     show(app.handle());
                 }
@@ -312,22 +313,26 @@ pub(crate) fn show(app: &AppHandle) {
     }
 }
 
-/// Shows the page of the run dag_run_id of the DAG name in the window of
-/// Dagu, at the step that needs the user.
-pub(crate) fn show_run(app: &AppHandle, name: &str, dag_run_id: &str) {
+/// Shows the page of the run dag_run_id of the DAG name of the namespace in
+/// the window of Dagu, at the step that needs the user. The link names the
+/// namespace, so that the UI opens the run there whichever namespace the user
+/// chose.
+pub(crate) fn show_run(app: &AppHandle, namespace: &str, name: &str, dag_run_id: &str) {
     let page = format!(
-        "/dag-runs/{}/{}?namespace={RUN_NAMESPACE}&remoteNode={RUN_NODE}&focus={RUN_FOCUS}",
+        "/dag-runs/{}/{}?namespace={}&remoteNode={RUN_NODE}&focus={RUN_FOCUS}",
         utf8_percent_encode(name, PATH_SEGMENT),
-        utf8_percent_encode(dag_run_id, PATH_SEGMENT)
+        utf8_percent_encode(dag_run_id, PATH_SEGMENT),
+        utf8_percent_encode(namespace, NON_ALPHANUMERIC)
     );
     show_page(app, &page);
 }
 
-/// Shows the activity of Dagu, which lists the runs that need the user.
+/// Shows the activity of Dagu, which lists the runs that need the user, in
+/// the namespace that the user last chose.
 pub(crate) fn show_activity(app: &AppHandle) {
     // The overview at / opens the tab the user last chose, which may not
     // list runs.
-    show_page(app, &format!("/dashboard?namespace={RUN_NAMESPACE}"));
+    show_page(app, "/dashboard");
 }
 
 /// Shows page, a path under the base path of the server, in the window of
@@ -412,15 +417,6 @@ pub(crate) fn is_focused(app: &AppHandle) -> bool {
     app.webview_windows().iter().any(|(label, window)| {
         label.starts_with(LABEL_PREFIX) && window.is_focused().unwrap_or(false)
     })
-}
-
-/// Loads the page of each window of Dagu again.
-pub(crate) fn reload(app: &AppHandle) {
-    for (label, window) in app.webview_windows() {
-        if label.starts_with(LABEL_PREFIX) {
-            let _ = window.reload();
-        }
-    }
 }
 
 /// Opens the start page in each window of Dagu, as when Dagu serves another

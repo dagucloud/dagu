@@ -50,7 +50,6 @@ const NOT_FOUND = { code: 'not_found', message: 'no report' };
 
 function renderPage() {
   const context: NamespaceContextValue = {
-    enabled: true,
     namespaces: [],
     loaded: true,
     error: null,

@@ -15,31 +15,31 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/agentsession"
-	"github.com/dagucloud/dagu/v2/internal/cloudaccess"
-	"github.com/dagucloud/dagu/v2/internal/cloudrelay"
-	"github.com/dagucloud/dagu/v2/internal/cloudreport"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/opencodehost"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
-	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
-	"github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	frontendfile "github.com/dagucloud/dagu/v2/internal/service/frontend/file"
-	"github.com/dagucloud/dagu/v2/internal/service/resource"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/tunnel"
+	"github.com/dagucloud/dagu/v3/internal/agentsession"
+	"github.com/dagucloud/dagu/v3/internal/cloudaccess"
+	"github.com/dagucloud/dagu/v3/internal/cloudrelay"
+	"github.com/dagucloud/dagu/v3/internal/cloudreport"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/netutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/opencodehost"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	fileaudit "github.com/dagucloud/dagu/v3/internal/persis/file/audit"
+	filemonitor "github.com/dagucloud/dagu/v3/internal/persis/file/monitor"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/runtime/sandboxstep"
+	"github.com/dagucloud/dagu/v3/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	frontendfile "github.com/dagucloud/dagu/v3/internal/service/frontend/file"
+	"github.com/dagucloud/dagu/v3/internal/service/resource"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/tunnel"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 )
@@ -133,11 +133,8 @@ func newServer(
 
 // servedNamespaces returns the server options that let webhook requests
 // reach the namespaces whose stores cache holds, and the queue paths read the
-// queues every namespace shares. It returns none on a nil cache.
+// queues every namespace shares.
 func (c *Context) servedNamespaces(cache *persisfile.NamespaceStoreCache) []frontend.ServerOption {
-	if cache == nil {
-		return nil
-	}
 	namespaces := frontendfile.NewWebhookNamespaces(c.Config, c.serverStores, namespaceregistry.New(c.Config.Paths.DataDir), cache)
 	opts := []frontend.ServerOption{frontend.WithAPIOption(apiv1.WithWebhookNamespaces(namespaces))}
 	if c.serverStores.QueueStore != nil {
@@ -147,14 +144,11 @@ func (c *Context) servedNamespaces(cache *persisfile.NamespaceStoreCache) []fron
 }
 
 // registerServer lists the server in the service registry, where the
-// namespaces that cache releases are recorded, so a namespace delete waits for
+// namespaces the server releases are recorded, so a namespace delete waits for
 // it. The returned func removes the entry once the server stops. A server
 // that is not registered would not hold off a namespace delete, so a failed
-// registration is an error. It does nothing on a nil cache.
-func (c *Context) registerServer(ctx context.Context, cache *persisfile.NamespaceStoreCache) (unregister func(), err error) {
-	if cache == nil {
-		return func() {}, nil
-	}
+// registration is an error.
+func (c *Context) registerServer(ctx context.Context) (unregister func(), err error) {
 	registry := c.serverStores.ServiceRegistry
 	hostname, _ := os.Hostname()
 	host := serviceregistry.HostInfo{
@@ -204,7 +198,7 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	// it opens no store until it runs below, after the server is listed.
 	namespaces := serviceCtx.newNamespaceStoreCache()
 	openCodeHost := opencodehost.New(signalCtx, ctx.Config.OpenCode)
-	cleanupCancel, cleanupDone := startLocalAgentSessionCleanup(signalCtx, ctx.Persistence, namespaces, openCodeHost)
+	cleanupCancel, cleanupDone := startLocalAgentSessionCleanup(signalCtx, namespaces, openCodeHost)
 	var tunnelService *tunnel.Service
 	var resourceService *resource.Service
 	var cloudReporter *cloudreport.Reporter
@@ -302,7 +296,7 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	serverOpts = append(serverOpts, serviceCtx.servedNamespaces(namespaces)...)
 	// The server is listed before its cache opens any store, so a delete
 	// never misses it.
-	unregister, err := serviceCtx.registerServer(serviceCtx, namespaces)
+	unregister, err := serviceCtx.registerServer(serviceCtx)
 	if err != nil {
 		return err
 	}
@@ -367,7 +361,6 @@ const localCleanupWorkerID = "local"
 
 func startLocalAgentSessionCleanup(
 	ctx context.Context,
-	persistence Persistence,
 	namespaces *persisfile.NamespaceStoreCache,
 	host *opencodehost.Host,
 ) (context.CancelFunc, <-chan struct{}) {
@@ -385,27 +378,20 @@ func startLocalAgentSessionCleanup(
 	}
 	go func() {
 		defer close(done)
-		runLocalAgentSessionCleanup(cleanupCtx, persistence, namespaces, deleteSession)
+		runLocalAgentSessionCleanup(cleanupCtx, namespaces, deleteSession)
 	}()
 	return cancel, done
 }
 
 // runLocalAgentSessionCleanup deletes the managed agent sessions of removed
-// runs until ctx is cancelled. With a cache, each live namespace the cache
-// holds stores for gets a loop that drains the namespace's cleanup queue and
-// checks runs in its own and its library's repositories. With a nil cache,
-// as while namespaces are off, it drains persistence's queue against
-// persistence's run repository.
+// runs until ctx is cancelled. Each live namespace the cache holds stores for
+// gets a loop that drains the namespace's cleanup queue and checks runs in
+// its own and its library's repositories.
 func runLocalAgentSessionCleanup(
 	ctx context.Context,
-	persistence Persistence,
 	namespaces *persisfile.NamespaceStoreCache,
 	deleteSession agentsession.SessionDeleter,
 ) {
-	if namespaces == nil {
-		agentsession.RunCleanupLoop(ctx, localCleanupWorkerID, persistence.AgentSessionCleanupQueue, persistence.DAGRunRepository, deleteSession)
-		return
-	}
 	loops := &namespaceCleanupLoops{ctx: ctx, cache: namespaces, deleteSession: deleteSession, running: map[string]localCleanupLoop{}}
 	namespaces.OnChange(loops.follow)
 	<-ctx.Done()
@@ -554,9 +540,8 @@ func cloudReportSettingsFile(cfg *config.Config) string {
 // Dagu Cloud go and how busy the machine is, as resources samples it. When
 // cloud.report is off, it only tells Dagu Console that the server no longer
 // reports, if it reported before. Reports carry the audit level, and what
-// waits to be sent while an audit shipper runs. While namespaces are on, the
-// reports cover every namespace in namespaces. It returns nil when monitoring
-// is nil.
+// waits to be sent while an audit shipper runs. The reports cover every
+// namespace in namespaces. It returns nil when monitoring is nil.
 func startCloudReport(ctx *Context, monitoring *cloudreport.Monitoring, access *cloudaccess.Service, resources *resource.Service,
 	audit cloudreport.Audit, namespaces *persisfile.NamespaceStoreCache) *cloudreport.Reporter {
 	if monitoring == nil {
@@ -573,7 +558,7 @@ func startCloudReport(ctx *Context, monitoring *cloudreport.Monitoring, access *
 	scheduler := cloudreport.Scheduler{State: ctx.Persistence.SchedulerStateStore, Pause: ctx.Persistence.SchedulerPauseStore}
 	return cloudreport.Start(ctx, ctx.LicenseManager.CloudCredentials, ctx.Persistence.ServiceRegistry, cloudReportEvents(ctx),
 		cloudReportNamespaces(ctx, namespaces), scheduler,
-		cloudReportQueues(ctx, namespaces), cloudReportWorkers(ctx), monitoring, remote, sampled, audit, ctx.LicenseManager.Refresh)
+		cloudReportQueues(ctx), cloudReportWorkers(ctx), monitoring, remote, sampled, audit, ctx.LicenseManager.Refresh)
 }
 
 // cloudAuditLeaseStaleThreshold outlasts the longest pause between the audit
@@ -658,10 +643,10 @@ func closedOnce() (<-chan struct{}, func()) {
 
 // cloudReportQueues reads the server's queues for reports: what waits and
 // runs in each, on the server and on distributed workers, and how many may
-// run at once. A queue store that cannot sum up its queues leaves them out.
-// While namespaces are on, the store holds the queues config.yaml defines,
-// and each namespace's own queues come with the namespace.
-func cloudReportQueues(ctx *Context, namespaces *persisfile.NamespaceStoreCache) cloudreport.Queues {
+// run at once. Without the server's queue store, reports carry no queues.
+// The store holds the queues config.yaml defines, and each namespace's own
+// queues come with the namespace.
+func cloudReportQueues(ctx *Context) cloudreport.Queues {
 	capacity := func(name string) int {
 		// A DAG's own queue runs one at a time; a global queue as
 		// configured.
@@ -670,32 +655,19 @@ func cloudReportQueues(ctx *Context, namespaces *persisfile.NamespaceStoreCache)
 		}
 		return 1
 	}
-	if namespaces != nil {
-		if ctx.serverStores == nil || ctx.serverStores.QueueStore == nil {
-			return cloudreport.Queues{}
-		}
-		return cloudreport.Queues{
-			Store:    ctx.serverStores.QueueStore,
-			Leases:   ctx.Persistence.DAGRunLeaseStore,
-			Capacity: capacity,
-			Shared:   sharedQueueNames(ctx.Config),
-		}
-	}
-	store, ok := ctx.Persistence.QueueStore.(cloudreport.QueueStore)
-	if !ok {
+	if ctx.serverStores == nil || ctx.serverStores.QueueStore == nil {
 		return cloudreport.Queues{}
 	}
 	return cloudreport.Queues{
-		Store:    store,
-		Procs:    ctx.Persistence.ProcRepository,
+		Store:    ctx.serverStores.QueueStore,
 		Leases:   ctx.Persistence.DAGRunLeaseStore,
-		Runs:     ctx.Persistence.DAGRunRepository,
 		Capacity: capacity,
+		Shared:   sharedQueueNames(ctx.Config),
 	}
 }
 
 // sharedQueueNames names the queues config.yaml defines, which every
-// namespace shares while namespaces are on.
+// namespace shares.
 func sharedQueueNames(cfg *config.Config) []string {
 	if !cfg.Queues.Enabled {
 		return nil
@@ -816,13 +788,7 @@ func cloudReportEvents(ctx *Context) cloudreport.Events {
 		State:         filemonitor.NewStateStore(stateFile),
 		Stale:         filemonitor.NewStateStore(stateFile + ".stale"),
 		Lease:         cloudReportLease(ctx.Config),
-		Statuses:      ctx.Persistence.DAGRunRepository,
-		Runs:          ctx.Persistence.DAGRunRepository,
-		Services: &cloudReportServices{
-			dags: ctx.Persistence.DAGRepository, runs: ctx.Persistence.DAGRunRepository, history: ctx.DAGRunMgr,
-			backoff: ctx.Persistence.RestartBackoffStore, pause: ctx.Persistence.SchedulerPauseStore,
-		},
-		RunKeySet: ctx.Config.Cloud.RunKey != "",
+		RunKeySet:     ctx.Config.Cloud.RunKey != "",
 	}
 }
 

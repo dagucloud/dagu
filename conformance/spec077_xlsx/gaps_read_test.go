@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
-	"github.com/dagucloud/dagu/v2/internal/test/xlsxtest"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+	"github.com/dagucloud/dagu/v3/internal/test/xlsxtest"
 	"github.com/stretchr/testify/require"
 	"github.com/xuri/excelize/v2"
 )

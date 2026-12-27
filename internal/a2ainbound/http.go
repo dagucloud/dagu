@@ -14,9 +14,9 @@ import (
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
-	"github.com/dagucloud/dagu/v2/internal/a2apub"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/a2apub"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -33,8 +33,7 @@ const writeSlack = 15 * time.Second
 // namespace, or no namespace for the default one.
 type Server struct {
 	Namespaces Namespaces
-	// AgentURL returns the absolute JSON-RPC URL of an agent of a namespace,
-	// namespace being "" while namespaces are off.
+	// AgentURL returns the absolute JSON-RPC URL of an agent of a namespace.
 	AgentURL func(namespace, id string) string
 	MaxWait  time.Duration
 

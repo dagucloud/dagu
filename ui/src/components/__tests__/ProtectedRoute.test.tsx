@@ -3,7 +3,7 @@
 
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NamespaceState, UserRole } from '@/api/v1/schema';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import {
@@ -12,11 +12,13 @@ import {
 } from '@/contexts/NamespaceContext';
 import { ProtectedRoute } from '../ProtectedRoute';
 
+const auth = vi.hoisted(() => ({ isAuthenticated: true }));
+
 // A server-wide viewer who is developer in payments only.
 vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/contexts/AuthContext')>()),
   useAuth: () => ({
-    isAuthenticated: true,
+    isAuthenticated: auth.isAuthenticated,
     isLoading: false,
     setupRequired: false,
     user: { id: 'u1', username: 'alice', role: UserRole.viewer },
@@ -32,7 +34,6 @@ function namespaces(namespace: string): NamespaceContextValue {
     role,
   });
   return {
-    enabled: true,
     namespaces: [
       entry('payments', UserRole.developer),
       entry('infra', UserRole.viewer),
@@ -52,6 +53,7 @@ function renderAt(namespace: string, namespaceScoped: boolean): void {
         <MemoryRouter initialEntries={['/base-config']}>
           <Routes>
             <Route path="/" element={<h1>Home</h1>} />
+            <Route path="/login" element={<h1>Sign in</h1>} />
             <Route
               path="/base-config"
               element={
@@ -71,6 +73,11 @@ function renderAt(namespace: string, namespaceScoped: boolean): void {
 }
 
 describe('ProtectedRoute', () => {
+  afterEach(() => {
+    auth.isAuthenticated = true;
+    vi.unstubAllGlobals();
+  });
+
   it('opens a namespace page by the role in the selected namespace', () => {
     renderAt('payments', true);
     expect(screen.getByRole('heading', { name: 'Base config' })).toBeVisible();
@@ -84,5 +91,28 @@ describe('ProtectedRoute', () => {
   it('checks the server-wide role for a page of the whole server', () => {
     renderAt('payments', false);
     expect(screen.getByRole('heading', { name: 'Home' })).toBeVisible();
+  });
+
+  it('sends a user who is not signed in to the sign-in page', () => {
+    auth.isAuthenticated = false;
+    renderAt('payments', true);
+    expect(screen.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  });
+
+  // An update replaces Dagu as the page loads. The app signs the user in, and
+  // its window refuses passwords.
+  it('reloads a page of Dagu Desktop that lost Dagu', () => {
+    auth.isAuthenticated = false;
+    const reload = vi.fn();
+    vi.stubGlobal('location', { origin: window.location.origin, reload });
+    vi.stubGlobal('daguDesktop', {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+    });
+
+    renderAt('payments', true);
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
   });
 });

@@ -8,12 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/browserhost"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
 )
 
 // startBrowserReaper closes browsers that browser steps left open for input
@@ -30,15 +30,12 @@ func startBrowserReaper(ctx context.Context, dataDir string, runs func(name stri
 // its library DAGs when library is set: defaults for the default namespace's
 // own runs and for a record that names none, and the stores that namespaces
 // holds for any other. It returns nil for a namespace whose stores namespaces
-// does not hold; namespaces is nil while namespaces are off.
+// does not hold.
 func runRepositoryOf(defaults *persis.DAGRunRepository, namespaces *file.NamespaceStoreCache) func(string, bool) *persis.DAGRunRepository {
 	return func(name string, library bool) *persis.DAGRunRepository {
 		isDefault := name == "" || strings.EqualFold(name, namespace.DefaultName)
 		if isDefault && !library {
 			return defaults
-		}
-		if namespaces == nil {
-			return nil
 		}
 		stores := namespaces.Default()
 		if !isDefault {

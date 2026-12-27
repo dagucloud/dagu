@@ -16,16 +16,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/pagination"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	filewiki "github.com/dagucloud/dagu/v2/internal/persis/file/wiki"
-	"github.com/dagucloud/dagu/v2/internal/textsearch"
-	"github.com/dagucloud/dagu/v2/internal/wiki"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	filewiki "github.com/dagucloud/dagu/v3/internal/persis/file/wiki"
+	"github.com/dagucloud/dagu/v3/internal/textsearch"
+	"github.com/dagucloud/dagu/v3/internal/wiki"
 )
 
 const (
@@ -41,7 +41,7 @@ const (
 	migratedWikiCheckInterval = 5 * time.Second
 )
 
-// namespaceWikis opens the wiki of each namespace while namespaces are on:
+// namespaceWikis opens the wiki of each namespace:
 //
 //	default namespace   the default wiki directory, less <wiki>/X/ of each
 //	                  namespace X that migration made

@@ -13,8 +13,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
 )
 
 // Version is the release of gVisor that this release of Dagu runs.
@@ -52,7 +52,7 @@ var gvisorFiles = map[string][]File{
 // initSHA256 is the digest of the init of this release in hex. The build
 // that makes the init sets it:
 //
-//	-ldflags "-X github.com/dagucloud/dagu/v2/internal/sandbox/gvisor.initSHA256=<digest>"
+//	-ldflags "-X github.com/dagucloud/dagu/v3/internal/sandbox/gvisor.initSHA256=<digest>"
 var initSHA256 string
 
 // GVisorFiles returns the files of the gVisor release that Dagu runs on

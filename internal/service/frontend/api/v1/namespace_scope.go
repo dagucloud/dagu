@@ -14,14 +14,14 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	authservice "github.com/dagucloud/dagu/v3/internal/service/auth"
+	"github.com/dagucloud/dagu/v3/internal/service/namespaceaccess"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/go-chi/chi/v5"
 )
@@ -39,7 +39,7 @@ const (
 	libraryParam = "library"
 )
 
-// While namespaces are on, a request reaches the API of the namespace it names:
+// A request reaches the API of the namespace it names:
 //
 //	request ──▶ dispatch: names a namespace?
 //	              no  ──▶ default namespace's API; an operation that takes
@@ -77,12 +77,12 @@ func namespaceScopeFrom(ctx context.Context) (namespaceaccess.Access, bool) {
 	return access, ok
 }
 
-// WithNamespaceAPIs sets what serves the DAGs and runs of each namespace while
-// namespaces are on. namespaces holds the namespaces a request may name. lookup
-// returns the API of a registered namespace, the default one included, dags
-// returns its DAG store, and library returns the API of the library DAGs
-// that run in it. Each reports false while the namespace's stores are not
-// open, as while the namespace is being deleted.
+// WithNamespaceAPIs sets what serves the DAGs and runs of each namespace.
+// namespaces holds the namespaces a request may name. lookup returns the API of
+// a registered namespace, the default one included, dags returns its DAG
+// store, and library returns the API of the library DAGs that run in it.
+// Each reports false while the namespace's stores are not open, as while the
+// namespace is being deleted.
 func WithNamespaceAPIs(
 	namespaces namespace.Registry,
 	lookup func(namespace.Namespace) (*API, bool),
@@ -432,17 +432,14 @@ func (a *API) dagNotFoundInNamespaceBy(ctx context.Context, name string, err err
 // a namespace's settings it needs did not open.
 var errNamespaceSettingsUnreadable = errors.New("the namespace's settings cannot be read")
 
-// checkNamespaces calls check with the API of each registered namespace while
-// namespaces are on, the default namespace's included, under strict reads. It
-// returns the first error that wraps inUse, naming its namespace. Any other
-// failure, as a record or a namespace's settings that cannot be read, fails
-// the check with 503 naming the namespace, since the check cannot tell that
-// the namespace does not use what it checks. A namespace being deleted counts,
-// since a refused delete keeps its settings.
+// checkNamespaces calls check with the API of each registered namespace, the
+// default namespace's included, under strict reads. It returns the first
+// error that wraps inUse, naming its namespace. Any other failure, as a
+// record or a namespace's settings that cannot be read, fails the check with
+// 503 naming the namespace, since the check cannot tell that the namespace does
+// not use what it checks. A namespace being deleted counts, since a refused
+// delete keeps its settings.
 func (a *API) checkNamespaces(ctx context.Context, inUse error, check func(context.Context, *API) error) error {
-	if a.namespaceRequests == nil || a.namespaceAPIs == nil {
-		return nil
-	}
 	ctx = persis.WithStrictReads(ctx)
 	// Every namespace counts, whatever the caller's role in it.
 	namespaces, err := a.namespaceRequests.List(ctx, &auth.User{Role: auth.RoleAdmin})
@@ -505,9 +502,6 @@ func (a *API) dagWebhooks(ctx context.Context) (dagWebhookStore, error) {
 			return nil, nil
 		}
 		return serviceWebhooks{a.authService}, nil
-	}
-	if a.webhookNamespaces == nil {
-		return nil, nil
 	}
 	target, err := a.webhookNamespaces.Get(ctx, a.dagRunMgr.Namespace())
 	if err != nil {

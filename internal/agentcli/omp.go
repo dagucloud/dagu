@@ -3,7 +3,7 @@
 
 package agentcli
 
-import "github.com/dagucloud/dagu/v2/internal/ir"
+import "github.com/dagucloud/dagu/v3/internal/ir"
 
 // Oh My Pi reads the prompt from stdin in print mode, keeping options and
 // file arguments out of the prompt even when it starts with "-" or "@".

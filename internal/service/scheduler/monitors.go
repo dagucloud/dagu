@@ -7,14 +7,14 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
-	incidentservice "github.com/dagucloud/dagu/v2/internal/service/incident"
-	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	notificationmodel "github.com/dagucloud/dagu/v3/internal/notification"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/service/chatbridge"
+	incidentservice "github.com/dagucloud/dagu/v3/internal/service/incident"
+	notificationservice "github.com/dagucloud/dagu/v3/internal/service/notification"
 )
 
 func newNotificationMonitor(cfg *config.Config, deps Dependencies, namespaceName string, displayName func() string) *chatbridge.NotificationMonitor {
@@ -48,7 +48,6 @@ func newNotificationService(
 ) *notificationservice.Service {
 	base := []notificationservice.Option{
 		notificationservice.WithPublicURL(cfg.Server.PublicURL),
-		notificationservice.WithNamespacesEnabled(cfg.NamespacesEnabled),
 	}
 	// Command channels run shell commands, so they need the same server
 	// permissions as writing and running DAGs.
@@ -76,7 +75,6 @@ func newIncidentMonitor(cfg *config.Config, deps Dependencies, namespaceID, name
 			return license.HasActiveLicense(checker)
 		}),
 		incidentservice.WithPublicURL(cfg.Server.PublicURL),
-		incidentservice.WithNamespacesEnabled(cfg.NamespacesEnabled),
 		incidentservice.WithNamespace(namespaceID, namespaceName),
 	)
 	monitorConfig := chatbridge.DefaultNotificationMonitorConfig()

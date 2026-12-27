@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 func TestSSHCredentialInheritance(t *testing.T) {
@@ -96,8 +96,8 @@ ssh:
 	}
 }
 
-// A workspace base config is merged into the global one as raw maps before
-// either is built, so its credentials must replace the global ones whole.
+// A later base config is merged into an earlier one as raw maps before
+// either is built, so its credentials must replace the earlier ones whole.
 func TestSSHCredentialInheritanceAcrossBaseConfigs(t *testing.T) {
 	t.Parallel()
 
@@ -124,15 +124,12 @@ ssh:
 `), 0600))
 	dagPath := filepath.Join(root, "dag.yaml")
 	require.NoError(t, os.WriteFile(dagPath, []byte(`
-labels:
-  - workspace=ops
 steps:
   - run: "true"
 `), 0600))
 
 	dag, err := spec.Load(context.Background(), dagPath,
-		spec.WithBaseConfig(globalBase),
-		spec.WithWorkspaceBaseConfigDir(workspaceDir),
+		spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceDir, "ops", "base.yaml")),
 	)
 	require.NoError(t, err)
 

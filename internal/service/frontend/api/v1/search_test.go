@@ -9,13 +9,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	apigen "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	apigen "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -153,48 +153,6 @@ steps:
 	secondPage := secondResp.(apigen.SearchDagMatches200JSONResponse)
 	assert.Len(t, secondPage.Matches, 1)
 	assert.False(t, secondPage.HasMore)
-}
-
-func TestSearchDagMatchesUsesWorkspaceFromFeedCursor(t *testing.T) {
-	t.Parallel()
-
-	setup := newSearchTestSetup(t)
-	mustCreateDAG(t, setup, "ops-heavy", `name: ops-heavy
-labels:
-  - workspace=ops
-steps:
-  - run: echo "needle."
-  - run: echo "needle."
-  - run: echo "needle."`)
-
-	workspace := apigen.Workspace("ops")
-	feedResp, err := setup.api.SearchDAGFeed(adminCtx(), apigen.SearchDAGFeedRequestObject{
-		Params: apigen.SearchDAGFeedParams{
-			Q:         "needle.",
-			Workspace: &workspace,
-		},
-	})
-	require.NoError(t, err)
-
-	feedPage := feedResp.(apigen.SearchDAGFeed200JSONResponse)
-	require.Len(t, feedPage.Results, 1)
-	require.NotNil(t, feedPage.Results[0].NextMatchesCursor)
-
-	limit := apigen.SearchMatchLimit(2)
-	matchesResp, err := setup.api.SearchDagMatches(adminCtx(), apigen.SearchDagMatchesRequestObject{
-		FileName: "ops-heavy",
-		Params: apigen.SearchDagMatchesParams{
-			Q:         "needle.",
-			Limit:     &limit,
-			Cursor:    feedPage.Results[0].NextMatchesCursor,
-			Workspace: &workspace,
-		},
-	})
-	require.NoError(t, err)
-
-	matchesPage := matchesResp.(apigen.SearchDagMatches200JSONResponse)
-	assert.Len(t, matchesPage.Matches, 2)
-	assert.False(t, matchesPage.HasMore)
 }
 
 func TestSearchInvalidCursor(t *testing.T) {

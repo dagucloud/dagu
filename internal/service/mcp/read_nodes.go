@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	daguapi "github.com/dagucloud/dagu/v2/api/v1"
+	daguapi "github.com/dagucloud/dagu/v3/api/v1"
 )
 
 // listNodes returns one page of the inventory nodes a validated nodes query

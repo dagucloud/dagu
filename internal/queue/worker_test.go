@@ -13,14 +13,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // Only a worker that still sends heartbeats, can run the DAG, and is not in
@@ -105,7 +105,7 @@ func TestNamespaceRunNeedsNamespaceWorker(t *testing.T) {
 
 	assert.Equal(t, queue.NoNamespaceWorker, shortfall(true))
 	conditions := queue.NoNamespaceWorker.Conditions(dag.WorkerSelector, now)
-	assert.Contains(t, conditions[0].Message, "Upgrade the matching workers and turn namespaces on")
+	assert.Contains(t, conditions[0].Message, "Upgrade the matching workers.")
 	assert.Equal(t, queue.NoShortfall, shortfall(false), "a default-namespace run takes the older worker")
 
 	older.Namespaces = true
@@ -119,6 +119,7 @@ func TestRefusedShortfallOfNamespaceRefusal(t *testing.T) {
 	t.Parallel()
 
 	for _, refusal := range []string{
+		"no workers match the required selector: the run belongs to another namespace than the default one, and no matching worker supports namespaces",
 		"no workers match the required selector: the run belongs to another namespace than the default one, and no matching worker has namespaces on",
 		"no workers match the required selector: the run belongs to another project than the default one, and no matching worker has projects on",
 	} {

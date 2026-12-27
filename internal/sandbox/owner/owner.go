@@ -27,12 +27,12 @@ import (
 
 	"github.com/gofrs/flock"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/egress"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/platform"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/egress"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/image"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/ownerwire"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/platform"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
 )
 
 // idleTimeout is how long a sandbox stays idle before its owner stops it. An
@@ -535,7 +535,7 @@ func (o *owner) advance() {
 			continue
 		}
 		if o.record == nil {
-			disk, err := o.spaceFor(l, lim)
+			disk, err := o.spaceFor(lim)
 			if err != nil {
 				o.refuse(l, err)
 				continue
@@ -612,7 +612,7 @@ func (o *owner) wanted(l *lease) (storage.Settings, error) {
 	case o.record == nil:
 		want.Image = cmp.Or(want.Image, d.Image)
 	case want.Image != "" && want.Image != o.record.Image:
-		return storage.Settings{}, o.otherImage(l, want.Image)
+		return storage.Settings{}, o.otherImage(want.Image)
 	case l.req.Shell && o.record.Settings != nil:
 		deny := want.Deny
 		want = *o.record.Settings
@@ -626,10 +626,10 @@ func (o *owner) wanted(l *lease) (storage.Settings, error) {
 	return want.WithSizes(sizes), nil
 }
 
-// otherImage is the error of the lease l of the image want, which the
-// sandbox was not made from. It names the command that deletes the sandbox.
-func (o *owner) otherImage(l *lease, want string) error {
-	rm := storage.RmCommand(o.cfg.Namespace, l.req.Namespaces) + " " + o.cfg.Name
+// otherImage is the error of a lease of the image want, which the sandbox was
+// not made from. It names the command that deletes the sandbox.
+func (o *owner) otherImage(want string) error {
+	rm := storage.RmCommand(o.cfg.Namespace) + " " + o.cfg.Name
 	return fmt.Errorf("the sandbox %s was made from the image %s, not %s. Dagu does not replace a sandbox for another image; %q deletes it, and the next step makes it from its own image",
 		o.cfg.Name, o.record.Image, want, rm)
 }
@@ -669,13 +669,13 @@ func restartNote(l *lease) string {
 	return fmt.Sprintf("Dagu restarts the sandbox with %s, and keeps its files.", with)
 }
 
-// spaceFor returns the space of the host under lim, the limits of l.
-func (o *owner) spaceFor(l *lease, lim storage.Limits) (storage.Space, error) {
+// spaceFor returns the space of the host under lim, the limits of a lease.
+func (o *owner) spaceFor(lim storage.Limits) (storage.Space, error) {
 	images, err := image.Open(o.cfg.Images, lim.MaxDisk)
 	if err != nil {
 		return storage.Space{}, err
 	}
-	return storage.Space{Host: o.cfg.Host, Images: images, Limits: lim, Namespace: o.cfg.Namespace, Namespaces: l.req.Namespaces}, nil
+	return storage.Space{Host: o.cfg.Host, Images: images, Limits: lim, Namespace: o.cfg.Namespace}, nil
 }
 
 // begin runs work as the task t outside the loop, with a context that ends

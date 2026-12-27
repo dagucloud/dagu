@@ -18,20 +18,20 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/test"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/sock"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/proc"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/test"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 // workersClient is a coordinator that lists fixed workers.
@@ -482,12 +482,15 @@ func TestRestartStopWorkerRetryReplaced(t *testing.T) {
 func TestRestartStopRetryBeingAdmitted(t *testing.T) {
 	t.Parallel()
 
-	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.NamespacesEnabled = false }))
+	th := test.Setup(t)
 	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
 	const runID = "retry-admitted"
 	// The run that admits the retry is another process, with a lock of its
 	// own on the same process group.
-	admitter := file.NewProcRepository(th.Config)
+	stores, err := file.NewNamespaceStores(th.Context, th.Config, file.NewServerStores(th.Config),
+		namespace.Namespace{Name: namespace.DefaultName}, file.NamespaceStoreOptions{})
+	require.NoError(t, err)
+	admitter := stores.ProcRepository
 	// A run that started a minute ago is past the startup grace of a repair.
 	startedAt := time.Now().Add(-time.Minute)
 	stopped := writeAttempt(t, th, dag.DAG, runID, startedAt, false, ir.Running, 0, 0)

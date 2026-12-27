@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 )
 
 func TestCanonicalStaticResource(t *testing.T) {
@@ -111,7 +111,7 @@ func TestStaticConnectionValidate(t *testing.T) {
 	t.Parallel()
 	valid := func() *connection.Connection {
 		return &connection.Connection{
-			Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+			Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 			Resource: "https://docs.example.com", Holder: connection.HolderLocal,
 		}
 	}

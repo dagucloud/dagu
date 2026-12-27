@@ -11,7 +11,7 @@ import (
 	"log"
 	"net"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/wire"
 )
 
 // services are the ports of 127.0.0.1 in the sandbox at which a command

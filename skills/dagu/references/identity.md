@@ -77,7 +77,7 @@ steps:
 | `scope` | `sub` | Who can use a target that trusts it |
 | --- | --- | --- |
 | `dag` | `server:<server-id>:namespace:<namespace>:dag:<path>` | One DAG file |
-| `namespace` | `server:<server-id>:namespace:<namespace>` | Every DAG of one namespace, or of one workspace while namespaces are off |
+| `namespace` | `server:<server-id>:namespace:<namespace>` | Every DAG of one namespace |
 | `server` | `server:<server-id>` | Every DAG of the server |
 
 - `<path>` is the path of the file in the DAG directory without `.yaml`, such as `etl/daily`. Moving or renaming the file changes the `sub`, so set up the trust again.

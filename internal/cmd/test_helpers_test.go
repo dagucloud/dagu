@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
@@ -88,7 +88,7 @@ func assertSecondInterruptTerminatesBlockedCleanup(t *testing.T, commandName, sh
 	}
 
 	th := test.SetupCommand(t, test.WithBuiltExecutable())
-	cleanupDir := filepath.Join(th.Config.Paths.DataDir, "agent-session-cleanups")
+	cleanupDir := filepath.Join(th.NamespacePaths.OtherStateDir, "agent-session-cleanups")
 	require.NoError(t, os.MkdirAll(cleanupDir, 0o750))
 	require.NoError(t, exec.Command("mkfifo", filepath.Join(cleanupDir, "blocked.json")).Run())
 

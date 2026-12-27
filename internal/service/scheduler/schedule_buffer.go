@@ -6,7 +6,7 @@ package scheduler
 import (
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // DefaultMaxBufferItems is the default maximum number of items a ScheduleBuffer

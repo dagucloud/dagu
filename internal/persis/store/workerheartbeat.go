@@ -11,8 +11,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 var _ dispatch.WorkerHeartbeatStore = (*WorkerHeartbeatStore)(nil)

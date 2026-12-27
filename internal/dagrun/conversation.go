@@ -9,7 +9,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // Errors of conversations.
@@ -118,12 +118,6 @@ type AttemptLiveness interface {
 	// AttemptAlive reports whether the attempt attemptID of dagRun, the
 	// root DAG-run root or one of its child DAG-runs, still runs.
 	AttemptAlive(ctx context.Context, root, dagRun ir.DAGRunRef, attemptID string) (bool, error)
-}
-
-// RunStatuses reads the latest status of a DAG-run, from which a turn of a
-// child DAG-run learns the workspace of its root DAG-run.
-type RunStatuses interface {
-	GetSavedStatus(ctx context.Context, dagRun ir.DAGRunRef) (*ir.DAGRunStatus, error)
 }
 
 // KeepTurnRequest describes the turn to keep.

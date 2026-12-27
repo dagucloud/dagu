@@ -106,7 +106,7 @@ vi.mock('@/hooks/useDAGRunSSE', () => ({
   }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanExecuteForWorkspace: () => true,
+  useCanExecute: () => true,
 }));
 vi.mock('@/pages/connections/shared', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -2115,7 +2115,6 @@ describe.skipIf(realSchema === null)('VisualEditor AI slots', () => {
 
   const connections = (revision: number): EditorConnections => ({
     state: 'ready',
-    workspace: 'ops',
     dag: 'example',
     choicesRevision: revision,
     list: [],

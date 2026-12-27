@@ -10,8 +10,8 @@ import (
 	"regexp"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // outputNamePattern is the name a step output reference can address.

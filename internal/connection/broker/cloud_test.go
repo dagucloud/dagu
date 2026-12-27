@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cloudconn"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/cloudconn"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
 )
 
 // A cloud-held connection gets its token from Dagu Cloud, for one
@@ -214,7 +214,7 @@ func newCloudFixture(t *testing.T) (*fixture, *connection.Connection) {
 		t.Error("a cloud-held connection asked an OAuth token endpoint")
 	})
 	conn, err := f.store.Create(context.Background(), &connection.Connection{
-		Workspace:    "ops",
+		Namespace:    "ops",
 		Name:         "github-acme",
 		Provider:     connection.ProviderGitHub,
 		Holder:       connection.HolderCloud,

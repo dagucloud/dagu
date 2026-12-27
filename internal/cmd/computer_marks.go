@@ -6,7 +6,7 @@ package cmd
 import (
 	"os"
 
-	"github.com/dagucloud/dagu/v2/internal/desktop"
+	"github.com/dagucloud/dagu/v3/internal/desktop"
 	"github.com/spf13/cobra"
 )
 

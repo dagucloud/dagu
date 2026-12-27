@@ -16,13 +16,13 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/clicache"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/clicache"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
 )
 
 const (
@@ -147,7 +147,7 @@ func (s *Sandbox) NotSignedIn(cli *agentcli.CLI, binary string, in SignIn) strin
 func (s *Sandbox) signInCommand(cli string) string {
 	words := []string{"dagu", "sandbox", "sign-in"}
 	switch {
-	case !s.host.Namespaces || s.namespace.Name == namespace.DefaultName:
+	case s.namespace.Name == namespace.DefaultName:
 	case s.namespace.Remote:
 		// The registry of the host of the worker does not hold the
 		// namespace, so the command there knows it by its ID alone.

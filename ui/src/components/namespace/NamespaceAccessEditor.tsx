@@ -16,9 +16,8 @@ import { useI18n } from '@/i18n/I18nProvider';
 import type { Namespace } from '@/lib/namespace';
 
 type NamespaceGrant = components['schemas']['NamespaceGrant'];
-type WorkspaceAccess = components['schemas']['WorkspaceAccess'];
 
-/** The roles of a user or API key while namespaces are on. */
+/** The roles of a user or API key in namespaces. */
 export type NamespaceAccess = {
   /** The role in every namespace, or null for roles in single namespaces only. */
   role: UserRole | null;
@@ -45,24 +44,22 @@ function sortGrants(grants: NamespaceGrant[]): NamespaceGrant[] {
 }
 
 /**
- * The namespace access of a user or key as the API returns it. A key limited
- * to no workspace has no server-wide role.
+ * The namespace access of a user or key as the API returns it, which leaves
+ * the role out when there is no server-wide role.
  */
 export function namespaceAccessOf(
-  role: UserRole,
-  workspaceAccess?: WorkspaceAccess,
+  role?: UserRole,
   namespaceGrants?: NamespaceGrant[]
 ): NamespaceAccess {
-  const serverWide = !workspaceAccess || workspaceAccess.all;
   return {
-    role: serverWide ? role : null,
+    role: role ?? null,
     grants: sortGrants(namespaceGrants ?? []),
   };
 }
 
 type AccessFields = {
   role?: UserRole;
-  workspaceAccess?: WorkspaceAccess;
+  clearRole?: boolean;
   namespaceGrants?: NamespaceGrant[];
 };
 
@@ -73,24 +70,21 @@ function sameGrants(a: NamespaceGrant[], b: NamespaceGrant[]): boolean {
 /**
  * The fields of a create or update request that carry access, given the
  * access saved before for an update. Fields the edit leaves as saved are
- * left out, so a change made in the meantime stays, and so do the workspace
- * grants, which the editor does not show.
+ * left out, so a change made in the meantime stays.
  */
 export function namespaceAccessPayload(
   access: NamespaceAccess,
   saved?: {
-    role: UserRole;
-    workspaceAccess?: WorkspaceAccess;
+    role?: UserRole;
     namespaceGrants?: NamespaceGrant[];
   }
 ): AccessFields {
-  const before =
-    saved &&
-    namespaceAccessOf(saved.role, saved.workspaceAccess, saved.namespaceGrants);
+  const before = saved && namespaceAccessOf(saved.role, saved.namespaceGrants);
   const payload: AccessFields = {};
-  if (!before || access.role !== before.role) {
-    payload.role = access.role ?? UserRole.viewer;
-    payload.workspaceAccess = { all: access.role !== null, grants: [] };
+  if (access.role !== null) {
+    if (access.role !== before?.role) payload.role = access.role;
+  } else if (before && before.role !== null) {
+    payload.clearRole = true;
   }
   if (!before || !sameGrants(access.grants, before.grants)) {
     payload.namespaceGrants = access.grants;

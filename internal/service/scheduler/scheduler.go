@@ -16,39 +16,39 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/backfill"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/signalctx"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dagsettings"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/incident"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/notification"
-	"github.com/dagucloud/dagu/v2/internal/opencodehost"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
-	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/samples"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
-	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
-	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/backfill"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/signalctx"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dagsettings"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/incident"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/notification"
+	"github.com/dagucloud/dagu/v3/internal/opencodehost"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/proc"
+	"github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/publicwebhook"
+	queuedomain "github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/samples"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/service/chatbridge"
+	notificationservice "github.com/dagucloud/dagu/v3/internal/service/notification"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 )
 
 // State is what a scheduler does about the scheduler lock.
@@ -170,13 +170,14 @@ type Scheduler struct {
 	// events records the run events of the scheduler's namespace; nil when
 	// the event store is off.
 	events *eventstore.Service
-	// units runs the other namespaces' units; nil while namespaces are off.
+	// units runs the other namespaces' units; nil in a unit and without
+	// Dependencies.Namespaces.
 	units *namespaceUnits
 	// serverQueues admits the runs of every namespace to the queues defined
-	// in config.yaml; nil while namespaces are off, and in a unit.
+	// in config.yaml; nil in a unit and without Dependencies.ServerQueues.
 	serverQueues *serverQueues
 	// sharedQueues holds the queues defined in config.yaml, which every
-	// namespace shares; nil while namespaces are off.
+	// namespace shares; nil without Dependencies.ServerQueues.
 	sharedQueues *store.ServerQueueStore
 	// stopRetries, in a unit, closes when the units stop, which ends the
 	// retries of a unit that is still starting.
@@ -254,10 +255,10 @@ type Dependencies struct {
 	// Nodes reads the node a queued run is bound to, so a run bound to a
 	// worker node goes to that worker. Nil binds no queued run to a worker.
 	Nodes runtime.NodeSelector
-	// Namespaces, while namespaces are on, holds the stores of every registered
-	// namespace. The other dependencies are the default namespace's; the
-	// scheduler also schedules each other namespace, from the dependencies
-	// OpenNamespace returns for it. Nil schedules the default namespace alone.
+	// Namespaces holds the stores of every registered namespace. The other
+	// dependencies are the default namespace's; the scheduler also schedules
+	// each other namespace, from the dependencies OpenNamespace returns for it.
+	// Nil schedules the default namespace alone.
 	Namespaces    *persisfile.NamespaceStoreCache
 	OpenNamespace func(ctx context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores) (Dependencies, error)
 	// LibraryDAG reports whether a DAG file is a library DAG, which no
@@ -267,8 +268,8 @@ type Dependencies struct {
 	// namespace with no DAG directory is scheduled while such a file exists.
 	// Nil records none.
 	InPlace namespace.InPlaceRecords
-	// ServerQueues, while namespaces are on, holds the queues defined in
-	// config.yaml, whose runs the scheduler admits for every namespace.
+	// ServerQueues holds the queues defined in config.yaml, whose runs the
+	// scheduler admits for every namespace.
 	ServerQueues *store.ServerQueueStore
 }
 
@@ -321,7 +322,7 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, error) {
 	var profileResolver DAGProfileResolver
 	if deps.DAGSettingsStore != nil {
-		profileResolver = NewDAGProfileResolver(deps.DAGSettingsStore, deps.ProfileStore, cfg.NamespacesEnabled)
+		profileResolver = NewDAGProfileResolver(deps.DAGSettingsStore, deps.ProfileStore)
 	}
 	scheduler, err := newScheduler(
 		cfg,
@@ -459,7 +460,6 @@ func newScheduler(
 		cfg.DefaultExecMode,
 		sc.baseConfig,
 		WithDAGExecutorProfileResolver(profileResolver),
-		WithDAGExecutorWorkspaceBaseConfigDir(sc.workspaceBaseConfigDir),
 		withDAGExecutorBaseConfigFallback(sc.baseConfigFallback),
 	)
 	healthServer := NewHealthServer(cfg.Scheduler.Port)
@@ -503,7 +503,6 @@ func newScheduler(
 				sc.logDir,
 				sc.artifactDir,
 				sc.baseConfig,
-				sc.workspaceBaseConfigDir,
 				sc.dagsDir,
 				entry.DefinitionID,
 				dag,
@@ -1374,7 +1373,7 @@ func hasGlobalQueue(cfg *config.Config, sc scope) HasGlobalQueueFunc {
 		if !cfg.Queues.Enabled || len(cfg.Queues.Config) == 0 {
 			return false, nil
 		}
-		resolved, err := rehydrateExecutionDAG(ctx, dag, params, sc.baseConfig, sc.workspaceBaseConfigDir, sc.dagsDir)
+		resolved, err := rehydrateExecutionDAG(ctx, dag, params, sc.baseConfig, sc.dagsDir)
 		if err != nil {
 			return false, fmt.Errorf("resolve the queue of the run: %w", err)
 		}
@@ -1699,7 +1698,6 @@ func (s *Scheduler) enqueueFileRun(ctx context.Context, entry DAGEntry, runID, p
 		s.scope.logDir,
 		s.scope.artifactDir,
 		s.scope.baseConfig,
-		s.scope.workspaceBaseConfigDir,
 		s.scope.dagsDir,
 		entry.DefinitionID,
 		entry.DAG,

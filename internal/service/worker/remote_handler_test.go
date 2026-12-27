@@ -17,28 +17,28 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	dagruntime "github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator/subflow"
-	"github.com/dagucloud/dagu/v2/internal/service/worker/coordreport"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/test"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	dagruntime "github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator/subflow"
+	"github.com/dagucloud/dagu/v3/internal/service/worker/coordreport"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/test"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -918,27 +918,6 @@ func TestCreateAgentEnv(t *testing.T) {
 func TestLoadDAG(t *testing.T) {
 	t.Parallel()
 
-	t.Run("LegacyWorkspace", func(t *testing.T) {
-		t.Parallel()
-		baseDir := t.TempDir()
-		require.NoError(t, os.Mkdir(filepath.Join(baseDir, "ops"), 0750))
-		require.NoError(t, os.WriteFile(filepath.Join(baseDir, "ops", "base.yaml"), []byte("smtp:\n  host: ops.example\n"), 0600))
-		handler := &remoteTaskHandler{config: &config.Config{}}
-		loaded, err := handler.loadDAG(context.Background(), &coordinatorv1.Task{
-			Target: "child", Definition: "steps:\n  - run: echo child\n", BaseConfig: "{}",
-		})
-		require.NoError(t, err)
-		t.Cleanup(loaded.cleanup)
-		// Tasks predating workspace provenance still inherit it from their saved parent.
-		parent := &ir.DAG{YamlData: []byte("labels: [workspace=ops]"), LocalDAGs: map[string]*ir.DAG{"child": loaded.dag}}
-		refreshed, err := spec.RefreshBaseSMTP(parent, spec.WithWorkspaceBaseConfigDir(baseDir))
-		require.NoError(t, err)
-		child, err := spec.RebuildFromYAML(context.Background(), refreshed.LocalDAGs["child"])
-		require.NoError(t, err)
-		require.NotNil(t, child.SMTP)
-		assert.Equal(t, "ops.example", child.SMTP.Host)
-	})
-
 	t.Run("BaseSMTP", func(t *testing.T) {
 		t.Parallel()
 		basePath := filepath.Join(t.TempDir(), "base.yaml")
@@ -949,14 +928,12 @@ func TestLoadDAG(t *testing.T) {
 			{"{}\n", ""},
 			{"", "worker.example"},
 		} {
-			baseWorkspace := "ops"
 			loaded, err := handler.loadDAG(context.Background(), &coordinatorv1.Task{
 				Target: "child", Definition: "steps:\n  - run: echo hello\n",
-				BaseConfig: tc.base, BaseConfigWorkspace: &baseWorkspace,
+				BaseConfig: tc.base,
 			})
 			require.NoError(t, err)
 			t.Cleanup(loaded.cleanup)
-			assert.Equal(t, &baseWorkspace, loaded.dag.BaseConfigWorkspace)
 			if tc.host == "" {
 				assert.Nil(t, loaded.dag.SMTP)
 			} else {
@@ -2082,7 +2059,6 @@ steps:
     dependencies: input.txt
 `
 	definition := []byte(`name: root
-labels: [workspace=ops]
 steps:
   - name: root-step
     run: echo root
@@ -2120,15 +2096,6 @@ steps:
 	require.Len(t, loaded.dag.Steps, 1)
 	assert.Equal(t, "child-step", loaded.dag.Steps[0].Name)
 	assert.Equal(t, []string{"REGION=osaka"}, loaded.dag.Params)
-	baseDir := t.TempDir()
-	require.NoError(t, os.Mkdir(filepath.Join(baseDir, "ops"), 0750))
-	require.NoError(t, os.WriteFile(filepath.Join(baseDir, "ops", "base.yaml"), []byte("smtp:\n  host: ops.example\n"), 0600))
-	refreshed, err := spec.RefreshBaseSMTP(loaded.dag, spec.WithWorkspaceBaseConfigDir(baseDir))
-	require.NoError(t, err)
-	refreshed, err = spec.RebuildFromYAML(context.Background(), refreshed)
-	require.NoError(t, err)
-	require.NotNil(t, refreshed.SMTP)
-	assert.Equal(t, "ops.example", refreshed.SMTP.Host)
 }
 
 func TestLoadDAG_CleanupErrorLogged(t *testing.T) {

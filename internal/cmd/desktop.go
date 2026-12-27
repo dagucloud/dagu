@@ -11,13 +11,13 @@ import (
 	"os"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
-	"github.com/dagucloud/dagu/v2/internal/cmn/desktop"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v3/internal/cmn/desktop"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
 	"github.com/spf13/cobra"
 )
 
@@ -181,7 +181,7 @@ func newDesktopReport(ctx context.Context, cfg *config.Config, env config.Profil
 	return &desktopReport{
 		ProfileID:             string(profileID),
 		ConfigFile:            configFile,
-		Paths:                 config.ProfilePaths(cfg.Paths, cfg.NamespacesEnabled),
+		Paths:                 config.ProfilePaths(cfg.Paths),
 		BasePath:              basePath,
 		APIPath:               apiPath,
 		Kept:                  env.Kept,

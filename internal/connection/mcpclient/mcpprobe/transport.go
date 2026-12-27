@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 )
 
 // errOtherURL refuses a request to a URL other than the stored resource.

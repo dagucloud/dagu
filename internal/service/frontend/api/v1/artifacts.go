@@ -10,19 +10,16 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 // ListArtifacts implements api.StrictServerInterface.
 func (a *API) ListArtifacts(
 	ctx context.Context, request api.ListArtifactsRequestObject,
 ) (api.ListArtifactsResponseObject, error) {
-	workspaceFilter, err := a.workspaceFilterForParams(ctx, request.Params.Workspace)
-	if err != nil {
-		return nil, err
-	}
+	workspaceFilter := a.workspaceFilterForContext(ctx)
 
 	query := persis.ArtifactQuery{WorkspaceFilter: workspaceFilter}
 	if request.Params.Name != nil {

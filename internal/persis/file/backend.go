@@ -14,9 +14,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 // Backend maps logical control-plane collections to the released file layout.
@@ -54,7 +54,7 @@ func SchedulerProcessDir(paths config.PathsConfig) string {
 }
 
 // SharedQueueDir returns the file-backend directory for the queues defined
-// in config.yaml, which every namespace shares while namespaces are on.
+// in config.yaml, which every namespace shares.
 func SharedQueueDir(paths config.PathsConfig) string {
 	return filepath.Join(paths.DataDir, "server", "queues")
 }
@@ -124,8 +124,7 @@ func serverCollectionSpecs(paths config.PathsConfig) map[string]collectionSpec {
 		},
 		persis.CollectionOAuthApps:      {dir: filepath.Join(paths.DataDir, "oauth-apps"), indented: true},
 		persis.CollectionPublicWebhooks: {dir: filepath.Join(paths.DataDir, "public-webhooks"), indented: true},
-		// The queues defined in config.yaml, which every namespace shares
-		// while namespaces are on.
+		// The queues defined in config.yaml, which every namespace shares.
 		persis.CollectionQueue:            {dir: SharedQueueDir(paths)},
 		persis.CollectionRemoteNodes:      {dir: paths.RemoteNodesDir, indented: true},
 		persis.CollectionSchedulerProcess: {dir: SchedulerProcessDir(paths), idPrefixes: schedulerProcessIDPrefixes, indented: true},

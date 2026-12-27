@@ -7,7 +7,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 

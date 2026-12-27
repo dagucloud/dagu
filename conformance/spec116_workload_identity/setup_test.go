@@ -37,7 +37,7 @@ identity:
 secrets:
   - {name: DB_PASSWORD, provider: vault, key: kv/data/db/password}
 `, v.url, v.caCert)
-	s.writeDAG(t, "daily.yaml", "workspace=ops", uses)
+	s.writeDAG(t, "daily.yaml", "", uses)
 	s.writeDAG(t, "weekly.yml", "", uses)
 	s.start(t)
 
@@ -45,7 +45,7 @@ secrets:
 	setup.ExpectExitCode(0)
 	setup.ExpectStderrContains(s.issuer, v.url, "dagu identity test daily")
 	subject := subjectIn(t, setup.Stderr())
-	assert.True(t, strings.HasSuffix(subject, ":namespace:ops:dag:daily"), subject)
+	assert.True(t, strings.HasSuffix(subject, ":namespace:default:dag:daily"), subject)
 	expectStdout(t, setup, "vault write", subject, s.issuer, "BEGIN PUBLIC KEY", "one trust domain")
 	assert.NotContains(t, setup.Stdout(), "PRIVATE")
 
@@ -107,11 +107,11 @@ func TestSetupNames(t *testing.T) {
 	s.runner.RunWithEnv(elsewhere, "identity", "test", "daily", "--identity=inventory", "--context=plant").ExpectExitCode(0)
 
 	for want, args := range map[string][]string{
-		role + " or inventory":                           {"daily"},
-		"names no identity":                              {"plain"},
-		"There is no DAG nightly":                        {"nightly"},
-		"dagu identity setup <dag> --identity inventory": {"--identity", "inventory"},
-		"'dagu identity setup daily.yaml'":               {"./dags/daily.yaml"},
+		role + " or inventory":                                 {"daily"},
+		"names no identity":                                    {"plain"},
+		"There is no DAG nightly":                              {"nightly"},
+		"dagu identity setup <dag> --identity inventory":       {"--identity", "inventory"},
+		"'dagu identity setup daily.yaml --namespace default'": {"./dags/daily.yaml"},
 	} {
 		refused := s.identity(append([]string{"setup"}, args...)...)
 		refused.ExpectNonZeroExitCode()

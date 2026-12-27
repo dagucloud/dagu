@@ -14,11 +14,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/runtime/sandboxstep"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
 )
 
 func sandboxSignInCommand() *cobra.Command {
@@ -68,7 +68,7 @@ func runSandboxSignIn(ctx *Context, args []string) error {
 	if err := knownSignIn(list, cli); err != nil {
 		return err
 	}
-	scope := signInScope(ctx, ns)
+	scope := signInScope(ns)
 	stderr := ctx.Command.ErrOrStderr()
 	sb, err := sandboxstep.OpenSignIn(ctx, host, sandboxstep.SignInRequest{Namespace: ns, CLI: cli, Log: stderr})
 	if err != nil {
@@ -113,7 +113,7 @@ that runs the CLI meanwhile can fail.`,
 		if err := knownSignIn(list, cli); err != nil {
 			return err
 		}
-		scope := signInScope(ctx, ns)
+		scope := signInScope(ns)
 		err = storage.SignOut(ctx, host, ns, cli)
 		switch {
 		case errors.Is(err, storage.ErrNotFound):
@@ -168,12 +168,9 @@ func knownSignIn(list []storage.SignIn, cli string) error {
 }
 
 // signInScope names ns, the namespace of a sign-in, at the end of a
-// message, while namespaces are on.
-func signInScope(ctx *Context, ns storage.Namespace) string {
-	if ctx.Config.NamespacesEnabled {
-		return " for namespace " + ns.Name
-	}
-	return ""
+// message.
+func signInScope(ns storage.Namespace) string {
+	return " for namespace " + ns.Name
 }
 
 // writeSignIns writes list as a table.

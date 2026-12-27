@@ -6,8 +6,8 @@ package spec
 import (
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 const kubernetesDefaultsSchemaType = "kubernetes_defaults"

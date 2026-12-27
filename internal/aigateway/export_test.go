@@ -3,7 +3,7 @@
 
 package aigateway
 
-import "github.com/dagucloud/dagu/v2/internal/connection"
+import "github.com/dagucloud/dagu/v3/internal/connection"
 
 // The names that the tests of package aigateway_test read.
 var (

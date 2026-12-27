@@ -12,10 +12,10 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespacerecord"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespacerecord"
 )
 
 // NamespaceState tells whether a registered namespace is in use.
@@ -63,7 +63,7 @@ func (s *ServerStores) NamespaceState(ctx context.Context, p namespace.Namespace
 }
 
 // UnattachedStateDirs returns the state directories that record a namespace
-// registry lacks: those in <data_dir>/namespaces/ and in each .namespaces/
+// registry lacks: those in <data_dir>/namespaces/ and in each namespaces/
 // folder of a path set apart. A state directory is never attached to a
 // namespace by its name.
 func (s *ServerStores) UnattachedStateDirs(ctx context.Context, registry namespace.Registry) ([]UnattachedStateDir, error) {

@@ -12,13 +12,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 // foundFile is a file that a command argument selects.
@@ -208,13 +208,12 @@ func (c *Context) calledDAGFiles(parent foundFile, dag *ir.DAG) ([]foundFile, []
 }
 
 // childrenElsewhere returns the error of each child DAG that dag calls by
-// the path of another namespace's file, as childElsewhere does. It returns
-// nil while namespaces are off.
+// the path of another namespace's file, as childElsewhere does.
 func (c *Context) childrenElsewhere(dag *ir.DAG) []error {
 	calls := slices.DeleteFunc(childDAGCalls(dag), func(call childDAGCall) bool {
 		return !strings.ContainsAny(call.dag, `/\`)
 	})
-	if !c.Config.NamespacesEnabled || len(calls) == 0 {
+	if len(calls) == 0 {
 		return nil
 	}
 	repository, err := c.dagRepository(dagRepositoryConfig{SearchPaths: dag.ChildDirs()})
@@ -237,8 +236,7 @@ func (c *Context) childrenElsewhere(dag *ir.DAG) []error {
 // any other child, as a name, which the namespace may yet have, or a file
 // that exists nowhere yet.
 func (c *Context) childElsewhere(call childDAGCall, caller *ir.DAG, lookupErr error) error {
-	if !c.Config.NamespacesEnabled || !errors.Is(lookupErr, persis.ErrDAGNotFound) ||
-		!strings.ContainsAny(call.dag, `/\`) {
+	if !errors.Is(lookupErr, persis.ErrDAGNotFound) || !strings.ContainsAny(call.dag, `/\`) {
 		return nil
 	}
 	// A relative path is looked up from the caller's directory, then from
