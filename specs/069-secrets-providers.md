@@ -487,7 +487,7 @@ In these cases there is no error, and the reader gets `*******`:
 
 - **A program that reads an output variable from its environment.** This includes `$NAME` in `run`, when
   [the shell replaces it](006-value-resolution-env.md#plain-variables-in-run), and a variable that `pass_env`
-  passes on.
+  passes on. It does not include `$NAME` in a `condition`: there, the step fails.
 - **A handler or a human task.** They only report about the run. The preconditions of a human task are still
   checked.
 

@@ -403,8 +403,9 @@ that the field needs. Only the commands of an [`eval` field](#commands-in-a-valu
 
 ### Shell commands
 
-In `run`, an inserted value becomes a part of the command. The shell then interprets spaces, quotes, `;`, `$( )`, `*`
-and similar characters in it. To pass a value that you do not control, put it in `env` and use the quoted variable:
+In `run`, and in a `condition` that is a command, an inserted value becomes a part of the command. The shell then
+interprets spaces, quotes, `;`, `$( )`, `*` and similar characters in it. To pass a value that you do not control, put
+it in `env` and use the quoted variable:
 
 ```yaml
 params:

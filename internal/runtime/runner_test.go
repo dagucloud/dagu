@@ -4732,6 +4732,35 @@ func TestRunner_ComplexRetryScenarios(t *testing.T) {
 		assert.Equal(t, 3, node.State().DoneCount)
 	})
 
+	// The output that a repeat command check reads reaches the shell as data.
+	t.Run("RepeatPolicyCommandConditionReadsOutputAsData", func(t *testing.T) {
+		t.Parallel()
+		if windowsShellTest() {
+			t.Skip("uses POSIX command snippets")
+		}
+		r := setupRunner(t)
+
+		marker := filepath.Join(t.TempDir(), "ran")
+		payload := fmt.Sprintf("$(touch %s)", marker)
+		plan := r.newPlan(t,
+			newStep("1",
+				withScript(fmt.Sprintf("printf '%%s' '%s'", payload)),
+				withOutput("RESULT"),
+				func(step *ir.Step) {
+					step.RepeatPolicy.RepeatMode = ir.RepeatModeUntil
+					step.RepeatPolicy.Condition = &ir.Condition{
+						Condition: fmt.Sprintf(`test "$RESULT" = '%s'`, payload),
+					}
+					step.RepeatPolicy.Limit = 2
+				},
+			),
+		)
+
+		result := plan.assertRun(t, ir.Succeeded)
+		assert.Equal(t, 1, result.nodeByName(t, "1").State().DoneCount)
+		assert.NoFileExists(t, marker)
+	})
+
 	t.Run("RepeatPolicyOutputVariablesReloadedBeforeConditionEval", func(t *testing.T) {
 		t.Parallel()
 		r := setupRunner(t)
@@ -7638,24 +7667,29 @@ func TestRetryMaskedOutputs(t *testing.T) {
 }
 
 // A precondition command that reads a masked output fails the step without
-// running.
+// running, also when the variable is left to the shell.
 func TestRetryMaskedOutputPreconditionCommand(t *testing.T) {
 	t.Parallel()
 
-	r := setupRunner(t)
-	ran := filepath.Join(t.TempDir(), "ran")
-	fetch := newStep("fetch", withID("fetch"), withOutput("TOKEN"))
-	use := newStep("use", withDepends("fetch"), withCommand("true"),
-		withPrecondition(&ir.Condition{Condition: "echo ${TOKEN} > " + ran}))
-	dag := &ir.DAG{Name: "test_dag", Steps: []ir.Step{fetch, use}}
-	plan, err := runtime.CreateRetryPlan(r.Context, dag,
-		restoredNode(fetch, "*******", &ir.MaskedOutputs{Variables: []string{"TOKEN"}}),
-		runtime.NewNode(use, runtime.NodeState{Status: ir.NodeNotStarted}),
-	)
-	require.NoError(t, err)
-	result := (planHelper{testHelper: r, Plan: plan, workDir: t.TempDir()}).assertRun(t, ir.Failed)
-	assert.ErrorContains(t, result.nodeByName(t, "use").Error(), `reads output "TOKEN" of step "fetch"`)
-	assert.NoFileExists(t, ran)
+	for _, token := range []string{"${TOKEN}", `"${TOKEN}"`, `"$TOKEN"`} {
+		t.Run(token, func(t *testing.T) {
+			t.Parallel()
+			r := setupRunner(t)
+			ran := filepath.Join(t.TempDir(), "ran")
+			fetch := newStep("fetch", withID("fetch"), withOutput("TOKEN"))
+			use := newStep("use", withDepends("fetch"), withCommand("true"),
+				withPrecondition(&ir.Condition{Condition: "echo " + token + " > " + ran}))
+			dag := &ir.DAG{Name: "test_dag", Steps: []ir.Step{fetch, use}}
+			plan, err := runtime.CreateRetryPlan(r.Context, dag,
+				restoredNode(fetch, "*******", &ir.MaskedOutputs{Variables: []string{"TOKEN"}}),
+				runtime.NewNode(use, runtime.NodeState{Status: ir.NodeNotStarted}),
+			)
+			require.NoError(t, err)
+			result := (planHelper{testHelper: r, Plan: plan, workDir: t.TempDir()}).assertRun(t, ir.Failed)
+			assert.ErrorContains(t, result.nodeByName(t, "use").Error(), `reads output "TOKEN" of step "fetch"`)
+			assert.NoFileExists(t, ran)
+		})
+	}
 }
 
 // The error names the producing step by its name, which retry selects it by,

@@ -373,7 +373,13 @@ func policyForKind(field Field) resolverPolicy {
 	case fieldDirectCommand:
 		return resolverPolicy{strict: true, options: append(directCommandBaseOptions(field.command), commandPolicyOptions(field.command)...)}
 	case fieldConditionCommand:
-		return resolverPolicy{strict: true, options: append(conditionCommandBaseOptions(field.command), commandPolicyOptions(field.command)...)}
+		options := append(conditionCommandBaseOptions(field.command), commandPolicyOptions(field.command)...)
+		if commandDefersShellVars(field.command) {
+			// A condition must not decide on a masked value, also when the
+			// shell is the one that reads it.
+			options = append(options, onlyReplaceVars(), withDeferredReadTracking())
+		}
+		return resolverPolicy{strict: true, options: options}
 	case fieldCommandScript:
 		options := append([]option{withoutSubstitute()}, commandPolicyOptions(field.command)...)
 		if commandDefersShellVars(field.command) {

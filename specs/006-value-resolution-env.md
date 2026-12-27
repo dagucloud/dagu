@@ -288,6 +288,8 @@ In these fields, a plain variable can read every host variable except the creden
 - `eval` of a precondition
 - `working_dir` of a step
 - the numbers of `retry_policy` and `repeat_policy`
+- a `condition` that is a command, for a shell in which Dagu [replaces the variables](#plain-variables-in-run), such as
+  `fish`
 - the command and the arguments of a program that Dagu starts on the host without a shell, as `action: exec` does
 
 ## Variables of a child run
@@ -372,6 +374,9 @@ wait like this, pass the value as a parameter.
 
 [Spec 003](003-value-resolution.md) lists the fields that can hold references. `$env.NAME` without braces is not a
 reference, and neither is `$env:NAME` of PowerShell.
+
+A [`condition` that is a command](023-preconditions.md#command-check-conditions) follows the rules for `run`, here and
+in the sections below. A `condition` with `expected` is one of the other fields.
 
 The difference shows in `run` when the script changes the variable:
 
