@@ -729,6 +729,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 		result.RepeatPolicyOff = policy.Repeat.IsOff()
 		result.RepeatPolicyIgnored = result.RepeatPolicy.RepeatMode == "" && !reflect.ValueOf(*policy).IsZero()
 	}
+	result.NegativePolicyValues = negativePolicyValues(s)
 
 	if len(errs) > 0 {
 		return nil, appendAgentRunNeeds(ctx, errs, agentRun)
@@ -1063,9 +1064,6 @@ func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 	result.Backoff = backoff
 
 	// Parse maxIntervalSec
-	if s.RetryPolicy.MaxIntervalSec < 0 {
-		return ir.RetryPolicy{}, negativePolicyValue("retry_policy.max_interval_sec", s.RetryPolicy.MaxIntervalSec)
-	}
 	if s.RetryPolicy.MaxIntervalSec > 0 {
 		result.MaxInterval, err = ir.DurationFromSeconds(int64(s.RetryPolicy.MaxIntervalSec))
 		if err != nil {
@@ -1076,32 +1074,54 @@ func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 	return result, nil
 }
 
-// negativePolicyValue returns the error for a negative count or wait in a
-// step's retry or repeat policy.
-func negativePolicyValue(field string, value any) error {
-	return ir.NewValidationError(field, value, fmt.Errorf("%s must be >= 0", fieldLabel(field)))
+// negativePolicyValues describes each negative number in the retry and repeat
+// policies of s. The build reads such a number as 0.
+func negativePolicyValues(s *step) []string {
+	var found []string
+	add := func(field string, value any, effect string) {
+		if isNegative(value) {
+			found = append(found, fmt.Sprintf("%s: %v is negative and counts as 0%s", field, value, effect))
+		}
+	}
+	if policy := s.RetryPolicy; policy != nil {
+		add("retry_policy.limit", policy.Limit, ", which means no retries")
+		add("retry_policy.interval_sec", policy.IntervalSec, "")
+		add("retry_policy.max_interval_sec", policy.MaxIntervalSec, "")
+	}
+	if policy := s.RepeatPolicy; policy != nil {
+		add("repeat_policy.limit", policy.Limit.Int(), ", which means no limit")
+		add("repeat_policy.interval_sec", policy.IntervalSec.Int(), "")
+		add("repeat_policy.max_interval_sec", policy.MaxIntervalSec.Int(), "")
+	}
+	return found
 }
 
-// isNegativeLiteral reports whether s is written as a negative integer,
-// including one past the range of int. A reference such as ${N} is not.
-func isNegativeLiteral(s string) bool {
-	// Atoi returns the nearest int for a number out of range, and 0 for text
-	// that is not a number.
-	n, _ := strconv.Atoi(s)
-	return n < 0
+// isNegative reports whether value is a negative integer or a string that is
+// written as one, even past the range of int. A reference such as ${N} is not.
+func isNegative(value any) bool {
+	switch v := value.(type) {
+	case int:
+		return v < 0
+	case int64:
+		return v < 0
+	case string:
+		// Atoi returns the nearest int for a number out of range, and 0 for
+		// text that is not a number.
+		n, _ := strconv.Atoi(v)
+		return n < 0
+	default:
+		return false
+	}
 }
 
 func parseStepRetryLimit(val any) (int, string, error) {
+	if isNegative(val) {
+		return 0, "", nil
+	}
 	switch v := val.(type) {
 	case int:
-		if v < 0 {
-			return 0, "", negativePolicyValue("retry_policy.limit", v)
-		}
 		return v, "", nil
 	case int64:
-		if v < 0 {
-			return 0, "", negativePolicyValue("retry_policy.limit", v)
-		}
 		return int(v), "", nil
 	case uint64:
 		if v > math.MaxInt {
@@ -1109,9 +1129,6 @@ func parseStepRetryLimit(val any) (int, string, error) {
 		}
 		return int(v), "", nil
 	case string:
-		if isNegativeLiteral(v) {
-			return 0, "", negativePolicyValue("retry_policy.limit", v)
-		}
 		return 0, v, nil
 	case nil:
 		return 0, "", ir.NewValidationError("retry_policy.limit", nil, fmt.Errorf("limit is required when retry_policy is specified"))
@@ -1121,6 +1138,9 @@ func parseStepRetryLimit(val any) (int, string, error) {
 }
 
 func parseStepRetryInterval(val any) (time.Duration, string, error) {
+	if isNegative(val) {
+		return 0, "", nil
+	}
 	var seconds int64
 	switch v := val.(type) {
 	case int:
@@ -1132,9 +1152,6 @@ func parseStepRetryInterval(val any) (time.Duration, string, error) {
 		// lets the range check below reject it.
 		seconds = int64(min(v, math.MaxInt64))
 	case string:
-		if isNegativeLiteral(v) {
-			return 0, "", negativePolicyValue("retry_policy.interval_sec", v)
-		}
 		return 0, v, nil
 	case nil:
 		return 0, "", ir.NewValidationError("retry_policy.interval_sec", nil, fmt.Errorf("interval_sec is required when retry_policy is specified"))
@@ -1142,9 +1159,6 @@ func parseStepRetryInterval(val any) (time.Duration, string, error) {
 		return 0, "", ir.NewValidationError("retry_policy.interval_sec", v, fmt.Errorf("invalid type: %T", v))
 	}
 
-	if seconds < 0 {
-		return 0, "", negativePolicyValue("retry_policy.interval_sec", val)
-	}
 	interval, err := ir.DurationFromSeconds(seconds)
 	if err != nil {
 		return 0, "", ir.NewValidationError("retry_policy.interval_sec", val, err)
@@ -1189,20 +1203,6 @@ func buildStepRepeatPolicy(_ stepBuildContext, s *step) (ir.RepeatPolicy, error)
 		return ir.RepeatPolicy{}, nil
 	}
 	rp := s.RepeatPolicy
-
-	// A negative value is refused even in a block that sets no repeat mode.
-	for _, field := range []struct {
-		name  string
-		value int
-	}{
-		{"repeat_policy.limit", rp.Limit.Int()},
-		{"repeat_policy.interval_sec", rp.IntervalSec.Int()},
-		{"repeat_policy.max_interval_sec", rp.MaxIntervalSec.Int()},
-	} {
-		if field.value < 0 {
-			return ir.RepeatPolicy{}, negativePolicyValue(field.name, field.value)
-		}
-	}
 
 	// Determine repeat mode from typed RepeatMode field
 	var mode ir.RepeatMode
@@ -1254,7 +1254,7 @@ func buildStepRepeatPolicy(_ stepBuildContext, s *step) (ir.RepeatPolicy, error)
 	result.IntervalStr = rp.IntervalSec.Str()
 
 	// Read limit from typed field
-	result.Limit = rp.Limit.Int()
+	result.Limit = max(rp.Limit.Int(), 0)
 	result.LimitStr = rp.Limit.Str()
 
 	if rp.Condition != "" {

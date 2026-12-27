@@ -1190,6 +1190,7 @@ func (s *dagBuildState) collectWarnings() {
 		s.result.BuildWarnings = append(s.result.BuildWarnings, sandboxWarnings(s.ctx, s.result)...)
 		effective := s.effectiveDAG()
 		s.result.BuildWarnings = append(s.result.BuildWarnings, repeatPolicyWarnings(effective)...)
+		s.result.BuildWarnings = append(s.result.BuildWarnings, negativePolicyWarnings(effective)...)
 		s.result.BuildWarnings = append(s.result.BuildWarnings, executorConfigWarnings(effective)...)
 		if s.ctx.opts.namesBaseConfig() {
 			s.result.BuildWarnings = append(s.result.BuildWarnings, missingConfigWarnings(effective)...)
@@ -1313,6 +1314,18 @@ func repeatPolicyWarnings(dag *ir.DAG) []string {
 			warnings = append(warnings, fmt.Sprintf(
 				"DAG %q: step %q: repeat_policy has no repeat, condition, or exit_code, so the step does not repeat; "+
 					"set repeat to while or until", dag.Name, path))
+		}
+	})
+	return warnings
+}
+
+// negativePolicyWarnings reports negative numbers in the retry and repeat
+// policies of steps.
+func negativePolicyWarnings(dag *ir.DAG) []string {
+	var warnings []string
+	walkSteps(dag, func(step ir.Step, path string) {
+		for _, message := range step.NegativePolicyValues {
+			warnings = append(warnings, fmt.Sprintf("DAG %q: step %q: %s", dag.Name, path, message))
 		}
 	})
 	return warnings
