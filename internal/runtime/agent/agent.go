@@ -1171,7 +1171,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		// A run whose status goes to the coordinator has no store of
 		// statuses here: the coordinator judges its turns.
 		if a.statusPusher == nil {
-			contextOpts = append(contextOpts, runtime.WithAttemptLiveness(&a.dagRunMgr), runtime.WithRunStatuses(&a.dagRunMgr))
+			contextOpts = append(contextOpts, runtime.WithAttemptLiveness(&a.dagRunMgr))
 		}
 	}
 	if a.materializationStore != nil {
