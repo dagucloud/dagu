@@ -609,7 +609,7 @@ func runTestCase(ctx *Context, file *dagtest.File, c dagtest.Case, opts testOpti
 	case errors.Is(context.Cause(caseCtx), context.DeadlineExceeded):
 		result.failures = []caseFailure{{field: failureTimeout, expected: opts.timeout}}
 	case err != nil:
-		result.failures = []caseFailure{{field: failureError, actual: tc.maskSecrets(err.Error())}}
+		result.failures = []caseFailure{{field: failureError, actual: err.Error()}}
 	default:
 		result.expect = expect(c.Expect, tc, status)
 		result.failures = tc.check(result.expect, status)
