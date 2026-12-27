@@ -275,13 +275,10 @@ the turn of the other run has ended. Meanwhile:
 
 When several turns wait, any of them can be the next. A turn whose process died does not block the others.
 
-### Workspaces
+### `workspace` labels
 
-A workspace groups DAGs and runs, and a user can have access to only some workspaces. A child run can use a
-conversation only when it is in the workspace of the root run. Otherwise its turn fails, and the error names both
-workspaces. The reply could carry text to users who must not see it.
-
-A reader of the conversation does not see turns of runs in a workspace that they cannot access.
+A child run can use a conversation only when it has the same `workspace` label as the root run, or when neither
+has one. Otherwise its turn fails, and the error names both labels.
 
 ## Supported providers and keys
 

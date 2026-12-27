@@ -120,7 +120,8 @@ follows it as a stream.
 - **Task**: the work that a message started. In Dagu, a task is a run, and the ID of the task is the run ID.
 - **Artifact**: a result that a task carries.
 - **Context**: a conversation, which can hold several messages and tasks. Its ID is the `contextId`.
-- **Workspace**: a named group of DAGs, for example those of one team. A role can be limited to it.
+- **Namespace**: a part of a Dagu server with its own DAGs and agents, for example those of one team. A role
+  can be limited to it.
 
 ## Publishing a DAG
 
@@ -187,12 +188,13 @@ A workflow on another Dagu server cannot read a task of a retired agent. Its act
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /a2a/agents/{id}/.well-known/agent-card.json` | The [Agent Card](#agent-card) |
-| `POST /a2a/agents/{id}` | The methods of A2A, as JSON-RPC |
+| `GET /a2a/agents/{namespace}/{id}/.well-known/agent-card.json` | The [Agent Card](#agent-card) |
+| `POST /a2a/agents/{namespace}/{id}` | The methods of A2A, as JSON-RPC |
 | `GET /.well-known/ai-catalog.json` | The [AI Catalog](#ai-catalog), which lists the agents |
 
-`{id}` is the ID of the agent. When the server has a base path, all paths are below it. While A2A is off, they
-answer 404.
+`{namespace}` is the name of the [namespace](#namespaces), and `{id}` is the ID of the agent. A path without
+`{namespace}/` means the default namespace. When the server has a base path, all paths are below it. While A2A
+is off, they answer 404.
 
 An agent has these methods:
 
@@ -223,7 +225,7 @@ Every request needs an API key, in the header `Authorization: Bearer <key>`. The
 | Request | What the caller needs |
 | --- | --- |
 | Read the Agent Card, see the agent in the AI Catalog, send a message | Permission to run the DAG |
-| `GetTask`, `SubscribeToTask` | The task is the caller's own, and the caller has access to the workspace of the run. |
+| `GetTask`, `SubscribeToTask` | The task is the caller's own, and the caller has access to the namespace of the run. |
 | `CancelTask` | The task is the caller's own, and the caller has permission to run the DAG. |
 
 A task belongs to the caller that sent the message, not to the API key. All keys of one service account, or of
@@ -243,7 +245,7 @@ The card tells a client how to use one agent:
 | --- | --- |
 | `name`, `description` | Those of the publishing file, or else of the DAG |
 | `version` | A short text that changes whenever the keys of the publishing file or the DAG file change |
-| `supportedInterfaces` | One entry: JSON-RPC with A2A 1.0, at the URL `<public_url>/a2a/agents/{id}` |
+| `supportedInterfaces` | One entry: JSON-RPC with A2A 1.0, at the URL `<public_url>/a2a/agents/{namespace}/{id}` |
 | `skills` | One skill, with the ID, the name, the description and the tags of the agent |
 | `defaultInputModes` | `application/json`, and `text/plain` when the agent has a `text_param` |
 | `defaultOutputModes` | `application/json`, and `text/plain` when the agent has a `text_output` |
@@ -284,9 +286,9 @@ The catalog lists every agent that the caller can use, in the format AI Catalog 
   "host": { "displayName": "Dagu" },
   "entries": [
     {
-      "identifier": "https://dagu.example.com/a2a/agents/diagnostics/.well-known/agent-card.json",
+      "identifier": "https://dagu.example.com/a2a/agents/default/diagnostics/.well-known/agent-card.json",
       "type": "application/a2a-agent-card+json",
-      "url": "https://dagu.example.com/a2a/agents/diagnostics/.well-known/agent-card.json",
+      "url": "https://dagu.example.com/a2a/agents/default/diagnostics/.well-known/agent-card.json",
       "displayName": "Diagnostics",
       "description": "Finds the cause of a support ticket.",
       "tags": []
@@ -296,7 +298,8 @@ The catalog lists every agent that the caller can use, in the format AI Catalog 
 ```
 
 - `identifier` and `url` are both the URL of the Agent Card.
-- The entries are in the order of the agent IDs. With no agent, `entries` is an empty list.
+- The entries are in the order of the namespace names, and then of the agent IDs. With no agent, `entries` is
+  an empty list.
 
 ## SendMessage
 
@@ -562,13 +565,13 @@ steps:
 - The key only names a conversation. It does not prove who the caller is.
 - Use the key only when every server, coordinator and worker has a version of Dagu that supports it. An older
   one can lose the key, or keep the data of all callers in one shared store.
-- When an operator turns on namespaces, the value changes for the agents that already exist. New runs do not
-  find the data under the old value.
+- The upgrade from a v2 server with namespaces off changes the value for the agents that already exist. New
+  runs do not find the data under the old value.
 
 ## Namespaces
 
-[Namespaces](102-namespaces.md) divide the DAGs and runs of a server. While they are on, each namespace has its
-own agents, and they run its DAGs:
+[Namespaces](102-namespaces.md) divide the DAGs and runs of a server. Each namespace has its own agents, and
+they run its DAGs:
 
 ```text
 <a2a_dir>/diagnostics.yaml                      ──▶  /a2a/agents/default/diagnostics
@@ -606,8 +609,8 @@ The audit log, when the server has one, records:
 | A request that is refused with 401 | `api_key_request_denied` when it had an API key, or else `auth_request_denied` |
 
 The entries have the source `a2a`. The first two name the agent, the DAG, the run, the caller and the API key,
-and the namespace while namespaces are on. The entry for a refused request has the path and the reason. No entry
-has the secret of a key or the content of a message.
+and the namespace. The entry for a refused request has the path and the reason. No entry has the secret of a
+key or the content of a message.
 
 ## Errors
 

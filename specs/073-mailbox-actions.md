@@ -78,7 +78,7 @@ steps:
   sign-in.
 - **IMAP** and **SMTP**: the protocols with which Dagu reads a mailbox and sends an email. An account often has
   one server for each.
-- **Base config**: a file with settings that all DAGs share.
+- **Base config**: a file with settings that all DAGs of a namespace share.
 - **Refresh token**: a value that a mail provider gives out after a person signed in. With it, Dagu can sign in
   again without that person.
 
@@ -107,8 +107,8 @@ The key `mail_accounts` of a DAG lists the accounts by their email address:
 | `username` | The name for the sign-in. The default is the address. |
 | `password`, `connection`, `oauth` | The [sign-in](#authentication). An account has exactly one of them. |
 
-The base config can define accounts for all DAGs. An account in the DAG replaces the whole account with the same
-address in the base config. The other accounts of the base config stay.
+The base config can define accounts for all DAGs of its namespace. An account in the DAG replaces the whole
+account with the same address in the base config. The other accounts of the base config stay.
 
 ### Authentication
 

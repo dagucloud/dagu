@@ -287,7 +287,7 @@ Targets:
 - dags lists DAGs.
 - dag reads DAG details.
 - dag_spec reads the current DAG YAML.
-- dag_profile reads the DAG's configured profile, effective profile, and source. The source is dag, workspace, or none.
+- dag_profile reads the DAG's configured profile, effective profile, and source. The source is dag, namespace, or none.
 - dag_search searches DAG definition content and returns matching DAGs with line-level snippets. Continue with nextCursor while keeping search unchanged.
 - wiki lists the Wiki tree or a flat page list. In tree mode, page and perPage select direct children of the Wiki root or prefix, and each returned directory includes its descendants. In flat mode, they select individual pages.
 - wiki_page reads one Markdown Wiki page.

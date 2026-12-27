@@ -117,7 +117,7 @@ Cases: 2 passed
 - **Handler**: a step under `handler_on`, which runs at an event such as a failure. What this spec says about a
   step is also true for a handler, unless it says otherwise.
 - **Child run**: a run of a DAG that a step of another run starts. Its DAG is a **child DAG**.
-- **Base config**: a file with settings that all DAGs share.
+- **Base config**: a file with settings that all DAGs of a namespace share.
 
 ## Test files
 

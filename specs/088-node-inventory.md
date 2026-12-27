@@ -60,8 +60,7 @@ Each kind of reader finds their part here:
 - **Host key**: the public key with which an SSH host proves its identity.
 - **Fingerprint**: a short text that stands for a host key, such as `SHA256:Jx3v...`.
 - **Stored secret**: a secret that Dagu itself keeps, under a name.
-- **Namespace**: a part of a Dagu server with its own DAGs, settings and inventories. A server without namespaces
-  has one set of inventories.
+- **Namespace**: a part of a Dagu server with its own DAGs, settings and inventories.
 - **Remote context**: a Dagu server on which the CLI works instead of the local installation.
 
 ## Nodes
@@ -558,8 +557,8 @@ The output and the errors are the same.
 
 ## Namespaces
 
-On a server with [namespaces](102-namespaces.md), each namespace has its own inventories and trusted host keys. Worker
-nodes belong to the server, so every namespace lists them beside its own SSH nodes.
+Each [namespace](102-namespaces.md) has its own inventories and trusted host keys. Worker nodes belong to the server,
+so every namespace lists them beside its own SSH nodes.
 
 - Two namespaces can each have a node `web01`, with its own settings and its own trusted key.
 - A worker with the name of an SSH node is not a node in the namespace of that SSH node. In the other namespaces, it

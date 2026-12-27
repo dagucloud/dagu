@@ -754,8 +754,8 @@ one.
 
 ## Namespaces
 
-[Namespaces](102-namespaces.md) divide the DAGs and runs of a server. These parameters exist only while
-`experimental_namespaces` is on. Otherwise, a call that has one fails like a call with any unknown parameter.
+[Namespaces](102-namespaces.md) divide the DAGs and runs of a server. Two parameters choose where an action
+works.
 
 **`namespace`** is the name of the namespace in which the action works. Upper and lower case make no
 difference. The default is `default`.

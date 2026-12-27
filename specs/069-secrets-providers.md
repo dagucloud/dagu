@@ -64,7 +64,7 @@ log shows `*******` instead.
 - **Run record**: what Dagu keeps about a run, such as its status, its errors and the outputs of its steps.
 - **Handler**: a step under `handler_on`, which runs before the other steps or after an event, such as the
   failure of the run.
-- **Base config**: a file with settings that all DAGs inherit.
+- **Base config**: a file with settings that all DAGs of a namespace inherit.
 - **Dagu process**: the process that executes the run.
 - **Worker** and **coordinator**: a worker is a Dagu process that runs steps on another host. The
   coordinator is the Dagu process that sends runs to the workers.
@@ -112,11 +112,7 @@ secrets:
 The value of `ref` has one or more parts, separated by `/`. Each part starts with a lowercase letter or a
 digit. The other characters are lowercase letters, digits and `-`.
 
-Where Dagu looks for the secret depends on the server:
-
-- With [namespaces](102-namespaces.md#settings), it looks in the namespace of the DAG.
-- Without namespaces, it looks in the workspace that the `workspace` label of the DAG names. When there is
-  no secret with this name, or no label, it looks among the global secrets.
+Dagu looks for the secret in the [namespace](102-namespaces.md#settings) of the DAG.
 
 A secret that was disabled fails the run.
 
