@@ -465,6 +465,16 @@ func failureOf(plan *runtime.Plan, step string) string {
 // returns the answer.
 func (th testHelper) rerun(ctx context.Context, plan *runtime.Plan, step, failure string) ir.CommandAnswer {
 	cmd, err := dagrun.NewRerunCommand(dagrun.Target{Step: step, Failure: failure}, dagrun.RerunOptions{}, "", time.Now())
+	return th.answer(ctx, plan, cmd, err)
+}
+
+// setResult does the same for a result that replaces the failure of a step.
+func (th testHelper) setResult(ctx context.Context, plan *runtime.Plan, step, failure string, result dagrun.StepResult) ir.CommandAnswer {
+	cmd, err := dagrun.NewResultCommand(dagrun.Target{Step: step, Failure: failure}, result, "", time.Now())
+	return th.answer(ctx, plan, cmd, err)
+}
+
+func (th testHelper) answer(ctx context.Context, plan *runtime.Plan, cmd dagrun.Command, err error) ir.CommandAnswer {
 	for err == nil && ctx.Err() == nil {
 		err := th.runner.AnswerCommand(ctx, plan, cmd)
 		if errors.Is(err, dagrun.ErrStepsEnded) {

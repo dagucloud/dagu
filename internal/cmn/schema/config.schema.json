@@ -317,12 +317,12 @@
     },
     "IPAccessDef": {
       "type": "object",
-      "description": "Server-wide HTTP client IP filtering.",
+      "description": "Client IP filtering of HTTP requests.",
       "additionalProperties": false,
       "properties": {
         "allowed_ips": {
           "type": "array",
-          "description": "IPv4 or IPv6 addresses and CIDR ranges allowed to access the HTTP server. Empty disables filtering.",
+          "description": "IPv4 or IPv6 addresses and CIDR ranges allowed to reach the HTTP server. Empty disables filtering. For clients of the tunnel, a tunnel.allowed_ips that is not empty replaces this list.",
           "uniqueItems": true,
           "items": {
             "type": "string",
@@ -331,7 +331,7 @@
         },
         "trusted_proxies": {
           "type": "array",
-          "description": "Proxy addresses and CIDR ranges permitted to supply forwarded client IP headers and proxy authentication identity headers. Empty limits proxy authentication to loopback peers.",
+          "description": "Proxy addresses and CIDR ranges permitted to supply forwarded client IP headers and proxy authentication identity headers. Loopback peers also supply the client IP for the sign-in limit and the audit log. Empty limits proxy authentication to loopback peers and makes allowed_ips check the direct peer.",
           "uniqueItems": true,
           "items": {
             "type": "string",
@@ -1558,31 +1558,57 @@
     },
     "SandboxDef": {
       "type": "object",
-      "description": "Experimental. Limits of the sandboxes in which sandboxed steps run on this host.",
+      "description": "Settings of the sandboxes in which sandboxed steps run on this host. Every Dagu process that shares the data of this host follows them. A key that the configuration leaves out, deny_network excepted, can be set in the UI, which needs no restart.",
       "additionalProperties": false,
       "properties": {
-        "max_running": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "The most sandboxes that run at once on this host. A step that needs another stops the sandbox that is idle the longest, or waits until one is idle.",
-          "default": 4
-        },
         "max_memory": {
           "type": "string",
           "pattern": "^[1-9][0-9]*(MiB|GiB)$",
-          "description": "The most memory that one sandbox can have, as a whole number with MiB or GiB. A step whose sandbox asks for more fails before its command runs.",
-          "default": "8GiB"
+          "description": "The memory of the sandboxes that run at once on this host, together, as a whole number with MiB or GiB, at least 64MiB. A step whose sandbox does not fit beside those that run waits in turn while Dagu stops idle sandboxes for it, and one whose sandbox alone is over it fails before its command runs. Without it, half of the memory of this host, rounded to whole GiB, and at least 512MiB."
+        },
+        "max_cpus": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The CPUs of the sandboxes that run at once on this host, together, or 0 for no limit. A sandbox waits and fails as for max_memory.",
+          "default": 0
         },
         "max_disk": {
           "type": "string",
           "pattern": "^[1-9][0-9]*(MiB|GiB)$",
-          "description": "The space for every image, build of an agent CLI, and sandbox of this host together, as a whole number with MiB or GiB. Before Dagu makes a sandbox or adds an image or a build of an agent CLI, it deletes unused images and builds, and then stopped named sandboxes in which no person opened a shell, until the space in use is below it.",
+          "description": "The space for every image, build of an agent CLI, and sandbox of this host together, as a whole number with MiB or GiB. Before Dagu makes a sandbox or adds an image or a build of an agent CLI, it deletes unused images and builds until the space in use is below it. It never deletes a sandbox for space: a step that finds no room fails, and its error lists the sandboxes that a person can delete.",
           "default": "60GiB"
         },
         "keep_unused": {
+          "anyOf": [
+            {"type": "string", "minLength": 1},
+            {"const": 0}
+          ],
+          "description": "How long a named sandbox that no step and no shell used is kept before Dagu deletes it, as a duration such as 14d or 12h, or 0 to keep it until a person deletes it.",
+          "default": 0
+        },
+        "default_image": {
           "type": "string",
-          "description": "How long a named sandbox that no step used, or an image or a build of an agent CLI that no sandbox used, is kept, as a duration such as 336h. A sandbox in which a person opened a shell is kept until a person deletes it.",
-          "default": "336h"
+          "minLength": 1,
+          "description": "The image of a sandbox that Dagu makes, for a step, a shell, or the UI, when its description names none.",
+          "default": "node:26"
+        },
+        "default_cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The CPUs of a sandbox that Dagu makes when its description leaves cpus out, at most max_cpus.",
+          "default": 2
+        },
+        "default_memory": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(MiB|GiB)$",
+          "description": "The memory of a sandbox that Dagu makes when its description leaves memory out, as a whole number with MiB or GiB, at least 64MiB, and at most max_memory.",
+          "default": "4GiB"
+        },
+        "default_disk": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(MiB|GiB)$",
+          "description": "The disk of a sandbox that Dagu makes when its description leaves disk out, as a whole number with MiB or GiB.",
+          "default": "20GiB"
         },
         "deny_network": {
           "type": "array",
@@ -1960,11 +1986,11 @@
       "properties": {
         "enabled": {
           "type": "boolean",
-          "description": "Enable the web-based terminal. Default: false."
+          "description": "Let an admin open a shell on the host of the server, with the rights of Dagu. A shell in a sandbox needs no setting. Default: false."
         },
         "max_sessions": {
           "type": "integer",
-          "description": "Maximum concurrent terminal sessions. Default: 5.",
+          "description": "Maximum concurrent terminal sessions, on the host and in sandboxes. Default: 5.",
           "minimum": 1,
           "default": 5
         }
@@ -2193,13 +2219,15 @@
         },
         "allow_terminal": {
           "type": "boolean",
-          "description": "Allow terminal access through tunnel. Default: false."
+          "description": "Let an admin open a shell on the server's host in the web terminal through the tunnel, when terminal.enabled is also true. A shell in a sandbox needs neither. Default: false."
         },
         "allowed_ips": {
           "type": "array",
-          "description": "IP addresses allowed through the tunnel. Empty allows all.",
+          "description": "IPv4 or IPv6 addresses and CIDR ranges, as in ip_access.allowed_ips, of the clients allowed through the tunnel, in place of ip_access.allowed_ips. Others get 403. The address is the one the tunnel tells: the peer's tailnet address, or the visitor's under Funnel; forwarding headers are ignored. A client whose address the tunnel cannot tell is refused while a list applies. Empty leaves the tunnel to ip_access.allowed_ips.",
+          "uniqueItems": true,
           "items": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           }
         },
         "rate_limiting": {
@@ -2236,24 +2264,24 @@
     },
     "TunnelRateLimitDef": {
       "type": "object",
-      "description": "Rate limiting for tunnel authentication endpoints.",
+      "description": "Limit of failed sign-ins at the built-in login of each client of the tunnel, by the address that tunnel.allowed_ips uses. Requires auth.mode builtin. While off, the server's own limit applies to each client of the tunnel: five failed sign-ins in 15 minutes.",
       "additionalProperties": false,
       "properties": {
         "enabled": {
           "type": "boolean",
-          "description": "Enable rate limiting."
+          "description": "Use this limit in place of the server's own for clients of the tunnel."
         },
         "login_attempts": {
           "type": "integer",
-          "description": "Maximum login attempts within the window. Default: 5."
+          "description": "Failed sign-ins within window_seconds that block a client. Default: 5."
         },
         "window_seconds": {
           "type": "integer",
-          "description": "Rate limit window duration in seconds. Default: 300."
+          "description": "Seconds over which failed sign-ins count. Default: 300."
         },
         "block_duration_seconds": {
           "type": "integer",
-          "description": "Duration to block after exceeding limit in seconds. Default: 900."
+          "description": "Seconds a client stays refused, at least, after the failed sign-in that reached login_attempts. It also stays refused while login_attempts of its failures fall within window_seconds. Default: 900."
         }
       }
     },
@@ -2303,7 +2331,7 @@
         },
         "remote_approvals": {
           "type": "boolean",
-          "description": "Whether calls from Dagu Cloud may approve, reject, or push back steps waiting for a person, and send messages to waiting chat steps or end their chats, at operator or above. Omit it to choose in the UI, where it starts off."
+          "description": "Whether calls from Dagu Cloud may approve, reject, or push back steps waiting for a person, send messages to waiting chat steps or end their chats, release held steps, and set the status of a step, at operator or above. Omit it to choose in the UI, where it starts off."
         },
         "run_key": {
           "type": "string",

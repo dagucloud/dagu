@@ -199,7 +199,7 @@ type Server struct {
 	terminalManager      *terminal.Manager
 	metricsRegistry      *prometheus.Registry
 	tunnelAPIOpts        []apiv1.APIOption
-	tunnelService        *tunnel.Service
+	tunnel               tunnelEndpoint // nil without a tunnel
 	dagRepository        *persis.DAGRepository
 	dagRunRepository     *persis.DAGRunRepository
 	ephemeralCleanup     ephemeralCleanupConfig
@@ -210,6 +210,7 @@ type Server struct {
 	routeRegistrars      []RouteRegistrar
 	workspaceDeprecation deprecation.Sources
 	sandboxHost          SandboxHost // nil when the server serves no sandboxes
+	coordinatorClient    coordinator.Client
 
 	// notificationMonitorsDisabled leaves DAG-run notification and incident
 	// delivery to another service in the same process.
@@ -229,6 +230,9 @@ type Server struct {
 	// socketServed closes once it stops serving.
 	socketServer *http.Server
 	socketServed chan struct{}
+	// tunnelServer serves the requests that come through the tunnel while it
+	// is connected.
+	tunnelServer *http.Server
 
 	// tcpOptional keeps the server running when TCP does not listen;
 	// tcpErr and socketErr say why TCP and the local socket do not listen.
@@ -291,11 +295,12 @@ func WithLicenseManager(m *license.Manager) ServerOption {
 	}
 }
 
-// WithTunnelService enables real-time tunnel status via the API.
+// WithTunnelService serves the requests that come through the tunnel once
+// it is connected, and enables real-time tunnel status via the API.
 func WithTunnelService(ts *tunnel.Service) ServerOption {
 	return func(s *Server) {
 		if ts != nil {
-			s.tunnelService = ts
+			s.tunnel = ts
 			s.tunnelAPIOpts = append(s.tunnelAPIOpts, apiv1.WithTunnelService(ts))
 		}
 	}
@@ -702,7 +707,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			if err != nil {
 				return nil, fmt.Errorf("failed to create proxy authentication provisioning service: %w", err)
 			}
-			proxySources, err := newIPAccessPolicy(cfg.Server.IPAccess)
+			proxySources, err := newIPAccessPolicy(cfg.Server.IPAccess, nil)
 			if err != nil {
 				return nil, fmt.Errorf("configure IP access: %w", err)
 			}
@@ -920,6 +925,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 
 	srv := &Server{
 		config:               cfg,
+		coordinatorClient:    cc,
 		builtinOIDCCfg:       builtinOIDCCfg,
 		trustedProxyCfg:      trustedProxyCfg,
 		connectEngine:        stores.Connect,
@@ -976,8 +982,8 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		if srv.config.Server.PublicURL != "" {
 			return srv.config.Server.PublicURL
 		}
-		if srv.tunnelService != nil {
-			return publicURLWithBasePath(srv.tunnelService.PublicURL(), evaluatedBasePath)
+		if srv.tunnel != nil {
+			return publicURLWithBasePath(srv.tunnel.PublicURL(), evaluatedBasePath)
 		}
 		return ""
 	}
@@ -991,9 +997,12 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	apiOpts = append(apiOpts, apiv1.WithPublicURLResolver(resolvePublicURL))
 
 	srv.funcsConfig.APIBasePath = srv.config.Server.APIBasePath
-	srv.funcsConfig.SandboxEnabled = srv.sandboxesOn()
 	if srv.sandboxesOn() {
 		apiOpts = append(apiOpts, apiv1.WithSandboxHost(srv.sandboxHost))
+		srv.funcsConfig.SandboxSupported = srv.sandboxHost.Unsupported() == nil
+		if workers := srv.workerSandboxes(); workers != nil {
+			apiOpts = append(apiOpts, apiv1.WithWorkerSandboxes(workers))
+		}
 	}
 
 	// Populate license checker and manager in funcsConfig after opts
@@ -1175,10 +1184,10 @@ func (u *updateChecker) UpdateStatus() UpdateStatus {
 
 // tunnelHosts returns the tunnel's host name while one is connected.
 func (srv *Server) tunnelHosts() []string {
-	if srv.tunnelService == nil {
+	if srv.tunnel == nil {
 		return nil
 	}
-	tunnelURL, err := url.Parse(srv.tunnelService.PublicURL())
+	tunnelURL, err := url.Parse(srv.tunnel.PublicURL())
 	if err != nil || tunnelURL.Hostname() == "" {
 		return nil
 	}
@@ -1371,11 +1380,11 @@ func skipPathsMiddleware(mw func(http.Handler) http.Handler, skip map[string]str
 func (srv *Server) Serve(ctx context.Context) error {
 	r := chi.NewMux()
 	apiV1BasePath := srv.configureAPIPath(ctx)
-	ipAccessPolicy, err := newIPAccessPolicy(srv.config.Server.IPAccess)
+	ipAccessPolicy, err := newIPAccessPolicy(srv.config.Server.IPAccess, srv.config.Tunnel.AllowedIPs)
 	if err != nil {
 		return fmt.Errorf("configure IP access: %w", err)
 	}
-	r.Use(auth.PreserveRawRemoteAddr)
+	r.Use(ipAccessPolicy.identifyClient)
 	r.Use(middleware.Compress(5))
 	if srv.config.Server.AccessLog != config.AccessLogNone {
 		logLevel := slog.LevelInfo
@@ -1434,7 +1443,9 @@ func (srv *Server) Serve(ctx context.Context) error {
 		return err
 	}
 
-	if srv.config.Server.Terminal.Enabled && srv.authService != nil {
+	// The terminal needs built-in authentication, which tells apart and
+	// names the people who use it.
+	if srv.authService != nil && (srv.config.Server.Terminal.Enabled || srv.sandboxesOn()) {
 		srv.setupTerminalRoute(ctx, r, apiV1BasePath)
 	}
 
@@ -1484,6 +1495,7 @@ func (srv *Server) Serve(ctx context.Context) error {
 	}
 
 	srv.startLocalSocket(ctx)
+	srv.startTunnel(ctx, r)
 	var webURL string
 	if srv.listener != nil {
 		webURL = LocalURL(srv.listener.Addr(), srv.config.Server.TLS != nil, srv.funcsConfig.BasePath)
@@ -1705,15 +1717,31 @@ func (srv *Server) setupRoutes(ctx context.Context, r *chi.Mux) error {
 	srv.setupAssetRoutes(r, basePath)
 	srv.setupOIDCRoutes(r, basePath)
 
-	indexHandler := srv.useTemplate(ctx, "index.gohtml", "index")
+	indexHandler := srv.useTemplate(ctx, "index.gohtml", "index", &srv.funcsConfig)
+	tunnelIndexHandler := srv.useTemplate(ctx, "index.gohtml", "index", srv.tunnelPageConfig())
 	r.Route("/", func(r chi.Router) {
-		r.Get("/*", func(w http.ResponseWriter, _ *http.Request) {
+		r.Get("/*", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+			if _, ok := auth.TunnelClient(r.Context()); ok {
+				tunnelIndexHandler(w, nil)
+				return
+			}
 			indexHandler(w, nil)
 		})
 	})
 
 	return nil
+}
+
+// tunnelPageConfig returns what a page shows to a client of the tunnel: the
+// shell of the host stays closed there unless tunnel.allow_terminal.
+func (srv *Server) tunnelPageConfig() *funcsConfig {
+	cfg := srv.funcsConfig
+	if cfg.TerminalEnabled && !srv.config.Tunnel.AllowTerminal {
+		cfg.TerminalEnabled = false
+		cfg.TunnelBlocksTerminal = true
+	}
+	return &cfg
 }
 
 // HealthPath returns the path of the health endpoint that a server with cfg
@@ -1912,20 +1940,26 @@ func (srv *Server) setupRegisteredRoutes(ctx context.Context, r chi.Router, apiV
 	}
 }
 
+// setupTerminalRoute serves the web terminal: shells in the sandboxes that
+// the server serves, and a shell on its host only while terminal.enabled is
+// on.
 func (srv *Server) setupTerminalRoute(ctx context.Context, r *chi.Mux, apiV1BasePath string) {
-	shell := srv.config.Core.DefaultShell
-	if shell == "" {
-		shell = terminal.GetDefaultShell()
+	var shell string
+	if srv.config.Server.Terminal.Enabled {
+		shell = srv.config.Core.DefaultShell
+		if shell == "" {
+			shell = terminal.GetDefaultShell()
+		}
 	}
 	srv.terminalManager = terminal.NewManager(ctx, srv.config.Server.Terminal.MaxSessions)
 	var auditChecker license.Checker
 	if srv.licenseManager != nil {
 		auditChecker = srv.licenseManager.Checker()
 	}
-	termHandler := terminal.NewHandler(srv.authService, srv.auditService, auditChecker, srv.terminalManager, shell, srv.sandboxShells())
+	termHandler := terminal.NewHandler(srv.authService, srv.auditService, auditChecker, srv.terminalManager, shell, srv.config.Tunnel.AllowTerminal, srv.sandboxShells())
 	wsPath := path.Join(apiV1BasePath, "terminal/ws")
 	r.With(auth.SocketUserMiddleware(srv.socketUser)).Get(wsPath, termHandler.ServeHTTP)
-	logger.Info(ctx, "Terminal WebSocket route configured", slog.String("path", wsPath))
+	logger.Info(ctx, "Terminal WebSocket route configured", slog.String("path", wsPath), slog.Bool("hostShell", shell != ""))
 }
 
 // newAppStream watches the default namespace's state where its stores keep it,
@@ -1992,19 +2026,16 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 
 	admission := []func(http.Handler) http.Handler{
 		auth.QueryTokenMiddleware(),
-		auth.ClientIPMiddleware(),
 		auth.Middleware(authOpts),
 		srv.injectDefaultStreamUserMiddleware(),
 		srv.apiV1.RemoteNodeStreamAuthorization,
 	}
 	r.Route(path.Join(apiV1BasePath, "events"), func(r chi.Router) {
-		if srv.namespaceStreams != nil {
-			// A stream admits its caller again at each heartbeat, and a
-			// namespace topic as it fetches, so a revoked credential or
-			// remote-node access closes the stream and a revoked grant
-			// ends its topics.
-			r.Use(streamCallerMiddleware(admission...))
-		}
+		// A stream admits its caller again at each heartbeat, and a topic as
+		// it fetches, so a revoked credential or remote-node access closes
+		// the stream, a changed role applies to its topics, and a revoked
+		// namespace grant ends them.
+		r.Use(streamCallerMiddleware(admission...))
 		r.Use(admission...)
 		// The external check stays out of admission: a stream outlives its
 		// short identity token, so its heartbeats ask the PDP again with
@@ -2176,7 +2207,6 @@ func (srv *Server) setupMCPRoute(ctx context.Context, r *chi.Mux) {
 	r.Group(func(r chi.Router) {
 		r.Use(srv.mcpAuditSeedMiddleware())
 		r.Use(auth.QueryTokenMiddleware())
-		r.Use(auth.ClientIPMiddleware())
 		r.Use(auth.Middleware(authOpts))
 		r.Use(srv.apiV1.ExternalMCPAuthorization)
 		r.Use(srv.injectDefaultStreamUserMiddleware())
@@ -2216,6 +2246,7 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 	registrar.RegisterFetcher(sse.TopicTypeDAGHistory, srv.streamFetch((*apiv1.API).GetDAGHistoryData))
 	registrar.RegisterFetcher(sse.TopicTypeDAGRunLogs, srv.streamFetch((*apiv1.API).GetDAGRunLogsData))
 	registrar.RegisterFetcher(sse.TopicTypeStepLog, srv.streamFetch((*apiv1.API).GetStepLogData))
+	registrar.RegisterFetcher(sse.TopicTypeStepErrorLog, srv.streamFetch((*apiv1.API).GetStepErrorLogData))
 	registrar.RegisterFetcher(sse.TopicTypeDAGRuns, srv.streamFetch((*apiv1.API).GetDAGRunsListData))
 	registrar.RegisterValidator(sse.TopicTypeDAGRuns, srv.streamValidate((*apiv1.API).ValidateDAGRunsListQuery))
 	registrar.RegisterFetcher(sse.TopicTypeDAGRunActivity, srv.streamFetch((*apiv1.API).GetDAGRunActivityData))
@@ -2320,28 +2351,21 @@ func externalAuthzLicensed(manager *license.Manager) bool {
 }
 
 // streamRecheck returns the check that an event stream runs at each
-// heartbeat, or nil when none applies: the namespace check when the server
-// serves namespaces, and the external check while the external authorization
-// hook is on.
+// heartbeat: that of its caller, and the external check while the external
+// authorization hook is on.
 // A stream that the external policy no longer allows is closed rather than
 // emptied: its session then takes no new topics, and reopening it asks the
 // PDP again.
 func (srv *Server) streamRecheck() func(context.Context) error {
-	namespaces := srv.namespaceStreams != nil
-	external := srv.config.Server.Auth.External.Enabled
-	if !namespaces && !external {
-		return nil
+	if !srv.config.Server.Auth.External.Enabled {
+		return srv.recheckStream
 	}
 	return func(ctx context.Context) error {
-		if namespaces {
-			if err := srv.recheckStream(ctx); err != nil {
-				return err
-			}
+		if err := srv.recheckStream(ctx); err != nil {
+			return err
 		}
-		if external {
-			if err := srv.apiV1.RecheckExternalStream(ctx); err != nil {
-				return fmt.Errorf("%w: %w", sse.ErrUnauthenticated, err)
-			}
+		if err := srv.apiV1.RecheckExternalStream(ctx); err != nil {
+			return fmt.Errorf("%w: %w", sse.ErrUnauthenticated, err)
 		}
 		return nil
 	}

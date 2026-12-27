@@ -1045,6 +1045,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dags/{fileName}/sign-ins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the sign-ins that a run of a DAG lacks
+         * @description Names each agent CLI that a sandboxed step of a run of the DAG on the host of the server runs without a model connection, a credential of its own, or a sign-in (Spec 117, "UI and REST API"). It names none where Dagu cannot tell, as for a run on a worker. The response of GET /dags/{fileName} tells in sandboxSignIns whether it can name one.
+         */
+        get: operations["getDAGSignIns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dags/{fileName}/suspend": {
         parameters: {
             query?: never;
@@ -1772,7 +1792,7 @@ export interface paths {
         };
         /**
          * Retrieve collected outputs from a DAG-run
-         * @description Fetches the outputs.json file containing all step outputs collected during the DAG-run execution. Returns the outputs as a JSON object where keys are the output names (converted from UPPER_CASE to camelCase by default, or custom key if specified) and values are the captured output strings.
+         * @description Fetches the outputs.json file containing all step outputs collected during the DAG-run execution. Returns the outputs as a JSON object where keys are the output names (converted from UPPER_CASE to camelCase by default, or custom key if specified) and values are the captured output strings. The results that the DAG declares with root outputs are included under their declared names when the DAG-run succeeded or partially succeeded.
          */
         get: operations["getDAGRunOutputs"];
         put?: never;
@@ -1794,7 +1814,7 @@ export interface paths {
         put?: never;
         /**
          * Retry DAG-run execution
-         * @description Retries the existing DAG-run by reusing its DAG-run ID rather than creating a new DAG-run. Resets only the selected step or reachable descendants. While the DAG-run is running, stepName retries that failed step in the running attempt, then the steps that its failure blocked, and leaves every other step alone. The response then follows the decision of the DAG-run: 409 tells why the step is not retried, and 502 that the DAG-run has not decided yet and may still retry it.
+         * @description Retries the existing DAG-run by reusing its DAG-run ID rather than creating a new DAG-run. Resets only the selected step or reachable descendants. While the DAG-run is running, stepName retries that failed step in the running attempt, then the steps that its failure blocked, and leaves every other step alone. The response then follows the decision of the DAG-run: 409 tells why the step is not retried, and 504 that the DAG-run has not decided yet and may still retry it.
          */
         post: operations["retryDAGRun"];
         delete?: never;
@@ -1814,7 +1834,7 @@ export interface paths {
         put?: never;
         /**
          * Complete a waiting human task
-         * @description Validates typed input against the stored human-task form, completes the step atomically, and queues the same DAG-run when no manual steps remain waiting or when the completion unblocks a step. A step counts as unblocked only when every dependency lets it run, it declares no build inputs, and no step in the run is failed, aborted, rejected, or retrying.
+         * @description Validates typed input against the stored human-task form, and completes the step atomically. A running DAG-run completes it itself and goes on. A waiting one is queued when no manual steps remain waiting or when a step can start. A step can start when every dependency lets it run, it is not on hold, and it declares no build inputs. Steps that failed do not run again; a retry runs them.
          */
         post: operations["completeHumanTask"];
         delete?: never;
@@ -1834,7 +1854,7 @@ export interface paths {
         put?: never;
         /**
          * Push a waiting human task back to its rewind target
-         * @description Validates feedback against the stored push-back form of a human task that declares with.push_back, then atomically resets the rewind target and every step depending on it, including the task, with the feedback as push-back context. The push-back is stored before the same DAG-run is queued. The run is queued when no manual step remains waiting or when the rewind target can run and no step in the run is failed, aborted, rejected, or retrying. Repeating an identical push-back before the task opens again only retries the queue.
+         * @description Validates feedback against the stored push-back form of a human task that declares with.push_back, then atomically resets the rewind target and every step depending on it, including the task, with the feedback as push-back context. A running DAG-run applies the push-back itself and goes on; it is refused while a step that would run again is still running. In a waiting DAG-run, the push-back is stored before the run is queued, which happens when no manual step remains waiting or when the rewind target can run. Repeating an identical push-back before the task opens again only retries the queue.
          */
         post: operations["pushBackHumanTask"];
         delete?: never;
@@ -1975,6 +1995,26 @@ export interface paths {
          * @description Fetches the persisted outputs and the output variable of one step in a DAG-run. The stepName parameter accepts a step name or a step id. The runtime masks secret values before it persists them. Each value is cut at 65536 bytes.
          */
         get: operations["getDAGRunStepOutputs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dag-runs/{name}/{dagRunId}/steps/{stepName}/settable-outputs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the outputs that can be set by hand for a step of a DAG-run
+         * @description Lists the outputs that an update of the step's status can set, with the stored value of each and the steps that read it. The stepName parameter accepts a step name or a step id.
+         */
+        get: operations["getDAGRunStepSettableOutputs"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2138,9 +2178,29 @@ export interface paths {
         put?: never;
         /**
          * Send a message to a waiting chat step
-         * @description Sends a person's message to a waiting chat step (RFC 040). The message is stored in the step's status, and the run resumes so that the step's next turn answers it. Needs the permission to run the DAG, and is audited.
+         * @description Sends a person's message to a waiting chat step (RFC 040), whose next turn answers it. A running DAG-run takes the message itself, and a waiting one resumes. 504 tells that a running DAG-run has not answered yet and may still take it. Needs the permission to run the DAG, and is audited.
          */
         post: operations["sendDAGRunStepMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dag-runs/{name}/{dagRunId}/steps/{stepName}/hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Hold or release a step
+         * @description Puts a step that has not started on hold, or releases it (RFC 046). The step does not start until it is released, and the steps after it wait. Other steps go on. When nothing else is left to do, the DAG-run waits without a process, and a release resumes it. Repeating a request changes nothing. Needs the permission to run the DAG, and is audited.
+         */
+        put: operations["setDAGRunStepHold"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2158,7 +2218,7 @@ export interface paths {
         put?: never;
         /**
          * End the chat of a waiting chat step
-         * @description Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. Needs the permission to run the DAG, and is audited.
+         * @description Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. A running DAG-run ends the chat itself, and a waiting one resumes when a step can start. 504 tells that a running DAG-run has not answered yet and may still do it. Needs the permission to run the DAG, and is audited.
          */
         post: operations["endDAGRunStepChat"];
         delete?: never;
@@ -2182,7 +2242,7 @@ export interface paths {
         head?: never;
         /**
          * Manually update a step's execution status
-         * @description Changes the status of a specific step after the DAG-run is no longer active
+         * @description Changes the status of a specific step after the DAG-run is no longer active. While the DAG-run is running, only a failed step can change, to succeeded, partially succeeded, or skipped. The steps that its failure blocked then go on in the same run. The change is refused with the name of the later step that already used the result, if there is one.
          */
         patch: operations["updateDAGRunStepStatus"];
         trace?: never;
@@ -2218,7 +2278,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a waiting step
-         * @description Approves a waiting step and requests resume when work is ready. Approval and inputs remain saved if resume admission fails; use the run resume endpoint to retry without approving again.
+         * @description Approves a waiting step. A running DAG-run goes on with what the approval allows; a waiting one is resumed when a step can start. Approval and inputs remain saved if resume admission fails; use the run resume endpoint to retry without approving again.
          */
         post: operations["approveDAGRunStep"];
         delete?: never;
@@ -2238,7 +2298,7 @@ export interface paths {
         put?: never;
         /**
          * Reject a waiting step
-         * @description Rejects a step that is in Waiting status, optionally providing a reason for rejection
+         * @description Rejects a step that is in Waiting status, optionally providing a reason for rejection. A waiting DAG-run ends at once. In a running one, steps that do not depend on it finish first.
          */
         post: operations["rejectDAGRunStep"];
         delete?: never;
@@ -2258,7 +2318,7 @@ export interface paths {
         put?: never;
         /**
          * Push back a waiting step for re-execution with feedback
-         * @description Pushes back a step that is in Waiting status, providing input parameters that will be injected as environment variables when the step re-executes. The step must have an approval configuration.
+         * @description Pushes back a step that is in Waiting status, providing input parameters that will be injected as environment variables when the step re-executes. The step must have an approval configuration. In a running DAG-run, it is refused while a step that would run again is still running.
          */
         post: operations["pushBackDAGRunStep"];
         delete?: never;
@@ -2276,7 +2336,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Respond to a managed-agent interaction */
+        /**
+         * Respond to a managed-agent interaction
+         * @description Answers a question of a managed agent, or decides on a permission that it asks for. The step goes on with the answer. A running DAG-run takes it itself, and a waiting one resumes when a step can start. A second answer to the same question is refused. 504 tells that a running DAG-run has not answered yet and may still take it.
+         */
         post: operations["respondDAGRunStepAgentInteraction"];
         delete?: never;
         options?: never;
@@ -2293,7 +2356,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Restart a managed-agent session cleanly */
+        /**
+         * Restart a managed-agent session cleanly
+         * @description Runs the step again from its start in a clean agent session. When the step waits, a running DAG-run does it itself, and a waiting one resumes. A step that has ended restarts only while the DAG-run is not running. 504 tells that a running DAG-run has not answered yet and may still do it.
+         */
         post: operations["restartDAGRunStepAgentSession"];
         delete?: never;
         options?: never;
@@ -2663,9 +2729,29 @@ export interface paths {
         put?: never;
         /**
          * Send a message to a waiting chat step in a sub DAG-run
-         * @description Sends a person's message to a waiting chat step (RFC 040). The message is stored in the step's status, and the run resumes so that the step's next turn answers it. Needs the permission to run the DAG, and is audited.
+         * @description Sends a person's message to a waiting chat step (RFC 040), whose next turn answers it. A running DAG-run takes the message itself, and a waiting one resumes. 504 tells that a running DAG-run has not answered yet and may still take it. Needs the permission to run the DAG, and is audited.
          */
         post: operations["sendSubDAGRunStepMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Hold or release a step in a sub DAG-run
+         * @description Puts a step that has not started on hold, or releases it (RFC 046). The step does not start until it is released, and the steps after it wait. Other steps go on. When nothing else is left to do, the DAG-run waits without a process, and a release resumes it. Repeating a request changes nothing. Needs the permission to run the DAG, and is audited.
+         */
+        put: operations["setSubDAGRunStepHold"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2683,9 +2769,29 @@ export interface paths {
         put?: never;
         /**
          * End the chat of a waiting chat step in a sub DAG-run
-         * @description Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. Needs the permission to run the DAG, and is audited.
+         * @description Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. A running DAG-run ends the chat itself, and a waiting one resumes when a step can start. 504 tells that a running DAG-run has not answered yet and may still do it. Needs the permission to run the DAG, and is audited.
          */
         post: operations["endSubDAGRunStepChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/settable-outputs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the outputs that can be set by hand for a step of a sub DAG-run
+         * @description Lists the outputs that an update of the step's status can set, with the stored value of each and the steps that read it. The stepName parameter accepts a step name or a step id.
+         */
+        get: operations["getSubDAGRunStepSettableOutputs"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2707,7 +2813,7 @@ export interface paths {
         head?: never;
         /**
          * Manually update a step's execution status in a sub DAG-run
-         * @description Changes the status of a specific step after the sub DAG-run and its embedded root run are no longer active
+         * @description Changes the status of a specific step after the sub DAG-run and its embedded root run are no longer active. While the sub DAG-run is running, only a failed step can change, as in a root run. A sub DAG-run that waits or has ended is refused while its root run is running.
          */
         patch: operations["updateSubDAGRunStepStatus"];
         trace?: never;
@@ -2723,7 +2829,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a waiting step in a sub DAG-run
-         * @description Approves a step that is in Waiting status within a sub DAG-run, optionally providing input parameters that will be available as environment variables in subsequent steps
+         * @description Approves a step that is in Waiting status within a sub DAG-run, optionally providing input parameters that will be available as environment variables in subsequent steps. A sub DAG-run that waits takes the approval at once, also while its root runs another step, and goes on when a step can start. While its root runs, the approval is refused if a call above it repeats or has nodes, or if an agent or a handler called it.
          */
         post: operations["approveSubDAGRunStep"];
         delete?: never;
@@ -2763,7 +2869,7 @@ export interface paths {
         put?: never;
         /**
          * Push back a waiting step in a sub DAG-run for re-execution with feedback
-         * @description Pushes back a step that is in Waiting status within a sub DAG-run, providing input parameters that will be injected as environment variables when the step re-executes. The step must have an approval configuration.
+         * @description Pushes back a step that is in Waiting status within a sub DAG-run, providing input parameters that will be injected as environment variables when the step re-executes. The step must have an approval configuration. In a running DAG-run, it is refused while a step that would run again is still running.
          */
         post: operations["pushBackSubDAGRunStep"];
         delete?: never;
@@ -2781,7 +2887,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Respond to a managed-agent interaction in a sub DAG-run */
+        /**
+         * Respond to a managed-agent interaction in a sub DAG-run
+         * @description Answers a question of a managed agent in a sub DAG-run, or decides on a permission that it asks for, as for a DAG-run. A sub DAG-run that waits takes the answer also while its root runs, unless the agent session is on another host than the innermost running run above it, and goes on when a step can start. One whose root has ended resumes alone.
+         */
         post: operations["respondSubDAGRunStepAgentInteraction"];
         delete?: never;
         options?: never;
@@ -2798,7 +2907,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Restart a managed-agent session cleanly in a sub DAG-run */
+        /**
+         * Restart a managed-agent session cleanly in a sub DAG-run
+         * @description Runs a step of a sub DAG-run again from its start in a clean agent session, as for a DAG-run. When the step waits, that also works while the root runs. A sub DAG-run whose root has ended resumes alone.
+         */
         post: operations["restartSubDAGRunStepAgentSession"];
         delete?: never;
         options?: never;
@@ -2894,10 +3006,30 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the named sandboxes of this host
-         * @description Lists the named sandboxes of the host that the server runs on, in every namespace where the caller can see the DAGs, ordered by namespace and name. A caller who can see the DAGs of every namespace also sees the sandboxes of namespaces that no longer exist, which a namespace delete leaves, each with deletedNamespaceId. Their sizes are those that the last save or cleanup of each measured. The list reads the folder of each sandbox and nothing else; nothing refreshes it but another request.
+         * List the named sandboxes of a host
+         * @description Lists the named sandboxes of a host, that of the server unless host names another, in every namespace where the caller can see the DAGs, ordered by namespace and name. A caller who can see the DAGs of every namespace also sees the sandboxes of namespaces that no longer exist, which a namespace delete leaves, each with deletedNamespaceId, and on the host of a worker those of namespaces that only the registry of that host holds, each with hostNamespaceId. Their sizes are those that the last save or cleanup of each measured. The list reads the folder of each sandbox and nothing else; nothing refreshes it but another request. For the host of a worker, the worker reads it: one that does not take the request within 5 seconds fails it with 504.
          */
         get: operations["listSandboxes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sandboxes/hosts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the hosts of named sandboxes
+         * @description Lists the hosts whose named sandboxes the server manages: its own first, then each host of the workers that manage the named sandboxes of their host, once for each folder of sandboxes that they share. A worker that shares the folder of the server is on the host of the server. It reads what the coordinators know of the workers, and asks no worker. While no coordinator runs, it lists the host of the server alone; when the workers of some coordinators cannot be read, it lists the hosts of the others, and sets workersError. Any caller who can see the DAGs of a namespace.
+         */
+        get: operations["listSandboxHosts"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2914,11 +3046,35 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Say whether this host can run a sandbox
-         * @description Says what the host that the server runs on lacks to run a sandbox, and how to add it, as dagu sandbox check does. The check verifies the programs that run sandboxes and starts a probe, so it reads them on each request. Any caller who can see the DAGs of a namespace.
+         * Say whether a host can run a sandbox
+         * @description Says what a host, that of the server unless host names another, lacks to run a sandbox, and how to add it, as dagu sandbox check does. The check verifies the programs that run sandboxes and starts a probe, so it reads them on each request. Any caller who can see the DAGs of a namespace.
          */
         get: operations["checkSandboxHost"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sandboxes/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the settings of the sandboxes of a host
+         * @description Gives the settings of the sandboxes of a host, that of the server unless host names another (Spec 117, "Configuration"): the limits of all its sandboxes together, how long it keeps an unused named sandbox, and what a new sandbox gets for a setting that its DAG leaves out. For each, the value that applies, its built-in default, and where the value comes from, and for each limit what the sandboxes use of it now and what the host has. It reads the sandboxes that run on each request. Any caller who can see the DAGs of a namespace. For the host of a worker, the worker reads them: one that does not take the request within 5 seconds fails it with 504.
+         */
+        get: operations["getSandboxSettings"];
+        /**
+         * Set the settings of the sandboxes of a host
+         * @description Sets the settings of the sandboxes of a host that the UI gives, all at once, in a file of that host that every Dagu process there follows without a restart. A setting that the request leaves out returns to its built-in default. A lower limit stops no sandbox that runs: each limit counts for what starts next, also for a step that waits already. A new default changes no sandbox that exists. Needs the role admin. The audit log records each change, with the old and the new values. On the host of a worker, 503 and 504 say that the server could not call the worker or that the worker did not take the call, so that nothing changed; 502 says that the worker took it, but its answer was lost, so that the outcome is unknown.
+         */
+        put: operations["updateSandboxSettings"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2937,7 +3093,7 @@ export interface paths {
         put?: never;
         /**
          * Stop a named sandbox
-         * @description Stops the sandbox and keeps its files, as dagu sandbox stop does. Needs the right to run the DAGs of the namespace, or of every namespace for a namespace that no longer exists. The audit log records it.
+         * @description Stops the sandbox and keeps its files, as dagu sandbox stop does. The sandbox saves its files first, which can take minutes: once Dagu agreed to stop it, it stops whatever the caller does. The answer waits at most 10 seconds for the stop: 204 when the sandbox stopped, and 202 when Dagu agreed but did not see it stop. Needs the right to run the DAGs of the namespace, or of every namespace for a namespace that no longer exists or that only the registry of the host of a worker holds. The audit log records each stop that Dagu agreed to. On the host of a worker, 503 and 504 say that the server could not call the worker or that the worker did not take the call, so that nothing ran; 502 says that the worker took it, but its answer whether Dagu agreed was lost or did not come within 10 seconds, so that the outcome is unknown.
          */
         post: operations["stopSandbox"];
         delete?: never;
@@ -2958,9 +3114,33 @@ export interface paths {
         post?: never;
         /**
          * Delete a named sandbox
-         * @description Deletes the sandbox and its files, the tools installed in it and sign-ins included, as dagu sandbox rm does. The next step that names it makes it anew. Needs the role admin, in every namespace for a namespace that no longer exists. The audit log records it.
+         * @description Deletes the sandbox and its files, the tools installed in it and sign-ins included, as dagu sandbox rm does. The next step that names it makes it anew. Once Dagu agreed to delete it, the deletion goes on whatever the caller does. The answer waits at most 10 seconds for the deletion: 204 when the sandbox is deleted, and 202 when Dagu agreed but did not see the deletion end. Needs the role admin, in every namespace for a namespace that no longer exists or that only the registry of the host of a worker holds. The audit log records each deletion that Dagu agreed to. On the host of a worker, 503 and 504 say that the server could not call the worker or that the worker did not take the call, so that nothing ran; 502 says that the worker took it, but its answer whether Dagu agreed was lost or did not come within 10 seconds, so that the outcome is unknown.
          */
         delete: operations["deleteSandbox"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sandboxes/sign-ins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the sign-ins of agent CLIs
+         * @description Lists the agent CLIs that a person can sign in for the agent steps of a namespace, and whether each has a sign-in for that namespace on a host, that of the server unless host names another, as dagu sandbox sign-in does. A person signs a CLI in through the web terminal, with the query parameter signIn. Any caller who can see the DAGs of the namespace.
+         */
+        get: operations["listSandboxSignIns"];
+        put?: never;
+        post?: never;
+        /**
+         * Sign an agent CLI out
+         * @description Deletes the credential of the sign-in of an agent CLI for a namespace on a host, as dagu sandbox sign-out does. Needs the role admin. The audit log records it. On the host of a worker, 503 and 504 say that the server could not call the worker or that the worker did not answer, so that nothing ran; 502 says that its answer was lost, so that the outcome is unknown.
+         */
+        delete: operations["deleteSandboxSignIn"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4808,7 +4988,7 @@ export interface paths {
         get: operations["getLicenseRemoteAccess"];
         /**
          * Choose how far calls from Dagu Cloud may go on this server
-         * @description Sets the highest role calls from Dagu Cloud get on this server, whether they may decide steps waiting for a person, or both. Changes apply at once; off closes the connection and ends the calls in flight. Admin only.
+         * @description Sets the highest role calls from Dagu Cloud get on this server, whether they may decide steps waiting for a person, release held steps, and set the status of a step, or both. Changes apply at once; off closes the connection and ends the calls in flight. Admin only.
          */
         put: operations["updateLicenseRemoteAccess"];
         post?: never;
@@ -6719,7 +6899,7 @@ export interface components {
             timestamp: string;
             /** @description Category of the audit event (e.g., terminal, user, dag) */
             category: string;
-            /** @description The action that was performed (e.g., session_start, command, login) */
+            /** @description The action that was performed (e.g., connection_start, login, dag_execute) */
             action: string;
             /** @description Source surface that produced the event */
             source?: string;
@@ -6892,8 +7072,10 @@ export interface components {
             failedStep?: string;
             /** @description Error of the failed step or the run, shortened; set on attention runs */
             error?: string;
-            /** @description First step that waits, on a waiting run; absent when no step does, as while a resume is pending */
+            /** @description First step that waits for a person, or else the first on hold, on a waiting run; absent when there is none, as while a resume is pending */
             waitingStep?: string;
+            /** @description True when waitingStep is on hold: the run waits for no answer, but for a user to release the step */
+            onHold?: boolean;
             /** @description Queue the run runs or waits in; set on active runs */
             queue?: string;
         };
@@ -6919,13 +7101,25 @@ export interface components {
             dagRunId: string;
             /** @description The approved step name */
             stepName: string;
-            /** @description Whether resume execution was accepted, directly or through a queue */
+            /** @description Whether the run goes on with the approval: it was running, or its resume was accepted, directly or through a queue */
             resumed: boolean;
         };
         /** @description A person's message to a waiting chat step */
         SendStepMessageRequest: {
             /** @description The message, sent to the agent as written. At most 65,536 bytes. */
             message: string;
+        };
+        /** @description Request body for holding or releasing a step */
+        SetStepHoldRequest: {
+            /** @description True to put the step on hold, false to release it */
+            hold: boolean;
+        };
+        /** @description Who put a step on hold, and when */
+        StepHold: {
+            /** @description The name of the user, absent when it is unknown */
+            by?: string;
+            /** @description RFC 3339 timestamp */
+            at: string;
         };
         /** @description Response after sending a message to a chat step or ending its chat */
         ChatStepActionResponse: {
@@ -7130,7 +7324,7 @@ export interface components {
             stepName: string;
             /** @description The current approval iteration count after push-back */
             approvalIteration: number;
-            /** @description Whether the DAG run was re-enqueued for execution */
+            /** @description Whether the DAG run goes on: it was running, or was resumed */
             resumed: boolean;
             /** @description The sub-DAG run ID, present only for sub-DAG push-back operations */
             subDAGRunId?: string;
@@ -7200,7 +7394,7 @@ export interface components {
             /** @description Whether this request durably queued the DAG-run retry */
             queued: boolean;
             remainingWaitingSteps: number;
-            /** @description True when this request found the DAG-run waiting and ready to resume, whether it queued the resume or a concurrent request queued it first; false if the run keeps waiting or has already left waiting */
+            /** @description True when the DAG-run goes on with the completion. A running run does so at once, and queued is false. A waiting run was ready to resume, whether this request queued the resume or a concurrent request queued it first. False if the run keeps waiting, or if a repeated completion finds that it has left waiting */
             resumeRequested: boolean;
         };
         /** @description Result of pushing back one human task */
@@ -7216,7 +7410,7 @@ export interface components {
             alreadyPushedBack: boolean;
             /** @description Whether this request durably queued the DAG-run retry */
             queued: boolean;
-            /** @description True when the DAG-run was ready to resume after the push-back, whether this request queued the resume or a concurrent request queued it first; false if the run keeps waiting */
+            /** @description True when the DAG-run goes on with the push-back. A running run does so at once, and queued is false. A waiting run was ready to resume, whether this request queued the resume or a concurrent request queued it first. False if the run keeps waiting, or if a repeated push-back finds it queued or ended */
             resumeRequested: boolean;
         };
         /** @description Result of queueing a completed human-task retry */
@@ -8792,23 +8986,27 @@ export interface components {
          *     7: "Waiting for manual action"
          *     8: "Rejected"
          *     9: "Retrying"
+         *     10: "On hold until a user releases it"
          *
          * @enum {integer}
          */
         NodeStatus: NodeStatus;
         UpdateStepStatusRequest: {
+            /** @description Status to give the step. 10 (on hold) is refused: the hold endpoint holds a step. */
             status: components["schemas"]["NodeStatus"];
             /** @description Outputs to record as published by the step when it is marked
              *     successful (status 4), by name: its output variable, a declared
              *     output, or, when the step declares none, any name read as
              *     ${steps.<id>.outputs.<name>}. Each replaces the stored output of
-             *     the same name; other outputs are kept. A retry passes them to the
-             *     steps that read them. They are stored as given, so they must not
+             *     the same name; other outputs are kept. A retry, or the running
+             *     DAG-run, passes them to the steps that read them. They are stored as given, so they must not
              *     contain secrets.
              *      */
             outputs?: {
                 [key: string]: string;
             };
+            /** @description The failureId of the step. Required while the DAG-run is running, optional after that. A failure that is not the latest result of the step is refused, so an outdated request changes nothing. */
+            failureId?: string;
         };
         /**
          * @description Human-readable status description for the node
@@ -8965,6 +9163,8 @@ export interface components {
             tasks?: components["schemas"]["AgentTask"][];
             /** @description The workload identities that the DAG, its steps, and its handlers name. Absent when they name none. */
             identities?: components["schemas"]["DAGIdentity"][];
+            /** @description Why a run of the DAG would get no identity token now, and fail. It is only ever not_connected. Absent for a DAG without identities, for another reason, which the setup of an identity tells, and while an external authorization policy decides */
+            identityErrorCode?: components["schemas"]["IdentitySetupErrorCode"];
             /**
              * Format: date-time
              * @description Scheduler-aware next planned run time. Pending overdue one-offs remain visible until consumed.
@@ -9157,6 +9357,24 @@ export interface components {
             outputs: components["schemas"]["StepOutputValue"][];
             outputVariable?: components["schemas"]["StepOutputValue"];
         };
+        /** @description The outputs that an update of a step's status can set. */
+        StepSettableOutputs: {
+            outputs: components["schemas"]["StepSettableOutput"][];
+        };
+        /** @description One output that an update of a step's status can set. */
+        StepSettableOutput: {
+            name: string;
+            /** @description True when the value must be valid JSON. */
+            json: boolean;
+            /** @description True when the step has a stored value, which it keeps unless an update sets another. */
+            stored: boolean;
+            /** @description The stored value. Absent when it holds a masked secret or is larger than 65536 bytes. */
+            value?: string;
+            /** @description The steps and lifecycle handlers that read the output. */
+            readBy: string[];
+            /** @description True when the outputs of the workflow include it. */
+            workflowOutput: boolean;
+        };
         /** @description One output value of a step. The value is cut at 65536 bytes. */
         StepOutputValue: {
             name: string;
@@ -9275,10 +9493,12 @@ export interface components {
         };
         /** @description Configuration for event handlers in a DAG-run */
         HandlerOn: {
+            init?: components["schemas"]["Step"];
             failure?: components["schemas"]["Step"];
             success?: components["schemas"]["Step"];
             abort?: components["schemas"]["Step"];
             exit?: components["schemas"]["Step"];
+            wait?: components["schemas"]["Step"];
         };
         /** @description Type-keyed current-state runtime condition for a DAG-run. Each condition is the latest observation for its type, not a historical event. */
         DAGRunCondition: {
@@ -9662,11 +9882,11 @@ export interface components {
             /** @description Inline preview content for markdown, HTML, or text artifacts */
             content?: string;
         };
-        /** @description Collected outputs from step executions in a DAG-run, including execution metadata. Outputs are populated from string-form output, stdout.outputs, and outputs.write. If the DAG-run completed but no outputs were captured, the outputs object will be empty and metadata fields may be empty strings. */
+        /** @description Collected outputs from step executions in a DAG-run, including execution metadata. Outputs are populated from string-form output, stdout.outputs, outputs.write, and the root outputs of the DAG. If the DAG-run completed but no outputs were captured, the outputs object will be empty and metadata fields may be empty strings. */
         DAGRunOutputs: {
             metadata: components["schemas"]["OutputsMetadata"];
             /**
-             * @description Collected step outputs as key-value pairs. String-form output names are converted from UPPER_CASE to camelCase; stdout.outputs and outputs.write keys are preserved. Values are strings in this API response. Empty object if no outputs were captured.
+             * @description Collected step outputs as key-value pairs. String-form output names are converted from UPPER_CASE to camelCase; stdout.outputs, outputs.write, and root outputs keys are preserved. In a succeeded or partially succeeded DAG-run, a name declared in root outputs holds only its result, and is absent when the result is missing or masked. A failed DAG-run has no results and keeps the values that its steps published, also under such a name. Values are strings in this API response. Empty object if no outputs were captured.
              * @example {
              *       "totalCount": "42",
              *       "resultFile": "/path/to/result.txt",
@@ -9771,13 +9991,15 @@ export interface components {
             failureId?: string;
             /** @description Why the failed step cannot be retried while the root DAG-run is running, in one sentence. Absent when it can be. */
             retryRefusal?: string;
+            /** @description Set while a user holds the step. A step that has not started gets the status on_hold once the DAG-run reaches it. A step that ended on hold keeps this for a retry. */
+            hold?: components["schemas"]["StepHold"];
             /** @description Number of successful completions for repeating steps */
             doneCount: number;
             /** @description True for a continuous step: a step that repeats without a limit. Its executions are recorded as samples (see the samples, events and availability endpoints). */
             continuous?: boolean;
             /** @description List of sub DAG-runs associated with this step */
             subRuns?: components["schemas"]["SubDAGRun"][];
-            /** @description List of repeated sub DAG-runs when using repeatPolicy */
+            /** @description Sub DAG-runs of earlier executions of this step: those that a push-back replaced, then those of repeatPolicy */
             subRunsRepeated?: components["schemas"]["SubDAGRun"][];
             nodeRuns?: components["schemas"]["NodeRunCounts"];
             /** @description Error message if the step failed */
@@ -9934,23 +10156,79 @@ export interface components {
             digest?: string;
             /** @description Destinations, as host:port, that the sandbox refused to the step, in the order of their first refusal, up to 100. The log of the step names the reason of each */
             refused?: string[];
+            /** @description For each refused destination that an entry of the key network allows, that entry as the YAML writes it, such as api.example.com, 10.0.0.5:5432, or host.internal:5432 for a destination on the host, which loopback and unspecified addresses lead to too. A destination that no entry allows has none: a link-local, multicast, or cloud metadata address, and one that sandbox.deny_network lists. A destination in which a secret of the run is masked has none either */
+            allowedBy?: {
+                [key: string]: string;
+            };
             /** @description Each limit that the sandbox reached while the step ran */
             limits?: components["schemas"]["SandboxLimit"][];
+            /** @description Each agent CLI that said that it has no sign-in and no key, which a person signs in for the namespace of the run on the host of the sandbox */
+            notSignedIn?: string[];
         };
         /**
          * @description A limit of a sandbox: memory, at which Dagu kills a process or ends the sandbox, or disk, at which a write fails
          * @enum {string}
          */
         SandboxLimit: SandboxLimit;
+        SandboxSignInsResponse: {
+            signIns: components["schemas"]["SandboxSignIn"][];
+            /** @description ID of a namespace other than the default one, on the host of a worker, where dagu sandbox sign-in names the namespace by it: the registry of that host need not hold the namespace */
+            namespaceId?: string;
+        };
+        /** @description An agent CLI that a person can sign in for the agent steps of a namespace that run it without a model connection or its API key */
+        SandboxSignIn: {
+            /** @description Name of the agent CLI, as the provider of a step names it */
+            cli: string;
+            /** @description Whether the CLI has a sign-in for the namespace on the host */
+            signedIn: boolean;
+        };
+        /** @description The sign-ins of agent CLIs that a run of a DAG on the host of the server lacks */
+        DAGSignIns: {
+            /** @description Name of the host of the server, where the run goes */
+            host: string;
+            /** @description Each agent CLI that a sandboxed step of the run runs without a model connection, a credential of its own, or a sign-in, once, in the order of the steps */
+            missing: components["schemas"]["MissingSignIn"][];
+        };
+        /** @description An agent CLI that a sandboxed step of a run runs without a model connection, a credential of its own, or a sign-in */
+        MissingSignIn: {
+            /** @description Name of the agent CLI, as the provider of a step names it */
+            cli: string;
+            /** @description Name of the first step that runs it so */
+            step: string;
+            /** @description Whether a model connection of that step itself, in place of the sign-in, serves the CLI: only the first attempt of the step runs it so, and no fallback */
+            connection: boolean;
+        };
         SandboxesResponse: {
             sandboxes: components["schemas"]["Sandbox"][];
         };
-        /** @description A named sandbox of the host that the server runs on */
+        SandboxHostsResponse: {
+            hosts: components["schemas"]["SandboxHost"][];
+            /** @description Set when some coordinators did not list their workers, whose hosts the list then leaves out. It names no coordinator and no cause; the log of the server has them */
+            workersError?: string;
+        };
+        /** @description A host whose named sandboxes the server manages */
+        SandboxHost: {
+            /** @description ID of the folder of the sandboxes of the host. It stays when a worker restarts. A request to the host of a worker passes it in the host parameter, and one to the host of the server leaves that parameter out */
+            id: string;
+            /** @description What people know the host by: the name of the host of the server, or the ID that a worker of the host was given, or else the name of its machine */
+            name: string;
+            /** @description The host of the server */
+            server: boolean;
+            /** @description Set only for the host of a worker: a worker of the host found that it can run a sandbox, so that it runs sandboxed steps. The check of the host says what it lacks otherwise */
+            ready?: boolean;
+            /** @description A worker of the host sent a heartbeat within the last 15 seconds, or the host is that of the server */
+            connected: boolean;
+            /** @description The workers that manage the sandboxes of the host, by ID */
+            workers: string[];
+        };
+        /** @description A named sandbox of a host */
         Sandbox: {
             /** @description Name of the namespace that the sandbox belongs to */
             namespace: string;
             /** @description Set only when the namespace of the sandbox no longer exists: the ID of that namespace, which the paths of stop and delete take in place of its name. namespace is then the name that it had, which a namespace that exists may have too */
             deletedNamespaceId?: string;
+            /** @description Set only on the host of a worker for a namespace that the registry of the server does not hold and that of that host does, as one of runs that the host started itself: the ID of that namespace, which the paths of stop and delete take in place of its name. namespace is then its name on that host, which a namespace of the server may have too */
+            hostNamespaceId?: string;
             name: string;
             state: components["schemas"]["SandboxState"];
             /** @description The image that the sandbox was made from */
@@ -9962,18 +10240,30 @@ export interface components {
              * @description Bytes that the sandbox holds, as its last save or cleanup measured them; 0 before the first measure
              */
             size: number;
+            /** @description CPUs with which the sandbox last started, which it keeps until a step gives it others; absent before its first start */
+            cpus?: number;
+            /**
+             * Format: int64
+             * @description Bytes of memory with which the sandbox last started, which it keeps until a step gives it another size; absent before its first start
+             */
+            memory?: number;
+            /**
+             * Format: int64
+             * @description Bytes of disk with which the sandbox last started, which it keeps until a step gives it another size; absent before its first start
+             */
+            disk?: number;
             /**
              * Format: date-time
              * @description When a step or a shell last used the sandbox; absent when none did
              */
             lastUsed?: string;
-            /** @description A person opened a shell in the sandbox, which can hold a sign-in, so Dagu never deletes it by itself */
-            kept: boolean;
             /** @description The steps that use the sandbox now */
             uses: components["schemas"]["SandboxUse"][];
+            /** @description Set only for a stopped sandbox whose kept files may lack changes that steps made, as when its last save failed: why, in one line. The step that starts the sandbox next hears it in full */
+            unsaved?: string;
         };
         /**
-         * @description running while the sandbox runs, in use or idle, and stopped otherwise
+         * @description running while the sandbox runs, in use or idle, stopping while it saves its files and stops, and stopped otherwise
          * @enum {string}
          */
         SandboxState: SandboxState;
@@ -9988,8 +10278,15 @@ export interface components {
             /** @description Name of the step */
             stepName: string;
         };
+        /** @description The value of the key sandbox of a new step: an object with the name of the sandbox, the name alone where another part of the DAG describes it with other settings, or true, a sandbox of the run, where the name of the DAG gives no name of a sandbox */
+        NewStepSandbox: {
+            /** @description Name of the sandbox */
+            name: string;
+        } | string | true;
         /** @description What the host lacks to run a sandbox; nothing when it can run one */
         SandboxHostCheck: {
+            /** @description false when this Dagu never starts a sandbox on this host, whatever the host adds: in a container, on an operating system other than Linux and macOS, on Linux with a CPU other than x86-64 and ARM64, and with the build of Dagu for Intel Macs. missing then says why */
+            supported: boolean;
             missing: components["schemas"]["SandboxHostNeed"][];
         };
         /** @description Something that the host lacks to run a sandbox */
@@ -9998,6 +10295,127 @@ export interface components {
             what: string;
             /** @description The commands that add it, one per line, or what to change; absent when nothing on this host adds it */
             fix?: string;
+        };
+        /** @description The settings of the sandboxes of a host (Spec 117, "Configuration"), each in the unit in which SandboxHostSettingValues sets it */
+        SandboxHostSettings: {
+            /** @description sandbox.max_memory, in bytes: the memory of all sandboxes that run at once, together. used is the memory of those that run, and total the memory of the host */
+            maxMemory: components["schemas"]["SandboxHostLimit"];
+            /** @description sandbox.max_cpus: the CPUs of all sandboxes that run at once, together. used is the CPUs of those that run, and total the CPUs of the host */
+            maxCpus: components["schemas"]["SandboxHostLimit"];
+            /** @description sandbox.max_disk, in bytes: the space of all images, builds of agent CLIs, and sandboxes of the host together. used is the space that they take, as Dagu last measured it, and total the size of the disk that holds them */
+            maxDisk: components["schemas"]["SandboxHostLimit"];
+            keepUnused: components["schemas"]["SandboxHostKeepUnused"];
+            defaultImage: components["schemas"]["SandboxHostDefaultImage"];
+            /** @description sandbox.default_cpus: the CPUs of a new sandbox whose DAG gives none. value is the one that its source sets; the sandbox gets at most what max_cpus allows */
+            defaultCpus: components["schemas"]["SandboxHostDefault"];
+            /** @description sandbox.default_memory, in bytes: the memory of a new sandbox whose DAG gives none. value is the one that its source sets; the sandbox gets at most what max_memory allows */
+            defaultMemory: components["schemas"]["SandboxHostDefault"];
+            /** @description sandbox.default_disk, in bytes: the disk of a new sandbox whose DAG gives none */
+            defaultDisk: components["schemas"]["SandboxHostDefault"];
+        };
+        /** @description A limit of all sandboxes of a host together, with what they use of it */
+        SandboxHostLimit: {
+            /**
+             * Format: int64
+             * @description The value that applies; absent for no limit
+             */
+            value?: number;
+            /**
+             * Format: int64
+             * @description The built-in default on this host; absent for no limit
+             */
+            default?: number;
+            source: components["schemas"]["SandboxHostSettingSource"];
+            /**
+             * Format: int64
+             * @description What the sandboxes use of it now
+             */
+            used: number;
+            /**
+             * Format: int64
+             * @description What the host has
+             */
+            total: number;
+        };
+        /** @description sandbox.keep_unused: how long a named sandbox that no step and no shell used stays before Dagu deletes it */
+        SandboxHostKeepUnused: {
+            /**
+             * Format: int64
+             * @description Seconds; absent for never
+             */
+            value?: number;
+            /**
+             * Format: int64
+             * @description The built-in default in seconds; absent for never
+             */
+            default?: number;
+            source: components["schemas"]["SandboxHostSettingSource"];
+        };
+        /** @description What a new sandbox of a host gets for a size that its DAG leaves out */
+        SandboxHostDefault: {
+            /**
+             * Format: int64
+             * @description The value that its source sets
+             */
+            value: number;
+            /**
+             * Format: int64
+             * @description The built-in default on this host
+             */
+            default: number;
+            source: components["schemas"]["SandboxHostSettingSource"];
+        };
+        /** @description sandbox.default_image: the image of a new sandbox whose DAG names none */
+        SandboxHostDefaultImage: {
+            /** @description The image that applies */
+            value: string;
+            /** @description The built-in default */
+            default: string;
+            source: components["schemas"]["SandboxHostSettingSource"];
+        };
+        /** @description Where the value of a setting of the sandboxes of a host comes from: the first of the environment, the config file, the UI, and the built-in default that sets it */
+        SandboxHostSettingSource: {
+            kind: components["schemas"]["SandboxHostSettingSourceKind"];
+            /** @description The environment variable, or the path of the config file; absent for ui and default */
+            name?: string;
+        };
+        /** @enum {string} */
+        SandboxHostSettingSourceKind: SandboxHostSettingSourceKind;
+        /** @description The settings that the UI sets on a host, each in the unit in which SandboxHostSettings gives it. One that is absent returns to its built-in default */
+        SandboxHostSettingValues: {
+            /**
+             * Format: int64
+             * @description Bytes, a whole number of MiB
+             */
+            maxMemory?: number;
+            /**
+             * Format: int64
+             * @description 0 for no limit
+             */
+            maxCpus?: number;
+            /**
+             * Format: int64
+             * @description Bytes, a whole number of MiB
+             */
+            maxDisk?: number;
+            /**
+             * Format: int64
+             * @description Seconds, 0 for never
+             */
+            keepUnused?: number;
+            defaultImage?: string;
+            /** Format: int64 */
+            defaultCpus?: number;
+            /**
+             * Format: int64
+             * @description Bytes, a whole number of MiB
+             */
+            defaultMemory?: number;
+            /**
+             * Format: int64
+             * @description Bytes, a whole number of MiB
+             */
+            defaultDisk?: number;
         };
         /** @description A connection of a step's mcp_servers */
         NodeMCPConnection: {
@@ -10217,6 +10635,8 @@ export interface components {
             chat?: boolean;
             /** @description The agent of the step has the tool ask_user: the step waits for a person's answer after a turn that asks, and after a turn that asks nothing it succeeds or, with an approval gate, waits for its approval (RFC 040) */
             askUser?: boolean;
+            /** @description True when a sandbox of the DAG is the default of the step, whether the DAG has one or not: the step runs a command or an agent on the host that runs the DAG, as the DAG and its base configs set it (Spec 117). A step with a container counts as such, so that a sandbox of the DAG makes it invalid unless it sets sandbox: false. False for a step that runs as without it. Set in the definition of a DAG, absent in the steps of a run. */
+            dagSandboxDefault?: boolean;
         };
         /** @description Individual search result item for a DAG */
         SearchResultItem: {
@@ -11418,7 +11838,7 @@ export interface components {
             level: components["schemas"]["LicenseRemoteAccessLevel"];
             /** @description Whether cloud.remote_access in the configuration fixes the level */
             levelConfigured: boolean;
-            /** @description Whether calls from Dagu Cloud may approve, reject, or push back steps waiting for a person */
+            /** @description Whether calls from Dagu Cloud may approve, reject, or push back steps waiting for a person, release held steps, and set the status of a step */
             approvals: boolean;
             /** @description Whether cloud.remote_approvals in the configuration fixes approvals */
             approvalsConfigured: boolean;
@@ -11458,10 +11878,10 @@ export interface components {
         IdentityCloudUpload: {
             /**
              * Format: date-time
-             * @description When Dagu Cloud accepted the keys that the server publishes now. Absent until it has, and verifiers may refuse the server's tokens until then
+             * @description When Dagu Cloud accepted the keys that the server publishes now. Absent until it has, and once it refused them since. Verifiers may refuse the server's tokens then
              */
             acknowledgedAt?: string;
-            /** @description Why the last upload failed, or why the keys cannot be read. Absent once Dagu Cloud accepted the keys */
+            /** @description Why the last upload failed, or why the keys cannot be read. Absent while acknowledgedAt is there */
             error?: string;
         };
         /** @description A public key of the server */
@@ -11476,7 +11896,7 @@ export interface components {
             createdAt: string;
             /**
              * Format: date-time
-             * @description From when a next key can be activated. Absent for other keys, and while Dagu Cloud does not have the key
+             * @description From when a next key can be activated. Absent for other keys, and until Dagu Cloud accepted the key
              */
             activatableAt?: string;
             /**
@@ -13377,7 +13797,7 @@ export interface components {
             name: string;
             kind: components["schemas"]["InventoryNodeKind"];
             inventory?: components["schemas"]["InventoryRef"];
-            /** @description Host name or IP address. A worker node's is the host its worker reports, shown only */
+            /** @description Host name, IP address, or vsock/<CID>. A worker node's is the host its worker reports, shown only */
             host: string;
             port?: number;
             user?: string;
@@ -13791,8 +14211,12 @@ export interface components {
         NamespaceSearchSelector: string;
         /** @description A GitHub account's numeric ID, as listSyncGitHubAccounts returns it */
         GitHubAccountID: string;
-        /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+        /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. So is one that only the registry of the host of a worker holds, as hostNamespaceId gives it. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
         SandboxNamespace: string;
+        /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
+        SandboxHostId: string;
+        /** @description Name of the namespace of the sign-ins; the default namespace when omitted, and always while namespaces are off */
+        SandboxSignInNamespace: string;
         /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
         SandboxName: string;
         /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
@@ -13842,6 +14266,8 @@ export interface components {
         ForeachItemStatusFilter: components["schemas"]["ForeachItemStatusFilter"];
         /** @description explicit ID of the human-task step */
         HumanTaskStepId: string;
+        /** @description The approvalIteration of the waiting step that the caller reviewed, or 0 when the step has none, as before its first push-back. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
+        ExpectedIteration: number;
         /** @description Relative artifact file path within the DAG-run artifact directory. Must not start with '/' or '\' or contain '..'. */
         ArtifactPath: string & unknown & unknown & unknown;
         /** @description Whether to recursively expand nested artifact directories */
@@ -16192,6 +16618,10 @@ export interface operations {
                         /** @description Passive value-reference notices produced while loading this spec. These notices are not persisted. */
                         valueReferenceNotices: components["schemas"]["ValueReferenceNotice"][];
                         referenceScope?: components["schemas"]["ReferenceScope"];
+                        /** @description By action, the value of the key sandbox that the visual editor writes on a step of the action that it adds to this DAG, where a host of its runs can run a sandbox now (Spec 117, "UI and REST API"). An action whose new step gets none is not in it. A spec with errors has none. */
+                        newStepSandboxes?: {
+                            [key: string]: components["schemas"]["NewStepSandbox"];
+                        };
                     };
                 };
             };
@@ -16248,6 +16678,8 @@ export interface operations {
                         /** @description The DAG specification in YAML format */
                         spec?: string;
                         editorHints?: components["schemas"]["DAGEditorHints"];
+                        /** @description Whether GET /dags/{fileName}/sign-ins can name an agent CLI: a run of the DAG goes to the host of the server and has a sandboxed step that runs an agent CLI on its sign-in as far as the definition tells */
+                        sandboxSignIns?: boolean;
                     };
                 };
             };
@@ -17689,6 +18121,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getDAGSignIns: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. Read only while namespaces are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while namespaces are off. */
+                library?: components["parameters"]["LibrarySelector"];
+            };
+            header?: never;
+            path: {
+                /** @description the name of the DAG file */
+                fileName: components["parameters"]["DAGFileName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DAGSignIns"];
                 };
             };
             /** @description Generic error response */
@@ -19859,6 +20330,8 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
                 namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description The approvalIteration of the waiting step that the caller reviewed, or 0 when the step has none, as before its first push-back. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
+                expectedIteration?: components["parameters"]["ExpectedIteration"];
             };
             header?: never;
             path: {
@@ -19950,8 +20423,8 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
                 namespace?: components["parameters"]["NamespaceSelector"];
-                /** @description Push-back iteration of the task the caller reviewed. When it differs from the task's current push-back iteration, the request fails with 409 and changes nothing. */
-                expectedIteration?: number;
+                /** @description The approvalIteration of the waiting step that the caller reviewed, or 0 when the step has none, as before its first push-back. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
+                expectedIteration?: components["parameters"]["ExpectedIteration"];
             };
             header?: never;
             path: {
@@ -20421,6 +20894,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StepOutputs"];
+                };
+            };
+            /** @description DAG-run or step not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getDAGRunStepSettableOutputs: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. Read only while namespaces are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while namespaces are off. */
+                library?: components["parameters"]["LibrarySelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepSettableOutputs"];
                 };
             };
             /** @description DAG-run or step not found */
@@ -20965,7 +21490,59 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended */
+            /** @description The step does not wait for a message, since a turn runs, or the chat or the DAG-run has ended, or the DAG-run cannot take one now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    setDAGRunStepHold: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetStepHoldRequest"];
+            };
+        };
+        responses: {
+            /** @description The step is held or released */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The step cannot be held or released now. The message tells why. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -21033,7 +21610,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended */
+            /** @description The step does not wait for a message, since a turn runs, or the chat or the DAG-run has ended, or the DAG-run cannot take one now */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -21096,6 +21673,15 @@ export interface operations {
             };
             /** @description DAGRun or step not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The step cannot change now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21191,6 +21777,8 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
                 namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description The approvalIteration of the waiting step that the caller reviewed, or 0 when the step has none, as before its first push-back. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
+                expectedIteration?: components["parameters"]["ExpectedIteration"];
             };
             header?: never;
             path: {
@@ -21272,6 +21860,8 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
                 namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description The approvalIteration of the waiting step that the caller reviewed, or 0 when the step has none, as before its first push-back. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
+                expectedIteration?: components["parameters"]["ExpectedIteration"];
             };
             header?: never;
             path: {
@@ -21335,6 +21925,8 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
                 namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description The approvalIteration of the waiting step that the caller reviewed, or 0 when the step has none, as before its first push-back. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
+                expectedIteration?: components["parameters"]["ExpectedIteration"];
             };
             header?: never;
             path: {
@@ -21485,7 +22077,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Clean session restart queued */
+            /** @description Clean session restart accepted */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22637,7 +23229,61 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended */
+            /** @description The step does not wait for a message, since a turn runs, or the chat or the DAG-run has ended, or the DAG-run cannot take one now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    setSubDAGRunStepHold: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description ID of the sub DAG-run */
+                subDAGRunId: string;
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetStepHoldRequest"];
+            };
+        };
+        responses: {
+            /** @description The step is held or released */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The step cannot be held or released now. The message tells why. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -22707,8 +23353,62 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended */
+            /** @description The step does not wait for a message, since a turn runs, or the chat or the DAG-run has ended, or the DAG-run cannot take one now */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getSubDAGRunStepSettableOutputs: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. Read only while namespaces are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while namespaces are off. */
+                library?: components["parameters"]["LibrarySelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description ID of the sub DAG-run */
+                subDAGRunId: string;
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepSettableOutputs"];
+                };
+            };
+            /** @description Sub DAG-run or step not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -22779,6 +23479,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The step cannot change now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Generic error response */
             default: {
                 headers: {
@@ -22797,6 +23506,8 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
                 namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description The approvalIteration of the waiting step that the caller reviewed, or 0 when the step has none, as before its first push-back. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
+                expectedIteration?: components["parameters"]["ExpectedIteration"];
             };
             header?: never;
             path: {
@@ -22862,6 +23573,8 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
                 namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description The approvalIteration of the waiting step that the caller reviewed, or 0 when the step has none, as before its first push-back. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
+                expectedIteration?: components["parameters"]["ExpectedIteration"];
             };
             header?: never;
             path: {
@@ -22927,6 +23640,8 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
                 namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description The approvalIteration of the waiting step that the caller reviewed, or 0 when the step has none, as before its first push-back. When the step is at another iteration, since a push-back ran it again, the request fails with 409 and changes nothing. */
+                expectedIteration?: components["parameters"]["ExpectedIteration"];
             };
             header?: never;
             path: {
@@ -23081,7 +23796,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Clean session restart queued */
+            /** @description Clean session restart accepted */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23301,6 +24016,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
+                host?: components["parameters"]["SandboxHostId"];
             };
             header?: never;
             path?: never;
@@ -23328,11 +24045,45 @@ export interface operations {
             };
         };
     };
+    listSandboxHosts: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hosts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxHostsResponse"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     checkSandboxHost: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
+                host?: components["parameters"]["SandboxHostId"];
             };
             header?: never;
             path?: never;
@@ -23360,15 +24111,116 @@ export interface operations {
             };
         };
     };
+    getSandboxSettings: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
+                host?: components["parameters"]["SandboxHostId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings of the host */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxHostSettings"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateSandboxSettings: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
+                host?: components["parameters"]["SandboxHostId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SandboxHostSettingValues"];
+            };
+        };
+        responses: {
+            /** @description The settings of the host, with the new values */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxHostSettings"];
+                };
+            };
+            /** @description A value is not one that its setting takes; the message names the setting and what it takes */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller is not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The environment or the config file of the host sets a setting that the request gives; the message names the variable or the file */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     stopSandbox: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
+                host?: components["parameters"]["SandboxHostId"];
             };
             header?: never;
             path: {
-                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. So is one that only the registry of the host of a worker holds, as hostNamespaceId gives it. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
                 namespace: components["parameters"]["SandboxNamespace"];
                 /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
                 name: components["parameters"]["SandboxName"];
@@ -23377,6 +24229,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Dagu agreed to stop the sandbox, but did not see it stop within 10 seconds, as while it saves its files, or the answer of the worker that it stopped was lost. The stop goes on, or ended unseen: the sandboxes show the sandbox stopping until it stopped, and then unsaved if its save failed. The log of the server, or of the worker on the host of a worker, has the error of a stop that fails */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The sandbox stopped, or was stopped already */
             204: {
                 headers: {
@@ -23427,10 +24286,12 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
+                host?: components["parameters"]["SandboxHostId"];
             };
             header?: never;
             path: {
-                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. So is one that only the registry of the host of a worker holds, as hostNamespaceId gives it. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
                 namespace: components["parameters"]["SandboxNamespace"];
                 /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
                 name: components["parameters"]["SandboxName"];
@@ -23439,6 +24300,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Dagu agreed to delete the sandbox, but did not see the deletion end within 10 seconds, or the answer of the worker that it ended was lost. The deletion goes on, or ended unseen. It removes the record of the sandbox first: until then the sandboxes show the sandbox stopping, and after it they no longer list it, also when the removal of its other files fails. A deletion that cannot remove the record leaves the sandbox stopped. The log of the server, or of the worker on the host of a worker, has the error of a deletion that fails */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The sandbox is deleted */
             204: {
                 headers: {
@@ -23466,6 +24334,105 @@ export interface operations {
             };
             /** @description The sandbox is in use: a step runs in it, or a shell is open in it */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listSandboxSignIns: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
+                host?: components["parameters"]["SandboxHostId"];
+                /** @description Name of the namespace of the sign-ins; the default namespace when omitted, and always while namespaces are off */
+                namespace?: components["parameters"]["SandboxSignInNamespace"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent CLIs, by name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxSignInsResponse"];
+                };
+            };
+            /** @description The caller cannot see the DAGs of the namespace, or it does not exist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteSandboxSignIn: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
+                host?: components["parameters"]["SandboxHostId"];
+                /** @description Name of the namespace of the sign-ins; the default namespace when omitted, and always while namespaces are off */
+                namespace?: components["parameters"]["SandboxSignInNamespace"];
+                /** @description Name of the agent CLI, as the list of sign-ins gives it */
+                cli: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sign-in is deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller is not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The CLI has no sign-in for the namespace on the host, or the caller cannot see the DAGs of the namespace */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -30082,7 +31049,7 @@ export interface operations {
             content: {
                 "application/json": {
                     level?: components["schemas"]["LicenseRemoteAccessLevel"];
-                    /** @description Whether calls from Dagu Cloud may approve, reject, or push back steps waiting for a person */
+                    /** @description Whether calls from Dagu Cloud may approve, reject, or push back steps waiting for a person, release held steps, and set the status of a step */
                     approvals?: boolean;
                 };
             };
@@ -36650,7 +37617,8 @@ export enum NodeStatus {
     PartialSuccess = 6,
     Waiting = 7,
     Rejected = 8,
-    Retrying = 9
+    Retrying = 9,
+    OnHold = 10
 }
 export enum NodeStatusLabel {
     not_started = "not_started",
@@ -36662,7 +37630,8 @@ export enum NodeStatusLabel {
     partially_succeeded = "partially_succeeded",
     waiting = "waiting",
     rejected = "rejected",
-    retrying = "retrying"
+    retrying = "retrying",
+    on_hold = "on_hold"
 }
 export enum SchedulerInstanceStatus {
     active = "active",
@@ -36836,7 +37805,14 @@ export enum SandboxLimit {
 }
 export enum SandboxState {
     running = "running",
+    stopping = "stopping",
     stopped = "stopped"
+}
+export enum SandboxHostSettingSourceKind {
+    env = "env",
+    file = "file",
+    ui = "ui",
+    default = "default"
 }
 export enum NodeMCPConnectionFailure {
     reconnect_required = "reconnect_required",

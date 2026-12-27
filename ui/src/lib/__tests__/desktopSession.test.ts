@@ -6,6 +6,9 @@ import type { DesktopBridge } from '../desktopSession';
 
 const GENERATION = 'Dagu-Desktop-Generation';
 
+const edits = vi.hoisted(() => ({ unsaved: false }));
+vi.mock('../unsavedEdits', () => ({ hasUnsavedEdits: () => edits.unsaved }));
+
 function stubBridge(): DesktopBridge {
   const bridge = {
     openEventSource: vi.fn(() => new EventTarget() as EventSource),
@@ -62,6 +65,7 @@ describe('desktopSession', () => {
   });
 
   afterEach(() => {
+    edits.unsaved = false;
     vi.unstubAllGlobals();
     localStorage.clear();
     Object.defineProperty(window, 'location', {
@@ -167,6 +171,33 @@ describe('desktopSession', () => {
       await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
       expect(fetchMock).toHaveBeenCalledTimes(3);
     });
+
+    // The app answers the reload with its splash until Dagu is back. A Dagu
+    // that does not start, as after Quit, leaves the page as it is.
+    it.each([
+      { state: { stage: 'Connecting' }, unsaved: false, reloads: 1 },
+      { state: { stage: 'Connecting' }, unsaved: true, reloads: 0 },
+      { state: { error: 'Dagu is not running.' }, unsaved: false, reloads: 0 },
+      { state: { ready: true }, unsaved: false, reloads: 0 },
+    ])(
+      'reloads $reloads times when it loses Dagu, with $state and unsaved edits $unsaved',
+      async ({ state, unsaved, reloads }) => {
+        stubBridge();
+        edits.unsaved = unsaved;
+        const reload = stubReload();
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(async () => new Response(JSON.stringify(state)))
+        );
+        const { auth } = await loadModules();
+
+        auth.handleAuthResponse(new Response('{}', { status: 502 }));
+        auth.handleAuthResponse(new Response('{}', { status: 502 }));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(reload).toHaveBeenCalledTimes(reloads);
+      }
+    );
   });
 
   describe('in a browser session', () => {

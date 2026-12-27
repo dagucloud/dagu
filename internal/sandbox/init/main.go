@@ -33,9 +33,11 @@
 //     that keeps its files from one start of the sandbox to the next
 //
 // Only init reaches wire.ShareRoot: a command sees the shares of its own
-// session at their paths, as type shares describes. Init writes
-// /etc/resolv.conf, and keeps the excluded folders of each working
-// directory below /.dagu/exclude. It runs as root of the sandbox.
+// session at their paths, as type shares describes. For that, init runs a
+// copy of itself with the argument stage once, before any command. Init
+// writes /etc/resolv.conf, keeps the excluded folders below /.dagu/exclude,
+// and the records of the setups that ran below /.dagu/setup. It runs as
+// root of the sandbox.
 //
 // In the VM on a Mac, the kernel starts init with the argument vm from the
 // initial RAM disk, and init makes what the sandbox has itself. vm.go
@@ -50,6 +52,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"slices"
@@ -65,6 +68,10 @@ import (
 const hostName = "localhost"
 
 func main() {
+	if slices.Equal(os.Args[1:], []string{stageArg}) {
+		holdStage()
+		return
+	}
 	fmt.Fprintln(os.Stderr, "sandbox init:", run())
 	os.Exit(1)
 }
@@ -100,9 +107,17 @@ func run() error {
 		return fmt.Errorf("set the host name: %w", err)
 	}
 	s := newServer(dial)
+	s.shares.answersRemovals = guest != nil
 	if err := s.shares.hide(); err != nil {
 		return fmt.Errorf("hide the folder of shares: %w", err)
 	}
+	// A stop can cut short the deletion of what init forgot, which the host
+	// does not ask for again.
+	go func() {
+		if err := s.shares.emptyTrash(); err != nil {
+			log.Printf("delete forgotten excluded folders: %v", err)
+		}
+	}()
 	if err := confineCommands(); err != nil {
 		return fmt.Errorf("keep capabilities from the commands: %w", err)
 	}

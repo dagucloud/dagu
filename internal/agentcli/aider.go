@@ -180,7 +180,7 @@ func aiderConfig(route Route) map[string][]byte {
 // USE_LITELLM_PROXY, and GITHUB_COPILOT_TOKEN, which aider trades for a key
 // at GitHub. git, which aider runs to commit, keeps the global config of the
 // user, unless env names another, so the commits keep the user's name.
-func aiderEnvironment(env []string, _ Route, secret, home string) []string {
+func aiderEnvironment(env []string, route Route, secret, home string) []string {
 	var userHome, userProfile, xdgConfig string
 	gitConfig := false
 	out := make([]string, 0, len(env)+len(aiderSwitches)+5)
@@ -206,7 +206,7 @@ func aiderEnvironment(env []string, _ Route, secret, home string) []string {
 	out = append(out, "HOME="+home, "USERPROFILE="+home,
 		aiderSettingsEnv+"="+filepath.Join(home, aiderSettingsFile), relayKeyEnv+"="+secret)
 	if user := cmp.Or(userHome, userProfile); !gitConfig && user != "" {
-		out = append(out, aiderGitConfigEnv+"="+userGitConfig(user, xdgConfig))
+		out = append(out, aiderGitConfigEnv+"="+userGitConfig(user, xdgConfig, route.Sandboxed))
 	}
 	return append(out, aiderSwitches...)
 }
@@ -228,10 +228,11 @@ func isAiderRouteVariable(name string) bool {
 
 // userGitConfig returns the global config file of git for the user whose
 // home is home: .gitconfig, which git writes, or else the one of git in
-// xdgConfig, the XDG config folder, or in .config of home when it is "".
-func userGitConfig(home, xdgConfig string) string {
+// xdgConfig, the XDG config folder, or in .config of home when it is "". For
+// a home in a sandbox, whose files Dagu does not see, it is .gitconfig.
+func userGitConfig(home, xdgConfig string, sandboxed bool) string {
 	file := filepath.Join(home, ".gitconfig")
-	if _, err := os.Stat(file); err == nil {
+	if _, err := os.Stat(file); err == nil || sandboxed {
 		return file
 	}
 	xdg := filepath.Join(cmp.Or(xdgConfig, filepath.Join(home, ".config")), "git", "config")

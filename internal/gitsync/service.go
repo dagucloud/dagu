@@ -103,7 +103,7 @@ type Service interface {
 	UpdateConfig(ctx context.Context, cfg *Config) error
 
 	// Release hands paths, relative to the repository's root, to another
-	// sync. It refuses with ErrPathPullPending while the configured path
+	// sync. It refuses with ErrPullPending while the configured path
 	// waits for a pull, with a *ValidationError when a path names a synced
 	// file in another case than the repository spells it or is a synced DAG
 	// or page itself, and with an *UnpublishedEditsError when an item under
@@ -1119,12 +1119,16 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 					// A local deletion is local work, as an edit is: it stays
 					// pending while the branch holds the version it removed,
 					// and conflicts with a newer one.
-					if repoHash != itemState.LastSyncedHash ||
-						(isFileKind(item.kind) && remoteExecutable != itemState.LastSyncedExecutable) {
+					if !itemState.syncedVersion(repoHash, remoteExecutable) {
 						if !s.keepsRemoteConflict(itemState, item.repoPath, pullResult.CurrentCommit) {
 							s.markDeletionConflict(itemState, pullResult.CurrentCommit, remoteExecutable)
 						}
 						conflicts = append(conflicts, item.id)
+					} else {
+						// The pulled commit holds the version removed too, as it
+						// holds the base of an edit kept below.
+						itemState.BaseCommit = pullResult.CurrentCommit
+						itemState.endConflict()
 					}
 					return false, nil
 				}
@@ -1188,12 +1192,11 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 				return false, nil
 			}
 
-			remoteChanged := itemState == nil || itemState.RemoteDeleted || itemState.LastSyncedHash != repoHash ||
-				(isFileKind(item.kind) && itemState.LastSyncedExecutable != remoteExecutable)
 			// A local file of any kind that Git Sync never synced holds local
 			// work, also one that a status read recorded as untracked, so
 			// differing content is a conflict.
-			neverSynced := itemState == nil || itemState.Status == StatusUntracked
+			neverSynced := itemState.neverSynced()
+			remoteChanged := !itemState.syncedVersion(repoHash, remoteExecutable)
 			// The file was hashed just now, so an edit saved since the statuses
 			// were refreshed counts as local work too.
 			localChanged := neverSynced || itemState.Status == StatusModified || itemState.Status == StatusConflict ||
@@ -1213,7 +1216,8 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 						remoteAuthor = commitInfo.Author
 						remoteMessage = commitInfo.Message
 					}
-					baseCommit := pullResult.PreviousCommit
+					// A file never synced shares no version with the remote's.
+					baseCommit := ""
 					lastHash := repoHash
 					lastSyncedAt := (*time.Time)(nil)
 					lastExecutable := remoteExecutable
@@ -1243,11 +1247,12 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 						updateStatCache(state.Items[item.id], fi, checkedAt)
 					}
 					conflicts = append(conflicts, item.id)
-				} else if !neverSynced {
+				} else {
 					// The pulled commit holds the edit's base too, and stays
 					// in the clone where an earlier one may not, as after a
 					// change of repository.
 					itemState.BaseCommit = pullResult.CurrentCommit
+					itemState.endConflict()
 				}
 				return false, nil
 			}
@@ -2213,7 +2218,7 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 	}
 	repoAbsPath := s.gitClient.GetFilePath(repoFilePath)
 
-	if err := s.gitClient.Open(); err != nil {
+	if err := s.openClone(state); err != nil {
 		return nil, err
 	}
 	var replacementPaths []string
@@ -2305,7 +2310,7 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 		return nil, err
 	}
 
-	if err := s.gitClient.Open(); err != nil {
+	if err := s.openClone(state); err != nil {
 		return nil, err
 	}
 
@@ -2417,7 +2422,7 @@ func (s *serviceImpl) Discard(ctx context.Context, dagID string) error {
 	}
 
 	// Open repo
-	if err := s.gitClient.Open(); err != nil {
+	if err := s.openClone(state); err != nil {
 		return err
 	}
 	removed := dagState.RemoteDeleted
@@ -2457,11 +2462,10 @@ type itemRestore struct {
 	extension string
 	filePath  string
 	// remove reports that the remote deleted the item, whose file is then
-	// removed. Otherwise the clone's file at repoFile, the version at
-	// commit, replaces the file with executable, and hash is its content's
-	// once written.
+	// removed. Otherwise the file at repoPath of commit replaces the file
+	// with executable, and hash is its content's once written.
 	remove     bool
-	repoFile   string
+	repoPath   string
 	executable bool
 	commit     string
 	hash       string
@@ -2478,24 +2482,19 @@ func (s *serviceImpl) planRestore(state *State, id string) (*itemRestore, error)
 		restore.remove = true
 		return restore, nil
 	}
-	repoFilePath, err := s.safeItemRepoPath(id, itemState.Kind, restore.extension)
-	if err != nil {
+	var err error
+	if restore.repoPath, err = s.safeItemRepoPath(id, itemState.Kind, restore.extension); err != nil {
 		return nil, err
 	}
 	if restore.filePath, err = s.safeItemFilePath(id, itemState.Kind, restore.extension); err != nil {
 		return nil, err
 	}
-	if restore.repoFile, err = s.safeRepoPathToFilePath(repoFilePath); err != nil {
-		return nil, err
-	}
-	if _, err := safeFileInfoWithinBase(s.gitClient.repoPath, restore.repoFile); err != nil {
-		return nil, fmt.Errorf("failed to read repo file: %w", err)
-	}
-	// The clone holds the remote version of a conflict, also of one whose
-	// file was deleted since.
 	restore.executable, restore.commit = itemState.LastSyncedExecutable, itemState.BaseCommit
 	if itemState.inConflict() {
 		restore.executable, restore.commit = itemState.RemoteExecutable, itemState.RemoteCommit
+	}
+	if _, err := s.gitClient.fileAtCommit(restore.repoPath, restore.commit); err != nil {
+		return nil, fmt.Errorf("failed to read repo file: %w", err)
 	}
 	return restore, nil
 }
@@ -2509,7 +2508,7 @@ func (s *serviceImpl) writeRestore(restore *itemRestore) error {
 		}
 		return nil
 	}
-	content, err := safeReadFileWithinBase(s.gitClient.repoPath, restore.repoFile)
+	content, err := s.gitClient.GetFileContentAtCommit(restore.repoPath, restore.commit)
 	if err != nil {
 		return fmt.Errorf("failed to read repo file: %w", err)
 	}
@@ -2669,7 +2668,7 @@ func (s *serviceImpl) Delete(ctx context.Context, itemID, message string, force 
 	}
 
 	// Ensure repo is ready
-	if err := s.gitClient.Open(); err != nil {
+	if err := s.openClone(state); err != nil {
 		return err
 	}
 	fileExtension := s.syncItemFileExtension(itemID, dagState)
@@ -2834,7 +2833,7 @@ func (s *serviceImpl) DeleteBatch(ctx context.Context, itemIDs []string, message
 	}
 
 	// Phase 2: execute deletion.
-	if err := s.gitClient.Open(); err != nil {
+	if err := s.openClone(state); err != nil {
 		return nil, err
 	}
 
@@ -2950,7 +2949,7 @@ func (s *serviceImpl) DeleteAllMissing(ctx context.Context, message string) ([]s
 	}
 	sort.Strings(missingIDs)
 
-	if err := s.gitClient.Open(); err != nil {
+	if err := s.openClone(state); err != nil {
 		return nil, err
 	}
 
@@ -3141,7 +3140,7 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 		return nil, fmt.Errorf("failed to inspect destination file: %w", err)
 	}
 
-	if err := s.gitClient.Open(); err != nil {
+	if err := s.openClone(state); err != nil {
 		return nil, err
 	}
 
@@ -3896,10 +3895,10 @@ func (s *serviceImpl) requirePulledPath(state *State) error {
 		where = "the repository root"
 	}
 	if s.pathPulls.Load() > 0 {
-		return &pathPullError{msg: fmt.Sprintf(
+		return &pullPendingError{msg: fmt.Sprintf(
 			"the sync path changed to %s and a pull of it is running; retry once it finishes", where)}
 	}
-	return &pathPullError{msg: fmt.Sprintf(
+	return &pullPendingError{msg: fmt.Sprintf(
 		"the sync path changed to %s and no pull of it has finished; pull, then retry", where)}
 }
 
@@ -5184,19 +5183,27 @@ func (s *serviceImpl) validatePublishable(itemState *SyncItemState, itemID strin
 // ensureRepoReady ensures the repository is cloned and opened.
 func (s *serviceImpl) ensureRepoReady(ctx context.Context) error {
 	if !s.gitClient.IsCloned() {
-		if err := s.gitClient.Clone(ctx); err != nil {
-			return err
-		}
-	} else if err := s.gitClient.Open(); err != nil {
-		return err
+		return s.gitClient.Clone(ctx)
 	}
+	return s.gitClient.Open()
+}
 
-	repoWikiDir, err := s.selectRepoWikiDir()
+// openClone opens the clone at the commit that state was last synced at,
+// for an operation that takes the clone for the branch as this server knows
+// it. A pull that failed after it fetched, and a process killed during a
+// publish, leave the clone at another commit or with other files: a change
+// made from there would replace remote changes that no pull has shown. The
+// error is ErrPullPending when no pull of the branch has finished. The
+// caller holds mu and the excluded paths.
+func (s *serviceImpl) openClone(state *State) error {
+	err := s.gitClient.openAt(state.LastSyncCommit)
+	if errors.Is(err, ErrRepoNotCloned) {
+		return &pullPendingError{msg: "no pull of the branch has finished; pull, then retry"}
+	}
 	if err != nil {
 		return err
 	}
-	s.repoWikiDir = repoWikiDir
-	return nil
+	return s.loadRepoWikiDir()
 }
 
 func (s *serviceImpl) selectRepoWikiDir() (string, error) {
@@ -5244,8 +5251,8 @@ func (s *serviceImpl) newSyncedItemState(
 // updateSuccessStateWithCommit updates and saves the state after a successful sync.
 func (s *serviceImpl) updateSuccessStateWithCommit(state *State, commitHash string) {
 	if state.Path == "" {
-		// A write before any pull synced its items at the configured
-		// path, which a later change of path must see.
+		// A state saved before the path was recorded has its items synced
+		// at the configured path, which a later change of path must see.
 		state.Path = cleanRepoPath(s.cfg.Path)
 	}
 	state.LastSyncAt = new(time.Now())

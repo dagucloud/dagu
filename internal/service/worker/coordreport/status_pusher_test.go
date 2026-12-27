@@ -182,6 +182,31 @@ func TestPush(t *testing.T) {
 		}
 	})
 
+	// A coordinator that predates the attempts of a retried sub DAG-run would
+	// refuse one, so the pusher offers it only to a coordinator that stores it.
+	t.Run("ForRetry", func(t *testing.T) {
+		t.Parallel()
+
+		for _, stores := range []bool{true, false} {
+			var retries string
+			client := &mockCoordinatorClient{
+				reportStatusFunc: func(_ context.Context, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
+					retries = req.RetriesAttemptId
+					return &coordinatorv1.ReportStatusResponse{Accepted: true, StoresRetries: stores}, nil
+				},
+			}
+			pusher := coordreport.NewStatusPusher(client, "worker-1", "")
+			status := ir.DAGRunStatus{Name: "test-dag", DAGRunID: "run-123"}
+			require.NoError(t, pusher.Push(context.Background(), status))
+			retry, ok := pusher.ForRetry("attempt-1")
+			require.Equal(t, stores, ok)
+			if ok {
+				require.NoError(t, retry.Push(context.Background(), status))
+				assert.Equal(t, "attempt-1", retries)
+			}
+		}
+	})
+
 	t.Run("Rejected", func(t *testing.T) {
 		t.Parallel()
 
@@ -378,4 +403,12 @@ func (*mockCoordinatorClient) SendScreenTo(context.Context, *coordinatorv1.Scree
 
 func (*mockCoordinatorClient) WatchScreens(context.Context, *coordinatorv1.WatchScreensRequest, func(*coordinatorv1.ScreenFrame) error) error {
 	return nil
+}
+
+func (*mockCoordinatorClient) CallSandbox(context.Context, *coordinatorv1.SandboxCall) (coordinatorv1.CoordinatorService_CallSandboxClient, error) {
+	return nil, nil
+}
+
+func (*mockCoordinatorClient) AnswerSandboxTo(context.Context, *coordinatorv1.SandboxTicket) (coordinatorv1.CoordinatorService_AnswerSandboxClient, error) {
+	return nil, nil
 }

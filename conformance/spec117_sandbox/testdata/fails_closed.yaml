@@ -14,6 +14,9 @@ steps:
   - id: agent
     action: harness.run
     with: { provider: codex, prompt: Fix the failing tests. }
+  - id: review
+    action: agent.run
+    with: { provider: amp, prompt: Review the change. }
 handler_on:
   exit:
     run: touch "$TRACE/exit"

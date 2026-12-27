@@ -61,6 +61,7 @@ type Local struct {
 	logWriterFactory         runctx.LogWriterFactory
 	artifactFinalizer        runtime.ArtifactFinalizer
 	childStatus              func(ctx context.Context, root ir.DAGRunRef, name, runID string) (*ir.DAGRunStatus, error)
+	commands                 rtagent.Commands
 	subWorkflowRunnerFactory rtagent.SubWorkflowRunnerFactory
 	remoteDAGLoader          rtagent.RemoteDAGLoader
 	workerID                 string
@@ -129,6 +130,13 @@ func WithLocalStateStoreFor(pick func(ctx context.Context, path string) (dagrun.
 func WithLocalChildStatus(read func(ctx context.Context, root ir.DAGRunRef, name, runID string) (*ir.DAGRunStatus, error)) LocalOption {
 	return func(r *Local) {
 		r.childStatus = read
+	}
+}
+
+// WithLocalCommands connects child workflow agents on a worker with the coordinator.
+func WithLocalCommands(commands rtagent.Commands) LocalOption {
+	return func(r *Local) {
+		r.commands = commands
 	}
 }
 
@@ -346,9 +354,10 @@ func (r *Local) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.R
 		opts.TriggerType = queue.ExecutionTriggerType(retryTarget)
 	}
 
+	opts.StatusPusher, opts.NewAttemptID = r.pusherAfter(retryTarget)
 	var pushed *savedStatusPusher
-	if req.ConfirmRecord && r.statusPusher != nil {
-		pushed = &savedStatusPusher{pusher: r.statusPusher}
+	if req.ConfirmRecord && opts.StatusPusher != nil {
+		pushed = &savedStatusPusher{pusher: opts.StatusPusher}
 		opts.StatusPusher = pushed
 	}
 	child, err := r.newAgent(ctx, req, dag, opts)
@@ -362,6 +371,18 @@ func (r *Local) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.R
 		result.AttemptID = r.recordedAttempt(context.WithoutCancel(ctx), req, pushed)
 	}
 	return result, err
+}
+
+// pusherAfter returns the status pusher of the execution of a child run that
+// follows the one of retryTarget, or the first one when retryTarget is nil. It
+// reports whether the receiver stores that execution as an attempt of its own.
+func (r *Local) pusherAfter(retryTarget *ir.DAGRunStatus) (runtime.StatusPusher, bool) {
+	if pusher, ok := r.statusPusher.(runtime.RetryStatusPusher); ok && retryTarget != nil {
+		if retry, ok := pusher.ForRetry(retryTarget.AttemptID); ok {
+			return retry, true
+		}
+	}
+	return r.statusPusher, false
 }
 
 // recordedAttempt returns the attempt of the child run of req whose status
@@ -521,6 +542,7 @@ func (r *Local) Retry(ctx context.Context, req executor.SubWorkflowRetryRequest)
 			Archive:    req.Workspace.Archive,
 		}
 	}
+	opts.StatusPusher, opts.NewAttemptID = r.pusherAfter(retryTarget)
 	child, err := r.newAgent(ctx, req.SubWorkflowRequest, dag, opts)
 	if err != nil {
 		return nil, err
@@ -688,10 +710,8 @@ func (r *Local) newAgent(
 	opts.ToolEnvs = toolEnvs
 	opts.InheritedEnvs = inheritedEnvForLocalRunner(rCtx.InheritedEnvs())
 	opts.WorkerID = r.workerID
-	if opts.StatusPusher == nil {
-		opts.StatusPusher = r.statusPusher
-	}
 	opts.SubWorkflowRunnerFactory = r.subWorkflowRunnerFactory
+	opts.Commands = r.commands
 	opts.RemoteDAGLoader = r.remoteDAGLoader
 	opts.LogWriterFactory = r.logWriterFactory
 	opts.RunStateStore = r.runStateStoreFromContext(ctx)

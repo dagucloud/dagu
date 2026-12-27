@@ -53,6 +53,7 @@ func init() {
 		},
 		Agent: &Driver{
 			Preflight:     checkCodexSkills,
+			SystemDir:     codexSystemDir,
 			Build:         codexCommand,
 			Read:          parseCodexStream,
 			System:        true,
@@ -89,6 +90,16 @@ func init() {
 			// OPENAI_API_KEY.
 			NotSignedIn: "Not logged in. Run `codex login`",
 			KeyEnv:      "CODEX_API_KEY",
+			// codex takes the token before auth.json.
+			CredentialEnv: []string{"CODEX_ACCESS_TOKEN"},
+			// codex replaces auth.json under a lock beside the file that
+			// a link leads to, and keeps the link.
+			SignIn: &SignIn{
+				Files:   []string{"auth.json"},
+				Home:    codexHomeEnv,
+				HomeDir: codexHomeDir,
+				Args:    []string{"login", "--device-auth"},
+			},
 		},
 	})
 }
@@ -275,6 +286,10 @@ var codexServerAuthEnv = map[string]string{BridgeServer: "TOOL_BRIDGE_AUTH", Gat
 // of a loopback MCP server with no CallTimeout: one year.
 const codexCallCeilingSec = 365 * 24 * 60 * 60
 
+// codexSystemDir is the folder of the system from which codex loads its
+// configuration, rules, hooks and skills on Linux and macOS.
+const codexSystemDir = "/etc/codex"
+
 // checkCodexHost is the HostCheck of codex: a configuration of the host
 // that codex reads beside its arguments can add an MCP server, a hook or a
 // command rule, change the model route or rank above the settings of the
@@ -297,16 +312,18 @@ func codexTelemetryArgs(endpoint string) []string {
 }
 
 // codexRequestUsage reads the event sse_event of the kind
-// response.completed, which codex exports for each model request.
+// response.completed with token counts, which codex exports for each model
+// request. It exports another one of that kind without them, for the end of
+// the stream.
 func codexRequestUsage(event TelemetryEvent) (ir.ModelUsage, bool) {
-	if event.Name != "codex.sse_event" || event.Attrs["event.kind"] != "response.completed" {
+	if event.Name != "codex.sse_event" || event.Attrs["event.kind"] != "response.completed" || event.Attrs["input_token_count"] == "" {
 		return ir.ModelUsage{}, false
 	}
 	return ir.ModelUsage{
 		Model: event.Attrs["model"], Calls: 1,
-		InputTokens: event.Int("input_token_count"), CachedInputTokens: event.Int("cached_token_count"),
-		CacheWriteTokens: event.Int("cache_write_token_count"),
-		OutputTokens:     event.Int("output_token_count"), ReasoningTokens: event.Int("reasoning_token_count"),
+		InputTokens: event.Tokens("input_token_count"), CachedInputTokens: event.Tokens("cached_token_count"),
+		CacheWriteTokens: event.Tokens("cache_write_token_count"),
+		OutputTokens:     event.Tokens("output_token_count"), ReasoningTokens: event.Tokens("reasoning_token_count"),
 	}, true
 }
 
@@ -643,12 +660,12 @@ const (
 
 // codexConversationPlace places the rollout files in sessions/ of the
 // CODEX_HOME that env gives codex, whatever the working directory.
-func codexConversationPlace(env []string, workDir string) (Placement, error) {
+func codexConversationPlace(env []string, _ string) (Placement, error) {
 	home, err := configDir(env, codexHomeEnv, codexHomeDir)
 	if err != nil {
 		return Placement{}, fmt.Errorf("find CODEX_HOME: %w", err)
 	}
-	return Placement{Dir: filepath.Join(home, codexSessionsDir), WorkDir: workDir}, nil
+	return Placement{Dir: filepath.Join(home, codexSessionsDir)}, nil
 }
 
 // codexFindID returns the ID of the one conversation whose rollout file is

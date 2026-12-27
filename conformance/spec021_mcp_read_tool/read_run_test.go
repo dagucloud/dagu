@@ -315,6 +315,7 @@ func TestReadRunReportsWaitingSteps(t *testing.T) {
 	humanTask, ok := requireItem(t, steps, "name", "release_review")["humanTask"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "Choose the release target", humanTask["prompt"])
+	require.EqualValues(t, 0, humanTask["iteration"])
 
 	form, ok := humanTask["form"].(map[string]any)
 	require.True(t, ok)
@@ -326,6 +327,7 @@ func TestReadRunReportsWaitingSteps(t *testing.T) {
 	approval, ok := requireItem(t, steps, "name", "deploy_gate")["approval"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "Approve the deployment", approval["prompt"])
+	require.EqualValues(t, 0, approval["iteration"])
 	require.Equal(t, []any{"ticket"}, approval["input"])
 	require.Equal(t, []any{"ticket"}, approval["required"])
 

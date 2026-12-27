@@ -33,12 +33,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useIsAdmin } from '@/contexts/AuthContext';
+import { useCanWriteForWorkspace, useIsAdmin } from '@/contexts/AuthContext';
 import {
   useNamespaceLabel,
   useNamespaces,
   useRequestNamespace,
 } from '@/contexts/NamespaceContext';
+import { isIdentityProvider } from '@/features/identities/settings';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -326,6 +327,9 @@ export function NewConnectionDialog({
     )
   );
   const isAdmin = useIsAdmin();
+  const canWriteDAGs = useCanWriteForWorkspace(
+    workspace === GLOBAL_WORKSPACE ? '' : workspace
+  );
   // A created key that is not yet shared decides the path, whatever the
   // draft became while it was created.
   const sharing =
@@ -652,6 +656,7 @@ export function NewConnectionDialog({
               providers={providers.providers.filter((provider) =>
                 offers(provider.name)
               )}
+              canWriteDAGs={canWriteDAGs}
               onPick={(provider, start) => {
                 // Each wizard lists its own provider's apps, so an app
                 // picked in one never carries into the other.
@@ -840,9 +845,15 @@ export function NewConnectionDialog({
 /** One tile for each provider the server lists, in its order. */
 function Gallery({
   providers,
+  canWriteDAGs,
   onPick,
 }: {
   providers: Provider[];
+  /**
+   * Whether the user may change DAGs, which an identity connection takes: its
+   * target gets the tokens of the DAGs that use it.
+   */
+  canWriteDAGs: boolean;
   onPick: (provider: ConnectionProviderName, start: Step) => void;
 }): React.ReactElement {
   const { ts } = useI18n();
@@ -875,7 +886,10 @@ function Gallery({
     <div className="grid gap-2 sm:grid-cols-2">
       {providers.map(({ name: provider, available }) => {
         // An older server sends no flag and lists only what it connects.
-        const start = available !== false ? WIZARD_STARTS[provider] : undefined;
+        const wizard =
+          available !== false ? WIZARD_STARTS[provider] : undefined;
+        const refused = isIdentityProvider(provider) && !canWriteDAGs;
+        const start = refused ? undefined : wizard;
         return (
           <button
             key={provider}
@@ -892,7 +906,11 @@ function Gallery({
                   : PROVIDER_LABELS[provider]}
             </span>
             <span className="block text-xs text-muted-foreground">
-              {start ? descriptions[provider] : ts('Not available yet.')}
+              {!wizard
+                ? ts('Not available yet.')
+                : refused
+                  ? ts('Needs permission to change DAGs.')
+                  : descriptions[provider]}
             </span>
           </button>
         );

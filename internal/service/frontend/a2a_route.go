@@ -43,7 +43,6 @@ func (srv *Server) setupA2ARoute(r *chi.Mux) {
 		},
 	}
 	r.Group(func(r chi.Router) {
-		r.Use(auth.ClientIPMiddleware())
 		r.Use(srv.a2aAuthMiddleware)
 		r.Get(catalog, agents.Catalog)
 		// A path that names no namespace reaches the default namespace's agents,

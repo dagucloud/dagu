@@ -36,6 +36,15 @@ func PushAcknowledged(ctx context.Context, pusher StatusPusher, status ir.DAGRun
 	return "", pusher.Push(ctx, status)
 }
 
+// RetryStatusPusher is a StatusPusher whose receiver can store each attempt of
+// a sub DAG-run that runs more than once in the process of its caller.
+type RetryStatusPusher interface {
+	StatusPusher
+	// ForRetry returns the pusher of the attempt that follows the attempt
+	// attemptID, or false when the receiver stores no such attempt.
+	ForRetry(attemptID string) (StatusPusher, bool)
+}
+
 // AttemptRejected marks a status push failure caused by a non-authoritative attempt.
 type AttemptRejected interface {
 	error

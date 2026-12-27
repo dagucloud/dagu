@@ -6,12 +6,14 @@ package gvisor
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
@@ -88,13 +90,13 @@ func (p Programs) Init() string { return filepath.Join(p.Dir, initFile) }
 // Paths returns the paths of the programs that Verify reads, or the error
 // of Verify when this build pins no programs for this host.
 func (p Programs) Paths() ([]string, error) {
-	files, err := pinnedFiles()
+	files, err := Files()
 	if err != nil {
 		return nil, err
 	}
 	paths := make([]string, 0, len(files))
 	for _, f := range files {
-		paths = append(paths, filepath.Join(p.Dir, filepath.FromSlash(f.Path)))
+		paths = append(paths, p.path(f))
 	}
 	return paths, nil
 }
@@ -102,13 +104,13 @@ func (p Programs) Paths() ([]string, error) {
 // Verify checks that each program is in the folder and is the one of this
 // release, for the CPU architecture of this host. It reads every program.
 func (p Programs) Verify() error {
-	files, err := pinnedFiles()
+	files, err := Files()
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, f := range files {
-		if err := sandbox.VerifyFile(filepath.Join(p.Dir, filepath.FromSlash(f.Path)), f.SHA256); err != nil {
+		if err := sandbox.VerifyFile(p.path(f), f.SHA256); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -118,9 +120,53 @@ func (p Programs) Verify() error {
 	return nil
 }
 
-// pinnedFiles returns the programs, with the digests that this build pins
-// for the CPU architecture of this host.
-func pinnedFiles() ([]File, error) {
+// CopyTo copies each program into the folder dir, and checks that each is
+// the one of this release as it reads it. The copies are on the disk once
+// it returns.
+func (p Programs) CopyTo(dir string) error {
+	files, err := Files()
+	if err != nil {
+		return err
+	}
+	to := Programs{Dir: dir}
+	for _, f := range files {
+		if err := copyProgram(p.path(f), to.path(f), f.SHA256); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// path returns the path of the program f in the folder.
+func (p Programs) path(f File) string {
+	return filepath.Join(p.Dir, filepath.FromSlash(f.Path))
+}
+
+// copyProgram copies the program at src to dst, which must not exist, and
+// checks that what it copied has the SHA-256 digest want.
+func copyProgram(src, dst, want string) error {
+	in, err := sandbox.OpenProgram(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil { //nolint:gosec // a folder of programs
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755) //nolint:gosec // a program to run
+	if err != nil {
+		return err
+	}
+	err = sandbox.CheckDigest(io.TeeReader(in, out), src, want)
+	if err == nil {
+		err = fileutil.Sync(out)
+	}
+	return errors.Join(err, out.Close())
+}
+
+// Files returns the programs, with the digests that this build pins for
+// the CPU architecture of this host.
+func Files() ([]File, error) {
 	files, err := GVisorFiles(runtime.GOARCH)
 	if err != nil {
 		return nil, err
@@ -139,8 +185,7 @@ type ProgramsError struct {
 }
 
 func (e *ProgramsError) Error() string {
-	return fmt.Sprintf("dagu runs sandboxes only with the programs of its own release, gVisor %s and init, in %s: %s. "+
-		"A dagu binary that was installed alone lacks them; make sandbox builds them beside a dagu built from source",
+	return fmt.Sprintf("dagu runs sandboxes only with the programs of its own release, gVisor %s and init, in %s: %s",
 		Version, e.Dir, strings.ReplaceAll(e.Err.Error(), "\n", "; "))
 }
 

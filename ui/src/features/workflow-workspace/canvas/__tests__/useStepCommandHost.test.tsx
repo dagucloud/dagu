@@ -16,6 +16,7 @@ function makeActions() {
     openSubRun: vi.fn(),
     setStatus: vi.fn(),
     retryStep: vi.fn(),
+    changeHold: vi.fn(),
     runStep: vi.fn(),
     runUpstream: vi.fn(),
     openLogs: vi.fn(),
@@ -45,6 +46,8 @@ describe('useStepCommandHost', () => {
     expect(actions.setStatus).toHaveBeenCalledWith('b');
     onStepCommand({ kind: 'retryStep', step: 'c' });
     expect(actions.retryStep).toHaveBeenCalledWith('c');
+    onStepCommand({ kind: 'changeHold', step: 'g' });
+    expect(actions.changeHold).toHaveBeenCalledWith('g');
     onStepCommand({ kind: 'runStep', step: 'd' });
     expect(actions.runStep).toHaveBeenCalledWith('d');
     onStepCommand({ kind: 'runUpstream', step: 'e' });

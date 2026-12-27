@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ConnectionIdentityScope,
   ConnectionProviderName,
+  IdentitySetupErrorCode,
   type components,
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
@@ -25,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   setup: {} as unknown,
   test: {} as unknown,
   status: 200,
+  isAdmin: false,
 }));
 
 vi.mock('@/hooks/api', () => ({
@@ -43,7 +45,7 @@ vi.mock('@/hooks/api', () => ({
 }));
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ user: null }),
-  useIsAdmin: () => false,
+  useIsAdmin: () => mocks.isAdmin,
   useCanWriteForWorkspace: () => true,
   useCanExecuteForWorkspace: () => true,
 }));
@@ -111,6 +113,7 @@ beforeEach(() => {
   mocks.requests = [];
   mocks.setup = SETUP;
   mocks.status = 200;
+  mocks.isAdmin = false;
 });
 
 describe('DAGIdentities', () => {
@@ -129,6 +132,7 @@ describe('DAGIdentities', () => {
     expect(items[0]).toHaveTextContent('DAG default');
     expect(items[1]).toHaveTextContent('Steps: load');
     expect(items[1]).not.toHaveTextContent('DAG default');
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(mocks.requests).toEqual([]);
 
     const vault = within(items[1]!);
@@ -156,6 +160,35 @@ describe('DAGIdentities', () => {
       path: '/identity/test',
       ...request,
     });
+  });
+
+  it('says once, with every row closed, that the server is not connected', async () => {
+    const user = userEvent.setup();
+    const errorCode = IdentitySetupErrorCode.not_connected;
+    mocks.isAdmin = true;
+    mocks.setup = { ...SETUP, error: 'not connected', errorCode };
+    renderDAG({ ...dag, identityErrorCode: errorCode });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /^This server is not connected to Dagu Cloud/
+    );
+    expect(
+      screen.getByRole('link', { name: 'Plan & features' })
+    ).toHaveAttribute('href', '/settings');
+    expect(mocks.requests).toEqual([]);
+
+    // An opened row leaves it to the section.
+    await user.click(screen.getByRole('button', { name: /load/ }));
+    expect(await screen.findByText(SETUP.subject!)).toBeVisible();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+  });
+
+  it('leaves the plan page to an admin', () => {
+    renderDAG({
+      ...dag,
+      identityErrorCode: IdentitySetupErrorCode.not_connected,
+    });
+    expect(screen.getByRole('alert')).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Plan & features' })).toBeNull();
   });
 
   // No server lets another one test its identities.

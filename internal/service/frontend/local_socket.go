@@ -131,13 +131,17 @@ func (srv *Server) localSocketHost() string {
 	return net.JoinHostPort("localhost", strconv.Itoa(addr.Port))
 }
 
-// httpServers returns the server of the TCP listener and, while the local
-// socket serves, the server of the socket.
+// httpServers returns the server of the TCP listener and, while they serve,
+// the servers of the local socket and of the tunnel.
 func (srv *Server) httpServers() []*http.Server {
-	if srv.socketServer == nil {
-		return []*http.Server{srv.httpServer}
+	servers := []*http.Server{srv.httpServer}
+	if srv.socketServer != nil {
+		servers = append(servers, srv.socketServer)
 	}
-	return []*http.Server{srv.httpServer, srv.socketServer}
+	if srv.tunnelServer != nil {
+		servers = append(servers, srv.tunnelServer)
+	}
+	return servers
 }
 
 // awaitLocalSocket waits until the local socket no longer serves, and so has

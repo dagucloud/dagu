@@ -100,6 +100,7 @@ vi.mock('@/contexts/AuthContext', () => ({
     user: { role: mocks.role, workspaceAccess: mocks.workspaceAccess },
   }),
   useIsAdmin: () => mocks.role === 'admin',
+  useCanWriteForWorkspace: () => true,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ authMode: 'builtin' }),

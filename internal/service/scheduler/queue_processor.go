@@ -7,8 +7,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"log/slog"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -933,6 +935,9 @@ func (s *workerHeartbeatSnapshot) generation(
 			entry.WriteByte('=')
 			entry.WriteString(strconv.Quote(record.Labels[key]))
 		}
+		// A worker that is upgraded in place keeps its ID and labels.
+		consumers := slices.Sorted(slices.Values(record.ConnectionConsumers))
+		fmt.Fprintf(&entry, ":%q:%t", consumers, record.Namespaces)
 		entries = append(entries, entry.String())
 	}
 	sort.Strings(entries)

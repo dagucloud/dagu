@@ -71,22 +71,25 @@ func TestDispatchTaskAttributionRoundTrips(t *testing.T) {
 	assert.Equal(t, &baseWorkspace, got.BaseConfigWorkspace)
 }
 
-func TestRetryBypassRoundTrips(t *testing.T) {
+func TestRetryOptionsRoundTrip(t *testing.T) {
 	t.Parallel()
 
-	for _, bypass := range []bool{false, true} {
-		task := &dispatch.DispatchTask{BypassPreconditions: bypass}
+	for _, set := range []bool{false, true} {
+		task := &dispatch.DispatchTask{BypassPreconditions: set, LiveRetry: set}
+		if set {
+			task.LiveRetryActor = "alice"
+		}
 		wire, err := convert.DispatchTaskToProto(task)
 		require.NoError(t, err)
 		data, err := proto.Marshal(wire)
 		require.NoError(t, err)
 		received := new(coordinatorv1.Task)
 		require.NoError(t, proto.Unmarshal(data, received))
-		require.Equal(t, bypass, received.BypassPreconditions)
-
 		got, err := convert.ProtoToDispatchTask(received)
 		require.NoError(t, err)
-		require.Equal(t, bypass, got.BypassPreconditions)
+		require.Equal(t, set, got.BypassPreconditions)
+		require.Equal(t, set, got.LiveRetry)
+		require.Equal(t, task.LiveRetryActor, got.LiveRetryActor)
 	}
 }
 

@@ -336,7 +336,8 @@ describe.skipIf(!realSchema)('Skills section', () => {
     expect(entry(0)).not.toHaveTextContent('no skill named');
     expect(nameField()).toBeVisible();
     fireEvent.click(addButton()!);
-    expect(screen.queryAllByRole('option')).toEqual([]);
+    const list = screen.getByRole('listbox', { name: 'Skills' });
+    expect(within(list).queryAllByRole('option')).toEqual([]);
   });
 
   // The editor reads the list at most once a minute for a namespace and

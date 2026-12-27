@@ -1,0 +1,54 @@
+diff --git a/config b/config
+deleted file mode 100644
+index e25e41c..0000000
+--- a/config
++++ /dev/null
+@@ -1 +0,0 @@
+-name = shop
+diff --git a/config b/config
+new file mode 120000
+index 0000000..555dec9
+--- /dev/null
++++ b/config
+@@ -0,0 +1 @@
++/etc/hosts
+\ No newline at end of file
+diff --git a/deploy.sh b/deploy.sh
+new file mode 100755
+index 0000000..227c13b
+--- /dev/null
++++ b/deploy.sh
+@@ -0,0 +1,2 @@
++#!/bin/sh
++echo deploy
+diff --git a/lib b/lib
+new file mode 160000
+index 0000000..752f1b7
+--- /dev/null
++++ b/lib
+@@ -0,0 +1 @@
++Subproject commit 752f1b7691ae79d5569d5969142fd9779cd63e7e
+diff --git a/old.sh b/old.sh
+deleted file mode 100755
+index 4ea150a..0000000
+--- a/old.sh
++++ /dev/null
+@@ -1,2 +0,0 @@
+-#!/bin/sh
+-echo old
+diff --git a/passwd b/passwd
+new file mode 120000
+index 0000000..3594e94
+--- /dev/null
++++ b/passwd
+@@ -0,0 +1 @@
++/etc/passwd
+\ No newline at end of file
+diff --git a/run.sh b/run.sh
+index 75adf17..a5ddb7b 100755
+--- a/run.sh
++++ b/run.sh
+@@ -1,2 +1,2 @@
+ #!/bin/sh
+-echo build
++echo build all

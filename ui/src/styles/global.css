@@ -159,6 +159,10 @@
     --status-running: #5d4fe0;
     --status-neutral: #80808b;
     --status-warning: #9a5d0b;
+    /* Yellow, away from the amber of a waiting step. The text on it or on its
+       tint is dark: 7:1. */
+    --status-hold: #eec200;
+    --status-hold-text: #5f4e00;
     /* Magenta, away from the violet of a running step. */
     --status-aborted: #a8208a;
 
@@ -175,6 +179,7 @@
     --graph-error: #c8382f;
     --graph-running: #5d4fe0;
     --graph-warning: #9a5d0b;
+    --graph-hold: #eec200;
     --graph-aborted: #a8208a;
     --graph-neutral: #80808b;
 
@@ -258,12 +263,15 @@
     --status-running: #a89ff8;
     --status-neutral: #8a8d99;
     --status-warning: #d9a03c;
+    --status-hold: #ffe83d;
+    --status-hold-text: #ffe83d;
     --status-aborted: #e57ac8;
 
     --graph-success: #22c55e;
     --graph-error: #ef5350;
     --graph-running: #a89ff8;
     --graph-warning: #d9a03c;
+    --graph-hold: #ffe83d;
     --graph-aborted: #e57ac8;
     --graph-neutral: #8a8d99;
 
@@ -432,6 +440,12 @@
 .dark .status-warning {
   color: var(--status-warning);
   background-color: color-mix(in srgb, var(--status-warning) 18%, transparent);
+}
+
+.status-hold {
+  color: var(--status-hold-text);
+  background-color: color-mix(in srgb, var(--status-hold) 25%, transparent);
+  border-color: transparent;
 }
 
 .status-aborted {

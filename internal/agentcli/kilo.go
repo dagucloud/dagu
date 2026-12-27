@@ -59,6 +59,7 @@ func init() {
 			BridgeMissed:  bridgeUnreached,
 			GatewayMissed: gatewayUnreached,
 			ToolCalls:     streamCalls,
+			SystemDir:     kiloSystemDir,
 		},
 	})
 }
@@ -328,6 +329,10 @@ func kiloDeliver(servers []Server, _ Files) (Delivery, error) {
 	return delivery, nil
 }
 
+// kiloSystemDir is the managed config folder of the system that kilo reads
+// on Linux.
+const kiloSystemDir = "/etc/kilo"
+
 // kiloHostConfigs returns the managed config folder of the system that kilo
 // reads on this OS, and the files of its managed preferences on macOS. kilo
 // loads them after every other config, so they rank above the configs of
@@ -343,7 +348,7 @@ func kiloHostConfigs() []string {
 	case "windows":
 		return []string{filepath.Join(cmp.Or(os.Getenv("ProgramData"), `C:\ProgramData`), "kilo")}
 	}
-	return []string{"/etc/kilo"}
+	return []string{kiloSystemDir}
 }
 
 // checkKiloHost is the HostCheck of kilo: a managed config that kilo reads

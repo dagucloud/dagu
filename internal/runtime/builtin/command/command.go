@@ -25,8 +25,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
 	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
 var errNoCommandSpecified = fmt.Errorf("no command specified")
@@ -105,7 +105,7 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 	}
 
 	if e.config.Sandboxed && e.sandbox == nil {
-		box, err := e.opener.Open(ctx, log)
+		box, err := e.opener.Open(ctx, log, "")
 		if err != nil {
 			// The step failed, although no command ran.
 			if !errors.Is(err, stepprocess.ErrStoppedBeforeStart) {
@@ -197,11 +197,11 @@ func (e *commandExecutor) prepareInSandbox(ctx context.Context) (func() (steppro
 	if err != nil {
 		return nil, err
 	}
-	var extra []owner.Share
+	var access client.Access
 	if e.scriptFile != "" {
-		extra = append(extra, owner.Share{Path: filepath.Dir(e.scriptFile)})
+		access.Shares = append(access.Shares, client.Share{Path: filepath.Dir(e.scriptFile)})
 	}
-	cmd, err := e.sandbox.Command(ctx, extra, args)
+	cmd, err := e.sandbox.Command(ctx, access, args)
 	if err != nil {
 		return nil, err
 	}

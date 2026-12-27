@@ -771,6 +771,8 @@ export const baseChinese = {
   'Failed to approve step': '无法批准步骤',
   'Failed to reject the run': '无法拒绝运行',
   'Failed to retry step': '无法重试步骤',
+  'Failed to complete the human task.': '无法完成人工任务。',
+  'Failed to push back the human task.': '无法退回人工任务。',
   'Failed to load DAG run details': '加载 DAG 运行详情失败',
   'Failed to load DAG spec:': '加载 DAG 规范失败：',
   'Failed to load data': '加载数据失败',
@@ -856,7 +858,6 @@ export const baseChinese = {
   'Hide events': '隐藏事件',
   History: '历史',
   'Connection: {id}': '连接：{id}',
-  'Command: {command}': '命令：{command}',
   'N/A': '无',
   '{key}: {count} item': '{key}：{count} 项',
   '{key}: {count} items': '{key}：{count} 项',
@@ -869,7 +870,6 @@ export const baseChinese = {
   '{count} queues': '{count} 个队列',
   worker: '个 Worker',
   task: '任务',
-  '({count} up)': '（{count} 个在线）',
   '{count} item': '{count} 项',
   '{count} items': '{count} 项',
   '{count} match shown': '显示 {count} 处匹配',
@@ -926,6 +926,16 @@ export const baseChinese = {
     '在此工作流覆盖存在期间，继承的规则不会被使用。请添加频道或重置以继承。',
   'Inline preview is truncated. Use Copy or Download for the full file.':
     '内联预览已截断。使用复制或下载获取完整文件。',
+  '{count} changed file': '{count} 个已更改的文件',
+  '{count} changed files': '{count} 个已更改的文件',
+  'New file': '新文件',
+  'Deleted file': '已删除的文件',
+  'Renamed file': '已重命名的文件',
+  'Copied file': '已复制的文件',
+  'Binary file': '二进制文件',
+  Executable: '可执行',
+  'Symbolic link': '符号链接',
+  Submodule: '子模块',
   'Inputs:': '输入：',
   'Inspect step': '检查步骤',
   'Interactive shell connection to local server as':
@@ -1194,6 +1204,18 @@ export const baseChinese = {
   'No Wiki pages reference this DAG yet.': '还没有 Wiki 页面引用此 DAG。',
   'No Wiki pages yet.': '还没有百科页面',
   'No workers connected': '暂无连接的 Worker',
+  'Late heartbeat': '心跳延迟',
+  'Not responding': '无响应',
+  Standby: '待命',
+  'Older version': '旧版本',
+  'Newer version': '新版本',
+  'Default namespace only': '仅默认命名空间',
+  Platform: '平台',
+  'Last heartbeat': '最近心跳',
+  '{running} of {total}': '{running} / {total}',
+  '{running} of {total} running': '{running} / {total} 运行中',
+  '{count} not responding': '{count} 个无响应',
+  'Details of {name}': '{name} 的详情',
   'Version not reported': '未报告版本',
   'older than the server': '比服务器旧',
   'gets only default-namespace runs': '只接收默认命名空间的运行',
@@ -1903,8 +1925,19 @@ export const baseChinese = {
   'Retry request accepted': '已接受重试请求',
   'Only a failed step can be retried while its run is running.':
     '运行中仅可重试失败的步骤。',
+  'Only a failed step can be set by hand while its run is running.':
+    '运行中仅可手动设置失败步骤的状态。',
+  'This router failed to choose its next steps, so it cannot be set by hand while its run is running.':
+    '此路由器未能选定后续步骤，因此运行中无法手动设置其状态。',
   'This server runs an older version of Dagu, so the step can be retried once the run ends.':
     '此服务器运行的是旧版 Dagu，因此该步骤只能在运行结束后重试。',
+  'The outputs of this step could not be loaded.': '无法加载此步骤的输出。',
+  'Success publishes these values. They are stored as plain text.':
+    '设为“成功”会发布这些值。它们以明文保存。',
+  'Read by {readers}': '读取方：{readers}',
+  'Read by {readers}. No value yet.': '读取方：{readers}。还没有值。',
+  'The stored value is kept': '保留已保存的值',
+  'workflow outputs': '工作流输出',
   'The steps that this failure blocked run after it.':
     '因此次失败而被阻断的步骤将随后运行。',
   'This retry is no longer available. Close this dialog and check the run.':
@@ -1915,6 +1948,16 @@ export const baseChinese = {
   'Retry: {step}': '重试: {step}',
   'Retry this step?': '重试此步骤？',
   'Retrying...': '正在重试...',
+  Hold: '搁置',
+  Release: '放行',
+  'On hold': '已搁置',
+  'Hold set': '已设置搁置',
+  'On hold by {name}': '由 {name} 搁置',
+  'Hold set by {name}': '由 {name} 设置搁置',
+  'The step does not start until it is released. Other steps go on.':
+    '放行前此步骤不会启动。其他步骤继续运行。',
+  'The step can start again.': '此步骤可以再次启动。',
+  'Failed to change the hold': '无法更改搁置状态',
   'Reuse previous output': '重用上次输出',
   Revert: '还原',
   'Revert to last saved version': '还原到上次保存的版本',
@@ -3276,8 +3319,8 @@ export const baseChinese = {
   'Remote MCP status unavailable': '无法获取远程 MCP 状态',
   Access: '访问',
   Approvals: '审批',
-  'Let MCP calls complete human tasks. Needs the Operator or Developer role.':
-    '允许 MCP 调用完成人工任务。需要“操作员”或“开发者”角色。',
+  'Let MCP calls complete human tasks, release held steps, and set step status. Needs the Operator or Developer role.':
+    '允许 MCP 调用完成人工任务、放行已搁置的步骤以及更改步骤状态。需要“操作员”或“开发者”角色。',
   On: '开启',
   'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.':
     '服务器配置中的 cloud.remote_access 和 cloud.remote_approvals 设置了这些选项。请在配置中更改并重启 Dagu。',
@@ -3350,6 +3393,26 @@ export const baseChinese = {
   'Update available: v{current} → {latest} {guideLink} · {updateNow}':
     '有可用更新：v{current} → {latest} {guideLink} · {updateNow}',
   'Update now': '立即更新',
+  'Checking for updates…': '正在检查更新…',
+  'Downloading Dagu Desktop {version}': '正在下载 Dagu Desktop {version}',
+  'Download progress': '下载进度',
+  'Dagu Desktop {version} is ready': 'Dagu Desktop {version} 已就绪',
+  'Restart to update. Runs in progress keep running.':
+    '重启即可更新。进行中的运行会继续。',
+  'Restart to update': '重启以更新',
+  Later: '稍后',
+  "What's new": '新功能',
+  'Discard and restart': '放弃并重启',
+  'This page has unsaved changes. The restart discards them.':
+    '此页面有未保存的更改。重启会放弃这些更改。',
+  'Installing Dagu Desktop {version}…': '正在安装 Dagu Desktop {version}…',
+  'Dagu Desktop restarts by itself when it is done.':
+    '完成后 Dagu Desktop 会自动重启。',
+  'Dagu Desktop is up to date': 'Dagu Desktop 已是最新版本',
+  'Version {version}': '版本 {version}',
+  'Dagu Desktop was not updated': 'Dagu Desktop 未能更新',
+  'Dagu Desktop was updated to {version}': 'Dagu Desktop 已更新到 {version}',
+  Hide: '隐藏',
   'The update did not start: {error}': '更新未能开始：{error}',
   'Update Dagu': '更新 Dagu',
   'Dagu downloads {latest}, verifies its checksum, replaces its binary, and restarts. The restart also ends runs in progress.':

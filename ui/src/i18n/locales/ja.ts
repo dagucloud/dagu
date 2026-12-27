@@ -794,6 +794,8 @@ export const baseJapanese = {
   'Failed to approve step': 'ステップを承認できませんでした',
   'Failed to reject the run': '実行を却下できませんでした',
   'Failed to retry step': 'ステップを再試行できませんでした',
+  'Failed to complete the human task.': '人間タスクを完了できませんでした。',
+  'Failed to push back the human task.': '人間タスクを差し戻せませんでした。',
   'Failed to load DAG run details': 'DAG 実行の詳細を読み込めませんでした',
   'Failed to load DAG spec:': 'DAG 仕様の読み込みに失敗しました：',
   'Failed to load data': 'データの読み込みに失敗しました',
@@ -880,7 +882,6 @@ export const baseJapanese = {
   'Hide events': 'イベントを非表示',
   History: '履歴',
   'Connection: {id}': '接続: {id}',
-  'Command: {command}': 'コマンド: {command}',
   'N/A': 'なし',
   '{key}: {count} item': '{key}: {count} 件',
   '{key}: {count} items': '{key}: {count} 件',
@@ -893,7 +894,6 @@ export const baseJapanese = {
   '{count} queues': '{count} 件のキュー',
   worker: 'ワーカー',
   task: 'タスク',
-  '({count} up)': '（{count} 台稼働中）',
   '{count} item': '{count} 件',
   '{count} items': '{count} 件',
   '{count} match shown': '{count} 件の一致を表示',
@@ -952,6 +952,16 @@ export const baseJapanese = {
     'このワークフローのオーバーライドが存在する間、継承されたルールは使用されません。チャネルを追加するか、リセットして継承してください。',
   'Inline preview is truncated. Use Copy or Download for the full file.':
     'インラインプレビューは切り詰められています。完全なファイルにはコピーまたはダウンロードを使用してください。',
+  '{count} changed file': '変更されたファイル {count} 件',
+  '{count} changed files': '変更されたファイル {count} 件',
+  'New file': '新規ファイル',
+  'Deleted file': '削除されたファイル',
+  'Renamed file': '名前が変わったファイル',
+  'Copied file': 'コピーされたファイル',
+  'Binary file': 'バイナリファイル',
+  Executable: '実行可能',
+  'Symbolic link': 'シンボリックリンク',
+  Submodule: 'サブモジュール',
   'Inputs:': '入力:',
   'Inspect step': 'ステップを検査',
   'Interactive shell connection to local server as':
@@ -1242,6 +1252,18 @@ export const baseJapanese = {
     'まだこの DAG を参照する Wiki ページはありません。',
   'No Wiki pages yet.': 'まだ Wiki ページはありません。',
   'No workers connected': 'ワーカーが接続されていません',
+  'Late heartbeat': 'ハートビートの遅れ',
+  'Not responding': '応答なし',
+  Standby: '待機中',
+  'Older version': '古いバージョン',
+  'Newer version': '新しいバージョン',
+  'Default namespace only': 'デフォルト名前空間のみ',
+  Platform: 'プラットフォーム',
+  'Last heartbeat': '最終ハートビート',
+  '{running} of {total}': '{running} / {total}',
+  '{running} of {total} running': '{running} / {total} 実行中',
+  '{count} not responding': '{count} 台が応答なし',
+  'Details of {name}': '{name} の詳細',
   'Version not reported': 'バージョン未報告',
   'older than the server': 'サーバーより古い',
   'gets only default-namespace runs':
@@ -1972,8 +1994,19 @@ export const baseJapanese = {
   'Retry request accepted': '再試行リクエストが承認されました',
   'Only a failed step can be retried while its run is running.':
     '実行中は失敗したステップのみ再試行できます。',
+  'Only a failed step can be set by hand while its run is running.':
+    '実行中は失敗したステップの状態のみ手動で設定できます。',
+  'This router failed to choose its next steps, so it cannot be set by hand while its run is running.':
+    'このルーターは次のステップを選択できなかったため、実行中は状態を手動で設定できません。',
   'This server runs an older version of Dagu, so the step can be retried once the run ends.':
     'このサーバーは古いバージョンの Dagu を実行しているため、ステップは実行の終了後に再試行できます。',
+  'The outputs of this step could not be loaded.': 'このステップの出力を読み込めませんでした。',
+  'Success publishes these values. They are stored as plain text.':
+    '「成功」にすると、これらの値を出力として公開します。値は平文で保存されます。',
+  'Read by {readers}': '読み取り先: {readers}',
+  'Read by {readers}. No value yet.': '読み取り先: {readers}。まだ値がありません。',
+  'The stored value is kept': '保存済みの値をそのまま使います',
+  'workflow outputs': 'ワークフローの出力',
   'The steps that this failure blocked run after it.':
     'この失敗でブロックされたステップは、その後に実行されます。',
   'This retry is no longer available. Close this dialog and check the run.':
@@ -1984,6 +2017,16 @@ export const baseJapanese = {
   'Retry: {step}': '再試行: {step}',
   'Retry this step?': 'このステップを再試行しますか？',
   'Retrying...': '再試行中...',
+  Hold: '保留',
+  Release: '保留を解除',
+  'On hold': '保留中',
+  'Hold set': '保留を設定済み',
+  'On hold by {name}': '{name}が保留中',
+  'Hold set by {name}': '{name}が保留を設定',
+  'The step does not start until it is released. Other steps go on.':
+    '解除するまでこのステップは開始しません。他のステップは続行します。',
+  'The step can start again.': 'このステップは再び開始できるようになります。',
+  'Failed to change the hold': '保留を変更できませんでした',
   'Reuse previous output': '前回の出力を再利用',
   Revert: '元に戻す',
   'Revert to last saved version': '最後に保存したバージョンに戻す',
@@ -3400,8 +3443,8 @@ export const baseJapanese = {
   'Remote MCP status unavailable': 'リモート MCP の状態を取得できません',
   Access: 'アクセス',
   Approvals: '承認',
-  'Let MCP calls complete human tasks. Needs the Operator or Developer role.':
-    'MCP 呼び出しで人間タスクを完了できるようにします。オペレーターまたは開発者のロールが必要です。',
+  'Let MCP calls complete human tasks, release held steps, and set step status. Needs the Operator or Developer role.':
+    'MCP 呼び出しで、人間タスクの完了、ステップの保留の解除、ステップのステータスの変更をできるようにします。オペレーターまたは開発者のロールが必要です。',
   On: 'オン',
   'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.':
     'サーバー設定の cloud.remote_access と cloud.remote_approvals がこれらを指定しています。設定を変更して Dagu を再起動してください。',
@@ -3476,6 +3519,30 @@ export const baseJapanese = {
   'Update available: v{current} → {latest} {guideLink} · {updateNow}':
     '更新があります：v{current} → {latest} {guideLink} · {updateNow}',
   'Update now': '今すぐ更新',
+  'Checking for updates…': 'アップデートを確認しています…',
+  'Downloading Dagu Desktop {version}':
+    'Dagu Desktop {version} をダウンロードしています',
+  'Download progress': 'ダウンロードの進捗',
+  'Dagu Desktop {version} is ready':
+    'Dagu Desktop {version} の準備ができました',
+  'Restart to update. Runs in progress keep running.':
+    '再起動するとアップデートされます。進行中の実行はそのまま続きます。',
+  'Restart to update': '再起動してアップデート',
+  Later: '後で',
+  "What's new": '新機能',
+  'Discard and restart': '破棄して再起動',
+  'This page has unsaved changes. The restart discards them.':
+    'このページには未保存の変更があります。再起動すると破棄されます。',
+  'Installing Dagu Desktop {version}…':
+    'Dagu Desktop {version} をインストールしています…',
+  'Dagu Desktop restarts by itself when it is done.':
+    '完了すると Dagu Desktop が自動で再起動します。',
+  'Dagu Desktop is up to date': 'Dagu Desktop は最新です',
+  'Version {version}': 'バージョン {version}',
+  'Dagu Desktop was not updated': 'Dagu Desktop をアップデートできませんでした',
+  'Dagu Desktop was updated to {version}':
+    'Dagu Desktop を {version} にアップデートしました',
+  Hide: '非表示',
   'The update did not start: {error}': '更新を開始できませんでした：{error}',
   'Update Dagu': 'Dagu を更新',
   'Dagu downloads {latest}, verifies its checksum, replaces its binary, and restarts. The restart also ends runs in progress.':

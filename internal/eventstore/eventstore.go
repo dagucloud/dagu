@@ -247,7 +247,7 @@ func DAGRunWaitingEventID(status *ir.DAGRunStatus) string {
 
 	parts := []string{string(TypeDAGRunWaiting), status.Name, status.DAGRunID, status.AttemptID}
 	for _, node := range status.NodesInRunOrder() {
-		if node == nil || node.Status != ir.NodeWaiting {
+		if node == nil || !node.Status.IsWaiting() {
 			continue
 		}
 

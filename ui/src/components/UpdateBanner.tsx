@@ -10,6 +10,7 @@ import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { I18nText } from '@/i18n/I18nText';
+import { useDesktopUpdate } from '@/hooks/useDesktopUpdate';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useSelfUpgrade, type SelfUpgradeStatus } from '@/hooks/useSelfUpgrade';
 import { desktopBridge } from '@/lib/desktopSession';
@@ -38,6 +39,7 @@ export function UpdateBanner() {
   const isAdmin = useIsAdmin();
   const phone = useIsMobile();
   const upgrade = useSelfUpgrade(config.version);
+  const desktopUpdate = useDesktopUpdate();
 
   // Only an administrator can upgrade or restart the server.
   if (!isAdmin) return null;
@@ -84,6 +86,10 @@ export function UpdateBanner() {
 
   if (!config.updateAvailable) return null;
 
+  // The card of Dagu Desktop tells of the update instead, and once the user
+  // put off the restart, the app's menu offers it.
+  if (desktopUpdate?.shown || desktopUpdate?.stage === 'ready') return null;
+
   // An update started here replaces the notice until the page reloads.
   if (upgrade.status) {
     return (
@@ -99,9 +105,11 @@ export function UpdateBanner() {
     );
   }
 
-  // The Dagu Desktop window updates the app as its menu does.
-  const updateApp =
-    config.installMethod === 'desktop' ? desktopBridge()?.updateApp : undefined;
+  // The Dagu Desktop window has the app update itself. An app without
+  // showUpdate has only the action that may restart it at once.
+  const bridge =
+    config.installMethod === 'desktop' ? desktopBridge() : undefined;
+  const updateApp = bridge?.showUpdate ?? bridge?.updateApp;
   const ownerNotice = OWNER_UPDATE_NOTICES[config.installMethod];
   const values = {
     current: config.version,
@@ -183,8 +191,8 @@ function minorSeries(version: string): string {
   return match ? `v${match[1]}.${match[2]}` : version;
 }
 
-// UpdateAppButton has Dagu Desktop update itself, which restarts the app
-// with the update or tells the user in a dialog what it found.
+// UpdateAppButton has Dagu Desktop update itself. DesktopUpdateCard shows how
+// it goes; an app that does not tell the page does in a dialog.
 function UpdateAppButton({ update }: { update: () => Promise<void> }) {
   return (
     <Button

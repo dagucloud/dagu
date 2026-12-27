@@ -39,11 +39,16 @@ func (a *API) TestIdentity(ctx context.Context, request api.TestIdentityRequestO
 	if _, err := a.identitySubject(id); err != nil && !errors.Is(err, identity.ErrNoIssuer) {
 		return nil, badConnectionRequest(err.Error())
 	}
+	tested := probe.Request{Target: id.target, Name: id.name, Namespace: id.namespace, DAG: id.dag}
 	if a.identityUploader != nil {
-		// The test can mint the server's first token.
-		a.identityUploader.UploadForRun(ctx)
+		if err := a.identityUploader.UploadForTest(ctx); err != nil {
+			tested.UploadFailure = "an admin finds the reason in the server's log"
+			if a.readsServerErrors(ctx) {
+				tested.UploadFailure = err.Error()
+			}
+		}
 	}
-	result, err := a.identityProber.Test(ctx, probe.Request{Target: id.target, Name: id.name, Namespace: id.namespace, DAG: id.dag})
+	result, err := a.identityProber.Test(ctx, tested)
 	if a.identityUploader != nil {
 		// The test may have created the first key. Dagu Cloud is sent the keys
 		// until it has them.

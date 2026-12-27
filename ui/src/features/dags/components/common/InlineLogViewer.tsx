@@ -1,153 +1,62 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { useLayoutEffect, useRef } from 'react';
 import { InlineLoadError } from '@/components/PageStates';
 import { AnsiLine } from '@/lib/ansi';
 import { readFailure } from '@/lib/queryErrors';
-import { components, Stream } from '../../../../api/v1/schema';
+import { cn } from '@/lib/utils';
+import { Stream } from '../../../../api/v1/schema';
 import { I18nText } from '@/i18n/I18nText';
-import { type StepLogSSEResponse, useStepLogSSE } from '@/hooks/useStepLogSSE';
-import {
-  type ForeachLogTarget,
-  isSubDAGRun,
-  useStepLogQuery,
-} from '../../hooks/useStepLogQuery';
+import type { StepLogSource } from '../../hooks/useStepLogQuery';
+import { useStepLogTail } from '../../hooks/useStepLogTail';
 
-type InlineLogViewerProps = {
-  dagName: string;
-  dagRunId: string;
-  stepName: string;
-  stream: components['schemas']['Stream'];
-  dagRun?: components['schemas']['DAGRunDetails'];
-  /** Reads a body step log of a foreach item instead of a run step log. */
-  foreach?: ForeachLogTarget;
+type InlineLogViewerProps = StepLogSource & {
+  stream: Stream;
   /** Whether to keep reading new output. */
   live?: boolean;
-  /**
-   * Follows a live stdout log of a root run over the run's SSE stream, and
-   * polls only while the stream is unavailable.
-   */
-  sse?: boolean;
+  /** A few lines high, for a log beside other content. */
+  compact?: boolean;
+  /** Told whether the reader is at the end of the log, or reads older lines. */
+  onFollowChange?: (following: boolean) => void;
 };
 
-type LogData = { content?: string; totalLines?: number; lineCount?: number };
-
-type LogRead = {
-  data: LogData | undefined;
-  isLoading: boolean;
-  /** Why the read failed. A log that does not exist yet is no failure. */
-  error: unknown;
-  retry: () => void;
-};
-
-/** How often a live log is read again when no stream delivers it, in ms. */
-const LIVE_POLL_MS = 2000;
-const TAIL_LINES = 100;
+/** How many lines the viewer shows. */
+export const INLINE_TAIL_LINES = 100;
+const END_THRESHOLD_PX = 4;
 
 /**
  * Simple inline log viewer - no controls, just logs
  */
-export function InlineLogViewer(props: InlineLogViewerProps) {
-  const streamed =
-    props.sse &&
-    props.live &&
-    !props.foreach &&
-    props.stream === Stream.stdout &&
-    !isSubDAGRun(props.dagRun);
-  return streamed ? (
-    <StreamedLogViewer {...props} />
-  ) : (
-    <PolledLogViewer {...props} />
-  );
-}
-
-function PolledLogViewer({
-  dagName,
-  dagRunId,
-  stepName,
+export function InlineLogViewer({
   stream,
-  dagRun,
-  foreach,
   live = false,
+  compact = false,
+  onFollowChange,
+  ...source
 }: InlineLogViewerProps) {
-  const { data, isLoading, error, mutate } = useStepLogQuery(
-    { dagName, dagRunId, stepName, dagRun, foreach },
-    { stream, tail: TAIL_LINES },
-    {
-      refreshInterval: live ? LIVE_POLL_MS : 0,
-      // Shorter than the interval, or SWR skips every other refresh.
-      dedupingInterval: 1000,
-      revalidateOnFocus: false,
-    }
-  );
-  return (
-    <LogLines
-      data={data}
-      isLoading={isLoading}
-      error={readFailure(error)}
-      retry={() => void mutate()}
-    />
-  );
-}
-
-function StreamedLogViewer(props: InlineLogViewerProps) {
-  return <LogLines {...useLiveStdout(props)} />;
-}
-
-/**
- * The last lines of the stdout of a running step. A root run delivers them
- * over its SSE stream; a sub run, and a root run whose stream is
- * unavailable, are polled.
- */
-export function useLiveStdout({
-  dagName,
-  dagRunId,
-  stepName,
-  dagRun,
-}: Pick<
-  InlineLogViewerProps,
-  'dagName' | 'dagRunId' | 'stepName' | 'dagRun'
->): LogRead {
-  const sse = useStepLogSSE(dagName, dagRunId, stepName, !isSubDAGRun(dagRun));
-  const streaming = sse.isConnected && !sse.shouldUseFallback;
-  const { data, isLoading, error, mutate } = useStepLogQuery(
-    { dagName, dagRunId, stepName, dagRun },
-    { stream: Stream.stdout, tail: TAIL_LINES },
-    {
-      refreshInterval: streaming ? 0 : LIVE_POLL_MS,
-      dedupingInterval: 1000,
-      revalidateOnFocus: false,
-    }
-  );
-  const streamed = streaming && sse.data ? streamedTail(sse.data) : undefined;
-  return {
-    data: streamed ?? data,
+  const {
+    data,
     isLoading,
-    error: streamed ? undefined : readFailure(error),
-    retry: () => void mutate(),
-  };
-}
+    error: readError,
+    retry,
+  } = useStepLogTail(source, { stream, tail: INLINE_TAIL_LINES, live });
+  const error = readFailure(readError);
 
-/** The last TAIL_LINES lines of a streamed log, as a poll would read them. */
-function streamedTail(log: StepLogSSEResponse): LogData {
-  const lines = log.stdoutContent.split('\n');
-  if (lines[lines.length - 1] === '') {
-    lines.pop();
-  }
-  const tail = lines.slice(-TAIL_LINES);
-  return {
-    content: tail.join('\n'),
-    totalLines: log.totalLines,
-    lineCount: tail.length,
-  };
-}
-
-function LogLines({ data, isLoading, error, retry }: LogRead) {
   // Process log content
   const content = data?.content || '';
   const lines = content ? content.split('\n') : [];
   const totalLines = data?.totalLines || 0;
   const lineCount = data?.lineCount || 0;
+
+  // A live log shows its end, until the reader scrolls up.
+  const box = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  useLayoutEffect(() => {
+    if (live && atEnd.current && box.current) {
+      box.current.scrollTop = box.current.scrollHeight;
+    }
+  }, [live, content]);
 
   return (
     <div className="bg-muted rounded overflow-hidden border border-border">
@@ -165,7 +74,20 @@ function LogLines({ data, isLoading, error, retry }: LogRead) {
           <I18nText text={'<No log output>'} />
         </div>
       ) : (
-        <div className="overflow-x-auto max-h-[400px] overflow-y-auto">
+        <div
+          ref={box}
+          className={cn(
+            'overflow-x-auto',
+            compact ? 'max-h-40' : 'max-h-[400px]',
+            'overflow-y-auto'
+          )}
+          onScroll={({ currentTarget }) => {
+            const { scrollTop, scrollHeight, clientHeight } = currentTarget;
+            atEnd.current =
+              scrollHeight - scrollTop - clientHeight <= END_THRESHOLD_PX;
+            onFollowChange?.(atEnd.current);
+          }}
+        >
           <pre className="font-mono text-xs text-foreground p-2">
             {lines.map((line, index) => {
               const lineNumber = totalLines - lineCount + index + 1;

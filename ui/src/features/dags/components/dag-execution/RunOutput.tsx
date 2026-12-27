@@ -14,10 +14,14 @@ import { components, NodeStatus, Status, Stream } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useI18n } from '@/i18n/I18nProvider';
-import { isActiveNodeStatus } from '@/lib/status-utils';
 import { cn } from '@/lib/utils';
+import { useDefaultStream } from '../../hooks/useDefaultStream';
 import StepLog from './StepLog';
-import { statusLabelText } from '@/lib/status-utils';
+import {
+  isActiveNodeStatus,
+  isUnstartedNodeStatus,
+  statusLabelText,
+} from '@/lib/status-utils';
 
 type Node = components['schemas']['Node'];
 type Props = {
@@ -37,7 +41,7 @@ function initialNode(nodes: Node[]): Node | undefined {
     nodes.find((node) => isActiveNodeStatus(node.status)) ||
     nodes.find(
       (node) =>
-        node.status !== NodeStatus.NotStarted &&
+        !isUnstartedNodeStatus(node.status) &&
         node.status !== NodeStatus.Skipped
     )
   );
@@ -60,7 +64,8 @@ function RunOutputPanel({ dagRun, onInspect }: Props) {
   const [selectedName, setSelectedName] = useState(
     () => initialNode(nodes)?.step.name
   );
-  const [stream, setStream] = useState(Stream.stdout);
+  // The stream that the reader chose; the default follows what a step writes.
+  const [chosenStream, setChosenStream] = useState<Stream>();
   const [automatic, setAutomatic] = useState(true);
   const [following, setFollowing] = useState(true);
   const [settledStep, setSettledStep] = useState<string>();
@@ -72,6 +77,23 @@ function RunOutputPanel({ dagRun, onInspect }: Props) {
     selectedIndex >= 0 ? `${id}-step-${selectedIndex}` : undefined;
   const running = nodes.filter((node) => isActiveNodeStatus(node.status));
   const failures = nodes.filter(isFailed);
+  const defaultStream = useDefaultStream(
+    {
+      dagName: dagRun.name,
+      dagRunId: dagRun.dagRunId,
+      stepName: selected?.step.name ?? '',
+      dagRun,
+    },
+    {
+      enabled:
+        chosenStream === undefined &&
+        !!selected &&
+        !isUnstartedNodeStatus(selected.status),
+      live: isActiveNodeStatus(selected?.status),
+      held: !following,
+    }
+  );
+  const stream = chosenStream ?? defaultStream;
 
   useEffect(() => {
     if (!selected) {
@@ -93,7 +115,7 @@ function RunOutputPanel({ dagRun, onInspect }: Props) {
         nodes.find(isFailed);
       if (next && next.step.name !== selected.step.name) {
         setSelectedName(next.step.name);
-        setStream(Stream.stdout);
+        setChosenStream(undefined);
         setSettledStep(undefined);
       }
     }
@@ -112,7 +134,7 @@ function RunOutputPanel({ dagRun, onInspect }: Props) {
         ? selected
         : running[0] || initialNode(nodes);
     setSelectedName(next?.step.name);
-    setStream(Stream.stdout);
+    setChosenStream(undefined);
     setAutomatic(true);
     setFollowing(true);
     setSettledStep(undefined);
@@ -289,7 +311,7 @@ function RunOutputPanel({ dagRun, onInspect }: Props) {
                   variant={stream === value ? 'secondary' : 'ghost'}
                   aria-pressed={stream === value}
                   onClick={() => {
-                    setStream(value);
+                    setChosenStream(value);
                     setAutomatic(false);
                     setFollowing(true);
                   }}
@@ -331,7 +353,7 @@ function RunOutputPanel({ dagRun, onInspect }: Props) {
             }
             className="h-[clamp(24rem,55vh,42rem)] min-w-0"
           >
-            {selected && selected.status !== NodeStatus.NotStarted ? (
+            {selected && !isUnstartedNodeStatus(selected.status) ? (
               <StepLog
                 dagName={dagRun.name}
                 dagRunId={dagRun.dagRunId}
@@ -350,7 +372,7 @@ function RunOutputPanel({ dagRun, onInspect }: Props) {
               >
                 {dagRun.status === Status.Queued ||
                 dagRun.status === Status.NotStarted ||
-                selected?.status === NodeStatus.NotStarted
+                isUnstartedNodeStatus(selected?.status)
                   ? ts('Waiting for execution...')
                   : ts('No output recorded.')}
               </div>
