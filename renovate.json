@@ -6,6 +6,7 @@
   "customManagers": [
     {
       "customType": "regex",
+      "description": "Track Dagu application releases in the Helm chart",
       "managerFilePatterns": [
         "/^charts\\/dagu\\/Chart\\.yaml$/"
       ],
@@ -15,6 +16,29 @@
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "dagucloud/dagu",
       "extractVersionTemplate": "^v(?<version>.*)$"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Bump the Helm chart patch version when the Dagu appVersion changes",
+      "matchPackageNames": [
+        "dagucloud/dagu"
+      ],
+      "matchFileNames": [
+        "charts/dagu/Chart.yaml"
+      ],
+      "bumpVersions": [
+        {
+          "name": "Bump Helm chart version",
+          "filePatterns": [
+            "{{packageFileDir}}/Chart.yaml"
+          ],
+          "matchStrings": [
+            "(?:^|\\n)version:\\s*[\"']?(?<version>[^\"'\\s]+)[\"']?(?:$|\\n)"
+          ],
+          "bumpType": "patch"
+        }
+      ]
     }
   ]
 }
