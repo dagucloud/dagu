@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 )
 
 // A folder that the sandbox finds at a path in another shared folder has its
@@ -22,7 +22,7 @@ import (
 func TestMakeMountPoints(t *testing.T) {
 	folders := sandbox.NewFolders(t.TempDir())
 	work, config, state := t.TempDir(), t.TempDir(), t.TempDir()
-	shares := []owner.Share{
+	shares := []client.Share{
 		{Path: "/work/config/state/x", Source: state},
 		{Path: "/work", Source: work},
 		{Path: "/work/config", Source: config},

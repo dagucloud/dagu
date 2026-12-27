@@ -14,7 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
@@ -87,7 +87,7 @@ steps:
 // step takes as it is has its own image.
 func TestDAGSignIns_HostImage(t *testing.T) {
 	t.Parallel()
-	host := newFakeSandboxHost(owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "made", Image: sandbox.DefaultImage})
+	host := newFakeSandboxHost(storage.Info{Namespace: storage.Namespace{Name: "default"}, Name: "made", Image: sandbox.DefaultImage})
 	host.defaults.Image = "python:3.13"
 	server := test.SetupServer(t, test.WithServerOptions(frontend.WithSandboxHost(host)))
 	dir := server.Config.Paths.DAGsDir
@@ -132,10 +132,10 @@ func TestDAGSignIns_NoCredential(t *testing.T) {
 // resolves.
 func TestDAGSignIns_Served(t *testing.T) {
 	t.Parallel()
-	ns := owner.Namespace{Name: "default"}
+	ns := storage.Namespace{Name: "default"}
 	host := newFakeSandboxHost(
-		owner.Info{Namespace: ns, Name: "python", Image: "python:3.13"},
-		owner.Info{Namespace: ns, Name: "steps", Image: sandbox.DefaultImage},
+		storage.Info{Namespace: ns, Name: "python", Image: "python:3.13"},
+		storage.Info{Namespace: ns, Name: "steps", Image: sandbox.DefaultImage},
 	)
 	server := test.SetupServer(t, test.WithServerOptions(frontend.WithSandboxHost(host)))
 	dir := server.Config.Paths.DAGsDir

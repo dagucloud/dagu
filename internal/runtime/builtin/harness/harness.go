@@ -37,8 +37,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
 	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 	"github.com/goccy/go-yaml"
 	dockerclient "github.com/moby/moby/client"
 )
@@ -719,7 +719,7 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 	if e.sandbox != nil {
 		access := at.access()
 		for _, path := range e.promptFiles() {
-			access.Shares = append(access.Shares, owner.Share{Path: path, ReadOnly: true})
+			access.Shares = append(access.Shares, client.Share{Path: path, ReadOnly: true})
 		}
 		env := at.environ(e.sandbox.Env())
 		if at.conn == nil {
@@ -886,7 +886,7 @@ type sandboxCLI struct {
 	// conversation of its turn and the skills of the step. It holds the
 	// folders of the attempt from before the command is made, so not the
 	// private one of the conversation.
-	access owner.Access
+	access client.Access
 	// links are the symbolic links that the command sees in the sandbox.
 	links  []guest.Link
 	stderr io.Writer
@@ -905,7 +905,7 @@ func (e *harnessExecutor) sandboxCommand(ctx context.Context, files *attemptFile
 	access := cli.access
 	access.Shares = append(access.Shares, conversation...)
 	if e.skillDir != "" {
-		access.Shares = append(access.Shares, owner.Share{Path: sandboxSkillsDir, Source: e.skillDir})
+		access.Shares = append(access.Shares, client.Share{Path: sandboxSkillsDir, Source: e.skillDir})
 	}
 	cmd, err := e.sandbox.CommandIn(ctx, cli.dir, access, cli.args)
 	if err != nil {

@@ -12,32 +12,33 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
 // SandboxNamespaceToProto converts the namespace of a named sandbox to the
 // wire shape.
-func SandboxNamespaceToProto(ns owner.Namespace) *coordinatorv1.SandboxNamespace {
+func SandboxNamespaceToProto(ns storage.Namespace) *coordinatorv1.SandboxNamespace {
 	return &coordinatorv1.SandboxNamespace{Id: ns.ID, Name: ns.Name, Remote: ns.Remote}
 }
 
 // ProtoToSandboxNamespace converts the namespace of a named sandbox to the
 // domain shape.
-func ProtoToSandboxNamespace(ns *coordinatorv1.SandboxNamespace) owner.Namespace {
-	return owner.Namespace{ID: ns.GetId(), Name: ns.GetName(), Remote: ns.GetRemote()}
+func ProtoToSandboxNamespace(ns *coordinatorv1.SandboxNamespace) storage.Namespace {
+	return storage.Namespace{ID: ns.GetId(), Name: ns.GetName(), Remote: ns.GetRemote()}
 }
 
 // sandboxStates are the wire shapes of the states of a sandbox.
-var sandboxStates = map[owner.State]coordinatorv1.SandboxState{
-	owner.StateRunning:  coordinatorv1.SandboxState_SANDBOX_STATE_RUNNING,
-	owner.StateStopping: coordinatorv1.SandboxState_SANDBOX_STATE_STOPPING,
-	owner.StateStopped:  coordinatorv1.SandboxState_SANDBOX_STATE_STOPPED,
+var sandboxStates = map[storage.State]coordinatorv1.SandboxState{
+	storage.StateRunning:  coordinatorv1.SandboxState_SANDBOX_STATE_RUNNING,
+	storage.StateStopping: coordinatorv1.SandboxState_SANDBOX_STATE_STOPPING,
+	storage.StateStopped:  coordinatorv1.SandboxState_SANDBOX_STATE_STOPPED,
 }
 
 // SandboxInfoToProto converts a named sandbox to the wire shape.
-func SandboxInfoToProto(info owner.Info) *coordinatorv1.SandboxInfo {
+func SandboxInfoToProto(info storage.Info) *coordinatorv1.SandboxInfo {
 	out := &coordinatorv1.SandboxInfo{
 		Namespace: SandboxNamespaceToProto(info.Namespace),
 		Name:      info.Name,
@@ -62,11 +63,11 @@ func SandboxInfoToProto(info owner.Info) *coordinatorv1.SandboxInfo {
 }
 
 // ProtoToSandboxInfo converts a named sandbox to the domain shape.
-func ProtoToSandboxInfo(info *coordinatorv1.SandboxInfo) owner.Info {
-	out := owner.Info{
+func ProtoToSandboxInfo(info *coordinatorv1.SandboxInfo) storage.Info {
+	out := storage.Info{
 		Namespace: ProtoToSandboxNamespace(info.GetNamespace()),
 		Name:      info.GetName(),
-		State:     owner.StateStopped,
+		State:     storage.StateStopped,
 		Image:     info.GetImage(),
 		Digest:    digest.Digest(info.GetDigest()),
 		Size:      info.GetSize(),
@@ -84,7 +85,7 @@ func ProtoToSandboxInfo(info *coordinatorv1.SandboxInfo) owner.Info {
 		out.LastUsed = time.UnixMilli(info.GetLastUsed())
 	}
 	for _, use := range info.GetUses() {
-		out.Uses = append(out.Uses, owner.Use{
+		out.Uses = append(out.Uses, storage.Use{
 			DAG: use.GetDagName(), Run: ir.DAGRunRef{Name: use.GetDagRunName(), ID: use.GetDagRunId()}, Step: use.GetStepName(),
 		})
 	}
@@ -93,7 +94,7 @@ func ProtoToSandboxInfo(info *coordinatorv1.SandboxInfo) owner.Info {
 
 // SandboxSignInsToProto converts the sign-ins of the agent CLIs of a
 // namespace of a host to the wire shape.
-func SandboxSignInsToProto(list []owner.SignIn) *coordinatorv1.SandboxSignIns {
+func SandboxSignInsToProto(list []storage.SignIn) *coordinatorv1.SandboxSignIns {
 	out := &coordinatorv1.SandboxSignIns{}
 	for _, in := range list {
 		out.SignIns = append(out.SignIns, &coordinatorv1.SandboxSignIn{Cli: in.CLI, SignedIn: in.SignedIn})
@@ -103,10 +104,10 @@ func SandboxSignInsToProto(list []owner.SignIn) *coordinatorv1.SandboxSignIns {
 
 // ProtoToSandboxSignIns converts the sign-ins of the agent CLIs of a
 // namespace of a host to the domain shape.
-func ProtoToSandboxSignIns(list *coordinatorv1.SandboxSignIns) []owner.SignIn {
-	out := make([]owner.SignIn, 0, len(list.GetSignIns()))
+func ProtoToSandboxSignIns(list *coordinatorv1.SandboxSignIns) []storage.SignIn {
+	out := make([]storage.SignIn, 0, len(list.GetSignIns()))
 	for _, in := range list.GetSignIns() {
-		out = append(out, owner.SignIn{CLI: in.GetCli(), SignedIn: in.GetSignedIn()})
+		out = append(out, storage.SignIn{CLI: in.GetCli(), SignedIn: in.GetSignedIn()})
 	}
 	return out
 }
@@ -116,13 +117,13 @@ func ProtoToSandboxSignIns(list *coordinatorv1.SandboxSignIns) []owner.SignIn {
 func SandboxErrorToProto(err error) *coordinatorv1.SandboxError {
 	out := &coordinatorv1.SandboxError{Message: strings.ToValidUTF8(err.Error(), "\uFFFD")}
 	switch {
-	case errors.Is(err, owner.ErrInUse):
+	case errors.Is(err, client.ErrInUse):
 		out.Kind = coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_IN_USE
-	case errors.Is(err, owner.ErrNotFound), errors.Is(err, owner.ErrNoSignIn):
+	case errors.Is(err, storage.ErrNotFound), errors.Is(err, storage.ErrNoSignIn):
 		out.Kind = coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_NOT_FOUND
-	case errors.Is(err, owner.ErrSetByConfiguration):
+	case errors.Is(err, storage.ErrSetByConfiguration):
 		out.Kind = coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_SET_BY_CONFIGURATION
-	case errors.Is(err, owner.ErrInvalidSetting):
+	case errors.Is(err, storage.ErrInvalidSetting):
 		out.Kind = coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_INVALID_SETTING
 	}
 	return out
@@ -130,19 +131,19 @@ func SandboxErrorToProto(err error) *coordinatorv1.SandboxError {
 
 // ProtoToSandboxError converts an error of the named sandboxes of a host to
 // the domain shape: an error with the text of the host, which wraps
-// owner.ErrInUse, owner.ErrNotFound, owner.ErrSetByConfiguration, or
-// owner.ErrInvalidSetting for those kinds.
+// client.ErrInUse, storage.ErrNotFound, storage.ErrSetByConfiguration, or
+// storage.ErrInvalidSetting for those kinds.
 func ProtoToSandboxError(e *coordinatorv1.SandboxError) error {
 	out := &sandboxError{message: e.GetMessage()}
 	switch e.GetKind() {
 	case coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_IN_USE:
-		out.kind = owner.ErrInUse
+		out.kind = client.ErrInUse
 	case coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_NOT_FOUND:
-		out.kind = owner.ErrNotFound
+		out.kind = storage.ErrNotFound
 	case coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_SET_BY_CONFIGURATION:
-		out.kind = owner.ErrSetByConfiguration
+		out.kind = storage.ErrSetByConfiguration
 	case coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_INVALID_SETTING:
-		out.kind = owner.ErrInvalidSetting
+		out.kind = storage.ErrInvalidSetting
 	case coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_UNSPECIFIED:
 		// Any other error of the host wraps no kind.
 	}
@@ -215,7 +216,7 @@ func ProtoToSandboxCheck(check *coordinatorv1.SandboxCheck) error {
 
 // SandboxHostSettingsToProto converts the settings that a person sets on a
 // host to the wire shape.
-func SandboxHostSettingsToProto(set owner.HostSettings) *coordinatorv1.SandboxHostSettings {
+func SandboxHostSettingsToProto(set storage.HostSettings) *coordinatorv1.SandboxHostSettings {
 	out := &coordinatorv1.SandboxHostSettings{
 		MaxMemory:     set.MaxMemory,
 		MaxDisk:       set.MaxDisk,
@@ -237,8 +238,8 @@ func SandboxHostSettingsToProto(set owner.HostSettings) *coordinatorv1.SandboxHo
 
 // ProtoToSandboxHostSettings converts the settings that a person sets on a
 // host to the domain shape.
-func ProtoToSandboxHostSettings(set *coordinatorv1.SandboxHostSettings) owner.HostSettings {
-	out := owner.HostSettings{
+func ProtoToSandboxHostSettings(set *coordinatorv1.SandboxHostSettings) storage.HostSettings {
+	out := storage.HostSettings{
 		MaxMemory:     set.MaxMemory,
 		MaxDisk:       set.MaxDisk,
 		DefaultImage:  set.DefaultImage,
@@ -259,15 +260,15 @@ func ProtoToSandboxHostSettings(set *coordinatorv1.SandboxHostSettings) owner.Ho
 
 // sandboxSources are the wire shapes of the places of the settings of a
 // host.
-var sandboxSources = map[owner.SourceKind]coordinatorv1.SandboxSettingSourceKind{
-	owner.SourceDefault: coordinatorv1.SandboxSettingSourceKind_SANDBOX_SETTING_SOURCE_KIND_DEFAULT,
-	owner.SourceUI:      coordinatorv1.SandboxSettingSourceKind_SANDBOX_SETTING_SOURCE_KIND_UI,
-	owner.SourceFile:    coordinatorv1.SandboxSettingSourceKind_SANDBOX_SETTING_SOURCE_KIND_FILE,
-	owner.SourceEnv:     coordinatorv1.SandboxSettingSourceKind_SANDBOX_SETTING_SOURCE_KIND_ENV,
+var sandboxSources = map[storage.SourceKind]coordinatorv1.SandboxSettingSourceKind{
+	storage.SourceDefault: coordinatorv1.SandboxSettingSourceKind_SANDBOX_SETTING_SOURCE_KIND_DEFAULT,
+	storage.SourceUI:      coordinatorv1.SandboxSettingSourceKind_SANDBOX_SETTING_SOURCE_KIND_UI,
+	storage.SourceFile:    coordinatorv1.SandboxSettingSourceKind_SANDBOX_SETTING_SOURCE_KIND_FILE,
+	storage.SourceEnv:     coordinatorv1.SandboxSettingSourceKind_SANDBOX_SETTING_SOURCE_KIND_ENV,
 }
 
 // SandboxSettingsToProto converts the settings of a host to the wire shape.
-func SandboxSettingsToProto(r owner.SettingsReport) *coordinatorv1.SandboxSettings {
+func SandboxSettingsToProto(r storage.SettingsReport) *coordinatorv1.SandboxSettings {
 	return &coordinatorv1.SandboxSettings{
 		MaxMemory:     sandboxLimitToProto(r.MaxMemory, identity),
 		MaxCpus:       sandboxLimitToProto(r.MaxCPUs, intToWire),
@@ -282,14 +283,14 @@ func SandboxSettingsToProto(r owner.SettingsReport) *coordinatorv1.SandboxSettin
 
 // ProtoToSandboxSettings converts the settings of a host to the domain
 // shape.
-func ProtoToSandboxSettings(s *coordinatorv1.SandboxSettings) owner.SettingsReport {
+func ProtoToSandboxSettings(s *coordinatorv1.SandboxSettings) storage.SettingsReport {
 	image := s.GetDefaultImage()
-	return owner.SettingsReport{
+	return storage.SettingsReport{
 		MaxMemory:     protoToSandboxLimit(s.GetMaxMemory(), identity),
 		MaxCPUs:       protoToSandboxLimit(s.GetMaxCpus(), wireToInt),
 		MaxDisk:       protoToSandboxLimit(s.GetMaxDisk(), identity),
 		KeepUnused:    protoToSandboxSetting(s.GetKeepUnused(), wireToSeconds),
-		DefaultImage:  owner.Setting[string]{Value: image.GetValue(), BuiltIn: image.GetBuiltIn(), Source: protoToSandboxSource(image.GetSource())},
+		DefaultImage:  storage.Setting[string]{Value: image.GetValue(), BuiltIn: image.GetBuiltIn(), Source: protoToSandboxSource(image.GetSource())},
 		DefaultCPUs:   protoToSandboxSetting(s.GetDefaultCpus(), wireToInt),
 		DefaultMemory: protoToSandboxSetting(s.GetDefaultMemory(), identity),
 		DefaultDisk:   protoToSandboxSetting(s.GetDefaultDisk(), identity),
@@ -304,34 +305,34 @@ func wireToInt(v int64) int               { return int(v) }
 func secondsToWire(v time.Duration) int64 { return int64(v.Seconds()) }
 func wireToSeconds(v int64) time.Duration { return time.Duration(v) * time.Second }
 
-func sandboxSettingToProto[T any](s owner.Setting[T], wire func(T) int64) *coordinatorv1.SandboxSetting {
+func sandboxSettingToProto[T any](s storage.Setting[T], wire func(T) int64) *coordinatorv1.SandboxSetting {
 	return &coordinatorv1.SandboxSetting{Value: wire(s.Value), BuiltIn: wire(s.BuiltIn), Source: sandboxSourceToProto(s.Source)}
 }
 
-func protoToSandboxSetting[T any](s *coordinatorv1.SandboxSetting, domain func(int64) T) owner.Setting[T] {
-	return owner.Setting[T]{Value: domain(s.GetValue()), BuiltIn: domain(s.GetBuiltIn()), Source: protoToSandboxSource(s.GetSource())}
+func protoToSandboxSetting[T any](s *coordinatorv1.SandboxSetting, domain func(int64) T) storage.Setting[T] {
+	return storage.Setting[T]{Value: domain(s.GetValue()), BuiltIn: domain(s.GetBuiltIn()), Source: protoToSandboxSource(s.GetSource())}
 }
 
-func sandboxLimitToProto[T any](l owner.Limit[T], wire func(T) int64) *coordinatorv1.SandboxLimit {
+func sandboxLimitToProto[T any](l storage.Limit[T], wire func(T) int64) *coordinatorv1.SandboxLimit {
 	return &coordinatorv1.SandboxLimit{Setting: sandboxSettingToProto(l.Setting, wire), Used: wire(l.Used), Total: wire(l.Total)}
 }
 
-func protoToSandboxLimit[T any](l *coordinatorv1.SandboxLimit, domain func(int64) T) owner.Limit[T] {
-	return owner.Limit[T]{Setting: protoToSandboxSetting(l.GetSetting(), domain), Used: domain(l.GetUsed()), Total: domain(l.GetTotal())}
+func protoToSandboxLimit[T any](l *coordinatorv1.SandboxLimit, domain func(int64) T) storage.Limit[T] {
+	return storage.Limit[T]{Setting: protoToSandboxSetting(l.GetSetting(), domain), Used: domain(l.GetUsed()), Total: domain(l.GetTotal())}
 }
 
-func sandboxSourceToProto(s owner.SettingSource) *coordinatorv1.SandboxSettingSource {
+func sandboxSourceToProto(s storage.SettingSource) *coordinatorv1.SandboxSettingSource {
 	return &coordinatorv1.SandboxSettingSource{Kind: sandboxSources[s.Kind], Name: s.Name}
 }
 
 // protoToSandboxSource converts the place of a setting of a host to the
 // domain shape: the built-in value for a kind that this build does not
 // know.
-func protoToSandboxSource(s *coordinatorv1.SandboxSettingSource) owner.SettingSource {
+func protoToSandboxSource(s *coordinatorv1.SandboxSettingSource) storage.SettingSource {
 	for kind, wire := range sandboxSources {
 		if wire == s.GetKind() {
-			return owner.SettingSource{Kind: kind, Name: s.GetName()}
+			return storage.SettingSource{Kind: kind, Name: s.GetName()}
 		}
 	}
-	return owner.SettingSource{Kind: owner.SourceDefault}
+	return storage.SettingSource{Kind: storage.SourceDefault}
 }

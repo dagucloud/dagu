@@ -400,13 +400,15 @@ sandbox: ${SANDBOX_PROGRAM_TARGETS}
 # sandbox-test builds the tests of real sandboxes, of package owner, as
 # sandbox-owner.test beside the programs of sandboxes, and on macOS also as
 # sandbox-owner-linux-arm64.test. The documentation of the package tells how
-# to run them.
+# to run them. It builds the tests of package platform, which start no
+# sandbox but need the digests of the programs, as sandbox-platform.test.
 .PHONY: sandbox-test
 sandbox-test: ${SANDBOX_PROGRAM_TARGETS}
 	@printf '%b\n' "${COLOR_GREEN}Building the tests of sandboxes...${COLOR_RESET}"
 	@mkdir -p ${SANDBOX_DIR}
 	@${SANDBOX_PINS} && \
-		go test -c -ldflags="$$flags" -o ${BIN_DIR}/sandbox-owner.test ./internal/sandbox/owner
+		go test -c -ldflags="$$flags" -o ${BIN_DIR}/sandbox-owner.test ./internal/sandbox/owner && \
+		go test -c -ldflags="$$flags" -o ${BIN_DIR}/sandbox-platform.test ./internal/sandbox/platform
 	@${SANDBOX_TEST_GUEST}
 
 # sandbox-vm builds the programs of the VM of a sandbox on a Mac, in

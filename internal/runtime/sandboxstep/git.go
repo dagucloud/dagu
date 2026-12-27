@@ -19,8 +19,8 @@ import (
 	"unicode"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
 // Git works in a sandbox as on the host (Spec 117, "Git"). Each command
@@ -61,7 +61,7 @@ func (s *Sandbox) shareRepository() {
 		_, _ = fmt.Fprintf(s.log, "The sandbox does not see the repository of this git worktree: %v\n", err)
 	case repo != "":
 		_, _ = fmt.Fprintf(s.log, "The sandbox also sees %s, the repository of this git worktree.\n", repo)
-		s.shares = append(s.shares, owner.Share{Path: repo})
+		s.shares = append(s.shares, client.Share{Path: repo})
 	}
 }
 

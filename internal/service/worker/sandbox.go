@@ -22,8 +22,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -32,14 +33,14 @@ import (
 // "Workers").
 type SandboxHost interface {
 	// List returns the sandboxes of every namespace.
-	List(ctx context.Context) ([]owner.Info, error)
+	List(ctx context.Context) ([]storage.Info, error)
 	// Stop stops a sandbox and keeps its files. It returns once the
 	// sandbox agreed, with the Ending of the stop, which goes on whatever
-	// ctx does, or an error that wraps owner.ErrInUse or owner.ErrNotFound
+	// ctx does, or an error that wraps client.ErrInUse or storage.ErrNotFound
 	// when it cannot.
-	Stop(ctx context.Context, ns owner.Namespace, name string) (owner.Ending, error)
+	Stop(ctx context.Context, ns storage.Namespace, name string) (client.Ending, error)
 	// Delete deletes a sandbox and its files, as Stop stops it.
-	Delete(ctx context.Context, ns owner.Namespace, name string) (owner.Ending, error)
+	Delete(ctx context.Context, ns storage.Namespace, name string) (client.Ending, error)
 	// Check returns nil when the host can run a sandbox, a
 	// *sandbox.HostError that says what it lacks, or another error when
 	// the check failed.
@@ -48,24 +49,24 @@ type SandboxHost interface {
 	// ID and the name that the server gives it, for a shell. If there is
 	// none, it makes one from image, or from the default image when image
 	// is empty. It writes what it does meanwhile to log.
-	OpenShell(ctx context.Context, ns owner.Namespace, name, image string, log io.Writer) (TerminalSandbox, error)
+	OpenShell(ctx context.Context, ns storage.Namespace, name, image string, log io.Writer) (TerminalSandbox, error)
 	// SignIns returns, for each agent CLI that a person can sign in,
 	// whether it has a sign-in for ns.
-	SignIns(ctx context.Context, ns owner.Namespace) ([]owner.SignIn, error)
+	SignIns(ctx context.Context, ns storage.Namespace) ([]storage.SignIn, error)
 	// SignOut deletes the sign-in of the agent CLI cli for ns. It returns
-	// an error that wraps owner.ErrNotFound when there is none.
-	SignOut(ctx context.Context, ns owner.Namespace, cli string) error
+	// an error that wraps storage.ErrNotFound when there is none.
+	SignOut(ctx context.Context, ns storage.Namespace, cli string) error
 	// OpenSignIn opens a sandbox of its own, from the default image, for
 	// the sign-in of the agent CLI cli for ns, which Close deletes. It
 	// writes what it does meanwhile to log.
-	OpenSignIn(ctx context.Context, ns owner.Namespace, cli string, log io.Writer) (TerminalSandbox, error)
+	OpenSignIn(ctx context.Context, ns storage.Namespace, cli string, log io.Writer) (TerminalSandbox, error)
 	// Settings returns the settings of the host.
-	Settings(ctx context.Context) (owner.SettingsReport, error)
+	Settings(ctx context.Context) (storage.SettingsReport, error)
 	// SetSettings makes set what a person set on the host, in place of all
 	// set before, and returns the settings then. It returns an error that
-	// wraps owner.ErrSetByConfiguration or owner.ErrInvalidSetting when it
+	// wraps storage.ErrSetByConfiguration or storage.ErrInvalidSetting when it
 	// cannot.
-	SetSettings(ctx context.Context, set owner.HostSettings) (owner.SettingsReport, error)
+	SetSettings(ctx context.Context, set storage.HostSettings) (storage.SettingsReport, error)
 }
 
 // TerminalSandbox is a sandbox in which a person runs a command on a
@@ -298,7 +299,7 @@ func (a *sandboxAnswerer) act(ctx context.Context, call *sandboxCall, action *co
 }
 
 // settingsReply returns the reply of the settings of the host, or err.
-func settingsReply(report owner.SettingsReport, err error) (*coordinatorv1.SandboxReply, error) {
+func settingsReply(report storage.SettingsReport, err error) (*coordinatorv1.SandboxReply, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +311,7 @@ func settingsReply(report owner.SettingsReport, err error) (*coordinatorv1.Sandb
 // the end went, unless it left meanwhile: the end goes on. The log of the
 // worker gets the error of each end that fails, since the worker cannot
 // tell whether the server got it.
-func (a *sandboxAnswerer) endSandbox(ctx context.Context, call *sandboxCall, op string, end func(context.Context, owner.Namespace, string) (owner.Ending, error), ns owner.Namespace, name string) (*coordinatorv1.SandboxReply, error) {
+func (a *sandboxAnswerer) endSandbox(ctx context.Context, call *sandboxCall, op string, end func(context.Context, storage.Namespace, string) (client.Ending, error), ns storage.Namespace, name string) (*coordinatorv1.SandboxReply, error) {
 	ending, err := end(ctx, ns, name)
 	if err != nil {
 		return nil, err

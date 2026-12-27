@@ -24,7 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	filewiki "github.com/dagucloud/dagu/v2/internal/persis/file/wiki"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 )
@@ -95,7 +95,7 @@ func newNamespaceLifecycle(
 			Users:   users,
 			APIKeys: keys,
 			DeleteSignIns: func(ctx context.Context, p namespace.Namespace) error {
-				return owner.DeleteSignIns(ctx, sandboxstep.HostOf(cfg), owner.NamespaceOf(p))
+				return storage.DeleteSignIns(ctx, sandboxstep.HostOf(cfg), storage.NamespaceOf(p))
 			},
 		},
 	}

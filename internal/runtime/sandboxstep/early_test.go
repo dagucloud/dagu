@@ -15,13 +15,13 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 )
 
 // Dagu fetches the CLI of a step early only for a sandbox that it makes from
 // the default image, and does not hold the build, which the step may not need.
 func TestFetchEarly(t *testing.T) {
-	host := owner.Host{Dir: t.TempDir()}
+	host := storage.Host{Dir: t.TempDir()}
 	build, ok := agentcli.ReleaseOf("claude").Build(goruntime.GOARCH, agentcli.LibcGNU)
 	require.True(t, ok)
 	placeBuild(t, host, "claude", build)

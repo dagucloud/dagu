@@ -9,7 +9,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 )
 
 // cliAttempt is one attempt of a CLI, in harness.run and in agent.run: the
@@ -85,8 +85,8 @@ func (at *cliAttempt) secrets() []string {
 // access returns what the CLI of the attempt reaches of this host from a
 // sandbox, at the same paths and the same addresses as on the host: the
 // folders of its files, and what Dagu serves it.
-func (at *cliAttempt) access() owner.Access {
-	access := owner.Access{Shares: at.files.shares()}
+func (at *cliAttempt) access() client.Access {
+	access := client.Access{Shares: at.files.shares()}
 	if at.conn != nil {
 		access.Services = append(access.Services, at.conn.relay.Port())
 	}
