@@ -821,6 +821,43 @@ func TestNewEnvUsesDAGScopeWhenContextHasInheritedEnv(t *testing.T) {
 	assert.Equal(t, cmnvalue.Values{"item": "one"}, env.Foreach)
 }
 
+// The foreach item a step runs in belongs to the step's run. A child run that
+// starts in process has the context of that step, but its steps are not in the
+// item.
+func TestForeachItemStaysInRun(t *testing.T) {
+	t.Parallel()
+
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "parent"}, "parent-run", "")
+	body := runtime.NewEnv(ctx, ir.Step{Name: "body"})
+	body.Foreach = cmnvalue.Values{"item": "one"}
+	body.ForeachItem = `"each"[0]`
+	body.ForeachItemKey = `"each"["0"]`
+	body.ForeachLane = `"each"[1]`
+	body.ForeachParentEntries = []cmnvalue.EnvEntry{{Key: "REGION", Value: "eu", Source: cmnvalue.EnvSourceStepEnv}}
+	ctx = runtime.WithEnv(ctx, body)
+
+	dir := t.TempDir()
+	step := ir.Step{Name: "step", Dir: filepath.Join(dir, "${foreach.item}")}
+
+	inBody := runtime.NewEnv(ctx, step)
+	assert.Equal(t, body.Foreach, inBody.Foreach)
+	assert.Equal(t, body.ForeachItem, inBody.ForeachItem)
+	assert.Equal(t, body.ForeachItemKey, inBody.ForeachItemKey)
+	assert.Equal(t, body.ForeachLane, inBody.ForeachLane)
+	region, _ := inBody.Scope.Get("REGION")
+	assert.Equal(t, "eu", region)
+	assert.Equal(t, filepath.Join(dir, "one"), inBody.WorkingDir)
+
+	inChild := runtime.NewEnv(runtime.NewContext(ctx, &ir.DAG{Name: "child"}, "child-run", ""), step)
+	assert.Empty(t, inChild.Foreach)
+	assert.Empty(t, inChild.ForeachItem)
+	assert.Empty(t, inChild.ForeachItemKey)
+	assert.Empty(t, inChild.ForeachLane)
+	_, ok := inChild.Scope.Get("REGION")
+	assert.False(t, ok)
+	assert.NotEqual(t, inBody.WorkingDir, inChild.WorkingDir)
+}
+
 func TestNewEnvForStep_WorkingDirectory_DAGEnvExpansion(t *testing.T) {
 	t.Parallel()
 

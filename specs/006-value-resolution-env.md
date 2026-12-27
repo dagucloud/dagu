@@ -303,8 +303,7 @@ runs:
 | On a worker | Only what `pass_env` passes |
 
 A child run never takes over runtime profile values or the variables that Dagu sets, such as `DAG_NAME`. It gets `env`
-of the calling step and output variables only through `pass_env`. A child run in the body of a `foreach` step can be
-[an exception](018-parallel-and-foreach.md#steps-in-the-body).
+of the calling step and output variables only through `pass_env`.
 
 The steps of the child run can use the variables from the parent. The root `env` of the child DAG cannot refer to them.
 
