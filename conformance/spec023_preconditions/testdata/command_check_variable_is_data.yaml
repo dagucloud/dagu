@@ -1,0 +1,19 @@
+working_dir: .
+shell: sh
+params:
+  - name: message
+    type: string
+    default: $(touch param-ran.txt)
+env:
+  - ROOT_MESSAGE: ${params.message}
+preconditions:
+  - condition: test "$message" = '$(touch param-ran.txt)'
+  - condition: test "$ROOT_MESSAGE" = '$(touch param-ran.txt)'
+steps:
+  - id: write
+    env:
+      - MESSAGE: ${params.message}
+    preconditions:
+      - condition: test "$message" = '$(touch param-ran.txt)'
+      - condition: test "$MESSAGE" = '$(touch param-ran.txt)'
+    run: printf '%s\n' met > variable-is-data.txt

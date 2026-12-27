@@ -5,6 +5,7 @@ package owner
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"log"
 	"net"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/egress"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/platform"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
 
@@ -84,7 +86,7 @@ func TestEndWhileClientSends(t *testing.T) {
 	streams <- stream
 	client, conn := net.Pipe()
 	t.Cleanup(func() { _ = client.Close() })
-	s := &session{conn: conn, client: wire.NewWriter(conn)}
+	s := &session{conn: conn, client: wire.NewWriter(conn), end: func() {}}
 	o := &owner{log: log.New(io.Discard, "", 0), sessions: map[*session]struct{}{s: {}}}
 	go o.relay(s, &streamMachine{t: t, done: make(chan struct{})}, streams, nil, nil)
 
@@ -137,7 +139,7 @@ func (s *endedStream) Close() error {
 // streamMachine is a sandbox whose init opens the streams of the test. Its
 // methods other than Accept, Done, and FullDisk are not implemented.
 type streamMachine struct {
-	machine
+	platform.Machine
 	t       *testing.T
 	streams chan net.Conn
 	done    chan struct{}
@@ -168,4 +170,72 @@ func (m *streamMachine) open() net.Conn {
 		m.t.Fatal("the owner took no stream")
 	}
 	return theirs
+}
+
+// TestServiceStream checks that the owner connects a service stream only to
+// a port that a running command named, and ends the connection with the
+// command.
+func TestServiceStream(t *testing.T) {
+	service, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = service.Close() })
+	go func() {
+		for {
+			conn, err := service.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _, _ = io.Copy(conn, conn) }()
+		}
+	}()
+	port := service.Addr().(*net.TCPAddr).Port
+	o := &owner{log: log.New(io.Discard, "", 0), sessions: map[*session]struct{}{}}
+	slots := make(chan struct{}, 1)
+	// dial asks the owner for the port as init does, and returns the stream
+	// with the answer. A refused stream gave its slot back by then.
+	dial := func() (net.Conn, error) {
+		ours, theirs := net.Pipe()
+		t.Cleanup(func() { _ = theirs.Close() })
+		served := make(chan struct{})
+		go func() {
+			defer close(served)
+			_ = o.serveService(ours, slots)
+		}()
+		require.NoError(t, theirs.SetDeadline(time.Now().Add(5*time.Second)))
+		// The owner can answer before it read the request.
+		go func() { _ = wire.NewWriter(theirs).Write(wire.DialService{Port: port}) }()
+		m, err := wire.NewInitReader(theirs).Read()
+		require.NoError(t, err)
+		answer := m.(wire.Answer)
+		if answer.Err != nil {
+			<-served
+		}
+		return theirs, answer.Err
+	}
+
+	_, err = dial()
+	require.ErrorIs(t, err, wire.ErrUnreachable, "no command named the port")
+
+	s := &session{services: []int{port}}
+	s.ctx, s.end = context.WithCancel(context.Background())
+	o.sessions[s] = struct{}{}
+	_, err = dial()
+	require.ErrorIs(t, err, wire.ErrUnreachable, "the command that named the port did not start")
+
+	s.starting = true
+	stream, err := dial()
+	require.NoError(t, err)
+	_, err = stream.Write([]byte("hello"))
+	require.NoError(t, err)
+	got := make([]byte, 5)
+	_, err = io.ReadFull(stream, got)
+	require.NoError(t, err)
+	require.Equal(t, "hello", string(got))
+
+	_, err = dial()
+	require.ErrorIs(t, err, wire.ErrUnreachable, "the sandbox has no connection left")
+
+	s.release()
+	_, err = stream.Read(got)
+	require.ErrorIs(t, err, io.EOF, "the connection outlived the command")
 }

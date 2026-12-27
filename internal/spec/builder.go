@@ -14,6 +14,7 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v2/internal/spec/types"
 	"github.com/go-viper/mapstructure/v2"
 )
 
@@ -33,6 +34,9 @@ type buildContext struct {
 	// It is used while building child handlers and steps so DAG-level defaults
 	// inherited from base config are visible during executor inference.
 	baseDAG *ir.DAG
+	// baseEnv is the env of the base config as the YAML writes it. The Env of
+	// baseDAG holds the resolved values.
+	baseEnv types.EnvValue
 	// baseDefaults contains decoded step defaults inherited from base config.
 	// They are merged with DAG-local defaults before building steps and handlers.
 	baseDefaults *defaults

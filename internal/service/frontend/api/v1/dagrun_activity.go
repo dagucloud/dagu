@@ -449,8 +449,11 @@ func toActivityRun(status *ir.DAGRunStatus) api.DAGRunActivityRun {
 		result.FinishedAt = new(finished.Unix())
 	}
 	if status.Status == ir.Waiting {
-		if step := firstWaitingStep(status); step != "" {
-			result.WaitingStep = &step
+		if step := firstWaitingStep(status); step != nil {
+			result.WaitingStep = &step.Step.Name
+			if step.Status == ir.NodeOnHold {
+				result.OnHold = new(true)
+			}
 		}
 	}
 	return result
@@ -509,14 +512,20 @@ func firstFailure(status *ir.DAGRunStatus) (string, string) {
 	return "", shortError(status.Error)
 }
 
-// firstWaitingStep returns the first step in run order that waits, or "".
-func firstWaitingStep(status *ir.DAGRunStatus) string {
+// firstWaitingStep returns the first step in run order that waits for a person,
+// or else the first one on hold, or nil.
+func firstWaitingStep(status *ir.DAGRunStatus) *ir.Node {
+	var onHold *ir.Node
 	for _, node := range status.NodesInRunOrder() {
-		if node != nil && node.Status == ir.NodeWaiting {
-			return node.Step.Name
+		switch {
+		case node == nil:
+		case node.Status == ir.NodeWaiting:
+			return node
+		case node.Status == ir.NodeOnHold && onHold == nil:
+			onHold = node
 		}
 	}
-	return ""
+	return onHold
 }
 
 func shortError(message string) string {

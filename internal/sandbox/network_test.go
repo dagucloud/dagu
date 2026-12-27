@@ -4,7 +4,9 @@
 package sandbox_test
 
 import (
+	"errors"
 	"net/netip"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -49,6 +51,9 @@ func TestNetworkCheckHost(t *testing.T) {
 		{"below a wildcard", listed, "a.example.net", 443, nil},
 		{"listed address", listed, "10.1.2.3", 5432, nil},
 		{"not listed", listed, "example.org", 443, sandbox.ErrNotListed},
+		// An address needs no lookup, and CheckAddr tells whether network
+		// lists it.
+		{"address not listed", listed, "10.9.9.9", 443, nil},
 		{"empty list", sandbox.Network{}, "example.com", 443, sandbox.ErrNotListed},
 		{"denied name on every port", denying, "db.internal", 5432, sandbox.ErrDenied},
 		{"denied address", denying, "8.8.8.8", 53, sandbox.ErrDenied},
@@ -131,6 +136,13 @@ func TestNetworkCheckAddr(t *testing.T) {
 		{"listed IPv6 metadata", listed, "fd00:ec2::23", "fd00:ec2::23", sandbox.ErrHostAddress},
 		{"listed loopback in NAT64", listed, "64:ff9b::7f00:1", "64:ff9b::7f00:1", sandbox.ErrThisHost},
 		{"listed this network", listed, "0.1.2.3", "0.1.2.3", sandbox.ErrThisHost},
+		// An address that network does not list gets the reason that an
+		// entry for it would not remove first.
+		{"public address not listed", listed, "1.1.1.1", "1.1.1.1", sandbox.ErrNotListed},
+		{"private address not listed", listed, "10.9.9.9", "10.9.9.9", sandbox.ErrNotListed},
+		{"metadata not listed", listed, "169.254.170.2", "169.254.170.2", sandbox.ErrHostAddress},
+		{"address of the host not listed", listed, "192.168.1.5", "192.168.1.5", sandbox.ErrThisHost},
+		{"denied address not listed", sandbox.Network{Deny: denying.Deny}, "8.8.8.8", "8.8.8.8", sandbox.ErrDenied},
 		{"denied address", denying, "good.example.com", "8.8.8.8", sandbox.ErrDenied},
 		{"denied address in NAT64", denying, "good.example.com", "64:ff9b::808:808", sandbox.ErrDenied},
 		// The hint to list host.internal does not help where the host
@@ -154,4 +166,81 @@ func TestNetworkCheckAddr(t *testing.T) {
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
+}
+
+// The entry that allows a refused connection, for the reason that the checks
+// of network give, as a sandbox makes them. With the entry in network, the
+// connection goes through; one to this host goes through as host.internal.
+func TestAllowingEntry(t *testing.T) {
+	t.Parallel()
+
+	hostAddrs := []netip.Addr{netip.MustParseAddr("192.168.1.5")}
+	open := sandbox.Network{Open: true}
+	listed := sandbox.Network{Allow: destinations(t, sandbox.DefaultPort, "pypi.org", "*.example.com", "host.internal:5432")}
+	denying := sandbox.Network{Open: true, Deny: destinations(t, 0, "8.8.8.8", "host.internal:2375")}
+
+	for _, tc := range []struct {
+		name    string
+		network sandbox.Network
+		host    string
+		addr    string
+		port    int
+		want    string
+	}{
+		{"name not listed", listed, "API.Example.org", "93.184.215.14", 443, "api.example.org"},
+		{"name on another port", listed, "pypi.org", "151.101.0.223", 8443, "pypi.org:8443"},
+		{"wildcard to a private address", listed, "db.example.com", "10.0.0.5", 443, "db.example.com"},
+		{"private address", open, "10.0.0.5", "10.0.0.5", 5432, "10.0.0.5:5432"},
+		{"IPv6 address not listed", listed, "2001:DB8::1", "2001:db8::1", 443, "2001:db8::1"},
+		{"IPv6 address with a port", open, "fd12::1", "fd12::1", 5432, "[fd12::1]:5432"},
+		{"host.internal on another port", listed, "host.internal", "127.0.0.1", 6379, "host.internal:6379"},
+		{"address of this host", open, "192.168.1.5", "192.168.1.5", 443, "host.internal:443"},
+		// Loopback and unspecified addresses lead to this host too.
+		{"name of loopback", open, "docker.example.com", "127.0.0.1", 2375, "host.internal:2375"},
+		{"name of the unspecified address", open, "docker.example.com", "0.0.0.0", 2375, "host.internal:2375"},
+		{"loopback in NAT64", open, "64:ff9b::7f00:1", "64:ff9b::7f00:1", 2375, "host.internal:2375"},
+		{"metadata", open, "169.254.169.254", "169.254.169.254", 80, ""},
+		{"link-local", open, "printer.example.com", "fe80::1", 631, ""},
+		{"multicast", open, "224.0.0.251", "224.0.0.251", 5353, ""},
+		{"denied", denying, "8.8.8.8", "8.8.8.8", 53, ""},
+		{"this host where host.internal is denied", denying, "192.168.1.5", "192.168.1.5", 2375, ""},
+		{"not a host name", listed, "example.org.", "93.184.215.14", 443, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			reason := refusal(tc.network, tc.host, tc.addr, tc.port, hostAddrs)
+			require.Error(t, reason)
+			entry := sandbox.AllowingEntry(tc.host, tc.port, reason)
+			require.Equal(t, tc.want, entry)
+			if entry == "" {
+				return
+			}
+			// The button writes "*" beside the entry where network is open.
+			allowing := sandbox.Network{Allow: tc.network.Allow, Deny: tc.network.Deny}
+			if tc.network.Open {
+				allowing.Allow = destinations(t, sandbox.DefaultPort, "*")
+			}
+			allowing.Allow = append(slices.Clone(allowing.Allow), destinations(t, sandbox.DefaultPort, entry)...)
+			host, addr := tc.host, tc.addr
+			if errors.Is(reason, sandbox.ErrThisHost) {
+				host, addr = sandbox.HostInternal, "127.0.0.1"
+			}
+			require.NoError(t, refusal(allowing, host, addr, tc.port, hostAddrs))
+		})
+	}
+
+	require.Empty(t, sandbox.AllowingEntry("example.com", 443, sandbox.ErrNoAddress))
+}
+
+// refusal returns why network refuses a connection to host and port, which
+// resolves to addr, or nil.
+func refusal(network sandbox.Network, host, addr string, port int, hostAddrs []netip.Addr) error {
+	host, err := sandbox.CanonicalHost(host)
+	if err != nil {
+		return err
+	}
+	if err := network.CheckHost(host, port); err != nil {
+		return err
+	}
+	return network.CheckAddr(host, port, netip.MustParseAddr(addr), hostAddrs)
 }

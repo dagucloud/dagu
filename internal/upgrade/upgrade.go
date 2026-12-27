@@ -144,7 +144,7 @@ func detectInstallMethod(execPath string) InstallMethod {
 		return InstallMethodSnap
 	}
 
-	if runningInContainer() {
+	if RunningInContainer() {
 		return InstallMethodContainer
 	}
 
@@ -191,9 +191,9 @@ func installOwner(dir string) (InstallMethod, bool) {
 	return InstallMethodUnknown, false
 }
 
-// runningInContainer reports whether dagu runs in an application container,
-// which is updated by pulling a new image rather than replacing its binary.
-func runningInContainer() bool {
+// RunningInContainer reports whether dagu runs in a container: in a
+// Kubernetes pod, or in a Docker or Podman container.
+func RunningInContainer() bool {
 	// Kubernetes sets this in every pod, whichever container runtime runs it.
 	if os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
 		return true
@@ -414,12 +414,6 @@ func UpgradeWithReleaseInfo(ctx context.Context, opts Options, info *ReleaseInfo
 	}
 	defer func() { _ = os.RemoveAll(tempDir) }()
 
-	// Create internal backup of current binary (for restore on verify failure)
-	internalBackupPath := filepath.Join(tempDir, "dagu.prev")
-	if err := copyFile(execPath, internalBackupPath); err != nil {
-		return nil, fmt.Errorf("failed to create internal backup: %w", err)
-	}
-
 	archivePath := filepath.Join(tempDir, info.Asset.Name)
 
 	// Download archive
@@ -432,7 +426,7 @@ func UpgradeWithReleaseInfo(ctx context.Context, opts Options, info *ReleaseInfo
 		return nil, fmt.Errorf("download failed: %w", err)
 	}
 
-	// Install (extract + replace)
+	// Install (extract + verify + replace)
 	installResult, err := Install(ctx, InstallOptions{
 		ArchivePath:     archivePath,
 		TargetPath:      execPath,
@@ -445,20 +439,6 @@ func UpgradeWithReleaseInfo(ctx context.Context, opts Options, info *ReleaseInfo
 
 	result.WasUpgraded = installResult.Installed
 	result.BackupPath = installResult.BackupPath
-
-	// Verify the installed binary
-	if err := VerifyBinary(execPath, info.Release.TagName); err != nil {
-		// Prefer user backup when available; fall back to internal backup
-		restoreSrc := internalBackupPath
-		if result.BackupPath != "" {
-			restoreSrc = result.BackupPath
-		}
-		restoreErr := copyFile(restoreSrc, execPath)
-		if restoreErr == nil {
-			return nil, fmt.Errorf("upgrade verification failed (restored backup): %w", err)
-		}
-		return nil, fmt.Errorf("upgrade verification failed (restore also failed: %v): %w", restoreErr, err)
-	}
 
 	// Update cache with new version info
 	if store != nil {

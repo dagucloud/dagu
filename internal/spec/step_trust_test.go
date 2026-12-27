@@ -5,6 +5,8 @@ package spec_test
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -529,6 +531,129 @@ steps:
 `))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `field 'env[1]': the field reaches every step, so in a DAG with step scope it cannot refer to the secret "STEP_TRUST_TOKEN"`)
+}
+
+// The env of the base config reaches every step too, so the check sees it as
+// written, wherever the base config comes from. No t.Parallel: the test sets a
+// process variable.
+func TestStepTrustBaseEnvFromProcess(t *testing.T) {
+	t.Setenv("STEP_TRUST_SRC", "process-value")
+
+	const (
+		alias   = "env:\n  - ALIAS: ${STEP_TRUST_SRC}\n"
+		secrets = "secrets:\n  - {name: TOKEN, provider: env, key: STEP_TRUST_SRC}\n"
+		scoped  = "steps:\n  - id: push\n    secrets: [TOKEN]\n    run: echo hi\n"
+	)
+	file := func(t *testing.T, content string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "base.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(content), 0600))
+		return path
+	}
+
+	for _, tc := range []struct {
+		name string
+		yaml string
+		opts func(t *testing.T) []spec.LoadOption
+		want string
+	}{
+		{
+			name: "base env",
+			yaml: secrets + scoped,
+			opts: func(t *testing.T) []spec.LoadOption {
+				return []spec.LoadOption{spec.WithBaseConfig(file(t, alias))}
+			},
+			want: "env[0]",
+		},
+		{
+			name: "secret of the base config",
+			yaml: scoped,
+			opts: func(t *testing.T) []spec.LoadOption {
+				return []spec.LoadOption{spec.WithBaseConfig(file(t, alias+secrets))}
+			},
+			want: "env[0]",
+		},
+		{
+			name: "alias of an alias",
+			yaml: secrets + "env:\n  - AGAIN: ${ALIAS}\n" + scoped,
+			opts: func(t *testing.T) []spec.LoadOption {
+				return []spec.LoadOption{spec.WithBaseConfig(file(t, alias))}
+			},
+			want: "env[0]",
+		},
+		{
+			name: "own env after base env",
+			yaml: secrets + alias + scoped,
+			opts: func(t *testing.T) []spec.LoadOption {
+				return []spec.LoadOption{spec.WithBaseConfig(file(t, "env:\n  - PLAIN: plain\n"))}
+			},
+			want: "env[1]",
+		},
+		{
+			name: "base configs of a migrated namespace",
+			yaml: secrets + scoped,
+			opts: func(t *testing.T) []spec.LoadOption {
+				return []spec.LoadOption{spec.WithBaseConfigFallback(file(t, "env:\n  - PLAIN: plain\n"), file(t, alias))}
+			},
+			want: "env[1]",
+		},
+		{
+			name: "base config that a worker gets",
+			yaml: secrets + scoped,
+			opts: func(*testing.T) []spec.LoadOption {
+				return []spec.LoadOption{spec.WithBaseConfigContent([]byte(alias))}
+			},
+			want: "env[0]",
+		},
+		{
+			name: "local child DAG",
+			yaml: "steps:\n  - run: echo hi\n---\nname: child\n" + secrets + scoped,
+			opts: func(t *testing.T) []spec.LoadOption {
+				return []spec.LoadOption{spec.WithBaseConfig(file(t, alias))}
+			},
+			want: "env[0]",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := spec.LoadYAML(t.Context(), []byte(tc.yaml), tc.opts(t)...)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "field '"+tc.want+`': the field reaches every step, so in a DAG with step scope it cannot refer to the variable "STEP_TRUST_SRC", the source of the secret "TOKEN"`)
+		})
+	}
+
+	// An agent.run step gets no secret, so it needs no list for the check.
+	t.Run("agent.run step without step scope", func(t *testing.T) {
+		_, err := spec.LoadYAML(t.Context(), []byte(secrets+"steps:\n  - action: agent.run\n    with: {prompt: hello, provider: claude}\n"), spec.WithBaseConfigContent([]byte(alias)))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `field 'env[0]': the field reaches every step, so in a DAG with an agent.run step it cannot refer to the variable "STEP_TRUST_SRC", the source of the secret "TOKEN"`)
+	})
+
+	t.Run("no step scope", func(t *testing.T) {
+		dag, err := spec.LoadYAML(t.Context(), []byte(secrets+"steps:\n  - run: echo hi\n"), spec.WithBaseConfigContent([]byte(alias)))
+		require.NoError(t, err)
+		assert.Contains(t, dag.Env, "ALIAS=process-value")
+	})
+}
+
+// A param of the base config reaches every step also when the DAG has params of
+// its own.
+func TestStepTrustBaseParams(t *testing.T) {
+	t.Parallel()
+
+	_, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+params:
+  - OWN: own
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: echo hi
+`), spec.WithBaseConfigContent([]byte(`
+params:
+  - name: ALIAS
+    eval: ${SRC_GIT_TOKEN}
+`)))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `field 'params[0].eval': the field reaches every step, so in a DAG with step scope it cannot refer to the variable "SRC_GIT_TOKEN", the source of the secret "GIT_TOKEN"`)
 }
 
 // The loader keeps the list and computes the step scope once.

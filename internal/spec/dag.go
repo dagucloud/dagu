@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -131,7 +132,8 @@ type dag struct {
 	WaitMail mailConfig `yaml:"wait_mail,omitempty"`
 	// TimeoutSec is the timeout in seconds to finish the DAG.
 	TimeoutSec int `yaml:"timeout_sec,omitempty"`
-	// DelaySec is the delay in seconds to start the first node.
+	// DelaySec is the wait in seconds after the start of each step before the
+	// next one starts.
 	DelaySec int `yaml:"delay_sec,omitempty"`
 	// RestartWaitSec is the wait in seconds to when the DAG is restarted.
 	RestartWaitSec int `yaml:"restart_wait_sec,omitempty"`
@@ -749,6 +751,9 @@ type dagBuildState struct {
 	// ownEnv counts the DAG's own env entries before base-config entries are
 	// composed in front of them.
 	ownEnv int
+	// ownParamDefs holds the DAG's own params before those of the base config
+	// are composed under them.
+	ownParamDefs []ir.ParamDef
 	// ownHandlers holds the DAG's own handlers before those of the base config
 	// are composed under them.
 	ownHandlers ir.HandlerOn
@@ -821,6 +826,7 @@ func (s *dagBuildState) envSecretMasks(scope *cmnvalue.EnvScope) map[string]stri
 func (s *dagBuildState) runFieldStages() {
 	s.errs = append(s.errs, runTransformers(s.ctx, s.spec, s.result)...)
 	s.ownEnv = len(s.result.Env)
+	s.ownParamDefs = s.result.ParamDefs
 }
 
 func (s *dagBuildState) composeInheritedContext() {
@@ -1184,6 +1190,7 @@ func (s *dagBuildState) collectWarnings() {
 		s.result.BuildWarnings = append(s.result.BuildWarnings, sandboxWarnings(s.ctx, s.result)...)
 		effective := s.effectiveDAG()
 		s.result.BuildWarnings = append(s.result.BuildWarnings, repeatPolicyWarnings(effective)...)
+		s.result.BuildWarnings = append(s.result.BuildWarnings, negativePolicyWarnings(effective)...)
 		s.result.BuildWarnings = append(s.result.BuildWarnings, executorConfigWarnings(effective)...)
 		if s.ctx.opts.namesBaseConfig() {
 			s.result.BuildWarnings = append(s.result.BuildWarnings, missingConfigWarnings(effective)...)
@@ -1307,6 +1314,18 @@ func repeatPolicyWarnings(dag *ir.DAG) []string {
 			warnings = append(warnings, fmt.Sprintf(
 				"DAG %q: step %q: repeat_policy has no repeat, condition, or exit_code, so the step does not repeat; "+
 					"set repeat to while or until", dag.Name, path))
+		}
+	})
+	return warnings
+}
+
+// negativePolicyWarnings reports negative numbers in the retry and repeat
+// policies of steps.
+func negativePolicyWarnings(dag *ir.DAG) []string {
+	var warnings []string
+	walkSteps(dag, func(step ir.Step, path string) {
+		for _, message := range step.NegativePolicyValues {
+			warnings = append(warnings, fmt.Sprintf("DAG %q: step %q: %s", dag.Name, path, message))
 		}
 	})
 	return warnings
@@ -1545,12 +1564,17 @@ func (s *dagBuildState) validateResult() {
 		}
 		s.errs = append(s.errs, validateNodeRequired(s.result)...)
 		s.errs = append(s.errs, validateNodeCommandSteps(s.result)...)
-		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env)...)
+		paramDefs := s.ownParamDefs
+		if s.ctx.baseDAG != nil {
+			paramDefs = slices.Concat(s.ctx.baseDAG.ParamDefs, paramDefs)
+		}
+		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env.Prepend(s.ctx.baseEnv), paramDefs)...)
 		// A DAG can still replace the identity, the steps, or the settings of
 		// its base config.
 		if !s.ctx.opts.Has(buildFlagBaseDefinition) {
 			s.errs = append(s.errs, validateForeachIdentities(s.result)...)
 			s.errs = append(s.errs, validateS3Identities(s.result)...)
+			s.errs = append(s.errs, validateSSHBastion(s.result)...)
 		}
 		s.errs = append(s.errs, validateToolInputSecrets(s.result)...)
 		s.errs = append(s.errs, validateCLIMCPSecrets(s.result)...)
@@ -1654,10 +1678,9 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 		return nil, err
 	}
 	inheritSSHAuth(effective, base, current)
+	inheritRegistryAuths(effective, base, current)
 	effective.Unplaced = false // The load of current resolves what it inherits.
-	// The shell of current, chosen or default, replaces that of base, and the
-	// merge keeps a true of base over a false of current.
-	effective.ShellDefaulted = current.ShellDefaulted
+	inheritShell(effective, base, current, currentSpec)
 	effective.Params = mergeInheritedParams(base.Params, current.Params)
 	effective.AcceptedParams = current.AcceptedParams
 	applyHistoryRetentionOverride(effective, currentSpec.HistRetentionDays != nil, currentSpec.HistRetentionRuns != nil)
@@ -1696,6 +1719,25 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	}
 
 	return effective, nil
+}
+
+// inheritShell sets the shell of effective, the merge of base and current. The
+// default shell of the host, which a DAG without a shell gets, does not replace
+// a shell that base chooses. The arguments that base gives its shell do not
+// apply to a shell that current chooses, even if that is the default one.
+func inheritShell(effective, base, current *ir.DAG, currentSpec *dag) {
+	if !currentSpec.Shell.IsZero() {
+		effective.Shell = current.Shell
+		effective.ShellDefaulted = current.ShellDefaulted
+		if !base.ShellDefaulted {
+			effective.ShellArgs = current.ShellArgs
+		}
+		return
+	}
+	effective.ShellDefaulted = base.ShellDefaulted
+	if !base.ShellDefaulted {
+		effective.Shell = base.Shell
+	}
 }
 
 // smtpSignsInWithToken reports whether cfg signs in with an OAuth token, so
@@ -1970,7 +2012,7 @@ func buildCatchupWindow(_ buildContext, d *dag) (time.Duration, error) {
 	if d.CatchupWindow == nil || *d.CatchupWindow == "" {
 		return 0, nil
 	}
-	return ParseDuration(*d.CatchupWindow)
+	return stringutil.ParseDuration(*d.CatchupWindow)
 }
 
 func buildOverlapPolicy(_ buildContext, d *dag) (ir.OverlapPolicy, error) {
@@ -2832,11 +2874,7 @@ func parseDAGRetryInterval(v any) (time.Duration, string, error) {
 	if v == nil {
 		return 60 * time.Second, "", nil
 	}
-	interval, intervalStr, err := parseConcreteDAGRetryInt("retry_policy.interval_sec", v, false)
-	if err != nil {
-		return 0, "", err
-	}
-	return time.Second * time.Duration(interval), intervalStr, nil
+	return parseDAGRetrySeconds("retry_policy.interval_sec", v)
 }
 
 func parseDAGRetryBackoff(v any) (float64, error) {
@@ -2851,11 +2889,22 @@ func parseDAGRetryMaxInterval(v any) (time.Duration, error) {
 	if v == nil {
 		return time.Hour, nil
 	}
-	seconds, _, err := parseConcreteDAGRetryInt("retry_policy.max_interval_sec", v, false)
+	maxInterval, _, err := parseDAGRetrySeconds("retry_policy.max_interval_sec", v)
+	return maxInterval, err
+}
+
+// parseDAGRetrySeconds parses a DAG retry policy field given in positive
+// seconds. The string it returns is the field's value when given as a string.
+func parseDAGRetrySeconds(fieldName string, v any) (time.Duration, string, error) {
+	seconds, raw, err := parseConcreteDAGRetryInt(fieldName, v, false)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	return time.Second * time.Duration(seconds), nil
+	d, err := ir.DurationFromSeconds(int64(seconds))
+	if err != nil {
+		return 0, "", ir.NewValidationError(fieldName, v, err)
+	}
+	return d, raw, nil
 }
 
 func parseDAGRetryLimit(v any) (int, error) {
@@ -2875,7 +2924,7 @@ func parseConcreteDAGRetryInt(fieldName string, val any, allowZero bool) (int, s
 		if allowZero {
 			operator = ">= 0"
 		}
-		return 0, "", ir.NewValidationError(fieldName, value, fmt.Errorf("%s must be %s", retryFieldLabel(fieldName), operator))
+		return 0, "", ir.NewValidationError(fieldName, value, fmt.Errorf("%s must be %s", fieldLabel(fieldName), operator))
 	}
 
 	switch v := val.(type) {
@@ -2903,7 +2952,7 @@ func parseConcreteDAGRetryInt(fieldName string, val any, allowZero bool) (int, s
 	case string:
 		parsed, err := strconv.Atoi(v)
 		if err != nil {
-			return 0, "", ir.NewValidationError(fieldName, v, fmt.Errorf("%s must be an integer or numeric string", retryFieldLabel(fieldName)))
+			return 0, "", ir.NewValidationError(fieldName, v, fmt.Errorf("%s must be an integer or numeric string", fieldLabel(fieldName)))
 		}
 		if parsed < 0 || (!allowZero && parsed == 0) {
 			return invalidPositiveValue(v)
@@ -2914,7 +2963,9 @@ func parseConcreteDAGRetryInt(fieldName string, val any, allowZero bool) (int, s
 	}
 }
 
-func retryFieldLabel(fieldName string) string {
+// fieldLabel returns the last segment of a field path, such as limit for
+// retry_policy.limit.
+func fieldLabel(fieldName string) string {
 	if idx := strings.LastIndex(fieldName, "."); idx >= 0 {
 		return fieldName[idx+1:]
 	}
@@ -3399,65 +3450,70 @@ func buildRegistryAuths(_ buildContext, d *dag) (map[string]*ir.AuthConfig, erro
 	// No expansion at build time - credentials are evaluated at runtime.
 	// See runtime/agent/agent.go where RegistryAuths are evaluated before use.
 
-	// parseAuthConfig parses auth config from a map with string keys.
-	parseAuthConfig := func(m map[string]any) *ir.AuthConfig {
-		cfg := &ir.AuthConfig{}
-		if v, ok := m["username"].(string); ok {
-			cfg.Username = v
-		}
-		if v, ok := m["password"].(string); ok {
-			cfg.Password = v
-		}
-		if v, ok := m["auth"].(string); ok {
-			cfg.Auth = v
-		}
-		return cfg
-	}
-
-	// parseAuthData parses auth data which can be a string or a map.
-	parseAuthData := func(authData any) *ir.AuthConfig {
-		switch auth := authData.(type) {
-		case string:
-			return &ir.AuthConfig{Auth: auth}
-		case map[string]any:
-			return parseAuthConfig(auth)
-		case map[any]any:
-			// Convert map[any]any to map[string]any
-			m := make(map[string]any)
-			for k, v := range auth {
-				if ks, ok := k.(string); ok {
-					m[ks] = v
-				}
-			}
-			return parseAuthConfig(m)
-		default:
-			return &ir.AuthConfig{}
-		}
-	}
-
-	registryAuths := make(map[string]*ir.AuthConfig)
-
+	var entries map[string]any
 	switch v := d.RegistryAuths.(type) {
 	case string:
-		registryAuths["_json"] = &ir.AuthConfig{Auth: v}
-
+		return map[string]*ir.AuthConfig{"_json": {Auth: v}}, nil
 	case map[string]any:
-		for registry, authData := range v {
-			registryAuths[registry] = parseAuthData(authData)
-		}
-
+		entries = v
 	case map[any]any:
-		for registryKey, authData := range v {
-			if registry, ok := registryKey.(string); ok {
-				registryAuths[registry] = parseAuthData(authData)
-			}
-		}
-
+		entries = withStringKeys(v)
 	default:
 		return nil, ir.NewValidationError("registry_auths", d.RegistryAuths, fmt.Errorf("invalid type: %T", d.RegistryAuths))
 	}
 
+	registryAuths := make(map[string]*ir.AuthConfig, len(entries))
+	var errs ir.ErrorList
+	for _, registry := range slices.Sorted(maps.Keys(entries)) {
+		auth, err := buildRegistryAuth("registry_auths."+registry, entries[registry])
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		registryAuths[registry] = auth
+	}
+	if len(errs) > 0 {
+		return nil, errs
+	}
 	return registryAuths, nil
+}
+
+// buildRegistryAuth builds the login of one registry at path: the encoded
+// login as a string, or a map of its fields.
+func buildRegistryAuth(path string, raw any) (*ir.AuthConfig, error) {
+	var fields map[string]any
+	switch v := raw.(type) {
+	case string:
+		return &ir.AuthConfig{Auth: v}, nil
+	case map[string]any:
+		fields = v
+	case map[any]any:
+		fields = withStringKeys(v)
+	}
+	username, _ := fields["username"].(string)
+	return ir.ParseAuthConfig(path, username, fields["password"], fields["auth"])
+}
+
+// withStringKeys returns the entries of m whose keys are strings.
+func withStringKeys(m map[any]any) map[string]any {
+	result := make(map[string]any, len(m))
+	for key, value := range m {
+		if name, ok := key.(string); ok {
+			result[name] = value
+		}
+	}
+	return result
+}
+
+// inheritRegistryAuths sets the registry logins of a DAG built on a base. The
+// field-by-field merge would mix the forms of a credential across layers.
+func inheritRegistryAuths(effective, base, current *ir.DAG) {
+	for registry, own := range current.RegistryAuths {
+		if inherited, ok := base.RegistryAuths[registry]; ok {
+			merged := inherited.Override(*own)
+			effective.RegistryAuths[registry] = &merged
+		}
+	}
 }
 
 func buildSSH(_ buildContext, d *dag) (*ir.SSHConfig, error) {

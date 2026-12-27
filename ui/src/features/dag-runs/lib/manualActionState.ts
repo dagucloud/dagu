@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { components, NodeStatus, Status } from '@/api/v1/schema';
+import { changesLiveSteps } from '@/features/dags/lib/stepStatusGate';
 
 type DAGRun =
   | components['schemas']['DAGRunSummary']
@@ -11,6 +12,8 @@ type DAGRunNode = DAGRunDetails['nodes'][number];
 
 type ManualActionState = {
   isWaiting: boolean;
+  /** Whether the run takes a decision about a step that waits. */
+  takesDecisions: boolean;
   waitingApprovalNodes: DAGRunNode[];
   waitingHumanTaskNodes: DAGRunNode[];
   /** Steps that wait while a run that they called waits for a person. */
@@ -37,6 +40,7 @@ export function getManualActionState(dagRun?: DAGRun): ManualActionState {
   if (!dagRun || !hasNodeDetails(dagRun)) {
     return {
       isWaiting,
+      takesDecisions: false,
       waitingApprovalNodes: [],
       waitingHumanTaskNodes: [],
       waitingSubRunNodes: [],
@@ -80,6 +84,7 @@ export function getManualActionState(dagRun?: DAGRun): ManualActionState {
 
   return {
     isWaiting,
+    takesDecisions: isWaiting || changesLiveSteps(dagRun),
     waitingApprovalNodes,
     waitingHumanTaskNodes,
     waitingSubRunNodes,

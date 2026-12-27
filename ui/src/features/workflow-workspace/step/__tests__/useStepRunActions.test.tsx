@@ -57,6 +57,7 @@ const api = vi.hoisted(() => ({
   get: vi.fn(),
   patch: vi.fn(),
   post: vi.fn(),
+  put: vi.fn(),
 }));
 const perms = vi.hoisted(() => ({
   value: {} as WorkspacePermissions,
@@ -86,7 +87,12 @@ const errors = vi.hoisted(() => ({ showError: vi.fn() }));
 const testRunNoted = vi.hoisted(() => vi.fn());
 
 vi.mock('@/hooks/api', () => ({
-  useClient: () => ({ GET: api.get, PATCH: api.patch, POST: api.post }),
+  useClient: () => ({
+    GET: api.get,
+    PATCH: api.patch,
+    POST: api.post,
+    PUT: api.put,
+  }),
   useQuery: () => ({ data: undefined, isLoading: false, mutate: vi.fn() }),
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
@@ -510,6 +516,45 @@ describe('useStepRunActions dialogs', () => {
     );
     expect(run.applyNodeStatus).not.toHaveBeenCalled();
     expect(run.refresh).not.toHaveBeenCalled();
+  });
+
+  // The server may have set the status when its answer is lost.
+  it('shows an error and refreshes when a status request gets no answer', async () => {
+    api.patch.mockRejectedValue(new TypeError('Failed to fetch'));
+    const run = runValue(details());
+    renderActions(run);
+
+    act(() => actions.setStatus('build'));
+    fireEvent.click(screen.getByRole('button', { name: /Failed/ }));
+
+    await waitFor(() => expect(run.refresh).toHaveBeenCalledTimes(1));
+    expect(errors.showError).toHaveBeenCalledWith(
+      'Failed to update status',
+      'Please try again or check the server connection.'
+    );
+    expect(run.applyNodeStatus).not.toHaveBeenCalled();
+  });
+
+  // The server may have changed the hold when its answer is lost.
+  it('shows an error and refreshes when a hold request gets no answer', async () => {
+    api.put.mockRejectedValue(new TypeError('Failed to fetch'));
+    const d = details(Status.Running);
+    const run = runValue({
+      ...d,
+      nodes: d.nodes.map((node) => ({
+        ...node,
+        status: NodeStatus.NotStarted,
+      })),
+    });
+    renderActions(run);
+
+    await act(() => actions.changeHold('build'));
+
+    expect(errors.showError).toHaveBeenCalledWith(
+      'Failed to change the hold',
+      'Please try again or check the server connection.'
+    );
+    expect(run.refresh).toHaveBeenCalledTimes(1);
   });
 
   it('opens no status dialog when the gate is closed', () => {
@@ -1050,6 +1095,45 @@ describe('useStepRunActions on a sub-run', () => {
     );
     expect(onChanged).toHaveBeenCalledTimes(1);
     expect(run.applyNodeStatus).not.toHaveBeenCalled();
+  });
+
+  it('holds a sub-run step', async () => {
+    api.put.mockResolvedValue({ error: undefined });
+    const onChanged = vi.fn();
+    probeSubRun = {
+      holder: {
+        ...subRun,
+        status: Status.Running,
+        statusLabel: StatusLabel.running,
+        nodes: [
+          node('load', {
+            status: NodeStatus.NotStarted,
+            statusLabel: NodeStatusLabel.not_started,
+          }),
+        ],
+      },
+      onChanged,
+    };
+    renderActions(runValue(details()));
+
+    await act(() => actions.changeHold('load'));
+
+    expect(onChanged).toHaveBeenCalled();
+    expect(api.put).toHaveBeenCalledWith(
+      '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/hold',
+      {
+        params: {
+          path: {
+            name: 'example',
+            dagRunId: 'run-1',
+            subDAGRunId: 'c-1',
+            stepName: 'load',
+          },
+          query: { remoteNode: 'edge' },
+        },
+        body: { hold: true },
+      }
+    );
   });
 
   it('retries a sub-run step through the root run', async () => {

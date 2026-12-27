@@ -168,26 +168,6 @@ function Workers() {
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <div className="flex items-center gap-1">
-                <div className="w-2 h-2 rounded-full bg-success animate-pulse" />
-                <span>
-                  <I18nText text={'Healthy'} />
-                </span>
-              </div>
-              <div className="flex items-center gap-1">
-                <div className="w-2 h-2 rounded-full bg-warning" />
-                <span>
-                  <I18nText text={'Warning'} />
-                </span>
-              </div>
-              <div className="flex items-center gap-1">
-                <div className="w-2 h-2 rounded-full bg-error" />
-                <span>
-                  <I18nText text={'Offline'} />
-                </span>
-              </div>
-            </div>
           </div>
         </div>
         <div className="flex-1 min-h-0 overflow-auto">

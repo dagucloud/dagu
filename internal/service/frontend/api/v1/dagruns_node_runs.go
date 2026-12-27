@@ -173,7 +173,7 @@ func nodeRunCounts(node *ir.Node) *api.NodeRunCounts {
 // aborted step and failed otherwise.
 func endedNodeRunStatus(step *ir.Node) ir.NodeRunStatus {
 	switch step.Status {
-	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting:
+	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting, ir.NodeOnHold:
 		return ""
 	case ir.NodeAborted:
 		return ir.NodeRunAborted

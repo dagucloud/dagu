@@ -739,6 +739,37 @@ func TestLateAnswerKeepsNewerKey(t *testing.T) {
 	assert.NotContains(t, s.log.String(), "level=WARN")
 }
 
+// Dagu Cloud stops serving the keys that it took once the license is revoked, so
+// its refusal of the same keys counts, also while it cannot be reached since.
+func TestRefusedAfterAccepted(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newServer(t)
+		_, stop := s.start()
+		stop()
+
+		s.cloud.respond(func(identity.JWKS) (cloudconn.IdentityIssuer, error) {
+			return cloudconn.IdentityIssuer{}, &cloudconn.RefusalError{Status: http.StatusUnauthorized}
+		})
+		uploader, stop := s.start()
+		got := uploader.Status(t.Context())
+		stop()
+		assert.Zero(t, got.AcknowledgedAt)
+		assert.Contains(t, got.Error, "renew the server's license")
+		s.log.Reset()
+		s.runStarts()
+		assert.Contains(t, s.log.String(), "renew the server's license")
+		assert.Len(t, s.cloud.got(), 2, "a run does not send refused keys again")
+
+		s.cloud.respond(func(identity.JWKS) (cloudconn.IdentityIssuer, error) {
+			return cloudconn.IdentityIssuer{}, errors.New("cloud is down")
+		})
+		uploader, stop = s.start()
+		defer stop()
+		assert.Equal(t, cloudidentity.Status{Error: "cloud is down"}, uploader.Status(t.Context()))
+	})
+}
+
 // The first attempt after a start may fail for another reason than the last
 // refusal, which is then no reason to stop.
 func TestRefusedThenDown(t *testing.T) {
@@ -1053,6 +1084,40 @@ func TestUploadForRun(t *testing.T) {
 		s.rotate(addNext)
 		s.runStarts()
 		assert.Len(t, s.cloud.got(), 2)
+	})
+}
+
+// A test sends keys that Dagu Cloud answered before, since the record of that
+// does not tell what Dagu Cloud serves now.
+func TestUploadForTest(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newServer(t)
+		uploader := cloudidentity.New(s.config())
+		upload := func() error { return uploader.UploadForTest(s.logged()) }
+		require.NoError(t, upload())
+		accepted := uploader.Status(t.Context())
+
+		s.cloud.held = nil
+		require.NoError(t, upload())
+		assert.Equal(t, s.published(), s.cloud.serves(), "a lost copy is back")
+		assert.Equal(t, accepted, uploader.Status(t.Context()))
+
+		s.cloud.respond(func(identity.JWKS) (cloudconn.IdentityIssuer, error) {
+			return cloudconn.IdentityIssuer{}, &cloudconn.RefusalError{Status: http.StatusUnauthorized}
+		})
+		err := upload()
+		require.ErrorContains(t, err, "renew the server's license")
+		assert.Equal(t, cloudidentity.Status{Error: err.Error()}, uploader.Status(t.Context()))
+		s.cloud.respond(nil)
+		require.NoError(t, upload())
+		assert.Equal(t, accepted, uploader.Status(t.Context()))
+
+		s.cloud.hang = true
+		started := time.Now()
+		require.ErrorIs(t, upload(), context.DeadlineExceeded)
+		assert.Equal(t, 5*time.Second, time.Since(started))
+		assert.Equal(t, accepted, uploader.Status(t.Context()), "no answer is no refusal")
 	})
 }
 

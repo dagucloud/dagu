@@ -11,7 +11,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { useConfig } from '@/contexts/ConfigContext';
-import { components, NodeStatus } from '../../../../api/v1/schema';
+import { components, NodeStatus, Stream } from '../../../../api/v1/schema';
 import NodeStatusTableRow from './NodeStatusTableRow';
 import { I18nText } from '@/i18n/I18nText';
 
@@ -29,7 +29,8 @@ type Props = {
   onViewLog?: (
     stepName: string,
     dagRunId: string,
-    node?: components['schemas']['Node']
+    node?: components['schemas']['Node'],
+    stream?: Stream
   ) => void;
   /** Function called after a row status update succeeds */
   onNodeStatusUpdated?: (stepName: string, status: NodeStatus) => void;

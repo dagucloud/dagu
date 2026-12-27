@@ -19,8 +19,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
 // What the cases of sandbox_test.go expect of the VM on a Mac.
@@ -37,6 +37,10 @@ var (
 	// was "kept" at the last save and "changed" since: the disk of the VM is
 	// as after a power loss, with the change if it reached the disk.
 	afterOwnerKill = []string{"kept", "changed"}
+	// setupAfterOwnerKill is how a setup that ran after the last save ends
+	// after a kill of the owner: init wrote what the setup wrote to the disk
+	// of the VM before its record, so it is done.
+	setupAfterOwnerKill = guest.ErrSetupDone
 	// keepsEndedShares is false: what a process holds open of a share fails
 	// once the share ended, as the helper takes the folder away from the
 	// VM.
@@ -46,7 +50,7 @@ var (
 // closeAndSave ends the lease of sb on the sandbox in dir, and waits until
 // the idle sandbox saved its files: the owner then removes its record of
 // what the kept files lack.
-func closeAndSave(t *testing.T, sb *owner.Sandbox, dir string) {
+func closeAndSave(t *testing.T, sb *client.Sandbox, dir string) {
 	t.Helper()
 	require.FileExists(t, filepath.Join(dir, "unsaved"))
 	require.NoError(t, sb.Close())
@@ -165,6 +169,29 @@ func TestClock(t *testing.T) {
 	// Init leaves the clock as it is when it is off by less than 100ms.
 	const tolerance = 200 * time.Millisecond
 	assert.WithinRange(t, now, before.Add(-tolerance), after.Add(tolerance))
+}
+
+// TestKernelHelper checks that a program that the kernel starts, such as the
+// one that takes a core dump, which root of the sandbox chooses, has only the
+// capabilities of a command. With those of init, it could unmount what hides
+// an excluded folder of the Mac.
+func TestKernelHelper(t *testing.T) {
+	requireHost(t)
+	sb := open(t, named("kernel-helper"))
+	defer func() { _ = sb.Close() }()
+	command := mustSh(t, sb, "grep CapEff /proc/self/status")
+
+	mustSh(t, sb, `
+cat > /root/dump <<'EOF'
+#!/bin/sh
+grep CapEff /proc/self/status > /root/writing && mv /root/writing /root/capabilities
+EOF
+chmod +x /root/dump
+echo '|/root/dump' > /proc/sys/kernel/core_pattern
+sh -c 'kill -SEGV $$'
+for _ in $(seq 100); do test -e /root/capabilities && break; sleep 0.1; done`)
+
+	assert.Equal(t, command, mustSh(t, sb, "cat /root/capabilities"))
 }
 
 // TestHostSockets checks that a command cannot reach a process of the host
@@ -299,7 +326,7 @@ func TestUnmountableDisk(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	_, err := owner.Open(ctx, host, req)
+	_, err := client.Open(ctx, host, req)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "which stay for a later start")
 	assert.Contains(t, err.Error(), "mount /dev/vdb on /disk: structure needs cleaning")

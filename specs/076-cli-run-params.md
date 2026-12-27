@@ -1,9 +1,5 @@
 # Spec 076: CLI Run Parameter Input
 
-## Status
-
-Implemented for local `dagu start` and `dagu enqueue`.
-
 ## Scope
 
 This spec owns parameter-source selection and stdin parameter input before a
@@ -144,29 +140,3 @@ printf '%s\n' 'value=stdin' | dagu start --params-stdin --params= params_stdin.y
 
 Expected values are ` hello world `, an empty string, `line1` and `line2` separated
 by a newline, and `default`, respectively. The last command leaves stdin unread.
-
-## Conformance
-
-`conformance/spec076_cli_run_params/` owns binary-level coverage:
-
-| Contract | Tests |
-| --- | --- |
-| Supported forms, quoting, escapes, Unicode, empty input and defaults | `TestParamsStdinValues` |
-| Shell line continuations in existing YAML defaults and explicit flags | `TestParamsLineContinuation` |
-| Source precedence and preservation of inherited bytes | `TestParamsStdinPrecedence` |
-| Open, oversized and unreadable unselected input | `TestParamsStdinUnusedInput` |
-| Inherited shell-loop input | `TestParamsStdinShellLoop` |
-| Fragmented input through EOF | `TestParamsStdinFragments` |
-| Read failure before admission | `TestParamsStdinReadError` |
-| Byte limit before trimming and rejection without EOF | `TestParamsStdinLimit`, `TestParamsStdinLimitOpenPipe` |
-| Character-device input | `TestParamsStdinCharacterDevice` |
-| Saved-run conflict independent of available input | `TestParamsStdinFromRunID` |
-
-Stdin inspection failure uses lower-level coverage in `TestRunClosedStdin`
-under `internal/cmd/`: an invalid descriptor cannot normally be inherited by
-the child binary.
-
-The binary harness does not attach interactive terminals. Terminal exclusion
-is represented by character-device selection in `TestStdinHasParamsInput` and
-the null-character-device binary tests. These check selection and defaults;
-they do not directly exercise an attached terminal.

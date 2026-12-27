@@ -149,6 +149,10 @@ vi.mock('../../dock/DockContext', async () => {
 vi.mock('../../notices/useWorkspaceNotices', () => ({
   useWorkspaceNotices: () => [],
 }));
+vi.mock('../../notices/useSignInNotices', () => {
+  const none = { notices: [], dialog: null };
+  return { useSignInNotices: () => none };
+});
 // The panel has its own tests: a stand-in that gives its props.
 const panel = vi.hoisted(() => ({ props: null as StepPanelProps | null }));
 vi.mock('../../step/StepPanel', () => ({
@@ -398,6 +402,7 @@ function makeActions(): StepRunActions {
       subRuns: step === 'c',
     })),
     retryStep: vi.fn(),
+    changeHold: vi.fn(),
     setStatus: vi.fn(),
     runStep: vi.fn(),
     runUpstream: vi.fn(),

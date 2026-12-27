@@ -32,9 +32,13 @@ type Agent interface {
 // capability that the CLI lacks is nil, and a step that needs it fails when
 // Dagu loads the DAG.
 type Driver struct {
-	// Preflight, when set, fails an attempt before its CLI starts. It checks
-	// the host that runs the step.
+	// Preflight, when set, fails an attempt on the host before its CLI
+	// starts. It checks the host that runs the step.
 	Preflight func() error
+	// SystemDir is the folder of a Linux system from which the CLI loads
+	// settings, rules, hooks or skills that no argument removes, or "". A
+	// CLI in a sandbox finds the folder empty (Spec 117, "Agents").
+	SystemDir string
 	// Build and Read are Command and Parse of the driver.
 	Build func(in Input) (Command, error)
 	Read  func(stdout io.Reader, exitCode int) (Transcript, error)

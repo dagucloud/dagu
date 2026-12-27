@@ -43,6 +43,30 @@ export interface DesktopMCPClient {
   found: boolean;
 }
 
+/** How far Dagu Desktop is with an update of itself. */
+export type DesktopUpdateStage =
+  | { stage: 'idle' }
+  | { stage: 'checking' }
+  | {
+      stage: 'downloading';
+      version: string;
+      downloadedBytes: number;
+      /** The size of the download, or null when the server does not tell. */
+      totalBytes: number | null;
+    }
+  | { stage: 'ready'; version: string }
+  | { stage: 'installing'; version: string }
+  | { stage: 'upToDate'; version: string }
+  | { stage: 'failed'; message: string };
+
+/** The status of the update of Dagu Desktop. */
+export type DesktopUpdate = DesktopUpdateStage & {
+  /** Whether the page shows the stage, or leaves it to the app's menu. */
+  shown: boolean;
+  /** The version that the last restart installed, until it is dismissed. */
+  updatedTo: string | null;
+};
+
 /**
  * The bridge that Dagu Desktop defines as `window.daguDesktop` before the
  * UI loads; it makes the page a desktop session. Each method sends a
@@ -92,10 +116,19 @@ export interface DesktopBridge {
   /** Tells the app the language that the user picked, for its menus. */
   setLocale?(locale: string): Promise<void>;
   /**
-   * Updates the app as its menu does: it restarts with a downloaded update,
-   * or checks for one and tells the user in a dialog.
+   * Restarts the app with a downloaded update, or checks for one. The
+   * status tells how it goes; an app without followUpdate tells the user in
+   * a dialog.
    */
   updateApp?(): Promise<void>;
+  /** Shows a downloaded update, or checks for one. It never restarts the app. */
+  showUpdate?(): Promise<void>;
+  /** The status of the app's update, once the page follows it. */
+  readonly update?: DesktopUpdate;
+  /** Calls listener after each change of update. Returns its removal. */
+  followUpdate?(listener: () => void): () => void;
+  /** Hides the update until there is a newer one or the user asks for it. */
+  dismissUpdate?(): Promise<void>;
   /**
    * The MCP clients that the app sets up. An app that sets up none, as on
    * Windows, or one older than MCP setup in the window, has neither this
@@ -119,12 +152,17 @@ declare global {
 
 const GENERATION_HEADER = 'Dagu-Desktop-Generation';
 const ME_TIMEOUT_MS = 10_000;
+/** The route of the app that tells whether Dagu answers, or starts. */
+const STARTUP_ROUTE = '/.dagu-desktop/startup';
+/** The status of the app's answer to a request that does not reach Dagu. */
+const DAGU_UNREACHABLE = 502;
 
 /** The API URL of the session, once it starts. */
 let sessionAPIURL: string | null = null;
 let pinnedGeneration: string | null = null;
 let sessionChanged = false;
 let checkingGeneration = false;
+let checkingStartup = false;
 const sessionChangeListeners = new Set<() => void>();
 
 /** Returns the bridge of a desktop session, or undefined outside one. */
@@ -214,16 +252,19 @@ export function desktopSessionHeaders(): Record<string, string> {
 
 /**
  * Marks the session changed when response refuses a request of an older
- * generation, and then reloads the page unless it holds unsaved edits. It
- * has no effect outside a desktop session.
+ * generation, and then reloads the page unless it holds unsaved edits. A
+ * response that did not reach Dagu makes the page wait while Dagu starts.
+ * It has no effect outside a desktop session.
  */
 export function noteDesktopResponse(response: Response): void {
-  if (
-    response.status !== 401 ||
-    response.bodyUsed ||
-    sessionChanged ||
-    !isDesktopSession()
-  ) {
+  if (sessionChanged || !isDesktopSession()) {
+    return;
+  }
+  if (response.status === DAGU_UNREACHABLE) {
+    waitForDagu();
+    return;
+  }
+  if (response.status !== 401 || response.bodyUsed) {
     return;
   }
   void response
@@ -237,6 +278,28 @@ export function noteDesktopResponse(response: Response): void {
       },
       () => undefined
     );
+}
+
+/**
+ * Reloads the page while Dagu starts, unless it holds unsaved edits. The app
+ * answers with its splash, which returns to the page once Dagu is ready.
+ */
+function waitForDagu(): void {
+  if (checkingStartup) {
+    return;
+  }
+  checkingStartup = true;
+  fetch(STARTUP_ROUTE, { cache: 'no-store' })
+    .then((response) => response.json())
+    .then((state: { stage?: unknown } | null) => {
+      if (state?.stage && !hasUnsavedEdits()) {
+        window.location.reload();
+      }
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      checkingStartup = false;
+    });
 }
 
 function markSessionChanged(): void {

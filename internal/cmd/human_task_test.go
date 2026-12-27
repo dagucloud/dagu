@@ -33,6 +33,7 @@ func TestHumanTaskCommandStructure(t *testing.T) {
 	assert.Equal(t, commandScopeLocalOnly, scopeForCommand(complete.Name()))
 	assert.NotNil(t, complete.Flags().Lookup(humanTaskFlagInput))
 	assert.NotNil(t, complete.Flags().Lookup(humanTaskFlagInputsJSON))
+	assert.NotNil(t, complete.Flags().Lookup(humanTaskFlagExpectedIteration))
 	assert.NotNil(t, complete.Flags().Lookup(humanTaskRunIDFlag.name))
 	assert.NotNil(t, complete.Flags().Lookup(humanTaskStepFlag.name))
 
@@ -369,12 +370,12 @@ func TestRunHumanTaskPushBackReportsResumeState(t *testing.T) {
 		assert.Equal(t, "Pushed back human task review to implement; DAG-run was already queued for resume.\n", fixture.output.String())
 	})
 
-	// A failed step elsewhere keeps the run waiting until the other task is resolved.
+	// A step with build inputs waits for every other step that waits.
 	t.Run("RemainsWaiting", func(t *testing.T) {
 		fixture := newHumanTaskPushBackFixture(t)
 		require.NoError(t, fixture.command.Flags().Set(humanTaskFlagInput, "feedback=add tests"))
+		fixture.status.Nodes[0].Step.Inputs = []ir.StepInputDeclaration{{Name: "src", Path: "src"}}
 		fixture.status.Nodes = append(fixture.status.Nodes,
-			&ir.Node{Step: ir.Step{ID: "lint", Name: "lint"}, Status: ir.NodeFailed},
 			&ir.Node{Step: ir.Step{ID: "approval", Name: "Approval"}, Status: ir.NodeWaiting},
 		)
 

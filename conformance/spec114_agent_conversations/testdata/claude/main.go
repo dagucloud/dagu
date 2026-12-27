@@ -88,10 +88,10 @@ func main() {
 	for name := range servers {
 		connected = append(connected, map[string]string{"name": name, "status": "connected"})
 	}
-	line, err := json.Marshal(map[string]any{"type": "system", "subtype": "init", "model": "sonnet", "mcp_servers": connected})
+	line, err := json.Marshal(map[string]any{"type": "system", "subtype": "init", "session_id": id, "model": "sonnet", "mcp_servers": connected})
 	check(err)
 	fmt.Println(string(line))
-	fmt.Printf(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"reply %d"}`+"\n", turns)
+	fmt.Printf(`{"type":"result","subtype":"success","session_id":%q,"is_error":false,"num_turns":1,"result":"reply %d"}`+"\n", id, turns)
 }
 
 // mcpServer is a server of the MCP config of Claude Code.

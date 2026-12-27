@@ -3,5 +3,7 @@
 ui/src/features/workers/add-worker/__fixtures__/commands.json text eol=lf
 # read_skill_file returns a skill file byte for byte, and tests compare it.
 conformance/spec091_agent_node/testdata/skills/** text eol=lf
+# A secret that ends with a line feed, which $(...) drops.
+conformance/spec069_secrets/testdata/file_line_break.txt text eol=lf
 # Rendered byte for byte into shell scripts, which a carriage return breaks.
 internal/connection/identity/setup/** text eol=lf

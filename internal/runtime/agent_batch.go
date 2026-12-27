@@ -43,7 +43,7 @@ func (r *Runner) runAgentActionBatch(
 			attempt:  state.RecordStepRun(decision.Step),
 		}
 		logger.Info(ctx, "Agent running action", tag.Step(decision.Step))
-		node.start()
+		node.start(false)
 	}
 
 	runnable := make([]*agentActionExecution, 0, len(executions))

@@ -8,11 +8,13 @@ package notification
 import (
 	"io"
 	"os"
+	"strings"
 	"testing"
 	"time"
 	"unsafe"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 )
@@ -25,15 +27,7 @@ func TestNotificationCommandStopKillsChildProcess(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = proc.Release() })
 
-	pid := uint32(proc.PID())
-	var children []uint32
-	// PowerShell can take a few seconds to start on a cold CI runner.
-	deadline := time.Now().Add(15 * time.Second)
-	for len(children) == 0 && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
-		children = notificationChildProcessIDs(t, pid)
-	}
-	require.NotEmpty(t, children, "command spawned no child to stop")
+	child := waitNotificationChild(t, uint32(proc.PID()), "ping.exe")
 
 	_, err = proc.Stop(cmdutil.StopRequest{
 		Intent: cmdutil.ForceTermination(),
@@ -42,13 +36,38 @@ func TestNotificationCommandStopKillsChildProcess(t *testing.T) {
 	require.NoError(t, err)
 	_ = proc.Wait()
 
-	waitNotificationProcessGone(t, pid, "command process")
-	for _, child := range children {
-		waitNotificationProcessGone(t, child, "child process")
-	}
+	// A loaded runner can take seconds to tear down a killed process.
+	event, err := windows.WaitForSingleObject(child, uint32((15 * time.Second).Milliseconds()))
+	require.NoError(t, err)
+	require.EqualValues(t, windows.WAIT_OBJECT_0, event, "the child process still runs")
 }
 
-func notificationChildProcessIDs(t *testing.T, pid uint32) []uint32 {
+// waitNotificationChild waits until the process root has a child that runs
+// image, and returns a handle to it. The handle keeps observing that child even
+// after Windows gives its ID to a later process.
+func waitNotificationChild(t *testing.T, root uint32, image string) windows.Handle {
+	t.Helper()
+
+	rootStarted, ok := procutil.StartTime(int(root))
+	require.True(t, ok, "failed to read the start time of the command process")
+
+	// PowerShell can take a few seconds to start on a cold CI runner.
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if child, ok := findNotificationChild(t, root, rootStarted, image); ok {
+			t.Cleanup(func() { _ = windows.CloseHandle(child) })
+			return child
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("the command process did not start %s", image)
+	return 0
+}
+
+// findNotificationChild opens the child of root that runs image. A process
+// keeps its parent ID after that parent exits, and Windows may have given the
+// ID to root since, so a process that started before root is not its child.
+func findNotificationChild(t *testing.T, root uint32, rootStarted int64, image string) (windows.Handle, bool) {
 	t.Helper()
 
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
@@ -57,42 +76,19 @@ func notificationChildProcessIDs(t *testing.T, pid uint32) []uint32 {
 
 	var entry windows.ProcessEntry32
 	entry.Size = uint32(unsafe.Sizeof(entry))
-	require.NoError(t, windows.Process32First(snapshot, &entry))
-
-	var children []uint32
-	for {
-		if entry.ParentProcessID == pid && entry.ProcessID != pid {
-			children = append(children, entry.ProcessID)
+	for err = windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
+		if entry.ParentProcessID != root || !strings.EqualFold(windows.UTF16ToString(entry.ExeFile[:]), image) {
+			continue
 		}
-		if err := windows.Process32Next(snapshot, &entry); err != nil {
-			break
-		}
-	}
-	return children
-}
-
-// waitNotificationProcessGone waits for a process to have ended. A process
-// that was killed can still be opened while the system tears it down, so it
-// counts as gone once it can no longer be opened or reports an exit code;
-// on a loaded runner the teardown takes seconds.
-func waitNotificationProcessGone(t *testing.T, pid uint32, what string) {
-	t.Helper()
-
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+		child, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, entry.ProcessID)
 		if err != nil {
-			return
+			continue
 		}
-		var code uint32
-		err = windows.GetExitCodeProcess(handle, &code)
-		_ = windows.CloseHandle(handle)
-		if err != nil || code != uint32(windows.STATUS_PENDING) {
-			return
+		if started, ok := procutil.HandleStartTime(child); ok && started >= rootStarted {
+			return child, true
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("expected %s (PID %d) to be gone", what, pid)
-		}
-		time.Sleep(50 * time.Millisecond)
+		_ = windows.CloseHandle(child)
 	}
+	require.ErrorIs(t, err, windows.ERROR_NO_MORE_FILES)
+	return 0, false
 }

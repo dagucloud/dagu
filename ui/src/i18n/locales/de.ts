@@ -801,6 +801,10 @@ export const baseGerman = {
   'Failed to approve step': 'Schritt konnte nicht freigegeben werden',
   'Failed to reject the run': 'Lauf konnte nicht abgelehnt werden',
   'Failed to retry step': 'Schritt konnte nicht wiederholt werden',
+  'Failed to complete the human task.':
+    'Benutzeraufgabe konnte nicht abgeschlossen werden.',
+  'Failed to push back the human task.':
+    'Benutzeraufgabe konnte nicht zurückgegeben werden.',
   'Failed to load DAG run details': 'Laufdetails konnten nicht geladen werden',
   'Failed to load DAG spec:': 'DAG-Definition konnte nicht geladen werden:',
   'Failed to load data': 'Daten konnten nicht geladen werden',
@@ -891,7 +895,6 @@ export const baseGerman = {
   'Hide events': 'Ereignisse ausblenden',
   History: 'Verlauf',
   'Connection: {id}': 'Verbindung: {id}',
-  'Command: {command}': 'Befehl: {command}',
   'N/A': 'k. A.',
   '{key}: {count} item': '{key}: {count} Eintrag',
   '{key}: {count} items': '{key}: {count} Einträge',
@@ -904,7 +907,6 @@ export const baseGerman = {
   '{count} queues': '{count} Warteschlangen',
   worker: 'Worker',
   task: 'Aufgabe',
-  '({count} up)': '({count} oben)',
   '{count} item': '{count} Eintrag',
   '{count} items': '{count} Einträge',
   '{count} match shown': '{count} Treffer angezeigt',
@@ -962,6 +964,16 @@ export const baseGerman = {
     'Solange diese Abweichung für den Ablauf besteht, gelten geerbte Regeln nicht. Kanal hinzufügen oder zum Erben zurücksetzen.',
   'Inline preview is truncated. Use Copy or Download for the full file.':
     'Die Vorschau ist gekürzt. Für die ganze Datei Kopieren oder Herunterladen nutzen.',
+  '{count} changed file': '{count} geänderte Datei',
+  '{count} changed files': '{count} geänderte Dateien',
+  'New file': 'Neue Datei',
+  'Deleted file': 'Gelöschte Datei',
+  'Renamed file': 'Umbenannte Datei',
+  'Copied file': 'Kopierte Datei',
+  'Binary file': 'Binärdatei',
+  Executable: 'Ausführbar',
+  'Symbolic link': 'Symbolischer Link',
+  Submodule: 'Submodul',
   'Inputs:': 'Eingaben:',
   'Inspect step': 'Schritt ansehen',
   'Interactive shell connection to local server as':
@@ -1255,6 +1267,18 @@ export const baseGerman = {
     'Noch keine Wiki-Seite verweist auf diesen DAG.',
   'No Wiki pages yet.': 'Noch keine Wiki-Seiten.',
   'No workers connected': 'Keine Worker verbunden',
+  'Late heartbeat': 'Heartbeat verspätet',
+  'Not responding': 'Antwortet nicht',
+  Standby: 'Standby',
+  'Older version': 'Ältere Version',
+  'Newer version': 'Neuere Version',
+  'Default namespace only': 'Nur Standard-Namespace',
+  Platform: 'Plattform',
+  'Last heartbeat': 'Letzter Heartbeat',
+  '{running} of {total}': '{running} von {total}',
+  '{running} of {total} running': '{running} von {total} belegt',
+  '{count} not responding': '{count} ohne Antwort',
+  'Details of {name}': 'Details zu {name}',
   'Version not reported': 'Version nicht gemeldet',
   'older than the server': 'älter als der Server',
   'gets only default-namespace runs':
@@ -1980,8 +2004,21 @@ export const baseGerman = {
   'Retry request accepted': 'Wiederholungsanfrage angenommen',
   'Only a failed step can be retried while its run is running.':
     'Während des Laufs kann nur ein fehlgeschlagener Schritt wiederholt werden.',
+  'Only a failed step can be set by hand while its run is running.':
+    'Während des Laufs kann nur der Status eines fehlgeschlagenen Schritts manuell gesetzt werden.',
+  'This router failed to choose its next steps, so it cannot be set by hand while its run is running.':
+    'Dieser Verzweiger konnte die nächsten Schritte nicht bestimmen. Während des Laufs kann sein Status daher nicht manuell gesetzt werden.',
   'This server runs an older version of Dagu, so the step can be retried once the run ends.':
     'Dieser Server verwendet eine ältere Dagu-Version. Der Schritt kann daher erst nach dem Ende des Laufs wiederholt werden.',
+  'The outputs of this step could not be loaded.':
+    'Die Ausgaben dieses Schritts konnten nicht geladen werden.',
+  'Success publishes these values. They are stored as plain text.':
+    '„Erfolg“ veröffentlicht diese Werte. Sie werden im Klartext gespeichert.',
+  'Read by {readers}': 'Gelesen von {readers}',
+  'Read by {readers}. No value yet.':
+    'Gelesen von {readers}. Noch kein Wert.',
+  'The stored value is kept': 'Der gespeicherte Wert bleibt erhalten',
+  'workflow outputs': 'Workflow-Ausgaben',
   'The steps that this failure blocked run after it.':
     'Die durch diesen Fehler blockierten Schritte laufen danach.',
   'This retry is no longer available. Close this dialog and check the run.':
@@ -1992,6 +2029,16 @@ export const baseGerman = {
   'Retry: {step}': 'Wiederholen: {step}',
   'Retry this step?': 'Diesen Schritt wiederholen?',
   'Retrying...': 'Wird wiederholt …',
+  Hold: 'Anhalten',
+  Release: 'Freigeben',
+  'On hold': 'Angehalten',
+  'Hold set': 'Halt gesetzt',
+  'On hold by {name}': 'Angehalten von {name}',
+  'Hold set by {name}': 'Halt gesetzt von {name}',
+  'The step does not start until it is released. Other steps go on.':
+    'Der Schritt startet erst, wenn er freigegeben wird. Andere Schritte laufen weiter.',
+  'The step can start again.': 'Der Schritt kann wieder starten.',
+  'Failed to change the hold': 'Der Halt konnte nicht geändert werden',
   'Reuse previous output': 'Vorherige Ausgabe übernehmen',
   Revert: 'Zurücksetzen',
   'Revert to last saved version':
@@ -3413,8 +3460,8 @@ export const baseGerman = {
   'Remote MCP status unavailable': 'Remote-MCP-Status nicht verfügbar',
   Access: 'Zugriff',
   Approvals: 'Freigaben',
-  'Let MCP calls complete human tasks. Needs the Operator or Developer role.':
-    'MCP-Aufrufe Benutzeraufgaben erledigen lassen. Braucht die Rolle Operator oder Entwickler.',
+  'Let MCP calls complete human tasks, release held steps, and set step status. Needs the Operator or Developer role.':
+    'MCP-Aufrufe Benutzeraufgaben erledigen, angehaltene Schritte freigeben und den Status von Schritten ändern lassen. Braucht die Rolle Operator oder Entwickler.',
   On: 'An',
   'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.':
     'Diese setzen cloud.remote_access und cloud.remote_approvals in der Serverkonfiguration. Dort ändern und Dagu neu starten.',
@@ -3488,6 +3535,29 @@ export const baseGerman = {
   'Update available: v{current} → {latest} {guideLink} · {updateNow}':
     'Update verfügbar: v{current} → {latest} {guideLink} · {updateNow}',
   'Update now': 'Jetzt aktualisieren',
+  'Checking for updates…': 'Suche nach Updates…',
+  'Downloading Dagu Desktop {version}':
+    'Dagu Desktop {version} wird heruntergeladen',
+  'Download progress': 'Downloadfortschritt',
+  'Dagu Desktop {version} is ready': 'Dagu Desktop {version} ist bereit',
+  'Restart to update. Runs in progress keep running.':
+    'Neu starten, um zu aktualisieren. Aktive Läufe gehen weiter.',
+  'Restart to update': 'Neu starten und aktualisieren',
+  Later: 'Später',
+  "What's new": 'Neuerungen',
+  'Discard and restart': 'Verwerfen und neu starten',
+  'This page has unsaved changes. The restart discards them.':
+    'Diese Seite enthält nicht gespeicherte Änderungen. Der Neustart verwirft sie.',
+  'Installing Dagu Desktop {version}…':
+    'Dagu Desktop {version} wird installiert…',
+  'Dagu Desktop restarts by itself when it is done.':
+    'Danach startet Dagu Desktop von selbst neu.',
+  'Dagu Desktop is up to date': 'Dagu Desktop ist auf dem neuesten Stand',
+  'Version {version}': 'Version {version}',
+  'Dagu Desktop was not updated': 'Dagu Desktop wurde nicht aktualisiert',
+  'Dagu Desktop was updated to {version}':
+    'Dagu Desktop wurde auf {version} aktualisiert',
+  Hide: 'Ausblenden',
   'The update did not start: {error}':
     'Das Update ist nicht gestartet: {error}',
   'Update Dagu': 'Dagu aktualisieren',

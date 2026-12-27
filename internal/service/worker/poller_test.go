@@ -385,6 +385,8 @@ type mockCoordinatorCli struct {
 	CleanupFunc      func(ctx context.Context) error
 	HeartbeatFunc    func(ctx context.Context, req *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error)
 	RunHeartbeatFunc func(ctx context.Context, owner serviceregistry.HostInfo, req *coordinatorv1.RunHeartbeatRequest) (*coordinatorv1.RunHeartbeatResponse, error)
+	// AnswerSandboxFunc opens the answer of a sandbox call.
+	AnswerSandboxFunc func(ctx context.Context, ticket *coordinatorv1.SandboxTicket) (coordinatorv1.CoordinatorService_AnswerSandboxClient, error)
 
 	// Internal state tracking
 	mu               sync.Mutex
@@ -547,10 +549,31 @@ func (m *mockCoordinatorCli) SetHeartbeatFunc(f func(ctx context.Context, req *c
 	m.HeartbeatFunc = f
 }
 
+// SetAnswerSandboxFunc safely sets the AnswerSandboxFunc for concurrent access
+func (m *mockCoordinatorCli) SetAnswerSandboxFunc(f func(ctx context.Context, ticket *coordinatorv1.SandboxTicket) (coordinatorv1.CoordinatorService_AnswerSandboxClient, error)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.AnswerSandboxFunc = f
+}
+
 func (*mockCoordinatorCli) SendScreenTo(context.Context, *coordinatorv1.ScreenWatch) (coordinatorv1.CoordinatorService_SendScreenClient, error) {
 	return nil, nil
 }
 
 func (*mockCoordinatorCli) WatchScreens(context.Context, *coordinatorv1.WatchScreensRequest, func(*coordinatorv1.ScreenFrame) error) error {
 	return nil
+}
+
+func (*mockCoordinatorCli) CallSandbox(context.Context, *coordinatorv1.SandboxCall) (coordinatorv1.CoordinatorService_CallSandboxClient, error) {
+	return nil, nil
+}
+
+func (m *mockCoordinatorCli) AnswerSandboxTo(ctx context.Context, ticket *coordinatorv1.SandboxTicket) (coordinatorv1.CoordinatorService_AnswerSandboxClient, error) {
+	m.mu.Lock()
+	answer := m.AnswerSandboxFunc
+	m.mu.Unlock()
+	if answer != nil {
+		return answer(ctx, ticket)
+	}
+	return nil, nil
 }

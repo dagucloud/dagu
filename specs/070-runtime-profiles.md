@@ -1,14 +1,4 @@
-# Spec: Runtime Profiles
-
-## Status
-
-Partially implemented.
-
-Conformance covers CRUD, enable/disable, and basic variable application at
-the CLI level (`conformance/cli/profile_test.go`). This spec adds the layered
-defaults precedence (global, workspace, and selected profile), webhook-header
-profile selection, webhook profile tokens, and how a selected profile's
-entries interact with a DAG's own `env:` and `secrets:` fields.
+# Spec 070: Runtime Profiles
 
 ## Scope
 

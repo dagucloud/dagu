@@ -115,7 +115,18 @@ A retry goes where `dagu start` would place the run, so a retry of a run with a 
 
 A retried step with `nodes` runs again only on the nodes that did not succeed, keeping the nodes it last recorded, or matching its selector again when it has no readable records; see `nodes:` in the step types reference.
 
-While the run is still running, `--step` retries a failed step in the same attempt, then the steps that its failure blocked; other steps are not touched. The command returns once the run accepts the retry, and fails with one sentence when it refuses: a later step already used the result (named), the failure was already retried, the run is stopping, or the run is on a worker. Without `--step`, `dagu retry` needs a finished run. The same retry is **Retry step** in the UI, `POST /dag-runs/{name}/{dagRunId}/retry` with `stepName` over REST, and `action=retry` over MCP; for a step of a child run, add the child's run ID (`--sub-run-id`, `subDAGRunId`). Pass the step's `failureId` over REST or MCP so that a repeated request runs the step once. Fix the cause first: earlier side effects remain. A step of a child run that has ended can be retried while the parallel step that called it still runs, or once the root run ends.
+While the run is still running, `--step` retries a failed step in the same attempt, then the steps that its failure blocked; other steps are not touched. The command returns once the run accepts the retry, and fails with one sentence when it refuses: a later step already used the result (named), the failure was already retried, the run is stopping, or a worker or a coordinator is too old for it. Without `--step`, `dagu retry` needs a finished run. The same retry is **Retry step** in the UI, `POST /dag-runs/{name}/{dagRunId}/retry` with `stepName` over REST, and `action=retry` over MCP; for a step of a child run, add the child's run ID (`--sub-run-id`, `subDAGRunId`). Pass the step's `failureId` over REST or MCP so that a repeated request runs the step once. Fix the cause first: earlier side effects remain. A step of a child run that has ended can be retried too, at any depth: only that child runs again, and the parallel step that called it keeps the results of its other children. The retry is refused when the step that called the child does not meet its preconditions now, unless you pass `--bypass-preconditions`.
+
+### dagu hold and dagu release
+
+Keep a step that has not started from starting, and let it start again:
+
+```sh
+dagu hold    --run-id=<run-id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
+dagu release --run-id=<run-id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
+```
+
+The run must be running or waiting. The status of the step is `on_hold` once the run reaches it. The steps after it wait, and other steps go on. When nothing else is left to do, the run waits without a process, and `dagu release` continues it in the foreground, or leaves it to the scheduler when its queue is configured or it runs on a worker. Failed and aborted steps of other branches do not run again; a retry runs them. A release before the run reaches the step leaves no trace. A retry of the run or of an earlier step, automatic or manual, keeps the hold. A retry of the held step itself removes it and runs the step. Refused with one sentence: a step that has started, a run that has ended, a handler, a step of an agent DAG, a run on a worker that an older version of Dagu runs, and, while the root runs another step, a waiting child run below a call that repeats or has `nodes`. The same is **Hold** and **Release** on a step in the UI, and `PUT /dag-runs/{name}/{dagRunId}/steps/{stepName}/hold` with `{"hold": true}` or `{"hold": false}` over REST, and `dagu_execute` with `action=hold` or `action=release` over MCP; `dagu_read target=run` shows `hold` on a held step.
 
 ### dagu human-task complete
 
@@ -131,8 +142,9 @@ Flags:
 - `--step` — Human task step ID; required and matched against `id`, not the display name
 - `--input` — Form input in `key=value` form; repeatable and coerced using the form schema
 - `--inputs-json` — Typed form input as one JSON object
+- `--expected-iteration` — Fail unless the task is at this push-back iteration; `0` before the first push-back
 
-`--input` and `--inputs-json` are mutually exclusive. Omit both for an acknowledgement-only task. Completing a human task resumes the DAG run automatically when it unblocks a step or no other step is waiting; otherwise the run keeps waiting. Human tasks cannot be used in sub-DAGs. A distributed run is re-queued, so its scheduler must be running. The command only supports the local context.
+`--input` and `--inputs-json` are mutually exclusive. Omit both for an acknowledgement-only task. The run can be running or waiting; one of an agent DAG must be waiting. A running run goes on with what the completion allows; a waiting one resumes automatically when a step can start or no other step is waiting, and otherwise keeps waiting. Human tasks cannot be used in sub-DAGs. A distributed run is re-queued, so its scheduler must be running. The command only supports the local context.
 
 ```sh
 dagu human-task complete --run-id=run-1 --step=review --input environment=production deploy
@@ -155,7 +167,7 @@ Flags:
 - `--inputs-json`: Typed feedback as one JSON object
 - `--expected-iteration`: Fail unless the task is at this push-back iteration; `0` before the first push-back
 
-Feedback is limited to 16 KiB as JSON. The push-back is stored before the run is queued. If queueing fails, run the same command again: until the task opens again, an identical repeat only retries the queue and prints `Human task <step> was already pushed back to <target>`. After the task reopens, a repeat pushes it back again, so pass `--expected-iteration` when a command may be repeated. The command only supports the local context.
+Feedback is limited to 16 KiB as JSON. The push-back is stored before the run is queued. If queueing fails, run the same command again: until the task opens again, an identical repeat only retries the queue and prints `Human task <step> was already pushed back to <target>`. In a running run, a push-back is refused while a step that would run again is still running, or for a build step. After the task reopens, a repeat pushes it back again, so pass `--expected-iteration` when a command may be repeated. The command only supports the local context.
 
 ```sh
 dagu human-task push-back --run-id=run-1 --step=review --input feedback="Add tests" --expected-iteration=0 deploy
@@ -173,7 +185,7 @@ dagu chat end  --run-id=<run-id> [--sub-run-id=<id>] --step=<step> <dag-name-or-
 
 - `<dag-name-or-file>` names the root DAG, also with `--sub-run-id`.
 - `show` prints the stored, masked `user:` and `assistant:` messages, then the step's state: `Step <step> waits for a message.`, `The chat of step <step> has ended.`, or `Step <step> is <status>.`
-- `send` and `end` accept and refuse what `POST …/messages` and `POST …/end-chat` do, and write the same audit entries. When the run resumes, they run it in the foreground until it waits again or finishes; `send` then prints the reply. A root run whose queue is configured, or that runs on a worker, is queued for resume instead. A resume that must run on a worker and cannot be queued, such as a sub-run's, is refused and leaves the step as it was.
+- `send` and `end` accept and refuse what `POST …/messages` and `POST …/end-chat` do, and write the same audit entries. When the run resumes, they run it in the foreground until it waits again or finishes; `send` then prints the reply. A run that still runs other steps takes the action itself, and the command returns at once without the reply. A root run whose queue is configured, or that runs on a worker, is queued for resume instead. A resume that must run on a worker and cannot be queued, such as a sub-run's, is refused and leaves the step as it was.
 - A library DAG file's run resumes in the library's stores. A resume of it that its queue would hold is refused, as `dagu retry` refuses it, and the step stays as it was: no scheduler reads library queues.
 - A resumed run that fails makes the command exit non-zero after it prints the step's state.
 
@@ -367,6 +379,27 @@ Show what a DAG's computer steps recorded on this host in the form a step pins i
 dagu computer cache show <dag> [--step <id> [--op <position>]] [--format json]
 ```
 
+### dagu sandbox
+
+Check this host for sandboxes (beta), and list, open, stop, and delete its named sandboxes. Each command acts on the host that it runs on; for a run on a worker, run it on the worker's host. `references/sandbox.md` describes the field `sandbox`.
+
+```sh
+dagu sandbox check
+dagu sandbox ls [--json]
+dagu sandbox shell <name> [--image <image>] [-- <command>...]
+dagu sandbox stop <name>
+dagu sandbox rm <name>
+dagu sandbox sign-in [<cli>]
+dagu sandbox sign-out <cli>
+```
+
+- `check` — Says whether this host can run a sandbox. If not, it lists what the host lacks, with the commands that add it, and exits 1. Where Dagu never runs a sandbox, as in a container or on Windows, the help offers `check` alone
+- `ls` — The named sandboxes, with state, image, size, and last use. `--json` adds the image digest, whether a person opened a shell in each, and the steps that use it now
+- `shell` — Runs the shell of root, or the command, in the sandbox, and exits with its exit code. Without a sandbox of the name, it makes one from `--image` or the default image. `dagu sandbox shell dev -- copilot` signs in a CLI that `sign-in` does not, for the steps that use `dev`
+- `stop`, `rm` — Stop a sandbox and keep its files, or delete it with its files and sign-ins. Each fails, and changes nothing, while a step or a shell uses the sandbox or waits for it
+- `sign-in` — Signs Claude Code or Codex in for the agent steps of the namespace that run it in a sandbox on this host without a model connection or a credential of their own. It runs the CLI in a sandbox of its own, which it deletes after: open the link that the CLI shows in any browser. Dagu keeps the credential alone, and every agent that uses it can read it and use it. Without a CLI, lists the CLIs and whether each is signed in
+- `sign-out` — Deletes the credential of the CLI for the namespace on this host
+
 ### dagu xlsx inspect
 
 Describe every sheet of an `.xlsx` workbook: used range, detected data block, header row, column names and types, a profile of each column, row count, tables, and a few typed sample rows, plus the workbook's named ranges and date system. Types and the profile cover every data row up to 5000: filled and blank counts, distinct count, the values when a few repeat, min and max of number and date columns, and the cells that do not read as the column's type. The text format shows them after each column, as in `状態 (string: 済, 未; 40 blank), 数量 (number; 1..250; 1 odd: D300 "未定")`. It reads the file directly, needs no configuration or engine, and creates no run. `--sheet` describes one sheet only and `--rows` sets the sample size. A hidden sheet is marked `(hidden)` and rows hidden by a filter or by hand are counted, as in `300 rows, 12 hidden`. A protected workbook takes its password from `DAGU_XLSX_PASSWORD`, which keeps it out of the process list; `--password` is a convenience that wins when both are set. `--format json` prints one object: `path`, `date_system`, `sheets` (each with `name`, `hidden`, `used_range`, `range`, `header_row`, `headers`, `types`, `row_count`, `hidden_rows`, `columns`, `profile_truncated`, `tables`, `sample`), `named_ranges`, and `warnings`.
@@ -470,6 +503,7 @@ dagu nodes export [--inventory <name|id>]
 - `test` — Tests the named nodes, the nodes `--labels` selects, or every node: host key, authentication, `true`, printing each result as it ends. It lists unknown keys and asks once before it trusts them, and lists changed keys with the trusted and presented fingerprints and asks again before it replaces them. It then tests again the nodes a trusted key stopped. Fails when any node fails its last test. A key that differs only from the node's `host_key` is not offered; fix `host_key` in the inventory
 - `import` — Reads a JSON array of inventories. A new name is created; an existing name is refused unless `--replace`, which replaces it and keeps its ID. When any inventory breaks a rule, nothing is stored and every broken rule is listed. `--dry-run` only checks. A record that sets `id` is refused
 - `export` — Prints inventories as a JSON array without IDs, which `import` reads back unchanged
+- `--host`, and `host` in an imported record — A DNS name, an IPv4 address, an IPv6 address without a zone, or `vsock/<CID>`: an AF_VSOCK context ID in decimal, the form `systemd-ssh-proxy` takes, dialed at `--port` with no TCP network. A vsock node is reached from a Linux host only, and one with a bastion, its own or the inventory's default, is refused when it is added or imported; it may be another node's bastion
 - `--inventory` — Names an inventory by ID, or by name compared without case
 - Credentials appear as `{"secret": <ref>}` or `{"file": <path>}`, never as values; `password` and `passphrase` take only secret refs
 

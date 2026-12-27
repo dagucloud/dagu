@@ -2048,6 +2048,55 @@ steps:
 	})
 }
 
+// A DAG that chooses no shell takes the shell of the base config, not the
+// default shell of the host. A DAG that chooses a shell does not get the
+// arguments that the base config gives its own.
+func TestBaseConfigShell(t *testing.T) {
+	const hostShell = "/usr/local/bin/zsh"
+	t.Setenv("DAGU_DEFAULT_SHELL", hostShell)
+
+	for _, tc := range []struct {
+		name, base, dag string
+		noHostShell     bool
+		shell           string
+		args            []string
+		defaulted       bool
+	}{
+		{name: "Inherited", base: "shell: bash", shell: "bash"},
+		{name: "InheritedWithArgs", base: "shell: bash -eo pipefail", shell: "bash", args: []string{"-eo", "pipefail"}},
+		{name: "InheritedArray", base: "shell: [bash, -e]", shell: "bash", args: []string{"-e"}},
+		{name: "InheritedWithShellArgs", base: "shell: bash\nshell_args: [-e]", shell: "bash", args: []string{"-e"}},
+		{name: "OwnArgsExtendInheritedShell", base: "shell: bash -e", dag: "shell_args: [-x]", shell: "bash", args: []string{"-e", "-x"}},
+		{name: "OwnShell", base: "shell: bash -eo pipefail", dag: "shell: sh", shell: "sh"},
+		{name: "OwnShellWithArgs", base: "shell: bash -eo pipefail", dag: "shell: sh -u", shell: "sh", args: []string{"-u"}},
+		{name: "OwnShellEmpty", base: "shell: bash -e", dag: `shell: ""`, shell: hostShell, defaulted: true},
+		// The default shell of a host without one is none, so the DAG has no
+		// shell rather than the one of the base config.
+		{name: "OwnShellEmptyWithoutHostShell", base: "shell: bash -e", dag: `shell: ""`, noHostShell: true, defaulted: true},
+		{name: "BaseHasOnlyArgs", base: "shell_args: [-e]", shell: hostShell, args: []string{"-e"}, defaulted: true},
+		{name: "OwnShellAndBaseHasOnlyArgs", base: "shell_args: [-e]", dag: "shell: bash", shell: "bash", args: []string{"-e"}},
+		{name: "NoShell", base: "env: [{A: b}]", shell: hostShell, defaulted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.noHostShell {
+				t.Setenv("DAGU_DEFAULT_SHELL", "")
+				t.Setenv("SHELL", "")
+				t.Setenv("PATH", t.TempDir())
+			}
+			dag, err := spec.LoadYAML(t.Context(), []byte(tc.dag+"\nsteps:\n  - run: echo ok\n"),
+				spec.WithBaseConfigContent([]byte(tc.base+"\n")))
+			require.NoError(t, err)
+			assert.Equal(t, tc.shell, dag.Shell)
+			if tc.args == nil {
+				assert.Empty(t, dag.ShellArgs)
+			} else {
+				assert.Equal(t, tc.args, dag.ShellArgs)
+			}
+			assert.Equal(t, tc.defaulted, dag.ShellDefaulted)
+		})
+	}
+}
+
 func TestLoadYAMLWithNameOption(t *testing.T) {
 	t.Parallel()
 	const testDAG = `
@@ -3628,6 +3677,18 @@ steps:
 				errContains: "retry_policy.interval_sec",
 			},
 			{
+				name: "RejectsIntervalPastMaxDuration",
+				spec: `
+name: retryable
+retry_policy:
+  limit: 1
+  interval_sec: 10000000000
+steps:
+  - run: echo hi
+`,
+				errContains: "field 'retry_policy.interval_sec': exceeds the maximum of 9223372036 seconds",
+			},
+			{
 				name: "RejectsBackoffOnePointZero",
 				spec: `
 name: retryable
@@ -3663,6 +3724,18 @@ steps:
   - run: echo hi
 `,
 				errContains: "retry_policy.max_interval_sec",
+			},
+			{
+				name: "RejectsMaxIntervalPastMaxDuration",
+				spec: `
+name: retryable
+retry_policy:
+  limit: 1
+  max_interval_sec: 10000000000
+steps:
+  - run: echo hi
+`,
+				errContains: "field 'retry_policy.max_interval_sec': exceeds the maximum of 9223372036 seconds",
 			},
 		}
 

@@ -1,11 +1,4 @@
-# Spec: JQ Filter Action
-
-## Status
-
-Partially implemented.
-
-Conformance covers relative `with.input` and `file://` paths resolved from the
-step working directory.
+# Spec 058: JQ Filter Action
 
 ## Scope
 

@@ -78,7 +78,7 @@ func (s *stubCoordinatorClient) ReportStatusTo(ctx context.Context, _ servicereg
 }
 
 func (s *stubCoordinatorClient) StreamLogs(context.Context) (coordinatorv1.CoordinatorService_StreamLogsClient, error) {
-	return nil, errors.New("not implemented")
+	return nil, nil
 }
 
 func (s *stubCoordinatorClient) StreamLogsTo(ctx context.Context, _ serviceregistry.HostInfo) (coordinatorv1.CoordinatorService_StreamLogsClient, error) {
@@ -86,7 +86,7 @@ func (s *stubCoordinatorClient) StreamLogsTo(ctx context.Context, _ serviceregis
 }
 
 func (s *stubCoordinatorClient) StreamArtifacts(context.Context) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error) {
-	return nil, errors.New("not implemented")
+	return nil, nil
 }
 
 func (s *stubCoordinatorClient) StreamArtifactsTo(ctx context.Context, _ serviceregistry.HostInfo) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error) {
@@ -349,4 +349,12 @@ func (*stubCoordinatorClient) SendScreenTo(context.Context, *coordinatorv1.Scree
 
 func (*stubCoordinatorClient) WatchScreens(context.Context, *coordinatorv1.WatchScreensRequest, func(*coordinatorv1.ScreenFrame) error) error {
 	return nil
+}
+
+func (*stubCoordinatorClient) CallSandbox(context.Context, *coordinatorv1.SandboxCall) (coordinatorv1.CoordinatorService_CallSandboxClient, error) {
+	return nil, nil
+}
+
+func (*stubCoordinatorClient) AnswerSandboxTo(context.Context, *coordinatorv1.SandboxTicket) (coordinatorv1.CoordinatorService_AnswerSandboxClient, error) {
+	return nil, nil
 }

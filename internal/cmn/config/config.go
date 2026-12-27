@@ -54,8 +54,9 @@ type Config struct {
 	Notices         []string
 	Warnings        []string
 	// Sources holds, by config key such as "coordinator.host", where Load
-	// found the value of each peer.* key, coordinator.enabled, and
-	// coordinator.host.
+	// found the value of each peer.* key, coordinator.enabled,
+	// coordinator.host, worker.coordinators, and each setting of
+	// SandboxConfig but deny_network.
 	Sources map[string]ValueSource
 	// WorkspaceAccessKeys lists the workspace access keys the configuration
 	// sets. v3.0 reads them as their namespace equivalents until v3.1.
@@ -63,9 +64,6 @@ type Config struct {
 	// ConnectionsEnabled turns connections on. It comes from the
 	// experimental_connections key and is on by default.
 	ConnectionsEnabled bool
-	// SandboxEnabled turns sandboxed steps on. It comes from the undocumented
-	// experimental_sandbox key and is off by default.
-	SandboxEnabled bool
 	// Desktop is what a process in desktop mode reads from the Dagu Desktop
 	// settings, or nil outside desktop mode (Spec 110).
 	Desktop *DesktopMode
@@ -243,8 +241,8 @@ type GitSyncCommitConfig struct {
 type TunnelConfig struct {
 	Enabled       bool
 	Tailscale     TailscaleTunnelConfig
-	AllowTerminal bool     // Default: false for security
-	AllowedIPs    []string // IP allowlist (empty = allow all)
+	AllowTerminal bool     // Shell of the host through the tunnel. Default: false
+	AllowedIPs    []string // Clients of the tunnel, in place of ip_access.allowed_ips (empty = that list)
 	RateLimiting  TunnelRateLimitConfig
 }
 
@@ -257,7 +255,8 @@ type TailscaleTunnelConfig struct {
 	StateDir string // Default: $DAGU_HOME/tailscale
 }
 
-// TunnelRateLimitConfig holds rate limiting configuration for auth endpoints.
+// TunnelRateLimitConfig limits the failed sign-ins of each client of the
+// tunnel, in place of the server's own limit.
 type TunnelRateLimitConfig struct {
 	Enabled              bool
 	LoginAttempts        int
@@ -293,9 +292,10 @@ type CloudConfig struct {
 	// administrator chooses it; until then it is off.
 	RemoteAccess RemoteAccessLevel
 	// RemoteApprovals lets those calls approve, reject, or push back steps
-	// waiting for a person, and send messages to waiting chat steps or end
-	// their chats. Nil means it is not set, and an administrator
-	// chooses it; until then they cannot.
+	// waiting for a person, send messages to waiting chat steps or end
+	// their chats, release held steps, and set the status of a step. Nil
+	// means it is not set, and an administrator chooses it; until then they
+	// cannot.
 	RemoteApprovals *bool
 	// RunKey is a run key from Dagu Console. With it, a top-level run
 	// reports itself to Dagu Console as a job run. Empty reports nothing.
@@ -463,8 +463,10 @@ type IPAccessConfig struct {
 
 // TerminalConfig contains configuration for the web-based terminal feature.
 type TerminalConfig struct {
-	Enabled     bool // Default: false
-	MaxSessions int  // Default: 5
+	// Enabled lets an admin open a shell on the host of the server. A shell
+	// in a sandbox needs no setting. Default: false.
+	Enabled     bool
+	MaxSessions int // Default: 5
 }
 
 // A2AConfig contains configuration for publishing workflows as A2A agents.
@@ -1862,6 +1864,9 @@ func (c *Config) validateTunnel() error {
 	if c.Tunnel.Tailscale.Funnel && c.Server.Auth.Mode == AuthModeNone {
 		return fmt.Errorf("tunnel with public access requires authentication; set server.auth.mode=builtin or disable tailscale funnel for private access")
 	}
+	if err := validateIPAccessEntries("tunnel.allowed_ips", c.Tunnel.AllowedIPs); err != nil {
+		return err
+	}
 	return c.validateTunnelRateLimiting()
 }
 
@@ -1870,6 +1875,9 @@ func (c *Config) validateTunnelRateLimiting() error {
 	rl := c.Tunnel.RateLimiting
 	if !rl.Enabled {
 		return nil
+	}
+	if c.Server.Auth.Mode != AuthModeBuiltin {
+		return fmt.Errorf("tunnel.rate_limiting.enabled requires auth.mode to be builtin (got %q); it limits failed sign-ins at the built-in login, which no other mode has", c.Server.Auth.Mode)
 	}
 	if rl.LoginAttempts <= 0 {
 		return fmt.Errorf("tunnel rate limiting login_attempts must be positive")

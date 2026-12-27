@@ -215,6 +215,20 @@ type WorkerHeartbeatRecord struct {
 	CertificateID string `json:"certificateId,omitempty"`
 	// InviteID is the invite that certificate names.
 	InviteID string `json:"inviteId,omitempty"`
+	// SandboxHost is the folder of the named sandboxes of the worker's host,
+	// which the worker manages when the server asks; nil for a worker that
+	// does not.
+	SandboxHost *SandboxHost `json:"sandboxHost,omitempty"`
+}
+
+// SandboxHost is the folder of the named sandboxes of a worker's host.
+type SandboxHost struct {
+	// ID is the folder's ID, which every process that shares it reports.
+	ID string `json:"id"`
+	// Name is what people know the host by.
+	Name string `json:"name"`
+	// Ready is set once the host passed its check.
+	Ready bool `json:"ready,omitempty"`
 }
 
 // WorkerConnection is how a worker's heartbeat reaches the coordinator.

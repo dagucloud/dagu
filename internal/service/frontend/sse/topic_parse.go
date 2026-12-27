@@ -116,7 +116,7 @@ func canonicalizeTopicIdentifier(topicType TopicType, identifier string) (string
 			return "", fmt.Errorf("topic %q takes only the identifier %q", topicType, connectionAttentionIdentifier)
 		}
 		return identifier, nil
-	case TopicTypeDAGRun, TopicTypeSubDAGRun, TopicTypeStepLog, TopicTypeQueueItems, TopicTypeBackfill:
+	case TopicTypeDAGRun, TopicTypeSubDAGRun, TopicTypeStepLog, TopicTypeStepErrorLog, TopicTypeQueueItems, TopicTypeBackfill:
 		if identifier == "" {
 			return "", fmt.Errorf("topic %q requires an identifier", topicType)
 		}

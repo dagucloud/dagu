@@ -76,9 +76,10 @@ type dirent struct {
 	inode *inode
 }
 
-// layOut places the files of t in an image of blocks of blockSize bytes,
-// which may take at most maxSize bytes.
-func layOut(t *tree, blockSize, maxSize int64) (*erofsImage, error) {
+// layOut places the files of t in an image of blocks of blockSize bytes.
+// The image and its layers, which have layersSize bytes, may take at most
+// maxSize bytes.
+func layOut(t *tree, blockSize, layersSize, maxSize int64) (*erofsImage, error) {
 	img := &erofsImage{blockSize: blockSize, entries: map[*inode][]dirent{}}
 
 	// Breadth first, so the root comes first: the superblock holds its
@@ -138,12 +139,12 @@ func layOut(t *tree, blockSize, maxSize int64) (*erofsImage, error) {
 		off = alignUp(off+need, 1<<slotBits)
 	}
 
-	maxBlocks := min(maxSize/blockSize, math.MaxUint32)
+	maxBlocks := min((maxSize-layersSize)/blockSize, math.MaxUint32)
 	block := alignUp(off, blockSize) / blockSize
 	place := func(ino *inode) error {
 		n := img.dataBlocks(ino)
 		if n > maxBlocks-block {
-			return fmt.Errorf("the image takes more than %d bytes", maxSize)
+			return fmt.Errorf("the layers and the image take more than %d bytes", maxSize)
 		}
 		if n > 0 {
 			ino.blkaddr = uint32(block) //nolint:gosec // block stays below maxBlocks, which fits 32 bits

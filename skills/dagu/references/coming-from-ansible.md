@@ -19,7 +19,8 @@ Write the Ansible inventory as Dagu inventories: a JSON array that `dagu nodes i
 | Variables every host of the inventory shares | `defaults`, for connection fields and labels |
 | `host_key_checking = False` | `strict_host_key: false` on the node or in `defaults`: accepts any key |
 | `known_hosts` | Trusted host keys: `dagu nodes test` asks before it trusts one. Or pin `host_key` |
-| `ansible_connection` other than `ssh` | Not supported. Inventory nodes are SSH hosts |
+| `ProxyCommand systemd-ssh-proxy vsock/<CID> %p` in `ansible_ssh_common_args` | `host: vsock/<CID>`: SSH over AF_VSOCK from a Linux Dagu host, with no `bastion` |
+| `ansible_connection` other than `ssh` | Not supported. Inventory nodes are SSH hosts, over TCP or AF_VSOCK |
 
 - Labels do not nest: give a host a label for every group it belongs to, directly or through a parent.
 - Label keys and values are lowercased. A key is a letter or digit, then letters, digits, `-`, `_`, or `.`; a value may also hold `/`. Keep other variables in the commands or params.

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { useDAGEditActions } from '@/features/dags/components/dag-editor/DAGEditButtons';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { BarSlotProps } from '../contracts';
+import { RenameTrustNotice } from './RenameTrustNotice';
 
 type EditSlot = Pick<BarSlotProps, 'fileName' | 'workspaceName'>;
 
@@ -16,7 +17,11 @@ type EditSlot = Pick<BarSlotProps, 'fileName' | 'workspaceName'>;
  */
 export function WorkflowRenameButton({ fileName, workspaceName }: EditSlot) {
   const { ts } = useI18n();
-  const edit = useDAGEditActions(fileName, workspaceName);
+  const edit = useDAGEditActions(
+    fileName,
+    workspaceName,
+    <RenameTrustNotice />
+  );
   if (!edit.canWrite) return null;
   return (
     <>

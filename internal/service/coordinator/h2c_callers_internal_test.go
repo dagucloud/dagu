@@ -86,6 +86,7 @@ var nonWorkerMethods = map[string]bool{
 	coordinatorv1.CoordinatorService_DeleteInvite_FullMethodName:       true,
 	coordinatorv1.CoordinatorService_RemoveWorker_FullMethodName:       true,
 	coordinatorv1.CoordinatorService_WatchScreens_FullMethodName:       true,
+	coordinatorv1.CoordinatorService_CallSandbox_FullMethodName:        true,
 }
 
 // Every coordinator call is either a worker's call or another process's, so

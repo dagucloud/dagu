@@ -12,10 +12,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-// NewAttemptID returns a random ID for a new attempt of a dag-run.
+// NewAttemptID returns a random ID for a new attempt of a dag-run. It is long
+// enough to tell the attempts of all sub DAG-runs of a root apart, because a
+// coordinator keeps their logs in folders side by side, named by attempt ID.
 func NewAttemptID() (string, error) {
-	// 3 bytes → 6 hex characters
-	b := make([]byte, 3)
+	b := make([]byte, 6)
 	if _, err := rand.Read(b); err != nil {
 		return "", fmt.Errorf("failed to read random bytes: %w", err)
 	}

@@ -1,327 +1,308 @@
-# Spec: Router Route Action
+# Spec 040: Router Route Action
 
-## Status
-
-Implemented.
-
-This spec defines conformance behavior for the built-in `router.route`
-action.
+A router is a step that decides which steps run next. It compares a value, such as the output of an earlier step, with
+patterns. Each pattern names the steps that run when it matches. In YAML, a router is a step with
+`action: router.route`.
 
 ## Scope
 
-This spec defines `router.route`, which evaluates a value against a set of
-patterns and lets each pattern's target steps run only when their pattern
-matches.
+This spec defines:
 
-This spec covers:
+- the keys of a router, and the patterns
+- which steps run when one pattern, several patterns or no pattern matches
+- what happens to the steps that are not chosen, and to the steps after them
+- when to use a router, and when to use `preconditions`
 
-- the `with.value` and `with.routes` fields
-- matching targets run after the router step completes
-- that route matching is independent per target, not first-match-wins
-- which steps after a target run when the router does not pick it
-- fan-out: multiple targets under one pattern, multiple patterns
-  matching the same value at once, and one target under several patterns
-- behavior when no pattern matches
-- the router step's own diagnostic output
-- validation errors, and the one runtime error router.route defines of its
-  own: a value that cannot be compared against a numeric route
+Other specs define these neighbouring topics:
 
-This spec does not define:
+| Topic | Spec |
+| --- | --- |
+| `preconditions`, and the exact rules for comparing a value with a pattern | [Spec 023](023-preconditions.md) |
+| References such as `${params.status}` | [Spec 003](003-value-resolution.md) |
+| The status of steps and runs, retries, and runs of selected steps | [Spec 013](013-step-run.md) |
+| `decision.evaluate`, which asks a model for a decision that a router can use as its value | [Spec 071](071-decision-evaluate.md) |
+| Testing the branches of a DAG | [Spec 101](101-workflow-tests.md#side-effect-free-actions) |
 
-- pattern matching syntax itself, which is the same condition/pattern
-  matching used by step `precondition` (see
-  [Spec 023: Preconditions](023-preconditions.md))
-- signal delivery, timeout, and abort behavior beyond what already applies
-  to any step (see [Spec 017: Built-In Run Context](017-built-in-run-context.md))
-- authoring a router step directly with `type: router` plus top-level
-  `value`/`routes` fields instead of `action: router.route`. That form
-  exists and reaches the same routing behavior, but its own validation
-  errors have different wording than the `action: router.route` errors
-  this spec documents, because it goes through a different validation path.
+## Running one step or another
 
-## Goal
+This DAG publishes a report or alerts the team, depending on the parameter `status`:
 
-Workflow authors send execution down one or more of several named steps
-based on a runtime value (an upstream step's output, a param, and similar),
-without hand-writing a matching `precondition` on every candidate step.
+```yaml
+params:
+  - name: status
+    type: string
+    default: ok
+steps:
+  - id: route
+    action: router.route
+    with:
+      value: ${params.status}
+      routes:
+        ok: [publish]
+        error: [alert]
+  - id: publish
+    run: ./publish.sh
+  - id: alert
+    run: ./alert.sh
+```
 
-## Behavior
+- When `status` is `ok`, `publish` runs, and `alert` gets the status `skipped`.
+- When `status` is `error`, `alert` runs, and `publish` gets the status `skipped`.
 
-### Fields
+In both cases, the run is `succeeded` when the step that runs succeeds.
 
-`with.value` (required) is the expression to evaluate, using the same value
-resolution as any other step field.
+## Terms
 
-`with.routes` (required) is a map from pattern to a list of target steps:
-`{pattern: [step1, step2, ...]}`. Each target names a step by its `id` or its
-`name`; both forms name the same step. Each pattern is matched against the
-resolved value the same way a step `precondition`'s `expected` matches its
-`condition` -- an exact string, a `re:`-prefixed regular expression, or a
-`num:`-prefixed numeric comparison. A numeric route's threshold may be a single
-whole value reference, such as `num:>=${threshold}`, resolved when the router
-runs; see [Spec 023: Preconditions](023-preconditions.md).
+- **DAG**: a workflow, written in a YAML file.
+- **Run**: one execution of a DAG.
+- **Route**: one entry of `routes`. It has a pattern and a list of steps.
+- **Chosen step**: a step that a router lets run, because the pattern of its route matches the value.
 
-### Target execution
+## The action
 
-Each target runs after the router when a pattern listing it matches the
-resolved value and its own preconditions pass. Matching is independent for every
-target. A step targeted by more than one router step runs only when, for each
-of those routers, a pattern listing it matches. The route is checked when the
-target is about to run, before its own preconditions.
+The step has `action: router.route`. Its `with` takes two keys, and both are required:
 
-### Steps that are not routed
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `value` | string | The text to compare with the patterns. It can hold references, such as `${steps.plan.outputs.risk}`. |
+| `routes` | map | The routes. Each key is a [pattern](#how-to-write-a-pattern). Its value is a list of steps, also for a single step. |
 
-A router picks the targets that a matching pattern lists. A target it does
-not pick is not routed. A step that is not routed:
+- **Naming a step.** A route names a step by its `id` or its `name`.
+- **Order.** The steps of a route wait for the router, so they need no `depends` for it. A step with a `depends` of its
+  own waits for those steps too.
+- **A reference without a value** stays in the text as it is ([Spec 003](003-value-resolution.md#unresolved-references)).
+  The router compares this text like any other, so a pattern such as `re:.*` matches it.
+- **Older form.** A step can have `type: router`, with `value` and `routes` directly on the step. This form is
+  deprecated. It chooses steps in the same way.
 
-- reaches terminal status `skipped`
-- does not check its own preconditions, publish outputs, or run its
-  `retry_policy` or `repeat_policy`
-- is not a step failure for DAG-run status calculation
+## How to write a pattern
 
-A step that depends on a step that is not routed is not routed either, unless
-it joins a route that a router picked: another of its dependencies is routed
-and is, or runs after, one of the routers that did not route the first. For
-such a step, the dependency that is not routed counts as finished; its other
-dependencies decide whether it starts. A router that is not routed picks no
-target, so the steps it lists are not routed, even when they join a picked
-route.
+| Pattern | It matches when | Example |
+| --- | --- | --- |
+| Plain text | The value is exactly this text. `Error` does not match `error`. | `error` |
+| `re:` and a regular expression | The expression fits any part of the value. Use `^` and `$` to fit the whole value. | `re:^5\d\d$` |
+| `num:` and a comparison | The value is a number, and the comparison is true. The operators are `>`, `>=`, `<` and `<=`. | `num:>=0.9` |
 
-A step that is not routed and sets `continue_on: skipped` does not pass that
-on: the steps after it run as though it were routed.
+When the value has several lines, plain text and `re:` match when they match one of the lines.
+[Spec 023](023-preconditions.md#value-match-conditions) defines all details of the three forms.
 
-Any other skipped dependency, such as a target or router skipped by its own
-preconditions, skips the step as
-[Spec 023: Preconditions](023-preconditions.md) describes, and the step's
-route is not checked.
+Put a pattern in single quotes. YAML then keeps it as you wrote it. Without quotes, YAML reads a version such as
+`1.10` as the number 1.1, and the pattern no longer matches.
 
-### Fan-out and "no match" are both normal outcomes
+```yaml
+routes:
+  '200': [save]
+  're:^5\d\d$': [alert]
+```
 
-Because each target's match is independent:
+The number of a `num:` pattern can be a reference, such as `num:>=${params.limit}`. In every other place of a pattern,
+a reference is plain text.
 
-- A single pattern may list more than one target; all of them run when that
-  pattern matches.
-- More than one pattern may match the same value at once; every matching
-  pattern's targets run. Router route is not first-match-wins.
-- A target may be listed under more than one pattern; it runs once when any of
-  those patterns matches, and is skipped when none does.
-- If no pattern matches the value, no target is routed and the DAG-run
-  still succeeds; a router with no matching route is not itself an error. A
-  step that depends on the router itself still runs.
+### Values that are not numbers
 
-### Diagnostic output
+When a router has a `num:` pattern, its value must be a number. An empty value is not a number. With any other value,
+the router fails, so that a wrong value does not pass unnoticed:
 
-The router step's own run writes exactly this to its stdout, which is the
-step output the DAG-run's own tree render inlines:
+- The router and the run get the status `failed`.
+- No step of its routes runs. This also holds for a route whose pattern matches the value, such as `re:.*`.
+
+The same happens when the number of the pattern is a reference that does not give a number.
+
+## When several patterns match
+
+A router does not stop at the first match, and the order of the routes has no meaning. Every pattern that matches
+chooses its steps:
+
+```yaml
+routes:
+  '500': [page]
+  're:^5': [log]
+  're:.*': [archive]
+```
+
+| Value | Steps that run |
+| --- | --- |
+| `500` | `page`, `log`, `archive` |
+| `503` | `log`, `archive` |
+| `200` | `archive` |
+
+So `re:.*` is not a default for the values that no other pattern matches. Its steps always run.
+
+## When no pattern matches
+
+No step of a route runs. This is not an error: the router succeeds, and the run can succeed too. A step that depends on
+the router itself still runs.
+
+A router has no key for a default. To run a step for all other values, leave it out of the routes. Give it a
+precondition that excludes the values with a route:
+
+```yaml
+steps:
+  - id: other
+    depends: route
+    preconditions:
+      - condition: ${params.status}
+        expected: re:^(ok|error)$
+        negate: true
+    run: ./other.sh
+```
+
+In the DAG of the first example, `other` runs when `status` is neither `ok` nor `error`.
+
+## Several steps in one route
+
+A route can name several steps. All of them run when the pattern matches:
+
+```yaml
+routes:
+  error: [alert, rollback]
+```
+
+They run at the same time, unless one depends on another.
+
+## One step in several routes
+
+| The step is in | It runs when |
+| --- | --- |
+| Several routes of one router | At least one of the patterns matches. The step runs once. |
+| Routes of several routers | Each of these routers chooses it. |
+
+Here, `review` runs for a score below 0.1 and for a score above 0.9:
+
+```yaml
+routes:
+  'num:<0.1': [review]
+  'num:>0.9': [review]
+```
+
+## Steps that are not chosen
+
+A step that is not chosen gets the status `skipped`. This is not a failure, so the run can still succeed. The step does
+not check its own `preconditions`, publishes no outputs, and is not retried or repeated.
+
+A chosen step checks its own `preconditions` before it runs. They can still skip it.
+
+## Steps after a step that is not chosen
+
+A step that depends on a step that was not chosen is skipped too, and so are the steps after it. The exception is a step
+that also depends on one of these:
+
+- the router itself
+- a step that ran after the router
+
+Such a step **joins** the branches. For it, the branch that was not chosen counts as finished. Its other dependencies
+decide as usual whether it runs.
+
+```yaml
+steps:
+  - id: load
+    run: ./load.sh
+  - id: route
+    action: router.route
+    with:
+      value: ${params.status}
+      routes:
+        ok: [publish]
+        error: [alert]
+  - id: publish
+    run: ./publish.sh
+  - id: alert
+    run: ./alert.sh
+  - id: ticket
+    depends: alert
+    run: ./ticket.sh
+  - id: notify
+    depends: [ticket, load]
+    run: ./notify.sh
+  - id: report
+    depends: [publish, alert]
+    run: ./report.sh
+  - id: audit
+    depends: [route, alert]
+    run: ./audit.sh
+```
+
+When `status` is `ok`, `alert` is not chosen. The steps after it do this:
+
+| Step | Result | Reason |
+| --- | --- | --- |
+| `ticket` | Skipped | It depends only on `alert`. |
+| `notify` | Skipped | `load` ran, but it does not come after the router. |
+| `report` | Runs | It also depends on `publish`, which was chosen. |
+| `audit` | Runs | It also depends on the router itself. |
+
+When no pattern matches, `report` is skipped as well, because neither branch ran. `audit` still runs.
+
+Three cases have rules of their own:
+
+- **A router in a branch.** A router that is not chosen chooses no steps. The steps of its routes are skipped, even
+  when they join branches.
+- **`continue_on: skipped`.** When a step with this key is not chosen, it is skipped, but the steps after it run as if
+  it had been chosen.
+- **A skip for another reason.** A router or a chosen step can be skipped by its own `preconditions`. Then the steps
+  after it are skipped, even when they join branches ([Spec 023](023-preconditions.md#step-level-status-effects)).
+
+## Router or `preconditions`
+
+Use a router in these cases:
+
+- One value decides between several steps.
+- A later step must run whichever branch ran. With `preconditions`, the skipped branch would skip that step too.
+
+Use `preconditions` in these cases:
+
+- A single step is optional.
+- A command decides, such as `test -f ready.flag`.
+- Several conditions must be true together.
+
+The last case includes a range. The patterns of one router are alternatives, so they cannot express "above 0.1 and below
+0.9". Two preconditions can:
+
+```yaml
+steps:
+  - id: review
+    preconditions:
+      - condition: ${params.score}
+        expected: num:>0.1
+      - condition: ${params.score}
+        expected: num:<0.9
+    run: ./review.sh
+```
+
+## Retries and selected steps
+
+The value is compared again each time a step of a route is about to start:
+
+- **Retry of a step that was not chosen.** The step is skipped again. With `--bypass-preconditions`, it runs
+  ([Spec 013](013-step-run.md#retrying-from-a-step)).
+- **Retry with a new value.** Retry the step that gives the value, together with the steps after it. The router then
+  chooses again.
+- **Run of selected steps.** A step of a route still runs only when its pattern matches, even when the router is not
+  selected. When the value is the output of a step, take it from an earlier run
+  ([Spec 013](013-step-run.md#values-that-the-selected-steps-get)).
+
+## What the log shows
+
+A router writes its value and its routes to its standard output, also when it fails:
 
 ```text
-Router evaluating: <resolved value>
-  <pattern 1> -> [<targets 1>]
-  <pattern 2> -> [<targets 2>]
-...
+Router evaluating: ok
+  error -> [alert]
+  ok -> [publish]
 ```
 
-The first line is the literal text `Router evaluating:` followed by a
-space and the resolved value verbatim (no quoting), then a newline. Each
-route prints two leading spaces, its literal pattern text, `->` surrounded by spaces, then its
-targets as a Go string-slice literal (`[target1 target2]`, brackets,
-space-separated, no quotes or commas), each on its own line. Each target is
-printed as its step name, including a target the route names by `id`.
-Exact-pattern routes are printed before `re:`-pattern routes, and a `re:.*` catch-all route, if present, is always
-printed last. This output does not affect which targets run; it only
-reports the routing decision that each target's route check makes.
+A step appears with its `name`, and a pattern as it is in the DAG file. The log does not mark the patterns that matched.
+The status of each step shows whether it was chosen.
 
-## Errors
+## Routers that are not valid
 
-The following are rejected by DAG-build-time validation, before the DAG
-starts running. Each condition's error text is normative and must contain
-the quoted wording below (exact surrounding phrasing may vary):
+These are validation errors:
 
-- `with.value` is missing: `"with.value is required"`.
-- `with.routes` is missing: `"with.routes is required"`.
-- `with` has a key other than `value` or `routes`: `"unexpected additional properties"`.
-  A key close to one of those two also contains `"did you mean"`.
-- `with.routes` is empty: `"router step requires at least one route"`.
-- A route's pattern is empty: `"route pattern cannot be empty"`.
-- A route's pattern starts with `num:` and the rest is not an ordering operator
-  followed by a finite number: `"numeric comparison is invalid"`.
-- A route's pattern starts with `re:` and the rest is empty, whitespace only, or
-  not a valid Go regexp pattern: `"regexp is empty"` or `"regexp is invalid"`.
-- A route lists no targets: `"has no targets"`.
-- A route lists an empty target name: `"has empty target"`.
-- A route names a target step that does not exist in the DAG:
-  `"references non-existent step"`.
-- A `router.route` step is used in a DAG with `type: chain`; router steps
-  require `type: graph`: `"router steps require type 'graph'"`.
-
-### Runtime
-
-`with.value` is resolved using the same value resolution as any other step
-field: a reference that cannot be resolved is left as unresolved literal text
-(see
-[Spec 003: Value Resolution and Field Evaluation](003-value-resolution.md)),
-not a runtime error. That literal text is then matched against every route
-exactly like any other resolved value -- it is not treated as inherently
-unmatchable. A `re:.*` catch-all route, or any route whose pattern happens
-to equal the unresolved literal text, still matches it. Beyond the numeric
-rule below, a router step can only fail at runtime the way any step can
-(signal delivery, cancellation; see
-[Spec 017: Built-In Run Context](017-built-in-run-context.md)).
-
-A `num:` route is the one exception to that leniency, because a numeric gate
-that silently stops gating is worse than a loud failure. Rules:
-
-- If the DAG declares any `num:` route and the resolved value is not a finite
-  number, the router step itself reaches terminal status `failed` and the DAG
-  run fails.
-- The router writes its diagnostic output before failing, so the resolved value
-  and the route table are still reported.
-- No target runs. This includes targets of non-`num:` routes whose pattern
-  matches the value, and a `re:.*` catch-all. A routing decision that cannot be
-  evaluated is not partially carried out.
-- A `re:.*` catch-all therefore does not act as a fallback for non-numeric
-  input. There is also no route for a middle band such as `0.1 < x < 0.9`,
-  because a route carries one pattern and routes listing the same step combine
-  with OR. A step covering either case states its own bounds as preconditions,
-  which are combined with AND (see
-  [Spec 023: Preconditions](023-preconditions.md)).
-- Routing is unaffected when the value is a number: every route, numeric or
-  not, matches independently as usual.
-
-## Related Specs
-
-- Precondition and pattern matching: [Spec 023: Preconditions](023-preconditions.md)
-- Run context: [Spec 017: Built-In Run Context](017-built-in-run-context.md)
-
-## Examples
-
-Route to exactly one of two steps by an exact value match:
-
-```yaml
-steps:
-  - name: pick
-    action: router.route
-    with:
-      value: "${STATUS}"
-      routes:
-        ok: [handle_ok]
-        error: [handle_error]
-  - name: handle_ok
-    run: echo ok
-  - name: handle_error
-    run: echo error
-```
-
-Route by pattern, with a regex catch-all:
-
-```yaml
-steps:
-  - name: pick
-    action: router.route
-    with:
-      value: "${STATUS_CODE}"
-      routes:
-        "re:^5\\d\\d$": [server_error]
-        "re:.*": [catch_all]
-  - name: server_error
-    run: echo "5xx"
-  - name: catch_all
-    run: echo "other"
-```
-
-Route by numeric comparison. The two routes are mutually exclusive, so exactly
-one target runs; adding a `re:.*` catch-all here would run its targets as well,
-because routing is not first-match-wins:
-
-```yaml
-steps:
-  - name: pick
-    action: router.route
-    with:
-      value: "${CONFIDENCE}"
-      routes:
-        "num:>=0.9": [auto_approve]
-        "num:<0.9": [human_review]
-  - name: auto_approve
-    run: echo approve
-  - name: human_review
-    run: echo review
-```
-
-Send one step either end of a range by listing it under two numeric routes. The
-step runs once when either pattern matches:
-
-```yaml
-steps:
-  - name: pick
-    action: router.route
-    with:
-      value: "${CONFIDENCE}"
-      routes:
-        "num:<0.1": [human_review]
-        "num:>0.9": [human_review]
-  - name: human_review
-    run: echo review
-```
-
-A three-way split needs a middle band, which no single route pattern expresses.
-The band is stated on the step that covers it, as preconditions combined with
-AND:
-
-```yaml
-type: graph
-steps:
-  - id: auto_approve
-    preconditions:
-      - condition: "${CONFIDENCE}"
-        expected: "num:>=0.9"
-    run: echo approve
-  - id: auto_reject
-    preconditions:
-      - condition: "${CONFIDENCE}"
-        expected: "num:<=0.1"
-    run: echo reject
-  - id: human_review
-    preconditions:
-      - condition: "${CONFIDENCE}"
-        expected: "num:<0.9"
-      - condition: "${CONFIDENCE}"
-        expected: "num:>0.1"
-    run: echo review
-```
-
-The steps after a target run only on its route. With `STATUS` set to `ok`,
-`retry` and `notify` are not routed, since `pick` reaches them only through
-`handle_error`; `notify` is not routed even though `load` ran, because `load`
-does not run after `pick`. `report` joins both routes, so it runs whichever
-is picked, and `audit` runs because it depends on the router itself:
-
-```yaml
-type: graph
-steps:
-  - name: load
-    run: echo load
-  - name: pick
-    action: router.route
-    with:
-      value: "${STATUS}"
-      routes:
-        ok: [handle_ok]
-        error: [handle_error]
-  - name: handle_ok
-    run: echo ok
-  - name: handle_error
-    run: echo error
-  - name: retry
-    depends: [handle_error]
-    run: echo retry
-  - name: notify
-    depends: [retry, load]
-    run: echo notify
-  - name: report
-    depends: [handle_ok, handle_error]
-    run: echo report
-  - name: audit
-    depends: [pick, handle_error]
-    run: echo audit
-```
+- a router in a DAG with `type: chain` or `type: agent` ([Spec 032](032-agent-dag.md#steps-that-are-not-valid))
+- a missing or empty `value`, or missing or empty `routes`
+- any other key in `with`
+- an empty pattern
+- a `re:` pattern without a valid regular expression
+- a `num:` pattern that is not one of the four operators, followed by a number or by a single reference
+- a route with no steps, or with an empty step name
+- a route that names a step that the DAG does not have

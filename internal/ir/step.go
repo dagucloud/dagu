@@ -113,6 +113,9 @@ type Step struct {
 	RepeatPolicyIgnored bool `json:"-"`
 	// RepeatPolicyOff indicates the step was written with repeat: false.
 	RepeatPolicyOff bool `json:"-"`
+	// NegativePolicyValues describes the negative numbers that the retry and
+	// repeat policies were written with. Each counts as 0.
+	NegativePolicyValues []string `json:"-"`
 	// MailOnError is the flag to send mail on error.
 	MailOnError bool `json:"mailOnError,omitempty"`
 	// Preconditions contains the conditions to be met before running the step.

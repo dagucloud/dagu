@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import type {
   CanvasViewHandle,
+  NewStepSandbox,
   VisualCanvasProps,
   VisualEditorHandle,
   VisualEditorState,
@@ -329,6 +330,58 @@ describe.skipIf(realSchema === null)('VisualEditor add-step glue', () => {
       const added = parseDagDoc(state.text).steps.find((s) => s.id === 'cmd_4');
       expect(added).toBeDefined();
       expect(added?.explicitName).toBeUndefined();
+    });
+  });
+
+  // Spec 117: the validation of the text gives a new step of an action its
+  // sandbox, which the list shows before the pick.
+  describe('the sandbox of a new step', () => {
+    const answer = (sandbox: NewStepSandbox) => ({
+      issues: [],
+      newStepSandboxes: { 'harness.run': sandbox },
+    });
+
+    it('writes the sandbox that the validation gives, as the list shows', () => {
+      renderEditor({ validation: answer({ name: 'nightly-import' }) });
+      fireEvent.keyDown(screen.getByTestId('ve-canvas'), { key: 'n' });
+      fireEvent.change(search(), { target: { value: 'harness.run' } });
+      expect(screen.getByTestId('ve-add-step-yaml')).toHaveTextContent(
+        'sandbox: name: nightly-import'
+      );
+
+      fireEvent.keyDown(search(), { key: 'Enter' });
+      expect(stepNamed('harness_run')?.value).toMatchObject({
+        action: 'harness.run',
+        sandbox: { name: 'nightly-import' },
+      });
+    });
+
+    it('writes the name alone when the validation gives it', () => {
+      renderEditor({ validation: answer('nightly-import') });
+      fireEvent.keyDown(screen.getByTestId('ve-canvas'), { key: 'n' });
+      addAction('harness.run');
+      expect(state.text).toContain(
+        [
+          '  - name: harness_run',
+          '    depends: [publish]',
+          '    action: harness.run',
+          '    with:',
+          '      prompt: TODO',
+          '      provider: claude',
+          '    sandbox: nightly-import',
+        ].join('\n')
+      );
+    });
+
+    // Before the first answer, a step of any action has no sandbox.
+    it('writes no sandbox without an answer, and none for another action', () => {
+      const { update } = renderEditor();
+      fireEvent.keyDown(screen.getByTestId('ve-canvas'), { key: 'n' });
+      addAction('harness.run', true);
+      update({ validation: answer({ name: 'nightly-import' }) });
+      addAction('agent.run');
+      expect(stepNamed('harness_run')?.value.sandbox).toBeUndefined();
+      expect(stepNamed('agent_run')?.value.sandbox).toBeUndefined();
     });
   });
 

@@ -91,6 +91,8 @@ const (
 	NodeWaiting            NodeStatus = 7
 	NodeRejected           NodeStatus = 8
 	NodeRetrying           NodeStatus = 9
+	// NodeOnHold is a step that a person holds, and that its run has reached.
+	NodeOnHold NodeStatus = 10
 )
 
 // IsSuccess checks if the node status indicates a successful execution.
@@ -98,9 +100,10 @@ func (s NodeStatus) IsSuccess() bool {
 	return s == NodeSucceeded || s == NodePartiallySucceeded
 }
 
-// IsWaiting checks if the node status requires manual action before it can continue.
+// IsWaiting checks if the node status requires manual action before it can
+// continue: an answer to the step, or the release of a step on hold.
 func (s NodeStatus) IsWaiting() bool {
-	return s == NodeWaiting
+	return s == NodeWaiting || s == NodeOnHold
 }
 
 // IsDone checks if the node has completed (success, failure, skipped, aborted, rejected, or partially succeeded).
@@ -136,6 +139,8 @@ func (s NodeStatus) String() string {
 		return "waiting"
 	case NodeRejected:
 		return "rejected"
+	case NodeOnHold:
+		return "on_hold"
 	default:
 		return "unknown"
 	}
