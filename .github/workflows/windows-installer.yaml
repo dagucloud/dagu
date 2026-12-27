@@ -6,7 +6,7 @@ name: Windows installer
 on:
   push:
     branches:
-      - main
+      - release/v2.x
     paths:
       - "scripts/installer.cmd"
       - "scripts/installer.iss"

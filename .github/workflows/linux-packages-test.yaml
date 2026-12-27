@@ -20,7 +20,7 @@ on:
       - .github/workflows/linux-packages-test.yaml
   push:
     branches:
-      - main
+      - release/v2.x
     paths:
       - scripts/ci/linux-package-repo.sh
       - scripts/packaging/linux/**

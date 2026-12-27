@@ -3,7 +3,7 @@ name: HelmChartCI
 on:
   push:
     branches:
-      - main
+      - release/v2.x
     paths:
       - "charts/dagu/Chart.yaml"
       - "charts/dagu/values.yaml"
@@ -105,19 +105,20 @@ jobs:
             exit 1
           fi
 
-      # The templates follow main and the default image is Chart.appVersion,
-      # so an older appVersion renders settings its image does not know.
-      - name: Require the latest Dagu release as appVersion
+      # The templates follow this branch and the default image is
+      # Chart.appVersion, so an older appVersion renders settings its image
+      # does not know. Releases of later major versions do not count.
+      - name: Require the latest Dagu v2 release as appVersion
         shell: bash
         run: |
           app_version="$(awk -F': ' '$1=="appVersion"{gsub(/"/,"",$2); print $2; exit}' charts/dagu/Chart.yaml)"
-          latest="$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed -n 1p || true)"
+          latest="$(git tag --list 'v*' --sort=-v:refname | grep -E '^v2\.[0-9]+\.[0-9]+$' | sed -n 1p || true)"
           if [[ -z "${latest}" ]]; then
-            echo "::error::No Dagu release tag found"
+            echo "::error::No Dagu v2 release tag found"
             exit 1
           fi
           if [[ "${app_version}" != "${latest#v}" ]]; then
-            echo "::error::charts/dagu/Chart.yaml appVersion is ${app_version}; set it to the latest Dagu release, ${latest#v}"
+            echo "::error::charts/dagu/Chart.yaml appVersion is ${app_version}; set it to the latest Dagu v2 release, ${latest#v}"
             exit 1
           fi
 

@@ -32,7 +32,7 @@ on:
       - .github/workflows/sandbox.yaml
   push:
     branches:
-      - main
+      - release/v2.x
     paths:
       - internal/sandbox/**
       - internal/ir/sandbox.go
