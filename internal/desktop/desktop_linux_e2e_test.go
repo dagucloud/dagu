@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jezek/xgb/xproto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -64,6 +65,34 @@ button = QPushButton("Add order"); form.addRow(button)
 button.clicked.connect(lambda: print("|".join([f.text() for f in fields] + [combo.currentText(), str(check.isChecked())]), flush=True))
 w.show(); app.exec()
 `,
+}
+
+// TestManyEvents checks that a display still answers after more events than
+// the X library holds. The server tells every client of each change of the
+// keyboard layout, and a character that the layout lacks takes two to type.
+func TestManyEvents(t *testing.T) {
+	if os.Getenv("DAGU_DESKTOP_E2E") != "1" {
+		t.Skip("set DAGU_DESKTOP_E2E=1 on an X display")
+	}
+	d, err := openDisplay()
+	require.NoError(t, err)
+	defer d.conn.Close()
+
+	for range 6000 {
+		xproto.ChangeKeyboardMapping(d.conn, 1, d.setup.MaxKeycode, 1, []xproto.Keysym{0})
+	}
+	answered := make(chan error, 1)
+	go func() {
+		_, _, err := d.Position()
+		answered <- err
+	}()
+
+	select {
+	case err := <-answered:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the display does not answer")
+	}
 }
 
 // TestLinuxForm fills a form in by its elements alone and reads what the

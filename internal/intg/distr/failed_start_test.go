@@ -172,7 +172,7 @@ steps:
 			require.Equal(t, ir.NodeFailed, failed.Nodes[1].Status)
 			wantNotify := ir.NodeSucceeded
 			if downstream {
-				wantNotify = ir.NodeFailed
+				wantNotify = ir.NodeAborted
 			}
 			require.Equal(t, wantNotify, failed.Nodes[2].Status)
 

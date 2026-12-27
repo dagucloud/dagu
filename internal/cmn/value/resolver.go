@@ -18,7 +18,6 @@ type Resolver struct {
 	static                      StaticScope
 	runtime                     RuntimeScope
 	notices                     ValueReferenceNoticeSink
-	disableCommandSubstitution  bool
 	rejectUnqualifiedItemFields bool
 }
 
@@ -41,13 +40,6 @@ func WithValueReferenceNotices(sink ValueReferenceNoticeSink) ResolverOption {
 	}
 }
 
-// WithoutCommandSubstitution prevents resolver policies from executing command substitutions.
-func WithoutCommandSubstitution() ResolverOption {
-	return func(r *Resolver) {
-		r.disableCommandSubstitution = true
-	}
-}
-
 // RejectUnqualifiedItemFields makes resolution fail when a field resolved with
 // foreach item scope contains ${<as>.<field>}, the current item's field
 // written without the foreach namespace, and nothing else resolves it.
@@ -60,6 +52,17 @@ func RejectUnqualifiedItemFields() ResolverOption {
 // String resolves raw according to field.
 func (r Resolver) String(ctx context.Context, raw string, field Field) (string, error) {
 	return r.resolveString(ctx, raw, field)
+}
+
+// ReportNotices reports a notice for each value reference in raw that the
+// resolver's scopes leave unresolved for field. It resolves nothing: no value
+// is expanded and no command runs.
+func (r Resolver) ReportNotices(ctx context.Context, raw string, field Field) {
+	if raw == "" || r.notices == nil || !policyForField(field).strict {
+		return
+	}
+	r = r.forField(field)
+	_, _, _ = resolveBindings(r.withRuntimeEnv(ctx), raw, r.bindingScope(), field, r.notices)
 }
 
 // ResolveRef resolves an exact scoped reference to a non-empty string.
@@ -118,14 +121,10 @@ func (r Resolver) Object(ctx context.Context, obj any, field Field) (any, error)
 			return resolveEntries(ctx, r, entries, field)
 		}
 	}
-	policy := policyForField(field)
 	ctx = r.withRuntimeEnv(ctx)
 	v := reflect.ValueOf(obj)
 
 	transform := func(ctx context.Context, s string) (string, error) {
-		if policy.object == objectEvalPipeline {
-			return evalStringValue(ctx, s, buildOptions(r.optionsFor(policy)))
-		}
 		return r.resolveString(ctx, s, field)
 	}
 
@@ -188,7 +187,13 @@ func (r Resolver) resolveString(ctx context.Context, raw string, field Field) (s
 			ctx = context.WithValue(ctx, protectedReferencesKey{}, protected)
 		}
 	}
-	evaluated, err := evalString(ctx, resolved, r.optionsFor(policy)...)
+	var evaluated string
+	var err error
+	if policy.object == objectEvalPipeline {
+		evaluated, err = evalStringValue(ctx, resolved, buildOptions(r.optionsFor(policy)))
+	} else {
+		evaluated, err = evalString(ctx, resolved, r.optionsFor(policy)...)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -278,9 +283,6 @@ func (r Resolver) optionsFor(policy resolverPolicy) []option {
 		opts = append(opts, withStepMap(r.runtime.Steps))
 	}
 	opts = append(opts, policy.options...)
-	if r.disableCommandSubstitution {
-		opts = append(opts, withoutSubstitute(), withoutShellCommandSubstitution())
-	}
 	return opts
 }
 
@@ -351,7 +353,7 @@ func policyForKind(field Field) resolverPolicy {
 	case fieldDotenvPath:
 		return resolverPolicy{strict: true, options: []option{withOSExpansion(), withoutSubstitute()}}
 	case fieldHostConfigObject:
-		return resolverPolicy{object: objectEvalPipeline, envVariables: envVariablesUser, options: []option{withoutSubstitute()}}
+		return resolverPolicy{strict: true, object: objectEvalPipeline, envVariables: envVariablesUser, options: []option{withoutSubstitute()}}
 	case fieldLogPath:
 		return resolverPolicy{options: []option{withOSExpansion(), withoutSubstitute()}}
 	case fieldServerBasePath, fieldCoordinatorArtifactBaseDir:
@@ -371,7 +373,13 @@ func policyForKind(field Field) resolverPolicy {
 	case fieldDirectCommand:
 		return resolverPolicy{strict: true, options: append(directCommandBaseOptions(field.command), commandPolicyOptions(field.command)...)}
 	case fieldConditionCommand:
-		return resolverPolicy{strict: true, options: append(conditionCommandBaseOptions(field.command), commandPolicyOptions(field.command)...)}
+		options := append(conditionCommandBaseOptions(field.command), commandPolicyOptions(field.command)...)
+		if commandDefersShellVars(field.command) {
+			// A condition must not decide on a masked value, also when the
+			// shell is the one that reads it.
+			options = append(options, onlyReplaceVars(), withDeferredReadTracking())
+		}
+		return resolverPolicy{strict: true, options: options}
 	case fieldCommandScript:
 		options := append([]option{withoutSubstitute()}, commandPolicyOptions(field.command)...)
 		if commandDefersShellVars(field.command) {

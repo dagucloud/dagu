@@ -655,6 +655,41 @@ func TestEvalConditions_CommandFormExpandsHomeRelativeScopeVars(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// The shell reads a plain variable of a command check from its environment, so
+// shell syntax in the value is data and never runs.
+func TestEvalConditions_CommandDoesNotExecuteVariableValues(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("uses POSIX command snippets")
+	}
+
+	marker := filepath.Join(t.TempDir(), "ran")
+	payload := fmt.Sprintf("a\" b; touch %[1]s; $(touch %[1]s) `touch %[1]s`", marker)
+
+	for _, source := range []cmnvalue.EnvSource{
+		cmnvalue.EnvSourceParam,
+		cmnvalue.EnvSourceStepEnv,
+		cmnvalue.EnvSourceOutput,
+		cmnvalue.EnvSourceSecret,
+	} {
+		t.Run(string(source), func(t *testing.T) {
+			ctx := newTestContext()
+			env := runtime.GetEnv(ctx)
+			env.Scope = env.Scope.WithEntry("PAYLOAD", payload, source)
+			ctx = runtime.WithEnv(ctx, env)
+
+			for _, command := range []string{
+				`test "$PAYLOAD" = '` + payload + `'`,
+				`test "${PAYLOAD}" = '` + payload + `'`,
+				"echo $PAYLOAD",
+				"echo ${PAYLOAD}",
+			} {
+				require.NoError(t, evalConditions(ctx, []string{"sh"}, []*ir.Condition{{Condition: command}}), command)
+				require.NoFileExists(t, marker, command)
+			}
+		})
+	}
+}
+
 // A command check interrupted by workflow abort or timeout is an evaluation
 // error, not a not-met condition, so the owning DAG or step follows the abort
 // or timeout outcome instead of skipping.

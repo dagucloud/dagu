@@ -30,6 +30,31 @@ import (
 
 var _ CacheStore = (*mockCacheStore)(nil)
 
+// fakeDaguEnv makes the test binary act as a dagu whose "version" prints
+// the value of the variable.
+const fakeDaguEnv = "DAGU_UPGRADE_TEST_VERSION"
+
+func TestMain(m *testing.M) {
+	if version, ok := os.LookupEnv(fakeDaguEnv); ok {
+		fmt.Println("dagu version", version)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// fakeDagu returns the content of a dagu binary whose "version" prints
+// version. It is the test binary, which TestMain turns into that dagu, as
+// Windows runs no script as dagu.exe.
+func fakeDagu(t *testing.T, version string) string {
+	t.Helper()
+	t.Setenv(fakeDaguEnv, version)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	content, err := os.ReadFile(exe)
+	require.NoError(t, err)
+	return string(content)
+}
+
 func testBinaryName(base string) string {
 	if runtime.GOOS == "windows" {
 		return base + ".exe"
@@ -505,6 +530,22 @@ func TestDetectInstallMethodInKubernetes(t *testing.T) {
 	t.Setenv("KUBERNETES_SERVICE_HOST", "10.96.0.1")
 
 	require.Equal(t, InstallMethodContainer, DetectInstallMethod())
+}
+
+// Without the variable of Kubernetes, a marker file that Docker or Podman
+// puts in each container tells a container: any of the two that Spec 108
+// names. The test points the markers at files of its own.
+func TestRunningInContainerMarkers(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	require.Equal(t, []string{"/.dockerenv", "/run/.containerenv"}, containerMarkerFiles)
+
+	defaults := containerMarkerFiles
+	t.Cleanup(func() { containerMarkerFiles = defaults })
+	podman := filepath.Join(t.TempDir(), ".containerenv")
+	containerMarkerFiles = []string{filepath.Join(t.TempDir(), ".dockerenv"), podman}
+	require.False(t, RunningInContainer())
+	require.NoError(t, os.WriteFile(podman, nil, 0o600))
+	require.True(t, RunningInContainer())
 }
 
 // An install-owner marker next to the executable decides the install method
@@ -1094,15 +1135,17 @@ func TestInstall(t *testing.T) {
 		t.Fatalf("Failed to create old binary: %v", err)
 	}
 
+	newBinary := fakeDagu(t, "1.30.3")
 	createTestTarGz(t, archivePath, map[string]string{
-		binaryName: "#!/bin/sh\necho new",
+		binaryName: newBinary,
 	})
 
 	ctx := context.Background()
 	result, err := Install(ctx, InstallOptions{
-		ArchivePath:  archivePath,
-		TargetPath:   targetPath,
-		CreateBackup: true,
+		ArchivePath:     archivePath,
+		TargetPath:      targetPath,
+		CreateBackup:    true,
+		ExpectedVersion: "v1.30.3",
 	})
 	if err != nil {
 		t.Fatalf("Install() error: %v", err)
@@ -1122,8 +1165,8 @@ func TestInstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to read installed binary: %v", err)
 	}
-	if string(content) != "#!/bin/sh\necho new" {
-		t.Errorf("Install() binary content mismatch, got %q", string(content))
+	if string(content) != newBinary {
+		t.Error("Install() did not install the binary of the archive")
 	}
 }
 
@@ -1134,14 +1177,15 @@ func TestInstallWithoutBackup(t *testing.T) {
 	targetPath := filepath.Join(tmpDir, binaryName)
 
 	createTestTarGz(t, archivePath, map[string]string{
-		binaryName: "#!/bin/sh\necho test",
+		binaryName: fakeDagu(t, "1.30.3"),
 	})
 
 	ctx := context.Background()
 	result, err := Install(ctx, InstallOptions{
-		ArchivePath:  archivePath,
-		TargetPath:   targetPath,
-		CreateBackup: false,
+		ArchivePath:     archivePath,
+		TargetPath:      targetPath,
+		CreateBackup:    false,
+		ExpectedVersion: "v1.30.3",
 	})
 	if err != nil {
 		t.Fatalf("Install() error: %v", err)
@@ -1733,38 +1777,13 @@ func TestGetExecutablePath(t *testing.T) {
 	}
 }
 
-func TestReplaceUnixBinary(t *testing.T) {
-	tmpDir := t.TempDir()
-	srcPath := filepath.Join(tmpDir, "source")
-	targetPath := filepath.Join(tmpDir, "target")
-
-	if err := os.WriteFile(srcPath, []byte("new binary"), 0755); err != nil {
-		t.Fatalf("Failed to create source: %v", err)
-	}
-	if err := os.WriteFile(targetPath, []byte("old binary"), 0644); err != nil {
-		t.Fatalf("Failed to create target: %v", err)
-	}
-
-	if err := replaceUnixBinary(srcPath, targetPath, 0755); err != nil {
-		t.Fatalf("replaceUnixBinary() error: %v", err)
-	}
-
-	content, err := os.ReadFile(targetPath)
-	if err != nil {
-		t.Fatalf("Failed to read target: %v", err)
-	}
-	if string(content) != "new binary" {
-		t.Error("replaceUnixBinary() did not replace content")
-	}
-
-	assertPermsIfSupported(t, targetPath, 0755)
-}
-
-func TestReplaceBinary(t *testing.T) {
+// TestStageBinary checks that the new binary is staged beside the target,
+// with its extension and mode.
+func TestStageBinary(t *testing.T) {
 	t.Run("existing target", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		srcPath := filepath.Join(tmpDir, "source")
-		targetPath := filepath.Join(tmpDir, "target")
+		targetPath := filepath.Join(tmpDir, "target.exe")
 
 		if err := os.WriteFile(srcPath, []byte("new binary"), 0755); err != nil {
 			t.Fatalf("Failed to create source: %v", err)
@@ -1773,19 +1792,22 @@ func TestReplaceBinary(t *testing.T) {
 			t.Fatalf("Failed to create target: %v", err)
 		}
 
-		if err := replaceBinary(srcPath, targetPath); err != nil {
-			t.Fatalf("replaceBinary() error: %v", err)
+		staged, err := stageBinary(srcPath, targetPath)
+		if err != nil {
+			t.Fatalf("stageBinary() error: %v", err)
 		}
 
-		content, err := os.ReadFile(targetPath)
+		assert.Equal(t, tmpDir, filepath.Dir(staged))
+		assert.Equal(t, ".exe", filepath.Ext(staged))
+		content, err := os.ReadFile(staged)
 		if err != nil {
-			t.Fatalf("Failed to read target: %v", err)
+			t.Fatalf("Failed to read staged binary: %v", err)
 		}
 		if string(content) != "new binary" {
-			t.Error("replaceBinary() did not replace content")
+			t.Error("stageBinary() did not copy content")
 		}
 
-		assertPermsIfSupported(t, targetPath, 0700)
+		assertPermsIfSupported(t, staged, 0700)
 	})
 
 	t.Run("new target", func(t *testing.T) {
@@ -1797,11 +1819,12 @@ func TestReplaceBinary(t *testing.T) {
 			t.Fatalf("Failed to create source: %v", err)
 		}
 
-		if err := replaceBinary(srcPath, targetPath); err != nil {
-			t.Fatalf("replaceBinary() error: %v", err)
+		staged, err := stageBinary(srcPath, targetPath)
+		if err != nil {
+			t.Fatalf("stageBinary() error: %v", err)
 		}
 
-		assertPermsIfSupported(t, targetPath, 0755)
+		assertPermsIfSupported(t, staged, 0755)
 	})
 }
 
@@ -2009,7 +2032,7 @@ func TestInstallBackupTimestamp(t *testing.T) {
 	}
 
 	createTestTarGz(t, archivePath, map[string]string{
-		binaryName: "#!/bin/sh\necho new",
+		binaryName: fakeDagu(t, "1.30.3"),
 	})
 
 	// Create an existing .bak file
@@ -2020,9 +2043,10 @@ func TestInstallBackupTimestamp(t *testing.T) {
 
 	ctx := context.Background()
 	result, err := Install(ctx, InstallOptions{
-		ArchivePath:  archivePath,
-		TargetPath:   targetPath,
-		CreateBackup: true,
+		ArchivePath:     archivePath,
+		TargetPath:      targetPath,
+		CreateBackup:    true,
+		ExpectedVersion: "v1.30.3",
 	})
 	if err != nil {
 		t.Fatalf("Install() error: %v", err)
@@ -2053,17 +2077,17 @@ func TestInstallBackupTimestamp(t *testing.T) {
 
 func TestReplaceWindowsBinary(t *testing.T) {
 	tmpDir := t.TempDir()
-	srcPath := filepath.Join(tmpDir, "source")
+	stagedPath := filepath.Join(tmpDir, "staged")
 	targetPath := filepath.Join(tmpDir, "target")
 
-	if err := os.WriteFile(srcPath, []byte("new binary"), 0755); err != nil {
-		t.Fatalf("Failed to create source: %v", err)
+	if err := os.WriteFile(stagedPath, []byte("new binary"), 0755); err != nil {
+		t.Fatalf("Failed to create staged binary: %v", err)
 	}
 	if err := os.WriteFile(targetPath, []byte("old binary"), 0644); err != nil {
 		t.Fatalf("Failed to create target: %v", err)
 	}
 
-	if err := replaceWindowsBinary(srcPath, targetPath, 0755); err != nil {
+	if err := replaceWindowsBinary(stagedPath, targetPath); err != nil {
 		t.Fatalf("replaceWindowsBinary() error: %v", err)
 	}
 
@@ -2074,8 +2098,6 @@ func TestReplaceWindowsBinary(t *testing.T) {
 	if string(content) != "new binary" {
 		t.Error("replaceWindowsBinary() did not replace content")
 	}
-
-	assertPermsIfSupported(t, targetPath, 0755)
 
 	// .old should have been cleaned up
 	if _, err := os.Stat(targetPath + ".old"); !os.IsNotExist(err) {

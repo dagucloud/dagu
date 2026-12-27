@@ -216,6 +216,26 @@ describe('compact cards', () => {
     );
   });
 
+  // The card has no room for the badge.
+  it('names a hold in the tooltip', () => {
+    const node = makeNode({
+      run: {
+        status: NodeStatus.NotStarted,
+        statusLabel: 'not_started',
+        retryCount: 0,
+        doneCount: 0,
+        hold: { by: 'alice', at: '2026-12-25T00:00:00Z' },
+      },
+    });
+    const { getByTestId } = renderIn(
+      <StepNode {...nodeProps(node)} />,
+      compact
+    );
+    expect(getByTestId('ve-canvas-node-steps[0]').title).toContain(
+      'Hold set by alice'
+    );
+  });
+
   it('shows only the icon in the card of a handler and of a router', () => {
     const handler = renderIn(
       <HandlerNode

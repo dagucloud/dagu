@@ -2092,16 +2092,16 @@ func TestWritesWaitForPathPull(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "new", status.PendingPath)
 	_, err = svc.Publish(env.ctx, "kept", "", false)
-	require.ErrorIs(t, err, gitsync.ErrPathPullPending)
+	require.ErrorIs(t, err, gitsync.ErrPullPending)
 	assert.EqualError(t, err, `the sync path changed to "new" and no pull of it has finished; pull, then retry`)
-	require.ErrorIs(t, svc.Delete(env.ctx, "kept", "", false), gitsync.ErrPathPullPending)
-	require.ErrorIs(t, moveError(svc.Move(env.ctx, "kept", "moved", "", false)), gitsync.ErrPathPullPending)
+	require.ErrorIs(t, svc.Delete(env.ctx, "kept", "", false), gitsync.ErrPullPending)
+	require.ErrorIs(t, moveError(svc.Move(env.ctx, "kept", "moved", "", false)), gitsync.ErrPullPending)
 	// The item still lies under "old", so "new" cannot be handed over.
 	_, err = svc.Release(env.ctx, []string{"new"}, func() error {
 		t.Error("commit ran while the path waits for a pull")
 		return nil
 	})
-	require.ErrorIs(t, err, gitsync.ErrPathPullPending)
+	require.ErrorIs(t, err, gitsync.ErrPullPending)
 	assert.FileExists(t, filepath.Join(env.dagsDir, "kept.yaml"))
 
 	require.NoError(t, svc.Start(env.ctx))
@@ -2167,39 +2167,130 @@ func TestPathChangeIntoExcludedPath(t *testing.T) {
 	assert.Nil(t, status.LastError)
 }
 
-// A publish before any pull records the path its item was synced at, so a
-// later change of path still waits for a pull of the new one.
-func TestPublishBeforePullRecordsPath(t *testing.T) {
+// A write to a state that names no path, as an earlier version saved it,
+// records the path it synced, so a later change of path is seen.
+func TestPublishRecordsPath(t *testing.T) {
 	t.Parallel()
 
-	env := newPullExternalPushTest(t, []pullExternalTestFile{
-		{path: "new/etl.yaml", content: "steps: [remote]\n"},
-	})
+	env := newPullExternalPushTestAt(t, "old", []pullExternalTestFile{{path: "old/etl.yaml", content: "steps: []\n"}})
 	cfg, err := env.svc.GetConfig(env.ctx)
 	require.NoError(t, err)
-	withPath := func(path string) *gitsync.Config {
+	service := func(path string) gitsync.Service {
 		copied := *cfg
 		copied.Path = path
-		return &copied
+		return gitsync.NewService(&copied, env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir)
 	}
-	// A sync of its own that has a clone and has never pulled.
-	root := t.TempDir()
-	dataDir, dagsDir := filepath.Join(root, "data"), filepath.Join(root, "dags")
-	clonePullExternalTestRepo(env.ctx, t, dataDir, cfg.Repository)
-	require.NoError(t, os.MkdirAll(dagsDir, 0750))
-	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "etl.yaml"), []byte("steps: [local]\n"), 0600))
-	old := gitsync.NewService(withPath("old"), dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir)
+	removeStatePath(t, env.dataDir, "old")
+	require.NoError(t, os.WriteFile(filepath.Join(env.dagsDir, "etl.yaml"), []byte("steps: [edited]\n"), 0600))
+	old := service("old")
 	_, err = old.GetStatus(env.ctx)
 	require.NoError(t, err)
 	_, err = old.Publish(env.ctx, "etl", "", false)
 	require.NoError(t, err)
 
-	svc := gitsync.NewService(withPath("new"), dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir)
+	svc := service("new")
 	status, err := svc.GetStatus(env.ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "new", status.PendingPath)
 	_, err = svc.Publish(env.ctx, "etl", "", false)
-	require.ErrorIs(t, err, gitsync.ErrPathPullPending)
+	require.ErrorIs(t, err, gitsync.ErrPullPending)
+}
+
+// A pull follows a branch whose history was rewritten, which leaves the
+// clone's commit out.
+func TestPullFollowsRewrittenBranch(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}})
+	rewrittenPath := filepath.Join(t.TempDir(), "rewritten")
+	rewritten := initPullExternalTestRepo(t, rewrittenPath)
+	want := commitPullExternalTestFile(t, rewritten, rewrittenPath, "etl.yaml", "steps: [rewritten]\n", "rewrite")
+	cfg, err := env.svc.GetConfig(env.ctx)
+	require.NoError(t, err)
+	_, err = rewritten.CreateRemote(&gitconfig.RemoteConfig{Name: "upstream", URLs: []string{cfg.Repository}})
+	require.NoError(t, err)
+	require.NoError(t, rewritten.Push(&git.PushOptions{
+		RemoteName: "upstream",
+		RefSpecs:   []gitconfig.RefSpec{"+refs/heads/main:refs/heads/main"},
+	}))
+
+	_, err = env.svc.Pull(env.ctx)
+
+	require.NoError(t, err)
+	assertPullExternalCloneAt(t, env.dataDir, want)
+	assert.Equal(t, "steps: [rewritten]\n", readPullExternalTestFile(t, filepath.Join(env.dagsDir, "etl.yaml")))
+}
+
+// A branch that held both Wiki folders fails the pull of that commit alone.
+func TestPullAfterBothWikiFolders(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "wiki/home.md", content: "# Home\n"}})
+	push := func() {
+		require.NoError(t, env.seedRepo.Push(&git.PushOptions{
+			RemoteName: "upstream",
+			RefSpecs:   []gitconfig.RefSpec{"refs/heads/main:refs/heads/main"},
+		}))
+	}
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "docs/home.md", "# Home\n", "add docs")
+	push()
+	_, err := env.svc.Pull(env.ctx)
+	require.ErrorContains(t, err, "Wiki directories")
+	removePullExternalTestFile(t, env.seedRepo, "docs/home.md", "remove docs")
+	push()
+
+	_, err = env.svc.Pull(env.ctx)
+
+	require.NoError(t, err)
+}
+
+// A pull into a new clone keeps a pending deletion, which a discard still
+// undoes: the new clone may lack the commit that the item was synced at.
+func TestDiscardDeletionAfterNewClone(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "etl.yaml", content: "steps: []\n"},
+		{path: "kept.yaml", content: "steps: []\n"},
+	})
+	dagPath := filepath.Join(env.dagsDir, "etl.yaml")
+	require.NoError(t, os.Remove(dagPath))
+	env.advanceRemote(t)
+	require.NoError(t, os.RemoveAll(filepath.Join(env.dataDir, "gitsync", "repo")))
+	_, err := env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+	require.NoFileExists(t, dagPath)
+
+	require.NoError(t, env.svc.Discard(env.ctx, "etl"))
+
+	assert.Equal(t, "steps: []\n", readPullExternalTestFile(t, dagPath))
+}
+
+// A file never synced has no base, so its conflict offers none to merge
+// with: the remote's version as the base would drop the remote's lines.
+func TestConflictOfUnsyncedDAGHasNoBase(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "etl.yaml", content: "steps: [remote]\n"}})
+	cfg, err := env.svc.GetConfig(env.ctx)
+	require.NoError(t, err)
+	dagsDir := filepath.Join(t.TempDir(), "dags")
+	require.NoError(t, os.MkdirAll(dagsDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "etl.yaml"), []byte("steps: [local]\n"), 0o600))
+	svc := gitsync.NewService(cfg, dagsDir, filepath.Join(dagsDir, "wiki"), "", filepath.Join(t.TempDir(), "data"))
+	// A pull that finds the remote unchanged changes nothing of that.
+	for range 2 {
+		result, err := svc.Pull(env.ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{"etl"}, result.Conflicts)
+
+		diff, err := svc.GetSyncItemDiff(env.ctx, "etl")
+
+		require.NoError(t, err)
+		assert.True(t, diff.Conflict)
+		assert.Equal(t, "steps: [remote]\n", diff.RemoteContent)
+		assert.Nil(t, diff.BaseContent)
+	}
 }
 
 // A process stopped right after a handoff's commit, before it removed the

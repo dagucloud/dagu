@@ -55,9 +55,11 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   isMap,
+  isNode,
   isScalar,
   isSeq,
   parseAllDocuments,
+  visit,
   type Document,
   type YAMLMap,
 } from 'yaml';
@@ -196,6 +198,21 @@ function probeProblems(
   return problems;
 }
 
+/** Whether node, or a node inside it, sets an anchor. */
+function setsAnchor(node: unknown): boolean {
+  if (!isNode(node)) return false;
+  let found = false;
+  visit(node, {
+    Node(_, inner) {
+      if (inner.anchor) {
+        found = true;
+        return visit.BREAK;
+      }
+    },
+  });
+  return found;
+}
+
 /**
  * Extra probes on the first step entry: change the first scalar value, delete
  * the last key, and add then remove a step. The edits must stay inside the
@@ -246,7 +263,8 @@ function editProbeProblems(text: string, doc: Document): string[] {
   }
   const last = entry.items[entry.items.length - 1];
   const lastKey = (last?.key as { value?: unknown } | undefined)?.value;
-  if (typeof lastKey === 'string') {
+  // Without its anchor an alias is invalid YAML, which the editor refuses.
+  if (typeof lastKey === 'string' && !setsAnchor(last?.value)) {
     check(
       'delete key',
       editDocumentDetailed(text, (d) => {

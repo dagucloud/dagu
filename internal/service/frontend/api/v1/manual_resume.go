@@ -14,9 +14,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/humantask"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/rerun"
 )
 
 const manualResumeTimeout = 30 * time.Second
@@ -80,7 +80,7 @@ func (a *API) ResumeDAGRun(ctx context.Context, request api.ResumeDAGRunRequestO
 }
 
 func approvalResumePending(status *ir.DAGRunStatus) bool {
-	return hasRootApproval(status) && status.Status == ir.Waiting && humantask.ApprovalResumeReady(status)
+	return hasRootApproval(status) && status.Status == ir.Waiting && rerun.CanContinue(status)
 }
 
 func hasRootApproval(status *ir.DAGRunStatus) bool {

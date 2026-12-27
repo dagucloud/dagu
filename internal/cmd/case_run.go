@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/rerun"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
@@ -38,7 +40,7 @@ type caseOptions struct {
 	// keep leaves the case directory in place when the case is closed.
 	keep bool
 	// secrets holds the test value of each DAG secret by name, and of each
-	// SSH credential secret ref by ref. No secret provider or store is
+	// credential secret ref by ref. No secret provider or store is
 	// called. A case with a real step needs a value for every one of them,
 	// and a case without one fills in placeholders (see caseSecrets).
 	secrets map[string]string
@@ -105,6 +107,10 @@ type testCase struct {
 	// host holds the values the run took from the host, set when the run
 	// ends.
 	host hostValues
+	// secrets lists the values that the secrets of the case resolve to, each
+	// as written and as a regular expression quotes it, set when the run
+	// starts. The report masks them.
+	secrets []string
 }
 
 // openCase creates a case directory and the stores rooted in it. The case
@@ -148,6 +154,9 @@ func (c *testCase) run(dag *ir.DAG) (*ir.DAGRunStatus, error) {
 	secrets, err := caseSecrets(dag, c.opts.secrets, c.hasRealSteps())
 	if err != nil {
 		return nil, err
+	}
+	for _, value := range secrets {
+		c.secrets = append(c.secrets, value, regexp.QuoteMeta(value))
 	}
 	trigger, err := caseTrigger(c.opts.trigger)
 	if err != nil {
@@ -471,36 +480,28 @@ func (c *testCase) completeHumanTask(status *ir.DAGRunStatus, node *ir.Node, rev
 // and reject endpoints do. An approval that lets the run make progress
 // accepts its resume, as the approve endpoint does for a DAG outside a queue.
 func (c *testCase) settleApproval(dag *ir.DAG, status *ir.DAGRunStatus, node *ir.Node, review *stepmock.Review) error {
+	by, byID := localOSSubject(user.Current)
+	decision := dagrun.Decision{Outcome: dagrun.OutcomeApproved, ActorID: byID}
 	reject := review != nil && review.Reject
-	var inputs map[string]string
-	if !reject {
+	if reject {
+		decision.Outcome = dagrun.OutcomeRejected
+	} else if review != nil {
 		var err error
-		if review != nil {
-			inputs, err = approvalInputs(review.Values)
-		}
-		if err == nil {
-			err = dagrun.CheckRequiredInputs(node.Step.Approval.Required, inputs)
-		}
-		if err != nil {
+		if decision.Inputs, err = approvalInputs(review.Values); err != nil {
 			return err
 		}
 	}
+	cmd, err := dagrun.NewDecisionCommand(dagrun.Target{Step: node.Step.Name, Iteration: node.ApprovalIteration}, decision, by, time.Now())
+	if err != nil {
+		return err
+	}
 
 	ctx := c.ctx
-	by, byID := localOSSubject(user.Current)
 	repository := ctx.Persistence.DAGRunRepository
 	updated, swapped, err := repository.CompareAndSwapLatestAttemptStatus(ctx, status.DAGRun(), status.AttemptID, ir.Waiting,
 		func(latest *ir.DAGRunStatus) error {
-			idx := slices.IndexFunc(latest.Nodes, func(n *ir.Node) bool { return n != nil && n.Step.Name == node.Step.Name })
-			if idx < 0 || latest.Nodes[idx].Status != ir.NodeWaiting {
-				return fmt.Errorf("step %s is not waiting for approval", node.Step.Name)
-			}
-			if reject {
-				dagrun.RejectStep(latest, latest.Nodes[idx], nil, by, byID)
-			} else {
-				dagrun.ApproveStep(latest.Nodes[idx], inputs, by, byID)
-			}
-			return nil
+			_, err := cmd.Decide(latest)
+			return err
 		}, persis.DAGRunCompareAndSwapOptions{})
 	if err != nil {
 		return err
@@ -508,7 +509,7 @@ func (c *testCase) settleApproval(dag *ir.DAG, status *ir.DAGRunStatus, node *ir
 	if !swapped {
 		return errors.New("the dag-run changed before the step could be settled")
 	}
-	if reject || !humantask.ApprovalResumeReady(updated) {
+	if reject || !rerun.CanContinue(updated) {
 		return nil
 	}
 	_, err = queue.PrepareRetry(ctx, repository, dag, updated, queue.EnqueueRetryOptions{
@@ -641,9 +642,9 @@ func caseDAG(dag *ir.DAG) *ir.DAG {
 
 // caseSecrets returns the values the secrets of a case resolve from, in
 // place of their providers. A case with a real step needs a test value for
-// every DAG secret and SSH credential ref, since the real step may read any
+// every DAG secret and credential ref, since the real step may read any
 // of them. In a case without one, a DAG secret without a test value
-// resolves to the placeholder <secret:NAME>, masked as a value is. An SSH
+// resolves to the placeholder <secret:NAME>, masked as a value is. A
 // credential ref takes no placeholder, since a run without a real step does
 // not resolve it (agent.TestSideEffects).
 func caseSecrets(dag *ir.DAG, values map[string]string, hasRealSteps bool) (map[string]string, error) {
@@ -663,7 +664,7 @@ func caseSecrets(dag *ir.DAG, values map[string]string, hasRealSteps bool) (map[
 	return resolved, nil
 }
 
-// checkCaseSecrets requires a test value for every DAG secret and SSH
+// checkCaseSecrets requires a test value for every DAG secret and
 // credential ref.
 func checkCaseSecrets(dag *ir.DAG, values map[string]string) error {
 	var missing []string

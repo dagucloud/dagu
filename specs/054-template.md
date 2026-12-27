@@ -1,15 +1,4 @@
-# Spec: Template Action
-
-## Status
-
-Partially implemented.
-
-Conformance covers inline and referenced templates, data resolution, stdout
-and file output, and representative validation/render errors. Function
-permutations and filesystem failure cases belong in executor tests.
-
-This spec defines conformance behavior for the built-in `template.render`
-action.
+# Spec 054: Template Action
 
 ## Scope
 
@@ -39,7 +28,7 @@ This spec does not define:
 
 - the full template function catalog
 - the value-reference syntax itself (`${env.NAME}`, `${steps.*.outputs.*}`,
-  and so on) -- see [Spec 007: Value Resolution Steps](007-value-resolution-steps.md)
+  and so on) -- see [Spec 007](007-value-resolution-steps.md)
 - direct `type: template` authoring
 
 ## Goal
@@ -140,8 +129,7 @@ failures fail the step.
 
 ## Related Specs
 
-- Value resolution and reference syntax: [Spec 007: Value Resolution
-  Steps](007-value-resolution-steps.md)
+- Value resolution and reference syntax: [Spec 007](007-value-resolution-steps.md)
 - Step run scripts, for contrast with template's no-substitution
   behavior: [Spec 015: Step Run Script](015-step-run-script.md)
 

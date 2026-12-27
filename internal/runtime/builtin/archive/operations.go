@@ -5,6 +5,7 @@ package archive
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"context"
 	"errors"
 	"fmt"
@@ -128,7 +129,7 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 		default:
 		}
 
-		rel, sanitizeErr := sanitizeArchivePath(file.NameInArchive, e.cfg.StripComponents, preservePaths)
+		entry, rel, sanitizeErr := sanitizeArchivePath(file.NameInArchive, e.cfg.StripComponents, preservePaths)
 		if sanitizeErr != nil {
 			return sanitizeErr
 		}
@@ -141,8 +142,7 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 			return nil
 		}
 
-		slashed := filepath.ToSlash(rel)
-		if !matchesFilters(slashed, e.cfg.Include, e.cfg.Exclude) {
+		if !matchesFilters(entry, e.cfg.Include, e.cfg.Exclude) {
 			res.FilesSkipped++
 			return nil
 		}
@@ -268,7 +268,7 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 // TAR hard-link targets are archive-root-relative, not relative to the link's
 // directory. Apply the same path options to the target as to entry names.
 func (e *executorImpl) extractHardlink(root *os.Root, name, linkname string) error {
-	target, err := sanitizeArchivePath(linkname, e.cfg.StripComponents, e.cfg.PreservePaths)
+	_, target, err := sanitizeArchivePath(linkname, e.cfg.StripComponents, e.cfg.PreservePaths)
 	if err != nil {
 		return fmt.Errorf("%w: invalid hard link target %q", ErrCorrupted, linkname)
 	}
@@ -418,10 +418,29 @@ func (e *executorImpl) writeArchive(ctx context.Context, format archives.Format,
 		return wrapError(ErrCreate, fmt.Errorf("format %T cannot create archives", format))
 	}
 
-	if err := archiver.Archive(ctx, outFile, files); err != nil {
+	out := &errWriter{w: outFile}
+	if err := archiver.Archive(ctx, out, files); err != nil {
 		return wrapError(ErrCreate, err)
 	}
+	if out.err != nil {
+		return wrapError(ErrDestination, out.err)
+	}
 	return nil
+}
+
+// errWriter keeps the first write error, which archivers drop when they
+// flush the archive while closing their writer.
+type errWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (w *errWriter) Write(p []byte) (int, error) {
+	n, err := w.w.Write(p)
+	if err != nil && w.err == nil {
+		w.err = err
+	}
+	return n, err
 }
 
 func (e *executorImpl) runList(ctx context.Context) error {
@@ -678,7 +697,7 @@ func extensionToFormat(path string) string {
 func formatFromString(name string, compressionLevel int) (archives.Format, error) {
 	switch strings.ToLower(name) {
 	case "zip":
-		return archives.Zip{}, nil
+		return zipWithLevel(compressionLevel), nil
 	case "tar":
 		return archives.Tar{}, nil
 	case "tar.gz", "tgz":
@@ -722,6 +741,16 @@ func formatFromString(name string, compressionLevel int) (archives.Format, error
 	default:
 		return nil, fmt.Errorf("unknown format %q", name)
 	}
+}
+
+// zipWithLevel compresses with Deflate, because the zero value of archives.Zip
+// stores files as they are. Level 0 asks for that; the library takes no other
+// level for zip.
+func zipWithLevel(level int) archives.Zip {
+	if level == 0 {
+		return archives.Zip{Compression: zip.Store}
+	}
+	return archives.Zip{Compression: zip.Deflate}
 }
 
 func gzWithLevel(level int) archives.Gz {

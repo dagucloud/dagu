@@ -155,3 +155,47 @@ func TestSSHConfigSecretRefs(t *testing.T) {
 		})
 	}
 }
+
+func TestParseVsockHost(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		host      string
+		wantCID   uint32
+		wantVsock bool
+		wantErr   bool
+	}{
+		{host: "vsock/0", wantCID: 0, wantVsock: true},
+		{host: "vsock/1", wantCID: 1, wantVsock: true},
+		{host: "vsock/2", wantCID: 2, wantVsock: true},
+		{host: "vsock/3", wantCID: 3, wantVsock: true},
+		{host: "vsock/4294967294", wantCID: 4294967294, wantVsock: true},
+		{host: "web01.example.com"},
+		{host: "192.0.2.10"},
+		{host: "vsock"},
+		{host: "VSOCK/3"},
+		{host: "vsock/", wantVsock: true, wantErr: true},
+		{host: "vsock/guest", wantVsock: true, wantErr: true},
+		{host: "vsock/-3", wantVsock: true, wantErr: true},
+		{host: "vsock/+3", wantVsock: true, wantErr: true},
+		{host: "vsock/00", wantVsock: true, wantErr: true},
+		{host: "vsock/03", wantVsock: true, wantErr: true},
+		{host: "vsock/ 3", wantVsock: true, wantErr: true},
+		{host: "vsock/3 ", wantVsock: true, wantErr: true},
+		{host: "vsock/0x3", wantVsock: true, wantErr: true},
+		{host: "vsock/3:22", wantVsock: true, wantErr: true},
+		{host: "vsock/3/4", wantVsock: true, wantErr: true},
+		{host: "vsock/4294967295", wantVsock: true, wantErr: true},
+		{host: "vsock/4294967296", wantVsock: true, wantErr: true},
+		{host: "vsock/${CID}", wantVsock: true, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.host, func(t *testing.T) {
+			t.Parallel()
+			cid, vsock, err := ir.ParseVsockHost(tt.host)
+			assert.Equal(t, tt.wantCID, cid)
+			assert.Equal(t, tt.wantVsock, vsock)
+			assert.Equal(t, tt.wantErr, err != nil, "error: %v", err)
+		})
+	}
+}

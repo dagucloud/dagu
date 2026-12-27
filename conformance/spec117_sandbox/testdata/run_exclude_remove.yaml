@@ -1,0 +1,10 @@
+working_dir: .
+sandbox: { image: mirror.gcr.io/library/alpine:3.22, exclude: [node_modules] }
+steps:
+  - id: remove
+    run: |
+      for d in node_modules wt/node_modules pkgs/node_modules; do touch $d/b; done
+      for d in node_modules wt pkgs; do
+        if rm -rf $d 2>/tmp/err; then echo "$d: removed"; else echo "$d: $(head -1 /tmp/err | sed 's/.*: //')"; fi
+      done
+      echo "node_modules: [$(ls -A node_modules)]"

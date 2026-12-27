@@ -17,8 +17,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/gvisor"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 )
 
 // What the cases of sandbox_test.go expect of gVisor.
@@ -35,6 +39,10 @@ var (
 	// was "kept" at the last save and "changed" since: gVisor restores the
 	// last save.
 	afterOwnerKill = []string{"kept"}
+	// setupAfterOwnerKill is how a setup that ran after the last save ends
+	// after a kill of the owner: gVisor restores the last save, which lacks
+	// its record, so it runs again.
+	setupAfterOwnerKill error
 	// keepsEndedShares is true: a process keeps what it holds open of a
 	// share after the share ended, as gVisor keeps the files that it opened
 	// on the host.
@@ -65,7 +73,7 @@ func guestTests(t *testing.T) string {
 func hostShares(t *testing.T, dir string) int {
 	t.Helper()
 	var pids []int
-	for _, pid := range processes(owner.OwnerCommand) {
+	for _, pid := range processes(ownerwire.Command) {
 		if opensIn(pid, dir) {
 			pids = append(pids, pid)
 		}
@@ -198,6 +206,61 @@ func TestKillRunsc(t *testing.T) {
 		"The sandbox has the files that it kept, which may lack changes that steps made to them: the sandbox ended")
 }
 
+// TestUpgradedPrograms checks that the owner of a sandbox keeps the
+// programs of its release while an upgrade replaces them beside dagu, and
+// removes the folder that held them: it starts the sandbox again with them
+// after a kill of runsc, and saves it with them. A later step of this
+// process refuses the new programs.
+func TestUpgradedPrograms(t *testing.T) {
+	requireHost(t)
+	dir := namedDir("upgraded")
+	req := named("upgraded")
+	sb := open(t, req)
+	mustSh(t, sb, "echo started")
+	upgradePrograms(t)
+
+	runsc := processes(filepath.Join(dir, "sandbox"), " run --bundle ")
+	require.Len(t, runsc, 1)
+	kill9(t, runsc[0])
+	// The owner starts the sandbox again for the next command once it saw
+	// the end, which it then records.
+	eventually(t, 10*time.Second, func() bool { return listed(t, "upgraded").State == storage.StateStopped },
+		"the owner saw the end of the sandbox")
+	mustSh(t, sb, "echo kept > /root/file")
+	closeAndSave(t, sb, dir)
+	eventually(t, testIdle+time.Minute, func() bool { return len(owners(dir)) == 0 },
+		"the owner of an idle sandbox ended")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	_, err := client.Open(ctx, host, req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "this host cannot start a sandbox:\n- dagu runs sandboxes only with the programs of its own release")
+}
+
+// upgradePrograms moves the folder of programs beside the test binary away,
+// as an upgrade that removes the folder of the release before does, and
+// puts a folder of programs of another release in its place, until the
+// test ends.
+func upgradePrograms(t *testing.T) {
+	t.Helper()
+	programs, err := gvisor.FindPrograms()
+	require.NoError(t, err)
+	files, err := gvisor.Files()
+	require.NoError(t, err)
+	kept := programs.Dir + ".kept"
+	require.NoError(t, os.Rename(programs.Dir, kept))
+	t.Cleanup(func() {
+		assert.NoError(t, os.RemoveAll(programs.Dir))
+		assert.NoError(t, os.Rename(kept, programs.Dir))
+	})
+	for _, f := range files {
+		path := filepath.Join(programs.Dir, filepath.FromSlash(f.Path))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte("another release"), 0o700)) //nolint:gosec // a program of the test
+	}
+}
+
 // TestDamagedSave checks that a sandbox whose kept files are not as Dagu
 // saved them starts anew from its image, and that the log of the step says
 // so.
@@ -272,7 +335,7 @@ func TestFailedSaveDelete(t *testing.T) {
 	requireHost(t)
 	saveFile(t, "failed-save-delete")
 	failSave(t, "failed-save-delete")
-	require.NoError(t, owner.Delete(context.Background(), host, defaultNamespace, "failed-save-delete"))
+	require.NoError(t, owner.DeleteAndWait(context.Background(), host, defaultNamespace, "failed-save-delete"))
 
 	var log syncBuffer
 	req := named("failed-save-delete")
@@ -299,9 +362,9 @@ func TestFailedSaveStop(t *testing.T) {
 	require.NoError(t, os.WriteFile(saves, nil, 0o600))
 	require.NoError(t, sb.Close())
 
-	err := owner.Stop(context.Background(), host, defaultNamespace, "failed-save-stop")
+	err := owner.StopAndWait(context.Background(), host, defaultNamespace, "failed-save-stop")
 	require.ErrorContains(t, err, "the sandbox stopped, but Dagu could not save its files")
-	assert.Equal(t, owner.StateStopped, listed(t, "failed-save-stop").State)
+	assert.Equal(t, storage.StateStopped, listed(t, "failed-save-stop").State)
 	eventually(t, time.Minute, func() bool { return len(owners(dir)) == 0 }, "the owner ended")
 	require.NoError(t, os.Remove(saves))
 	require.NoError(t, os.Rename(saves+".away", saves))
@@ -342,7 +405,7 @@ func failSave(t *testing.T, name string) {
 
 // closeAndSave ends the lease of sb on the sandbox in dir, and waits until
 // the idle sandbox saved its files.
-func closeAndSave(t *testing.T, sb *owner.Sandbox, dir string) {
+func closeAndSave(t *testing.T, sb *client.Sandbox, dir string) {
 	t.Helper()
 	link := filepath.Join(dir, "sandbox", "saved")
 	before, _ := os.Readlink(link)

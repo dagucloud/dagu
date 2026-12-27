@@ -2898,7 +2898,7 @@ func TestSandboxedStartUnanswered(t *testing.T) {
 			go func() {
 				e.mu.Lock()
 				start := func() (stepprocess.Process, error) { return stepprocess.StartSandboxed(ctx, cmd), nil }
-				_, err := e.startAndWaitLocked(ctx, start, stdout, runtime.NewOutputTail(ctx, io.Discard), nil)
+				_, err := e.startAndWaitLocked(ctx, start, stdout, runtime.NewOutputTail(ctx, io.Discard), nil, nil)
 				ran <- err
 			}()
 			select {
@@ -2929,8 +2929,9 @@ func TestSandboxedStartUnanswered(t *testing.T) {
 
 // A sandboxed step fails before it starts when a provider resolves at run
 // time to what runs on the host, which the load of the DAG cannot see when
-// a reference names the provider. Each CLI of another step gets the option
-// with which it works without asking.
+// a reference names the provider. Each CLI of another harness.run step gets
+// the option with which it works without asking, and one of agent.run none,
+// since the sandbox does not change what the step grants.
 func TestSandboxedProviders(t *testing.T) {
 	t.Parallel()
 	dag := &ir.DAG{Harnesses: ir.HarnessDefinitions{"agent": {Protocol: ir.HarnessProtocolACP, Binary: "agent-acp"}}}
@@ -2942,7 +2943,6 @@ func TestSandboxedProviders(t *testing.T) {
 		{"ACP agent", map[string]any{"provider": "agent"}, `the ACP agent "agent" cannot run in a sandbox`},
 		{"ACP agent as fallback", map[string]any{"provider": "claude", "fallback": []any{map[string]any{"provider": "agent"}}}, `the ACP agent "agent" cannot run in a sandbox`},
 		{"managed OpenCode", map[string]any{"provider": "opencode", "managed": true}, "managed OpenCode cannot run in a sandbox"},
-		{"skills", map[string]any{"provider": "claude", "skills": []any{"owner/repo"}}, "skills cannot reach a sandbox"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -2964,4 +2964,15 @@ func TestSandboxedProviders(t *testing.T) {
 	added, _ := configs[0].flags["dangerously-bypass-approvals-and-sandbox"].(bool)
 	require.True(t, added)
 	require.NotContains(t, configs[1].flags, "dangerously-skip-permissions")
+
+	run := agentRunStepOf("cursor", ir.AgentRun{Prompt: "Fix it."})
+	run.InheritsSandbox = true
+	exec, err = newHarness(newHarnessTestContext(t, dag, run), run)
+	require.NoError(t, err)
+	require.NotContains(t, exec.(*agentHarness).configs[0].flags, "force")
+
+	run = agentRunStepOf("agent", ir.AgentRun{Prompt: "Fix it."})
+	run.InheritsSandbox = true
+	_, err = newHarness(newHarnessTestContext(t, dag, run), run)
+	require.ErrorContains(t, err, `the ACP agent "agent" cannot run in a sandbox`)
 }

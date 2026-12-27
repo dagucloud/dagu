@@ -47,7 +47,7 @@ The namespace access keys of an OIDC or proxy role mapping. Each key renders
 only when set, so Dagu's defaults apply otherwise. defaultNamespaceAccess wins
 over defaultWorkspaceAccess, which helm upgrade --reuse-values carries over
 from an older chart's defaults. workspaceMappings renders beside the default
-access that charts before 2.1.0 gave it, v2Default, unless another default
+access that charts before 3.0 gave it, v2Default, unless another default
 access is set, since Dagu needs one beside the mappings. With
 requireDefault, as OIDC needs, namespaceMappings needs a default access.
 */ -}}

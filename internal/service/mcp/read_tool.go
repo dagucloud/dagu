@@ -96,7 +96,7 @@ const (
 )
 
 type readInput struct {
-	Target       string `json:"target" jsonschema:"Read target: dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, sync, sync_item, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, upgrade, connections, connection, or reference."`
+	Target       string `json:"target" jsonschema:"Read target: dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, sync, sync_item, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, sandboxes, upgrade, connections, connection, or reference."`
 	Name         string `json:"name,omitempty" jsonschema:"DAG name for dag, dag_spec, dag_profile, run, diagnose, run_logs, and step_log targets, node name for the node target, connection name for the connection target, or skill name for the skill and skill_file targets."`
 	DAGRunID     string `json:"dagRunId,omitempty" jsonschema:"DAG-run ID for run, diagnose, run_logs, and step_log targets. The value latest is accepted where Dagu accepts it."`
 	SubRunID     string `json:"subRunId,omitempty" jsonschema:"Child DAG-run ID for run, run_logs, and step_log targets, addressed under the root run identified by name and dagRunId."`
@@ -132,7 +132,7 @@ func readToolInputSchema(connections bool) json.RawMessage {
 		"properties": {
 			"target": {
 				"type": "string",
-				"enum": ["references", "reference", "dags", "dag", "dag_spec", "dag_profile", "dag_search", "wiki", "wiki_page", "wiki_search", "workbook", "skills", "skill", "skill_file", "sync", "sync_item", "runs", "run", "diagnose", "run_logs", "step_log", "foreach_items", "foreach_item", "nodes", "node", "inventories", "upgrade", "connections", "connection"],
+				"enum": ["references", "reference", "dags", "dag", "dag_spec", "dag_profile", "dag_search", "wiki", "wiki_page", "wiki_search", "workbook", "skills", "skill", "skill_file", "sync", "sync_item", "runs", "run", "diagnose", "run_logs", "step_log", "foreach_items", "foreach_item", "nodes", "node", "inventories", "sandboxes", "upgrade", "connections", "connection"],
 				"description": "Read target."
 			},
 			"name": {
@@ -455,6 +455,10 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 	case readTargetInventories:
 		if err = svc.requireAPI(); err == nil {
 			data, err = svc.listInventories(ctx)
+		}
+	case readTargetSandboxes:
+		if err = svc.requireAPI(); err == nil {
+			data, err = svc.listSandboxes(ctx)
 		}
 	case readTargetUpgrade:
 		if err = svc.requireAPI(); err == nil {
@@ -973,7 +977,7 @@ func parseReadResourcePath(rawURI string) (readResourcePath, *readToolError) {
 // namespace's data, as its REST path takes namespace.
 func readTargetTakesNamespace(target string) bool {
 	switch target {
-	case readTargetReferences, readTargetReference, readTargetWorkbook, readTargetUpgrade:
+	case readTargetReferences, readTargetReference, readTargetWorkbook, readTargetSandboxes, readTargetUpgrade:
 		return false
 	default:
 		return true
@@ -1372,7 +1376,7 @@ func validateTargetFields(input *readInput) *readToolError {
 		if input.Query != "" {
 			return invalidTargetField(input.Target, readFieldQuery)
 		}
-	case readTargetInventories, readTargetUpgrade:
+	case readTargetInventories, readTargetSandboxes, readTargetUpgrade:
 		if input.Name != "" {
 			return invalidTargetField(input.Target, readFieldName)
 		}
@@ -2224,10 +2228,17 @@ func runStepEntry(addr runAddress, node daguapi.Node) map[string]any {
 	if node.RetryRefusal != nil {
 		entry["retryRefusal"] = *node.RetryRefusal
 	}
+	if node.Hold != nil {
+		entry["hold"] = node.Hold
+	}
 	// Only a waiting step is still holding the run for an operator.
 	if node.Status == daguapi.NodeStatusWaiting {
+		iteration := 0
+		if node.ApprovalIteration != nil {
+			iteration = *node.ApprovalIteration
+		}
 		if node.Step.HumanTask != nil {
-			entry["humanTask"] = humanTaskEntry(*node.Step.HumanTask)
+			entry["humanTask"] = humanTaskEntry(*node.Step.HumanTask, iteration)
 		}
 		waitsFor := chatWaitsFor(node)
 		if waitsFor != "" {
@@ -2235,7 +2246,7 @@ func runStepEntry(addr runAddress, node daguapi.Node) map[string]any {
 		}
 		// The gate of a chat step opens once its chat has ended.
 		if node.Step.Approval != nil && (waitsFor == "" || waitsFor == chatWaitsForApproval) {
-			entry["approval"] = approvalEntry(*node.Step.Approval)
+			entry["approval"] = approvalEntry(*node.Step.Approval, iteration)
 		}
 	}
 	var subRuns []map[string]any
@@ -2262,8 +2273,8 @@ func runStepEntry(addr runAddress, node daguapi.Node) map[string]any {
 
 // humanTaskEntry describes an open human task, including its normalized input
 // form when the task declares one.
-func humanTaskEntry(task daguapi.HumanTaskConfig) map[string]any {
-	entry := map[string]any{"prompt": task.Prompt}
+func humanTaskEntry(task daguapi.HumanTaskConfig, iteration int) map[string]any {
+	entry := map[string]any{"prompt": task.Prompt, "iteration": iteration}
 	if task.Form != nil && len(*task.Form) > 0 {
 		entry["form"] = *task.Form
 	}
@@ -2272,8 +2283,8 @@ func humanTaskEntry(task daguapi.HumanTaskConfig) map[string]any {
 
 // approvalEntry describes an approval gate holding a step, omitting the fields
 // the gate did not declare.
-func approvalEntry(approval daguapi.ApprovalConfig) map[string]any {
-	entry := map[string]any{}
+func approvalEntry(approval daguapi.ApprovalConfig, iteration int) map[string]any {
+	entry := map[string]any{"iteration": iteration}
 	if approval.Prompt != nil && *approval.Prompt != "" {
 		entry["prompt"] = *approval.Prompt
 	}

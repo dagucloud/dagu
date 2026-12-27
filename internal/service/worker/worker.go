@@ -52,6 +52,17 @@ type Worker struct {
 	// screen sends the worker's screen to those who watch it; nil keeps it
 	// private.
 	screen *screenSharer
+	// sandboxCheck returns what the host lacks to start a sandbox, or nil;
+	// nil leaves sandboxed steps off. sandboxes is done once a check passed,
+	// which calls enableSandboxes, and sandboxRecheck is the time between
+	// checks until then.
+	sandboxCheck    func() error
+	sandboxRecheck  time.Duration
+	sandboxes       context.Context
+	enableSandboxes context.CancelFunc
+	// sandboxCalls answers the calls of the server to the named sandboxes
+	// of the host; nil for a worker that does not manage them.
+	sandboxCalls *sandboxAnswerer
 
 	// For tracking poller states and heartbeats
 	pollersMu    sync.Mutex
@@ -64,7 +75,11 @@ type Worker struct {
 	runSignals map[string]*runSignal
 	stopping   bool
 
-	// For graceful shutdown
+	// For graceful shutdown. Start holds startMu while it sets the fields below
+	// and starts the goroutines. It does neither once stopped is set, which Stop
+	// does first.
+	startMu     sync.Mutex
+	stopped     bool
 	stopOnce    sync.Once
 	stopPolling context.CancelFunc // Stops polling for new tasks
 	cancelPoll  context.CancelFunc // Ends the polls and their claim acknowledgments at once; pollersMu guards it
@@ -141,6 +156,10 @@ type Machine interface {
 // use.
 const machineCPUWindow = time.Minute
 
+// sandboxRecheckInterval is the time between the checks of a host that could
+// not start a sandbox.
+const sandboxRecheckInterval = time.Minute
+
 // SetHandler sets a custom task executor for testing or custom execution logic
 func (w *Worker) SetHandler(executor TaskHandler) {
 	w.handler = executor
@@ -158,6 +177,13 @@ func (w *Worker) SetHealthServer(server *healthcheck.Server) {
 // machine. Call it before Start.
 func (w *Worker) SetMachine(machine Machine) {
 	w.machine = machine
+}
+
+// SetSandboxCheck makes the worker run sandboxed steps once check, which
+// returns what the host lacks to start a sandbox, passes. Call it before
+// Start.
+func (w *Worker) SetSandboxCheck(check func() error) {
+	w.sandboxCheck = check
 }
 
 // SetAfterTaskAckHook installs a hook that runs after a task claim has been
@@ -214,7 +240,9 @@ func NewWorker(
 		removed:        make(chan struct{}),
 		healthServer:   healthcheck.NewServer("worker", healthPort),
 		openCodeHost:   opencodehost.New(context.Background(), openCodeConfig),
+		sandboxRecheck: sandboxRecheckInterval,
 	}
+	w.sandboxes, w.enableSandboxes = context.WithCancel(context.Background())
 	w.healthServer.SetReadyFunc(w.ready.Load)
 	if cfg != nil && cfg.Worker.ShareScreen {
 		w.screen = &screenSharer{workerID: workerID, open: desktop.OpenViewer, send: coordinatorClient.SendScreenTo}
@@ -227,7 +255,49 @@ func NewWorker(
 	return w
 }
 
+// checkSandboxes reports whether the host can start a sandbox, and lets the
+// worker take sandboxed steps when it can. A check reads the sandbox
+// programs, and on Linux starts runsc, so no poll or heartbeat runs it. A
+// host that cannot is no fault of a worker whose DAGs use no sandbox, so it
+// logs one line of information that points to "dagu sandbox check". The
+// error of the check, with the commands that fix it, goes to debug: that
+// command runs in another process, which can pass where the worker fails,
+// as under a service manager that forbids user namespaces.
+func (w *Worker) checkSandboxes(ctx context.Context) bool {
+	if err := w.sandboxCheck(); err != nil {
+		logger.Info(ctx, `The host of this worker cannot run sandboxes, so the worker takes only DAG runs without sandboxed steps; "dagu sandbox check" on this host tells what it lacks`,
+			tag.WorkerID(w.id))
+		logger.Debug(ctx, "The sandbox check of this worker failed",
+			tag.WorkerID(w.id), tag.Error(err))
+		return false
+	}
+	w.enableSandboxes()
+	return true
+}
+
+// recheckSandboxes checks the host again every sandboxRecheck until a check
+// passes or ctx ends, so that a host repaired while the worker runs takes
+// sandboxed steps without a restart.
+func (w *Worker) recheckSandboxes(ctx context.Context) {
+	ticker := time.NewTicker(w.sandboxRecheck)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if w.sandboxCheck() == nil {
+			w.enableSandboxes()
+			logger.Info(ctx, "The host of this worker can start a sandbox now, so the worker takes DAG runs with sandboxed steps",
+				tag.WorkerID(w.id))
+			return
+		}
+	}
+}
+
 // Start begins the worker's operation, launching multiple polling goroutines.
+// It returns nil at once when Stop was called before.
 func (w *Worker) Start(ctx context.Context) (err error) {
 	if w.labelErr != nil {
 		return w.labelErr
@@ -238,6 +308,14 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 
 	if w.handler == nil {
 		return fmt.Errorf("worker task handler is not configured")
+	}
+	recheckSandboxes := w.sandboxCheck != nil && !w.checkSandboxes(ctx)
+
+	w.startMu.Lock()
+	started := sync.OnceFunc(w.startMu.Unlock)
+	defer started()
+	if w.stopped {
+		return nil
 	}
 
 	// Create an internal context that can be cancelled by Stop()
@@ -322,6 +400,7 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 			}
 			poller := NewPoller(w.id, w.coordinatorCli, wrappedHandler, pollerIndex, w.labels)
 			poller.removal = w.removal
+			poller.sandboxes = w.sandboxes
 			poller.Run(pollCtx)
 		}(i)
 	}
@@ -341,11 +420,26 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 	wg.Go(func() {
 		w.cleanupAgentSessions(pollCtx)
 	})
+	if recheckSandboxes {
+		wg.Go(func() {
+			w.recheckSandboxes(internalCtx)
+		})
+	}
+	if w.sandboxCalls != nil {
+		// The worker answers as long as its heartbeats report its host:
+		// while Stop waits for the runs too.
+		w.sandboxCalls.start(internalCtx)
+		wg.Go(func() {
+			<-internalCtx.Done()
+			w.sandboxCalls.stop()
+		})
+	}
 	// Wait for all goroutines to complete, then signal done
 	go func() {
 		wg.Wait()
 		close(w.stopDone)
 	}()
+	started()
 
 	// Block until all goroutines complete, or until a coordinator refuses
 	// the worker's certificate as revoked.
@@ -487,6 +581,9 @@ func (w *Worker) Stop(ctx context.Context) error {
 	var err error
 	w.stopOnce.Do(func() {
 		logger.Info(ctx, "Worker stopping", tag.WorkerID(w.id))
+		w.startMu.Lock()
+		w.stopped = true
+		w.startMu.Unlock()
 
 		// Stop polling, then ask running tasks to stop the way a local run
 		// handles SIGTERM. Their contexts stay live so cleanup, lifecycle
@@ -887,11 +984,7 @@ func (w *Worker) validateClaimedTask(ctx context.Context, owner serviceregistry.
 	}
 
 	callCtx, cancel := context.WithTimeout(ctx, ownerRunHeartbeatCallTimeout)
-	resp, err := w.coordinatorCli.RunHeartbeatTo(callCtx, owner, &coordinatorv1.RunHeartbeatRequest{
-		WorkerId:           w.id,
-		OwnerCoordinatorId: owner.ID,
-		RunningTasks:       []*coordinatorv1.RunningTask{task},
-	})
+	resp, err := w.coordinatorCli.RunHeartbeatTo(callCtx, owner, w.runHeartbeat(owner, []*coordinatorv1.RunningTask{task}))
 	cancel()
 	if err != nil {
 		return false, err
@@ -906,6 +999,15 @@ func (w *Worker) validateClaimedTask(ctx context.Context, owner serviceregistry.
 		}
 	}
 	return false, nil
+}
+
+func (w *Worker) runHeartbeat(owner serviceregistry.HostInfo, tasks []*coordinatorv1.RunningTask) *coordinatorv1.RunHeartbeatRequest {
+	return &coordinatorv1.RunHeartbeatRequest{
+		WorkerId:           w.id,
+		OwnerCoordinatorId: owner.ID,
+		RunningTasks:       tasks,
+		CommandOps:         dagrun.WorkerCommandOps(),
+	}
 }
 
 // sendHeartbeats sends periodic heartbeats to the coordinator
@@ -1006,11 +1108,7 @@ func (w *Worker) sendOwnerRunHeartbeats(ctx context.Context) {
 
 	for _, group := range groups {
 		callCtx, cancel := context.WithTimeout(ctx, ownerRunHeartbeatCallTimeout)
-		resp, err := w.coordinatorCli.RunHeartbeatTo(callCtx, group.owner, &coordinatorv1.RunHeartbeatRequest{
-			WorkerId:           w.id,
-			OwnerCoordinatorId: group.owner.ID,
-			RunningTasks:       group.tasks,
-		})
+		resp, err := w.coordinatorCli.RunHeartbeatTo(callCtx, group.owner, w.runHeartbeat(group.owner, group.tasks))
 		cancel()
 
 		if err != nil {
@@ -1022,6 +1120,7 @@ func (w *Worker) sendOwnerRunHeartbeats(ctx context.Context) {
 		if resp != nil && len(resp.CancelledRuns) > 0 {
 			w.processCancellations(ctx, resp.CancelledRuns, cancelByCoordinator)
 		}
+		w.passCommands(ctx, resp.GetCommands())
 	}
 }
 
@@ -1094,12 +1193,15 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		// The remote task handler asks the coordinator for connection
 		// tokens, so the worker may run a DAG that declares connections.
 		ConnectionTokens:    true,
-		ConnectionConsumers: connectionConsumers(),
+		ConnectionConsumers: connectionConsumers(w.sandboxes.Err() != nil),
 		Environment:         coordinator.ProcessEnvironment(),
 		// The worker runs the tasks of every namespace, and takes tasks
 		// only from coordinators that serve every namespace.
 		Namespaces:   true,
 		SharesScreen: w.screen != nil,
+	}
+	if w.sandboxCalls != nil {
+		req.SandboxHost = w.sandboxCalls.hostReport(w.sandboxes.Err() != nil)
 	}
 
 	resp, err := w.coordinatorCli.Heartbeat(ctx, req)
@@ -1113,6 +1215,9 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 	}
 	if resp != nil && w.screen != nil {
 		w.screen.answer(ctx, resp.ScreenWatch)
+	}
+	if resp != nil && w.sandboxCalls != nil {
+		w.sandboxCalls.answer(resp.SandboxCalls)
 	}
 
 	return nil
@@ -1152,12 +1257,16 @@ func machineUsageOf(u *resource.Usage) *dispatch.MachineUsage {
 		Limited: u.Limited, InodesUsedPercent: u.InodesUsedPercent}
 }
 
-// runSignal forwards a worker shutdown signal to the run started for a task.
+// runSignal forwards a worker shutdown signal, and commands, to the run started
+// for a task.
 type runSignal struct {
 	mu      sync.Mutex
 	handler func(context.Context, os.Signal)
 	ctx     context.Context
 	sig     os.Signal
+	// commands takes the commands for the run of the task, and for child runs in its
+	// process, by attempt key.
+	commands map[string]func([]dagrun.Command)
 }
 
 type runSignalKey struct{}
@@ -1175,6 +1284,60 @@ func onShutdownSignal(ctx context.Context, handler func(context.Context, os.Sign
 	s.mu.Unlock()
 	if sig != nil {
 		go handler(ctx, sig)
+	}
+}
+
+// Receive implements rtagent.Commands for the runs of the task running under ctx.
+func (remoteCommands) Receive(ctx context.Context, attemptKey string, take func(context.Context, []dagrun.Command)) (stop func()) {
+	s, ok := ctx.Value(runSignalKey{}).(*runSignal)
+	if !ok {
+		return func() {}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.commands == nil {
+		s.commands = make(map[string]func([]dagrun.Command))
+	}
+	s.commands[attemptKey] = func(commands []dagrun.Command) { take(ctx, commands) }
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.commands, attemptKey)
+	}
+}
+
+// commandHandler returns what takes the commands for the attempt of a run in this
+// process, or nil when none does.
+func (w *Worker) commandHandler(attemptKey string) func([]dagrun.Command) {
+	w.pollersMu.Lock()
+	defer w.pollersMu.Unlock()
+	for _, s := range w.runSignals {
+		s.mu.Lock()
+		handler := s.commands[attemptKey]
+		s.mu.Unlock()
+		if handler != nil {
+			return handler
+		}
+	}
+	return nil
+}
+
+// passCommands hands the commands of a run heartbeat to their runs. It drops one whose
+// run is not ready, since the coordinator sends each again until it has the answer.
+func (w *Worker) passCommands(ctx context.Context, sent []*coordinatorv1.RunCommand) {
+	commands := make(map[string][]dagrun.Command)
+	for _, p := range sent {
+		cmd, err := convert.ProtoToCommand(p)
+		if err != nil {
+			logger.Warn(ctx, "Failed to read a command for a DAG run", tag.AttemptKey(p.GetAttemptKey()), tag.Error(err))
+			continue
+		}
+		commands[p.AttemptKey] = append(commands[p.AttemptKey], cmd)
+	}
+	for attemptKey, commands := range commands {
+		if handler := w.commandHandler(attemptKey); handler != nil {
+			handler(commands)
+		}
 	}
 }
 

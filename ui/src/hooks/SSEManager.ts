@@ -222,7 +222,7 @@ export function endpointToTopic(endpoint: string): string {
     segments[5] === 'steps'
   ) {
     return buildTopic(
-      'steplog',
+      url.searchParams.get('stream') === 'stderr' ? 'steperrorlog' : 'steplog',
       `${segments[2]}/${segments[3]}/${segments[6]}`
     );
   }

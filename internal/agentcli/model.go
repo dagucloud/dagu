@@ -34,9 +34,10 @@ type ModelAdapter struct {
 	// (Spec 093 "Keys"), named as the CLI spells them.
 	Conflicts []string
 	// HostCheck, when set, fails an attempt on a connection before its CLI
-	// starts while the host has a configuration that the CLI reads beside
-	// the adapter's and that can change the route of the CLI. Its error
-	// names the configuration.
+	// starts on the host, while the host has a configuration that the CLI
+	// reads beside the adapter's and that can change the route of the CLI.
+	// Its error names the configuration. It says nothing about a CLI in a
+	// sandbox, which reads the files of the sandbox.
 	HostCheck func() error
 	// Use, when set, sets the options of an attempt on route: those that
 	// pass the model and the effort level of route, which the options of the
@@ -65,6 +66,9 @@ type Route struct {
 	// "" for none.
 	Model  string
 	Effort string
+	// Sandboxed tells that the CLI runs in a sandbox: the files that its
+	// variables name are those of the sandbox, not of this host.
+	Sandboxed bool
 }
 
 // effortLevels are the values of the key effort of harness.run and

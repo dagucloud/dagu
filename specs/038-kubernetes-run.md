@@ -1,15 +1,4 @@
-# Spec: Kubernetes Run Action
-
-## Status
-
-Partially implemented.
-
-Conformance covers configuration acceptance and rejection without a cluster.
-Job execution, Pod lifecycle, and Kubernetes API behavior belong in executor
-unit and integration tests.
-
-This spec defines conformance behavior for the built-in `kubernetes.run`
-action (alias: `k8s.run`).
+# Spec 038: Kubernetes Run Action
 
 ## Scope
 

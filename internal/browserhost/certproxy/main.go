@@ -145,7 +145,7 @@ func serve(ctx context.Context, cfg Config, public *x509.CertPool, ready func(Re
 		publicRoots: public,
 		verdicts:    newPassVerdicts(),
 		tunnels:     map[net.Conn]struct{}{},
-		guard:       guard,
+		guarding:    guard != nil,
 		carryAll:    manual,
 	}
 	s.forward = newForwarder(s)
@@ -159,8 +159,6 @@ func serve(ctx context.Context, cfg Config, public *x509.CertPool, ready func(Re
 	go func() { serveErr <- httpServer.Serve(listener) }()
 	guardServer := &http.Server{Handler: guardHandler{s}, ReadHeaderTimeout: readHeaderTimeout}
 	if guard != nil {
-		// The guard's listener closes when the guard stops, which ends
-		// only the guard's serving.
 		go func() { _ = guardServer.Serve(guard) }()
 	}
 	ready(Ready{Port: port, SPKI: issuer.spki, PACURL: pacURL, GuardPort: guardPort, Manual: manual})

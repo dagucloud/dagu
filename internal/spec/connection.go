@@ -52,6 +52,17 @@ const (
 	// keeps through the coordinator (Spec 114, "Chat steps on workers"). A
 	// DAG uses it with or without a connection.
 	ConnectionConsumerChat = "chat"
+	// ConnectionConsumerSandbox is a sandboxed step (Spec 117, "Workers"). A
+	// worker runs it only while the check of its host found that it starts
+	// sandboxes, so SupportedConnectionConsumers leaves it out. A DAG uses
+	// it with or without a connection.
+	ConnectionConsumerSandbox = "sandbox"
+	// ConnectionConsumerHold is a held step (Spec 118), which a worker must not
+	// start. No DAG uses it, only a run that continues with such a step.
+	ConnectionConsumerHold = "hold"
+	// ConnectionConsumerLiveRetry is a retry of a step in a child run while the root
+	// run is running, for which a worker also runs the steps that the failure blocked.
+	ConnectionConsumerLiveRetry = "live_retry"
 )
 
 // agentRunHarnessConsumer is the consumer of an agent.run step whose
@@ -74,11 +85,13 @@ var connectionStepConsumers = map[string]string{
 // coordinator, to chat.completion steps and to each CLI that reaches it, so
 // it runs ConnectionConsumerMCPServers and the consumer of each such CLI.
 // It runs the turns of chat steps through the coordinator, so it runs
-// ConnectionConsumerChat.
+// ConnectionConsumerChat. It keeps held steps from starting, so it runs
+// ConnectionConsumerHold, and takes ConnectionConsumerLiveRetry.
 func SupportedConnectionConsumers() []string {
 	consumers := []string{
 		ConnectionConsumerAgentRun, agentRunHarnessConsumer, ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP,
 		ConnectionConsumerModel, ConnectionConsumerSecret, ConnectionConsumerMCPServers, ConnectionConsumerChat,
+		ConnectionConsumerHold, ConnectionConsumerLiveRetry,
 	}
 	for _, cli := range agentcli.All() {
 		consumers = append(consumers, agentRunConsumer(cli.Name, agentcli.Provider{Name: cli.Name, CLI: cli}.Type()))
@@ -200,9 +213,10 @@ func ChatConnections(step ir.Step) []ChatModelConnection {
 
 // ConnectionConsumers returns the connection consumers that dag and its
 // local DAGs use, sorted and each once. A DAG that declares no connection
-// uses none but the consumers of its agent.run and chat steps, and that of the
-// key identity, which stands for a worker that can read the key. The snapshot
-// of a run uses the same consumers as the DAG that its YAML loads to.
+// uses none but the consumers of its agent.run, chat, and sandboxed steps,
+// and that of the key identity, which stands for a worker that can read the
+// key. The snapshot of a run uses the same consumers as the DAG that its
+// YAML loads to.
 func ConnectionConsumers(dag *ir.DAG) []string {
 	var consumers []string
 	add := func(consumer string) {
@@ -248,6 +262,9 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 		})
 		if dag.HasChatSteps() {
 			add(ConnectionConsumerChat)
+		}
+		if dag.HasSandboxedStep() {
+			add(ConnectionConsumerSandbox)
 		}
 		if hasIdentityKey(dag) {
 			add(connection.ConsumerIdentity)

@@ -192,6 +192,23 @@ func TestRelaySecret(t *testing.T) {
 	assert.Nil(t, relay.Failure(), "a request without the secret gives the attempt no reason")
 }
 
+// The request with which Claude Code warms up its connection has no secret. It
+// fails nothing, and the step log does not tell of it.
+func TestRelayWarmUp(t *testing.T) {
+	t.Parallel()
+	gateway, err := aigateway.New(aigateway.Config{Keys: relayKeys{}})
+	require.NoError(t, err)
+	log := &syncBuffer{b: &bytes.Buffer{}}
+	relay := startRelay(t, context.Background(), gateway, log)
+
+	resp := do(t, relay, http.MethodHead, "/api/hello", "", nil)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	require.NoError(t, relay.Close())
+	require.NoError(t, relay.Failure())
+	assert.Empty(t, log.String())
+}
+
 // The routes of the protocol are the gateway's: a request that the gateway
 // refuses gets its reason, and the step log names it.
 func TestRelayRoutes(t *testing.T) {
@@ -211,7 +228,6 @@ func TestRelayRoutes(t *testing.T) {
 		{"OtherPath", http.MethodPost, "/v1/complete", http.StatusNotFound, "path_not_allowed"},
 		{"OtherMethod", http.MethodGet, "/v1/messages", http.StatusMethodNotAllowed, "method_not_allowed"},
 		{"OtherQuery", http.MethodPost, "/v1/messages?api_key=x", http.StatusNotFound, "path_not_allowed"},
-		{"Probe", http.MethodHead, "/api/hello", http.StatusNotFound, "path_not_allowed"},
 	} {
 		log := &syncBuffer{b: &bytes.Buffer{}}
 		relay := startRelay(t, context.Background(), gateway, log)
@@ -219,9 +235,7 @@ func TestRelayRoutes(t *testing.T) {
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		assert.Equal(t, tc.status, resp.StatusCode, tc.name)
-		if tc.method != http.MethodHead {
-			assert.Contains(t, string(body), tc.reason, tc.name)
-		}
+		assert.Contains(t, string(body), tc.reason, tc.name)
 		// Close returns once each request has settled its reason.
 		require.NoError(t, relay.Close())
 		assert.ErrorContains(t, relay.Failure(), tc.reason, tc.name)

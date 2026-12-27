@@ -1,10 +1,4 @@
-# Spec: Log Write Action
-
-## Status
-
-Implemented.
-
-This spec defines conformance behavior for the built-in `log.write` action.
+# Spec 041: Log Write Action
 
 ## Scope
 

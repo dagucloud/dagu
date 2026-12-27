@@ -16,6 +16,9 @@ var (
 	// repeating step. Such child runs carry non-reproducible IDs, so only the
 	// repeating step itself can be retried.
 	ErrRepeatingStepTarget = errors.New("child DAG runs of a repeating step cannot be retried individually")
+	// ErrReplacedRun indicates that a push-back replaced the target child DAG run,
+	// or one above it, with a new one. Nothing may change or continue it.
+	ErrReplacedRun = errors.New("a push back replaced the child DAG run")
 )
 
 // RetryPath identifies a step in a persisted child DAG run. A path with a Leaf
@@ -24,8 +27,15 @@ type RetryPath struct {
 	Hops []RetryHop `json:"hops"`
 	Step string     `json:"step"`
 	Leaf RetryLeaf  `json:"leaf,omitempty"`
-	// LocalOnly keeps the retry in the process of the caller, never on a worker.
-	LocalOnly bool `json:"-"`
+	// Live reports what a person asked for while the root run is running. In every
+	// run on the path, the steps that the failure blocked follow. The task for a worker
+	// holds it and Actor, since only some workers can take them. A path with a Leaf has
+	// no failure. That its calls do not check their preconditions again is part of the
+	// request to retry them, not of the path.
+	Live bool `json:"-"`
+	// Actor is who asked for a Live retry. The runs above the last one keep their
+	// actor, since a call can pass it on and name its child run by it.
+	Actor string `json:"-"`
 }
 
 // RetryLeaf selects how the last child run on a path is entered when the path

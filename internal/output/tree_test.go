@@ -1210,6 +1210,7 @@ func TestNodeStatusToStatus(t *testing.T) {
 		{ir.NodeAborted, ir.Aborted},
 		{ir.NodePartiallySucceeded, ir.PartiallySucceeded},
 		{ir.NodeWaiting, ir.Waiting},
+		{ir.NodeOnHold, ir.Waiting},
 		{ir.NodeRejected, ir.Rejected},
 		{ir.NodeSkipped, ir.NotStarted},
 		{ir.NodeNotStarted, ir.NotStarted},

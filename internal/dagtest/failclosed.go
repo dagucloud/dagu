@@ -34,7 +34,7 @@ type Handling struct {
 	Precondition bool
 	// Params lists the names of the params the case gives a value.
 	Params []string
-	// Secrets lists the DAG secret names and SSH credential refs the case
+	// Secrets lists the DAG secret names and credential refs the case
 	// gives a value. A case with a real step needs a value for each.
 	Secrets []string
 }
@@ -142,7 +142,7 @@ type checker struct {
 // source is one unhandled source, as the fix of a case handles it.
 type source struct {
 	kind sourceKind
-	// name is the param, or the DAG secret or SSH credential ref.
+	// name is the param, or the DAG secret or credential ref.
 	name string
 	// target is the label of the step or handler the source is on.
 	target string
@@ -179,7 +179,7 @@ func (c *checker) checkParams(defs []ir.ParamDef) {
 	}
 }
 
-// checkSecrets reports each DAG secret and SSH credential ref without a
+// checkSecrets reports each DAG secret and credential ref without a
 // value, since a real step may read any of them. Refs come in lexicographic
 // order.
 func (c *checker) checkSecrets(dag *ir.DAG, values map[string]struct{}) {
@@ -195,7 +195,7 @@ func (c *checker) checkSecrets(dag *ir.DAG, values map[string]struct{}) {
 	slices.Sort(refs)
 	for _, ref := range slices.Compact(refs) {
 		if _, ok := values[ref]; !ok {
-			c.add(source{kind: sourceSecret, name: ref}, "secret "+ref, fmt.Sprintf("SSH credential %q", ref), needsTestValue, "")
+			c.add(source{kind: sourceSecret, name: ref}, "secret "+ref, fmt.Sprintf("Credential %q", ref), needsTestValue, "")
 		}
 	}
 }

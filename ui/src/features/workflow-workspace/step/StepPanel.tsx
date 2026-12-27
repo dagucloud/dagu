@@ -1,7 +1,15 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { CircleDot, GitBranch, Maximize2, RotateCcw, X } from 'lucide-react';
+import {
+  CircleDot,
+  GitBranch,
+  Maximize2,
+  Pause,
+  RotateCcw,
+  StepForward,
+  X,
+} from 'lucide-react';
 import {
   useEffect,
   useLayoutEffect,
@@ -21,6 +29,10 @@ import {
 } from '@/features/dags/components/step-details/PanelShell';
 import { StepDetails } from '@/features/dags/components/step-details/StepDetails';
 import { getStoredDrawerWidth } from '@/features/dags/components/step-details/StepSideDrawer';
+import {
+  STEP_HOLD_EFFECTS,
+  STEP_HOLD_LABELS,
+} from '@/features/dags/lib/stepStatusGate';
 import {
   PanelRowTitle,
   ROW_PANEL_HEADER_CLASS,
@@ -277,6 +289,7 @@ export function StepPanelActions({
   const retryReason =
     handler || retry ? undefined : gates.retryDisabledReason?.(step);
   const setStatus = !handler && gates.canSetStatus(step);
+  const hold = gates.holdAction?.(step);
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-2 py-1.5">
       {(retry || retryReason) && (
@@ -289,6 +302,22 @@ export function StepPanelActions({
         >
           <RotateCcw aria-hidden="true" />
           {ts('Retry step')}
+        </Button>
+      )}
+      {hold && (
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          title={ts(STEP_HOLD_EFFECTS[hold])}
+          onClick={() => onStepCommand({ kind: 'changeHold', step })}
+        >
+          {hold === 'hold' ? (
+            <Pause aria-hidden="true" />
+          ) : (
+            <StepForward aria-hidden="true" />
+          )}
+          {ts(STEP_HOLD_LABELS[hold])}
         </Button>
       )}
       {setStatus && (

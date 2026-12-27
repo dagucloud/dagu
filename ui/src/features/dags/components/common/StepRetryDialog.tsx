@@ -26,6 +26,11 @@ type Props = {
   onOpenChange: (open: boolean) => void;
   /** The run that holds the step. A child run retries through its root run. */
   dagRun: components['schemas']['DAGRunDetails'];
+  /**
+   * The root run of a child run is known to be running, also when the child run
+   * ended. The person chooses the scope while it is not known.
+   */
+  rootRunning?: boolean;
   stepName: string;
   /** The failure to retry, so that a repeated request runs the step once. */
   failureId?: string;
@@ -46,6 +51,7 @@ export function StepRetryDialog({
   open,
   onOpenChange,
   dagRun,
+  rootRunning = false,
   stepName,
   failureId,
   refusal,
@@ -76,7 +82,7 @@ export function StepRetryDialog({
   );
   const blocked = stale ? RETRY_UNAVAILABLE : refusal;
   // In a running run, the steps that the failure blocked always follow.
-  const running = dagRun.status === Status.Running;
+  const running = rootRunning || dagRun.status === Status.Running;
 
   // Adjusted during render so a reopened dialog never shows the old options.
   const [prevOpen, setPrevOpen] = useState(open);
