@@ -117,13 +117,18 @@ for line in sys.stdin:
 // test; the script is no executable that every system starts.
 func fakeACPPython(t *testing.T) string {
 	t.Helper()
-	path, err := exec.LookPath("python3")
-	if err != nil {
-		if path, err = exec.LookPath("python"); err != nil {
-			t.Skip("the fake ACP agent needs python3")
+	for _, name := range []string{"python3", "python"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		// A "python" can be Python 2, which the fake agent does not run on.
+		if exec.Command(path, "-c", "import sys; sys.exit(sys.version_info[0] != 3)").Run() == nil {
+			return path
 		}
 	}
-	return path
+	t.Skip("the fake ACP agent needs python3")
+	return ""
 }
 
 func acpConversationDAG(python, args string) string {
