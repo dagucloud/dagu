@@ -628,8 +628,9 @@ paths:
   namespaces_dir: /data/dag-namespaces
 ```
 
-The Helm chart uses this layout. Before you upgrade such a server to v3.0, set the variable
-`DAGU_NAMESPACES_DIR` to `/data/dag-namespaces` in `extraEnv`.
+The Helm chart uses this layout. From version 3.0, the chart sets `<namespaces_dir>` to `/data/dag-namespaces`.
+With an older chart, set the variable `DAGU_NAMESPACES_DIR` to this path in `extraEnv` before you upgrade the
+server to v3.0.
 
 #### Warnings at startup
 
