@@ -162,7 +162,7 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"singleton": {
 				"type": "boolean",
-				"description": "Prevent duplicate running or queued DAG-runs when supported by the action."
+				"description": "Refuse start while a run of the DAG is running, and enqueue also while one is queued."
 			},
 			"noReuse": {
 				"type": "boolean",

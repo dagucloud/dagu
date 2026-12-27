@@ -20,6 +20,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
@@ -168,6 +169,25 @@ func TestReportRunsWithErrors(t *testing.T) {
 	assert.True(t, strings.HasPrefix(runs[0].Errors[1].Message, "…é"), "a message is cut between characters")
 	assert.True(t, strings.HasSuffix(runs[0].Errors[1].Message, "Error: disk full"))
 	assert.Equal(t, []stepError{{Message: "the run timed out"}}, runs[1].Errors)
+}
+
+// Errors are sent with common token formats masked, since a program can print
+// a token that is no secret of the workflow. The mask comes before the cut,
+// which would leave the end of a token that nothing recognizes.
+func TestRunErrorsMaskTokens(t *testing.T) {
+	t.Parallel()
+
+	token := "ghp_" + strings.Repeat("a", 36)
+	errs := runErrors(&ir.DAGRunStatus{Nodes: []*ir.Node{
+		{Step: ir.Step{Name: "push"}, Status: ir.NodeFailed, Error: "denied for " + token},
+		{Step: ir.Step{Name: "cut"}, Status: ir.NodeFailed, Error: token + " " + strings.Repeat("b", maxErrorBytes-20)},
+	}})
+	require.Len(t, errs, 2)
+	assert.Equal(t, "denied for "+masking.DefaultMaskString, errs[0].Message)
+	assert.NotContains(t, errs[1].Message, "aaaa")
+
+	errs = runErrors(&ir.DAGRunStatus{Error: "denied for " + token})
+	assert.Equal(t, []stepError{{Message: "denied for " + masking.DefaultMaskString}}, errs)
 }
 
 // A read that finds only events that reports leave out still moves the

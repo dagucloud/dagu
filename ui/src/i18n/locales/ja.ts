@@ -171,9 +171,9 @@ export const baseJapanese = {
   'Workspace rules saved': 'ワークスペースのルールを保存しました',
   'Workspace now inherits Global rules':
     'ワークスペースにグローバルのルールを適用しました',
-  'Failed to resume the scheduler': 'スケジューラの再開に失敗しました',
+  'Failed to resume the scheduler': 'スケジューラーの再開に失敗しました',
   'Failed to update the scheduler pause state':
-    'スケジューラの一時停止状態の更新に失敗しました',
+    'スケジューラーの一時停止状態の更新に失敗しました',
   'Log options': 'ログ表示設定',
   'Lines per page': 'ページあたりの行数',
   'Live output for the submitted DAG run.': '送信したDAG実行のライブ出力です。',
@@ -181,10 +181,10 @@ export const baseJapanese = {
   Pause: '一時停止',
   'Pause scheduled runs for every DAG? Manual, webhook, and sub-DAG runs keep working.':
     'すべての DAG のスケジュール実行を一時停止しますか？手動、Webhook、サブ DAG の実行は影響を受けません。',
-  'Pause Scheduler': 'スケジューラを一時停止',
+  'Pause Scheduler': 'スケジューラーを一時停止',
   'Pause scheduler-driven run creation':
-    'スケジューラによる実行の作成を一時停止します',
-  'Pause the scheduler': 'スケジューラを一時停止',
+    'スケジューラーによる実行の作成を一時停止します',
+  'Pause the scheduler': 'スケジューラーを一時停止',
   'paused by {user}': '{user} が一時停止',
   'Please try again or check the server connection.':
     '再試行するか、サーバー接続を確認してください。',
@@ -193,15 +193,15 @@ export const baseJapanese = {
   Resume: '再開',
   'Resume scheduled runs for every DAG? Schedules pick up from the next tick.':
     'すべての DAG のスケジュール実行を再開しますか？次のティックからスケジュールが再開されます。',
-  'Resume Scheduler': 'スケジューラを再開',
+  'Resume Scheduler': 'スケジューラーを再開',
   'Resume scheduler-driven run creation':
-    'スケジューラによる実行の作成を再開します',
-  'Resume the scheduler': 'スケジューラを再開',
+    'スケジューラーによる実行の作成を再開します',
+  'Resume the scheduler': 'スケジューラーを再開',
   'Run progress': '実行の進捗',
   'Run progress stack': '実行の進捗スタック',
   'Run output': '実行出力',
   'Scheduler is paused. No scheduled runs will start.':
-    'スケジューラは一時停止中です。スケジュール実行は開始されません。',
+    'スケジューラーは一時停止中です。スケジュール実行は開始されません。',
   Visualization: '可視化',
   'Open run progress for {dagRunId}': '{dagRunId} の実行進捗を開く',
   'Dismiss run progress': '実行進捗を閉じる',
@@ -2253,7 +2253,7 @@ export const baseJapanese = {
     '1 つ以上の選択された DAG 実行で元の DAG ファイルが利用できないため、保存された YAML スナップショットが使用されます。',
   Strict: '厳格',
   'Sub DAG Run:': 'サブ DAG 実行:',
-  'Sub-DAG:': 'サブDAG:',
+  'Sub-DAG:': 'サブ DAG:',
   'Sub-runs': 'サブ実行',
   'Subject ID:': '対象 ID:',
   'Subject prefix': '件名プレフィックス',
@@ -2468,7 +2468,7 @@ export const baseJapanese = {
   'View raw': '生データを表示',
   'Upgrade guide': 'アップグレードガイド',
   'View run →': '実行を表示 →',
-  'View scheduler log': 'スケジューラログを表示',
+  'View scheduler log': 'スケジューラーログを表示',
   'View stderr': 'stderr を表示',
   'View stderr log (Cmd/Ctrl+Click for new tab)':
     'stderr ログを表示 (新しいタブで開くには Cmd/Ctrl+クリック)',
@@ -3377,7 +3377,7 @@ export const baseJapanese = {
     'このステップとチャットするには実行権限が必要です。',
   'Queue wait': 'キュー待ち',
   Manual: '手動',
-  'Sub-DAG': 'サブワークフロー',
+  'Sub-DAG': 'サブ DAG',
   'Catch-up': 'キャッチアップ',
   Restart: '再起動',
   Backfill: 'バックフィル',

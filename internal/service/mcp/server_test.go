@@ -11,6 +11,8 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1470,6 +1472,35 @@ func TestHTTPHandlerServesEveryRevision(t *testing.T) {
 			resource, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: runInspectorURI})
 			require.NoError(t, err)
 			require.Len(t, resource.Contents, 1)
+		})
+	}
+}
+
+// A reverse proxy on the same host reaches Dagu at a loopback address and
+// can pass on the public name. The server checks the names itself, so the
+// handler takes any.
+func TestHTTPHandlerServesALocalProxy(t *testing.T) {
+	t.Parallel()
+
+	httpServer := httptest.NewServer(NewHTTPHandler(nil, nil))
+	t.Cleanup(httpServer.Close)
+	target, err := url.Parse(httpServer.URL)
+	require.NoError(t, err)
+	proxy := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+		r.SetURL(target)
+		r.Out.Host = "dagu.example.com"
+	}})
+	t.Cleanup(proxy.Close)
+
+	for _, version := range []string{sessionRevision, sessionlessRevision} {
+		t.Run(version, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), testConnectTimeout)
+			defer cancel()
+
+			session := connectHTTPTestClient(t, ctx, proxy.URL, version, nil, false)
+			result, err := session.ListTools(ctx, nil)
+			require.NoError(t, err)
+			require.NotEmpty(t, result.Tools)
 		})
 	}
 }
