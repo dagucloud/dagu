@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/dagtest"
@@ -202,7 +204,10 @@ cases:
         check:
           stdout:
             contains: mail to `+secret+`
-            matches: ^`+secret+`$
+            matches: ^`+regexp.QuoteMeta(secret)+`$
+          called_with:
+            run:
+              matches: ^`+regexp.QuoteMeta(secret)+`$
           outputs:
             owner: owned by `+secret+`
       notifications:
@@ -218,7 +223,8 @@ cases:
 		var exit *exitStatusError
 		require.ErrorAs(t, err, &exit)
 		assert.Equal(t, testExitFailed, exit.code)
-		assert.NotContains(t, stdout, secret)
+		// JSON writes the backslashes of the quoted form twice.
+		assert.NotContains(t, strings.ReplaceAll(stdout, `\`, ""), secret)
 		assert.Contains(t, stdout, "other@example.invalid")
 	}
 
@@ -227,6 +233,7 @@ cases:
 		`       Step "check": output "owner" is not set, expected "owned by *******".`+"\n",
 		`       Step "check": stdout does not contain "mail to *******".`+"\n",
 		`       Step "check": stdout does not match "^*******$".`+"\n",
+		`       Step "check": called with exit 1, expected it to match "^*******$".`+"\n",
 		"       Notifications: expected mail_on.failure to *******, other@example.invalid, got mail_on.failure to *******.\n",
 		"PASS   "+testReportPath(testPath)+": the mail is right  ",
 		"       Would send mail_on.failure to *******.\n")

@@ -147,7 +147,8 @@ func (c *testCase) checkStep(s dagtest.StepExpect, status *ir.DAGRunStatus) []ca
 		failures = append(failures, caseFailure{step: s.Key, field: failureAttempts, expected: *s.Attempts, actual: actual})
 	}
 	published := publishedOutputs(node)
-	mask := func(v any) json.RawMessage { return c.maskValue(v) }
+	masker := c.valueMasker(nil)
+	mask := func(v any) json.RawMessage { return c.host.mask(masker, v) }
 	for _, o := range s.Outputs {
 		if failure, ok := checkOutput(s.Key, o, published, mask); !ok {
 			failures = append(failures, failure)
@@ -190,12 +191,13 @@ func (c *testCase) checkCall(s dagtest.StepExpect, node *ir.Node) []caseFailure 
 	if !ok {
 		return []caseFailure{{step: s.Key, field: failureCall}}
 	}
+	masker := c.valueMasker(call.Secrets)
 	var failures []caseFailure
 	// fail adds a failed part. A part the call lacks has no actual value.
 	fail := func(field string, expected, actual any, present bool) {
-		f := caseFailure{step: s.Key, field: field, expected: c.maskValue(expected, call.Secrets...)}
+		f := caseFailure{step: s.Key, field: field, expected: c.host.mask(masker, expected)}
 		if present {
-			f.actual = c.maskValue(actual, call.Secrets...)
+			f.actual = c.host.mask(masker, actual)
 		}
 		failures = append(failures, f)
 	}
@@ -230,10 +232,10 @@ func (c *testCase) maskSecrets(text string) string {
 	return masking.NewValueMasker(c.secrets).MaskString(text)
 }
 
-// maskValue returns v as compact JSON with the values of the case's secrets,
-// the further secrets that a step got, and the host values masked.
-func (c *testCase) maskValue(v any, stepSecrets ...string) json.RawMessage {
-	return c.host.mask(masking.NewValueMasker(slices.Concat(c.secrets, stepSecrets, c.host.values)), v)
+// valueMasker masks the values of the case's secrets, the secrets that a step
+// got, and the host values.
+func (c *testCase) valueMasker(stepSecrets []string) *masking.Masker {
+	return masking.NewValueMasker(slices.Concat(c.secrets, stepSecrets, c.host.values))
 }
 
 // maskedJSON returns v as compact JSON with masker's values masked. Masked
