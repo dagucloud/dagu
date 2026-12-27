@@ -290,6 +290,11 @@ func (c *conversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRequest)
 		return dagrun.ConversationHead{}, c.notActive(req.TurnID)
 	}
 
+	// A turn that writes files is one of a CLI, which must not settle the
+	// mark of a prompt that an agent with its own session may have seen.
+	if head.Session != nil && len(req.Files) > 0 {
+		return dagrun.ConversationHead{}, fmt.Errorf("%w: conversation %q holds the session of an agent", dagrun.ErrConversationAgentKind, c.name)
+	}
 	w := &turnWriter{conv: c, number: head.Turns + 1, budget: c.maxSize, appended: make(map[string]int64)}
 	// A turn of the same number that stopped before the head moved may
 	// have left files in the directory of the number.
@@ -357,6 +362,9 @@ func (c *conversation) MarkPrompted(ctx context.Context, turnID string, session 
 	}
 	if !head.isActive(turnID) {
 		return c.notActive(turnID)
+	}
+	if len(head.Files) > 0 && head.Session == nil {
+		return fmt.Errorf("%w: conversation %q holds the files of a CLI", dagrun.ErrConversationAgentKind, c.name)
 	}
 	session.Prompted = true
 	head.Session = &session

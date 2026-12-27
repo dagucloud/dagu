@@ -20,6 +20,10 @@ var (
 	// ErrTurnNotActive is the error of keeping or releasing a turn that is
 	// not the active turn of its conversation.
 	ErrTurnNotActive = errors.New("the turn is not the active turn of the conversation")
+	// ErrConversationAgentKind is returned when a turn of one kind of agent
+	// would change a conversation of another: a CLI, which keeps files, and an
+	// agent that keeps its own session never share one.
+	ErrConversationAgentKind = errors.New("the conversation belongs to another kind of agent")
 	// ErrConversationTooLarge is the error of a turn whose files would make
 	// the conversation larger than its store's limit.
 	ErrConversationTooLarge = errors.New("the conversation would exceed its size limit")

@@ -5,6 +5,7 @@ package dagrun
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/internal/dagrun"
@@ -96,4 +97,47 @@ func TestSessionBindingDiffers(t *testing.T) {
 	other := binding
 	other.WorkDir, other.Sandbox = "/else", "box"
 	assert.Equal(t, []string{"working directory", "sandbox"}, binding.Differs(other))
+}
+
+// A turn that writes files is a turn of a CLI, which never keeps a turn on
+// the head of an agent with its own session: it would clear the mark of a
+// prompt that it never acknowledged. The store refuses it, whichever host
+// the turn runs on, and an agent that keeps its own session never marks a
+// head that holds files.
+func TestConversationRefusesOtherKindOfAgent(t *testing.T) {
+	ctx := context.Background()
+	conv := sessionConversation(t)
+
+	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "chat"})
+	require.NoError(t, err)
+	require.NoError(t, conv.MarkPrompted(ctx, head.Active.ID, testSession()))
+	require.NoError(t, conv.ReleaseTurn(ctx, head.Active.ID))
+
+	head, err = conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "cli"})
+	require.NoError(t, err)
+	_, err = conv.KeepTurn(ctx, dagrun.KeepTurnRequest{
+		TurnID: head.Active.ID,
+		Files:  []dagrun.ConversationFileUpdate{{Name: "session.jsonl", Data: strings.NewReader("x")}},
+		Turn:   dagrun.ConversationTurn{Prompt: "p", Reply: "r"},
+	})
+	require.ErrorIs(t, err, dagrun.ErrConversationAgentKind)
+	after, err := conv.Head(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, after.Session)
+	assert.True(t, after.Session.Prompted)
+	assert.Equal(t, 0, after.Turns)
+	require.NoError(t, conv.ReleaseTurn(ctx, head.Active.ID))
+
+	_, files := setupConversation(t, 1<<20)
+	fileHead, err := files.StartTurn(ctx, dagrun.StartTurnRequest{Step: "cli"})
+	require.NoError(t, err)
+	_, err = files.KeepTurn(ctx, dagrun.KeepTurnRequest{
+		TurnID: fileHead.Active.ID,
+		Files:  []dagrun.ConversationFileUpdate{{Name: "session.jsonl", Data: strings.NewReader("x")}},
+	})
+	require.NoError(t, err)
+	next, err := files.StartTurn(ctx, dagrun.StartTurnRequest{Step: "acp"})
+	require.NoError(t, err)
+	err = files.(dagrun.SessionConversation).MarkPrompted(ctx, next.Active.ID, testSession())
+	require.ErrorIs(t, err, dagrun.ErrConversationAgentKind)
 }
