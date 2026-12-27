@@ -146,7 +146,7 @@ func parseMailAccount(value any) (*ir.MailAccount, error) {
 			return nil, fmt.Errorf("connection %w", err)
 		}
 	case hasPassword == (cfg.OAuth != nil):
-		return nil, fmt.Errorf("set exactly one of password or oauth")
+		return nil, fmt.Errorf("set exactly one of password, oauth, or connection")
 	}
 	if err := oauthconfig.ValidateMailAccount(cfg.OAuth); err != nil {
 		return nil, err

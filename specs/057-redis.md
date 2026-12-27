@@ -20,7 +20,8 @@ configuration before commands reach a Redis service.
 `redis.<command>` selects the Redis command. An explicit `with.command`
 must agree with that action name. Configured `redis.set` and `redis.get`
 actions with DAG-level connection settings pass `dagu validate` without
-contacting Redis.
+contacting Redis. These settings do not affect other steps, such as a step
+with `run`.
 
 A relative `with.script_file`, `with.tls_ca`, `with.tls_cert`, or
 `with.tls_key` names a file under the step working directory.

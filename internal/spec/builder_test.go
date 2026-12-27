@@ -3603,6 +3603,45 @@ steps:
 		assert.Equal(t, 6379, dag.Steps[0].ExecutorConfig.Config["port"])
 	})
 
+	t.Run("LegacyConfigInfersRedis", func(t *testing.T) {
+		dag, err := spec.LoadYAML(t.Context(), []byte(`
+redis:
+  host: localhost
+steps:
+  - name: step1
+    config:
+      command: PING
+`))
+		require.NoError(t, err)
+		require.Len(t, dag.Steps, 1)
+		assert.Equal(t, "redis", dag.Steps[0].ExecutorConfig.Type)
+		assert.Equal(t, "localhost", dag.Steps[0].ExecutorConfig.Config["host"])
+	})
+
+	// Root redis settings only give Redis steps their connection.
+	t.Run("CommandStepsIgnoreDAGRedis", func(t *testing.T) {
+		for _, command := range []string{
+			"run: echo hello",
+			"run: |\n      echo hello\n      echo again",
+			"command: echo hello",
+			"script: echo hello",
+			"exec: {command: echo, args: [hello]}",
+			"action: exec\n    with: {command: echo, args: [hello]}",
+		} {
+			yaml := "redis:\n  host: localhost\nsteps:\n  - name: step1\n    " + command + "\n"
+			dag, err := spec.LoadYAML(t.Context(), []byte(yaml))
+			require.NoError(t, err, command)
+			require.Len(t, dag.Steps, 1)
+			assert.NotEqual(t, "redis", dag.Steps[0].ExecutorConfig.Type, command)
+			assert.NotContains(t, dag.Steps[0].ExecutorConfig.Config, "host", command)
+		}
+	})
+
+	t.Run("StepWithoutCommandIsRefused", func(t *testing.T) {
+		_, err := spec.LoadYAML(t.Context(), []byte("redis:\n  host: localhost\nsteps:\n  - name: step1\n"))
+		require.ErrorContains(t, err, "step command is required")
+	})
+
 	t.Run("LegacyExplicitTypeOverridesDAGRedis", func(t *testing.T) {
 		yaml := `
 redis:

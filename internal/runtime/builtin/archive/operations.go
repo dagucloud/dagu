@@ -543,7 +543,7 @@ func (e *executorImpl) archiveFormatForCreate() (archives.Format, error) {
 		formatName = extensionToFormat(e.cfg.Destination)
 	}
 	if formatName == "" {
-		return nil, wrapError(ErrFormatDetection, fmt.Errorf("could not infer format; specify config.format"))
+		return nil, wrapError(ErrFormatDetection, fmt.Errorf("could not infer format; specify with.format"))
 	}
 	return formatFromString(formatName, e.cfg.CompressionLevel)
 }
