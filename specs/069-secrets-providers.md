@@ -185,9 +185,7 @@ folders, in this order:
 
 There are no options.
 
-The value is the complete content of the file. A line break at the end belongs to it too. Write the file
-without one: a program can drop the line break when it prints the value, and Dagu then
-[does not recognize the value](#what-stays-visible).
+The value is the complete content of the file. A line break at the end belongs to it too, so the steps get it.
 
 For a DAG with a step in a sandbox, [Spec 117](117-sandbox.md) limits which files Dagu reads.
 
@@ -396,6 +394,9 @@ A child run also masks the secrets of the run that started it.
 Inside JSON, characters such as `"` and line breaks are written in another way. Dagu also finds a secret in
 this form.
 
+Some programs drop the line breaks at the end of a value, as `$(...)` in a shell does. Dagu finds the value with and
+without them, and does not mask the line breaks themselves.
+
 [Spec 107](107-connections.md#masking) defines which tokens Dagu masks although no secret holds them.
 
 ### What stays visible
@@ -403,7 +404,7 @@ this form.
 Dagu looks for the whole value. So these stay visible:
 
 - a value that a program has changed, for example into Base64
-- a part of the value, such as one line of a private key, or the value without the line break at its end
+- a part of the value, such as one line of a private key
 - files that a step writes itself, also artifacts
 - the parameters in the record of a child run. The child DAG should declare the secret itself, and not take it
   as a parameter.

@@ -1275,8 +1275,7 @@ func sendStream(ctx context.Context, logs runtime.LogWriterFactory, step string,
 }
 
 // appendMasked appends spool to file through masker, as a step log masks
-// its text, and ends it with a line end. The line end that spool lacks
-// passes through masker, so it completes no secret that ends with one.
+// its text, and ends it with a line end.
 func appendMasked(file, spool *os.File, masker *masking.Masker) error {
 	masked := masking.NewLogMaskingWriter(file, masker)
 	if _, err := io.Copy(masked, spool); err != nil {
@@ -1286,14 +1285,7 @@ func appendMasked(file, spool *os.File, masker *masking.Masker) error {
 	if err == nil && !ended {
 		_, err = masked.Write([]byte("\n"))
 	}
-	if err = errors.Join(err, masked.Flush()); err != nil {
-		return err
-	}
-	// A mask can take the line end with the secret.
-	if ended, err = endsWithLineEnd(file); err == nil && !ended {
-		_, err = file.WriteString("\n")
-	}
-	return err
+	return errors.Join(err, masked.Flush())
 }
 
 // endsWithLineEnd reports whether file is empty or ends with a line end.

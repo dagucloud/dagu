@@ -76,6 +76,18 @@ func TestFileProviderMasksValue(t *testing.T) {
 	require.NotContains(t, result.Stdout(), "filesecretvalue123")
 }
 
+// An editor ends the file with a line break, which belongs to the value. A
+// program that drops it still prints a masked value.
+func TestFileProviderMasksValueWithoutLineBreak(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("start", "file_line_break.yaml")
+	result.ExpectExitCode(0)
+	require.Contains(t, result.Stdout(), "value is *******.")
+	require.NotContains(t, result.Stdout(), "filesecretvalue456")
+}
+
 func TestFileProviderMissingFile(t *testing.T) {
 	t.Parallel()
 
