@@ -295,6 +295,18 @@ func TestRuntime(t *testing.T) {
 		})
 	}
 
+	// The shell and a later reference pass both leave the value as it is.
+	t.Run("value in a here-document is data", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("fixture uses POSIX shell snippets")
+		}
+
+		dagu := harness.NewRunner(t)
+		dagu.Run("start", "here_document_value_is_data.yaml").ExpectExitCode(0)
+		dagu.ExpectFileContent("here-document.txt", `{"note":"a \"b\" \\c $(echo ran) $1"}`+"\n")
+	})
+
 	t.Run("protected run env is restored before step local shadowing", func(t *testing.T) {
 		t.Parallel()
 

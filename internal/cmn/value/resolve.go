@@ -53,6 +53,14 @@ func (r *resolver) shieldQuotedExpandedValue(raw, rendered string) string {
 	return r.shield.shieldQuoted(raw, rendered)
 }
 
+// hideDollars keeps later phases from expanding references in text.
+func (r *resolver) hideDollars(text string) string {
+	if r == nil || r.shield == nil {
+		return text
+	}
+	return r.shield.hideDollars(text)
+}
+
 // lookupVariable searches the explicit variable maps for the given name and
 // records the read.
 func (r *resolver) lookupVariable(name string) (string, bool) {

@@ -466,8 +466,11 @@ steps:
       curl -d '{"title":"${TITLE}"}' https://example.com/hook
 ```
 
-- **Apostrophes in the value.** For `"${NAME}"` in `run`, Dagu writes an apostrophe in the value so that it does not
-  end the single quotes. For `${env.NAME}`, it inserts the value as it is, and an apostrophe breaks the command.
+- **The value is data.** For `"${NAME}"` in `run`, Dagu writes the value so that the JSON stays valid and the shell
+  runs no part of the value. An apostrophe does not end the single quotes. For `${env.NAME}`, Dagu inserts the value as
+  it is, and an apostrophe breaks the command.
+- **Another shell** that gets the text can run a part of the value. In `bash -c 'echo "${NAME}"'`, write `"$NAME"`
+  without braces, so that this shell reads the variable itself.
 - **Secrets.** In `run`, Dagu does not replace `"${NAME}"` with a secret. End the single quotes around it, so that the
   shell reads it: `'{"token":"'"${TOKEN}"'"}'`.
 - **Quotes of YAML** do not count. In `content: '$CITY'`, YAML removes the quotes, and Dagu replaces the variable.
