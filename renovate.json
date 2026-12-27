@@ -3,6 +3,9 @@
   "extends": [
     "config:recommended"
   ],
+  "enabledManagers": [
+    "custom.regex"
+  ],
   "customManagers": [
     {
       "customType": "regex",
@@ -20,13 +23,14 @@
   ],
   "packageRules": [
     {
-      "description": "Bump the Helm chart patch version when the Dagu appVersion changes",
+      "description": "Follow stable Dagu releases and bump the Helm chart patch version with them",
       "matchPackageNames": [
         "dagucloud/dagu"
       ],
       "matchFileNames": [
         "charts/dagu/Chart.yaml"
       ],
+      "allowedVersions": "/^\\d+\\.\\d+\\.\\d+$/",
       "bumpVersions": [
         {
           "name": "Bump Helm chart version",
