@@ -242,6 +242,8 @@ Python are the path of this file.
   the working directory, or a [folder of the run](017-built-in-run-context.md#files-and-folders).
 - **The host decides about the folder.** It is the usual folder for temporary files. When Dagu cannot write there, it
   uses the folder `.dagu` in the working directory. The step fails when neither works.
+- **Only the user of the Dagu process can read the file.** A shell that changes the user first, such as
+  `sudo -u other bash`, cannot run the script.
 
 Python and Node.js look for modules next to the script file, and not in the working directory. For Python,
 `PYTHONPATH` adds a folder. Here, `tax.py` is next to the DAG file:
