@@ -471,8 +471,9 @@ steps:
   it is, and an apostrophe breaks the command.
 - **Another shell** that gets the text can run a part of the value. In `bash -c 'echo "${NAME}"'`, write `"$NAME"`
   without braces, so that this shell reads the variable itself.
-- **Secrets.** In `run`, Dagu does not replace `"${NAME}"` with a secret. End the single quotes around it, so that the
-  shell reads it: `'{"token":"'"${TOKEN}"'"}'`.
+- **Secrets.** Where [the shell reads plain variables](#plain-variables-in-run), Dagu does not replace `"${NAME}"` with
+  a secret. End the single quotes around it, so that the shell reads it: `'{"token":"'"${TOKEN}"'"}'`. In a container,
+  through SSH and in another interpreter, Dagu does replace it, and the value becomes a part of the text.
 - **Quotes of YAML** do not count. In `content: '$CITY'`, YAML removes the quotes, and Dagu replaces the variable.
 - **Apostrophes in a sentence** count as quotes. In `don't tell $CITY it's late`, the variable stays as text. Write
   `${env.CITY}` there.
