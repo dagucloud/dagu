@@ -474,11 +474,24 @@ func resolveOutputSchemaDeclaration(fieldName string, schemaDecl any) (map[strin
 }
 
 // schemaAllowsString reports whether a schema can accept some string, judged
-// by type, enum, const and composition. Other string keywords, such as
-// pattern, are left to the check at run time.
-func schemaAllowsString(schema *jsonschema.Schema) bool {
+// by type, enum, const, composition and local references. Other string
+// keywords, such as pattern, are left to the check at run time.
+func schemaAllowsString(root *jsonschema.Schema) bool {
+	return schemaAllowsStringResolved(root, root, map[*jsonschema.Schema]struct{}{})
+}
+
+func schemaAllowsStringResolved(root, schema *jsonschema.Schema, seen map[*jsonschema.Schema]struct{}) bool {
 	if schema == nil {
 		return true
+	}
+	// A cycle adds no constraint the first visit has not checked.
+	if _, ok := seen[schema]; ok {
+		return true
+	}
+	seen[schema] = struct{}{}
+	allows := func(sub *jsonschema.Schema) bool { return schemaAllowsStringResolved(root, sub, seen) }
+	if target := customStepRuntimeSchema(root, schema); target != schema && !allows(target) {
+		return false
 	}
 	switch {
 	case schema.Type != "" && schema.Type != "string",
@@ -486,9 +499,9 @@ func schemaAllowsString(schema *jsonschema.Schema) bool {
 		schema.Const != nil && !isStringValue(*schema.Const),
 		len(schema.Enum) > 0 && !slices.ContainsFunc(schema.Enum, isStringValue),
 		schema.Not != nil && schemaAcceptsEveryString(schema.Not),
-		!allSchemas(schema.AllOf, schemaAllowsString),
-		len(schema.AnyOf) > 0 && !slices.ContainsFunc(schema.AnyOf, schemaAllowsString),
-		len(schema.OneOf) > 0 && !slices.ContainsFunc(schema.OneOf, schemaAllowsString):
+		!allSchemas(schema.AllOf, allows),
+		len(schema.AnyOf) > 0 && !slices.ContainsFunc(schema.AnyOf, allows),
+		len(schema.OneOf) > 0 && !slices.ContainsFunc(schema.OneOf, allows):
 		return false
 	}
 	return true
