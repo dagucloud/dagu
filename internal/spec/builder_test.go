@@ -3637,6 +3637,11 @@ steps:
 		}
 	})
 
+	t.Run("StepWithoutCommandIsRefused", func(t *testing.T) {
+		_, err := spec.LoadYAML(t.Context(), []byte("redis:\n  host: localhost\nsteps:\n  - name: step1\n"))
+		require.ErrorContains(t, err, "step command is required")
+	})
+
 	t.Run("LegacyExplicitTypeOverridesDAGRedis", func(t *testing.T) {
 		yaml := `
 redis:

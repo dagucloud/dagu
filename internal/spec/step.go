@@ -2429,9 +2429,9 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 			result.ExecutorConfig.Type = "container"
 		} else if transport && ctx.dag.SSH != nil {
 			result.ExecutorConfig.Type = "ssh"
-		} else if ctx.dag.Redis != nil && !s.hasCommand() {
-			// Redis settings are no transport either: a Redis step names its
-			// command in its config, so one that has a command runs it.
+		} else if ctx.dag.Redis != nil && namesRedisOperation(stepConfig) {
+			// Redis settings are not a transport: they give the connection
+			// to Redis steps and change no other step.
 			result.ExecutorConfig.Type = "redis"
 		}
 		// A DAG-level harness: block is not inferred as a step type. Unlike
@@ -2562,13 +2562,23 @@ func shouldInferNoopStep(s *step, result *ir.Step) bool {
 	if result.Container != nil || result.SubDAG != nil || result.Parallel != nil {
 		return false
 	}
-	return s != nil && !s.hasCommand()
+	if s == nil {
+		return false
+	}
+	return s.Command == nil && s.Exec == nil && strings.TrimSpace(s.Script) == ""
 }
 
-// hasCommand reports whether the step says itself what to run, as a command,
-// an argument vector, or a script. A run key is one of these by then.
-func (s *step) hasCommand() bool {
-	return s.Command != nil || s.Exec != nil || strings.TrimSpace(s.Script) != ""
+// redisOperationKeys are the config keys of which a Redis step needs one to
+// say what it does.
+var redisOperationKeys = []string{"command", "script", "script_file", "script_sha", "pipeline"}
+
+// namesRedisOperation reports whether config says what a Redis step does, as
+// a legacy Redis step without a type does.
+func namesRedisOperation(config map[string]any) bool {
+	return slices.ContainsFunc(redisOperationKeys, func(key string) bool {
+		_, ok := config[key]
+		return ok
+	})
 }
 
 // mergeRedisConfig merges DAG-level Redis defaults into step config.
