@@ -137,7 +137,6 @@ type API struct {
 	sandboxes            ServerSandboxHost // nil while the server serves no sandboxes
 	workerSandboxes      WorkerSandboxes   // nil without the sandboxes of workers
 	sandboxEndWait       time.Duration     // how long a stop or a deletion waits for the end
-	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
 	staticMCP            *toolcatalog.StaticMCPLister // opens Try it calls of static mcp connections
