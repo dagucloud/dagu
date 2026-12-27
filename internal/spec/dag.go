@@ -751,6 +751,9 @@ type dagBuildState struct {
 	// ownEnv counts the DAG's own env entries before base-config entries are
 	// composed in front of them.
 	ownEnv int
+	// ownParamDefs holds the DAG's own params before those of the base config
+	// are composed under them.
+	ownParamDefs []ir.ParamDef
 	// ownHandlers holds the DAG's own handlers before those of the base config
 	// are composed under them.
 	ownHandlers ir.HandlerOn
@@ -823,6 +826,7 @@ func (s *dagBuildState) envSecretMasks(scope *cmnvalue.EnvScope) map[string]stri
 func (s *dagBuildState) runFieldStages() {
 	s.errs = append(s.errs, runTransformers(s.ctx, s.spec, s.result)...)
 	s.ownEnv = len(s.result.Env)
+	s.ownParamDefs = s.result.ParamDefs
 }
 
 func (s *dagBuildState) composeInheritedContext() {
@@ -1547,7 +1551,11 @@ func (s *dagBuildState) validateResult() {
 		}
 		s.errs = append(s.errs, validateNodeRequired(s.result)...)
 		s.errs = append(s.errs, validateNodeCommandSteps(s.result)...)
-		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env)...)
+		paramDefs := s.ownParamDefs
+		if s.ctx.baseDAG != nil {
+			paramDefs = slices.Concat(s.ctx.baseDAG.ParamDefs, paramDefs)
+		}
+		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env.Prepend(s.ctx.baseEnv), paramDefs)...)
 		// A DAG can still replace the identity, the steps, or the settings of
 		// its base config.
 		if !s.ctx.opts.Has(buildFlagBaseDefinition) {
