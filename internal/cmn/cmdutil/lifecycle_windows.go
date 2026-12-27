@@ -7,6 +7,7 @@ package cmdutil
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"unsafe"
@@ -16,20 +17,18 @@ import (
 )
 
 type windowsManagedProcess struct {
-	job         windows.Handle
-	root        windows.Handle
-	rootStarted int64
-	assigned    bool
-	degraded    bool
-	released    bool
-	releaseErr  error
+	job        windows.Handle
+	assigned   bool
+	degraded   bool
+	released   bool
+	releaseErr error
 }
 
 func newManagedPlatformProcess() managedPlatformProcess {
 	return &windowsManagedProcess{}
 }
 
-func (p *windowsManagedProcess) prepare(*exec.Cmd) error {
+func (p *windowsManagedProcess) prepare(cmd *exec.Cmd) error {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		p.degraded = true
@@ -50,6 +49,9 @@ func (p *windowsManagedProcess) prepare(*exec.Cmd) error {
 	}
 
 	p.job = job
+	// A process that ran before it joined the job could start children outside
+	// the job. It starts suspended, and afterStart resumes it inside the job.
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
 	return nil
 }
 
@@ -59,29 +61,62 @@ func (p *windowsManagedProcess) afterStart(cmd *exec.Cmd) error {
 		return nil
 	}
 
-	var assignErr error
+	var assignErr, resumeErr error
 	if err := cmd.Process.WithHandle(func(handle uintptr) {
-		procHandle := windows.Handle(handle)
-		assignErr = windows.AssignProcessToJobObject(p.job, procHandle)
-		if assignErr == nil {
-			if started, ok := procutil.HandleStartTime(procHandle); ok {
-				cur := windows.CurrentProcess()
-				var dup windows.Handle
-				if err := windows.DuplicateHandle(cur, procHandle, cur, &dup, windows.PROCESS_QUERY_LIMITED_INFORMATION, false, 0); err == nil {
-					p.root = dup
-					p.rootStarted = started
-				}
-			}
+		process := windows.Handle(handle)
+		assignErr = windows.AssignProcessToJobObject(p.job, process)
+		resumeErr = resumeProcess(uint32(cmd.Process.Pid)) //nolint:gosec // Windows process IDs are DWORDs and always fit in uint32.
+		// A canceled context can kill the process before it resumes. Wait
+		// reports that end, so the start did not fail.
+		if resumeErr != nil && !procutil.HandleIsAlive(process) {
+			resumeErr = nil
 		}
 	}); err != nil {
-		assignErr = err
+		return err
 	}
-	if assignErr != nil {
-		p.degraded = true
-		return nil
+	p.assigned = assignErr == nil
+	p.degraded = !p.assigned
+	return resumeErr
+}
+
+// resumeProcess runs the process pid, which was created suspended. The caller
+// holds the process open, so pid names no other process.
+func resumeProcess(pid uint32) error {
+	// exec.Cmd closes the thread handle that Windows returns with a new
+	// process, so the thread is looked up by its owner.
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
+	if err != nil {
+		return fmt.Errorf("list threads: %w", err)
 	}
-	p.assigned = true
-	return nil
+	defer func() { _ = windows.CloseHandle(snapshot) }()
+
+	var entry windows.ThreadEntry32
+	entry.Size = uint32(unsafe.Sizeof(entry))
+	for err = windows.Thread32First(snapshot, &entry); err == nil; err = windows.Thread32Next(snapshot, &entry) {
+		if entry.OwnerProcessID != pid {
+			continue
+		}
+		// Security software can add running threads to a new process.
+		if resumed, err := resumeThread(entry.ThreadID); err != nil || resumed {
+			return err
+		}
+	}
+	return fmt.Errorf("find the suspended thread of process %d: %w", pid, err)
+}
+
+// resumeThread resumes the thread id, and reports whether it was suspended.
+func resumeThread(id uint32) (bool, error) {
+	thread, err := windows.OpenThread(windows.THREAD_SUSPEND_RESUME, false, id)
+	if err != nil {
+		return false, fmt.Errorf("open thread %d: %w", id, err)
+	}
+	defer func() { _ = windows.CloseHandle(thread) }()
+
+	suspendCount, err := windows.ResumeThread(thread)
+	if err != nil {
+		return false, fmt.Errorf("resume thread %d: %w", id, err)
+	}
+	return suspendCount > 0, nil
 }
 
 func (p *windowsManagedProcess) stop(cmd *exec.Cmd, req StopRequest) (StopOutcome, error) {
@@ -112,14 +147,6 @@ func (p *windowsManagedProcess) stop(cmd *exec.Cmd, req StopRequest) (StopOutcom
 		outcome.Mechanism = StopMechanismJobObject
 		outcome.Contained = true
 		if err := windows.TerminateJobObject(p.job, 1); err == nil {
-			// Children spawned between cmd.Start and AssignProcessToJobObject
-			// are outside the job; sweep the held root tree to terminate them.
-			swept, treeErr := p.sweepRootTree(cmd, pid)
-			if !swept || treeErr != nil {
-				outcome.Contained = false
-				outcome.Partial = true
-				return outcome, treeErr
-			}
 			return outcome, nil
 		} else if fallbackErr := killProcessTree(pid); fallbackErr != nil {
 			outcome.Mechanism = StopMechanismProcessTree
@@ -150,49 +177,7 @@ func (p *windowsManagedProcess) release() error {
 		p.releaseErr = windows.CloseHandle(p.job)
 		p.job = 0
 	}
-	if p.root != 0 {
-		if err := windows.CloseHandle(p.root); p.releaseErr == nil {
-			p.releaseErr = err
-		}
-		p.root = 0
-	}
 	return p.releaseErr
-}
-
-// sweepRootTree walks cmd's descendants using the duplicated root handle kept
-// until release, so a concurrent Wait closing cmd.Process cannot hide pre-job
-// children or allow PID reuse. Falls back to cmd.Process.WithHandle when no
-// handle was captured. It reports whether the root tree walk ran.
-func (p *windowsManagedProcess) sweepRootTree(cmd *exec.Cmd, pid uint32) (bool, error) {
-	if p.root != 0 && pid != 0 {
-		return true, killHeldTree(pid, p.rootStarted)
-	}
-	return killCommandTree(cmd)
-}
-
-// killCommandTree walks cmd's descendants while holding cmd.Process's handle
-// open so a reused PID can never be targeted. It reports false when the handle
-// is already closed (for example after Wait returned) or its start time cannot
-// be read.
-func killCommandTree(cmd *exec.Cmd) (bool, error) {
-	if cmd == nil || cmd.Process == nil {
-		return false, nil
-	}
-	pid := uint32(cmd.Process.Pid) //nolint:gosec // Windows process IDs are DWORDs and always fit in uint32.
-	if pid == 0 {
-		return false, nil
-	}
-	var swept bool
-	var treeErr error
-	if err := cmd.Process.WithHandle(func(handle uintptr) {
-		if started, ok := procutil.HandleStartTime(windows.Handle(handle)); ok {
-			swept = true
-			treeErr = killHeldTree(pid, started)
-		}
-	}); err != nil {
-		return false, nil
-	}
-	return swept, treeErr
 }
 
 // TerminateProcessGroup stops the process tree on Windows systems according to

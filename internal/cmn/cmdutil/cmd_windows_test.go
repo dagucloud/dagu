@@ -47,23 +47,7 @@ func TestKillProcessTree_Integration(t *testing.T) {
 	t.Cleanup(func() { _ = windows.CloseHandle(root.handle) })
 	t.Logf("Started test process %v", root)
 
-	// Wait for cmd.exe to spawn ping.exe. Poll rather than sleep a fixed amount:
-	// CI runners can be slow to spawn the child and reflect the parent
-	// relationship in the snapshot.
-	var children []treeProcess
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		children = childProcesses(t, root)
-		if hasImage(children, "ping.exe") {
-			break
-		}
-		closeProcesses(children)
-		if time.Now().After(deadline) {
-			t.Fatalf("test process %v did not spawn ping.exe, so the tree walk would not be exercised", root)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Cleanup(func() { closeProcesses(children) })
+	children := waitForChild(t, root, "ping.exe")
 	t.Logf("Test process has children %v", children)
 
 	if err := killProcessTree(root.pid); err != nil {
@@ -123,117 +107,85 @@ func TestKillProcessTree_ExitedRoot(t *testing.T) {
 	}
 }
 
-// A child spawned between cmd.Start and AssignProcessToJobObject is not placed
-// in the job object on Windows. Stop must still terminate it, including when
-// Wait has already completed and closed cmd.Process's handle.
-func TestWindowsManagedProcessStopKillsPreJobChild(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		waitFirst bool
+// TestStartManagedProcess_SlowAssignment gives the root more time than it needs
+// to spawn a child before it joins its job, as a loaded host can. The child
+// must still end with the job.
+func TestStartManagedProcess_SlowAssignment(t *testing.T) {
+	tests := []struct {
+		name string
+		end  func(*ManagedProcess) error
 	}{
-		{name: "concurrent_wait"},
-		{name: "wait_completed_after_job_terminate", waitFirst: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+		{name: "Stop", end: func(p *ManagedProcess) error {
+			_, err := p.Stop(StopRequest{Intent: ForceTermination()})
+			return err
+		}},
+		{name: "Release", end: (*ManagedProcess).Release},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			cmd := exec.Command("cmd", "/C", "ping", "-n", "30", "127.0.0.1")
 			cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-			if err := cmd.Start(); err != nil {
+			proc, err := startManagedProcess(cmd, interruptedStart{
+				managedPlatformProcess: newManagedPlatformProcess(),
+				interrupt:              func(*exec.Cmd) { time.Sleep(500 * time.Millisecond) },
+			})
+			if err != nil {
 				t.Fatalf("failed to start test process: %v", err)
 			}
+			t.Cleanup(func() { _ = proc.Release() })
 
-			pid := uint32(cmd.Process.Pid)
-			waitDone := make(chan error, 1)
-			waitStarted := false
-			waitDoneReceived := false
-			var root treeProcess
-			var children []treeProcess
-			t.Cleanup(func() {
-				if !waitDoneReceived {
-					_ = killProcessTree(pid)
-				}
-				if root.handle != 0 {
-					_ = windows.CloseHandle(root.handle)
-				}
-				for _, child := range children {
-					_ = terminateProcess(child.pid)
-				}
-				closeProcesses(children)
-				if !waitStarted {
-					_ = cmd.Wait()
-					return
-				}
-				if !waitDoneReceived {
-					select {
-					case <-waitDone:
-					case <-time.After(3 * time.Second):
-					}
-				}
-			})
+			root := openTreeProcess(t, uint32(proc.PID()), "cmd.exe")
+			t.Cleanup(func() { _ = windows.CloseHandle(root.handle) })
+			children := waitForChild(t, root, "ping.exe")
 
-			root = openTreeProcess(t, pid, "cmd.exe")
-
-			deadline := time.Now().Add(5 * time.Second)
-			for {
-				children = childProcesses(t, root)
-				if hasImage(children, "ping.exe") {
-					break
-				}
-				closeProcesses(children)
-				children = nil
-				if time.Now().After(deadline) {
-					t.Fatalf("test process %v did not spawn ping.exe", root)
-				}
-				time.Sleep(50 * time.Millisecond)
+			if err := tt.end(proc); err != nil {
+				t.Fatalf("failed to end test process %v: %v", root, err)
 			}
-
-			plat := newManagedPlatformProcess().(*windowsManagedProcess)
-			if err := plat.prepare(cmd); err != nil {
-				t.Fatalf("prepare failed: %v", err)
-			}
-			t.Cleanup(func() { _ = plat.release() })
-			if err := plat.afterStart(cmd); err != nil {
-				t.Fatalf("afterStart failed: %v", err)
-			}
-			if !plat.assigned {
-				t.Skip("environment does not permit assigning process to a job object")
-			}
-			proc := &ManagedProcess{cmd: cmd, platform: plat}
-
-			waitStarted = true
-			go func() { waitDone <- proc.Wait() }()
-
-			if tc.waitFirst {
-				// Simulate Wait winning the race right after TerminateJobObject
-				// kills the root and before Stop runs the descendant sweep.
-				if err := windows.TerminateJobObject(plat.job, 1); err != nil {
-					t.Fatalf("TerminateJobObject failed: %v", err)
-				}
-				select {
-				case <-time.After(3 * time.Second):
-					t.Fatal("root process did not exit after TerminateJobObject")
-				case <-waitDone:
-					waitDoneReceived = true
-				}
-			}
-
-			if _, err := proc.Stop(StopRequest{Intent: ForceTermination(), Reason: StopReasonTimeout}); err != nil {
-				t.Fatalf("Stop failed: %v", err)
-			}
-			if !tc.waitFirst {
-				select {
-				case <-time.After(3 * time.Second):
-					t.Fatal("root process did not exit after Stop")
-				case <-waitDone:
-					waitDoneReceived = true
-				}
-			}
+			_ = proc.Wait()
 
 			waitProcessExit(t, root, "root process")
 			for _, child := range children {
-				waitProcessExit(t, child, "pre-job child process")
+				waitProcessExit(t, child, "child process")
 			}
 		})
 	}
+}
+
+// TestStartManagedProcess_KilledWhileStarting kills the process before it
+// resumes, as a context that ends during the start does. The start succeeds,
+// and Wait reports the kill.
+func TestStartManagedProcess_KilledWhileStarting(t *testing.T) {
+	proc, err := startManagedProcess(quickCommand(), interruptedStart{
+		managedPlatformProcess: newManagedPlatformProcess(),
+		interrupt: func(cmd *exec.Cmd) {
+			root := openTreeProcess(t, uint32(cmd.Process.Pid), "cmd.exe")
+			defer func() { _ = windows.CloseHandle(root.handle) }()
+			if err := cmd.Process.Kill(); err != nil {
+				t.Fatalf("failed to kill test process %v: %v", root, err)
+			}
+			waitProcessExit(t, root, "root process")
+		},
+	})
+	if err != nil {
+		t.Fatalf("start failed: %v", err)
+	}
+	t.Cleanup(func() { _ = proc.Release() })
+
+	if err := proc.Wait(); err == nil {
+		t.Fatal("expected Wait to report that the process was killed")
+	}
+}
+
+// interruptedStart runs interrupt between the creation of a process and its
+// assignment to the job.
+type interruptedStart struct {
+	managedPlatformProcess
+	interrupt func(*exec.Cmd)
+}
+
+func (p interruptedStart) afterStart(cmd *exec.Cmd) error {
+	p.interrupt(cmd)
+	return p.managedPlatformProcess.afterStart(cmd)
 }
 
 // openTreeProcess opens a handle to the running process pid, labeled image.
@@ -298,6 +250,27 @@ func childProcesses(t *testing.T, parent treeProcess) []treeProcess {
 		}
 	}
 	return children
+}
+
+// waitForChild waits until parent has a child that runs image, and returns open
+// handles to all children of parent. It polls, since a CI runner can be slow to
+// spawn the child and to list it in a snapshot.
+func waitForChild(t *testing.T, parent treeProcess, image string) []treeProcess {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		children := childProcesses(t, parent)
+		if hasImage(children, image) {
+			t.Cleanup(func() { closeProcesses(children) })
+			return children
+		}
+		closeProcesses(children)
+		if time.Now().After(deadline) {
+			t.Fatalf("test process %v did not spawn %s", parent, image)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // hasImage reports whether any of procs runs the executable image.
