@@ -395,6 +395,11 @@ This call approves a step and waits for the run to go on:
 Each value in `inputs` is a string. `approve` and `push_back` need every value that the gate lists as
 required.
 
+**A step that waits for child runs**, such as one with `dag.run`, shows as waiting also while one of its child
+runs waits for a person. Its own gate opens only when every child run has succeeded or partially succeeded.
+Before that, a decision fails, and `message` names a child run that is not done. Decide the waiting step of
+that child run instead.
+
 ### Effect on a human task
 
 | Action | Effect |
@@ -434,6 +439,7 @@ the step has a new result.
 | `reject` is used on a human task. `field` is `action`. | `invalid_tool_input` |
 | `inputs` lacks a required value, has a value that is no string for an approval gate, or does not fit the form of a human task. | `invalid_tool_input` |
 | The step waits for a message or an answer in its chat. | `invalid_tool_input` |
+| The step has an approval gate, and one of its child runs has not succeeded yet. | `invalid_tool_input` |
 
 These failures change nothing. A run that cannot take a decision at the moment, for example because it is
 queued, also refuses it without a change.
