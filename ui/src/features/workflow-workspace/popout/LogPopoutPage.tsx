@@ -16,7 +16,7 @@ import { namespaceLink } from '@/lib/namespace';
 import type { ApiDAGRunDetails, DAGPageData } from '../contracts';
 import { useWorkspaceUrl } from '../state/workspaceUrl';
 import { toStream } from '../step/StepLogPane';
-import { PopoutBar, withCarry } from './PopoutBar';
+import { PopoutBar } from './PopoutBar';
 
 export interface LogPopoutPageProps {
   fileName: string;

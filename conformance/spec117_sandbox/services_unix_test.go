@@ -22,9 +22,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
 // modelKey is the key of the model connection of these tests.
@@ -145,7 +145,7 @@ func (h sandboxHost) connectModel(t *testing.T, name, baseURL string) {
 		connection.ProtocolAnthropicMessages: {BaseURL: baseURL, Auth: connection.AuthXAPIKey},
 	}
 	conn, err := store.Create(t.Context(), &connection.Connection{
-		Workspace: secret.GlobalWorkspace, Name: name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: namespace.DefaultName, Name: name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
 	})
 	require.NoError(t, err)
