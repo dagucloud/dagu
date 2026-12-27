@@ -633,11 +633,12 @@ func TestStreamResponse_FailedUsage(t *testing.T) {
 		`data: {"type":"message_delta","usage":{"output_tokens":40}}` + "\n\n"
 
 	for _, tc := range []struct {
-		name string
-		end  io.Reader
+		name      string
+		end       io.Reader
+		wantCause error
 	}{
-		{"error event", strings.NewReader(`data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}` + "\n\n")},
-		{"read failure", iotest.ErrReader(io.ErrUnexpectedEOF)},
+		{"error event", strings.NewReader(`data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}` + "\n\n"), nil},
+		{"read failure", iotest.ErrReader(io.ErrUnexpectedEOF), io.ErrUnexpectedEOF},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -653,6 +654,13 @@ func TestStreamResponse_FailedUsage(t *testing.T) {
 			require.Len(t, got, 1)
 			require.True(t, got[0].Done)
 			require.Error(t, got[0].Error)
+			if tc.wantCause != nil {
+				apiErr, ok := errors.AsType[*llm.APIError](got[0].Error)
+				require.True(t, ok)
+				assert.ErrorIs(t, apiErr, tc.wantCause)
+				assert.Zero(t, apiErr.StatusCode)
+				assert.True(t, apiErr.Retryable)
+			}
 			require.NotNil(t, got[0].Usage)
 			assert.Equal(t, llm.Usage{PromptTokens: 112, CompletionTokens: 40, TotalTokens: 152, CachedPromptTokens: 100}, *got[0].Usage)
 		})
