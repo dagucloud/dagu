@@ -262,7 +262,8 @@ that the app sets up run the same copy.
   has an Updates switch for it, on at first, where the app updates itself.
 - After the restart, the window is open if it was open before, and its card
   tells the new version and links to what is new. Without a window, a
-  notification tells it.
+  notification tells it. An app that could not note the install before it
+  restarted starts as usual instead.
 - The new app hands the service over to the new Dagu: scheduling pauses for
   a few seconds and admitted runs keep running. Until the handoff, the
   service keeps running the previous Dagu, also across restarts, since it

@@ -110,6 +110,9 @@ struct Updates {
     checks: Sender<()>,
     /// The checker's end of checks, until it starts.
     requests: Mutex<Option<Receiver<()>>>,
+    /// The update that waits for a restart. The lock is held while it
+    /// installs and while a newer one takes its place, so that neither
+    /// removes the payload of the other, and only one installs.
     ready: Mutex<Option<Ready>>,
     /// Why the last check failed, until one succeeds.
     failure: Mutex<Option<String>>,
@@ -272,6 +275,12 @@ pub(crate) fn follow_update(app: AppHandle, webview: Webview, events: Channel<St
     app.state::<Updates>().board.follow(webview.label(), events);
 }
 
+/// Stops telling the page the status, as it shows none.
+#[tauri::command]
+pub(crate) fn leave_update(app: AppHandle, webview: Webview) {
+    leave(&app, webview.label());
+}
+
 /// Hides the update from the windows, as the user dismissed it.
 #[tauri::command]
 pub(crate) fn dismiss_update(app: AppHandle) {
@@ -355,13 +364,9 @@ fn confirm_restart(app: &AppHandle, version: &str) {
 /// it again.
 pub(crate) fn restart(app: &AppHandle) {
     let updates = app.state::<Updates>();
-    let ready = updates
-        .ready
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take();
+    let mut waiting = updates.ready.lock().unwrap_or_else(PoisonError::into_inner);
     // Another click may have started the install.
-    let Some(ready) = ready else {
+    let Some(ready) = waiting.take() else {
         return;
     };
     change(app, |status| status.install(ready.update.version.clone()));
@@ -373,6 +378,7 @@ pub(crate) fn restart(app: &AppHandle) {
         payloads.forget();
     }
     change(app, |status| status.fail_install(err.clone()));
+    drop(waiting);
     if !shows(app) {
         window::ask(app, err, MessageButtons::Ok, |_| {});
     }
@@ -565,16 +571,19 @@ fn check(app: &AppHandle, public_key: &str) -> Result<Option<String>, Failure> {
     let version = update.version.clone();
     let payloads = Payloads::open()
         .map_err(|err| Failure::Payload(tf("error.desktopFolder", &[("err", &err)])))?;
-    let payload = match payloads.find(&version, &release) {
-        Some(kept) => kept,
-        None => {
-            let data = download(app, &update, &release).map_err(Failure::Payload)?;
-            payloads
-                .keep(&version, &data)
-                .map_err(|err| Failure::Payload(tf("update.cannotKeep", &[("err", &err)])))?
-        }
+    let kept = payloads.find(&version, &release);
+    let data = match kept {
+        Some(_) => Vec::new(),
+        None => download(app, &update, &release).map_err(Failure::Payload)?,
     };
-    *updates.ready.lock().unwrap_or_else(PoisonError::into_inner) = Some(Ready {
+    let mut ready = updates.ready.lock().unwrap_or_else(PoisonError::into_inner);
+    let payload = match kept {
+        Some(kept) => kept,
+        None => payloads
+            .keep(&version, &data)
+            .map_err(|err| Failure::Payload(tf("update.cannotKeep", &[("err", &err)])))?,
+    };
+    *ready = Some(Ready {
         update,
         release,
         payload,

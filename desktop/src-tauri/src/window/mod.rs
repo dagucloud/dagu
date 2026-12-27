@@ -213,6 +213,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             crate::update::update_app,
             crate::update::show_update,
             crate::update::follow_update,
+            crate::update::leave_update,
             crate::update::dismiss_update,
             crate::notify::read_notifications,
             crate::notify::set_up_notifications,

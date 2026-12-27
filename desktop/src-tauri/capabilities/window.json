@@ -15,6 +15,7 @@
     "allow-update-app",
     "allow-show-update",
     "allow-follow-update",
+    "allow-leave-update",
     "allow-dismiss-update",
     "allow-read-mcp-clients",
     "allow-set-up-mcp-client"

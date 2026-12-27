@@ -41,6 +41,7 @@ const COMMANDS: &[&str] = &[
     "update_app",
     "show_update",
     "follow_update",
+    "leave_update",
     "dismiss_update",
     "read_notifications",
     "set_up_notifications",

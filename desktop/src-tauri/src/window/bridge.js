@@ -349,18 +349,28 @@
   // follows it, and those that the page calls after each change.
   let update;
   const updateListeners = new Set();
-  let followingUpdate = false;
+  // The app learns in order of a page that leaves and follows again.
+  let updateCalls = Promise.resolve();
+  function callUpdate(command, args) {
+    updateCalls = updateCalls.then(() => invoke(command, args)).catch(() => {});
+  }
   function followUpdate(listener) {
-    updateListeners.add(listener);
-    if (!followingUpdate) {
-      followingUpdate = true;
+    if (updateListeners.size === 0) {
       const events = channel((status) => {
         update = Object.freeze(status);
         for (const listener of updateListeners) listener();
       });
-      invoke('follow_update', { events }).catch(() => {});
+      callUpdate('follow_update', { events });
     }
-    return () => updateListeners.delete(listener);
+    updateListeners.add(listener);
+    return () => {
+      // The app tells of the update itself once no page shows it, as on the
+      // sign-in page.
+      if (updateListeners.delete(listener) && updateListeners.size === 0) {
+        update = undefined;
+        callUpdate('leave_update');
+      }
+    };
   }
 
   const states = [
