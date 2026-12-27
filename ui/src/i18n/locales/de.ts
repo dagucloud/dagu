@@ -3535,6 +3535,29 @@ export const baseGerman = {
   'Update available: v{current} → {latest} {guideLink} · {updateNow}':
     'Update verfügbar: v{current} → {latest} {guideLink} · {updateNow}',
   'Update now': 'Jetzt aktualisieren',
+  'Checking for updates…': 'Suche nach Updates…',
+  'Downloading Dagu Desktop {version}':
+    'Dagu Desktop {version} wird heruntergeladen',
+  'Download progress': 'Downloadfortschritt',
+  'Dagu Desktop {version} is ready': 'Dagu Desktop {version} ist bereit',
+  'Restart to update. Runs in progress keep running.':
+    'Neu starten, um zu aktualisieren. Aktive Läufe gehen weiter.',
+  'Restart to update': 'Neu starten und aktualisieren',
+  Later: 'Später',
+  "What's new": 'Neuerungen',
+  'Discard and restart': 'Verwerfen und neu starten',
+  'This page has unsaved changes. The restart discards them.':
+    'Diese Seite enthält nicht gespeicherte Änderungen. Der Neustart verwirft sie.',
+  'Installing Dagu Desktop {version}…':
+    'Dagu Desktop {version} wird installiert…',
+  'Dagu Desktop restarts by itself when it is done.':
+    'Danach startet Dagu Desktop von selbst neu.',
+  'Dagu Desktop is up to date': 'Dagu Desktop ist auf dem neuesten Stand',
+  'Version {version}': 'Version {version}',
+  'Dagu Desktop was not updated': 'Dagu Desktop wurde nicht aktualisiert',
+  'Dagu Desktop was updated to {version}':
+    'Dagu Desktop wurde auf {version} aktualisiert',
+  Hide: 'Ausblenden',
   'The update did not start: {error}':
     'Das Update ist nicht gestartet: {error}',
   'Update Dagu': 'Dagu aktualisieren',

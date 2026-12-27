@@ -112,6 +112,32 @@ describe('UpdateBanner', () => {
     }
   });
 
+  // The card of the window tells of the update instead.
+  it('leaves a ready update to the card of Dagu Desktop', () => {
+    window.daguDesktop = {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+      updateApp: vi.fn(),
+      update: {
+        stage: 'ready',
+        version: '2.1.0',
+        shown: false,
+        updatedTo: null,
+      },
+      followUpdate: () => () => {},
+    } as unknown as NonNullable<typeof window.daguDesktop>;
+    try {
+      const { container } = renderBanner({
+        installMethod: 'desktop',
+        upgradeCommand: '',
+      });
+
+      expect(container).toBeEmptyDOMElement();
+    } finally {
+      delete window.daguDesktop;
+    }
+  });
+
   it('renders nothing when Dagu is up to date', () => {
     const { container } = renderBanner({ updateAvailable: false });
 

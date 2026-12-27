@@ -3587,6 +3587,29 @@ export const baseFrench = {
   'Update available: v{current} → {latest} {guideLink} · {updateNow}':
     'Mise à jour disponible\u00a0: v{current} → {latest} {guideLink} · {updateNow}',
   'Update now': 'Mettre à jour maintenant',
+  'Checking for updates…': 'Recherche de mises à jour…',
+  'Downloading Dagu Desktop {version}':
+    'Téléchargement de Dagu Desktop {version}',
+  'Download progress': 'Progression du téléchargement',
+  'Dagu Desktop {version} is ready': 'Dagu Desktop {version} est prêt',
+  'Restart to update. Runs in progress keep running.':
+    'Redémarrez pour installer la mise à jour. Les exécutions en cours continuent.',
+  'Restart to update': 'Redémarrer et mettre à jour',
+  Later: 'Plus tard',
+  "What's new": 'Nouveautés',
+  'Discard and restart': 'Abandonner et redémarrer',
+  'This page has unsaved changes. The restart discards them.':
+    'Cette page contient des modifications non enregistrées. Le redémarrage les abandonne.',
+  'Installing Dagu Desktop {version}…':
+    'Installation de Dagu Desktop {version}…',
+  'Dagu Desktop restarts by itself when it is done.':
+    'Dagu Desktop redémarre ensuite automatiquement.',
+  'Dagu Desktop is up to date': 'Dagu Desktop est à jour',
+  'Version {version}': 'Version {version}',
+  'Dagu Desktop was not updated': 'Dagu Desktop n’a pas été mis à jour',
+  'Dagu Desktop was updated to {version}':
+    'Dagu Desktop a été mis à jour vers la version {version}',
+  Hide: 'Masquer',
   'The update did not start: {error}':
     'La mise à jour n’a pas démarré\u00a0: {error}',
   'Update Dagu': 'Mettre à jour Dagu',

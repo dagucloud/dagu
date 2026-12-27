@@ -43,6 +43,30 @@ export interface DesktopMCPClient {
   found: boolean;
 }
 
+/** How far Dagu Desktop is with an update of itself. */
+export type DesktopUpdateStage =
+  | { stage: 'idle' }
+  | { stage: 'checking' }
+  | {
+      stage: 'downloading';
+      version: string;
+      downloadedBytes: number;
+      /** The size of the download, or null when the server does not tell. */
+      totalBytes: number | null;
+    }
+  | { stage: 'ready'; version: string }
+  | { stage: 'installing'; version: string }
+  | { stage: 'upToDate'; version: string }
+  | { stage: 'failed'; message: string };
+
+/** The status of the update of Dagu Desktop. */
+export type DesktopUpdate = DesktopUpdateStage & {
+  /** Whether the page shows the stage, or leaves it to the app's menu. */
+  shown: boolean;
+  /** The version that the last restart installed, until it is dismissed. */
+  updatedTo: string | null;
+};
+
 /**
  * The bridge that Dagu Desktop defines as `window.daguDesktop` before the
  * UI loads; it makes the page a desktop session. Each method sends a
@@ -93,9 +117,16 @@ export interface DesktopBridge {
   setLocale?(locale: string): Promise<void>;
   /**
    * Updates the app as its menu does: it restarts with a downloaded update,
-   * or checks for one and tells the user in a dialog.
+   * or checks for one. The status tells how it goes; an app without
+   * followUpdate tells the user in a dialog.
    */
   updateApp?(): Promise<void>;
+  /** The status of the app's update, once the page follows it. */
+  readonly update?: DesktopUpdate;
+  /** Calls listener after each change of update. Returns its removal. */
+  followUpdate?(listener: () => void): () => void;
+  /** Hides the update until there is a newer one or the user asks for it. */
+  dismissUpdate?(): Promise<void>;
   /**
    * The MCP clients that the app sets up. An app that sets up none, as on
    * Windows, or one older than MCP setup in the window, has neither this

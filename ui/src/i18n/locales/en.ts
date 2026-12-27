@@ -3487,6 +3487,27 @@ export const baseEnglish = {
   'Update available: v{current} → {latest} {guideLink} · {updateNow}':
     'Update available: v{current} → {latest} {guideLink} · {updateNow}',
   'Update now': 'Update now',
+  'Checking for updates…': 'Checking for updates…',
+  'Downloading Dagu Desktop {version}': 'Downloading Dagu Desktop {version}',
+  'Download progress': 'Download progress',
+  'Dagu Desktop {version} is ready': 'Dagu Desktop {version} is ready',
+  'Restart to update. Runs in progress keep running.':
+    'Restart to update. Runs in progress keep running.',
+  'Restart to update': 'Restart to update',
+  Later: 'Later',
+  "What's new": "What's new",
+  'Discard and restart': 'Discard and restart',
+  'This page has unsaved changes. The restart discards them.':
+    'This page has unsaved changes. The restart discards them.',
+  'Installing Dagu Desktop {version}…': 'Installing Dagu Desktop {version}…',
+  'Dagu Desktop restarts by itself when it is done.':
+    'Dagu Desktop restarts by itself when it is done.',
+  'Dagu Desktop is up to date': 'Dagu Desktop is up to date',
+  'Version {version}': 'Version {version}',
+  'Dagu Desktop was not updated': 'Dagu Desktop was not updated',
+  'Dagu Desktop was updated to {version}':
+    'Dagu Desktop was updated to {version}',
+  Hide: 'Hide',
   'The update did not start: {error}': 'The update did not start: {error}',
   'Update Dagu': 'Update Dagu',
   'Dagu downloads {latest}, verifies its checksum, replaces its binary, and restarts. The restart also ends runs in progress.':
