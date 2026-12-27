@@ -41,6 +41,9 @@ the installer set up, it then offers to restart the service, and first to keep
 runs in progress running across the restart when the service would end them.
 With --yes, it prints the commands instead of asking.
 
+A new major version can convert the data of Dagu, so --yes installs one only
+with --version.
+
 Examples:
   dagu upgrade                    # Upgrade to latest version
   dagu upgrade --check            # Check if an update is available
@@ -140,6 +143,10 @@ func runUpgrade(ctx *Context, _ []string) error {
 		return nil
 	}
 
+	if err := announceMajorUpgrade(os.Stdout, result, skipConfirm); err != nil {
+		return err
+	}
+
 	if !skipConfirm {
 		fmt.Printf("Current version: %s\n", upgrade.NormalizeVersionTag(result.CurrentVersion))
 		fmt.Printf("Target version: %s\n\n", result.TargetVersion)
@@ -179,6 +186,22 @@ func runUpgrade(ctx *Context, _ []string) error {
 		}
 	}
 
+	return nil
+}
+
+// announceMajorUpgrade writes to w what to do before an upgrade to a new major
+// version. With yes, it refuses one that --version does not name, so that a
+// scheduled upgrade never installs one by itself.
+func announceMajorUpgrade(w io.Writer, result *upgrade.Result, yes bool) error {
+	if result.MajorUpgradeNotice == "" {
+		return nil
+	}
+	if _, err := fmt.Fprintf(w, "%s\n", result.MajorUpgradeNotice); err != nil {
+		return err
+	}
+	if yes && !result.SpecificVersionRequest {
+		return fmt.Errorf("--yes does not confirm a new major version; to upgrade, run: dagu upgrade --yes --version %s", result.TargetVersion)
+	}
 	return nil
 }
 

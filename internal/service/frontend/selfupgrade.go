@@ -185,7 +185,9 @@ func (u *selfUpgrader) run() {
 	u.restart()
 }
 
-// newerRelease checks that info names a release newer than version.
+// newerRelease checks that info names a release newer than version, of the
+// same major version. A new major version can convert the data of Dagu, which
+// calls for a backup on the host first.
 func newerRelease(version string, info *upgrade.ReleaseInfo) error {
 	current, err := upgrade.ParseVersion(version)
 	if err != nil {
@@ -193,6 +195,10 @@ func newerRelease(version string, info *upgrade.ReleaseInfo) error {
 	}
 	if !upgrade.IsNewer(current, info.TargetVersion) {
 		return fmt.Errorf("version %s is already the latest release", version)
+	}
+	if info.TargetVersion.Major() > current.Major() {
+		return fmt.Errorf("%s is a new major version, which needs a backup of the data first; read %s, then run 'dagu upgrade' on the host",
+			info.Release.TagName, info.Release.HTMLURL)
 	}
 	return nil
 }

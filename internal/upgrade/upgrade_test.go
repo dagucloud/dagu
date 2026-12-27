@@ -23,6 +23,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/go-resty/resty/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1328,6 +1330,33 @@ func TestFormatResult(t *testing.T) {
 			t.Error("FormatResult() should indicate successful upgrade")
 		}
 	})
+}
+
+// An upgrade to a later major version says so before it changes anything.
+func TestMajorUpgradeNotice(t *testing.T) {
+	version := config.Version
+	t.Cleanup(func() { config.Version = version })
+	config.Version = "2.32.1"
+
+	for target, notice := range map[string]bool{"v2.33.0": false, "v1.30.0": false, "v3.0.0-beta.1": true, "v3.0.0": true} {
+		t.Run(target, func(t *testing.T) {
+			info := &ReleaseInfo{
+				Release:       &Release{TagName: target, HTMLURL: "https://example.com/" + target},
+				Asset:         &Asset{Name: "dagu.tar.gz"},
+				TargetVersion: semver.MustParse(target),
+			}
+			result, err := UpgradeWithReleaseInfo(t.Context(), Options{DryRun: true}, info, nil)
+			require.NoError(t, err)
+			if !notice {
+				assert.Empty(t, result.MajorUpgradeNotice)
+				return
+			}
+			assert.Contains(t, result.MajorUpgradeNotice, target+" is a new major version")
+			assert.Contains(t, result.MajorUpgradeNotice, "https://example.com/"+target)
+			assert.Contains(t, FormatResult(result), result.MajorUpgradeNotice)
+			assert.Contains(t, FormatCheckResult(result), result.MajorUpgradeNotice)
+		})
+	}
 }
 
 func TestFormatCheckResult(t *testing.T) {
