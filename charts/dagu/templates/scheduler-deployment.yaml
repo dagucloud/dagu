@@ -58,7 +58,7 @@ spec:
               value: {{ printf "%ds" (int .) | quote }}
 {{- end }}
 {{- with include "dagu.extraEnv" . }}
-{{ . | nindent 12 }}
+{{- . | indent 12 }}
 {{- end }}
           ports:
             - name: health
@@ -70,10 +70,10 @@ spec:
             - name: config
               mountPath: /etc/dagu
 {{- with include "dagu.peerCAVolumeMount" . }}
-{{- . | nindent 12 }}
+{{- . | indent 12 }}
 {{- end }}
 {{- with .Values.extraVolumeMounts }}
-{{ toYaml . | nindent 12 }}
+{{- toYaml . | nindent 12 }}
 {{- end }}
           livenessProbe:
             httpGet:
@@ -112,9 +112,9 @@ spec:
           configMap:
             name: {{ include "dagu.componentName" (dict "root" . "component" "config") }}
 {{- with include "dagu.peerCAVolume" (dict "root" .) }}
-{{- . | nindent 8 }}
+{{- . | indent 8 }}
 {{- end }}
 {{- with .Values.extraVolumes }}
-{{ toYaml . | nindent 8 }}
+{{- toYaml . | nindent 8 }}
 {{- end }}
 {{- end }}
