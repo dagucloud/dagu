@@ -38,6 +38,8 @@ import (
 //	each heartbeat ──▶ recheckStream: lost access ends the namespace topics,
 //	                   lost credentials close the stream
 //
+// The check of the credentials also runs while namespaces are off.
+//
 // The default namespace's topics have the empty scope, which the server's own
 // file and run-event wakes serve.
 
@@ -48,7 +50,7 @@ type streamNamespaceKey struct{}
 // inStreamNamespace returns the API of the namespace of the stream of ctx and
 // ctx carrying the caller's access to it. The caller and its access are
 // read again for each call, so a fetch never reads with a grant the caller
-// has lost. While namespaces are off, it returns the API and ctx unchanged.
+// has lost. While namespaces are off, the API is that of the server.
 func (srv *Server) inStreamNamespace(ctx context.Context) (*apiv1.API, context.Context, error) {
 	ctx, err := asStreamCaller(ctx)
 	if err != nil {
@@ -63,8 +65,8 @@ func (srv *Server) inStreamNamespace(ctx context.Context) (*apiv1.API, context.C
 }
 
 // asStreamCaller returns ctx carrying the caller of its stream as the
-// stream's credentials authenticate it now. Without a stream caller, as
-// while namespaces are off, it returns ctx unchanged.
+// stream's credentials authenticate it now. Without a stream caller, it
+// returns ctx unchanged.
 func asStreamCaller(ctx context.Context) (context.Context, error) {
 	caller, ok := ctx.Value(streamCallerKey{}).(*streamCaller)
 	if !ok {
@@ -279,9 +281,9 @@ func (srv *Server) watchMCPTopic(target *apiv1.API, topic string) (*sse.TopicWat
 }
 
 // recheckStream checks that the stream of ctx still authenticates its
-// caller, and that the caller may still read the stream's namespace. An error
-// tells the caller that its access ended and how to regain it; a failure to
-// read the access is left to the next check.
+// caller, and, while namespaces are on, that the caller may still read the
+// stream's namespace. An error tells the caller that its access ended and how
+// to regain it; a failure to read the access is left to the next check.
 func (srv *Server) recheckStream(ctx context.Context) error {
 	caller, ok := ctx.Value(streamCallerKey{}).(*streamCaller)
 	if !ok {

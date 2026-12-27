@@ -2044,13 +2044,11 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 		srv.apiV1.RemoteNodeStreamAuthorization,
 	}
 	r.Route(path.Join(apiV1BasePath, "events"), func(r chi.Router) {
-		if srv.namespaceStreams != nil {
-			// A stream admits its caller again at each heartbeat, and a
-			// namespace topic as it fetches, so a revoked credential or
-			// remote-node access closes the stream and a revoked grant
-			// ends its topics.
-			r.Use(streamCallerMiddleware(admission...))
-		}
+		// A stream admits its caller again at each heartbeat, and a topic as
+		// it fetches, so a revoked credential or remote-node access closes
+		// the stream, a changed role applies to its topics, and a revoked
+		// namespace grant ends them.
+		r.Use(streamCallerMiddleware(admission...))
 		r.Use(admission...)
 		// The external check stays out of admission: a stream outlives its
 		// short identity token, so its heartbeats ask the PDP again with
@@ -2368,27 +2366,21 @@ func externalAuthzLicensed(manager *license.Manager) bool {
 }
 
 // streamRecheck returns the check that an event stream runs at each
-// heartbeat, or nil when none applies: the namespace check while namespaces are
-// on, and the external check while the external authorization hook is on.
+// heartbeat: that of its caller, and the external check while the external
+// authorization hook is on.
 // A stream that the external policy no longer allows is closed rather than
 // emptied: its session then takes no new topics, and reopening it asks the
 // PDP again.
 func (srv *Server) streamRecheck() func(context.Context) error {
-	namespaces := srv.namespaceStreams != nil
-	external := srv.config.Server.Auth.External.Enabled
-	if !namespaces && !external {
-		return nil
+	if !srv.config.Server.Auth.External.Enabled {
+		return srv.recheckStream
 	}
 	return func(ctx context.Context) error {
-		if namespaces {
-			if err := srv.recheckStream(ctx); err != nil {
-				return err
-			}
+		if err := srv.recheckStream(ctx); err != nil {
+			return err
 		}
-		if external {
-			if err := srv.apiV1.RecheckExternalStream(ctx); err != nil {
-				return fmt.Errorf("%w: %w", sse.ErrUnauthenticated, err)
-			}
+		if err := srv.apiV1.RecheckExternalStream(ctx); err != nil {
+			return fmt.Errorf("%w: %w", sse.ErrUnauthenticated, err)
 		}
 		return nil
 	}
