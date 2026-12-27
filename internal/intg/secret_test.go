@@ -693,7 +693,7 @@ steps:
 	require.NoError(t, err)
 	status, err := attempt.ReadStatus(th.Context)
 	require.NoError(t, err)
-	stored, err := json.Marshal(slices.DeleteFunc(status.Nodes, func(node *ir.Node) bool { return node.Step.Name == "child" }))
+	stored, err := json.Marshal(status.Nodes)
 	require.NoError(t, err)
 	for _, value := range []string{password, token} {
 		assert.NotContains(t, logs.String(), value)
