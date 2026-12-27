@@ -847,6 +847,7 @@ fields:
 | `workers` | array | The workers on the host |
 | `canRun` | boolean | When known: whether the host can run a sandbox |
 | `missing` | array | When known: what the host lacks for it, each with `what`, and with `fix` when something adds it |
+| `settings` | object | When known, and unless Dagu can never run a sandbox there: its limits and its defaults for a new sandbox, as in the [REST API](117-sandbox.md#rest-api) |
 | `sandboxes` | array | When known: the sandboxes that the caller can see, in all namespaces |
 | `error` | string | When the host did not answer in full. What is absent is then unknown. |
 
@@ -859,9 +860,9 @@ Each sandbox has these fields:
 | `state` | string | `running`, `stopping` while it saves its files and stops, or `stopped` |
 | `unsaved` | string | Only for a stopped sandbox whose kept files may lack changes of steps: why |
 | `image`, `digest` | string | The image that it was made from |
-| `size` | number | Its size in bytes, or 0 when Dagu has not measured it |
+| `cpus`, `memory`, `disk` | number | After its first start: the CPUs, and the bytes of memory and of disk, with which it last started |
+| `size` | number | The bytes that it takes, or 0 when Dagu has not measured it |
 | `lastUsed` | string | When known: the last time that a step or a person used it |
-| `kept` | boolean | Whether Dagu keeps it until a person deletes it, because a person opened a shell in it |
 | `uses` | array | The steps that use it now, each with `dagName`, `dagRunName`, `dagRunId` and `stepName` |
 
 ## Upgrade

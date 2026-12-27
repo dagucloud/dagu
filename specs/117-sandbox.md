@@ -186,11 +186,14 @@ The object has these keys, all optional:
 | `name` | string | None | The name under which steps [share the sandbox](#which-sandbox-a-step-uses) |
 | `image` | string | [`node:26`](#the-image) | The image that a new sandbox is made from |
 | `setup` | string | None | A script that installs tools in the sandbox [once](#setup) |
-| `exclude` | list of strings | `[node_modules, .venv]` | Folders of the working directory that are [not shared](#excluded-folders) |
+| `exclude` | list of strings | `[node_modules, .venv]` on macOS, `[]` on Linux | Folders of the working directory that are [not shared](#excluded-folders) |
 | `network` | list of strings | Every public address | The only destinations that a command [can reach](#network) |
 | `cpus` | integer | `2` | CPUs that the sandbox can use, at least `1` |
 | `memory` | size | `4GiB` | Memory that the sandbox can use, at least `64MiB` |
 | `disk` | size | `20GiB` | Space for what the sandbox writes to its own files |
+
+The defaults of `image`, `cpus`, `memory` and `disk` are for a new sandbox on a host that [sets no
+others](#configuration). An existing sandbox [keeps what it has](#other-settings).
 
 These rules apply. Breaking one is a validation error that names the step and the field:
 
@@ -199,7 +202,9 @@ These rules apply. Breaking one is a validation error that names the step and th
 - Only `image` and `name` can hold
   [value references](003-value-resolution.md#containers-sandboxes-and-ssh). The other keys, and a name
   given as a string, stay as written. A `$` in `setup` is for its shell.
-- One document can describe a name more than once only with the same settings.
+- One document can describe a name more than once only with the same settings. One description can leave
+  out a `cpus`, `memory` or `disk` that another one sets. Every step with the name then gets the value that
+  is set.
 - `setup` is not empty.
 
 An `image` or a `name` that is wrong only after its references resolve fails the step.
@@ -272,18 +277,21 @@ The key `name` decides who shares a sandbox and how long it lasts:
 | | Sandbox of the run | Named sandbox |
 | --- | --- | --- |
 | Shared by | Steps of one run whose settings are the same | Every step that uses the name, in every DAG and run of the namespace on this host |
-| Lasts until | The end of the run, also when the run fails | A person deletes it, or Dagu [cleans it up](#disk-space) |
+| Lasts until | The end of the run, also when the run fails | A person deletes it. Dagu deletes it by itself only on a host that [sets `keep_unused`](#disk-space). |
 | After a retry of the run | A new sandbox | The same sandbox |
 
 Steps can run in one sandbox at the same time.
+
+For a sandbox of the run, an `image`, `cpus`, `memory` or `disk` that is left out differs from its default
+written out. So a step with `sandbox: true` and one with `sandbox: { cpus: 2 }` never share one.
 
 A namespace that is deleted and created again under the same name is another namespace, and has none of
 the earlier sandboxes.
 
 ### The image
 
-Without `image`, a new sandbox is made from `node:26`, which has Node.js, Python, Git and a C compiler. A
-later release of Dagu can use another image for new sandboxes.
+Without `image`, a new sandbox is made from `node:26`, which has Node.js, Python, Git and a C compiler. The
+host can [set another default](#configuration), and a later release of Dagu can have another one.
 
 A named sandbox keeps the image that it was made from until it is deleted:
 
@@ -295,10 +303,34 @@ Dagu never deletes a sandbox because a step asks for another image.
 
 ### Other settings
 
-A named sandbox has the settings with which it last started. When a step has another `network`, `cpus`,
-`memory` or `disk`, Dagu restarts the sandbox with these settings, and keeps its files. The same happens
-when `sandbox.deny_network` in the [configuration](#configuration) changed. When the new start fails, the
-sandbox keeps the settings and the files that it had.
+A named sandbox has the settings with which it last started. A step without `cpus`, `memory` or `disk`
+takes the value that the sandbox has.
+
+When a step has another `network`, or sets another `cpus`, `memory` or `disk`, Dagu restarts the sandbox
+with these settings, and keeps its files. The same happens when `sandbox.deny_network` in the
+[configuration](#configuration) changed. When the new start fails, the sandbox keeps the settings and the
+files that it had.
+
+In this example, `build.yaml` gives the sandbox `dev` more disk. `test.yaml` uses the sandbox as it is,
+without a restart:
+
+```yaml
+# build.yaml
+working_dir: ~/src/shop
+sandbox: { name: dev, disk: 40GiB }
+steps:
+  - id: build
+    run: npm ci && npm run build
+```
+
+```yaml
+# test.yaml
+working_dir: ~/src/shop
+sandbox: { name: dev }
+steps:
+  - id: test
+    run: npm test
+```
 
 A restart waits until the sandbox is idle. Steps that come later wait too, so that the first one gets its
 turn. The logs of the steps say so.
@@ -479,8 +511,15 @@ sandbox, but does not appear on the host.
 
 Some folders must differ between the host and the sandbox. For example, packages that npm installed on
 macOS do not work on Linux. `exclude` lists folders of the working directory that the sandbox does not
-share. The command sees a folder of the sandbox at the same path instead, and the folder of the host is
-neither visible nor changed.
+share. The command sees a folder of the sandbox at the same path instead. The folder of the host is not
+visible, and nothing but a [removal](#removing-an-excluded-folder) changes it.
+
+Without `exclude`, the host that runs the step decides:
+
+- **On macOS**, `node_modules` and `.venv` are excluded.
+- **On Linux**, nothing is excluded, because programs of the host also run in the sandbox.
+
+An `exclude` in the YAML applies on both, also `[]`.
 
 An entry is a name or a path:
 
@@ -490,8 +529,8 @@ An entry is a name or a path:
 | The name `node_modules` | The same, and also the place beside each `package.json` that declares dependencies or workspaces, and beside each `pnpm-workspace.yaml`, even when the host has no folder there |
 | A path with a slash, such as `./build` or `web/node_modules` | Only this folder, also when the host has no such folder |
 
-So with the default `[node_modules, .venv]`, this workspace is installed for Linux in the sandbox, and the
-packages on the host stay as they are:
+So on a Mac, this workspace is installed for Linux in the sandbox, and the packages on the host stay as
+they are:
 
 ```yaml
 working_dir: ~/src/shop
@@ -505,8 +544,7 @@ steps:
 ```
 
 An excluded folder is empty at first, and the sandbox keeps it like its other files. There is one for each
-path on the host: a step in `web` and a step in its parent folder see the same `web/node_modules`. A
-command can empty an excluded folder, but cannot remove or rename it, or a folder that holds it.
+path on the host: a step in `web` and a step in its parent folder see the same `web/node_modules`.
 
 Some cases can surprise:
 
@@ -522,6 +560,41 @@ Some cases can surprise:
 
 The search does not follow symbolic links. It does not look in `.git`, in an excluded folder, or in a
 folder that Dagu cannot read.
+
+#### Removing an excluded folder
+
+A command can empty an excluded folder on every host. It can never rename one.
+
+**On Linux**, a command cannot remove an excluded folder, or a folder that holds one. This fails with
+`EBUSY`.
+
+**On macOS**, `rm -rf node_modules` and `git worktree remove` work as on the host:
+
+| What a program removes | Result |
+| --- | --- |
+| An excluded folder that is empty | Succeeds. An empty folder of the sandbox stays at this place. |
+| An excluded folder that is not empty | Fails with `ENOTEMPTY`. `rm -rf` empties the folder first. |
+| A folder that holds only excluded folders, all of them empty in the sandbox and on the host | Removes the folder with all that it holds, also on the host. When the command creates an excluded folder there again, it is a folder of the host until the next command. |
+| The same, but one of them is not empty on the host, for example because it holds the packages of the host | Fails with `ENOTEMPTY`. The folders of the host stay. |
+
+This holds for programs that run as root, as a command does by default. In such a command, a program
+cannot watch the system calls of its own programs with `SECCOMP_FILTER_FLAG_NEW_LISTENER`. This fails with
+`EBUSY`.
+
+#### When the folder of the host is gone
+
+A person or a command can remove a folder of the host that holds an excluded folder, for example a
+worktree. At the next start of the sandbox, Dagu then deletes what the sandbox kept for it. Until this
+start, a folder that is made again at the same path shows the old content.
+
+Dagu keeps the content when the folder can be on a volume that is not mounted now:
+
+- on macOS, a folder below `/Volumes/<name>` when this volume is not there
+- on Linux, a folder whose nearest existing parent folder is empty. The parent can be a mount point, but
+  also a folder such as `.worktrees` after its last worktree is gone.
+
+When Dagu cannot find out within a minute, for example on a network file system that does not answer, or
+cannot delete the content, the commands start anyway. Dagu tries again at the next start of the sandbox.
 
 ### Git
 
@@ -732,8 +805,8 @@ of these ways:
 - **A namespace sign-in.** A person signs `claude` or `codex` in once, and the `harness.run` steps of a
   namespace use it. See [Sign-in for a namespace](#sign-in-for-a-namespace).
 - **A sign-in in a named sandbox.** A person runs the CLI there once, for example with
-  `dagu sandbox shell dev -- copilot`. This also works before a step used the sandbox. The sandbox keeps
-  the sign-in, and Dagu never deletes this sandbox [by itself](#disk-space).
+  `dagu sandbox shell dev -- copilot`. This also works before a step used the sandbox. The sign-in lasts as
+  long as the sandbox.
 
 When `claude`, `codex`, `copilot` or `gemini` has neither a key nor a sign-in, the error of the step names
 the variable for the key and the command for the sign-in. The command is `dagu sandbox sign-in` for
@@ -773,7 +846,8 @@ comes first. These do not use it:
 **Signing in.** Use the command, or the page **Sandboxes** in the [UI](#ui-and-rest-api). The host needs no
 browser: the CLI shows a link, which a person can open on any computer. Then the CLI asks for the code that
 the page shows, or shows a code to enter on the page. Dagu runs the CLI for this in a new sandbox, which it
-deletes afterwards, so the host must be [able to run one](#hosts-that-can-run-a-sandbox).
+deletes afterwards, so the host must be [able to run one](#hosts-that-can-run-a-sandbox). This sandbox is
+made from `node:26`, whatever default image the host sets.
 
 A new sign-in replaces the earlier one. When it ends without success, the earlier one stays as it was.
 
@@ -1070,19 +1144,50 @@ worker of the embedded engine never takes such runs.
 
 ### Configuration
 
-An operator sets these limits in the configuration of each host:
+Each host has these settings:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `sandbox.max_running` | `4` | The most sandboxes that run at once |
-| `sandbox.max_memory` | `8GiB` | The largest `memory` that a sandbox can have |
+| `sandbox.max_memory` | Half the memory of the host | The most `memory` that the running sandboxes have together |
+| `sandbox.max_cpus` | `0`, no limit | The most `cpus` that the running sandboxes have together |
 | `sandbox.max_disk` | `60GiB` | Space for all images, all sandboxes and all builds of agent CLIs together |
-| `sandbox.keep_unused` | `336h` | How long Dagu keeps a sandbox, an image or a build of an agent CLI that nobody uses |
+| `sandbox.keep_unused` | `0`, forever | How long Dagu keeps a [named sandbox that nobody uses](#disk-space) |
+| `sandbox.default_image` | `node:26` | The `image` of a new sandbox whose description has none |
+| `sandbox.default_cpus` | `2` | Its `cpus` |
+| `sandbox.default_memory` | `4GiB` | Its `memory` |
+| `sandbox.default_disk` | `20GiB` | Its `disk` |
 | `sandbox.deny_network` | None | A list of destinations that no sandbox can reach |
 
-- **`max_running`**: when a step needs one more sandbox, Dagu stops the one that is idle the longest. When
-  none is idle, the step waits. Its log says why, and the wait counts toward its timeout.
-- **`max_memory`**: a step or a shell whose sandbox asks for more fails. The error names both values.
+On this host, all running sandboxes have at most 24 GiB of memory together. A new sandbox is made from
+`python:3.13` with 2 GiB, unless its description says something else. Dagu deletes a named sandbox that
+nobody used for two weeks:
+
+```yaml
+sandbox:
+  max_memory: 24GiB
+  keep_unused: 14d
+  default_image: python:3.13
+  default_memory: 2GiB
+```
+
+**Where a value comes from.** Dagu takes the first of these that sets the key:
+
+1. the environment variable: `DAGU_SANDBOX_` and the key in capitals, such as `DAGU_SANDBOX_MAX_MEMORY`
+2. the config file
+3. the [UI](#settings-of-a-host), which can set every key except `deny_network`. This needs no restart.
+4. the default
+
+**Values.** Sizes are written as for `memory` and `disk`. `max_memory` and `default_memory` are at least
+`64MiB`. `keep_unused` is a duration, such as `14d` or `12h`. When a variable or the config file has a
+wrong value, each command of Dagu fails at its start, and names the key.
+
+The default of `max_memory` is rounded to whole GiB, and is at least `512MiB`.
+
+- **`max_memory` and `max_cpus`** count each running sandbox with its whole `memory` and `cpus`, until it
+  has stopped. See [When a sandbox does not fit](#when-a-sandbox-does-not-fit).
+- **The defaults** count only when Dagu makes a sandbox: for a step, for a shell, or in the UI. A new
+  default changes no sandbox that exists. A default for `cpus` or `memory` above the limit of the host
+  counts as the limit, so a sandbox without sizes can start on every host.
 - **`deny_network`** takes the [entries of `network`](#entries-of-network). An entry without a port means
   every port:
 
@@ -1090,6 +1195,22 @@ An operator sets these limits in the configuration of each host:
 | --- | --- |
 | `host.internal`, or a loopback address such as `127.0.0.1:5432` | No sandbox reaches the services on the host, or the service on this port |
 | `"*"` | No sandbox reaches a public address. A name is refused before it is looked up, unless `network` names it exactly. |
+
+### When a sandbox does not fit
+
+When a sandbox must start and `max_memory` or `max_cpus` leaves too little room, Dagu stops idle sandboxes,
+the one that is idle the longest first. When this is not enough, the step or the shell waits:
+
+- Its log names what the sandbox needs, what the running sandboxes have, and the limit.
+- The wait counts toward the timeout of the step.
+- Sandboxes start in the order in which they asked, so that small ones do not hold up a large one.
+- A sandbox that restarts with another size waits for room too.
+
+When a sandbox alone is larger than a limit, the step or the shell fails. The error names the size, the
+limit and its key.
+
+A lower limit stops no running sandbox. It counts for the next start, and for the steps that wait already.
+But a step fails when its sandbox alone is over the new limit, also while this sandbox still runs.
 
 ### Memory and disk of one sandbox
 
@@ -1107,25 +1228,22 @@ fails, and the sandbox keeps its disk.
 
 ### Disk space
 
-Dagu deletes what nobody needs, so that the host does not fill up:
+Dagu deletes some things by itself:
 
-- **By age**: a named sandbox that no step used for `keep_unused`, and an image or a build of an agent CLI
-  that no sandbox used for that long.
-- **For space**: when a new sandbox, image or build would not fit in `max_disk`. First, Dagu deletes
-  unused images and builds. Then it deletes stopped named sandboxes. In both groups, it starts with the
-  one that nobody used for the longest time.
+| What | When |
+| --- | --- |
+| An image that no sandbox needs, and a build of an agent CLI that no step or shell uses | After 14 days without use. Earlier when a new sandbox, image or build would not fit in `max_disk`, starting with the one that nobody used for the longest time. |
+| A named sandbox that no step and no shell uses | Only when the host sets `keep_unused`, after that time. Dagu looks for such sandboxes when a sandbox on the host starts or stops. |
 
-Dagu never deletes these by itself:
+It never deletes these to get space:
 
-- a sandbox or a build that is in use
-- a named sandbox in which a person opened a shell, because it can hold a sign-in that Dagu cannot make
-  again. Only a person deletes it.
+- a named sandbox
 - files of a working directory
 - a [namespace sign-in](#sign-in-for-a-namespace), which does not count toward `max_disk` either
 
-When there is still not enough space, the step or the shell fails. The error names the limit, the
-sandboxes of the namespace that only a person can delete, and the space that such sandboxes of other
-namespaces take.
+When there is still not enough space, the step or the shell fails. The error names the limit and the named
+sandboxes of the namespace that nobody uses, the largest first, and says how to delete one. It also gives
+the space that the sandboxes of other namespaces take.
 
 During the download of an image, the downloaded data and the stored image together must fit in `max_disk`.
 Until the download ends, the space in use can pass `max_disk` by the size of what is being downloaded.
@@ -1142,7 +1260,7 @@ and a namespace sign-in that its agent renewed.
 | Command | Result |
 | --- | --- |
 | `dagu sandbox check` | Tells whether this host can run a sandbox. If not, it lists what is missing, prints the commands that add it, and exits with 1. |
-| `dagu sandbox ls` | Lists the named sandboxes with their state, image, size and last use. Below the list, it says why the files of a stopped sandbox [may lack changes](#after-a-crash). `--json` prints all this as JSON. |
+| `dagu sandbox ls` | Lists the named sandboxes with their state, image, size and last use, and with the CPUs, memory and disk with which each last started. Below the list, it says why the files of a stopped sandbox [may lack changes](#after-a-crash). `--json` prints all this as JSON. |
 | `dagu sandbox shell NAME [-- COMMAND]` | Opens a shell in a sandbox, or runs one command there. |
 | `dagu sandbox stop NAME` | Stops a sandbox and keeps its files. The command waits until the sandbox has stopped. When Dagu cannot save the files, the sandbox still stops, but the command fails and says why. |
 | `dagu sandbox rm NAME` | Deletes a sandbox and all its files, also the sign-ins in it. The command waits until they are gone. |
@@ -1162,8 +1280,8 @@ Where Dagu can never run a sandbox, such as in a container or on Windows, the he
 files:
 
 - **A new sandbox.** When there is no sandbox of this name, the command makes one and says so. It uses the
-  defaults of [the field `sandbox`](#the-field-sandbox), and the image of `--image`. The next step that
-  uses the sandbox gives it its own settings.
+  [defaults of the host](#configuration), and the image of `--image`. A later step that sets something else
+  [changes the settings](#other-settings).
 - **An existing sandbox.** The shell uses the sandbox as it is. With `--image`, the command fails when the
   sandbox was made from another image. When `sandbox.deny_network` changed, the shell waits until the
   sandbox is idle, and Dagu restarts it.
@@ -1187,8 +1305,9 @@ know by name:
 - **A deleted namespace.** `ls`, `stop` and `rm` take its ID, but not its name, which a new namespace can
   have. `ls` shows the ID beside the old name. `shell` does not open in it.
 - **A namespace of the server, on the host of a worker.** The commands take its name or its ID. When
-  several such namespaces had the same name, they take only an ID, and the error lists the IDs. The host
-  cannot know that the server deleted such a namespace, so `shell` can still make a sandbox in it.
+  several such namespaces had the same name, they take only an ID, and the error lists the IDs. When the
+  error of a step gives the command `dagu sandbox rm`, it has the ID. The host cannot know that the server
+  deleted such a namespace, so `shell` can still make a sandbox in it.
 - **A namespace of the server that has no sandbox on the host of the worker.** `sign-in` and `sign-out`
   take its ID, but not its name. The error of a step without a sign-in gives the command with this ID.
 
@@ -1200,16 +1319,16 @@ The UI shows the named sandboxes on the host of the server and on the hosts of
 | Place | Content |
 | --- | --- |
 | The page **Sandboxes**, for each sandbox | Its name, namespace, state, image, size, last use, links to the runs that use it now, and a mark when its kept files [may lack changes](#after-a-crash) |
-| The page **Sandboxes**, for each host | Which agent CLIs have a [namespace sign-in](#sign-in-for-a-namespace) for the selected namespace. When the host cannot run a sandbox: what is missing, and the commands that add it. |
-| The page of a sandbox | The same facts about the sandbox, why its kept files may lack changes, the digest of the image, the YAML that uses the sandbox in a DAG, and a terminal |
+| The page **Sandboxes**, for each host | Which agent CLIs have a [namespace sign-in](#sign-in-for-a-namespace) for the selected namespace. When the host cannot run a sandbox: what is missing, and the commands that add it. The [settings of the host](#settings-of-a-host), unless Dagu can never run a sandbox there. |
+| The page of a sandbox | The same facts about the sandbox, its CPUs, memory and disk, why its kept files may lack changes, the digest of the image, the YAML that uses the sandbox in a DAG, and a terminal |
 | The details of a step | The sandbox of the step, what it refused, and a sign-in that is missing. See [Details of a step](#details-of-a-step). |
 | The page of a DAG | A sign-in that is missing, before a run. See [Notice before a run](#notice-before-a-run). |
 | The form of a step in the editor | Where the step runs. See [Form of a step](#form-of-a-step). |
 | The list of steps in the editor | The sandbox that a new step gets. See [Sandbox of a new step](#sandbox-of-a-new-step). |
 
-The pages of sandboxes change no settings, because the DAG describes them. They read the sandboxes when a
-person opens them or does something there. Only while a sandbox is stopping do they refresh by themselves,
-every 5 seconds.
+The pages change no settings of a single sandbox, because the DAG describes them. They read the sandboxes
+when a person opens them or does something there. Only while a sandbox is stopping do they refresh by
+themselves, every 5 seconds.
 
 ### Rights
 
@@ -1221,6 +1340,8 @@ every 5 seconds.
 | Make a sandbox, or open a terminal in one | The role `admin`, a server with built-in authentication, and the server permissions `write_dags` and `run_dags` |
 | Sign an agent CLI in for a namespace | The same as for a terminal |
 | Sign an agent CLI out | The role `admin` in the namespace |
+| See the settings of a host | To see the DAGs of a namespace |
+| Change the settings of a host | The role `admin` |
 
 A terminal needs these rights because its shell runs commands where the steps of DAGs run.
 `terminal.enabled` does not matter here. It controls only the terminal of the host itself.
@@ -1233,6 +1354,7 @@ namespace. No terminal opens in it. The UI marks it, and the REST API names its 
 
 - each stop and deletion that Dagu agreed to, also when the person did not wait for the end
 - each sign-out
+- each change of the settings of a host, with the old and the new values
 - the start and the end of each terminal, with the person, the time and the address. The start names the
   sandbox, or the agent CLI that a person signs in. The end says why the terminal ended.
 
@@ -1242,13 +1364,13 @@ log needs an active [license or trial](112-api-keys-and-service-accounts.md#how-
 ### Terminal
 
 A person can open a terminal on the page of a sandbox. It is a [shell](#opening-a-shell) as in
-`dagu sandbox shell`: the sandbox is in use while it is open, and Dagu never deletes this sandbox by
-itself from then on. The limits of the web terminal on the number of sessions apply.
+`dagu sandbox shell`: the sandbox is in use while it is open. The limits of the web terminal on the number
+of sessions apply.
 
 - A visit or a link never makes a sandbox, starts one or opens a shell. A person must ask for it.
 - To make a sandbox, a person gives its name, an image and a namespace, on the host of the server or of a
-  connected worker. The UI opens its terminal at once. For a name that exists, it leads to the page of
-  that sandbox.
+  connected worker. The UI shows the default image and sizes of this host. It opens the terminal of the new
+  sandbox at once. For a name that exists, it leads to the page of that sandbox.
 - A [namespace sign-in](#sign-in-for-a-namespace) opens in a terminal of its own, which ends with the CLI.
   The UI then says whether the CLI is signed in.
 - Where the server does not allow a terminal, or the sandbox is on a remote node, the UI gives the command
@@ -1300,8 +1422,8 @@ and names the CLI and the host.
   can serve the CLI there.
 - The notice never stops a run. When the CLI still has no sign-in, the step fails.
 
-Dagu shows no notice when it cannot be sure, for example when the run goes to a worker, or when the step
-uses an image or a sandbox that can have a sign-in of its own.
+Dagu shows no notice when it cannot be sure, for example when the run goes to a worker, or when the sandbox
+is made from another image than `node:26`, which can have a sign-in of its own.
 
 ### Form of a step
 
@@ -1310,7 +1432,8 @@ its own with its name, image, setup, network, excluded folders and limits. For a
 sandbox, it says why.
 
 - The form shows a setting that is not set as its default, and an empty `network` as no network. No choice
-  gives the sandbox more access than the form shows.
+  gives the sandbox more access than the form shows. The defaults of an image and a size depend on the host
+  that runs the step, so for them, the form only says that the host decides.
 - For the name, the form suggests the names in the DAG and the named sandboxes on the host of the server.
   It takes any other name too. For a name that another part of the DAG describes, it writes only the name,
   and says whose settings apply.
@@ -1343,7 +1466,8 @@ cases differ:
 The editor gives the step no sandbox in these cases:
 
 - The DAG has a sandbox, or the step [cannot have one](#which-steps-run-in-a-sandbox).
-- No host to which the runs of the DAG go can run the sandbox now.
+- No host to which the runs of the DAG go can run the sandbox now. On the host of the server, this includes
+  its limits. A worker does not report its limits.
 - Dagu [cannot add](#where-the-cli-comes-from) the agent CLI of the step, or of a `fallback` that the DAG
   gives it, to a sandbox.
 
@@ -1375,11 +1499,24 @@ sandboxes.
 - **Terminals.** A terminal on a worker ends with its shell when the page closes, when the connection
   breaks, or when the server, the coordinator or the worker stops.
 
-The audit log names the host and the worker. It also has a stop, a deletion or a sign-out with an unknown
-outcome.
+The audit log names the host and the worker. It also has a stop, a deletion, a sign-out or a change of the
+settings with an unknown outcome.
 
 **Trust.** Dagu does not check that a worker belongs to the host for which it answers. So any worker that
 the coordinators accept can answer for any host, also for a terminal or a sign-in.
+
+### Settings of a host
+
+For each host, the page **Sandboxes** shows the memory, the CPUs and the disk that its sandboxes use, each
+with its limit, and when Dagu deletes an unused sandbox.
+
+An admin can change the [settings](#configuration) in a dialog. It has the limits, the defaults of a new
+sandbox, and the days after which Dagu deletes an unused sandbox.
+
+- A value that a variable or the config file sets cannot be changed here. The dialog names the variable or
+  the file.
+- An empty field returns the setting to its default.
+- All values are saved together. They count at once for what Dagu starts next on the host.
 
 ### REST API
 
@@ -1392,6 +1529,8 @@ the coordinators accept can answer for any host, also for a terminal or a sign-i
 | `DELETE /api/v1/sandboxes/{namespace}/{name}` | Deletes a sandbox | As in [Rights](#rights) |
 | `GET /api/v1/sandboxes/sign-ins` | The agent CLIs that a person can sign in for a namespace, and whether each is signed in | As in [Rights](#rights) |
 | `DELETE /api/v1/sandboxes/sign-ins` | Signs an agent CLI out | As in [Rights](#rights) |
+| `GET /api/v1/sandboxes/settings` | The settings of a host: the value, the default and the source of each, and for a limit, what the sandboxes use now and what the host has | As in [Rights](#rights) |
+| `PUT /api/v1/sandboxes/settings` | Sets everything that the UI can set, at once. A setting that the request leaves out returns to its default. | As in [Rights](#rights) |
 | `GET /api/v1/dags/{fileName}/sign-ins` | What the [notice before a run](#notice-before-a-run) says: the host, and each CLI with the first step that runs it, and whether a model connection of this step can serve it | To see the DAG |
 
 In a request below `/api/v1/sandboxes`, the query parameter `host` names the host of a worker by its ID.
@@ -1401,13 +1540,18 @@ For `/api/v1/sandboxes/sign-ins`, the query parameter `namespace` names the name
 request is for the default namespace. A sign-out names the CLI in `cli`. No request signs a CLI in, since
 this needs a terminal.
 
+In the settings, memory and disk are in bytes, and `keepUnused` is in seconds. Without a limit, or when
+Dagu keeps unused sandboxes forever, `value` is absent in the answer. In a request, this is `0`. The source
+is `env`, `file`, `ui` or `default`.
+
 | Status | Meaning |
 | --- | --- |
 | `202` | Dagu agreed to the stop or the deletion, but did not see its end within 10 seconds. It goes on. |
 | `204` | The stop, the deletion or the sign-out is done. |
+| `400` | A setting has a wrong value, or the request has an unknown field. |
 | `403` | The caller lacks the right. |
 | `404` | There is no such sandbox, host or sign-in, or the caller cannot see its namespace. |
-| `409` | The sandbox is in use. |
+| `409` | The sandbox is in use. For the settings: a variable or the config file sets one of them. Nothing changes. |
 | `502` | The answer of the worker was lost, so the outcome is unknown. |
 | `503`, `504` | The worker is not connected or did not take the request. Nothing happened. `504` can also mean, on any host, that the sandbox did not answer within 10 seconds. |
 
