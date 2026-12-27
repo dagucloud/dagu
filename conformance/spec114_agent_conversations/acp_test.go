@@ -79,7 +79,7 @@ import json, os, sys
 crash = len(sys.argv) > 1 and sys.argv[1] == "crash-once"
 
 def log(name, text):
-    with open(name, "a") as f:
+    with open(name, "a", newline="\n") as f:
         f.write(text + "\n")
 
 def send(value):
