@@ -1131,12 +1131,18 @@ func TestUpdateCheckerStatus(t *testing.T) {
 		assert.False(t, status.WebUpgradeAvailable)
 	})
 
-	// The web UI offers the upgrade only while there is one to install.
+	// The web UI offers the upgrade only while there is one that it can
+	// install, which a new major version is not.
 	t.Run("web upgrade", func(t *testing.T) {
 		t.Parallel()
 
-		cache := &upgrade.UpgradeCheckCache{LastCheck: time.Now(), LatestVersion: "v9.9.9", UpdateAvailable: true}
+		cache := &upgrade.UpgradeCheckCache{LastCheck: time.Now(), CurrentVersion: "9.0.0", LatestVersion: "v9.9.9", UpdateAvailable: true}
 		assert.True(t, newUpdateChecker(context.Background(), staticUpgradeCacheStore{cache: cache}, true).UpdateStatus().WebUpgradeAvailable)
+
+		major := &upgrade.UpgradeCheckCache{LastCheck: time.Now(), CurrentVersion: "8.0.0", LatestVersion: "v9.9.9", UpdateAvailable: true}
+		status := newUpdateChecker(context.Background(), staticUpgradeCacheStore{cache: major}, true).UpdateStatus()
+		assert.True(t, status.UpdateAvailable)
+		assert.False(t, status.WebUpgradeAvailable)
 
 		upToDate := &upgrade.UpgradeCheckCache{LastCheck: time.Now(), LatestVersion: "v1.0.0"}
 		assert.False(t, newUpdateChecker(context.Background(), staticUpgradeCacheStore{cache: upToDate}, true).UpdateStatus().WebUpgradeAvailable)

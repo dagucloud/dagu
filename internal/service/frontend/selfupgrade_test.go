@@ -159,6 +159,15 @@ func TestSelfUpgraderRefusesAMajorVersion(t *testing.T) {
 	require.NotNil(t, status.Error)
 	assert.Contains(t, *status.Error, "v2.0.0 is a new major version")
 	assert.False(t, installed)
+
+	// Once an update check found it, the status says so before a start.
+	u, _ = testSelfUpgrader(t, "v2.0.0", nil)
+	u.cache = &cacheStoreStub{cache: &upgrade.UpgradeCheckCache{LastCheck: time.Now(), CurrentVersion: "1.0.0", LatestVersion: "v2.0.0"}}
+	status = u.Status()
+	assert.False(t, status.Available)
+	require.NotNil(t, status.UnavailableReason)
+	assert.Contains(t, *status.UnavailableReason, "v2.0.0 is a new major version")
+	assert.ErrorIs(t, u.Start(), apiv1.ErrSelfUpgradeUnavailable)
 }
 
 // A download that starts over after reaching its size reports downloading
