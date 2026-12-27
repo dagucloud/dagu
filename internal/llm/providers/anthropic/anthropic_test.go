@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/stretchr/testify/assert"
@@ -620,6 +621,40 @@ func TestStreamResponse_ErrorEventType(t *testing.T) {
 			assert.Equal(t, tt.wantStatus, apiErr.StatusCode)
 			assert.Contains(t, apiErr.Message, "Overloaded")
 			assert.Equal(t, tt.wantRetryable, llm.IsRetryable(streamErr))
+		})
+	}
+}
+
+// A failed attempt still consumed the tokens reported before the failure.
+func TestStreamResponse_FailedUsage(t *testing.T) {
+	t.Parallel()
+
+	const start = `data: {"type":"message_start","message":{"usage":{"input_tokens":12,"cache_read_input_tokens":100,"output_tokens":1}}}` + "\n\n" +
+		`data: {"type":"message_delta","usage":{"output_tokens":40}}` + "\n\n"
+
+	for _, tc := range []struct {
+		name string
+		end  io.Reader
+	}{
+		{"error event", strings.NewReader(`data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}` + "\n\n")},
+		{"read failure", iotest.ErrReader(io.ErrUnexpectedEOF)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			body := io.NopCloser(io.MultiReader(strings.NewReader(start), tc.end))
+			events := make(chan llm.StreamEvent)
+			go (&Provider{}).streamResponse(t.Context(), body, events)
+
+			var got []llm.StreamEvent
+			for event := range events {
+				got = append(got, event)
+			}
+			require.Len(t, got, 1)
+			require.True(t, got[0].Done)
+			require.Error(t, got[0].Error)
+			require.NotNil(t, got[0].Usage)
+			assert.Equal(t, llm.Usage{PromptTokens: 112, CompletionTokens: 40, TotalTokens: 152, CachedPromptTokens: 100}, *got[0].Usage)
 		})
 	}
 }
