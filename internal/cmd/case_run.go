@@ -106,6 +106,9 @@ type testCase struct {
 	// host holds the values the run took from the host, set when the run
 	// ends.
 	host hostValues
+	// secrets lists the values that the secrets of the case resolve to, set
+	// when the run starts. The report masks them.
+	secrets []string
 }
 
 // openCase creates a case directory and the stores rooted in it. The case
@@ -150,6 +153,7 @@ func (c *testCase) run(dag *ir.DAG) (*ir.DAGRunStatus, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.secrets = slices.Collect(maps.Values(secrets))
 	trigger, err := caseTrigger(c.opts.trigger)
 	if err != nil {
 		return nil, err

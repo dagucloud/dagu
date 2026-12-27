@@ -164,6 +164,74 @@ func TestCheckNotifications(t *testing.T) {
 	}
 }
 
+// A report masks the test values of secrets wherever a failure shows them:
+// in the expected text of a log or an output, and in the recipients of a mail,
+// which the case also lists when it passes.
+func TestReportMasksSecrets(t *testing.T) {
+	t.Parallel()
+
+	const secret = "ops-1f9c@example.invalid"
+	home := writeInitDAG(t, "alert.yaml", `secrets:
+  - name: OPS_MAILBOX
+    provider: env
+    key: DAGU_TEST_UNSET_OPS_MAILBOX
+smtp:
+  host: smtp.example.invalid
+  port: "587"
+error_mail:
+  from: dagu@example.invalid
+  to: ${OPS_MAILBOX}
+mail_on:
+  failure: true
+steps:
+  - id: check
+    run: exit 1
+    outputs:
+      - name: owner
+`)
+	testPath := filepath.Join(home, "dags", "alert.test.yaml")
+	require.NoError(t, os.WriteFile(testPath, []byte(`secrets:
+  OPS_MAILBOX: `+secret+`
+mocks:
+  check:
+    exit_code: 1
+cases:
+  - name: every value is wrong
+    expect:
+      steps:
+        check:
+          stdout:
+            contains: mail to `+secret+`
+            matches: ^`+secret+`$
+          outputs:
+            owner: owned by `+secret+`
+      notifications:
+        - kind: mail_on.failure
+          to: [`+secret+`, other@example.invalid]
+  - name: the mail is right
+    expect:
+      status: failed
+`), 0o600))
+
+	for _, args := range [][]string{{"--verbose"}, {"--format", "json"}, {"--format", "junit"}} {
+		stdout, err := runTestCommand(t, home, append(args, testPath)...)
+		var exit *exitStatusError
+		require.ErrorAs(t, err, &exit)
+		assert.Equal(t, testExitFailed, exit.code)
+		assert.NotContains(t, stdout, secret)
+		assert.Contains(t, stdout, "other@example.invalid")
+	}
+
+	stdout, _ := runTestCommand(t, home, "--verbose", testPath)
+	assertInOrder(t, stdout,
+		`       Step "check": output "owner" is not set, expected "owned by *******".`+"\n",
+		`       Step "check": stdout does not contain "mail to *******".`+"\n",
+		`       Step "check": stdout does not match "^*******$".`+"\n",
+		"       Notifications: expected mail_on.failure to *******, other@example.invalid, got mail_on.failure to *******.\n",
+		"PASS   "+testReportPath(testPath)+": the mail is right  ",
+		"       Would send mail_on.failure to *******.\n")
+}
+
 // calledWithDAG passes an upstream output, an env entry, and a secret into a
 // command step and an action step. Its failure handler never runs in a run
 // that succeeds.

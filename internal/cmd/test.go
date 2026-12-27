@@ -604,12 +604,12 @@ func runTestCase(ctx *Context, file *dagtest.File, c dagtest.Case, opts testOpti
 	status, err := tc.run(dag)
 	result.defaultMocked = c.DefaultMocked
 	result.autoApproved = stepLabels(dag, tc.autoApproved)
-	result.notifications = sentNotifications(dag, tc.notifications)
+	result.notifications = sentNotifications(dag, tc.notifications, tc.maskSecrets)
 	switch {
 	case errors.Is(context.Cause(caseCtx), context.DeadlineExceeded):
 		result.failures = []caseFailure{{field: failureTimeout, expected: opts.timeout}}
 	case err != nil:
-		result.failures = []caseFailure{{field: failureError, actual: err.Error()}}
+		result.failures = []caseFailure{{field: failureError, actual: tc.maskSecrets(err.Error())}}
 	default:
 		result.expect = expect(c.Expect, tc, status)
 		result.failures = tc.check(result.expect, status)
