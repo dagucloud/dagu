@@ -1131,6 +1131,7 @@ func (store *Store) readIndex() []byte {
 // suspend flag, so that no reader trusts it. The next load reloads only the
 // DAG files that changed since this store loaded the index.
 func (store *Store) invalidateIndex() {
+	store.recent.writes.Add(1)
 	store.indexMu.Lock()
 	defer store.indexMu.Unlock()
 	_ = fileutil.Remove(store.indexPath)
@@ -1140,6 +1141,7 @@ func (store *Store) invalidateIndex() {
 // so that the next load loads every DAG file. A change to a file that every
 // DAG depends on, such as the base config, needs it.
 func (store *Store) resetIndex() {
+	store.recent.writes.Add(1)
 	store.indexMu.Lock()
 	defer store.indexMu.Unlock()
 	store.indexCopy = nil
