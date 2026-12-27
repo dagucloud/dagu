@@ -56,11 +56,13 @@ const childRun = {
 
 function Harness({
   dagRun = rootRun,
+  rootRunning,
   failureId,
   refusal,
   onRetried,
 }: {
   dagRun?: DAGRunDetails;
+  rootRunning?: boolean;
   failureId?: string;
   refusal?: string;
   onRetried?: () => void;
@@ -75,6 +77,7 @@ function Harness({
         open={open}
         onOpenChange={setOpen}
         dagRun={dagRun}
+        rootRunning={rootRunning}
         stepName="build"
         failureId={failureId}
         refusal={refusal}
@@ -138,32 +141,52 @@ describe('StepRetryDialog', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('no longer available');
   });
 
-  it('retries in a running run without a scope to choose', async () => {
-    postMock.mockResolvedValueOnce({});
-    const { user } = renderDialog({ dagRun: runningRoot, failureId: 'one' });
-    const dialog = await openDialog(user);
-
-    expect(within(dialog).queryByRole('radio')).toBeNull();
-    expect(
-      within(dialog).getByText(
-        'The steps that this failure blocked run after it.'
-      )
-    ).toBeVisible();
-    await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
-
-    expect(postMock).toHaveBeenCalledWith('/dag-runs/{name}/{dagRunId}/retry', {
-      params: {
-        path: { name: 'example', dagRunId: 'run-1' },
-        query: { remoteNode: 'node-a' },
-      },
-      body: {
-        dagRunId: 'run-1',
-        stepName: 'build',
+  it.each([
+    ['a running run', runningRoot, 'example', 'run-1', {}],
+    [
+      'an ended child run of a running run',
+      childRun,
+      'root',
+      'root-run',
+      { subDAGRunId: 'child-run' },
+    ],
+  ])(
+    'retries in %s without a scope to choose',
+    async (_, dagRun, name, dagRunId, child) => {
+      postMock.mockResolvedValueOnce({});
+      const { user } = renderDialog({
+        dagRun,
+        rootRunning: dagRun === childRun,
         failureId: 'one',
-        includeDownstream: true,
-      },
-    });
-  });
+      });
+      const dialog = await openDialog(user);
+
+      expect(within(dialog).queryByRole('radio')).toBeNull();
+      expect(
+        within(dialog).getByText(
+          'The steps that this failure blocked run after it.'
+        )
+      ).toBeVisible();
+      await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
+
+      expect(postMock).toHaveBeenCalledWith(
+        '/dag-runs/{name}/{dagRunId}/retry',
+        {
+          params: {
+            path: { name, dagRunId },
+            query: { remoteNode: 'node-a' },
+          },
+          body: {
+            dagRunId,
+            stepName: 'build',
+            failureId: 'one',
+            includeDownstream: true,
+            ...child,
+          },
+        }
+      );
+    }
+  );
 
   // parity:crit-retry-downstream-hint
   it('asks to re-execute the step and explains both scopes', async () => {

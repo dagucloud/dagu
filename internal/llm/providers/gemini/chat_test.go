@@ -90,11 +90,10 @@ func TestThinkingRequests(t *testing.T) {
 	}
 }
 
-// toolTurnParts is a model turn whose function call carries a thought
-// signature, as Gemini 3 returns it.
+// The parallel calls share a name, so only their IDs distinguish the results.
 const toolTurnParts = `[
-	{"functionCall":{"name":"lookup","args":{"q":"a"}},"thoughtSignature":"c2lnLTE="},
-	{"functionCall":{"name":"lookup","args":{"q":"b"}}}
+	{"functionCall":{"id":"fc-a","name":"lookup","args":{"q":"a"}},"thoughtSignature":"c2lnLTE="},
+	{"functionCall":{"id":"fc-b","name":"lookup","args":{"q":"b"}}}
 ]`
 
 // A model turn goes back exactly as received, so its thought signatures
@@ -121,8 +120,8 @@ func TestChatReplaysModelTurn(t *testing.T) {
 		Messages: []llm.Message{
 			user,
 			{Role: llm.RoleAssistant, ToolCalls: first.ToolCalls, ProviderState: first.ProviderState},
-			{Role: llm.RoleTool, ToolCallID: first.ToolCalls[0].ID, Content: "A"},
 			{Role: llm.RoleTool, ToolCallID: first.ToolCalls[1].ID, Content: "B"},
+			{Role: llm.RoleTool, ToolCallID: first.ToolCalls[0].ID, Content: "A"},
 		},
 	})
 	require.NoError(t, err)
@@ -137,8 +136,8 @@ func TestChatReplaysModelTurn(t *testing.T) {
 	results, err := json.Marshal(contents[2])
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"role":"user","parts":[
-		{"functionResponse":{"name":"lookup","response":{"result":"A"}}},
-		{"functionResponse":{"name":"lookup","response":{"result":"B"}}}
+		{"functionResponse":{"id":"fc-b","name":"lookup","response":{"result":"B"}}},
+		{"functionResponse":{"id":"fc-a","name":"lookup","response":{"result":"A"}}}
 	]}`, string(results))
 }
 

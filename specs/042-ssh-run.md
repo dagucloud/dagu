@@ -1,13 +1,4 @@
-# Spec: SSH Run Action
-
-## Status
-
-Partially implemented.
-
-Conformance covers action configuration, the run-start resolution of
-credentials, and running a command through a bastion against SSH servers the
-test harness starts in its own process. Authentication methods, remote shell
-behavior, and cancellation belong in executor unit and integration tests.
+# Spec 042: SSH Run Action
 
 ## Scope
 

@@ -14,9 +14,11 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -24,10 +26,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 )
 
 // memoryConversations keeps the one conversation of a run in memory.
@@ -38,6 +42,8 @@ type memoryConversations struct {
 	active *dagrun.ActiveTurn
 	turns  []dagrun.ConversationTurn
 	nextID int
+	// tries counts the calls of StartTurn.
+	tries int
 }
 
 func (s *memoryConversations) Open(_ context.Context, name string) (dagrun.Conversation, error) {
@@ -70,6 +76,7 @@ func (s *memoryConversations) Head(context.Context) (dagrun.ConversationHead, er
 func (s *memoryConversations) StartTurn(ctx context.Context, req dagrun.StartTurnRequest) (dagrun.ConversationHead, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.tries++
 	if s.active != nil {
 		stale, err := req.Stale(ctx, *s.active)
 		if err != nil || !stale {
@@ -79,6 +86,12 @@ func (s *memoryConversations) StartTurn(ctx context.Context, req dagrun.StartTur
 	s.nextID++
 	s.active = &dagrun.ActiveTurn{ID: strings.Repeat("t", s.nextID), DAGRun: req.DAGRun, AttemptID: req.AttemptID, Step: req.Step, StartedAt: time.Now()}
 	return s.headLocked(), nil
+}
+
+func (s *memoryConversations) tried() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tries
 }
 
 func (s *memoryConversations) ReadFiles(_ context.Context, fn func(dagrun.ConversationFile, io.Reader) error) (dagrun.ConversationHead, error) {
@@ -173,7 +186,9 @@ func placement(t *testing.T, run *cliRun, name string, env map[string]string) ag
 	}
 	cli, ok := agentcli.Lookup(name)
 	require.True(t, ok)
-	placement, err := cli.Conversation.Place(environ, strings.TrimSpace(run.file(t, "pwd")))
+	dir, err := filepath.EvalSymlinks(strings.TrimSpace(run.file(t, "pwd")))
+	require.NoError(t, err)
+	placement, err := cli.Conversation.Place(environ, dir)
 	require.NoError(t, err)
 	return placement
 }
@@ -518,27 +533,68 @@ func TestConversationStepTurn(t *testing.T) {
 	assert.Equal(t, "implement", turns[1].Step)
 }
 
-// A turn that finds the conversation's turn of another DAG-run active
-// fails, naming the conversation, while that turn's attempt runs, and
-// replaces the turn once its attempt has ended.
+// busyRun prepares a step of the conversation main, in which a turn of another
+// DAG-run is active.
+func busyRun(t *testing.T, alive bool) (*cliRun, *memoryConversations) {
+	t.Helper()
+	store := &memoryConversations{name: "main", files: map[string][]byte{}, active: &dagrun.ActiveTurn{
+		ID: "child-turn", DAGRun: ir.NewDAGRunRef("child", "child-1"), AttemptID: "attempt-1", Step: "review",
+	}}
+	return implementRun(t, store, runtime.WithAttemptLiveness(liveAttempts(alive))), store
+}
+
+// A turn waits, and says so once, while a turn of another DAG-run is active in its
+// conversation. It replaces one whose attempt has ended.
 func TestConversationStepBusy(t *testing.T) {
 	t.Parallel()
 	for _, alive := range []bool{true, false} {
-		store := &memoryConversations{name: "main", files: map[string][]byte{}, active: &dagrun.ActiveTurn{
-			ID: "child-turn", DAGRun: ir.NewDAGRunRef("child", "child-1"), AttemptID: "attempt-1", Step: "review",
-		}}
-		run := implementRun(t, store, runtime.WithAttemptLiveness(liveAttempts(alive)))
+		run, store := busyRun(t, alive)
 		if alive {
-			err := run.exec.Run(run.ctx)
-			require.ErrorIs(t, err, dagrun.ErrConversationBusy)
-			assert.ErrorContains(t, err, `the conversation "main"`)
-			continue
+			go func() {
+				for store.tried() < 3 {
+					time.Sleep(10 * time.Millisecond)
+				}
+				_ = store.ReleaseTurn(run.ctx, "child-turn")
+			}()
 		}
 		_, done := run.start(t, run.ctx)
 		run.finish(t, claudeResult, "0")
 		// The CLI wrote no file of the conversation.
 		require.ErrorContains(t, <-done, "wrote no file")
 		assert.Nil(t, store.active)
+		waits := 0
+		if alive {
+			waits = 1
+		}
+		assert.Equal(t, waits, strings.Count(run.stderr.String(), `waiting for the conversation "main"`))
+	}
+}
+
+// The wait for a conversation ends with a stop and with the step's timeout, and
+// names the conversation.
+func TestConversationWaitEnds(t *testing.T) {
+	t.Parallel()
+	for want, run := range map[error]func(*cliRun) error{
+		context.Canceled: func(run *cliRun) error {
+			go func() {
+				for !strings.Contains(run.stderr.String(), "waiting for") {
+					time.Sleep(10 * time.Millisecond)
+				}
+				_ = run.exec.Kill(syscall.SIGTERM)
+			}()
+			return run.exec.Run(run.ctx)
+		},
+		context.DeadlineExceeded: func(run *cliRun) error {
+			ctx, cancel := context.WithTimeout(run.ctx, 100*time.Millisecond)
+			defer cancel()
+			return run.exec.Run(ctx)
+		},
+	} {
+		step, _ := busyRun(t, true)
+		err := run(step)
+		require.ErrorIs(t, err, want)
+		require.ErrorIs(t, err, dagrun.ErrConversationBusy)
+		assert.ErrorContains(t, err, `the conversation "main"`)
 	}
 }
 
@@ -625,4 +681,74 @@ func TestConversationStepPushBack(t *testing.T) {
 	assert.NotContains(t, prompt, "/logs/implement.out")
 	pushed.finish(t, claudeResult, "0")
 	require.NoError(t, <-done)
+}
+
+// A turn is kept when its CLI exited on its own, on this host or in a sandbox,
+// with any exit code, and not when a signal or Dagu ended it.
+func TestChatTurnExit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		err    error
+		killed bool
+		want   bool
+	}{
+		{name: "Success", want: true},
+		{name: "Stopped", killed: true},
+		{name: "SandboxFailure", err: &guest.ExitError{Code: 1}, want: true},
+		{name: "SandboxSignal", err: &guest.ExitError{Code: -1, Signal: "SIGKILL"}},
+		{name: "SandboxLost", err: io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			turn := &chatTurn{}
+			turn.exit(tc.err, tc.killed)
+			assert.Equal(t, tc.want, turn.exited)
+		})
+	}
+}
+
+// The sandbox finds the conversation and the state of a session where claude
+// looks for them, also in the folder of an attempt on a model connection. The
+// files are in a folder of this host that the sandbox does not see otherwise.
+func TestPlaceInSandbox(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("sandboxes do not run on Windows")
+	}
+	t.Parallel()
+	const id = "6f1c2f6e-5b0d-4f0e-9f5c-3a1f5d8c7b21"
+	cli, ok := agentcli.Lookup("claude")
+	require.True(t, ok)
+	ctx := config.WithConfig(context.Background(), &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	files := newAttemptFiles(providerConfig{cli: cli})
+	t.Cleanup(func() { files.close(io.Discard) })
+	home, err := files.Home()
+	require.NoError(t, err)
+
+	for _, tc := range []struct{ name, env, config string }{
+		{name: "OwnSignIn", env: "HOME=/root", config: "/root/.claude"},
+		{name: "Connection", env: "CLAUDE_CONFIG_DIR=" + home, config: home},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &memoryConversations{name: "main", files: map[string][]byte{id + ".jsonl": []byte("earlier\n")}}
+			turn := &chatTurn{cli: cli.Name, conv: store, adapter: cli.Conversation, turn: agentcli.Turn{ID: id}, log: io.Discard}
+			known := files.shares()
+			shares, err := turn.placeInSandbox(ctx, []string{tc.env}, "/repo", files)
+			require.NoError(t, err)
+
+			sources := map[string]string{}
+			for _, share := range shares {
+				sources[share.Path] = share.Source
+				for _, folder := range known {
+					assert.False(t, strings.HasPrefix(share.Source, folder.Path), share.Source)
+				}
+			}
+			project := sources[filepath.Join(tc.config, "projects", "-repo")]
+			data, err := os.ReadFile(filepath.Join(project, id+".jsonl")) //nolint:gosec // a folder of the test
+			require.NoError(t, err)
+			assert.Equal(t, "earlier\n", string(data))
+			assert.Contains(t, sources, filepath.Join(tc.config, "session-env", id))
+			require.NoError(t, turn.placed.End(ctx))
+		})
+	}
 }

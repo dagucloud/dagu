@@ -249,32 +249,34 @@ func (e *executorImpl) secureJoin(base, rel string) (string, error) {
 	return target, nil
 }
 
-func sanitizeArchivePath(name string, strip int, preserve bool) (string, error) {
+// sanitizeArchivePath returns the cleaned entry name for filtering and
+// the relative path to write after stripping or flattening.
+func sanitizeArchivePath(name string, strip int, preserve bool) (entry, dest string, err error) {
 	// An absolute name extracts beneath the destination, as tar extracts it.
 	rel := strings.TrimLeft(filepath.ToSlash(name), "/")
 	if rel == "" {
-		return "", nil
+		return "", "", nil
 	}
 	// A name that climbs out through ".." fails before path options apply,
 	// since stripping or flattening would turn it into a local path.
 	if !filepath.IsLocal(rel) {
-		return "", fmt.Errorf("%w: target %q escapes destination", ErrCorrupted, name)
+		return "", "", fmt.Errorf("%w: target %q escapes destination", ErrCorrupted, name)
 	}
 	clean := filepath.ToSlash(filepath.Clean(rel))
 	if clean == "." {
-		return "", nil
+		return "", "", nil
 	}
 	parts := strings.Split(clean, "/")
 	if strip > 0 {
 		if strip >= len(parts) {
-			return "", nil
+			return clean, "", nil
 		}
 		parts = parts[strip:]
 	}
 	if !preserve {
-		return filepath.Base(strings.Join(parts, "/")), nil
+		return clean, filepath.Base(strings.Join(parts, "/")), nil
 	}
-	return filepath.Join(parts...), nil
+	return clean, filepath.Join(parts...), nil
 }
 
 // matchesFilters returns true if path matches include/exclude sets.

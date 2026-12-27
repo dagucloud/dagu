@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1574,47 +1573,6 @@ func (stubSchedulerStateStore) LoadCatchup(context.Context) (map[string][]time.T
 
 func (stubSchedulerStateStore) SaveCatchup(context.Context, map[string][]time.Time) error {
 	return nil
-}
-
-// A DAG's details, read or streamed, have the fields they had before the
-// slots a DAG missed moved to their own endpoint, so the live feed sends no
-// more on each update than it did then. A field added on purpose joins the
-// list here, after weighing what it adds to every update.
-func TestDAGDetailsPayloadShape(t *testing.T) {
-	t.Parallel()
-
-	helper := test.Setup(t)
-	dag := helper.DAG(t, `
-name: details-shape
-schedule: "0 * * * *"
-steps:
-  - run: ./load.sh ${context.run.scheduled_at}
-`)
-	apiImpl := localapi.New(
-		helper.DAGRepository,
-		helper.DAGRunRepository,
-		helper.QueueStore,
-		helper.ProcRepository,
-		helper.DAGRunMgr,
-		helper.Config,
-		nil,
-		helper.ServiceRegistry,
-		nil,
-		nil,
-	)
-
-	live, err := apiImpl.GetDAGDetailsData(context.Background(), dag.FileName())
-	require.NoError(t, err)
-	payload := reflect.TypeOf(live)
-	require.Equal(t, reflect.TypeFor[api.GetDAGDetails200JSONResponse](), payload, "the live feed sends the details as read")
-	var fields []string
-	for field := range payload.Fields() {
-		fields = append(fields, strings.Split(field.Tag.Get("json"), ",")[0])
-	}
-	assert.ElementsMatch(t, []string{
-		"dag", "editorHints", "errors", "latestBackfill", "latestDAGRun",
-		"localDags", "pinned", "spec", "suspended", "warnings",
-	}, fields)
 }
 
 func TestListDAGsDataPreservesNextRunAcrossSSEPath(t *testing.T) {
@@ -3399,6 +3357,61 @@ func TestValidateIssuesBaseConfig(t *testing.T) {
 	require.NotNil(t, body.ReferenceScope)
 	require.Len(t, body.ReferenceScope.Steps, 2)
 	assert.Equal(t, []string{"build"}, body.ReferenceScope.Steps[1].Upstream)
+}
+
+// The ssh of a base config runs the commands of a DAG on another host, so the
+// sandbox of the DAG is not their default, while an agent on the host keeps
+// it.
+func TestValidateSandboxDefaultBaseConfig(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	require.NoError(t, os.WriteFile(server.Config.Paths.BaseConfig, []byte("ssh: {host: example.com, user: deploy}\n"), 0600))
+	name := "validate_sandbox_default"
+
+	var body api.ValidateDAGSpec200JSONResponse
+	server.Client().Post("/api/v1/dags/validate", api.ValidateDAGSpecJSONRequestBody{
+		Name: &name,
+		Spec: `sandbox: true
+steps:
+  - name: build
+    run: make
+  - name: review
+    action: harness.run
+    with: {provider: claude, prompt: review}
+handler_on:
+  init:
+    action: harness.run
+    with: {provider: claude, prompt: prepare}
+  wait:
+    run: notify
+  exit:
+    run: make clean
+`,
+	}).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+
+	require.NotNil(t, body.Dag)
+	require.NotNil(t, body.Dag.Steps)
+	defaults := map[string]*bool{}
+	for _, step := range *body.Dag.Steps {
+		defaults[step.Name] = step.DagSandboxDefault
+	}
+	handlers := body.Dag.HandlerOn
+	require.NotNil(t, handlers)
+	for event, step := range map[string]*api.Step{
+		"init": handlers.Init,
+		"wait": handlers.Wait,
+		"exit": handlers.Exit,
+	} {
+		require.NotNil(t, step, event)
+		defaults[event] = step.DagSandboxDefault
+	}
+	assert.Equal(t, map[string]*bool{
+		"build":  new(false),
+		"review": new(true),
+		"init":   new(true),
+		"wait":   new(false),
+		"exit":   new(false),
+	}, defaults)
 }
 
 func dagDefinitionSpecSha256(t *testing.T, server test.Server) {

@@ -23,6 +23,9 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock('@/contexts/RemoteNodeContext', () => ({ useRemoteNode: () => 'local' }));
+vi.mock('@/hooks/useStepLogSSE', () => ({
+  useStepLogSSE: () => ({ data: null, isConnected: false }),
+}));
 vi.mock('@/hooks/api', () => ({
   useQuery: (
     path: string,

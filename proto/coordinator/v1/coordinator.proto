@@ -56,6 +56,11 @@ service CoordinatorService {
   // Used by parent DAGs to poll status of remote sub-DAGs.
   rpc GetDAGRunStatus (GetDAGRunStatusRequest) returns (GetDAGRunStatusResponse);
 
+  // ChangeChildRun applies a command of a running DAG run to the child run that
+  // waits below it (RFC 046). Only the worker that runs the DAG run may call it.
+  // The same call again changes nothing and gets the same answer.
+  rpc ChangeChildRun (ChangeChildRunRequest) returns (ChangeChildRunResponse);
+
   // RequestCancel is called to request cancellation of a DAG run.
   // Used for sub-DAG cancellation where the parent cannot directly access the
   // sub-DAG's attempt.
@@ -177,6 +182,20 @@ service CoordinatorService {
   // WatchScreens streams the screens of workers that share theirs, for the
   // server. A slow reader gets the latest of each screen, not every frame.
   rpc WatchScreens (WatchScreensRequest) returns (stream ScreenFrame);
+
+  // CallSandbox carries a call of the server to the named sandboxes of the
+  // host of a worker (Spec 117, "Workers"). Its first message is the call.
+  // The coordinator hands the call to the worker in the answer of a
+  // heartbeat, and then joins this stream to the AnswerSandbox of the
+  // worker, whose messages it passes on both ways, the join first. A call
+  // that the worker did not take within 5 seconds ends with
+  // DEADLINE_EXCEEDED.
+  rpc CallSandbox (stream SandboxRequest) returns (stream SandboxReply);
+
+  // AnswerSandbox is the side of the worker of a call that a heartbeat
+  // handed it. Its first message is the join; the first that it gets is
+  // the action.
+  rpc AnswerSandbox (stream SandboxReply) returns (stream SandboxRequest);
 }
 
 // Request message for polling a task.
@@ -335,6 +354,17 @@ message Task {
   // Path of source_file in its DAG directory when links on it lead to
   // source_file, or empty. It names the DAG in the subject of identity tokens.
   string identity_file = 60;
+  // Name of the namespace that namespace addresses, which a coordinator sets
+  // on each task that it hands to a worker. The worker's sandboxes of the run
+  // take it, and the worker runs no sandboxed step of another namespace's
+  // task without it.
+  string namespace_name = 61;
+  // Set when a person asked for the retry of step while the root run was running. In
+  // each run on retry_path, the steps that the failure blocked follow. Only a worker
+  // with the connection consumer live_retry claims the task.
+  bool live_retry = 62;
+  // Who asked for a live retry, for the run that holds the step.
+  string live_retry_actor = 63;
 }
 
 // DAGCall is how a step of a run starts a child run.
@@ -364,7 +394,8 @@ message CallerAttempt {
   string worker_id = 1;
   string attempt_key = 2;
   string attempt_id = 3;
-  // Sent only to read chat messages, as in ConversationCaller.
+  // Sent only to read chat messages and to change a child run, as in
+  // ConversationCaller.
   string claim_token = 4;
 }
 
@@ -424,6 +455,7 @@ message WorkerInfo {
   // tasks of the default namespace's own DAGs.
   bool default_namespace_only = 17;
   bool shares_screen = 18; // As HeartbeatRequest.shares_screen
+  SandboxHost sandbox_host = 19; // As HeartbeatRequest.sandbox_host
 }
 
 // How a worker's heartbeat reaches the coordinator.
@@ -463,6 +495,21 @@ message HeartbeatRequest {
   reserved 11;
   reserved "sandbox_mode";
   bool shares_screen = 12; // The worker sends its screen when asked to
+  // The named sandboxes of the host of the worker, which it manages when the
+  // server asks; unset by a worker that does not.
+  SandboxHost sandbox_host = 13;
+}
+
+// SandboxHost is the folder of the named sandboxes of the host of a worker.
+message SandboxHost {
+  // The ID of the folder, which every process that shares it reports, also
+  // after a restart.
+  string id = 1;
+  // What people know the host by: the worker ID that was set, or the name
+  // of the machine.
+  string name = 2;
+  // The host passed its check, so that the worker runs sandboxed steps.
+  bool ready = 3;
 }
 
 // A reading of the resources of the machine a worker runs on, or of its
@@ -503,6 +550,18 @@ message HeartbeatResponse {
   repeated CancelledRun cancelled_runs = 1;
   bool namespaces = 2; // As PollResponse.namespaces
   ScreenWatch screen_watch = 3; // Set while someone watches the worker's screen
+  // The calls of CallSandbox that wait for the worker, for a worker that
+  // reports a sandbox host.
+  repeated SandboxTicket sandbox_calls = 4;
+}
+
+// SandboxTicket asks a worker to answer a call of CallSandbox, with
+// AnswerSandbox to the coordinator that holds the call.
+message SandboxTicket {
+  string call_id = 1;
+  string owner_coordinator_id = 2;
+  string owner_coordinator_host = 3;
+  int32 owner_coordinator_port = 4;
 }
 
 // ScreenWatch asks a worker for its screen.
@@ -532,6 +591,268 @@ message SendScreenResponse {
 message WatchScreensRequest {
   repeated string worker_ids = 1;
   int32 width = 2; // As ScreenWatch.width
+}
+
+// SandboxRequest is a message of the server to a worker about the named
+// sandboxes of its host.
+message SandboxRequest {
+  oneof kind {
+    // The first message, which the coordinator keeps: the call that waits
+    // for its worker.
+    SandboxCall call = 1;
+    // What the worker does, which the server sends once the worker took the
+    // call, and so never once the server gave up waiting.
+    SandboxAction action = 2;
+    SandboxShellStart start = 3;     // Starts the shell once its sandbox opened
+    bytes input = 4;                 // Input of the shell, within the credit of the worker
+    SandboxTerminalSize resize = 5;  // The new size of the terminal of the shell
+    SandboxSignal signal = 6;        // A signal for the shell
+  }
+}
+
+// SandboxSignal is a signal that the web terminal sends its shell.
+enum SandboxSignal {
+  SANDBOX_SIGNAL_UNSPECIFIED = 0;
+  SANDBOX_SIGNAL_HANGUP = 1;  // SIGHUP: the terminal closed
+  SANDBOX_SIGNAL_KILL = 2;    // SIGKILL
+}
+
+message SandboxCall {
+  string id = 1;         // The same on each coordinator that holds the call
+  string worker_id = 2;  // The worker that answers
+  // The ID of the host of the sandboxes. Workers of two hosts can have the
+  // same ID, and only one that reports this host gets the call.
+  string host_id = 3;
+}
+
+// SandboxAction is what the server asks of the sandboxes of a worker.
+message SandboxAction {
+  SandboxOperation operation = 1;
+  // The namespace of the sandbox, for stop, delete, and shell, or of the
+  // sign-ins; and the name of the sandbox, for stop, delete, and shell.
+  SandboxNamespace namespace = 2;
+  string name = 3;
+  string image = 4;      // The image of a sandbox that a shell makes; empty for the default
+  string cli = 5;        // The agent CLI of a sign-in or a sign-out
+  SandboxHostSettings settings = 6;  // What a person sets, for set_settings
+}
+
+enum SandboxOperation {
+  SANDBOX_OPERATION_UNSPECIFIED = 0;
+  SANDBOX_OPERATION_LIST = 1;    // Answered with list
+  SANDBOX_OPERATION_CHECK = 2;   // Answered with check
+  SANDBOX_OPERATION_STOP = 3;    // Answered with stopping, then done
+  SANDBOX_OPERATION_DELETE = 4;  // Answered with stopping, then done
+  // Opens the sandbox, makes it when there is none, and runs a shell in it
+  // until it exits or the call ends.
+  SANDBOX_OPERATION_SHELL = 5;
+  SANDBOX_OPERATION_SIGN_INS = 6;  // Answered with sign_ins
+  // Opens a sandbox of its own and runs the sign-in of the CLI in it, as
+  // shell runs a shell, and deletes it once the call ends.
+  SANDBOX_OPERATION_SIGN_IN = 7;
+  SANDBOX_OPERATION_SIGN_OUT = 8;  // Answered with done
+  SANDBOX_OPERATION_SETTINGS = 9;  // Answered with settings
+  // Makes settings of the action what a person set on the host, in place
+  // of all set before. Answered with settings.
+  SANDBOX_OPERATION_SET_SETTINGS = 10;
+}
+
+// SandboxNamespace is the namespace of a named sandbox, by the ID with
+// which the server registered it.
+message SandboxNamespace {
+  string id = 1;  // Empty for the default namespace
+  string name = 2;
+  // Set in a list for a namespace that came with a run on the worker, and
+  // that the registry of the host of the worker does not hold.
+  bool remote = 3;
+}
+
+message SandboxShellStart {
+  SandboxTerminalSize size = 1;
+  repeated string variables = 2;  // NAME=value, added to those of the shell
+}
+
+message SandboxTerminalSize {
+  uint32 rows = 1;
+  uint32 cols = 2;
+}
+
+// SandboxReply is a message of a worker to the server about the named
+// sandboxes of its host. An error, done, list, check, exit, sign_ins, and
+// settings end a call.
+message SandboxReply {
+  oneof kind {
+    SandboxJoin join = 1;       // The first message: the worker took the call
+    SandboxError error = 2;
+    SandboxDone done = 3;       // A stop or a deletion succeeded
+    SandboxList list = 4;
+    SandboxCheck check = 5;
+    bytes note = 6;             // A line of what the shell or the open of its sandbox does
+    SandboxDone opened = 7;     // The sandbox of the shell opened
+    SandboxDone started = 8;    // The shell started
+    bytes output = 9;           // Output of the shell
+    uint32 credit = 10;         // Bytes of input that the server may send more
+    SandboxExit exit = 11;      // The shell exited
+    SandboxSignIns sign_ins = 12;
+    // The owner agreed to a stop or a deletion, which goes on whatever the
+    // call does
+    SandboxDone stopping = 13;
+    SandboxSettings settings = 14;
+  }
+}
+
+// SandboxSignIns tells, for each agent CLI that a person can sign in,
+// whether it has a sign-in for the namespace of the action.
+message SandboxSignIns {
+  repeated SandboxSignIn sign_ins = 1;
+}
+
+message SandboxSignIn {
+  string cli = 1;
+  bool signed_in = 2;
+}
+
+message SandboxJoin {
+  string worker_id = 1;
+  string call_id = 2;
+}
+
+message SandboxDone {
+}
+
+message SandboxError {
+  SandboxErrorKind kind = 1;
+  string message = 2;
+}
+
+enum SandboxErrorKind {
+  SANDBOX_ERROR_KIND_UNSPECIFIED = 0;
+  SANDBOX_ERROR_KIND_IN_USE = 1;     // A step or a shell uses the sandbox, or waits for it
+  // The namespace has no sandbox of the name, or the CLI no sign-in, or no
+  // agent CLI of the name signs in
+  SANDBOX_ERROR_KIND_NOT_FOUND = 2;
+  // The configuration of the host sets a setting that a person set
+  SANDBOX_ERROR_KIND_SET_BY_CONFIGURATION = 3;
+  SANDBOX_ERROR_KIND_INVALID_SETTING = 4;  // A value that its setting does not take
+}
+
+message SandboxList {
+  repeated SandboxInfo sandboxes = 1;
+}
+
+// SandboxInfo describes a named sandbox, as dagu sandbox ls does.
+message SandboxInfo {
+  SandboxNamespace namespace = 1;
+  string name = 2;
+  SandboxState state = 3;
+  string image = 4;
+  string digest = 5;
+  int64 size = 6;       // Bytes, as measured last; 0 before the first measure
+  int64 last_used = 7;  // Unix milliseconds; 0 before the first use
+  reserved 8;
+  reserved "kept";
+  repeated SandboxUse uses = 9;
+  // Why the kept files of a stopped sandbox may lack changes of steps, or
+  // empty
+  string unsaved = 10;
+  // The sizes with which it started last, memory and disk in bytes; 0
+  // before its first start
+  int64 cpus = 11;
+  int64 memory = 12;
+  int64 disk = 13;
+}
+
+enum SandboxState {
+  SANDBOX_STATE_UNSPECIFIED = 0;
+  SANDBOX_STATE_RUNNING = 1;
+  SANDBOX_STATE_STOPPING = 2;  // It saves its files and stops
+  SANDBOX_STATE_STOPPED = 3;
+}
+
+// SandboxUse is a step that uses a sandbox now.
+message SandboxUse {
+  string dag_name = 1;
+  string dag_run_name = 2;  // The root DAG run of the run of the step
+  string dag_run_id = 3;
+  string step_name = 4;
+}
+
+message SandboxCheck {
+  repeated SandboxNeed needs = 1;  // What the host lacks; empty when it can run a sandbox
+}
+
+// SandboxHostSettings are the settings of the sandboxes of a host that a
+// person sets, each absent where not set (Spec 117, "Settings of a Host").
+message SandboxHostSettings {
+  optional int64 max_memory = 1;      // Bytes
+  optional int64 max_cpus = 2;        // 0 for no limit
+  optional int64 max_disk = 3;        // Bytes
+  optional int64 keep_unused = 4;     // Seconds; 0 for never
+  optional string default_image = 5;
+  optional int64 default_cpus = 6;
+  optional int64 default_memory = 7;  // Bytes
+  optional int64 default_disk = 8;    // Bytes
+}
+
+// SandboxSettings tells the settings of the sandboxes of a host, in the
+// units of SandboxHostSettings.
+message SandboxSettings {
+  SandboxLimit max_memory = 1;
+  SandboxLimit max_cpus = 2;
+  SandboxLimit max_disk = 3;
+  SandboxSetting keep_unused = 4;
+  SandboxImageSetting default_image = 5;
+  SandboxSetting default_cpus = 6;
+  SandboxSetting default_memory = 7;
+  SandboxSetting default_disk = 8;
+}
+
+// SandboxSetting is a setting of a host: the value that applies, the
+// built-in one, and where the value comes from.
+message SandboxSetting {
+  int64 value = 1;
+  int64 built_in = 2;
+  SandboxSettingSource source = 3;
+}
+
+// SandboxLimit is a limit of all sandboxes of a host together, with what
+// they use of it now and what the host has.
+message SandboxLimit {
+  SandboxSetting setting = 1;
+  int64 used = 2;
+  int64 total = 3;
+}
+
+message SandboxImageSetting {
+  string value = 1;
+  string built_in = 2;
+  SandboxSettingSource source = 3;
+}
+
+message SandboxSettingSource {
+  SandboxSettingSourceKind kind = 1;
+  string name = 2;  // The variable or the config file; empty otherwise
+}
+
+enum SandboxSettingSourceKind {
+  SANDBOX_SETTING_SOURCE_KIND_UNSPECIFIED = 0;
+  SANDBOX_SETTING_SOURCE_KIND_DEFAULT = 1;  // The built-in value
+  SANDBOX_SETTING_SOURCE_KIND_UI = 2;       // A person set it
+  SANDBOX_SETTING_SOURCE_KIND_FILE = 3;     // The config file
+  SANDBOX_SETTING_SOURCE_KIND_ENV = 4;      // A variable
+}
+
+message SandboxNeed {
+  string what = 1;
+  string fix = 2;  // Empty when nothing on the host adds it
+}
+
+// SandboxExit tells how a shell ended, as guest.ExitError does.
+message SandboxExit {
+  int32 code = 1;           // -1 when a signal killed it
+  string signal = 2;        // The name of that signal, such as SIGKILL
+  int32 signal_number = 3;  // Its number in Linux
+  string limit = 4;         // The limit of the sandbox at which Dagu killed it, or empty
 }
 
 message AckTaskClaimRequest {
@@ -578,10 +899,23 @@ message RunHeartbeatRequest {
   string worker_id = 1;
   string owner_coordinator_id = 2;
   repeated RunningTask running_tasks = 3;
+  // The operations of the commands that running DAG runs of the worker take,
+  // such as "set". A worker that sends none gets cancelled_runs only.
+  repeated string command_ops = 4;
 }
 
 message RunHeartbeatResponse {
   repeated CancelledRun cancelled_runs = 1;
+  // Commands for the running tasks and the child runs in their process. Each
+  // comes again until the coordinator has saved a status with its answer.
+  repeated RunCommand commands = 2;
+}
+
+// A command for a running DAG run (RFC 046). It can hold the message of a
+// person, so no log may show it.
+message RunCommand {
+  string attempt_key = 1; // The attempt of the DAG run that takes it
+  string json_data = 2;   // JSON-serialized dagrun.Command
 }
 
 // Information about a cancelled DAG run.
@@ -621,6 +955,12 @@ message ReportStatusRequest {
   // ended, from the status that the coordinator holds. A worker that sends
   // false starts it again from its first step.
   bool continues_sub_runs = 7;
+  // The worker answers the commands of a response that refuses its last
+  // status, and sends the status again.
+  bool answers_commands = 8;
+  // The attempt after which the worker runs the sub DAG run again, as the
+  // reported attempt. Every report of that attempt names it.
+  string retries_attempt_id = 9;
 }
 
 // Response message for reporting DAG run status.
@@ -630,6 +970,13 @@ message ReportStatusResponse {
   // The attempt ID of the status the coordinator saved, when accepted.
   // Coordinators that predate it leave it empty.
   string saved_attempt_id = 3;
+  // Set only when the status would park the DAG run but lacks the answers to
+  // these commands. The coordinator saved nothing, and the worker goes on.
+  repeated RunCommand commands = 4;
+  // The coordinator stores the attempt of a report that names
+  // retries_attempt_id. One that sends false knows a sub DAG run in the
+  // process of its caller only by the attempt it stored first.
+  bool stores_retries = 5;
 }
 
 // Full DAG run status (JSON-serialized execution.DAGRunStatus).
@@ -763,6 +1110,22 @@ message GetDAGRunStatusRequest {
   // the status that a retry sends to a worker does. The caller must hold an
   // attempt of the same root DAG run, by the rule of ConversationCaller.
   bool with_chat_messages = 7;
+  // The operation of a command that the caller added to the control log of the
+  // DAG run. The coordinator then passes the log on to the worker of the run,
+  // and the response tells command_support in place of the status.
+  string command_op = 8;
+}
+
+// Whether a command reaches the worker of a DAG run.
+enum CommandSupport {
+  // The coordinator predates commands.
+  COMMAND_SUPPORT_UNSPECIFIED = 0;
+  // No worker that sends its run heartbeats to this coordinator runs the DAG
+  // run now.
+  COMMAND_SUPPORT_UNKNOWN = 1;
+  COMMAND_SUPPORT_TAKEN = 2;
+  // The worker takes no command with this operation, as an older one.
+  COMMAND_SUPPORT_NOT_TAKEN = 3;
 }
 
 // Response message for getting DAG run status.
@@ -770,6 +1133,29 @@ message GetDAGRunStatusResponse {
   bool found = 1;                   // Whether the DAG run was found
   DAGRunStatusProto status = 2;     // The status (only set if found)
   string error = 3;                 // Error message if any
+  CommandSupport command_support = 4; // The reply to command_op
+}
+
+// Request message for changing a waiting child run, or for checking whether a step of
+// an ended one can be retried. The coordinator takes the command, and the child runs
+// that it is about, from its own records.
+message ChangeChildRunRequest {
+  CallerAttempt caller = 1; // The task whose process runs the DAG run
+  string dag_run_id = 2;    // The DAG run that got the command
+  string command_id = 3;
+  bool check_only = 4;      // Only tell whether something refuses the command
+  // The command itself when it retries a step. The coordinator then only checks it.
+  // The retry can start long after the answer, which removes the command from the
+  // records.
+  RunCommand retry = 5;
+}
+
+message ChangeChildRunResponse {
+  string refusal = 1; // Why the command is refused, empty when it is not
+  string blocker = 2; // The step that is in the way, if one is
+  // The steps that call the child run have to run again to take it, since it
+  // continues or has ended.
+  bool goes_on = 3;
 }
 
 // Request message for cancelling a DAG run.
@@ -1168,7 +1554,7 @@ message ResolvedNode {
   string inventory_id = 3;
   string inventory_name = 4;
   string host = 5;
-  int32 port = 6;
+  int64 port = 6;               // Up to 4294967294 for a vsock host
   string user = 7;
   string key_path = 8;
   string key_secret = 9;

@@ -38,6 +38,7 @@ const (
 	CoordinatorService_HasWorkspaceBundle_FullMethodName          = "/coordinator.v1.CoordinatorService/HasWorkspaceBundle"
 	CoordinatorService_GetWorkspaceBundle_FullMethodName          = "/coordinator.v1.CoordinatorService/GetWorkspaceBundle"
 	CoordinatorService_GetDAGRunStatus_FullMethodName             = "/coordinator.v1.CoordinatorService/GetDAGRunStatus"
+	CoordinatorService_ChangeChildRun_FullMethodName              = "/coordinator.v1.CoordinatorService/ChangeChildRun"
 	CoordinatorService_RequestCancel_FullMethodName               = "/coordinator.v1.CoordinatorService/RequestCancel"
 	CoordinatorService_GetState_FullMethodName                    = "/coordinator.v1.CoordinatorService/GetState"
 	CoordinatorService_PutState_FullMethodName                    = "/coordinator.v1.CoordinatorService/PutState"
@@ -65,6 +66,8 @@ const (
 	CoordinatorService_KeepConversationTurn_FullMethodName        = "/coordinator.v1.CoordinatorService/KeepConversationTurn"
 	CoordinatorService_SendScreen_FullMethodName                  = "/coordinator.v1.CoordinatorService/SendScreen"
 	CoordinatorService_WatchScreens_FullMethodName                = "/coordinator.v1.CoordinatorService/WatchScreens"
+	CoordinatorService_CallSandbox_FullMethodName                 = "/coordinator.v1.CoordinatorService/CallSandbox"
+	CoordinatorService_AnswerSandbox_FullMethodName               = "/coordinator.v1.CoordinatorService/AnswerSandbox"
 )
 
 // CoordinatorServiceClient is the client API for CoordinatorService service.
@@ -110,6 +113,10 @@ type CoordinatorServiceClient interface {
 	// GetDAGRunStatus retrieves the status of a DAG run from the coordinator.
 	// Used by parent DAGs to poll status of remote sub-DAGs.
 	GetDAGRunStatus(ctx context.Context, in *GetDAGRunStatusRequest, opts ...grpc.CallOption) (*GetDAGRunStatusResponse, error)
+	// ChangeChildRun applies a command of a running DAG run to the child run that
+	// waits below it (RFC 046). Only the worker that runs the DAG run may call it.
+	// The same call again changes nothing and gets the same answer.
+	ChangeChildRun(ctx context.Context, in *ChangeChildRunRequest, opts ...grpc.CallOption) (*ChangeChildRunResponse, error)
 	// RequestCancel is called to request cancellation of a DAG run.
 	// Used for sub-DAG cancellation where the parent cannot directly access the
 	// sub-DAG's attempt.
@@ -205,6 +212,18 @@ type CoordinatorServiceClient interface {
 	// WatchScreens streams the screens of workers that share theirs, for the
 	// server. A slow reader gets the latest of each screen, not every frame.
 	WatchScreens(ctx context.Context, in *WatchScreensRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ScreenFrame], error)
+	// CallSandbox carries a call of the server to the named sandboxes of the
+	// host of a worker (Spec 117, "Workers"). Its first message is the call.
+	// The coordinator hands the call to the worker in the answer of a
+	// heartbeat, and then joins this stream to the AnswerSandbox of the
+	// worker, whose messages it passes on both ways, the join first. A call
+	// that the worker did not take within 5 seconds ends with
+	// DEADLINE_EXCEEDED.
+	CallSandbox(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[SandboxRequest, SandboxReply], error)
+	// AnswerSandbox is the side of the worker of a call that a heartbeat
+	// handed it. Its first message is the join; the first that it gets is
+	// the action.
+	AnswerSandbox(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[SandboxReply, SandboxRequest], error)
 }
 
 type coordinatorServiceClient struct {
@@ -387,6 +406,16 @@ func (c *coordinatorServiceClient) GetDAGRunStatus(ctx context.Context, in *GetD
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetDAGRunStatusResponse)
 	err := c.cc.Invoke(ctx, CoordinatorService_GetDAGRunStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *coordinatorServiceClient) ChangeChildRun(ctx context.Context, in *ChangeChildRunRequest, opts ...grpc.CallOption) (*ChangeChildRunResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ChangeChildRunResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_ChangeChildRun_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -699,6 +728,32 @@ func (c *coordinatorServiceClient) WatchScreens(ctx context.Context, in *WatchSc
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type CoordinatorService_WatchScreensClient = grpc.ServerStreamingClient[ScreenFrame]
 
+func (c *coordinatorServiceClient) CallSandbox(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[SandboxRequest, SandboxReply], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[10], CoordinatorService_CallSandbox_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[SandboxRequest, SandboxReply]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_CallSandboxClient = grpc.BidiStreamingClient[SandboxRequest, SandboxReply]
+
+func (c *coordinatorServiceClient) AnswerSandbox(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[SandboxReply, SandboxRequest], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[11], CoordinatorService_AnswerSandbox_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[SandboxReply, SandboxRequest]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_AnswerSandboxClient = grpc.BidiStreamingClient[SandboxReply, SandboxRequest]
+
 // CoordinatorServiceServer is the server API for CoordinatorService service.
 // All implementations must embed UnimplementedCoordinatorServiceServer
 // for forward compatibility.
@@ -742,6 +797,10 @@ type CoordinatorServiceServer interface {
 	// GetDAGRunStatus retrieves the status of a DAG run from the coordinator.
 	// Used by parent DAGs to poll status of remote sub-DAGs.
 	GetDAGRunStatus(context.Context, *GetDAGRunStatusRequest) (*GetDAGRunStatusResponse, error)
+	// ChangeChildRun applies a command of a running DAG run to the child run that
+	// waits below it (RFC 046). Only the worker that runs the DAG run may call it.
+	// The same call again changes nothing and gets the same answer.
+	ChangeChildRun(context.Context, *ChangeChildRunRequest) (*ChangeChildRunResponse, error)
 	// RequestCancel is called to request cancellation of a DAG run.
 	// Used for sub-DAG cancellation where the parent cannot directly access the
 	// sub-DAG's attempt.
@@ -837,6 +896,18 @@ type CoordinatorServiceServer interface {
 	// WatchScreens streams the screens of workers that share theirs, for the
 	// server. A slow reader gets the latest of each screen, not every frame.
 	WatchScreens(*WatchScreensRequest, grpc.ServerStreamingServer[ScreenFrame]) error
+	// CallSandbox carries a call of the server to the named sandboxes of the
+	// host of a worker (Spec 117, "Workers"). Its first message is the call.
+	// The coordinator hands the call to the worker in the answer of a
+	// heartbeat, and then joins this stream to the AnswerSandbox of the
+	// worker, whose messages it passes on both ways, the join first. A call
+	// that the worker did not take within 5 seconds ends with
+	// DEADLINE_EXCEEDED.
+	CallSandbox(grpc.BidiStreamingServer[SandboxRequest, SandboxReply]) error
+	// AnswerSandbox is the side of the worker of a call that a heartbeat
+	// handed it. Its first message is the join; the first that it gets is
+	// the action.
+	AnswerSandbox(grpc.BidiStreamingServer[SandboxReply, SandboxRequest]) error
 	mustEmbedUnimplementedCoordinatorServiceServer()
 }
 
@@ -894,6 +965,9 @@ func (UnimplementedCoordinatorServiceServer) GetWorkspaceBundle(*GetWorkspaceBun
 }
 func (UnimplementedCoordinatorServiceServer) GetDAGRunStatus(context.Context, *GetDAGRunStatusRequest) (*GetDAGRunStatusResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetDAGRunStatus not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) ChangeChildRun(context.Context, *ChangeChildRunRequest) (*ChangeChildRunResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ChangeChildRun not implemented")
 }
 func (UnimplementedCoordinatorServiceServer) RequestCancel(context.Context, *RequestCancelRequest) (*RequestCancelResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RequestCancel not implemented")
@@ -975,6 +1049,12 @@ func (UnimplementedCoordinatorServiceServer) SendScreen(grpc.ClientStreamingServ
 }
 func (UnimplementedCoordinatorServiceServer) WatchScreens(*WatchScreensRequest, grpc.ServerStreamingServer[ScreenFrame]) error {
 	return status.Errorf(codes.Unimplemented, "method WatchScreens not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) CallSandbox(grpc.BidiStreamingServer[SandboxRequest, SandboxReply]) error {
+	return status.Errorf(codes.Unimplemented, "method CallSandbox not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) AnswerSandbox(grpc.BidiStreamingServer[SandboxReply, SandboxRequest]) error {
+	return status.Errorf(codes.Unimplemented, "method AnswerSandbox not implemented")
 }
 func (UnimplementedCoordinatorServiceServer) mustEmbedUnimplementedCoordinatorServiceServer() {}
 func (UnimplementedCoordinatorServiceServer) testEmbeddedByValue()                            {}
@@ -1241,6 +1321,24 @@ func _CoordinatorService_GetDAGRunStatus_Handler(srv interface{}, ctx context.Co
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(CoordinatorServiceServer).GetDAGRunStatus(ctx, req.(*GetDAGRunStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CoordinatorService_ChangeChildRun_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ChangeChildRunRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).ChangeChildRun(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_ChangeChildRun_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).ChangeChildRun(ctx, req.(*ChangeChildRunRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1677,6 +1775,20 @@ func _CoordinatorService_WatchScreens_Handler(srv interface{}, stream grpc.Serve
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type CoordinatorService_WatchScreensServer = grpc.ServerStreamingServer[ScreenFrame]
 
+func _CoordinatorService_CallSandbox_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(CoordinatorServiceServer).CallSandbox(&grpc.GenericServerStream[SandboxRequest, SandboxReply]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_CallSandboxServer = grpc.BidiStreamingServer[SandboxRequest, SandboxReply]
+
+func _CoordinatorService_AnswerSandbox_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(CoordinatorServiceServer).AnswerSandbox(&grpc.GenericServerStream[SandboxReply, SandboxRequest]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_AnswerSandboxServer = grpc.BidiStreamingServer[SandboxReply, SandboxRequest]
+
 // CoordinatorService_ServiceDesc is the grpc.ServiceDesc for CoordinatorService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1731,6 +1843,10 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetDAGRunStatus",
 			Handler:    _CoordinatorService_GetDAGRunStatus_Handler,
+		},
+		{
+			MethodName: "ChangeChildRun",
+			Handler:    _CoordinatorService_ChangeChildRun_Handler,
 		},
 		{
 			MethodName: "RequestCancel",
@@ -1868,6 +1984,18 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "WatchScreens",
 			Handler:       _CoordinatorService_WatchScreens_Handler,
 			ServerStreams: true,
+		},
+		{
+			StreamName:    "CallSandbox",
+			Handler:       _CoordinatorService_CallSandbox_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "AnswerSandbox",
+			Handler:       _CoordinatorService_AnswerSandbox_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
 		},
 	},
 	Metadata: "proto/coordinator/v1/coordinator.proto",

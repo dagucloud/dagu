@@ -22,9 +22,11 @@ func identitySourceOf(opts Options) identity.Source {
 
 // chooseAttemptID gives a run whose DAG uses an identity its attempt ID
 // before the attempt exists, since its tokens name the attempt and a secret
-// may need one before. Every other run gets the ID with its attempt.
+// may need one before. A run of Options.NewAttemptID gets it here too, and
+// every other run gets the ID with its attempt.
 func (a *Agent) chooseAttemptID() error {
-	if a.attemptID != "" || a.identitySource == nil || !a.dag.UsesIdentity() {
+	usesIdentity := a.identitySource != nil && a.dag.UsesIdentity()
+	if a.attemptID != "" || !a.newAttemptID && !usesIdentity {
 		return nil
 	}
 	id, err := dagrun.NewAttemptID()

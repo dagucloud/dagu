@@ -1,8 +1,4 @@
-# Spec: State Executor
-
-## Status
-
-Implemented.
+# Spec 068: State Executor
 
 ## Scope
 

@@ -26,7 +26,10 @@ export function WorkerScreens({
 }) {
   const [box, setBox] = React.useState<HTMLDivElement | null>(null);
   const [size, setSize] = React.useState({ width: 0, height: 0 });
-  const [ratio, setRatio] = React.useState(DEFAULT_RATIO);
+  // Height to width of each screen that sent a picture, by worker.
+  const [ratios, setRatios] = React.useState<ReadonlyMap<string, number>>(
+    new Map()
+  );
   const [inView, setInView] = React.useState<ReadonlySet<string>>(new Set());
   const tiles = React.useRef(new Map<string, ScreenTileHandle>());
 
@@ -66,17 +69,24 @@ export function WorkerScreens({
     [observer]
   );
 
+  // The tallest screen fits, and so do the others.
+  const known = workers.flatMap(({ id }) => ratios.get(id) ?? []);
   const { columns, tileWidth } = gridLayout(
     workers.length,
     size.width,
     size.height,
-    ratio
+    known.length > 0 ? Math.max(...known) : DEFAULT_RATIO
   );
   useScreenStream(
     workers.filter((worker) => inView.has(worker.id)).map(({ id }) => id),
     size.width && pictureWidth(tileWidth * window.devicePixelRatio),
     (frame: ScreenFrame) => {
-      setRatio(frame.height / frame.width);
+      const ratio = frame.height / frame.width;
+      setRatios((before) =>
+        before.get(frame.workerId) === ratio
+          ? before
+          : new Map(before).set(frame.workerId, ratio)
+      );
       tiles.current.get(frame.workerId)?.show(frame);
     }
   );
@@ -85,7 +95,7 @@ export function WorkerScreens({
     <div ref={setBox} className="min-h-0 flex-1 overflow-y-auto">
       {observer && size.width > 0 && (
         <div
-          className="grid justify-center"
+          className="grid items-start justify-center"
           style={{
             gap: TILE_GAP,
             gridTemplateColumns: `repeat(${columns}, ${tileWidth}px)`,
@@ -95,7 +105,7 @@ export function WorkerScreens({
             <ScreenTile
               key={worker.id}
               worker={worker}
-              ratio={ratio}
+              ratio={ratios.get(worker.id) ?? DEFAULT_RATIO}
               onSelect={() => onSelect(worker.id)}
               observe={observe}
               ref={(tile) => {

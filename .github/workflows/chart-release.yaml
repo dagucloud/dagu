@@ -17,6 +17,12 @@ on:
       - "charts/dagu/templates/**"
       - "charts/dagu/charts/**"
       - "charts/dagu/crds/**"
+  # A chart that is on main before its image waits for the image.
+  workflow_run:
+    workflows:
+      - DockerImage
+    types:
+      - completed
 
 concurrency:
   group: chart-release-${{ github.ref }}
@@ -33,16 +39,44 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Look for the image of appVersion
+        id: image
+        env:
+          IMAGE_NAME: ${{ github.repository }}
+        run: |
+          app_version="$(awk -F': ' '$1=="appVersion"{gsub(/"/,"",$2); print $2; exit}' charts/dagu/Chart.yaml)"
+          token="$(curl -fsS "https://ghcr.io/token?scope=repository:${IMAGE_NAME}:pull" | jq -r .token)"
+          status="$(curl -sS -I -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${token}" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json' \
+            "https://ghcr.io/v2/${IMAGE_NAME}/manifests/${app_version}")"
+          case "${status}" in
+            200) echo "published=true" >>"$GITHUB_OUTPUT" ;;
+            404) echo "::notice::ghcr.io/${IMAGE_NAME}:${app_version} is not published; its chart waits for it" ;;
+            *)
+              echo "::error::ghcr.io answered ${status} for the image ${app_version}"
+              exit 1
+              ;;
+          esac
+
       - name: Configure Git
+        if: steps.image.outputs.published == 'true'
         run: |
           git config user.name "$GITHUB_ACTOR"
           git config user.email "$GITHUB_ACTOR@users.noreply.github.com"
 
+      # The releaser packages only what changed since the last tag, which can
+      # be the tag of the image that the chart waited for.
+      - name: Package the chart
+        if: steps.image.outputs.published == 'true'
+        run: helm package charts/dagu --destination .cr-release-packages
+
       - name: Run chart releaser
+        if: steps.image.outputs.published == 'true'
         uses: helm/chart-releaser-action@cae68fefc6b5f367a0275617c9f83181ba54714f # v1.7.0
         with:
           config: cr.yaml
-          charts_dir: charts
+          skip_packaging: true
           pages_branch: gh-pages
           skip_existing: true
           mark_as_latest: false

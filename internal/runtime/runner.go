@@ -29,6 +29,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/samples"
@@ -76,6 +77,7 @@ type Runner struct {
 	onFailure        *ir.Step
 	onAbort          *ir.Step
 	dagRunID         string
+	workerID         string
 	messagesHandler  ChatMessagesHandler
 	stepExecutor     *StepExecutor
 	onWait           *ir.Step
@@ -101,8 +103,11 @@ type Runner struct {
 	attemptID        string
 	checkAttemptStop func(context.Context) (bool, error)
 	saveStatus       func(context.Context) error
-	childStatus      func(ctx context.Context, runID string) (*ir.DAGRunStatus, error)
+	childRefusal     func(ctx context.Context, cmd dagrun.Command) (reason, blocker string, err error)
+	changeChild      func(ctx context.Context, cmd dagrun.Command) (goesOn bool, reason string, err error)
+	decide           func(cmd dagrun.Command, nodes []NodeData) (map[string]NodeState, error)
 	commands         chan commandRequest
+	commandChecks    map[string]*commandCheck // by command ID
 
 	canceled      int32
 	failed        int32
@@ -112,8 +117,10 @@ type Runner struct {
 	nodeErrors    []nodeFailure
 	answers       []ir.CommandAnswer
 	preconditions []ir.ConditionResult
-	// preconditionCancel interrupts the running DAG-level precondition check.
+	// preconditionCancel interrupts the running DAG-level precondition check, and
+	// the checks for commands once the steps run.
 	preconditionCancel context.CancelFunc
+	commandCheckCtx    context.Context // nil before the steps run
 	forceCancel        context.CancelFunc
 	forcedStop         bool
 	stepsDone          chan struct{}
@@ -157,6 +164,7 @@ func New(cfg *Config) *Runner {
 		onFailure:            cfg.OnFailure,
 		onAbort:              cfg.OnAbort,
 		dagRunID:             cfg.DAGRunID,
+		workerID:             cfg.WorkerID,
 		messagesHandler:      cfg.MessagesHandler,
 		stepExecutor:         &StepExecutor{override: cfg.ExecutorOverride},
 		conditions:           cfg.ConditionOverride,
@@ -175,8 +183,11 @@ func New(cfg *Config) *Runner {
 		attemptID:            cfg.AttemptID,
 		checkAttemptStop:     cfg.CheckAttemptStop,
 		saveStatus:           cfg.SaveStatus,
-		childStatus:          cfg.ChildStatus,
+		childRefusal:         cfg.ChildRefusal,
+		changeChild:          cfg.ChangeChild,
+		decide:               cfg.Decide,
 		commands:             make(chan commandRequest),
+		commandChecks:        make(map[string]*commandCheck),
 	}
 }
 
@@ -195,6 +206,7 @@ type Config struct {
 	OnFailure            *ir.Step
 	OnAbort              *ir.Step
 	DAGRunID             string
+	WorkerID             string // The worker that runs the run, if one does
 	MessagesHandler      ChatMessagesHandler
 	OnWait               *ir.Step
 	ForcedStatus         *ir.Status
@@ -233,10 +245,18 @@ type Config struct {
 	// CheckAttemptStop observes this attempt's durable stop and initiates cleanup.
 	CheckAttemptStop func(context.Context) (bool, error)
 	// SaveStatus saves the current status of the run. Only a runner that gets
-	// commands needs it, and ChildStatus, which reads the saved status of a
-	// child run.
-	SaveStatus  func(context.Context) error
-	ChildStatus func(ctx context.Context, runID string) (*ir.DAGRunStatus, error)
+	// commands needs it, and ChildRefusal, which tells why the child runs above the
+	// step of cmd keep it from running again, or from changing the run that waits
+	// there, as RerunRefusal does for this run.
+	SaveStatus   func(context.Context) error
+	ChildRefusal func(ctx context.Context, cmd dagrun.Command) (reason, blocker string, err error)
+	// ChangeChild applies cmd to the waiting child run that holds its step and saves
+	// the answer with it, or tells why it does not. goesOn reports that the call has
+	// to run again to take the child run. Commands need it too.
+	ChangeChild func(ctx context.Context, cmd dagrun.Command) (goesOn bool, reason string, err error)
+	// Decide returns the next states, by step name, of the steps that the decision
+	// of cmd changes. It must not change nodes. Commands need it too.
+	Decide func(cmd dagrun.Command, nodes []NodeData) (map[string]NodeState, error)
 }
 
 // Run runs the plan of steps.
@@ -339,11 +359,14 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	}
 
 	stepsDone := make(chan struct{})
+	commandCheckCtx, stopCommandChecks := r.watchPreconditionStop(executionCtx)
 	r.mu.Lock()
 	r.stepsDone = stepsDone
+	r.commandCheckCtx = commandCheckCtx
 	r.mu.Unlock()
 	func() {
 		defer close(stepsDone)
+		defer stopCommandChecks()
 		if rCtx.DAG.IsAgent() {
 			r.runAgentLoop(executionCtx, plan, progressCh)
 		} else {
@@ -431,7 +454,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 
 		if handlerNode != nil {
 			// Set DAG_WAITING_STEPS environment variable
-			waitingSteps := strings.Join(plan.StepNames(ir.NodeWaiting), ",")
+			waitingSteps := strings.Join(plan.StepNames(ir.NodeWaiting, ir.NodeOnHold), ",")
 
 			logger.Info(handlerCtx, "Executing onWait handler",
 				slog.String("waitingSteps", waitingSteps),
@@ -543,6 +566,24 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	}
 	// The restored steps of a retry can block steps before anything runs.
 	graph := plan.runGraph(ctx)
+	// starts reports whether node, taken from the queue with retry, still
+	// starts. A decision can hold it, settle it, or run a step before it again.
+	starts := func(node *Node, retry *queuedStepRetry) bool {
+		return node.State().Status == ir.NodeNotStarted && (retry != nil || graph.state[node.id].ready)
+	}
+	// idle reports whether no node runs and none that is queued still starts.
+	running := 0
+	idle := func() bool {
+		if running > 0 {
+			return false
+		}
+		for node, retry := range queued {
+			if starts(node, retry) {
+				return false
+			}
+		}
+		return true
+	}
 	plan.showBlocked(graph.order)
 
 	// Find initial ready nodes
@@ -554,7 +595,8 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	}
 
 	var wg sync.WaitGroup
-	running := 0
+	// pauseCh is nil, or fires once the delay after the last start passed.
+	var pauseCh <-chan time.Time
 
 	// Event loop
 	ctxDoneCh := ctx.Done()
@@ -568,24 +610,25 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 		// Only accept new nodes if:
 		// 1. Not canceled
 		// 2. maxActiveRuns is non-positive (unlimited) OR running < maxActiveRuns
-		if !r.isCanceled() && (r.maxActiveRuns <= 0 || running < r.maxActiveRuns) {
+		// 3. The delay after the last start passed
+		if !r.isCanceled() && (r.maxActiveRuns <= 0 || running < r.maxActiveRuns) && pauseCh == nil {
 			activeReadyCh = readyCh
 		}
 
 		// Check for Wait condition: no running nodes, no ready nodes, and waiting for manual completion.
 		nodeStates := plan.NodeStates()
-		if running == 0 && len(readyCh) == 0 && nodeStates.HasWaiting {
+		if nodeStates.HasWaiting && idle() {
 			logger.Info(ctx, "DAG entering wait status - waiting for human input")
 			break
 		}
-		if running == 0 && len(readyCh) == 0 && nodeStates.HasRetrying {
+		if nodeStates.HasRetrying && idle() {
 			logger.Info(ctx, "DAG pending step retry - returning control to parent scheduler")
 			break
 		}
 
 		// Deadlock detection: if no nodes are running, no nodes are ready, and the graph is not finished,
 		// then we are stuck (nodes are waiting for dependencies that will never be satisfied).
-		if running == 0 && len(activeReadyCh) == 0 && !plan.CheckFinished() {
+		if idle() && !plan.CheckFinished() {
 			r.setLastError(ErrDeadlockDetected)
 			logger.Error(ctx, "Deadlock detected: no runnable nodes remaining")
 			break
@@ -596,15 +639,14 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			retry := queued[node]
 			delete(queued, node)
 			logger.Debug(ctx, "Processing ready node", tag.Step(node.Name()))
-			// Double check status - must be NotStarted to proceed
-			if node.State().Status != ir.NodeNotStarted {
+			if !starts(node, retry) {
 				continue
 			}
 
 			if retry == nil {
 				// Immediately mark as running to prevent duplicate execution
 				// when multiple parents complete simultaneously
-				node.start()
+				node.start(inChildRerun(ctx, node))
 				graph.start(node.id)
 			} else if !r.startStepRetry(ctx, plan, node, retry) {
 				r.dropStepRetry(ctx, plan, node, enqueue)
@@ -620,6 +662,9 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			go func(n *Node) {
 				// Set step context for all logs in this goroutine
 				ctx := logger.WithValues(ctx, tag.Step(n.Name()))
+				if retry != nil {
+					ctx = WithRerun(ctx, retry.Command)
+				}
 
 				// Finish the node and clamp its dependents before the runner loop
 				// queues them and before the wait group lets the run end, so that
@@ -634,11 +679,18 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				// Recover from panics and signal progress for status updates
 				defer r.recoverNodePanic(ctx, n, progressCh)
 
+				// The next write can be as far away as the end of a running step.
+				// Until then a retry of the step would count as still queued.
+				failSetup := func(ctx context.Context, err error) {
+					r.failNode(n, preferMaskedRead(ctx, n, err))
+					r.report(ctx, progressCh, n)
+				}
+
 				// Anything evaluated during Prepare must see the node's real pre-execution env.
 				var err error
 				ctx, err = r.setupVariables(ctx, plan, n)
 				if err != nil {
-					r.failNode(n, preferMaskedRead(ctx, n, err))
+					failSetup(ctx, err)
 					return
 				}
 				if n.Step().HumanTask != nil {
@@ -648,13 +700,13 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				}
 				if !r.dry {
 					if err := validateBuildRuntimeRedirectAliases(ctx, plan, n); err != nil {
-						r.failNode(n, preferMaskedRead(ctx, n, err))
+						failSetup(ctx, err)
 						return
 					}
 				}
 
 				if err := r.prepareNode(ctx, n); err != nil {
-					r.failNode(n, preferMaskedRead(ctx, n, err))
+					failSetup(ctx, err)
 					return
 				}
 
@@ -667,17 +719,24 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				r.runNodeExecution(ctx, plan, n, progressCh)
 			}(node)
 
-			if r.delay > 0 {
-				waitForExecution(ctx, r.delay)
-			}
+			pauseCh = r.pauseAfterStart(ctx)
+
+		case <-pauseCh:
+			pauseCh = nil
 
 		case node := <-doneCh:
 			logger.Debug(ctx, "Node execution finished", tag.Step(node.Name()))
 			running--
-			r.processCompletedNode(ctx, plan, node, enqueue)
+			reached := r.processCompletedNode(ctx, plan, node, enqueue)
+			// The next write can be as far away as the end of a running step.
+			// Until then, or for good when the process dies before it, the step
+			// would show as not reached.
+			if reached != nil && running > 0 {
+				r.report(ctx, progressCh, reached)
+			}
 
 		case req := <-r.commands:
-			node, err := r.answerCommand(ctx, plan, req.cmd, queued, enqueue)
+			node, err := r.answerCommand(ctx, plan, req.cmd, queued, progressCh, enqueue)
 			if node != nil {
 				readyCh <- node
 			}
@@ -685,7 +744,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 
 		case <-ctxDoneCh:
 			r.recordDeadline(ctx)
-			ctxDoneCh = nil
+			ctxDoneCh, pauseCh = nil, nil
 		}
 	}
 
@@ -784,11 +843,12 @@ func isUnsettledFailureState(state NodeState) bool {
 }
 
 // processCompletedNode records how node ended and settles the steps that this
-// decides: it queues those that can start and shows why the others never will.
-// Every end of a node reaches the graph here.
-func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, enqueue func(*Node)) {
+// decides: it queues those that can start and shows why the others do not.
+// Every end of a node reaches the graph here. reached is one of the steps that
+// this decides and that do not start, if any.
+func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, enqueue func(*Node)) (reached *Node) {
 	if r.isCanceled() {
-		return
+		return nil
 	}
 	graph := plan.runGraph(ctx)
 	decided := graph.finish(node.id, nodeOutcome(ctx, node), node.State().NotRoutedBy)
@@ -803,12 +863,15 @@ func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Nod
 			)
 			enqueue(next)
 		} else {
-			logger.Debug(ctx, "Step will not start",
+			reached = next
+			logger.Debug(ctx, "Step does not start",
 				tag.Step(next.Name()),
+				tag.Status(next.Status().String()),
 				tag.Error(next.Error()),
 			)
 		}
 	}
+	return reached
 }
 
 func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, progressCh chan ProgressUpdate) {
@@ -997,7 +1060,7 @@ ExecRepeat: // repeat execution
 				stagingPath = ""
 			}
 			node.resetForAttempt(declaredStep)
-			ctx, err = r.setupRepeatEnv(spanCtx, plan, node, buildSession)
+			ctx, err = r.setupRepeatEnv(withoutRetryPath(spanCtx), plan, node, buildSession)
 			if err != nil {
 				r.failNode(node, err)
 				return
@@ -1492,6 +1555,7 @@ func (r *Runner) setupVariables(ctx context.Context, plan *Plan, node *Node) (co
 		return ctx, err
 	}
 	node.SetWorkingDir(env.WorkingDir)
+	env.setSubRunIteration(node)
 	if node.Step().RepeatPolicy.RepeatMode != "" {
 		env.Scope = env.Scope.WithEntry(
 			runenv.EnvKeyDAGRunStepRepeatIndex, strconv.Itoa(node.State().DoneCount), cmnvalue.EnvSourceStepEnv,
@@ -1995,7 +2059,9 @@ func nodeOutcome(ctx context.Context, node *Node) stepOutcome {
 		return outcomeAborted
 	case ir.NodeRejected:
 		return outcomeRejected
-	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting:
+	case ir.NodeWaiting:
+		return outcomeWaiting
+	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeOnHold:
 		return outcomeNone
 	}
 	return outcomeNone
@@ -2191,7 +2257,8 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 		shouldRetry = false
 	}
 	// An attempt that may have changed something it could not confirm is
-	// never retried: a new attempt could make the change twice.
+	// never retried: a new attempt could make the change twice. Nor is one
+	// whose child run a person rejected.
 	if executor.IsUnsettled(execErr) || node.State().Unsettled {
 		shouldRetry = false
 	}
@@ -2236,6 +2303,8 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 // to running so that it is retried. It reports false, with the node aborted,
 // when the run stops during the wait.
 func (r *Runner) waitForRetry(ctx context.Context, node *Node, execErr error) bool {
+	node.inBackoff.Store(true)
+	defer node.inBackoff.Store(false)
 	interval := ir.CalculateBackoffInterval(
 		node.Step().RetryPolicy.Interval,
 		node.Step().RetryPolicy.Backoff,
@@ -2284,25 +2353,31 @@ func (r *Runner) finishNode(node *Node, wg *sync.WaitGroup) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	switch node.State().Status {
-	case ir.NodeSucceeded, ir.NodePartiallySucceeded:
-		r.metrics.completedNodes++
-	case ir.NodeFailed, ir.NodeRejected:
-		r.metrics.failedNodes++
-	case ir.NodeSkipped:
-		r.metrics.skippedNodes++
-	case ir.NodeAborted:
-		r.metrics.canceledNodes++
-	case ir.NodeWaiting, ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying:
-		// Waiting nodes are counted when they complete after manual input.
-		// NotStarted/Running should not happen at this point.
-	}
+	r.countEnd(node.State().Status, 1)
 
 	if node.State().Status != ir.NodeWaiting || node.Step().HumanTask == nil {
 		node.Finish()
 	}
 	if wg != nil {
 		wg.Done()
+	}
+}
+
+// countEnd adds n to the number of nodes that ended with status. The caller holds
+// r.mu.
+func (r *Runner) countEnd(status ir.NodeStatus, n int) {
+	switch status {
+	case ir.NodeSucceeded, ir.NodePartiallySucceeded:
+		r.metrics.completedNodes += n
+	case ir.NodeFailed, ir.NodeRejected:
+		r.metrics.failedNodes += n
+	case ir.NodeSkipped:
+		r.metrics.skippedNodes += n
+	case ir.NodeAborted:
+		r.metrics.canceledNodes += n
+	case ir.NodeWaiting, ir.NodeOnHold, ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying:
+		// Waiting nodes are counted when they complete after manual input.
+		// NotStarted/Running should not happen at this point.
 	}
 }
 
@@ -2534,6 +2609,11 @@ func (r *Runner) finalizeFailedNode(ctx context.Context, node *Node, execErr err
 // shouldRepeatNode determines if a node should be repeated based on its repeat policy
 func (r *Runner) shouldRepeatNode(ctx context.Context, node *Node, execErr error) bool {
 	if r.isCanceled() || node.State().Status == ir.NodeAborted || errors.Is(execErr, context.DeadlineExceeded) || isMaskedRead(execErr) {
+		return false
+	}
+	// An execution that waits, as a call does with its child run, has not ended.
+	// The policy decides once it has.
+	if node.State().Status == ir.NodeWaiting {
 		return false
 	}
 	// A repeat is another attempt, which an unsettled failure never gets.
@@ -2777,10 +2857,25 @@ func LifecycleHandler(ctx context.Context) ir.HandlerType {
 	return kind
 }
 
+// skipsWaits reports whether the run of ctx skips waits.
+func skipsWaits(ctx context.Context) bool {
+	skip, _ := ctx.Value(skipWaitsKey{}).(bool)
+	return skip
+}
+
+// pauseAfterStart returns a channel that fires once the next step may start
+// after the start of one, or nil when it may start at once, as once ctx ended.
+func (r *Runner) pauseAfterStart(ctx context.Context) <-chan time.Time {
+	if r.delay <= 0 || skipsWaits(ctx) || ctx.Err() != nil {
+		return nil
+	}
+	return time.After(r.delay)
+}
+
 // waitForExecution waits for duration before the next execution, or not at
 // all when the run skips waits. It reports false when ctx ends first.
 func waitForExecution(ctx context.Context, duration time.Duration) bool {
-	if skip, _ := ctx.Value(skipWaitsKey{}).(bool); skip {
+	if skipsWaits(ctx) {
 		return ctx.Err() == nil
 	}
 	timer := time.NewTimer(duration)

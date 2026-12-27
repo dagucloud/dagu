@@ -15,6 +15,7 @@ Load only the reference file that matches the task.
 - Prefer `type: graph` for new DAGs. It supports both sequential flow via `depends:` and parallel flow.
 - Use an Agent DAG (`type: agent`) only when the step order cannot be written down in advance and an LLM must choose it. It requires `llm:` and a `tasks:` list stating when the run is finished. The model may select multiple distinct, independent actions in one turn; Dagu runs them concurrently up to `max_active_steps` (`0` is unlimited, `1` is serial). Same-batch actions cannot consume sibling outputs, while failures do not cancel siblings. `set_task_status` and `ask_user` must be called alone.
 - For a step that calls a model, name a model connection (`connection` and `model` on the step, or `llm.connection` and `llm.model` for the DAG or namespace, which `harness.run` takes only when the server sets `ai.require_connections: true`) so the DAG holds no API key. Use `chat.completion` for a model call with optional DAG tools, skills, and MCP servers; `agent.run` for a coding agent limited to the tools the step names, on any `harness.run` provider; and `harness.run` to give a CLI its own flags or its own sign-in.
+- To let a command or the CLI of `harness.run` act without asking, in a Linux sandbox that sees of the host only the folders of the steps that use it, give the step or the DAG `sandbox`, such as `sandbox: { name: dev, image: node:22 }`. See `references/sandbox.md`.
 - For a step or a secret that needs AWS, Google Cloud, Azure, or Vault, prefer `identity` over stored cloud keys: the step gets credentials that last minutes. The provider must trust the server first, so check `references/identity.md`.
 - Use `type: build` only for local regular-file pipelines whose unchanged transformations should be reused across runs.
 - Prefer `id` on every step. Omit `name` unless the display label must differ from the step ID.
@@ -33,7 +34,7 @@ Load only the reference file that matches the task.
 - Prefer declared step `outputs:` with `$DAGU_OUTPUT_FILE` when a step must publish explicit values for `${steps.<step_id>.outputs.<name>}`.
 - Use `action: human.task` when an operator must provide typed input before downstream steps continue. Human task form outputs use `${steps.<step_id>.outputs.<name>}` without an authored `outputs:` field.
 - Set `with.chat: true` on `chat.completion`, `agent.run` (`claude`, `codex`), or `harness.run` (`claude`) when a person must talk with the agent turn by turn before the run goes on, `with.ask_user: true` when the agent should work alone and ask only when it needs an answer, and `with.conversation: <name>` when a later agent step must continue the same conversation. See `references/steptypes.md`.
-- Prefer `stdout.outputs` or `action: outputs.write` when a DAG or remote action needs to return caller-visible values via `${step_id.outputs.*}`.
+- Use root `outputs:`, `stdout.outputs`, or `action: outputs.write` when a DAG or remote action needs to return caller-visible values via `${step_id.outputs.*}`. Root `outputs:` maps result names to declared step outputs.
 - Prefer `state.*` actions for small persistent JSON state across DAG runs, such as cursors, checkpoints, and previous-value comparisons.
 - Prefer temporary files in the artifacts dir only when downstream steps need file paths; otherwise let commands write large artifact content to stdout and attach it with `stdout.artifact`.
 - Prefer scoped Dagu references for named values: `${consts.NAME}`, `${params.NAME}`, and `${env.NAME}`. Avoid unscoped braced names in examples unless the example is intentionally showing shell syntax.
@@ -71,7 +72,7 @@ Load only the reference file that matches the task.
 - An `agent.run` step of a CLI with a model adapter needs a model connection. An `agent.run` step gets no secret and cannot run in a container. Its outputs are ordinary step outputs; the agent controls them, so check one in a later step before acting on it.
 - `harness.run` supports the built-in agent CLIs of `references/steptypes.md` and custom top-level `harnesses:` entries. Built-in OpenCode uses managed sessions on long-lived Dagu hosts by default; containers and unsupported options use the CLI path. It can use top-level `container:` or step-level `container:`.
 - Container runtime selection is service-level, not a DAG YAML field. Set `DAGU_CONTAINER_RUNTIME=podman` to use Podman, and set `DAGU_PODMAN_HOST` only when the Podman Docker-compatible socket is not the default.
-- DAG/action outputs are collected from string-form `output: VAR_NAME`, `stdout.outputs`, and `action: outputs.write`. Object-form `output:` stays step-scoped for `${step_id.output.*}` unless the workflow explicitly republishes values through `stdout.outputs` or `outputs.write`.
+- DAG/action outputs are collected from root `outputs:`, string-form `output: VAR_NAME`, `stdout.outputs`, and `action: outputs.write`. Declared step `outputs:` stay inside the DAG unless root `outputs:` maps them. Object-form `output:` stays step-scoped for `${step_id.output.*}` unless the workflow explicitly republishes values through `stdout.outputs` or `outputs.write`.
 - `state.get`, `state.set`, `state.delete`, `state.list`, and `state.diff` persist small JSON values across DAG runs. State scopes are `dag`, `root_dag`, `global`, and `custom`; use artifacts or external storage for large payloads.
 - Git worktree actions discover the repository from the step `working_dir`. Relative worktree paths resolve from the repository root, and the actions never fetch or push.
 - Remote action packages define `dagu-action.yaml` with `apiVersion: v1alpha1`, `name`, `dag`, and optional `inputs`/`outputs` JSON Schemas. `inputs` validates caller `with:` before the action DAG starts; `outputs` validates the final action output object after the action DAG returns.
@@ -227,6 +228,7 @@ Load only the file you need:
 - `references/context.md` when using `${context.*}` metadata references or declared step `outputs:`
 - `references/build.md` when creating or troubleshooting a `type: build` file workflow, path references, reuse decisions, or `--no-reuse`
 - `references/file-dependencies.md` when a DAG needs scripts, configuration, or other files from its working directory
+- `references/sandbox.md` when a `run` or `harness.run` step should run in a sandbox, or a sandboxed step fails
 - `references/identity.md` when a step or a secret needs AWS, Google Cloud, Azure, Vault, or another service that accepts OIDC tokens and no cloud key should be stored in Dagu, or when a run with `identity` fails
 - `references/harnesses.md` only when the DAG invokes external CLI harnesses through `harness.run`
 - `references/coming-from-rundeck.md` when moving Rundeck nodes, node filters, or jobs that dispatch to nodes to Dagu inventories and steps with `nodes`
@@ -434,19 +436,21 @@ steps:
         input: /data/file.csv
 ```
 
+A later step reads the values that the child returns as `${child.outputs.<name>}`: the results of its root `outputs:`, and what its steps publish with `stdout.outputs` or `outputs.write`. Declared step `outputs:` stay inside the child unless its root `outputs:` maps them.
+
 Pass the values a child needs in `with.params`. With `default_execution_mode: local`, the default, a child without a `worker_selector` runs in the parent's process and also sees the parent run's env, secrets included. A child on a worker gets only its params and what the step's `pass_env` passes.
 
 ## Approval Gates
 
-An `approval:` gate pauses a step after its execution until an operator approves, rejects, or pushes it back. In a root run, approving a gate resumes ready dependent steps while independent manual steps remain waiting, provided no failed, aborted, rejected, or retrying step would be re-run. Steps with build inputs do not by themselves trigger a resume while other manual steps wait.
+An `approval:` gate pauses a step after its execution until an operator approves, rejects, or pushes it back. It can be decided while other steps of the run still run, and the run goes on with what the decision allows. A waiting run resumes as soon as a step can start, while other steps keep waiting. A resume never runs failed, aborted, or rejected steps of other branches again: the run ends `failed` if a branch failed, and only a retry runs that branch again. Steps with build inputs do not by themselves trigger a resume while other manual steps wait. A push-back during a run is refused while a step that it would run again is still running, or for a build step. An agent DAG takes decisions only once it waits, and a queued run refuses them until it runs or waits. Rejecting ends a waiting run at once; in a running run, the other branches finish first. No `retry_policy` or `repeat_policy` runs a rejected child run again; only a person can retry it.
 
-Root approvals, push-backs, agent interaction responses, and agent-session restarts resume directly unless the run belongs to an enabled global queue. Global queues require a running scheduler. For queued local managed OpenCode sessions, use `dagu start-all` so the server and scheduler share the session host. Standalone API servers resume unqueued local runs using their own session host; distributed runs retain their owning worker. The API's `resumed: true` indicates an accepted resume, not that execution has started.
+A waiting run resumes directly after a root approval, a push-back, an agent interaction response, or an agent-session restart, unless the run belongs to an enabled global queue. Global queues require a running scheduler. For queued local managed OpenCode sessions, use `dagu start-all` so the server and scheduler share the session host. Standalone API servers resume unqueued local runs using their own session host; distributed runs retain their owning worker. The API's `resumed: true` indicates an accepted resume, not that execution has started.
 
 Approvals remain saved if resume admission fails. The approval endpoint returns HTTP 503 with `approvalStored: true` and `resumePending: true` in the error details. Use **Retry resume** in the run view or `POST /api/v1/dag-runs/{name}/{dagRunId}/resume` to retry without approving again. This recovery endpoint accepts no approval inputs and is limited to root runs with saved approvals and ready work. Repeated requests while queued or running do not create another execution.
 
 A chat step's gate opens when its chat ends; see Chat Steps, ask_user, And Conversations.
 
-Child approvals and agent interaction responses resume only after every waiting step in the child is resolved. Independent branch resumption is supported only for root runs.
+Child approvals and agent interaction responses resume by the same rule. While the root runs another step, a child run that waits takes a decision, a chat message, the end of a chat, an agent interaction response, and an agent-session restart at once, unless a call above it repeats or has `nodes`, or an agent or a handler called it. An agent interaction response is also refused when the agent session is on another host than the innermost running run above the child, as on a worker below a root on the server's host. It goes on when that lets a step start, and keeps waiting otherwise.
 
 ## human.task
 
@@ -521,7 +525,7 @@ dagu human-task complete --run-id=<run-id> --step=review --input window=morning 
 
 Use `--inputs-json` instead of repeated `--input` flags when input types must be preserved exactly.
 
-Completing a human task resumes the run when it unblocks a step or no other step is waiting. A distributed run is re-queued, so its scheduler must be running.
+A task can be completed or pushed back while other steps of the run still run, with the limits of an approval gate for an agent DAG and a queued run. Completing a human task in a waiting run resumes it when a step can start or no other step is waiting. A distributed run is re-queued, so its scheduler must be running.
 
 Add `with.push_back` when the reviewer may request changes instead of completing:
 
@@ -550,7 +554,8 @@ steps:
 
 - `rewind_to` is required and must name a step the task depends on directly or transitively, by `id` or `name`. It cannot be the task itself.
 - `form` is optional and follows the `with.form` rules, but `additionalProperties` must stay `false`. Feedback properties never become step outputs.
-- A push-back resets `rewind_to` and every step that depends on it directly or transitively, including the task and, in `type: build` DAGs, steps that consume its output paths. The run is queued again when no other step is waiting, or when the rewind target can run, declares no build inputs, and no step is failed, aborted, rejected, or retrying. Otherwise it keeps waiting until those steps are resolved.
+- A push-back resets `rewind_to` and every step that depends on it directly or transitively, including the task and, in `type: build` DAGs, steps that consume its output paths. A running run goes on at once. A waiting run is queued again when a step can start or no other step is waiting, and otherwise keeps waiting. Failed steps of other branches do not matter.
+- A rewound step that calls a child DAG starts a new child run, so every step of the child runs again. The earlier child run stays listed, but takes no decision, message, or retry anymore, and is aborted if it waits. A run that `dag.enqueue` started is independent: it continues, and a new one is enqueued. A plain retry continues the child run instead.
 - Rewound steps receive `DAG_PUSHBACK`, `DAG_PUSHBACK_ITERATION`, `${context.pushback.iteration}`, and one environment variable per feedback property, even approval steps whose `approval.input` does not list it. `harness.run` and `chat.completion` also get the feedback in their prompt.
 - Feedback is limited to 16 KiB as JSON because it is passed as environment variables. `DAG_PUSHBACK` keeps the most recent history entries that fit in 30 KiB.
 - The task then opens again with its prompt re-resolved. It can be completed or pushed back again.
@@ -732,7 +737,7 @@ defaults:
   max_concurrent: 50
 ```
 
-A completed `parallel` step publishes a JSON array of each successful child run's outputs on its step outputs channel, so a later step in the same DAG can read `${fan_out.outputs}` or `${fan_out.outputs[0].NAME}`. Entries follow `parallel.items` order with failed children removed, so index `N` is the Nth successful child rather than the Nth item, and a successful child that published nothing contributes an empty object. An entry merges the child's output variables with its declared outputs, so values published through `outputs:`, `stdout.outputs` or `outputs.write` are included. The array does not merge into the run's collected outputs or into a parent run's `${step.outputs}`.
+A completed `parallel` step publishes a JSON array of each successful child run's outputs on its step outputs channel, so a later step in the same DAG can read `${fan_out.outputs}` or `${fan_out.outputs[0].NAME}`. Entries follow `parallel.items` order with failed children removed, so index `N` is the Nth successful child rather than the Nth item, and a successful child that published nothing contributes an empty object. An entry merges the child's output variables with the values published through root `outputs:`, `stdout.outputs` or `outputs.write`. Declared step `outputs:` are not included. The array does not merge into the run's collected outputs or into a parent run's `${step.outputs}`.
 
 ## nodes: Run On Inventory Nodes
 
@@ -769,6 +774,7 @@ steps:
 - With `keep_going: false`, no node starts after one fails. The step writes `parallel`'s aggregate with `node` on each entry, including `not_started`, `disabled`, and `removed` ones.
 - `dagu retry`, or **Retry failed nodes** in the UI, runs a step with `nodes` again only on the nodes that did not succeed, also after the run's process was killed. It keeps the nodes the step last recorded, which are the first attempt's unless a retry had to match the selector again; a node added to the inventory since is not added. Nodes whose child run succeeded or partially succeeded keep their results and do not rerun, even if they left the inventory. Any other node that left it is `removed`, does not run, and does not fail the step. A node disabled now does not run and keeps its child run for a later retry. The remaining nodes rerun their child run or start, with the connection settings the inventory holds now. The step fails before any node starts when every node it keeps is removed or disabled and none kept a result. A step whose previous attempt left no readable node records, or that the run reused from another run, matches its selector again, and later retries keep the nodes it then records.
 - A bound child reaches its SSH node as DAG-level `ssh` reaches a host: steps with no action, `ssh.run`, and `sftp.*` run on the node, through its bastion, and other actions run where the run runs: the Dagu host, or the worker that runs it. `with` fields override the node's; `with.host` connects elsewhere; `with.strict_host_key`, `with.known_host_file`, and `with.bastion` are errors. The node's secret refs resolve once per run and are masked. With `strict_host_key` on, the default, only the node's `host_key` or a trusted key is accepted; a node with `strict_host_key: false` accepts any key. A key is trusted from the server: `POST /api/v1/node-connection-tests` reports the fingerprint of an unknown key without sending a credential, and `POST /api/v1/node-host-keys` with that node and fingerprint trusts it.
+- A node whose `host` is `vsock/<CID>` is reached over AF_VSOCK, as an `ssh.run` host written that way is (`ssh.run / sftp.upload / sftp.download`); `${node.host}` is `vsock/<CID>`.
 - In a bound run, `${node.name}`, `${node.host}`, `${node.port}`, `${node.user}`, `${node.description}`, `${node.labels}` (sorted, comma-separated), `${node.labels.<key>}`, and `${node.labels."gpu.type"}` read the node. A label the node lacks, or a `${node.<path>}` not listed here, fails its run before any step. Quote them in shell commands: `"${node.labels.role}"`.
 - To see which nodes failed, `GET /api/v1/dag-runs/{name}/{id}/node-runs` lists one row per node with its run for each step with `nodes`, failed first (`failedOnly=true` keeps those). Each run names its child (`dagName`, `dagRunId`) and, once finished, how many of its steps succeeded (`steps.done` of `steps.total`) and the step that failed last (`failedStep`). Run details carry each such step's counts as `nodeRuns`, and a bound child's node as `boundNode`.
 - `dagu start --node web03` (API and MCP `targetNodes`) narrows a run: its steps with `nodes` run only on listed nodes, a step none of whose nodes is listed is skipped without blocking later steps, and the run fails with `no listed node was selected` if every such step is left without a node. A `node: required` DAG started with one `--node` runs bound to it; on a worker node it runs on that worker, from every start path, fails at once while that worker is offline, and its retries fail once the name no longer names that worker. Names must be nodes, inventory or worker; retries, restarts, and queued runs keep the list.
@@ -801,6 +807,8 @@ steps:
 ```
 
 Shared SSH fields: `user`, `host`, `port`, `key`, `password`, `passphrase`, `timeout`, `strict_host_key`, `known_host_file`, `bastion`. `ssh.run` also accepts `shell` and `shell_args`.
+
+`host` is a DNS name, an IP address, or `vsock/<CID>`, the form `systemd-ssh-proxy` takes: an AF_VSOCK context ID in decimal, dialed at `port` (default `22`) with no TCP network, such as a QEMU guest. A vsock host is reached from Linux only and not through a `bastion`, which is an error before any connection; a `bastion` may itself be a vsock host. Its `known_hosts` entry is `vsock/<CID>`, or `[vsock/<CID>]:<port>` for another port.
 
 `key` is a path, `{file: <path>}`, or `{secret: <ref>}`. `password` and `passphrase` are a string or `{secret: <ref>}`. `bastion` takes the same three fields. A `secret` names a Dagu-managed registry secret, is literal (no `${...}`), resolves once at run start, and is masked but never exported to step environments. A passphrase unlocks an encrypted key, including a default key file. Each hop uses its `key` alone, else its `password`, else the default key files `~/.ssh/id_rsa`, `id_ecdsa`, `id_ed25519`, and `id_dsa` (no other names), then the keys in ssh-agent (`SSH_AUTH_SOCK`). A `key` that is a public key (`.pub`) signs through ssh-agent, which picks one key from an agent that holds many. An encrypted key without a passphrase also signs through ssh-agent when it is in OpenSSH format, which holds its public key; for an encrypted legacy PEM key, give its `.pub` file instead.
 
@@ -2064,9 +2072,9 @@ steps:
 Turns and waiting:
 
 - The first turn runs on the step's prompt. A successful turn leaves the step `waiting`; its reply is the step's stdout and its outputs are the turn's. Dependents do not start. Once no other step runs, the run waits as for an approval gate and its process exits: no process and no worker slot while it waits.
-- A person sends a message (UI **Chat** tab, `POST …/steps/{step}/messages` with `{"message": "..."}`, or `dagu chat send`). It is stored, the run resumes, and the message is the next turn's prompt as written: no `${...}` evaluation, no `with.stdin`, no skills list. Up to 65,536 bytes.
+- A person sends a message (UI **Chat** tab, `POST …/steps/{step}/messages` with `{"message": "..."}`, or `dagu chat send`). It is stored, the run resumes, and the message is the next turn's prompt as written: no `${...}` evaluation, no `with.stdin`, no skills list. Up to 65,536 bytes. A run that still runs other steps takes the message and the end of the chat at once, and the turn runs beside them; an agent DAG takes both only once it waits.
 - Ending the chat (`POST …/end-chat`, `dagu chat end`, **End chat**) succeeds the step with its last turn's outputs, or, with `approval:`, leaves it waiting for its approval. Stopping the run ends the wait; a retry of the run continues the conversation.
-- `POST` answers `409` while the step does not wait for a message (run not `waiting`, a turn pending or running, the chat ended), `400` for a step that is not a chat step or an empty or oversized message, and `404` for a missing run or step. Both `POST`s need permission to run the DAG and are audited.
+- `POST` answers `409` while the step does not wait for a message (a turn pending or running, the chat or the run ended) or the run cannot take it now, `400` for a step that is not a chat step or an empty or oversized message, and `404` for a missing run or step. Both `POST`s need permission to run the DAG and are audited.
 - `timeout_sec` limits each turn. A failed turn fails the step and `retry_policy` applies; a retry answers the same message.
 - A chat step cannot be in `handler_on` or `foreach.steps`, and cannot set `repeat_policy` or `output_schema`. `chat` is invalid in the DAG-level `llm` block and `harness:` defaults, and in a `fallback` entry.
 
@@ -2086,7 +2094,7 @@ Agent chat steps:
 
 - The name is 1 to 64 letters, digits, `_`, `.`, or `-`, with no reference. A sub DAG-run that names it continues the root's. Two root runs never share one. A chat step without it has a conversation of its own.
 - Without `chat` or `ask_user`, the step runs one turn from the last kept turn; `output_schema` and `repeat_policy` stay valid. A retry repeats the prompt from the last kept turn, so make such a step safe to repeat.
-- The steps of one conversation use one provider (`agent.run` and `harness.run` may mix) and must be ordered by `depends` or output references, so no two can run at once. Both are validation errors. A turn that meets an active turn of another DAG-run fails, naming the conversation.
+- The steps of one conversation use one provider (`agent.run` and `harness.run` may mix) and must be ordered by `depends` or output references, so no two can run at once. Both are validation errors. A turn that meets an active turn of another DAG-run waits for it, in no promised order; the wait counts toward `timeout_sec`, and a step that times out then names the conversation.
 - A sub DAG-run continues it only in the root run's workspace. `conversation` is invalid in `chat.completion`, DAG-level `harness:` defaults, a `fallback` entry, `handler_on`, and `foreach.steps`, and takes every provider rule of an agent chat step.
 
 Workers: a DAG-run with a chat, ask_user, or conversation step, of `chat.completion` too, goes only to a worker that reports chat support; otherwise it waits with `NoMatchingWorker` or fails with `no worker runs chat steps: upgrade the matching workers`. The conversation stays on the coordinator's host, and each turn on a worker downloads it and uploads what it appended. Each turn may run on a different worker.
@@ -2415,11 +2423,18 @@ steps:
         status: sent
 ```
 
-Do not use object-form `output:` to return data to the parent DAG. Object-form `output:` is step-scoped inside the action DAG and is read as `${step_id.output.*}`. To cross the action boundary, republish values with `stdout.outputs` or `outputs.write`.
+Use root `outputs:` when a step already declares the value in its `outputs:`:
+
+```yaml
+outputs:
+  messageId: ${steps.send.outputs.message_id}
+```
+
+Do not use object-form `output:` to return data to the parent DAG. Object-form `output:` is step-scoped inside the action DAG and is read as `${step_id.output.*}`. To cross the action boundary, republish values with `stdout.outputs`, `outputs.write`, or root `outputs:`.
 
 If the manifest declares `outputs`, Dagu validates the final collected action output object after the action DAG returns a run result. Validation failure fails the parent action step. The action executor also writes compact output JSON to the action step stdout for compatibility, but callers should read structured values through `${step.outputs.<field>}`.
 
-Compatibility note: if an action DAG publishes no typed outputs, legacy string-form run outputs from `output: NAME` can be carried as action outputs. New action packages should prefer `stdout.outputs` or `outputs.write` because those define the action boundary explicitly.
+Compatibility note: if an action DAG publishes no typed outputs, legacy string-form run outputs from `output: NAME` can be carried as action outputs. New action packages should prefer `stdout.outputs`, `outputs.write`, or root `outputs:` because those define the action boundary explicitly.
 
 ## Caller Example
 
@@ -2593,7 +2608,18 @@ A retry goes where `dagu start` would place the run, so a retry of a run with a 
 
 A retried step with `nodes` runs again only on the nodes that did not succeed, keeping the nodes it last recorded, or matching its selector again when it has no readable records; see `nodes:` in the step types reference.
 
-While the run is still running, `--step` retries a failed step in the same attempt, then the steps that its failure blocked; other steps are not touched. The command returns once the run accepts the retry, and fails with one sentence when it refuses: a later step already used the result (named), the failure was already retried, the run is stopping, or the run is on a worker. Without `--step`, `dagu retry` needs a finished run. The same retry is **Retry step** in the UI, `POST /dag-runs/{name}/{dagRunId}/retry` with `stepName` over REST, and `action=retry` over MCP; for a step of a child run, add the child's run ID (`--sub-run-id`, `subDAGRunId`). Pass the step's `failureId` over REST or MCP so that a repeated request runs the step once. Fix the cause first: earlier side effects remain. A step of a child run that has ended can be retried while the parallel step that called it still runs, or once the root run ends.
+While the run is still running, `--step` retries a failed step in the same attempt, then the steps that its failure blocked; other steps are not touched. The command returns once the run accepts the retry, and fails with one sentence when it refuses: a later step already used the result (named), the failure was already retried, the run is stopping, or a worker or a coordinator is too old for it. Without `--step`, `dagu retry` needs a finished run. The same retry is **Retry step** in the UI, `POST /dag-runs/{name}/{dagRunId}/retry` with `stepName` over REST, and `action=retry` over MCP; for a step of a child run, add the child's run ID (`--sub-run-id`, `subDAGRunId`). Pass the step's `failureId` over REST or MCP so that a repeated request runs the step once. Fix the cause first: earlier side effects remain. A step of a child run that has ended can be retried too, at any depth: only that child runs again, and the parallel step that called it keeps the results of its other children. The retry is refused when the step that called the child does not meet its preconditions now, unless you pass `--bypass-preconditions`.
+
+### dagu hold and dagu release
+
+Keep a step that has not started from starting, and let it start again:
+
+```sh
+dagu hold    --run-id=<run-id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
+dagu release --run-id=<run-id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
+```
+
+The run must be running or waiting. The status of the step is `on_hold` once the run reaches it. The steps after it wait, and other steps go on. When nothing else is left to do, the run waits without a process, and `dagu release` continues it in the foreground, or leaves it to the scheduler when its queue is configured or it runs on a worker. Failed and aborted steps of other branches do not run again; a retry runs them. A release before the run reaches the step leaves no trace. A retry of the run or of an earlier step, automatic or manual, keeps the hold. A retry of the held step itself removes it and runs the step. Refused with one sentence: a step that has started, a run that has ended, a handler, a step of an agent DAG, a run on a worker that an older version of Dagu runs, and, while the root runs another step, a waiting child run below a call that repeats or has `nodes`. The same is **Hold** and **Release** on a step in the UI, and `PUT /dag-runs/{name}/{dagRunId}/steps/{stepName}/hold` with `{"hold": true}` or `{"hold": false}` over REST, and `dagu_execute` with `action=hold` or `action=release` over MCP; `dagu_read target=run` shows `hold` on a held step.
 
 ### dagu human-task complete
 
@@ -2609,8 +2635,9 @@ Flags:
 - `--step` — Human task step ID; required and matched against `id`, not the display name
 - `--input` — Form input in `key=value` form; repeatable and coerced using the form schema
 - `--inputs-json` — Typed form input as one JSON object
+- `--expected-iteration` — Fail unless the task is at this push-back iteration; `0` before the first push-back
 
-`--input` and `--inputs-json` are mutually exclusive. Omit both for an acknowledgement-only task. Completing a human task resumes the DAG run automatically when it unblocks a step or no other step is waiting; otherwise the run keeps waiting. Human tasks cannot be used in sub-DAGs. A distributed run is re-queued, so its scheduler must be running. The command only supports the local context.
+`--input` and `--inputs-json` are mutually exclusive. Omit both for an acknowledgement-only task. The run can be running or waiting; one of an agent DAG must be waiting. A running run goes on with what the completion allows; a waiting one resumes automatically when a step can start or no other step is waiting, and otherwise keeps waiting. Human tasks cannot be used in sub-DAGs. A distributed run is re-queued, so its scheduler must be running. The command only supports the local context.
 
 ```sh
 dagu human-task complete --run-id=run-1 --step=review --input environment=production deploy
@@ -2633,7 +2660,7 @@ Flags:
 - `--inputs-json`: Typed feedback as one JSON object
 - `--expected-iteration`: Fail unless the task is at this push-back iteration; `0` before the first push-back
 
-Feedback is limited to 16 KiB as JSON. The push-back is stored before the run is queued. If queueing fails, run the same command again: until the task opens again, an identical repeat only retries the queue and prints `Human task <step> was already pushed back to <target>`. After the task reopens, a repeat pushes it back again, so pass `--expected-iteration` when a command may be repeated. The command only supports the local context.
+Feedback is limited to 16 KiB as JSON. The push-back is stored before the run is queued. If queueing fails, run the same command again: until the task opens again, an identical repeat only retries the queue and prints `Human task <step> was already pushed back to <target>`. In a running run, a push-back is refused while a step that would run again is still running, or for a build step. After the task reopens, a repeat pushes it back again, so pass `--expected-iteration` when a command may be repeated. The command only supports the local context.
 
 ```sh
 dagu human-task push-back --run-id=run-1 --step=review --input feedback="Add tests" --expected-iteration=0 deploy
@@ -2651,7 +2678,7 @@ dagu chat end  --run-id=<run-id> [--sub-run-id=<id>] --step=<step> <dag-name-or-
 
 - `<dag-name-or-file>` names the root DAG, also with `--sub-run-id`.
 - `show` prints the stored, masked `user:` and `assistant:` messages, then the step's state: `Step <step> waits for a message.`, `The chat of step <step> has ended.`, or `Step <step> is <status>.`
-- `send` and `end` accept and refuse what `POST …/messages` and `POST …/end-chat` do, and write the same audit entries. When the run resumes, they run it in the foreground until it waits again or finishes; `send` then prints the reply. A root run whose queue is configured, or that runs on a worker, is queued for resume instead. A resume that must run on a worker and cannot be queued, such as a sub-run's, is refused and leaves the step as it was.
+- `send` and `end` accept and refuse what `POST …/messages` and `POST …/end-chat` do, and write the same audit entries. When the run resumes, they run it in the foreground until it waits again or finishes; `send` then prints the reply. A run that still runs other steps takes the action itself, and the command returns at once without the reply. A root run whose queue is configured, or that runs on a worker, is queued for resume instead. A resume that must run on a worker and cannot be queued, such as a sub-run's, is refused and leaves the step as it was.
 - A library DAG file's run resumes in the library's stores. A resume of it that its queue would hold is refused, as `dagu retry` refuses it, and the step stays as it was: no scheduler reads library queues.
 - A resumed run that fails makes the command exit non-zero after it prints the step's state.
 
@@ -2845,6 +2872,27 @@ Show what a DAG's computer steps recorded on this host in the form a step pins i
 dagu computer cache show <dag> [--step <id> [--op <position>]] [--format json]
 ```
 
+### dagu sandbox
+
+Check this host for sandboxes (beta), and list, open, stop, and delete its named sandboxes. Each command acts on the host that it runs on; for a run on a worker, run it on the worker's host. `references/sandbox.md` describes the field `sandbox`.
+
+```sh
+dagu sandbox check
+dagu sandbox ls [--json]
+dagu sandbox shell <name> [--image <image>] [-- <command>...]
+dagu sandbox stop <name>
+dagu sandbox rm <name>
+dagu sandbox sign-in [<cli>]
+dagu sandbox sign-out <cli>
+```
+
+- `check` — Says whether this host can run a sandbox. If not, it lists what the host lacks, with the commands that add it, and exits 1. Where Dagu never runs a sandbox, as in a container or on Windows, the help offers `check` alone
+- `ls` — The named sandboxes, with state, image, size, and last use. `--json` adds the image digest, whether a person opened a shell in each, and the steps that use it now
+- `shell` — Runs the shell of root, or the command, in the sandbox, and exits with its exit code. Without a sandbox of the name, it makes one from `--image` or the default image. `dagu sandbox shell dev -- copilot` signs in a CLI that `sign-in` does not, for the steps that use `dev`
+- `stop`, `rm` — Stop a sandbox and keep its files, or delete it with its files and sign-ins. Each fails, and changes nothing, while a step or a shell uses the sandbox or waits for it
+- `sign-in` — Signs Claude Code or Codex in for the agent steps of the namespace that run it in a sandbox on this host without a model connection or a credential of their own. It runs the CLI in a sandbox of its own, which it deletes after: open the link that the CLI shows in any browser. Dagu keeps the credential alone, and every agent that uses it can read it and use it. Without a CLI, lists the CLIs and whether each is signed in
+- `sign-out` — Deletes the credential of the CLI for the namespace on this host
+
 ### dagu xlsx inspect
 
 Describe every sheet of an `.xlsx` workbook: used range, detected data block, header row, column names and types, a profile of each column, row count, tables, and a few typed sample rows, plus the workbook's named ranges and date system. Types and the profile cover every data row up to 5000: filled and blank counts, distinct count, the values when a few repeat, min and max of number and date columns, and the cells that do not read as the column's type. The text format shows them after each column, as in `状態 (string: 済, 未; 40 blank), 数量 (number; 1..250; 1 odd: D300 "未定")`. It reads the file directly, needs no configuration or engine, and creates no run. `--sheet` describes one sheet only and `--rows` sets the sample size. A hidden sheet is marked `(hidden)` and rows hidden by a filter or by hand are counted, as in `300 rows, 12 hidden`. A protected workbook takes its password from `DAGU_XLSX_PASSWORD`, which keeps it out of the process list; `--password` is a convenience that wins when both are set. `--format json` prints one object: `path`, `date_system`, `sheets` (each with `name`, `hidden`, `used_range`, `range`, `header_row`, `headers`, `types`, `row_count`, `hidden_rows`, `columns`, `profile_truncated`, `tables`, `sample`), `named_ranges`, and `warnings`.
@@ -2948,6 +2996,7 @@ dagu nodes export [--inventory <name|id>]
 - `test` — Tests the named nodes, the nodes `--labels` selects, or every node: host key, authentication, `true`, printing each result as it ends. It lists unknown keys and asks once before it trusts them, and lists changed keys with the trusted and presented fingerprints and asks again before it replaces them. It then tests again the nodes a trusted key stopped. Fails when any node fails its last test. A key that differs only from the node's `host_key` is not offered; fix `host_key` in the inventory
 - `import` — Reads a JSON array of inventories. A new name is created; an existing name is refused unless `--replace`, which replaces it and keeps its ID. When any inventory breaks a rule, nothing is stored and every broken rule is listed. `--dry-run` only checks. A record that sets `id` is refused
 - `export` — Prints inventories as a JSON array without IDs, which `import` reads back unchanged
+- `--host`, and `host` in an imported record — A DNS name, an IPv4 address, an IPv6 address without a zone, or `vsock/<CID>`: an AF_VSOCK context ID in decimal, the form `systemd-ssh-proxy` takes, dialed at `--port` with no TCP network. A vsock node is reached from a Linux host only, and one with a bastion, its own or the inventory's default, is refused when it is added or imported; it may be another node's bastion
 - `--inventory` — Names an inventory by ID, or by name compared without case
 - Credentials appear as `{"secret": <ref>}` or `{"file": <path>}`, never as values; `password` and `passphrase` take only secret refs
 
@@ -3298,7 +3347,18 @@ Rules:
 - For `type: json`, the emitted value must be valid JSON.
 - Dagu captures declared outputs only after the command itself succeeds.
 
-Declared step outputs are different from DAG or remote action outputs. To publish caller-visible DAG/action outputs, use `stdout.outputs` or `action: outputs.write`.
+Declared step outputs are different from DAG or remote action outputs. To publish caller-visible DAG/action outputs, map them in root `outputs:`, or use `stdout.outputs` or `action: outputs.write`.
+
+Root `outputs:` names the results of a DAG. Each value is exactly one output of a top-level step:
+
+```yaml
+outputs:
+  image: ${steps.build.outputs.image_tag}
+```
+
+- A parent DAG reads a result as `${<step_id>.outputs.image}` on the step that runs this DAG. The REST API, the run's **Outputs** tab, and `dagu_read` return it too.
+- Only a succeeded or partially succeeded run has results. A result is left out when its step published nothing or when secret masking changed the value.
+- A declared name holds only its result, never a value that a step publishes under the same name.
 
 In a `type: build` workflow, an `outputs:` entry may declare `path` instead of a value `type`. The owning step writes to `${outputs.<name>}`, and `${steps.<step_id>.outputs.<name>}` publishes the final path only after commit or reuse. See `references/build.md`.
 
@@ -3422,6 +3482,142 @@ Retries create a new snapshot. Inline multi-document child DAGs reuse their pare
 
 ---
 
+# Sandboxed Steps
+
+A sandbox is a Linux environment on the host that runs the DAG, with its own files, processes, and network. Of the host's files, a command in it sees and changes only the working directory and the run folders of its own step. A process that the command leaves running, such as a daemon, can keep a folder or file of them that it holds, such as its working directory, until the sandbox stops, with what the host adds there later. A program of another step in the same sandbox reaches them through the command's processes, also after the command ends, so steps that must not reach each other's folders need different sandboxes. A coding agent can run any command in it without asking. Dagu never runs a sandboxed step on the host instead: a host that cannot start a sandbox fails the step and says what it lacks.
+
+Sandboxes are in beta: the field `sandbox` and the commands of `dagu sandbox` can still change.
+
+## Write One
+
+```yaml
+working_dir: ~/src/shop
+secrets:
+  - name: CODEX_API_KEY
+    provider: env
+    key: CODEX_API_KEY
+sandbox: { name: dev }   # the default of every run and harness.run step
+steps:
+  - id: fix
+    secrets: [CODEX_API_KEY]
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Fix the failing tests.
+  - id: test
+    depends: fix
+    run: npm ci && npm test
+  - id: report
+    depends: test
+    sandbox: false                       # runs on the host
+    run: uptime
+```
+
+`sandbox` on a DAG or a step takes an object, `true` (an object without keys), the name of a sandbox that an object in the same DAG describes, or, on a step only, `false`. A step's own `sandbox` replaces the DAG's whole.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `image` | The default of the host, `node:26` unless set, with Node.js, Python, git, and a C compiler | The OCI image of the sandbox's files. No container runtime is needed |
+| `name` | None | Steps of every DAG of the namespace that give the name share the sandbox |
+| `setup` | None | A script that [installs tools](#install-tools) in the sandbox once |
+| `network` | Every public address | The only destinations that it reaches |
+| `exclude` | `[node_modules, .venv]` on macOS, none on Linux | Folders of the working directory that the sandbox keeps apart from the host's |
+| `cpus` | The default of the host, `2` unless set | CPUs that it can use |
+| `memory` | The default of the host, `4GiB` unless set | Memory, at least `64MiB` |
+| `disk` | The default of the host, `20GiB` unless set | Space for what it writes outside the working directory |
+
+- A name has 1 to 63 lowercase letters, digits, and `-`, and starts with a letter or a digit. `image` and `name` take `${...}` references; the other keys are literal.
+- An entry of `exclude` without a slash, such as `node_modules`, names each folder of that name at any depth of the working directory, and the one at its top; `node_modules` also the one beside each `pnpm-workspace.yaml` and each `package.json` that declares dependencies or workspaces, as at the root and in each package of a workspace. Dagu makes the top one, and those beside such files, on the host when missing, and fails the step when one is a file or a symbolic link. A command can empty an excluded folder. On macOS, a command that runs as root can also remove one, or a folder that holds one, as `rm -rf node_modules` and `git worktree remove` do, unless the host's folder there holds files, which then stay; on Linux, it cannot. Once the host's folder that holds an excluded path is gone, the sandbox deletes its own as it starts next. An entry with a slash, such as `./node_modules` or `web/build`, names that folder only, and needs no look through the working directory before each command. The sandbox has its own, empty at first, at each one; the host keeps its own, so a Mac and the sandbox each install programs for their own system. A checked-in `node_modules`, such as test fixtures, looks empty in the sandbox: list `./node_modules` instead.
+- Run `dagu validate` after adding `sandbox`: it names each step that cannot have one, but not the steps that the DAG's `sandbox` leaves out (below).
+- The visual editor gives a new `harness.run` step a sandbox named after the DAG, such as `sandbox: { name: daily-report }` in the DAG `Daily_Report`, or the name alone where another part of the DAG describes it with other settings, when the step can have one, Dagu can add the program of each of its providers to the sandbox, the DAG has no `sandbox`, and a host where its runs go can run one. Otherwise it writes no field, and the step takes the DAG's `sandbox` or runs on the host.
+
+## Which Sandbox A Step Uses
+
+- With a `name`, a step uses the sandbox of that name. It stops after one idle minute and keeps its files, installed tools included, across steps, runs, and stops. Dagu never deletes it by itself, unless the host sets `sandbox.keep_unused`: then once no step and no shell used it for that long, as a sandbox of the host starts or stops.
+- Without a `name`, a step uses a sandbox of its run, which Dagu deletes when the run ends. Steps of the run whose sandbox objects are equal share it. What they leave out is the default of the host when Dagu makes the sandbox.
+- A named sandbox keeps the image that it was made from. A step without `image` uses it as it is. A step with another `image` fails and names `dagu sandbox rm NAME`.
+- A step without `cpus`, `memory`, or `disk` takes a named sandbox with the one that it has; only a new sandbox gets the default of the host. A step that writes another restarts the sandbox with it once the sandbox is idle. In one DAG, a size that one description of a name leaves out agrees with any other; sizes that are written must be equal.
+- Steps that share a sandbox can run at once, and see each other's processes and files.
+- For an image of a private registry, set the DAG-level `registry_auths: {ghcr.io: {username: my-user, password: {secret: ci/registry-token}}}`, where `secret` names a Dagu registry secret. The value is masked, and no step gets it. A value from another provider takes an entry in `secrets` and `password: ${env.NAME}`, and every step then gets the variable unless a step lists its `secrets`. A shell has no DAG and takes the login of `DOCKER_AUTH_CONFIG` in the environment of Dagu.
+- Dagu pulls the image as it makes the sandbox, one image at a time on a host; the log of a step whose pull waits for another says so. A registry, or the server of an agent CLI that Dagu downloads, that sends nothing for a minute fails the step, and the error names it, or the proxy that Dagu reaches it through.
+
+## Install Tools
+
+```yaml
+sandbox:
+  name: dev
+  setup: |
+    apt-get update
+    apt-get install -y ripgrep
+```
+
+- Before a step's command, Dagu runs `setup` in the sandbox as root with `/bin/sh -e`, which stops at the first command that fails, unless the sandbox ran the same text before. A changed text runs on top of what is there. DAGs that share a name can have different texts, which add to each other.
+- It starts in `/root` with the variables of the image alone: it sees no folder of the host, no secret, and no variable of the DAG or the step. It is literal: a `$` is for its shell. An empty `setup` is an error; remove the key instead.
+- One setup runs in a sandbox at a time. The step's log has its output, says how long it took, and says when a step waits for another's. Its time, and the wait, count toward the step's `timeout_sec`; the error of a step that times out then names the setup.
+- A setup that fails fails the step before its command, with the end of its output, and runs again at the next step. After `dagu sandbox rm`, or when a sandbox comes back without its last changes, it runs again. A sandbox without a name runs it in each run.
+- Install the packages of a project, such as `npm ci`, in a step: it sees the working directory, and runs again when the lockfile changes.
+
+## Which Steps Run In One
+
+- `run` steps and `harness.run` steps take `sandbox`. The DAG's `sandbox` is their default, lifecycle handlers and the steps of `foreach` included.
+- In a DAG with `sandbox`, `dagu validate` refuses a step with `container`, and a step of a coding agent that cannot have a sandbox, unless the step sets `sandbox: false`, so that none runs on the host unnoticed. An action that runs neither a command nor a coding agent, such as `http.request`, runs as without it.
+- The DAG's `sandbox` leaves out, without an error, the steps that run on another host: steps with `nodes`; `run` steps of a DAG with `ssh` or `node: required`, and of a run bound to an SSH node; and `harness.run` steps whose providers are all remote agents. They run there, outside any sandbox. `sandbox` on such a step itself is an error.
+- `sandbox` and `container` do not go together on a step or on a DAG, and a DAG with `container` has no sandboxed step.
+- A `harness.run` step cannot have a sandbox with an ACP agent or `managed: true`.
+- A run with a sandboxed step goes only to a worker whose host can run a sandbox, and its sandboxes are on that host. `dagu sandbox check` on the worker's host says what it lacks.
+- Preconditions, `repeat_policy` conditions, command substitution, and `params[].eval` run on the host. A child DAG does not take the sandbox of its parent.
+
+## What The Command Gets
+
+- It starts in the working directory at the host's path, and its changes there are on the host at once. Outputs (`DAGU_OUTPUT_FILE`), artifacts, and `stdout`/`stderr` work as on the host.
+- For a person to review the changes, a step before them records the commit (`run: git rev-parse HEAD` with `output: BASE`), and a sandboxed step after them saves a diff from it: `git add -N . && git diff "$BASE" > "$DAG_RUN_ARTIFACTS_DIR/changes.diff"`. It holds what was committed or staged as well. `git add -N` puts new files in it, and writes to the index of the working directory: it marks new files and stages deleted ones. A `human.task` lists `changes.diff` in `with.artifacts`. The UI shows an artifact named `*.diff` or `*.patch` as a diff; Dagu makes none itself. The diff is what git reports. The command can change what git reads, and the sandbox when git runs in the same one, so it can make the diff leave changes out or show any text. Run git in the sandbox, not on the host: the configuration of `.git` that the command could change can run programs.
+- Variables: those of the image, then the step's `env`, `dotenv`, `secrets`, and params, the built-in variables, and `IS_SANDBOX=1`. No other variable of the Dagu process, and no program of `tools`. Install tools in the image or with `setup`.
+- It runs as root of the sandbox, in the shell that the step chooses or `/bin/sh`, which the image must have.
+- Network: without `network`, TCP to every public address; private addresses are refused. An entry is a host name, `*.example.com`, or an IP address, with port 443 unless one is written. `"*"` is every public address. `host.internal:5432` is port 5432 of the host's loopback, such as a local database: `network: ["*", "host.internal:5432"]`. The step's log names up to 100 refused destinations and why; the details of the step in the UI add the entry that allows one to the YAML in the editor, which saves nothing.
+- Git: every command of a step, of its `setup`, or of a shell has the `user.name` and `user.email` of git on the host, below every configuration of git in the sandbox, through a file that `/etc/gitconfig` includes; `git config --system` works as usual. Only git that reads `/etc/gitconfig` gets them, as git from the packages of the image does. Git built from source into `/usr/local` reads `/usr/local/etc/gitconfig` instead, and `GIT_CONFIG_NOSYSTEM=1` or `GIT_CONFIG_SYSTEM` naming another file skips them; set `user.name` and `user.email` in the image or the step for such git. When the working directory is a linked worktree, the sandbox also sees its repository and can write there, and the step's log names it; agents in several worktrees of one repository can commit at once. A `.git` file whose repository does not list the worktree, in a file that no sandbox could have written without having had the repository, shares nothing, and the log says why. The sandbox sees no other worktree, so `git worktree prune` there removes their records; `git worktree lock` keeps them. A repository whose worktrees use relative paths (`worktree.useRelativePaths`) needs git 2.48 or later in the image.
+- `harness.run` runs the CLI of its provider in the sandbox, never the host's. Dagu downloads Claude Code, Codex, Copilot CLI, goose, and OpenCode when the sandbox lacks them, also for an entry of `harnesses` whose `binary` is `claude`, `codex`, `copilot`, `goose`, or `opencode`; install any other CLI with `setup` or in the image; on Linux, a downloaded CLI needs Linux 5.12 or later. For a CLI that asks before it acts, Dagu adds the options with which it does not, unless the step sets such an option itself; for `amp`, `deepseek`, `goose`, and `omp` it adds none. The CLI reaches its model through the first of these: a model connection, its API key in the step's variables, or its own sign-in. A model connection and `mcp_servers` keep their credentials on the host, and work with any `network`. `skills`, `chat`, `ask_user`, and `conversation` work as on the host. A person signs Claude Code or Codex in once for each namespace and host with `dagu sandbox sign-in CLI`, such as `dagu sandbox sign-in --namespace shop codex`, or on the page Sandboxes. A step without a model connection, its key, or a credential of its own then gets the credential alone, and the CLI keeps its settings and sessions in the sandbox. Every agent that uses the sign-in can read it and use it. Without one, the CLI uses a sign-in in the sandbox, which a person makes in a named sandbox with `dagu sandbox shell NAME -- CLI`, such as `dagu sandbox shell dev -- copilot`; that downloads the CLI as a step does, also before a step used the sandbox. A step that failed for want of a sign-in names the command, and its details in the UI offer Sign in and retry. Before a run, the page of the DAG names each of Claude Code and Codex that a sandboxed step runs on the host of the server without a model connection, a credential of its own, or a sign-in, and `GET /dags/{fileName}/sign-ins` gives the same. It names none on a server where sandboxes never run, as in a container, and none for a run on a worker or with `node: required`, a sandbox of another image than `node:26`, the default of the host included, a named sandbox made from another image, or a `.env` file whose path only the run resolves; a profile or param chosen at the start does not change it. For a team, or steps on several workers, use a model connection. Without `network`, the agent can send what it reads to any public address, its sign-in included.
+
+## Keep The Host Safe
+
+A later step on the host that runs a file of the working directory, or of the repository of a worktree that the sandbox saw, does what the sandboxed command wrote there. This includes a script, a `Makefile`, the scripts of `package.json`, and the hooks and configuration of the repository that `git commit`, `git push`, `git.worktree.add`, and `git.worktree.remove` run. Give such a step a sandbox of its own, and make the worktrees of agents with `git worktree add` in a sandboxed step. Here an agent changes a project, and another sandbox pushes it:
+
+```yaml
+working_dir: ~/src/shop
+secrets:
+  - name: CODEX_API_KEY
+    provider: env
+    key: CODEX_API_KEY
+  - name: SHOP_TOKEN
+    provider: env
+    key: SHOP_TOKEN
+steps:
+  - id: fix
+    sandbox: { name: dev }
+    secrets: [CODEX_API_KEY]
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Fix the failing tests and commit the fix.
+  - id: push
+    depends: fix
+    sandbox: { network: [github.com] }   # a sandbox that no other step uses
+    secrets: [SHOP_TOKEN]
+    run: git push "https://x-access-token:$SHOP_TOKEN@github.com/acme/shop.git" HEAD
+```
+
+The sandbox protects the host, not the secrets of the step. The hooks and the configuration of `.git` that the agent wrote run in `push` and can read `SHOP_TOKEN`, so the token must give access to this repository alone. `network` lets them send it to `github.com` only.
+
+## Hosts And Commands
+
+- Linux on x86-64 or ARM64 with unprivileged user namespaces, and macOS on Apple silicon with the ARM64 build of Dagu and hardware virtualization, which a Mac that is itself a VM can lack. Other hosts, and a Dagu that runs in a container, such as the Docker image or a Kubernetes pod, cannot run a sandbox.
+- `dagu sandbox check` says whether the host can, and how to add what it lacks.
+- `dagu sandbox ls`, `shell NAME [-- COMMAND]`, `stop NAME`, and `rm NAME` list, open, stop, and delete named sandboxes. `sign-in [CLI]` and `sign-out CLI` list, add, and delete the sign-ins of Claude Code and Codex. The page Sandboxes of the UI does the same, and over MCP, `dagu_read` `target=sandboxes` lists them and `dagu_execute` `stop_sandbox` and `delete_sandbox` act on one. With built-in authentication, an admin opens a shell on that page without `terminal.enabled`, which turns on only a shell on the host of the server. That page also shows, for each host, what its sandboxes use of its limits, and an admin sets there the limits, the defaults of a new sandbox, and `keep_unused` that the configuration of the host does not set (`GET` and `PUT /sandboxes/settings`).
+- A stop saves the files first, which can take minutes. The sandbox is `stopping` meanwhile, and a step that needs it waits and then starts it again. `stop_sandbox` and `delete_sandbox` return with `ended` false while it goes on. A stopped sandbox whose kept files may lack changes, as after a save that failed, shows why in `ls` and `target=sandboxes` (`unsaved`).
+- The settings of each host, in its configuration (`DAGU_SANDBOX_<KEY>`, then the config file) or else on the page Sandboxes: `sandbox.max_memory` and `max_cpus` bound the memory and CPUs of the running sandboxes together (by default half the host's memory, and no CPU limit), `max_disk` the space of images, builds of CLIs, and sandboxes (`60GiB`), and `keep_unused` when an unused named sandbox goes (never by default). `default_image`, `default_cpus`, `default_memory`, and `default_disk` are what a new sandbox gets for a key that it leaves out; the default `cpus` and `memory` never pass the limits. `deny_network`, in the configuration only, lists destinations that no sandbox reaches.
+- A sandbox that does not fit stops idle sandboxes, or waits in turn, and its log says what it needs, what is in use, and the limit. One whose `cpus` or `memory` alone is over a limit fails before its command and names the key. Before Dagu makes a sandbox or adds an image or a build of a CLI, it brings the space in use below `max_disk` by deleting unused images and builds of CLIs, never a sandbox. When that is not enough, the step fails, and its error names the unused sandboxes of the namespace, largest first, and `dagu sandbox rm`.
+
+---
+
 # Workload Identity
 
 A step or a secret gets a token that lasts 15 minutes and trades it for the credentials of a cloud, so no cloud key is stored in Dagu. The server signs the token, and the provider must trust the DAG first.
@@ -3501,7 +3697,7 @@ steps:
 | `scope` | `sub` | Who can use a target that trusts it |
 | --- | --- | --- |
 | `dag` | `server:<server-id>:namespace:<namespace>:dag:<path>` | One DAG file |
-| `namespace` | `server:<server-id>:namespace:<namespace>` | Every DAG of one namespace, or of one workspace while namespaces are off |
+| `namespace` | `server:<server-id>:namespace:<namespace>` | Every DAG of one namespace |
 | `server` | `server:<server-id>` | Every DAG of the server |
 
 - `<path>` is the path of the file in the DAG directory without `.yaml`, such as `etl/daily`. Moving or renaming the file changes the `sub`, so set up the trust again.
@@ -3599,7 +3795,7 @@ For host subprocess runs, built-in provider adapters resolve binaries through `P
 
 Built-in `provider: opencode` steps use a managed OpenCode server session by default when they run from a standalone Dagu server, from `dagu start-all`, or on a distributed worker. The run page shows the agent timeline and lets an operator answer permission requests and questions. Each managed step has its own conversation by default; runs with multiple managed steps provide a step selector in the Agent tab. A waiting answer suspends the step durably; Dagu resumes the same OpenCode session on the host that owns it. The final assistant text becomes step stdout.
 
-Root interaction responses and clean-session restarts resume directly unless the run belongs to an enabled global queue. Standalone API servers resume unqueued local sessions on their own OpenCode host. Enabled global queues require a running scheduler; use `dagu start-all` for queued local managed sessions so the scheduler shares the server's OpenCode host. Distributed sessions retain their owning worker.
+An interaction response, and a clean-session restart of a waiting step, take effect at once while other steps of the run still run, also on a worker, except in an agent DAG, which takes them once it waits. A response to a session that is gone is refused, and the step keeps waiting; restart the session. The questions and permission requests of an OpenCode server are gone when Dagu has started another one since, as after a restart of Dagu or the worker; when the run waits on a worker, the response is taken then and the step fails. A run on the server's host that runs at that moment takes the clean-session restart only once it waits; a run on a worker takes it at once. A clean-session restart of a step that has ended needs a run that is not running. A waiting run resumes directly unless the run belongs to an enabled global queue. Standalone API servers resume unqueued local sessions on their own OpenCode host. Enabled global queues require a running scheduler; use `dagu start-all` for queued local managed sessions so the scheduler shares the server's OpenCode host. Distributed sessions retain their owning worker.
 
 Managed mode starts one process-local OpenCode server under the Dagu service identity. Install a compatible `opencode` executable for that service and authenticate it with `opencode auth login` (normally stored in `~/.local/share/opencode/auth.json`) or pass selected provider credentials through the service configuration:
 
@@ -4179,6 +4375,7 @@ Kilo runs as `kilo run --auto -- "<prompt>"` by default for unattended execution
 7. **Exit codes** — `0` means success. Provider process or container failures keep the provider's exit code when available; setup and internal errors use `1`; timeouts use `124`. Explicit ACP Stop uses the signal exit code (normally `143`, or `137` when forced).
 8. **Failure output** — Recent stderr is included in the error message on failure. When failed stdout exists, Dagu also includes a recent stdout tail and writes that tail to stderr.
 9. **Fallback behavior** — If the primary harness config fails and the context is still active, fallback entries are tried in order. Failed-attempt stdout is not emitted to step stdout; its recent tail may be written to stderr and included in failure diagnostics. Stderr from failed attempts remains visible in logs.
+10. **Live progress** — While `claude` runs, the step's stderr shows its messages, tool calls, failed calls, and repeated model requests as they happen, such as `[Bash] npm test`; stdout gets only the reply, when the agent ends. For this Dagu passes `--output-format stream-json --verbose` and turns the events back into text. A step that sets `output-format` itself, as a key or in `args`, keeps it and has no such lines. `codex` writes its own progress to stderr. The web UI shows stderr of a step as long as its stdout is empty.
 
 ---
 
@@ -4245,11 +4442,15 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 | Forget an offline worker node (admin; ask first) | not supported | `DELETE /nodes/{name}` | `dagu nodes forget` |
 | Add a worker on another host (admin) | `dagu_execute` `add_worker`: first without `address` for readiness, then with `address` | `GET /workers/join-readiness`, then `POST /workers/invites` | not supported; `dagu worker invite` runs on a host with the coordinator's peer token |
 | Upgrade Dagu to the latest release (admin; ask first; a binary install run by its installer's service, with `allow_web_upgrade` on) | `dagu_read` (`upgrade`) for the versions and why it cannot, then `dagu_execute` `upgrade`; Dagu restarts and the MCP session ends; runs keep running unless `restartStopsRuns` is true, so say so first | `GET /system/upgrade`, then `POST /system/upgrade` | not supported (`dagu upgrade` runs on the server host, then restart Dagu) |
+| List named sandboxes (beta) and what a host lacks to run one | `dagu_read` (`sandboxes`) | `GET /sandboxes/hosts`, `GET /sandboxes`, `GET /sandboxes/check` | not supported; `dagu sandbox ls` and `check` act on their own host |
+| Stop a named sandbox, or delete it with its tools and sign-ins (delete: admin; ask first) | `dagu_execute` `stop_sandbox` or `delete_sandbox`, with `name`, and `host` for the host of a worker | `POST /sandboxes/{namespace}/{name}/stop`, `DELETE /sandboxes/{namespace}/{name}` | not supported; `dagu sandbox stop` and `rm` act on their own host |
 | List or delete worker invites (admin; ask before deleting) | not supported | `GET /workers/invites`, `DELETE /workers/invites/{id}` | no |
 | Remove a worker that joined with an invite (admin; ask first) | not supported | `POST /workers/removals` `{"workerId": "<worker ID>", "certificateId": "<certificate ID>", "runs": "finish"}` (`runs`: `finish` or `stop`) | no |
-| List or manage API keys and service accounts (builtin auth; admin, or with namespaces on a namespace `manager` for accounts and own user keys scoped only to namespaces they manage; no management role answers 403; out-of-scope IDs answer 404 and lists omit them; ask before delete, disable, or expiry changes) | not supported | `GET`/`POST /api-keys` and `GET`/`PATCH`/`DELETE /api-keys/{keyId}` (every key the caller manages, both kinds), `GET`/`POST /service-accounts`, `GET`/`PATCH`/`DELETE /service-accounts/{id}`, `POST /service-accounts/{id}/keys`, `PATCH`/`DELETE /service-accounts/{id}/keys/{keyId}` | no |
-| Approve, reject, push back a waiting step | `dagu_execute` | where supported | not supported |
+| List or manage API keys and service accounts (builtin auth; admin, or a namespace `manager` for accounts and own user keys scoped only to namespaces they manage; no management role answers 403; out-of-scope IDs answer 404 and lists omit them; ask before delete, disable, or expiry changes) | not supported | `GET`/`POST /api-keys` and `GET`/`PATCH`/`DELETE /api-keys/{keyId}` (every key the caller manages, both kinds), `GET`/`POST /service-accounts`, `GET`/`PATCH`/`DELETE /service-accounts/{id}`, `POST /service-accounts/{id}/keys`, `PATCH`/`DELETE /service-accounts/{id}/keys/{keyId}` | no |
+| Approve, reject, push back a waiting step | `dagu_execute`, with `expectedIteration` from the `iteration` of the step's `approval` or `humanTask` | `POST …/steps/{step}/approve`, `reject`, or `push-back`, and `…/human-tasks/{id}/complete` or `push-back`, with `?expectedIteration=` from the step's `approvalIteration`, or `0` without one | not supported |
 | Read, answer, or end a waiting chat or `ask_user` step | `dagu_read` (`run`): the step's `chat` has `waitingFor` and its latest messages; then `dagu_execute` `send_message` or `end_chat` with the run's `attemptId` | `GET`/`POST /dag-runs/{name}/{id}/steps/{step}/messages` (`{"message": "..."}`), `POST …/end-chat`; sub-run steps under `/dag-runs/{name}/{id}/sub-dag-runs/{subId}/steps/{step}/` | not supported (`dagu chat` is local-only) |
+| Keep a step that has not started from starting, or release it (ask before a release) | `dagu_execute` `hold` or `release` with `stepName`; a held step has `hold` in `dagu_read` (`run`) | `PUT …/steps/{step}/hold` (`{"hold": true}` or `false`) | `hold`, `release` |
+| Set the status of a step whose work was done by hand (ask first) | `dagu_execute` `set_status` with `stepName`, `status`, the step's `failureId`, and for `succeeded` the `outputs`; an output that the workflow reads and that has no value is refused and named in `details.outputs` | `GET …/steps/{step}/settable-outputs`, then `PATCH …/steps/{step}/status` | not supported |
 | Schedule | `schedule:` via `dagu_change` | edit the DAG spec | no separate command |
 
 The live MCP `tools/list` schema and the server's OpenAPI document are authoritative over this table. Commands that cannot run remotely fail with `only supports the local context`; do not retry them locally without saying so.
@@ -4343,7 +4544,7 @@ Write the resource model's nodes as inventories: a JSON array that `dagu nodes i
 | Rundeck node | Dagu node: an inventory (SSH) node, or a worker that sets `worker.id` |
 | --- | --- |
 | `nodename` | `name`: a letter or digit, then letters, digits, `-`, `_`, or `.`; unique across inventories |
-| `hostname`, `host:port` | `host`, `port` (default `22`) |
+| `hostname`, `host:port` | `host`, `port` (default `22`). `host` is a DNS name, an IP address, or `vsock/<CID>` for SSH over AF_VSOCK from a Linux Dagu host, with no bastion |
 | `username` | `user` |
 | `description` | `description` |
 | `tags` | One label per tag, such as `web` |
@@ -4524,7 +4725,8 @@ Write the Ansible inventory as Dagu inventories: a JSON array that `dagu nodes i
 | Variables every host of the inventory shares | `defaults`, for connection fields and labels |
 | `host_key_checking = False` | `strict_host_key: false` on the node or in `defaults`: accepts any key |
 | `known_hosts` | Trusted host keys: `dagu nodes test` asks before it trusts one. Or pin `host_key` |
-| `ansible_connection` other than `ssh` | Not supported. Inventory nodes are SSH hosts |
+| `ProxyCommand systemd-ssh-proxy vsock/<CID> %p` in `ansible_ssh_common_args` | `host: vsock/<CID>`: SSH over AF_VSOCK from a Linux Dagu host, with no `bastion` |
+| `ansible_connection` other than `ssh` | Not supported. Inventory nodes are SSH hosts, over TCP or AF_VSOCK |
 
 - Labels do not nest: give a host a label for every group it belongs to, directly or through a parent.
 - Label keys and values are lowercased. A key is a letter or digit, then letters, digits, `-`, `_`, or `.`; a value may also hold `/`. Keep other variables in the commands or params.

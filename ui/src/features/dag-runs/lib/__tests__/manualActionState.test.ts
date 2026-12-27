@@ -30,7 +30,25 @@ describe('getManualActionState', () => {
       waitingSubRunNodes: [],
       waitingChatNodes: [],
       hasHumanTaskWork: false,
+      takesDecisions: false,
     });
+  });
+
+  // A step on hold has not started to wait for its task, approval, or chat.
+  it('finds no action on a step on hold', () => {
+    const steps = [
+      { name: 'approve', approval: {} },
+      { name: 'task', humanTask: {} },
+      { name: 'chat', chat: true },
+    ] as DAGRunNode['step'][];
+    const state = getManualActionState({
+      status: Status.Waiting,
+      nodes: steps.map((step) => node(NodeStatus.OnHold, step)),
+    } as DAGRunDetails);
+
+    expect(state.waitingApprovalNodes).toEqual([]);
+    expect(state.waitingHumanTaskNodes).toEqual([]);
+    expect(state.waitingChatNodes).toEqual([]);
   });
 
   // The approval gate of a chat step opens once its chat ends.
@@ -190,12 +208,14 @@ describe('getManualActionState', () => {
       ],
     } as DAGRunDetails;
 
-    const state = getManualActionState({
-      status,
-      nodes: [humanTask],
-    } as DAGRunDetails);
+    const run = { status, nodes: [humanTask] } as DAGRunDetails;
+    const state = getManualActionState(run);
 
     expect(state.isWaiting).toBe(false);
+    expect(state.takesDecisions).toBe(status === Status.Running);
+    const child = { rootDAGRunId: 'root', dagRunId: 'child' };
+    const onWorker = { ...run, ...child, workerId: 'worker-1' };
+    expect(getManualActionState(onWorker)).toEqual(state);
     expect(state.hasHumanTaskWork).toBe(true);
     expect(getManualActionState(approvalOnly).hasHumanTaskWork).toBe(false);
   });

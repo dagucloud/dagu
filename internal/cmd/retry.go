@@ -236,7 +236,7 @@ func runRetry(ctx *Context, args []string) error {
 			return err
 		}
 		if requestedStep != "" && retryPathValue == "" && status.Status == ir.Running {
-			err := rerun.Submit(ctx, ctx.Persistence.DAGRunRepository, ctx.DAGRunMgr, rerun.Request{
+			err := rerun.Submit(ctx, ctx.Persistence.DAGRunRepository, *ctx.runOwner(), rerun.Request{
 				Root:       ref,
 				ChildRunID: subDAGRunID,
 				Step:       requestedStep,

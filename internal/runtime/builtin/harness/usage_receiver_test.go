@@ -4,7 +4,10 @@
 package harness
 
 import (
+	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -62,4 +65,41 @@ func TestOwnSignInUsage(t *testing.T) {
 			assert.Equal(t, tt.want, meter.Snapshot())
 		})
 	}
+}
+
+// The receiver takes an export only with the secret of its attempt, and bounds
+// what an agent that exports what it likes adds to the record of the step.
+func TestUsageReceiverBounds(t *testing.T) {
+	t.Parallel()
+	meter := modelusage.NewMeter(nil)
+	r := startUsageReceiver(modelusage.WithMeter(t.Context(), meter), cliConfig(t, "claude"), io.Discard)
+	t.Cleanup(r.close)
+	post := func(address string, models ...string) int {
+		t.Helper()
+		records := make([]string, len(models))
+		for i, model := range models {
+			records[i] = fmt.Sprintf(`{"eventName":"api_request","attributes":[{"key":"model","value":{"stringValue":%q}},
+				{"key":"input_tokens","value":{"intValue":"-5"}},{"key":"output_tokens","value":{"intValue":"7"}}]}`, model)
+		}
+		body := `{"resourceLogs":[{"scopeLogs":[{"logRecords":[` + strings.Join(records, ",") + `]}]}]}`
+		resp, err := http.Post(address, "application/json", strings.NewReader(body))
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	address, err := url.Parse(r.endpoint)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, post("http://"+address.Host+usageLogsPath, "no-secret"))
+	assert.Nil(t, meter.Snapshot())
+
+	models := []string{strings.Repeat("m", maxUsageModelName+1)}
+	for i := range maxUsageModels + 1 {
+		models = append(models, fmt.Sprintf("model-%02d", i))
+	}
+	assert.Equal(t, http.StatusOK, post(r.endpoint, models...))
+	assert.Equal(t, http.StatusOK, post(r.endpoint, "model-00"))
+	used := meter.Snapshot().Models
+	require.Len(t, used, maxUsageModels)
+	assert.Equal(t, ir.ModelUsage{Provider: "claude", Model: "model-00", Calls: 2, OutputTokens: 14}, used[0])
 }

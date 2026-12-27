@@ -34,9 +34,19 @@ jobs:
             exit 1
           fi
 
+  # The helper of sandbox VMs that the darwin arm64 archive carries.
+  sandbox-vm-helper:
+    needs: validate-inputs
+    permissions:
+      contents: read
+    uses: ./.github/workflows/sandbox-vm-helper.yaml
+    with:
+      ref: ${{ github.event.inputs.tag }}
+    secrets: inherit
+
   # Build release binaries
   goreleaser:
-    needs: validate-inputs
+    needs: [validate-inputs, sandbox-vm-helper]
     runs-on: ubuntu-latest
     # The Azure federated credential that lets this job sign is issued to the
     # `release` environment, so the job must run in it.
@@ -87,6 +97,9 @@ jobs:
 
       - name: Clean UI dependencies
         run: rm -rf ui/node_modules
+
+      - name: Build the programs of sandboxes
+        uses: ./.github/actions/sandbox-programs
 
       # Signs the Windows binaries with Azure Artifact Signing, see
       # .goreleaser.yaml and scripts/ci/sign-windows.sh. Until the signing

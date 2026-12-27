@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -47,6 +47,9 @@ func (h *hop) handshake(ctx context.Context, dial func(*ssh.ClientConfig) (*ssh.
 // NewClient creates a client for cfg. Credentials given as secret refs are
 // read from the values resolved at run start (see WithSecretValues).
 func NewClient(ctx context.Context, cfg *Config) (*Client, error) {
+	if err := checkVsock(cfg); err != nil {
+		return nil, err
+	}
 	auth, err := newHopAuth(ctx, cfg.SSHAuth, "")
 	if err != nil {
 		return nil, err
@@ -187,8 +190,7 @@ func (c *Client) dialThroughBastion(bastionConn *ssh.Client, cfg *ssh.ClientConf
 }
 
 func dialContext(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
-	dialer := net.Dialer{Timeout: cfg.Timeout}
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	conn, err := dialTransport(ctx, addr, cfg.Timeout)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
@@ -322,7 +324,7 @@ func getHostKeyCallback(strictHostKey bool, knownHostFile string) (ssh.HostKeyCa
 	}
 
 	// Expand path if it starts with ~
-	knownHostFile, err := fileutil.ResolvePath(knownHostFile)
+	knownHostFile, err := cmnvalue.ResolvePath(knownHostFile)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve known_hosts path: %w", err)
 	}

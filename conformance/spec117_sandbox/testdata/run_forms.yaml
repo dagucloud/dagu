@@ -13,6 +13,8 @@ steps:
   - id: stdin
     stdin: run_stdin.txt
     run: cat
+  - id: no_stdin
+    run: test -c /dev/stdin && cat && echo no input
   - id: timeout
     timeout_sec: 2
     run: sleep 60

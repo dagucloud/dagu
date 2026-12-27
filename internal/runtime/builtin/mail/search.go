@@ -16,10 +16,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailbox"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 const (
@@ -75,7 +75,7 @@ func newSearch(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		Limit:          cfg.Limit,
 	}
 	if cfg.Within != "" {
-		within, err := spec.ParseDuration(cfg.Within)
+		within, err := stringutil.ParseDuration(cfg.Within)
 		if err != nil {
 			return nil, fmt.Errorf("with.within must be a duration such as 24h or 7d")
 		}

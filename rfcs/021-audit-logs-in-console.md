@@ -29,9 +29,10 @@ not it is ever sent.
 - **The person who changed something can erase the record.** A server admin
   with shell access can edit or delete the local files.
 - **Reports leave audit out.** RFC 002 sends health, runs, and errors.
-- **Audit entries can hold secrets.** A terminal command typed with a token
-  carries the token, and a failed sign-in records the name typed, which can
-  be a password typed in the wrong box. Nothing masks them today.
+- **Audit entries can hold secrets.** The start of a run records its
+  parameters, which can carry a token, and a failed sign-in records the name
+  typed, which can be a password typed in the wrong box. Nothing masks them
+  today.
 
 ## Goals
 
@@ -109,7 +110,7 @@ the fields that leave the server, and says where Console stores them.
 
 - `changes` sends every entry except successful reads. A successful read is
   an MCP call to a read-only tool, such as `dagu_read`, or an MCP resource
-  read, that succeeded. Failed and denied reads, sign-ins, terminal commands,
+  read, that succeeded. Failed and denied reads, sign-ins, terminal sessions,
   and every change are sent. Dagu marks which tools and actions are reads.
 - `all` sends every entry.
 - At both levels, the shipper sends one entry per MCP call: the result
@@ -290,9 +291,9 @@ The shipper prepares each entry in this order:
    store one.
 3. Cuts each field to its limit, and lists the cut fields in `"truncated"`,
    such as `["username"]`.
-4. Encodes it as JSON and measures it, since escaping can grow it: a terminal
-   command full of backslashes nearly doubles. While the encoded entry passes
-   16 KiB, it cuts `details` by the excess and encodes again.
+4. Encodes it as JSON and measures it, since escaping can grow it: run
+   parameters full of backslashes nearly double. While the encoded entry
+   passes 16 KiB, it cuts `details` by the excess and encodes again.
 
 Masking comes first, so a cut never leaves part of a secret unmasked.
 
@@ -315,12 +316,11 @@ Content-Encoding: gzip
     {
       "id": "4f1c...",
       "timestamp": "2026-11-20T09:14:03Z",
-      "category": "terminal",
-      "action": "command",
-      "result": "succeeded",
+      "category": "dag",
+      "action": "dag_execute",
       "user_id": "u1",
       "username": "ops",
-      "details": "{\"command\":\"ls\"}",
+      "details": "{\"dag_name\":\"backup\",\"params\":\"TOKEN=*******\"}",
       "ip_address": "10.0.0.4",
       "masked": true
     }
@@ -497,15 +497,15 @@ Stopping:
     persistent disk they go out after the next start.
 11. With Console unreachable, a stopping server still exits
     `cloud.audit_drain_timeout` after the signal, 25 seconds by default.
-12. A terminal command runs while `dagu start-all` stops, and its entry is
-    sent.
+12. A request that starts a run is in progress when `dagu start-all` stops,
+    and its entry is sent.
 
 Masking:
 
-13. A terminal command with a `dagu-managed` secret's value is masked on disk
-    and when sent. So is one whose secret is rotated, or deleted, before the
-    entry is sent, and one whose 300-byte secret is added after the entry was
-    written.
+13. The start of a run whose parameters hold a `dagu-managed` secret's value
+    is masked on disk and when sent. So is one whose secret is rotated, or
+    deleted, before the entry is sent, and one whose 300-byte secret is added
+    after the entry was written.
 14. A failed MCP call that names a `dagu-managed` secret as its workspace is
     sent with `workspace` masked. A basic-auth username that contains one is
     masked in both `username` and `user_id`. An MCP URI of 300 bytes with a
@@ -524,8 +524,8 @@ Upload format:
     256 bytes and `"truncated": ["username"]`. One with a 2 MiB username
     becomes a `rejected` gap, and the entries after it are sent. One with a
     NUL in its username is sent with U+FFFD in its place.
-20. A terminal command of 8 KiB of backslashes is sent with `details` cut so
-    the encoded entry is at most 16 KiB.
+20. The start of a run whose parameters are 8 KiB of backslashes is sent with
+    `details` cut so the encoded entry is at most 16 KiB.
 21. A single entry that gets `413` becomes a `rejected` gap, and shipping
     continues.
 

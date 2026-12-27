@@ -23,18 +23,30 @@ import (
 // step does not get.
 const systemVarPrefix = "DAGU_"
 
-// startAgentProcess starts cmd, the CLI of the agent step stepName, with the
-// variables of Dagu removed (Spec 103). It fails before the start when an
-// argument or a variable of the final command, or one of files that Dagu
-// wrote for the CLI, holds one of secrets; the error names the variable or
-// the file, never the value.
+// startAgentProcess starts cmd, the CLI of the agent step stepName, on the
+// host with the variables of agentProcessEnv.
 func startAgentProcess(ctx context.Context, cmd *exec.Cmd, stepName string, secrets []string, files []attemptFile) (*stepprocess.Host, error) {
-	cmd.Env = filterEnv(cmd.Env)
+	env, err := agentProcessEnv(stepName, cmd.Args, cmd.Env, secrets, files)
+	if err != nil {
+		return nil, err
+	}
+	cmd.Env = env
+	return stepprocess.StartHost(ctx, cmd)
+}
+
+// agentProcessEnv returns env, the variables of the process of the CLI of
+// the agent step stepName, with the variables of Dagu removed (Spec 103).
+// It fails when one of args, the program of the process and its arguments,
+// a variable of the result, or one of files that Dagu wrote for the CLI
+// holds one of secrets; the error names the variable or the file, never the
+// value.
+func agentProcessEnv(stepName string, args, env, secrets []string, files []attemptFile) ([]string, error) {
+	env = filterEnv(env)
 	masker := masking.NewValueMasker(secrets)
 	// An argument and a file are checked as the CLI reads them: an encoding,
 	// such as a TOML string, can spell a secret that the text it encodes
 	// does not.
-	if slices.ContainsFunc(cmd.Args, masker.Matches) {
+	if slices.ContainsFunc(args, masker.Matches) {
 		return nil, fmt.Errorf("agent step %q: an argument of the process holds the value of a secret of the run; the process does not start", stepName)
 	}
 	for _, file := range files {
@@ -42,13 +54,13 @@ func startAgentProcess(ctx context.Context, cmd *exec.Cmd, stepName string, secr
 			return nil, fmt.Errorf("agent step %q: the file %s that the process reads holds the value of a secret of the run; the process does not start", stepName, file.name)
 		}
 	}
-	for _, entry := range cmd.Env {
+	for _, entry := range env {
 		key, value, _ := strings.Cut(entry, "=")
 		if masker.Matches(value) {
 			return nil, fmt.Errorf("agent step %q: the variable %s that the process needs holds the value of a secret of the run; the process does not start", stepName, key)
 		}
 	}
-	return stepprocess.StartHost(ctx, cmd)
+	return env, nil
 }
 
 // filterEnv returns the variables without those whose names start with DAGU_,

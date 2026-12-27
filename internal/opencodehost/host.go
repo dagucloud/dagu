@@ -30,6 +30,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
+// AgentProvider identifies managed OpenCode steps in agent sessions.
+const AgentProvider = "opencode"
+
 const (
 	envPrefix     = "_DAGU_INTERNAL_OPENCODE_"
 	envURL        = envPrefix + "URL"

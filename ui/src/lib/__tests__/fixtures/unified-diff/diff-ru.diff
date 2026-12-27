@@ -1,0 +1,11 @@
+Only in after: fresh.txt
+Only in before: old.txt
+diff -ru before/src/list.txt after/src/list.txt
+--- before/src/list.txt	2026-12-26 01:00:00
++++ after/src/list.txt	2026-12-26 01:00:00
+@@ -1,3 +1,4 @@
+ alpha
+-beta
++BETA
+ gamma
++delta

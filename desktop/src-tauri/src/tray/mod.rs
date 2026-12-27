@@ -367,6 +367,10 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
         }
     }
     separator()?;
+    line(&tf(
+        "tray.version",
+        &[("version", &app.package_info().version)],
+    ))?;
     match &view.update {
         Offer::Restart(version) => {
             item(
@@ -377,6 +381,16 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
         }
         Offer::PackageManager(manager) => line(&tf("tray.updateWith", &[("manager", manager)]))?,
         Offer::Releases | Offer::Check => item(UPDATES, t("tray.checkForUpdates"), true)?,
+        // A click shows how far it is in the window.
+        Offer::Checking => item(UPDATES, t("tray.checkingForUpdates"), true)?,
+        Offer::Downloading(version) => item(
+            UPDATES,
+            &tf("tray.downloadingUpdate", &[("version", version)]),
+            true,
+        )?,
+        Offer::Installing(version) => {
+            line(&tf("tray.installingUpdate", &[("version", version)]))?;
+        }
     }
     match view.paused {
         Some(true) => action(RESUME, t("tray.resumeSchedules"), true, Icon::Play)?,
@@ -468,6 +482,15 @@ pub(crate) fn app_menu(
                 app.package_info().name.clone(),
                 true,
                 &[
+                    &PredefinedMenuItem::about(app, Some(t("menu.about")), None)?,
+                    &MenuItem::with_id(
+                        app,
+                        UPDATES,
+                        t("tray.checkForUpdates"),
+                        true,
+                        None::<&str>,
+                    )?,
+                    &PredefinedMenuItem::separator(app)?,
                     &MenuItem::with_id(app, SETTINGS, t("tray.settings"), true, settings_key)?,
                     &PredefinedMenuItem::separator(app)?,
                     &PredefinedMenuItem::hide(app, Some(t("menu.hide")))?,
@@ -791,7 +814,10 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
                     .map_err(|err| tf("error.openBrowser", &[("err", &err)]))?;
             }
         }
-        UPDATES | RESTART_TO_UPDATE => update(app)?,
+        // An update may have got ready since the menu opened, and only
+        // Restart to Update restarts the app.
+        UPDATES => update::show(app),
+        RESTART_TO_UPDATE => update(app)?,
         #[cfg(target_os = "linux")]
         SWITCH => show_registration(app, service::systemd::switch()?),
         #[cfg(target_os = "macos")]
@@ -811,29 +837,29 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Updates the app as the update item of the menu does: it restarts with a
-/// downloaded update, checks for one and tells what it found, or opens the
-/// releases page where the app does not update itself.
+/// Updates the app: it restarts with a downloaded update, checks for one and
+/// shows what it finds, or opens the releases page where the app does not
+/// update itself.
 fn update(app: &AppHandle) -> Result<(), String> {
     match update::offer(app) {
         Offer::Restart(_) => update::restart(app),
-        Offer::Check => {
-            update::check_now(app);
-            Ok(())
+        Offer::Check | Offer::Checking | Offer::Downloading(_) => update::check_now(app),
+        Offer::Installing(_) => {}
+        Offer::PackageManager(manager) => {
+            return Err(tf("tray.updateWith", &[("manager", &manager)]));
         }
-        Offer::PackageManager(manager) => Err(tf("tray.updateWith", &[("manager", &manager)])),
         Offer::Releases => {
-            window::open(RELEASES).map_err(|err| tf("error.openBrowser", &[("err", &err)]))
+            window::open(RELEASES).map_err(|err| tf("error.openBrowser", &[("err", &err)]))?;
         }
     }
+    Ok(())
 }
 
-/// Updates the app as its menu does, for the update notice of the web UI
-/// in its window. A failure shows in a dialog, as from the menu.
-#[tauri::command]
-pub(crate) fn update_app(app: AppHandle) {
-    if let Err(err) = update(&app) {
-        tell(&app, err);
+/// Updates the app as Restart to Update does. A failure shows in a dialog, as
+/// from the menu.
+pub(crate) fn update_app(app: &AppHandle) {
+    if let Err(err) = update(app) {
+        tell(app, err);
     }
 }
 
@@ -966,9 +992,11 @@ fn read_settings() -> Option<service::settings::Settings> {
     service::settings::read(&service::settings_file(&desktop)).ok()
 }
 
-/// Asks the poller to poll at once.
+/// Asks the poller to poll at once. The probe of a test build has none.
 pub(crate) fn poll_now(app: &AppHandle) {
-    let _ = app.state::<Tray>().poll.send(());
+    if let Some(tray) = app.try_state::<Tray>() {
+        let _ = tray.poll.send(());
+    }
 }
 
 /// Shows message in a native dialog.

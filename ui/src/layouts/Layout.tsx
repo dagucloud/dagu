@@ -4,6 +4,7 @@
 import { LicenseBadge } from '@/components/LicenseBadge';
 import { CommandPaletteProvider } from '@/components/command-palette/CommandPaletteProvider';
 import { DesktopSessionNotice } from '@/components/DesktopSessionNotice';
+import { DesktopUpdateCard } from '@/components/DesktopUpdateCard';
 import { LicenseBanner } from '@/components/LicenseBanner';
 import { MonitoringNotice } from '@/components/MonitoringNotice';
 import { MissingNamespaceBanner } from '@/components/namespace/MissingNamespaceBanner';
@@ -321,6 +322,7 @@ function Content({ navbarColor, children }: LayoutProps) {
           <DesktopSessionNotice />
           <TranslationLoadBanner />
           <UpdateBanner />
+          <DesktopUpdateCard />
           {/* The Settings page states these itself, with their actions. */}
           {location.pathname !== '/settings' && (
             <>

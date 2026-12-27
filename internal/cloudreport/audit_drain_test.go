@@ -17,14 +17,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// writeCommands appends n terminal command entries, masked as the store
-// writes them, in one write: a store append per entry opens the file each
-// time, which makes a backlog of thousands slow to write.
-func writeCommands(t *testing.T, d *auditDir, n int) {
+// writeRuns appends n entries of runs that a person started, masked as the
+// store writes them, in one write: a store append per entry opens the file
+// each time, which makes a backlog of thousands slow to write.
+func writeRuns(t *testing.T, d *auditDir, n int) {
 	t.Helper()
 	var lines []byte
 	for range n {
-		entry := audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops")
+		entry := audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops")
 		entry.Timestamp, entry.Masked = testClockStart, true
 		line, err := json.Marshal(entry)
 		require.NoError(t, err)
@@ -73,7 +73,7 @@ func TestAuditDrainSendsTheBacklog(t *testing.T) {
 	d := newAuditDir(t)
 	console := newAuditFakeConsole(t)
 	s, _ := startSendingShipper(t, d, console)
-	writeCommands(t, d, 8000)
+	writeRuns(t, d, 8000)
 
 	drainFor(s, 22*time.Second, 25*time.Second)
 
@@ -97,7 +97,7 @@ func TestAuditDrainRetriesAfterAFailure(t *testing.T) {
 		}
 		return http.StatusOK, ""
 	}
-	writeCommands(t, d, 1)
+	writeRuns(t, d, 1)
 	s, _ := startSendingShipper(t, d, console)
 	require.Len(t, console.requests(), 1)
 
@@ -122,7 +122,7 @@ func TestAuditDrainWaitsOutAShortHold(t *testing.T) {
 		}
 		return http.StatusOK, ""
 	}
-	writeCommands(t, d, 3)
+	writeRuns(t, d, 3)
 	s, clock := startSendingShipper(t, d, console)
 	require.Len(t, console.requests(), 1)
 
@@ -148,7 +148,7 @@ func TestAuditDrainEndsInTime(t *testing.T) {
 	d := newAuditDir(t)
 	console := newAuditFakeConsole(t)
 	s, _ := startSendingShipper(t, d, console)
-	writeCommands(t, d, 1)
+	writeRuns(t, d, 1)
 	console.unreachable.Store(true)
 
 	end := drainFor(s, 250*time.Millisecond, time.Second)
@@ -162,7 +162,7 @@ func TestAuditDrainEndsABatchInFlight(t *testing.T) {
 	t.Parallel()
 
 	d := newAuditDir(t)
-	writeCommands(t, d, 1)
+	writeRuns(t, d, 1)
 	console := newAuditFakeConsole(t)
 	console.unreachable.Store(true)
 	s := newAuditShipper(fileaudit.NewFeed(d.dir), d.state, filemonitor.NewLease(d.stateFile, nil),
@@ -187,8 +187,8 @@ func TestAuditDrainReportsWhatIsLeft(t *testing.T) {
 	d := newAuditDir(t)
 	console := newAuditFakeConsole(t)
 	s, _ := startSendingShipper(t, d, console)
-	first := d.write(t, testClockStart.Add(time.Second), audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
-	writeCommands(t, d, 1)
+	first := d.write(t, testClockStart.Add(time.Second), audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops"))
+	writeRuns(t, d, 1)
 
 	// No time is left to send.
 	drainFor(s, 0, 3*time.Second)
@@ -219,7 +219,7 @@ func TestAuditDrainKeepsEntriesOverQuota(t *testing.T) {
 		}
 		return http.StatusOK, ""
 	}
-	writeCommands(t, d, 3)
+	writeRuns(t, d, 3)
 	s, clock := startSendingShipper(t, d, console)
 	require.Len(t, console.requests(), 1)
 
@@ -240,8 +240,8 @@ func TestAuditShipperBacklog(t *testing.T) {
 	t.Parallel()
 
 	d := newAuditDir(t)
-	first := d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
-	writeCommands(t, d, 2)
+	first := d.write(t, testClockStart, audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops"))
+	writeRuns(t, d, 2)
 	console := newAuditFakeConsole(t)
 	overQuota := true
 	console.answer = func(auditReceived) (int, string) {

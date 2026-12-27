@@ -1,8 +1,4 @@
-# Spec: Wiki Page File Format
-
-## Status
-
-Implemented.
+# Spec 034: Wiki Page File Format
 
 ## Scope
 

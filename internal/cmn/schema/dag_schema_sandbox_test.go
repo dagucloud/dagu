@@ -4,6 +4,7 @@
 package schema
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -65,4 +66,25 @@ func TestDAGSchemaSandboxForms(t *testing.T) {
 		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)
 	}
 	require.Error(t, resolved.Validate(mustParseYAMLDocument(t, "sandbox: false\nsteps:\n  - run: ls\n")))
+}
+
+// Each example of the field is valid on a step.
+func TestDAGSchemaSandboxExamples(t *testing.T) {
+	t.Parallel()
+
+	var schema struct {
+		Definitions struct {
+			Sandbox struct {
+				Examples []any `json:"examples"`
+			} `json:"sandbox"`
+		} `json:"definitions"`
+	}
+	require.NoError(t, json.Unmarshal(DAGSchemaJSON, &schema))
+	examples := schema.Definitions.Sandbox.Examples
+	require.NotEmpty(t, examples)
+	resolved := mustResolveDAGSchema(t)
+	for _, example := range examples {
+		doc := map[string]any{"steps": []any{map[string]any{"run": "ls", "sandbox": example}}}
+		require.NoError(t, resolved.Validate(doc), "%v", example)
+	}
 }

@@ -32,10 +32,9 @@ import (
 // loopback, and follows no redirect. It acknowledges the n-th ping event of
 // the answer, once it has arrived, by creating ping-<n>.txt. It prints the answer to stdout. When
 // the answer is not 200, it writes the status and the body to refusal.txt
-// and exits 1. With --output-format stream-json, as an
-// agent.run step runs it, it prints the answer as the result message of a
-// stream that starts with the event system/init instead, and adds a line to
-// calls.txt. When its MCP config has the server dagu_gateway, it first calls
+// and exits 1. With --output-format stream-json, as Dagu runs it, it prints
+// the answer as the result message of a stream that starts with the event
+// system/init instead, and adds a line to calls.txt. When its MCP config has the server dagu_gateway, it first calls
 // two tools there as callGateway states, and its event system/init reports
 // the server as connected. The fake of Spec 091
 // covers the rest of agent.run.
@@ -77,9 +76,9 @@ func main() {
 	fmt.Fprintf(os.Stderr, "relay secret %s\n", os.Getenv("ANTHROPIC_API_KEY"))
 	gateway := callGateway()
 	if stream && gateway {
-		fmt.Println(`{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu_gateway","status":"connected"}]}`)
+		fmt.Println(`{"type":"system","subtype":"init","session_id":"s","mcp_servers":[{"name":"dagu_gateway","status":"connected"}]}`)
 	} else if stream {
-		fmt.Println(`{"type":"system","subtype":"init","mcp_servers":[]}`)
+		fmt.Println(`{"type":"system","subtype":"init","session_id":"s","mcp_servers":[]}`)
 	}
 
 	model := ""
@@ -267,7 +266,7 @@ func readAnswer(body io.Reader) ([]byte, error) {
 // printResult prints the result message of a stream with text, and exits 1
 // when status, the status of the answer, is not 200.
 func printResult(status int, text string) {
-	result := map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": text}
+	result := map[string]any{"type": "result", "subtype": "success", "session_id": "s", "is_error": false, "result": text}
 	if status != http.StatusOK {
 		result["is_error"], result["api_error_status"] = true, status
 	}

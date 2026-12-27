@@ -40,6 +40,25 @@ func TestStream(t *testing.T) {
 	assert.Equal(t, "x", string(got), "init got the other end of the stream")
 }
 
+// TestOpenUsage checks that the watch finds the files of a sandbox among
+// those that its process holds. The tests of real sandboxes run on a mount
+// of their own in CI, where the kernel names these files by another path.
+func TestOpenUsage(t *testing.T) {
+	// This process holds the files as runsc does.
+	filestore, err := os.CreateTemp(t.TempDir(), filestorePrefix+"-*")
+	require.NoError(t, err)
+	defer func() { _ = filestore.Close() }()
+	require.NoError(t, os.Remove(filestore.Name()))
+	fd, err := unix.MemfdCreate("runsc-memory", unix.MFD_CLOEXEC)
+	require.NoError(t, err)
+	defer func() { _ = unix.Close(fd) }()
+
+	memory, disk, err := openUsage(os.Getpid())
+
+	require.NoError(t, err)
+	require.NoError(t, closeAll(memory, disk))
+}
+
 // TestAnswerFailure checks that a sandbox ends, with the reason, when the
 // owner cannot answer a request of init, which would wait for the answer
 // forever.

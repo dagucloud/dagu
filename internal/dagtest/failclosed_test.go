@@ -334,8 +334,8 @@ func TestCheckFailClosed(t *testing.T) {
 			},
 			want: []string{
 				"secret API_TOKEN: Secret \"API_TOKEN\" needs a test value because a step runs for real.",
-				"secret ssh/deploy-key: SSH credential \"ssh/deploy-key\" needs a test value because a step runs for real.",
-				"secret ssh/password: SSH credential \"ssh/password\" needs a test value because a step runs for real.",
+				"secret ssh/deploy-key: Credential \"ssh/deploy-key\" needs a test value because a step runs for real.",
+				"secret ssh/password: Credential \"ssh/password\" needs a test value because a step runs for real.",
 			},
 		},
 		{

@@ -106,6 +106,45 @@ func TestFileExecutorCopyMoveListAndDelete(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(workDir, "stage", "moved.txt"))
 }
 
+func TestFileExecutorListsSymlinkedFolder(t *testing.T) {
+	t.Parallel()
+
+	workDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(workDir, "releases", "42", "logs"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "releases", "42", "app.txt"), []byte("app"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "releases", "42", "logs", "run.txt"), []byte("run"), 0o600))
+	if err := os.Symlink(filepath.Join("releases", "42"), filepath.Join(workDir, "current")); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+
+	for _, tt := range []struct {
+		name      string
+		recursive bool
+		want      []string
+	}{
+		{name: "Direct", want: []string{"app.txt"}},
+		{name: "Recursive", recursive: true, want: []string{"app.txt", "logs/run.txt"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			out := runFileAction(t, workDir, opList, map[string]any{
+				"path":      "current",
+				"recursive": tt.recursive,
+			})
+			var result opResult
+			require.NoError(t, json.Unmarshal(out.Bytes(), &result))
+			assert.Equal(t, filepath.Join(workDir, "current"), result.Path)
+			var got []string
+			for _, entry := range result.Entries {
+				got = append(got, entry.Path)
+			}
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, int64(len(tt.want)), result.Files)
+		})
+	}
+}
+
 func TestFileExecutorConservativeDefaults(t *testing.T) {
 	t.Parallel()
 

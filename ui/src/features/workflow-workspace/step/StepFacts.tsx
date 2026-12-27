@@ -52,7 +52,7 @@ import {
   getLogStepMessage,
 } from '@/lib/executor-utils';
 import { isHarnessStep } from '@/lib/harness-step';
-import { isActiveNodeStatus, nodeStatusText } from '@/lib/status-utils';
+import { isActiveNodeStatus, nodeStateText } from '@/lib/status-utils';
 import { statusClasses, toneClasses } from '@/lib/statusPalette';
 import { nodesToRetry } from '@/lib/nodeRuns';
 import { namespaceLink } from '@/lib/namespace';
@@ -70,6 +70,7 @@ import { stepLogPageURL } from './StepLogPane';
 import type { StepRunTarget } from './StepRunView';
 import { StepOutputRows } from './StepOutputRows';
 import { StepSandbox } from './StepSandbox';
+import { useNetworkEditor } from './useSandboxNetwork';
 import { StepSubRuns } from './StepSubRuns';
 import {
   allSubRunsOf,
@@ -123,7 +124,7 @@ function StatusChip({ node }: { node: ApiNode }) {
         decorative
         className="h-1.5 w-1.5"
       />
-      {ts(nodeStatusText(node.status))}
+      {nodeStateText(node, ts)}
     </span>
   );
 }
@@ -697,6 +698,7 @@ export function StepFacts({
   const actions = useStepRunActions(
     target.subRun ? { holder, onChanged: onRunChanged } : undefined
   );
+  const networkEditor = useNetworkEditor(holder);
 
   if (!holder) {
     return (
@@ -771,7 +773,19 @@ export function StepFacts({
 
       <ErrorCards node={node} />
       <ConnectionFacts node={node} holder={holder} onOpenNodes={openNodes} />
-      {node.sandbox && <StepSandbox node={node} sandbox={node.sandbox} />}
+      {node.sandbox && (
+        <StepSandbox
+          node={node}
+          sandbox={node.sandbox}
+          workerId={holder.workerId}
+          editor={networkEditor}
+          retry={
+            gates.retry && !gates.retryDisabled
+              ? () => actions.retryStep(node.step.name)
+              : undefined
+          }
+        />
+      )}
       <TimingFacts node={node} />
       {full && <RepeatPolicy node={node} />}
       <ManualAudit node={node} />

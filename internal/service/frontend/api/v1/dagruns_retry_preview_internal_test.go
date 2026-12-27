@@ -205,6 +205,13 @@ func TestPreviewStepRetryParallel(t *testing.T) {
 	require.ErrorAs(t, err, &conflict)
 	require.Equal(t, openapiv1.ErrorCodeConflict, conflict.Code)
 
+	// A push-back replaced the child runs, so the list names other ones.
+	a.config.Core.BaseEnv = config.NewBaseEnv([]string{"SHARDS=first"})
+	root.Nodes[0].ReplacedSubRuns = &ir.ReplacedSubRuns{Iteration: 1}
+	_, err = a.previewStepRetry(ctx, runs, path, false, false)
+	require.ErrorAs(t, err, &conflict)
+	root.Nodes[0].ReplacedSubRuns = nil
+
 	// A worker's env is not the server's; a captured DAG env is still available.
 	_, err = a.previewStepRetry(ctx, runs, path, false, true)
 	require.ErrorAs(t, err, &conflict)

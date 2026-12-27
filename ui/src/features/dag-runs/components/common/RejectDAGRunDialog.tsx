@@ -28,6 +28,8 @@ type Props = {
   /** The sub-run that holds the step, when the step is not in the root run. */
   subDAGRunId?: string;
   stepName: string;
+  /** The push-back iteration of the step that the person sees. */
+  iteration: number;
   /**
    * Called after the rejection, or once the dialog closes after a failed one:
    * the run may have moved on.
@@ -42,6 +44,7 @@ export function RejectDAGRunDialog({
   dagRunId,
   subDAGRunId,
   stepName,
+  iteration,
   onSettled,
 }: Props) {
   const client = useClient();
@@ -52,6 +55,13 @@ export function RejectDAGRunDialog({
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Refreshing the run must never retarget an open dialog.
+  const target = { open, stepName, iteration };
+  const [opened, setOpened] = useState(target);
+  if (opened.open !== open) {
+    setOpened(target);
+  }
 
   const mounted = useRef(false);
   useEffect(() => {
@@ -79,6 +89,8 @@ export function RejectDAGRunDialog({
     setSubmitting(true);
     setError(null);
     try {
+      const { stepName, iteration } = opened;
+      const query = { remoteNode, expectedIteration: iteration };
       const body = { reason: reason || undefined };
       const { error: refusal } = subDAGRunId
         ? await client.POST(
@@ -86,7 +98,7 @@ export function RejectDAGRunDialog({
             {
               params: {
                 path: { name: dagName, dagRunId, subDAGRunId, stepName },
-                query: { remoteNode },
+                query,
               },
               body,
             }
@@ -96,7 +108,7 @@ export function RejectDAGRunDialog({
             {
               params: {
                 path: { name: dagName, dagRunId, stepName },
-                query: { remoteNode },
+                query,
               },
               body,
             }
