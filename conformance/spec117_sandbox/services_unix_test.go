@@ -116,7 +116,7 @@ func docsServer(t *testing.T) string {
 // used of its models.
 func (h sandboxHost) modelUsage(t *testing.T) map[string][]ir.ModelUsage {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(h.dataDir(), "dag-runs", "*", "dag-runs", "*", "*", "*", "*", "*", "status.jsonl"))
+	files, err := filepath.Glob(filepath.Join(h.dataDir(), "namespaces", namespace.DefaultName, "runs", "*", "dag-runs", "*", "*", "*", "*", "*", "status.jsonl"))
 	require.NoError(t, err)
 	require.Len(t, files, 1)
 	status, err := filedagrun.ParseStatusFile(files[0])
