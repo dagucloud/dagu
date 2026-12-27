@@ -1051,23 +1051,6 @@ func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 		return ir.RetryPolicy{}, err
 	}
 
-	if result.Limit < 0 {
-		return ir.RetryPolicy{}, negativePolicyValue("retry_policy.limit", result.Limit)
-	}
-	if result.Interval < 0 {
-		return ir.RetryPolicy{}, negativePolicyValue("retry_policy.interval_sec", s.RetryPolicy.IntervalSec)
-	}
-	if s.RetryPolicy.MaxIntervalSec < 0 {
-		return ir.RetryPolicy{}, negativePolicyValue("retry_policy.max_interval_sec", s.RetryPolicy.MaxIntervalSec)
-	}
-
-	if isNegativeLiteral(result.LimitStr) {
-		return ir.RetryPolicy{}, negativePolicyValue("retry_policy.limit", result.LimitStr)
-	}
-	if isNegativeLiteral(result.IntervalSecStr) {
-		return ir.RetryPolicy{}, negativePolicyValue("retry_policy.interval_sec", result.IntervalSecStr)
-	}
-
 	if s.RetryPolicy.ExitCode != nil {
 		result.ExitCodes = s.RetryPolicy.ExitCode
 	}
@@ -1080,6 +1063,9 @@ func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 	result.Backoff = backoff
 
 	// Parse maxIntervalSec
+	if s.RetryPolicy.MaxIntervalSec < 0 {
+		return ir.RetryPolicy{}, negativePolicyValue("retry_policy.max_interval_sec", s.RetryPolicy.MaxIntervalSec)
+	}
 	if s.RetryPolicy.MaxIntervalSec > 0 {
 		result.MaxInterval, err = ir.DurationFromSeconds(int64(s.RetryPolicy.MaxIntervalSec))
 		if err != nil {
@@ -1090,26 +1076,32 @@ func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 	return result, nil
 }
 
-// negativePolicyValue refuses a negative count or wait in a step's retry or
-// repeat policy. A string that holds a reference resolves at run time and is not
-// checked here.
+// negativePolicyValue returns the error for a negative count or wait in a
+// step's retry or repeat policy.
 func negativePolicyValue(field string, value any) error {
-	return ir.NewValidationError(field, value, fmt.Errorf("%s must not be negative", field))
+	return ir.NewValidationError(field, value, fmt.Errorf("%s must be >= 0", retryFieldLabel(field)))
 }
 
-// isNegativeLiteral reports whether a string form is a negative number as
-// written. Atoi returns the closest int for a number out of range, and 0 for
-// text that is not a number.
-func isNegativeLiteral(value string) bool {
-	n, _ := strconv.Atoi(strings.TrimSpace(value))
+// isNegativeLiteral reports whether s is written as a negative integer,
+// including one past the range of int. A reference such as ${N} is not.
+func isNegativeLiteral(s string) bool {
+	// Atoi returns the nearest int for a number out of range, and 0 for text
+	// that is not a number.
+	n, _ := strconv.Atoi(s)
 	return n < 0
 }
 
 func parseStepRetryLimit(val any) (int, string, error) {
 	switch v := val.(type) {
 	case int:
+		if v < 0 {
+			return 0, "", negativePolicyValue("retry_policy.limit", v)
+		}
 		return v, "", nil
 	case int64:
+		if v < 0 {
+			return 0, "", negativePolicyValue("retry_policy.limit", v)
+		}
 		return int(v), "", nil
 	case uint64:
 		if v > math.MaxInt {
@@ -1117,6 +1109,9 @@ func parseStepRetryLimit(val any) (int, string, error) {
 		}
 		return int(v), "", nil
 	case string:
+		if isNegativeLiteral(v) {
+			return 0, "", negativePolicyValue("retry_policy.limit", v)
+		}
 		return 0, v, nil
 	case nil:
 		return 0, "", ir.NewValidationError("retry_policy.limit", nil, fmt.Errorf("limit is required when retry_policy is specified"))
@@ -1137,6 +1132,9 @@ func parseStepRetryInterval(val any) (time.Duration, string, error) {
 		// lets the range check below reject it.
 		seconds = int64(min(v, math.MaxInt64))
 	case string:
+		if isNegativeLiteral(v) {
+			return 0, "", negativePolicyValue("retry_policy.interval_sec", v)
+		}
 		return 0, v, nil
 	case nil:
 		return 0, "", ir.NewValidationError("retry_policy.interval_sec", nil, fmt.Errorf("interval_sec is required when retry_policy is specified"))
@@ -1144,6 +1142,9 @@ func parseStepRetryInterval(val any) (time.Duration, string, error) {
 		return 0, "", ir.NewValidationError("retry_policy.interval_sec", v, fmt.Errorf("invalid type: %T", v))
 	}
 
+	if seconds < 0 {
+		return 0, "", negativePolicyValue("retry_policy.interval_sec", val)
+	}
 	interval, err := ir.DurationFromSeconds(seconds)
 	if err != nil {
 		return 0, "", ir.NewValidationError("retry_policy.interval_sec", val, err)
@@ -1228,15 +1229,11 @@ func buildStepRepeatPolicy(_ stepBuildContext, s *step) (ir.RepeatPolicy, error)
 	for _, field := range []struct {
 		name  string
 		value int
-		text  string
 	}{
-		{"repeat_policy.limit", rp.Limit.Int(), rp.Limit.Str()},
-		{"repeat_policy.interval_sec", rp.IntervalSec.Int(), rp.IntervalSec.Str()},
-		{"repeat_policy.max_interval_sec", rp.MaxIntervalSec.Int(), rp.MaxIntervalSec.Str()},
+		{"repeat_policy.limit", rp.Limit.Int()},
+		{"repeat_policy.interval_sec", rp.IntervalSec.Int()},
+		{"repeat_policy.max_interval_sec", rp.MaxIntervalSec.Int()},
 	} {
-		if isNegativeLiteral(field.text) {
-			return ir.RepeatPolicy{}, negativePolicyValue(field.name, field.text)
-		}
 		if field.value < 0 {
 			return ir.RepeatPolicy{}, negativePolicyValue(field.name, field.value)
 		}
