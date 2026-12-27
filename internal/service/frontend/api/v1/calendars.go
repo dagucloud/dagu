@@ -384,7 +384,7 @@ type calendarUse struct {
 // calendarDAG is a DAG that calendar usage counts.
 type calendarDAG struct {
 	persis.DAGListItem
-	// namespace names the DAG's namespace while namespaces are on.
+	// namespace names the DAG's namespace.
 	namespace string
 	// visible reports whether the caller can see the DAG.
 	visible bool
@@ -429,25 +429,10 @@ func (a *API) calendarUsage(ctx context.Context, summaries []spec.CalendarSummar
 
 // calendarDAGs returns the DAGs the caller can see, or every DAG when every
 // is set, each marked whether the caller can see it. The default namespace's
-// DAGs include those of the extra search directories. While namespaces are
-// on, calendars are server-wide, so the DAGs of every namespace count, read
-// through each namespace's DAG index.
+// DAGs include those of the extra search directories. Calendars are
+// server-wide, so the DAGs of every namespace count, read through each
+// namespace's DAG index.
 func (a *API) calendarDAGs(ctx context.Context, every bool) ([]calendarDAG, error) {
-	if a.namespaceRequests == nil || a.namespaceDAGs == nil {
-		filter := a.workspaceFilterForContext(ctx)
-		items, err := listCalendarDAGs(ctx, a.dagRepository, true)
-		if err != nil {
-			return nil, err
-		}
-		var dags []calendarDAG
-		for _, item := range items {
-			visible := filter.MatchesLabels(item.Labels)
-			if every || visible {
-				dags = append(dags, calendarDAG{DAGListItem: item, visible: visible})
-			}
-		}
-		return dags, nil
-	}
 
 	user, err := a.namespaceCaller(ctx)
 	if err != nil {
@@ -558,10 +543,7 @@ func (u calendarUsage) users(name string) []calendarUser {
 func toAPICalendarUsers(users []calendarUser) []api.CalendarUser {
 	out := make([]api.CalendarUser, 0, len(users))
 	for _, user := range users {
-		item := api.CalendarUser{FileName: user.ID, Name: user.Name}
-		if user.namespace != "" {
-			item.Namespace = ptrOf(user.namespace)
-		}
+		item := api.CalendarUser{FileName: user.ID, Name: user.Name, Namespace: ptrOf(user.namespace)}
 		if user.via != "" {
 			item.Via = ptrOf(user.via)
 		}

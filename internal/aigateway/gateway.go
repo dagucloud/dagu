@@ -613,8 +613,7 @@ func (g *Gateway) writeAudit(ctx context.Context, r auditRecord) {
 		{"step", r.StepName},
 		{"worker_id", r.WorkerID},
 		{"connection", r.Connection},
-		// The key keeps the name that Spec 094 and earlier releases log, which
-		// names a workspace while namespaces are off.
+		// The key keeps the name that Spec 094 and earlier releases log.
 		{"project", r.Namespace},
 		{"method", r.Method},
 		{"route", r.Route},

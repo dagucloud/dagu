@@ -161,11 +161,11 @@ func TestListModelChoices(t *testing.T) {
 		"the choices start no read of a stale or missing catalog")
 }
 
-// While namespaces are on, the model choices come from the namespace the
-// request names, whose DAG the caller must be able to edit: a developer
-// reads them, a viewer is refused, and so is a developer for a library DAG,
-// which only an admin edits. A DAG of another namespace is not found, and
-// the error names the namespace that has it.
+// The model choices come from the namespace the request names, whose DAG
+// the caller must be able to edit: a developer reads them, a viewer is
+// refused, and so is a developer for a library DAG, which only an admin
+// edits. A DAG of another namespace is not found, and the error names the
+// namespace that has it.
 func TestModelChoicesInNamespaces(t *testing.T) {
 	t.Parallel()
 	server, token := setupNamespaceDAGsServerWith(t, func(cfg *config.Config) {

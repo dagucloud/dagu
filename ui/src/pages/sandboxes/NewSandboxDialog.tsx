@@ -50,7 +50,7 @@ export type NewSandboxValues = {
   /** The ID of the host of a worker; empty for the server's. */
   host: string;
   name: string;
-  /** Empty while namespaces are off. */
+  /** Empty on a node that lists none. */
   namespace: string;
   image: string;
 };

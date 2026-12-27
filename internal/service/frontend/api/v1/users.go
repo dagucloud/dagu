@@ -48,17 +48,12 @@ func (a *API) ListUsers(ctx context.Context, _ api.ListUsersRequestObject) (api.
 	}, nil
 }
 
-// userGrants returns the namespaces in which an admin grants users roles, or
-// nil while the API surface of namespaces is off.
+// userGrants returns the namespaces in which an admin grants users roles.
 func (a *API) userGrants(ctx context.Context) (*apiKeyManager, error) {
-	if a.namespaceAccess == nil {
-		return nil, nil
-	}
 	return a.apiKeyManager(ctx)
 }
 
-// toAPIUser converts user, naming each namespace of its grants. Grants are
-// left out while the API surface of namespaces is off.
+// toAPIUser converts user, naming each namespace of its grants.
 func (m *apiKeyManager) toAPIUser(user *auth.User) api.User {
 	apiUser := toAPIUser(user)
 	apiUser.NamespaceGrants = m.namedGrants(user.NamespaceGrants)
@@ -177,7 +172,7 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 		return nil, err
 	}
 	var namespaceGrants []auth.NamespaceGrant
-	if grants != nil && request.Body.NamespaceGrants != nil {
+	if request.Body.NamespaceGrants != nil {
 		if namespaceGrants, err = grants.namespaceGrants(*request.Body.NamespaceGrants); err != nil {
 			return nil, err
 		}
@@ -334,7 +329,7 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 		currentUser = user
 		return nil
 	}
-	if grants != nil && request.Body.NamespaceGrants != nil {
+	if request.Body.NamespaceGrants != nil {
 		if err := loadCurrent(); err != nil {
 			return nil, err
 		}

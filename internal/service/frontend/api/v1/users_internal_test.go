@@ -12,7 +12,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -94,7 +96,11 @@ func TestOIDCNamespaceAccessSyncEnabled(t *testing.T) {
 func TestListUsersReportsOIDCNamespaceAccessSyncState(t *testing.T) {
 	t.Parallel()
 
-	a := &API{config: newOIDCWorkspaceSyncConfig(), authService: listUsersAuthService{}}
+	a := &API{
+		config:          newOIDCWorkspaceSyncConfig(),
+		authService:     listUsersAuthService{},
+		namespaceAccess: namespaceaccess.New(namespaceregistry.New(t.TempDir())),
+	}
 	ctx := auth.WithUser(context.Background(), &auth.User{Role: auth.RoleAdmin})
 
 	result, err := a.ListUsers(ctx, generatedapi.ListUsersRequestObject{})
@@ -113,8 +119,9 @@ func TestListUsersReportsCurrentOIDCPolicy(t *testing.T) {
 	cfg := newOIDCWorkspaceSyncConfig()
 	cfg.Server.Auth.OIDC.RoleMapping.DefaultWorkspaceAccess = config.OIDCDefaultWorkspaceAccessAll
 	a := &API{
-		config:      cfg,
-		authService: listUsersAuthService{},
+		config:          cfg,
+		authService:     listUsersAuthService{},
+		namespaceAccess: namespaceaccess.New(namespaceregistry.New(t.TempDir())),
 		oidcRoleMapping: func() config.OIDCRoleMapping {
 			return config.OIDCRoleMapping{
 				DefaultWorkspaceAccess: config.OIDCDefaultWorkspaceAccessNone,
@@ -173,7 +180,11 @@ func TestListUsersReportsOIDCRoleOnlySyncAsManaged(t *testing.T) {
 			mapping := &cfg.Server.Auth.OIDC.RoleMapping
 			mapping.DefaultWorkspaceAccess = config.OIDCDefaultWorkspaceAccessAll
 			tt.configure(mapping)
-			a := &API{config: cfg, authService: listUsersAuthService{}}
+			a := &API{
+				config:          cfg,
+				authService:     listUsersAuthService{},
+				namespaceAccess: namespaceaccess.New(namespaceregistry.New(t.TempDir())),
+			}
 			ctx := auth.WithUser(context.Background(), &auth.User{Role: auth.RoleAdmin})
 
 			result, err := a.ListUsers(ctx, generatedapi.ListUsersRequestObject{})

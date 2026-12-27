@@ -17,7 +17,7 @@ export type SignInTarget = {
   host: string;
   /** The name of the host, where the page shows more than one. */
   hostName?: string;
-  /** Empty while namespaces are off. */
+  /** Empty on a node that lists no namespaces. */
   namespace: string;
   cli: string;
 };

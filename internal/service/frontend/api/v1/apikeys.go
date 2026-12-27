@@ -68,7 +68,7 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 		return nil, err
 	}
 	var namespaceGrants []auth.NamespaceGrant
-	if manager.namespacesOn && request.Body.NamespaceGrants != nil {
+	if request.Body.NamespaceGrants != nil {
 		if namespaceGrants, err = manager.namespaceGrants(*request.Body.NamespaceGrants); err != nil {
 			return nil, err
 		}
@@ -192,16 +192,13 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 		return nil, err
 	}
 
-	// While the API surface of namespaces is on, the key's current grants
-	// decide who may change it. The lock keeps the key as read here until
-	// the update writes it.
+	// The key's current grants decide who may change it. The lock keeps the
+	// key as read here until the update writes it.
 	a.apiKeyWriteMu.Lock()
 	defer a.apiKeyWriteMu.Unlock()
-	var currentKey *auth.APIKey
-	if manager.namespacesOn {
-		if currentKey, err = a.managedAPIKey(ctx, manager, request.KeyId); err != nil {
-			return nil, err
-		}
+	currentKey, err := a.managedAPIKey(ctx, manager, request.KeyId)
+	if err != nil {
+		return nil, err
 	}
 
 	input := authservice.UpdateAPIKeyInput{}
@@ -214,7 +211,7 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 	if input.Role, input.WorkspaceAccess, err = updatedAccess(request.Body.Role, request.Body.ClearRole); err != nil {
 		return nil, err
 	}
-	if manager.namespacesOn && request.Body.NamespaceGrants != nil {
+	if request.Body.NamespaceGrants != nil {
 		namespaceGrants, err := manager.namespaceGrants(*request.Body.NamespaceGrants)
 		if err != nil {
 			return nil, err

@@ -39,9 +39,9 @@ type RoleMapperConfig struct {
 	SkipOrgRoleSync bool
 	// DefaultRole is the fallback role when no mapping matches
 	DefaultRole auth.Role
-	// Namespaces turns namespace mapping on: NamespaceMappings and
-	// DefaultNamespaceAccess replace WorkspaceMappings and
-	// DefaultWorkspaceAccess, and namespace names resolve through Namespaces.
+	// Namespaces resolves the namespace names of NamespaceMappings. It is
+	// required. NamespaceMappings and DefaultNamespaceAccess decide access in
+	// place of WorkspaceMappings and DefaultWorkspaceAccess.
 	Namespaces             namespace.Registry
 	NamespaceMappings      map[string][]authmapping.NamespaceGrantConfig
 	DefaultNamespaceAccess string
@@ -60,7 +60,6 @@ type RoleMapper struct {
 	// RoleAttributePath: groupMapper without the default access.
 	claimMapper             *authmapping.Mapper
 	groupMappingsConfigured bool
-	namespaceMapping        bool
 	// workspaceNames reports that the namespace mappings were read from
 	// workspace_mappings. v2 applied a role from RoleAttributePath in
 	// every workspace in place of their grants.
@@ -106,7 +105,6 @@ func NewRoleMapper(config RoleMapperConfig) (*RoleMapper, error) {
 		DefaultRole:            defaultRole,
 		GroupMappings:          groupMappings,
 		WorkspaceMappings:      workspaceMappings,
-		DefaultWorkspaceAccess: config.DefaultWorkspaceAccess,
 		Strict:                 config.RoleAttributeStrict,
 		Namespaces:             config.Namespaces,
 		NamespaceMappings:      config.NamespaceMappings,
@@ -133,8 +131,7 @@ func NewRoleMapper(config RoleMapperConfig) (*RoleMapper, error) {
 		groupMapper:             groupMapper,
 		claimMapper:             claimMapper,
 		groupMappingsConfigured: len(config.GroupMappings) > 0,
-		namespaceMapping:        config.Namespaces != nil,
-		workspaceNames:          config.Namespaces != nil && len(workspaceMappings) > 0,
+		workspaceNames:          len(workspaceMappings) > 0,
 	}
 
 	if config.RoleAttributePath != "" {
@@ -170,14 +167,14 @@ func (rm *RoleMapper) MapRole(rawClaims map[string]any) (auth.Role, error) {
 	return role, err
 }
 
-// MapAccess determines the global role and workspace access from OIDC claims,
-// and the namespace grants while namespace mapping is on. A role from
-// RoleAttributePath is the server-wide role and keeps the namespace grants.
+// MapAccess determines the global role, workspace access, and namespace grants
+// from OIDC claims. A role from RoleAttributePath is the server-wide role and
+// keeps the namespace grants.
 func (rm *RoleMapper) MapAccess(ctx context.Context, rawClaims map[string]any) (authmapping.Result, error) {
 	if rm.jqQuery != nil {
 		if role, found := rm.evaluateJqExpression(rawClaims); found {
 			access := authmapping.Result{Role: role, WorkspaceAccess: auth.AllWorkspaceAccess()}
-			if !rm.namespaceMapping || rm.workspaceNames {
+			if rm.workspaceNames {
 				return access, nil
 			}
 			mapped, err := rm.claimMapper.Map(ctx, rm.extractGroups(rawClaims))

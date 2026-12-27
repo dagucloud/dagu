@@ -147,7 +147,7 @@ func (s *Sandbox) NotSignedIn(cli *agentcli.CLI, binary string, in SignIn) strin
 func (s *Sandbox) signInCommand(cli string) string {
 	words := []string{"dagu", "sandbox", "sign-in"}
 	switch {
-	case !s.host.Namespaces || s.namespace.Name == namespace.DefaultName:
+	case s.namespace.Name == namespace.DefaultName:
 	case s.namespace.Remote:
 		// The registry of the host of the worker does not hold the
 		// namespace, so the command there knows it by its ID alone.

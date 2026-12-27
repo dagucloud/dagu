@@ -148,11 +148,11 @@ func syncToolInputSchema() json.RawMessage {
 	}`)
 }
 
-func syncToolDescription(namespaces bool) string {
+func syncToolDescription() string {
 	return "Publish, pull, or discard git sync changes. publish commits the listed items, at the revisions you read, in one commit and pushes it, or changes nothing: " +
 		"writes, renames, and deletes go together, a file changed since its revision was read is refused, and a conflict publishes only with resolves set to its remote commit. " +
 		"A push reaches every server that pulls the branch. Use mode=preview, the default, before mode=apply." +
-		namespacesToolDescription(namespaces, toolSync)
+		namespacesToolDescription(toolSync)
 }
 
 func (svc *Service) syncTool(ctx context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
@@ -160,7 +160,7 @@ func (svc *Service) syncTool(ctx context.Context, req *mcpsdk.CallToolRequest) (
 	if req != nil && req.Params != nil {
 		raw = req.Params.Arguments
 	}
-	input, inputErr := parseSyncToolInput(raw, svc.namespacesEnabled())
+	input, inputErr := parseSyncToolInput(raw)
 	if inputErr != nil {
 		return syncErrorResult(inputErr), nil
 	}
@@ -475,9 +475,8 @@ func nonNilStrings(values []string) []string {
 	return values
 }
 
-// parseSyncToolInput parses the sync tool's arguments. While namespaces
-// are on, it takes namespace.
-func parseSyncToolInput(raw json.RawMessage, namespaces bool) (syncInput, *syncToolError) {
+// parseSyncToolInput parses the sync tool's arguments.
+func parseSyncToolInput(raw json.RawMessage) (syncInput, *syncToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
@@ -485,10 +484,8 @@ func parseSyncToolInput(raw json.RawMessage, namespaces bool) (syncInput, *syncT
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return syncInput{}, syncInputError("Tool input must be a JSON object.", "")
 	}
-	if namespaces {
-		if msg := aliasLegacyNamespace(fields); msg != "" {
-			return syncInput{}, syncInputError(msg, fieldNamespace)
-		}
+	if msg := aliasLegacyNamespace(fields); msg != "" {
+		return syncInput{}, syncInputError(msg, fieldNamespace)
 	}
 
 	input := syncInput{Mode: syncModePreview}
@@ -515,10 +512,6 @@ func parseSyncToolInput(raw json.RawMessage, namespaces bool) (syncInput, *syncT
 		case syncFieldItems:
 			input.Items, err = parseSyncItems(value)
 		case fieldNamespace:
-			if !namespaces {
-				err = syncInputError("Unknown field "+field+".", field)
-				break
-			}
 			input.Namespace, err = syncStringField(field, value)
 		default:
 			err = syncInputError("Unknown field "+field+".", field)

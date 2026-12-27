@@ -119,12 +119,8 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 }
 
 // runningTaskNamespaces returns the name of each namespace the caller can see,
-// by the namespace ID that a running task records for it, or nil when the API
-// serves no namespaces.
+// by the namespace ID that a running task records for it.
 func (a *API) runningTaskNamespaces(ctx context.Context) (map[string]string, error) {
-	if !a.NamespacesEnabled() {
-		return nil, nil
-	}
 	user, err := a.namespaceCaller(ctx)
 	if err != nil {
 		return nil, err
@@ -155,13 +151,11 @@ func transformRunningTasks(tasks []*coordinatorv1.RunningTask, namespaces map[st
 			ParentDagRunName: &task.ParentDagRunName,
 			ParentDagRunId:   &task.ParentDagRunId,
 		}
-		if namespaces != nil {
-			name, ok := namespaces[task.GetNamespace().GetNamespaceId()]
-			if !ok {
-				continue
-			}
-			item.Namespace = &name
+		name, ok := namespaces[task.GetNamespace().GetNamespaceId()]
+		if !ok {
+			continue
 		}
+		item.Namespace = &name
 		result = append(result, item)
 	}
 	return result

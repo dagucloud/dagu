@@ -51,16 +51,15 @@ func (svc *Service) connectionsEnabled() bool {
 	return svc.api != nil && svc.api.ConnectionsEnabled()
 }
 
-// referenceText returns ref's text, without its connection text while
-// connections are off, and with the namespace rules while calls name
-// namespaces.
+// referenceText returns ref's text, with the namespace rules for the tool
+// topics, and without its connection text while connections are off.
 func (svc *Service) referenceText(ref referenceResource) string {
 	text := ref.text
+	if referencesTools(ref.topic) {
+		text += namespacesReferenceText
+	}
 	if !svc.connectionsEnabled() {
 		text = withoutConnections(text)
-	}
-	if svc.namespacesEnabled() && referencesTools(ref.topic) {
-		text += namespacesReferenceText
 	}
 	return text
 }

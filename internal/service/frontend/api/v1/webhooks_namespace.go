@@ -103,13 +103,7 @@ func (a *API) namedWebhookNamespace(ctx context.Context, name string) (*WebhookN
 	if strings.EqualFold(name, namespace.DefaultName) {
 		return a.defaultWebhookNamespace(), nil
 	}
-	var (
-		target *WebhookNamespace
-		err    = namespace.ErrNotFound
-	)
-	if a.webhookNamespaces != nil {
-		target, err = a.webhookNamespaces.Get(ctx, name)
-	}
+	target, err := a.webhookNamespaces.Get(ctx, name)
 	switch {
 	case errors.Is(err, namespace.ErrNotFound):
 		return nil, &Error{
@@ -134,9 +128,6 @@ func (a *API) namedWebhookNamespace(ctx context.Context, name string) (*WebhookN
 // reaches: the one migration placed the DAG in while that DAG exists, and
 // otherwise the default namespace.
 func (a *API) legacyWebhookNamespace(ctx context.Context, dagName string) (*WebhookNamespace, error) {
-	if a.webhookNamespaces == nil {
-		return a.defaultWebhookNamespace(), nil
-	}
 	target, err := a.webhookNamespaces.Migrated(ctx, dagName)
 	if err != nil {
 		// As for a named namespace, a sender retries a request the server
@@ -157,9 +148,6 @@ func (a *API) legacyWebhookNamespace(ctx context.Context, dagName string) (*Webh
 // refuseLibraryDAG reports a library DAG as not found, since no webhook URL
 // addresses a library DAG's runs in a namespace.
 func (a *API) refuseLibraryDAG(ctx context.Context, dag *ir.DAG) error {
-	if a.webhookNamespaces == nil {
-		return nil
-	}
 	library, err := a.webhookNamespaces.Library(ctx, dag.Location)
 	if err != nil {
 		return err

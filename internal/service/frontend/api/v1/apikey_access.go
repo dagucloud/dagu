@@ -26,23 +26,13 @@ type apiKeyManager struct {
 	// user is the caller while roles apply to it.
 	user  *auth.User
 	admin bool
-	// namespacesOn reports that the API surface of namespaces is on.
-	namespacesOn bool
 	// namespaces holds the namespaces the caller can see, by ID.
 	namespaces map[string]namespaceaccess.Access
 }
 
-// apiKeyManager returns what the caller of an API key route manages. While
-// the API surface of namespaces is off, the caller must be an admin.
+// apiKeyManager returns what the caller of an API key route manages.
 func (a *API) apiKeyManager(ctx context.Context) (*apiKeyManager, error) {
-	if a.namespaceAccess == nil {
-		if err := a.requireAdmin(ctx); err != nil {
-			return nil, err
-		}
-		return &apiKeyManager{admin: true}, nil
-	}
-
-	manager := &apiKeyManager{namespacesOn: true}
+	manager := &apiKeyManager{}
 	checkedUser, err := a.namespaceCaller(ctx)
 	if err != nil {
 		return nil, err
@@ -183,7 +173,7 @@ func keepFallback(grants, current []auth.NamespaceGrant) {
 // namespace delete holds while it removes the namespace's grants, so a grant
 // written after that removal cannot outlive the namespace.
 func (a *API) refuseGrantsOnDeleting(ctx context.Context, grants []auth.NamespaceGrant) error {
-	if len(grants) == 0 || a.namespaceAccess == nil {
+	if len(grants) == 0 {
 		return nil
 	}
 	registered, err := a.namespaceAccess.List(ctx, &auth.User{Role: auth.RoleAdmin})
@@ -205,7 +195,7 @@ func (a *API) refuseGrantsOnDeleting(ctx context.Context, grants []auth.Namespac
 }
 
 // toAPIKey converts key, naming each namespace of its grants that the caller
-// can see. Grants are left out while the API surface of namespaces is off.
+// can see.
 func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 	apiKey := toAPIKey(key)
 	apiKey.NamespaceGrants = m.namedGrants(key.NamespaceGrants)
@@ -219,10 +209,9 @@ func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 }
 
 // namedGrants names the namespace of each of grants that the caller can see.
-// It returns nil while the API surface of namespaces is off or when there are
-// no grants.
+// It returns nil when there are no grants.
 func (m *apiKeyManager) namedGrants(namespaceGrants []auth.NamespaceGrant) *api.NamespaceGrants {
-	if m == nil || !m.namespacesOn || len(namespaceGrants) == 0 {
+	if len(namespaceGrants) == 0 {
 		return nil
 	}
 	grants := make(api.NamespaceGrants, 0, len(namespaceGrants))

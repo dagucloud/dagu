@@ -22,7 +22,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
@@ -305,7 +304,6 @@ func TestSandboxes_Actions(t *testing.T) {
 	server.Client().Post("/api/v1/sandboxes/default/slow/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusAccepted).Send(t)
 	server.Client().Delete("/api/v1/sandboxes/default/slow").WithBearerToken(admin).ExpectStatus(http.StatusAccepted).Send(t)
 	host.slow.end(nil)
-	// Every sandbox is in the default namespace while namespaces are off.
 	server.Client().Delete("/api/v1/sandboxes/payments/dev").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
 	server.Config.Server.Permissions[config.PermissionRunDAGs] = false
 	server.Client().Post("/api/v1/sandboxes/default/dev/stop", nil).WithBearerToken(admin).ExpectStatus(http.StatusForbidden).Send(t)
@@ -432,9 +430,10 @@ func (failingCheckHost) Check(context.Context) error {
 func TestSandboxes_Unsupported(t *testing.T) {
 	t.Parallel()
 	host := &unsupportedHost{fakeSandboxHost: newFakeSandboxHost()}
-	apiImpl := newDAGPinAPIWithStore(test.Setup(t), nil, localapi.WithSandboxHost(host), localapi.WithAuthService(stubAuthService{}))
+	apiImpl := newDAGPinAPIWithStore(test.Setup(t), nil, localapi.WithSandboxHost(host), localapi.WithAuthService(stubAuthService{}), localapi.WithNamespacesForTest(t))
 
-	resp, err := apiImpl.CheckSandboxHost(context.Background(), api.CheckSandboxHostRequestObject{})
+	ctx := auth.WithUser(context.Background(), &auth.User{Role: auth.RoleViewer, WorkspaceAccess: auth.AllWorkspaceAccess()})
+	resp, err := apiImpl.CheckSandboxHost(ctx, api.CheckSandboxHostRequestObject{})
 	require.NoError(t, err)
 	fix := "Run the sandboxed steps on Linux, or on a Mac with Apple silicon."
 	assert.Equal(t, api.CheckSandboxHost200JSONResponse{
@@ -475,54 +474,6 @@ func TestSandboxes_SupportInPage(t *testing.T) {
 			assert.Contains(t, resp.Body, tc.want)
 		})
 	}
-}
-
-// While namespaces are off, a caller whose access covers some workspaces
-// sees only the steps of the runs of those workspaces, and of runs in none,
-// among those that use a sandbox.
-func TestSandboxes_Workspaces(t *testing.T) {
-	t.Parallel()
-	helper := test.Setup(t)
-	ctx := context.Background()
-	run := func(id string, labels ...string) ir.DAGRunRef {
-		dag := &ir.DAG{Name: "etl-" + id}
-		attempt, err := helper.DAGRunRepository.CreateAttempt(ctx, dag, time.Now(), id, persis.DAGRunCreateAttemptOptions{})
-		require.NoError(t, err)
-		require.NoError(t, attempt.Open(ctx))
-		require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
-			Name: dag.Name, DAGRunID: id, AttemptID: attempt.ID(), Status: ir.Running, Labels: labels,
-		}))
-		require.NoError(t, attempt.Close(ctx))
-		return ir.DAGRunRef{Name: dag.Name, ID: id}
-	}
-	var uses []storage.Use
-	for _, ref := range []ir.DAGRunRef{
-		run("a", "workspace=teama"),
-		run("b", "workspace=teamb"),
-		run("c"),
-		{Name: "etl-gone", ID: "gone"}, // a run removed since the host listed it
-	} {
-		uses = append(uses, storage.Use{DAG: ref.Name, Run: ref, Step: "build"})
-	}
-	host := newFakeSandboxHost(storage.Info{Namespace: storage.Namespace{Name: "default"}, Name: "dev", Uses: uses})
-	apiImpl := newDAGPinAPIWithStore(helper, nil, localapi.WithSandboxHost(host), localapi.WithAuthService(stubAuthService{}))
-	runsOf := func(user *auth.User) []string {
-		resp, err := apiImpl.ListSandboxes(auth.WithUser(ctx, user), api.ListSandboxesRequestObject{})
-		require.NoError(t, err)
-		list := resp.(api.ListSandboxes200JSONResponse).Sandboxes
-		require.Len(t, list, 1)
-		var ids []string
-		for _, use := range list[0].Uses {
-			ids = append(ids, use.DagRunId)
-		}
-		return ids
-	}
-
-	teamA := &auth.User{Role: auth.RoleViewer, WorkspaceAccess: &auth.WorkspaceAccess{
-		Grants: []auth.WorkspaceGrant{{Workspace: "teama", Role: auth.RoleViewer}},
-	}}
-	assert.Equal(t, []string{"a", "c"}, runsOf(teamA))
-	assert.Equal(t, []string{"a", "b", "c", "gone"}, runsOf(&auth.User{Role: auth.RoleViewer, WorkspaceAccess: auth.AllWorkspaceAccess()}))
 }
 
 // The list shows the sandboxes of the namespaces whose DAGs the caller can

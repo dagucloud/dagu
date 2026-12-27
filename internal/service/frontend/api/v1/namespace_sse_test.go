@@ -404,10 +404,11 @@ func requireStreamCloses(t *testing.T, frames <-chan sseFrame) {
 	}
 }
 
-// While namespaces are off, a stream also checks its caller again at each
-// heartbeat: it closes once the credentials it opened with no longer
-// authenticate, and reads with the role the caller has now.
-func TestSSERevokedCallerWithoutNamespaces(t *testing.T) {
+// A stream of the default namespace, which its request does not name, checks
+// its caller again at each heartbeat too: it closes once the credentials it
+// opened with no longer authenticate, and reads with the role the caller has
+// now.
+func TestSSERevokedCallerInDefaultNamespace(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
 		cfg.Server.SSE.HeartbeatInterval = 100 * time.Millisecond

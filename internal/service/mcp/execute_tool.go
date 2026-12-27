@@ -341,7 +341,7 @@ func (svc *Service) executeTool(ctx context.Context, req *mcpsdk.CallToolRequest
 		raw = req.Params.Arguments
 	}
 
-	input, executeErr := parseExecuteToolInput(raw, svc.namespacesEnabled())
+	input, executeErr := parseExecuteToolInput(raw)
 	if executeErr != nil {
 		return executeErrorResult(executeErr), nil
 	}
@@ -654,9 +654,8 @@ func isTransientWaitError(action string, err error) bool {
 		errors.Is(err, dagrun.ErrNoStatusData)
 }
 
-// parseExecuteToolInput parses the execute tool's arguments. With namespaces,
-// it takes namespace and library too.
-func parseExecuteToolInput(raw json.RawMessage, namespaces bool) (executeInput, *executeToolError) {
+// parseExecuteToolInput parses the execute tool's arguments.
+func parseExecuteToolInput(raw json.RawMessage) (executeInput, *executeToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
@@ -668,10 +667,8 @@ func parseExecuteToolInput(raw json.RawMessage, namespaces bool) (executeInput, 
 			Message: "Tool input must be a JSON object.",
 		}
 	}
-	if namespaces {
-		if msg := aliasLegacyNamespace(fields); msg != "" {
-			return executeInput{}, &executeToolError{Code: executeErrorInvalidToolInput, Message: msg}
-		}
+	if msg := aliasLegacyNamespace(fields); msg != "" {
+		return executeInput{}, &executeToolError{Code: executeErrorInvalidToolInput, Message: msg}
 	}
 
 	var input executeInput
@@ -769,16 +766,8 @@ func parseExecuteToolInput(raw json.RawMessage, namespaces bool) (executeInput, 
 		case executeFieldBypassPreconditions:
 			input.BypassPreconditions, parseErr = executeBoolField(field, value)
 		case fieldNamespace:
-			if !namespaces {
-				parseErr = unknownFieldError(field)
-				break
-			}
 			input.Namespace, parseErr = executeStringField(field, value)
 		case fieldLibrary:
-			if !namespaces {
-				parseErr = unknownFieldError(field)
-				break
-			}
 			input.Library, parseErr = executeBoolField(field, value)
 		default:
 			if isBackfillField(field) {

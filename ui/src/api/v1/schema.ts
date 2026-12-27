@@ -445,7 +445,7 @@ export interface paths {
         put?: never;
         /**
          * Watch the screens of workers
-         * @description Streams the screens of workers with `worker.share_screen` on until the client closes the response. Developer, manager, or admin only; admin only when namespaces are on. Not forwarded to a remote node.
+         * @description Streams the screens of workers with `worker.share_screen` on until the client closes the response. Admin only, as a screen shows the runs of every namespace. Not forwarded to a remote node.
          *
          *     The body is a sequence of frames: a 4-byte big-endian length, that many bytes of JSON, and `imageBytes` bytes of JPEG. The JSON holds `workerId`, the screen's `width` and `height`, the pointer's position as `pointerX` and `pointerY`, all in the screen's own pixels, and `imageBytes`, which is 0 when only the pointer moved. A slow reader gets the latest state of each screen rather than every frame.
          *
@@ -8534,7 +8534,7 @@ export interface components {
             fileName: components["schemas"]["DAGFileName"];
             /** @description Name of the DAG */
             name: string;
-            /** @description Namespace the DAG belongs to, while namespaces are on */
+            /** @description Namespace the DAG belongs to */
             namespace?: string;
             /** @description The calendar the DAG names, when it uses this calendar through includes */
             via?: string;
@@ -10976,7 +10976,7 @@ export interface components {
             inviteId?: string;
             /** @description True while the worker's certificate is removing: the worker gets no new runs, and its certificate is revoked once the runs it holds end. Absent otherwise. */
             removing?: boolean;
-            /** @description True when the worker runs a Dagu version without namespaces, or has namespaces off: it gets only runs of the default namespace's own DAGs. Absent otherwise. */
+            /** @description True when the worker runs a Dagu version without namespaces: it gets only runs of the default namespace's own DAGs. Absent otherwise. */
             defaultNamespaceOnly?: boolean;
             environment?: components["schemas"]["HostEnvironment"];
             /** @description True for a worker with `worker.share_screen` on, whose screen `POST /workers/screens` streams. Absent otherwise. */
@@ -13860,11 +13860,11 @@ export interface components {
         NamespaceSearchSelector: string;
         /** @description A GitHub account's numeric ID, as listSyncGitHubAccounts returns it */
         GitHubAccountID: string;
-        /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. So is one that only the registry of the host of a worker holds, as hostNamespaceId gives it. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+        /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. So is one that only the registry of the host of a worker holds, as hostNamespaceId gives it. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
         SandboxNamespace: string;
         /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
         SandboxHostId: string;
-        /** @description Name of the namespace of the sign-ins; the default namespace when omitted, and always while namespaces are off */
+        /** @description Name of the namespace of the sign-ins; the default namespace when omitted */
         SandboxSignInNamespace: string;
         /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
         SandboxName: string;
@@ -23843,7 +23843,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. So is one that only the registry of the host of a worker holds, as hostNamespaceId gives it. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. So is one that only the registry of the host of a worker holds, as hostNamespaceId gives it. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
                 namespace: components["parameters"]["SandboxNamespace"];
                 /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
                 name: components["parameters"]["SandboxName"];
@@ -23914,7 +23914,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. So is one that only the registry of the host of a worker holds, as hostNamespaceId gives it. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. So is one that only the registry of the host of a worker holds, as hostNamespaceId gives it. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
                 namespace: components["parameters"]["SandboxNamespace"];
                 /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
                 name: components["parameters"]["SandboxName"];
@@ -23982,7 +23982,7 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
                 host?: components["parameters"]["SandboxHostId"];
-                /** @description Name of the namespace of the sign-ins; the default namespace when omitted, and always while namespaces are off */
+                /** @description Name of the namespace of the sign-ins; the default namespace when omitted */
                 namespace?: components["parameters"]["SandboxSignInNamespace"];
             };
             header?: never;
@@ -24027,7 +24027,7 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
                 host?: components["parameters"]["SandboxHostId"];
-                /** @description Name of the namespace of the sign-ins; the default namespace when omitted, and always while namespaces are off */
+                /** @description Name of the namespace of the sign-ins; the default namespace when omitted */
                 namespace?: components["parameters"]["SandboxSignInNamespace"];
                 /** @description Name of the agent CLI, as the list of sign-ins gives it */
                 cli: string;
