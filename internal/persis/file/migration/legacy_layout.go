@@ -34,10 +34,12 @@ import (
 //	<root>/.namespaces/                   -> namespaces/
 //
 // The registry is renamed last: while it keeps its old name, the layout is
-// the old one, and a migration killed partway renames the rest. The locks of
-// that release are removed. State that a link keeps on another disk stays in
-// the hidden folder there, where the link leads. The DAGs of namespaces stay
-// where they are, which the configuration reads.
+// the old one, and a migration killed partway renames the rest. The hidden
+// folder marks no layout: plan version 7 renames it once, and one that
+// appears later, as when a process of v2.32 still runs, stays. The locks of
+// the release with projects are removed. State that a link keeps on another
+// disk stays in the hidden folder there, where the link leads. The DAGs of
+// namespaces stay where they are, which the configuration reads.
 const (
 	legacyRegistryFile  = "projects.json"
 	legacyStatesDir     = "projects"
@@ -54,10 +56,9 @@ const (
 	removalDir   = "namespaces-removing"
 )
 
-// legacyLayout reports whether the state of cfg keeps a name that an earlier
-// release with projects or namespaces gave it.
-func legacyLayout(cfg *config.Config) (bool, error) {
-	dataDir := cfg.Paths.DataDir
+// legacyLayout reports whether the state in dataDir keeps a name that a
+// release with projects gave it.
+func legacyLayout(dataDir string) (bool, error) {
 	for _, name := range []string{legacyRegistryFile, legacyStatesDir} {
 		found, err := exists(filepath.Join(dataDir, name))
 		if err != nil {
@@ -67,7 +68,7 @@ func legacyLayout(cfg *config.Config) (bool, error) {
 			return true, nil
 		}
 	}
-	return hiddenLayout(cfg)
+	return false, nil
 }
 
 // hiddenLayout reports whether a path set apart keeps the state of namespaces
@@ -90,9 +91,16 @@ func hiddenLayout(cfg *config.Config) (bool, error) {
 // this process still holds the migration lock.
 func renameLegacyLayout(ctx context.Context, cfg *config.Config, held func() error) error {
 	dataDir := cfg.Paths.DataDir
-	legacy, err := legacyLayout(cfg)
-	if err != nil || !legacy {
+	legacy, err := legacyLayout(dataDir)
+	if err != nil {
 		return err
+	}
+	hidden, err := hiddenLayout(cfg)
+	if err != nil {
+		return err
+	}
+	if !legacy && !hidden {
+		return nil
 	}
 	logger.Info(ctx, "Renaming the state of an earlier release to namespaces", slog.String("dir", dataDir))
 

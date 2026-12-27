@@ -63,8 +63,9 @@ const (
 	// moves the items of the queues defined in config.yaml from the default
 	// namespace's queues into the server-wide store; version 6 moves each
 	// workspace's connections into its namespace, and those of DAGs without
-	// a workspace label into the default namespace.
-	planVersion = 6
+	// a workspace label into the default namespace; version 7 renames the
+	// hidden folder in which v2.32 kept the state of a path set apart.
+	planVersion = 7
 	// firstPlanVersion is the first version that plans moves. Each version
 	// from it to planVersion is planned in turn, once the one before it is
 	// finished, since each moves state that the one before placed.
@@ -155,9 +156,6 @@ type Migrator struct {
 	runsDirs []string
 	// dataDir holds the namespace registry.
 	dataDir string
-	// legacy reports whether the state keeps names that renameLegacy
-	// replaces.
-	legacy func() (bool, error)
 	// renameLegacy gives the state that an earlier release left the names
 	// that this one uses.
 	renameLegacy func(ctx context.Context, held func() error) error
@@ -243,7 +241,6 @@ func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs
 		hasV2Records: v2RecordsReader(cfg),
 		runsDirs:     v2RunsDirs(cfg),
 		dataDir:      cfg.Paths.DataDir,
-		legacy:       func() (bool, error) { return legacyLayout(cfg) },
 		renameLegacy: func(ctx context.Context, held func() error) error {
 			return renameLegacyLayout(ctx, cfg, held)
 		},
@@ -280,7 +277,7 @@ func (m *Migrator) Done() (bool, error) {
 	if err != nil || !found || !status.done() {
 		return false, err
 	}
-	legacy, err := m.legacy()
+	legacy, err := legacyLayout(m.dataDir)
 	return !legacy, err
 }
 
@@ -354,7 +351,7 @@ func (m *Migrator) checkDone() (bool, error) {
 	if !status.done() {
 		return false, nil
 	}
-	legacy, err := m.legacy()
+	legacy, err := legacyLayout(m.dataDir)
 	return !legacy, err
 }
 
@@ -393,7 +390,7 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 	if err := m.waitForLegacyRuns(ctx, ticks, held); err != nil {
 		return err
 	}
-	// An earlier release finished the moves; only the names are left.
+	// A release with projects finished the moves; only their names are left.
 	if found && status.done() {
 		if err := m.renameLegacy(ctx, held); err != nil {
 			return err
@@ -662,7 +659,8 @@ func (m *Migrator) waitForRuns(ctx context.Context, ticks <-chan time.Time, held
 }
 
 // waitForLegacyRuns returns once no run is live in the state that an earlier
-// release left, so no run writes under a name that the migration replaces. It cancels none, since this release cannot address them.
+// release left, so no run writes under a name that the migration replaces.
+// It cancels none, since this release cannot address them.
 func (m *Migrator) waitForLegacyRuns(ctx context.Context, ticks <-chan time.Time, held func() error) error {
 	var reported []string
 	for {

@@ -137,9 +137,10 @@ func TestRunWaitsForLegacyRuns(t *testing.T) {
 	assert.True(t, finished, "the finished status survives the wait")
 }
 
-// v2.32 finished the moves with the state of a path set apart in
+// v2.32 finished version 6 with the state of a path set apart in
 // .namespaces/, where a live run still writes. The migration renames the
-// folder once the run ends.
+// folder once the run ends, and only once: a process of v2.32, or the retry
+// of a run that it started, may make the folder again.
 func TestRunRenamesHiddenFolder(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -150,7 +151,7 @@ func TestRunRenamesHiddenFolder(t *testing.T) {
 	m := New(cfg, &fakeServices{}, noLiveRuns)
 	ticks := make(chan time.Time)
 	m.pollTicks = func() (<-chan time.Time, func()) { return ticks, func() {} }
-	require.NoError(t, m.journal.writeStatus(statusFile{Progress: Progress{Phase: phaseDone}, Version: planVersion}))
+	require.NoError(t, m.journal.writeStatus(statusFile{Progress: Progress{Phase: phaseDone}, Version: 6}))
 	log := filepath.Join("ops", "etl", "run.log")
 	require.NoError(t, os.MkdirAll(filepath.Join(logDir, ".namespaces", "ops", "etl"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(logDir, ".namespaces", log), []byte("x"), 0o600))
@@ -168,4 +169,9 @@ func TestRunRenamesHiddenFolder(t *testing.T) {
 	require.NoError(t, tickUntilDone(ticks, done))
 	assert.FileExists(t, filepath.Join(logDir, "namespaces", log))
 	assert.NoDirExists(t, filepath.Join(logDir, ".namespaces"))
+
+	require.NoError(t, os.MkdirAll(filepath.Join(logDir, ".namespaces", "ops", "etl"), 0o750))
+	finished, err := New(cfg, &fakeServices{}, noLiveRuns).Done()
+	require.NoError(t, err)
+	assert.True(t, finished, "a folder made later starts no migration")
 }
