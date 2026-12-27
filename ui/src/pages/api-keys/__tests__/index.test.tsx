@@ -67,7 +67,6 @@ const appBarValue = {
   setRemoteNodes: () => undefined,
   selectedRemoteNode: 'local',
   selectRemoteNode: () => undefined,
-  workspaces: [],
 };
 
 function makeConfig(authMode: Config['authMode'] = 'builtin'): Config {
@@ -81,7 +80,6 @@ function makeConfig(authMode: Config['authMode'] = 'builtin'): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local',
-    initialWorkspaces: [],
     authMode,
     setupRequired: false,
     oidcEnabled: false,
@@ -136,7 +134,6 @@ function makeAPIKey(id: string): APIKey {
     id,
     name: `api-key-${id}`,
     role: UserRole.viewer,
-    workspaceAccess: { all: true, grants: [] },
     allowedSurfaces: [
       APIKeyAllowedSurfaces.rest_api,
       APIKeyAllowedSurfaces.mcp,
@@ -153,7 +150,6 @@ function makeAPIKey(id: string): APIKey {
 }
 
 const NO_NAMESPACES: NamespaceContextValue = {
-  enabled: false,
   namespaces: [],
   loaded: false,
   error: null,
@@ -221,13 +217,12 @@ describe('APIKeysPage', () => {
       apiKeys: [
         {
           ...makeAPIKey('1'),
-          workspaceAccess: { all: false, grants: [] },
+          role: undefined,
           namespaceGrants: [{ namespace: 'weather', role: UserRole.operator }],
         },
       ],
       namespaces: {
         ...NO_NAMESPACES,
-        enabled: true,
         loaded: true,
         namespace: 'weather',
         namespaces: [
@@ -308,7 +303,6 @@ describe('APIKeysPage', () => {
             id: 'sa-1',
             name: 'ci-bot',
             role: UserRole.operator,
-            workspaceAccess: { all: true, grants: [] },
             disabled: false,
             keyCount: 0,
             createdAt: '2026-05-22T00:00:00Z',
@@ -371,7 +365,6 @@ describe('APIKeysPage', () => {
       id: 'sa-2',
       name: 'deploy-bot',
       role: UserRole.viewer,
-      workspaceAccess: { all: true, grants: [] },
       disabled: false,
       keyCount: 0,
       createdAt: '2026-05-22T00:00:00Z',
@@ -430,7 +423,6 @@ describe('APIKeysPage', () => {
       id,
       name,
       role,
-      workspaceAccess: { all: true, grants: [] },
       disabled: false,
       keyCount: 0,
       createdAt: '2026-05-22T00:00:00Z',
@@ -566,8 +558,8 @@ describe('APIKeysPage', () => {
     expect(client.PATCH).toHaveBeenCalledTimes(1);
   });
 
-  // While namespaces are on, a manager of a namespace who is not an admin
-  // manages the keys limited to the namespaces they manage.
+  // A manager of a namespace who is not an admin manages the keys limited
+  // to the namespaces they manage.
   it('lets a namespace manager create a key for the namespaces they manage', async () => {
     const { dialog, fetchMock } = await openCreateAsManager();
 
@@ -575,11 +567,11 @@ describe('APIKeysPage', () => {
     expect(
       within(dialog).queryByText('Infrastructure')
     ).not.toBeInTheDocument();
-    expect(await createKey(dialog, fetchMock)).toMatchObject({
-      role: UserRole.viewer,
-      workspaceAccess: { all: false, grants: [] },
+    const body = await createKey(dialog, fetchMock);
+    expect(body).toMatchObject({
       namespaceGrants: [{ namespace: 'weather', role: UserRole.viewer }],
     });
+    expect(body).not.toHaveProperty('role');
   });
 
   // The server lets a manager own only the user-owned keys they create, so
@@ -634,51 +626,36 @@ describe('APIKeysPage', () => {
 
   // When a user's key's effective access differs from its own, the row
   // shows the whole effective access: the server-wide role and every
-  // workspace and namespace the key reaches, each with the key's own role
-  // beside it where the owner lowers it. Equal access is not marked.
+  // namespace the key reaches, each with the key's own role beside it where
+  // the owner lowers it. Equal access is not marked.
   const OWNER_LIMIT = "Limited by the owner's access";
   const userKey = (
-    access: Pick<APIKey, 'role' | 'workspaceAccess' | 'namespaceGrants'>,
+    access: Pick<APIKey, 'role' | 'namespaceGrants'>,
     effectiveAccess: APIKey['effectiveAccess']
   ): APIKey => ({
     ...makeAPIKey('user'),
+    role: undefined,
     ...access,
     attributionClass: APIKeyAttributionClass.user_owned,
     ownerUserId: 'user-alice',
     effectiveAccess,
   });
-  const noWorkspace = { all: false, grants: [] };
-  const allWorkspaces = { all: true, grants: [] };
-  const namespacesEnabled: NamespaceContextValue = {
-    ...NO_NAMESPACES,
-    enabled: true,
-    loaded: true,
-  };
 
   it.each([
     {
       name: 'server-wide role',
-      key: userKey(
-        { role: UserRole.developer, workspaceAccess: allWorkspaces },
-        { role: UserRole.viewer, workspaceAccess: allWorkspaces }
-      ),
+      key: userKey({ role: UserRole.developer }, { role: UserRole.viewer }),
       shown: ['Server-wide role: developer → viewer'],
     },
     {
       name: 'namespace grant',
       key: userKey(
         {
-          role: UserRole.viewer,
-          workspaceAccess: noWorkspace,
           namespaceGrants: [
             { namespace: 'intraday', role: UserRole.developer },
           ],
         },
-        {
-          role: UserRole.viewer,
-          workspaceAccess: noWorkspace,
-          namespaceGrants: [{ namespace: 'intraday', role: UserRole.viewer }],
-        }
+        { namespaceGrants: [{ namespace: 'intraday', role: UserRole.viewer }] }
       ),
       shown: ['Namespace intraday: developer → viewer'],
     },
@@ -686,80 +663,24 @@ describe('APIKeysPage', () => {
       name: 'namespace grant the owner lacks',
       key: userKey(
         {
-          role: UserRole.viewer,
-          workspaceAccess: noWorkspace,
           namespaceGrants: [{ namespace: 'intraday', role: UserRole.operator }],
         },
-        { role: UserRole.viewer, workspaceAccess: noWorkspace }
+        {}
       ),
-      namespaces: namespacesEnabled,
       shown: ['No namespace roles'],
-    },
-    {
-      name: 'workspace grant',
-      key: userKey(
-        {
-          role: UserRole.viewer,
-          workspaceAccess: {
-            all: false,
-            grants: [{ workspace: 'ops', role: UserRole.developer }],
-          },
-        },
-        {
-          role: UserRole.viewer,
-          workspaceAccess: {
-            all: false,
-            grants: [{ workspace: 'ops', role: UserRole.viewer }],
-          },
-        }
-      ),
-      shown: ['Workspace ops: developer → viewer'],
     },
     {
       // The server-wide role becomes a grant on one namespace with the same
       // role, which the row still names.
       name: 'server-wide role kept in one namespace',
       key: userKey(
-        { role: UserRole.viewer, workspaceAccess: allWorkspaces },
-        {
-          role: UserRole.viewer,
-          workspaceAccess: noWorkspace,
-          namespaceGrants: [{ namespace: 'intraday', role: UserRole.viewer }],
-        }
+        { role: UserRole.viewer },
+        { namespaceGrants: [{ namespace: 'intraday', role: UserRole.viewer }] }
       ),
-      namespaces: namespacesEnabled,
       shown: ['Namespace intraday: viewer'],
     },
-    {
-      // A workspace and a namespace of the same name, as migration can
-      // leave them, are told apart by type.
-      name: 'workspace and namespace of the same name',
-      key: userKey(
-        { role: UserRole.developer, workspaceAccess: allWorkspaces },
-        {
-          role: UserRole.viewer,
-          workspaceAccess: {
-            all: false,
-            grants: [{ workspace: 'ops', role: UserRole.developer }],
-          },
-          namespaceGrants: [{ namespace: 'ops', role: UserRole.viewer }],
-        }
-      ),
-      namespaces: namespacesEnabled,
-      shown: ['Workspace ops: developer', 'Namespace ops: developer → viewer'],
-    },
-    {
-      // While namespaces are off, a key for every workspace whose owner
-      // has no named workspace reaches none.
-      name: 'key left with no workspace',
-      key: userKey(
-        { role: UserRole.viewer, workspaceAccess: allWorkspaces },
-        { role: UserRole.viewer, workspaceAccess: noWorkspace }
-      ),
-      shown: ['No workspace roles'],
-    },
-  ])('shows an owner limit of a $name', async ({ key, namespaces, shown }) => {
-    renderPage({ apiKeys: [key], namespaces });
+  ])('shows an owner limit of a $name', async ({ key, shown }) => {
+    renderPage({ apiKeys: [key] });
 
     const row = (await screen.findByText('api-key-user')).closest('tr');
     expect(within(row!).getByText(OWNER_LIMIT)).toBeVisible();
@@ -911,8 +832,6 @@ describe('APIKeysPage', () => {
 
   it('does not mark a user key its owner does not limit', async () => {
     const access = {
-      role: UserRole.viewer,
-      workspaceAccess: noWorkspace,
       namespaceGrants: [{ namespace: 'intraday', role: UserRole.operator }],
     };
     renderPage({ apiKeys: [userKey(access, access)] });
@@ -922,29 +841,30 @@ describe('APIKeysPage', () => {
   });
 });
 
-// While namespaces are on, the editor does not show workspace grants, and an
-// edit that keeps them sends no workspace access, so they still give a role.
+// An edit that drops the last namespace grant needs a server-wide role, and an
+// edit that leaves access as saved sends none, so needs no check.
 describe('accessError', () => {
   const saved = {
     role: UserRole.viewer,
-    workspaceAccess: {
-      all: false,
-      grants: [{ workspace: 'ops', role: UserRole.operator }],
-    },
     namespaceGrants: [{ namespace: 'weather', role: UserRole.operator }],
   };
 
   it.each([
-    ['keeps a workspace grant', saved, null],
-    [
-      'leaves no role',
-      { ...saved, workspaceAccess: { all: false, grants: [] } },
-      'need a role',
-    ],
-  ])('lets an edit drop the last namespace grant when it %s', (_c, s, want) => {
-    const draft = accessDraftOf(s, true);
-    draft.namespaceAccess = { role: null, grants: [] };
-    expect(accessError(draft, true, 'need a role', s)).toBe(want);
+    ['keeps the server-wide role', saved, UserRole.viewer, null],
+    ['leaves no role', saved, null, 'need a role'],
+  ])(
+    'lets an edit drop the last namespace grant when it %s',
+    (_c, s, role, want) => {
+      const draft = accessDraftOf(s, true);
+      draft.namespaceAccess = { role, grants: [] };
+      expect(accessError(draft, 'need a role', s)).toBe(want);
+    }
+  );
+
+  it('needs no role for an edit that changes no access', () => {
+    const roleless = { namespaceGrants: [] };
+    const draft = accessDraftOf(roleless, true);
+    expect(accessError(draft, 'need a role', roleless)).toBeNull();
   });
 });
 

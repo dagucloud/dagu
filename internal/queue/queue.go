@@ -96,7 +96,7 @@ type QueuedItemData interface {
 }
 
 // NamespaceItem is a queued item of a store that holds the runs of every
-// namespace: the queues defined in config.yaml while namespaces are on.
+// namespace: the queues defined in config.yaml.
 type NamespaceItem interface {
 	// NamespaceID returns the ID of the namespace whose run the item queues, or
 	// "" for the default namespace.
@@ -118,8 +118,7 @@ type AdmittedRun struct {
 }
 
 // SharedQueues reads the queues defined in config.yaml, which every namespace
-// shares while namespaces are on, for a caller who may see the runs of only
-// some namespaces.
+// shares, for a caller who may see the runs of only some namespaces.
 type SharedQueues interface {
 	// ReadShared reads the line of runs that wait in the named queue, as it
 	// stands now. A run that holds one of the queue's slots is starting and

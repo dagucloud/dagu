@@ -124,7 +124,6 @@ func open(ctx context.Context, host storage.Host, req Request, shell bool) (*San
 		Login:      req.Login,
 		Configured: host.Configured,
 		Defaults:   req.Defaults,
-		Namespaces: host.Namespaces,
 		Use:        req.Use,
 		Shell:      shell,
 	}}

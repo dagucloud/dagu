@@ -5,11 +5,6 @@ import { useContext } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { APIKeyAllowedSurfaces, components, UserRole } from '@/api/v1/schema';
 import {
-  defaultWorkspaceAccess,
-  normalizeWorkspaceAccess,
-  WorkspaceAccessEditor,
-} from '@/components/WorkspaceAccessEditor';
-import {
   hasNamespaceAccess,
   NamespaceAccessEditor,
   namespaceAccessOf,
@@ -26,19 +21,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
-import { I18nProps } from '@/i18n/I18nProps';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import {
@@ -46,20 +33,16 @@ import {
   buildMCPSetupPrompt,
 } from '@/features/mcp-clients/mcpSetupPrompt';
 
-type WorkspaceAccess = components['schemas']['WorkspaceAccess'];
 type NamespaceGrant = components['schemas']['NamespaceGrant'];
 
 /** Access as the API returns it for a key or a service account. */
 type SavedAccess = {
-  role: UserRole;
-  workspaceAccess: WorkspaceAccess;
+  role?: UserRole;
   namespaceGrants?: NamespaceGrant[];
 };
 
-/** The access a form edits, in both of its shapes: namespaces on and off. */
+/** The access a form edits: a server-wide role and a role per namespace. */
 export type AccessDraft = {
-  role: UserRole;
-  workspaceAccess: WorkspaceAccess;
   namespaceAccess: NamespaceAccess;
 };
 
@@ -79,70 +62,36 @@ export function accessDraftOf(
 ): AccessDraft {
   if (saved) {
     return {
-      role: saved.role,
-      workspaceAccess: normalizeWorkspaceAccess(saved.workspaceAccess),
-      namespaceAccess: namespaceAccessOf(
-        saved.role,
-        saved.workspaceAccess,
-        saved.namespaceGrants
-      ),
+      namespaceAccess: namespaceAccessOf(saved.role, saved.namespaceGrants),
     };
   }
   return {
-    role: UserRole.viewer,
-    workspaceAccess: defaultWorkspaceAccess(),
     namespaceAccess: { role: isAdmin ? UserRole.viewer : null, grants: [] },
   };
 }
 
 /**
- * The fields of a create or update request that carry access. While namespaces
- * are on, an update leaves out what the edit left as saved.
+ * The fields of a create or update request that carry access. An update
+ * leaves out what the edit left as saved.
  */
-export function accessPayload(
-  draft: AccessDraft,
-  namespacesOn: boolean,
-  saved?: SavedAccess
-) {
-  if (namespacesOn) {
-    return namespaceAccessPayload(draft.namespaceAccess, saved);
-  }
-  return {
-    role: draft.workspaceAccess.all ? draft.role : UserRole.viewer,
-    workspaceAccess: draft.workspaceAccess,
-    namespaceGrants: undefined,
-  };
+export function accessPayload(draft: AccessDraft, saved?: SavedAccess) {
+  return namespaceAccessPayload(draft.namespaceAccess, saved);
 }
 
 /** Why the draft cannot be sent, or null when it can. */
 export function accessError(
   draft: AccessDraft,
-  namespacesOn: boolean,
   needRole: string,
   saved?: SavedAccess
 ): string | null {
-  if (namespacesOn) {
-    // An edit that leaves access as saved sends none, so needs no check.
-    // Workspace grants the editor does not show stay unless the edit sends
-    // workspace access, and they still give a role.
-    const payload = namespaceAccessPayload(draft.namespaceAccess, saved);
-    const keepsWorkspaces =
-      !payload.workspaceAccess &&
-      (saved?.workspaceAccess.grants.length ?? 0) > 0;
-    const changed = Object.keys(payload).length > 0;
-    return changed &&
-      !hasNamespaceAccess(draft.namespaceAccess) &&
-      !keepsWorkspaces
-      ? needRole
-      : null;
-  }
-  if (!draft.workspaceAccess.all && draft.workspaceAccess.grants.length === 0) {
-    return 'Select at least one workspace';
-  }
-  return null;
+  // An edit that leaves access as saved sends none, so needs no check.
+  const changed = Object.keys(accessPayload(draft, saved)).length > 0;
+  return changed && !hasNamespaceAccess(draft.namespaceAccess)
+    ? needRole
+    : null;
 }
 
-/** Edits a role with workspace access, or namespace roles while namespaces are on. */
+/** Edits a server-wide role and a role per namespace. */
 export function AccessFields({
   value,
   onChange,
@@ -152,73 +101,19 @@ export function AccessFields({
 }) {
   const namespaces = useNamespaces();
   const isAdmin = useIsAdmin();
-  const appBarContext = useContext(AppBarContext);
   const grantable = isAdmin
     ? namespaces.namespaces
     : namespaces.namespaces.filter(
         (namespace) => namespace.role === UserRole.manager
       );
 
-  if (namespaces.enabled) {
-    return (
-      <NamespaceAccessEditor
-        value={value.namespaceAccess}
-        onChange={(namespaceAccess) => onChange({ ...value, namespaceAccess })}
-        namespaces={grantable}
-        roleDisabled={!isAdmin}
-      />
-    );
-  }
   return (
-    <>
-      <div className="space-y-2">
-        <Label htmlFor="role">
-          <I18nText text={'Role'} />
-        </Label>
-        <Select
-          value={value.workspaceAccess.all ? value.role : UserRole.viewer}
-          onValueChange={(v) => onChange({ ...value, role: v as UserRole })}
-          disabled={!value.workspaceAccess.all}
-        >
-          <SelectTrigger id="role">
-            <I18nProps>
-              <SelectValue placeholder="Select role" />
-            </I18nProps>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="admin">
-              <I18nText text={'Admin - Full access'} />
-            </SelectItem>
-            <SelectItem value="manager">
-              <I18nText
-                text={'Manager - DAG CRUD, execution, and audit logs'}
-              />
-            </SelectItem>
-            <SelectItem value="developer">
-              <I18nText text={'Developer - DAG CRUD and execution'} />
-            </SelectItem>
-            <SelectItem value="operator">
-              <I18nText text={'Operator - DAG execution only'} />
-            </SelectItem>
-            <SelectItem value="viewer">
-              <I18nText text={'Viewer - Read-only access'} />
-            </SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-
-      <WorkspaceAccessEditor
-        value={value.workspaceAccess}
-        onChange={(next) =>
-          onChange({
-            ...value,
-            workspaceAccess: next,
-            role: next.all ? value.role : UserRole.viewer,
-          })
-        }
-        workspaces={appBarContext.workspaces ?? []}
-      />
-    </>
+    <NamespaceAccessEditor
+      value={value.namespaceAccess}
+      onChange={(namespaceAccess) => onChange({ ...value, namespaceAccess })}
+      namespaces={grantable}
+      roleDisabled={!isAdmin}
+    />
   );
 }
 

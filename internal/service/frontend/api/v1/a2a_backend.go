@@ -34,9 +34,8 @@ import (
 // stands in for.
 type a2aBackend struct {
 	api *API
-	// access is the caller's access to the API's namespace while namespaces are
-	// on, and nil otherwise.
-	access    *namespaceaccess.Access
+	// access is the caller's access to the API's namespace.
+	access    namespaceaccess.Access
 	admitting *a2aAdmissions
 }
 
@@ -88,14 +87,11 @@ func (m *a2aAdmissions) acquire(ctx context.Context, key string) (func(), error)
 	}
 }
 
-// scoped gives ctx the caller's access to the backend's namespace while
-// namespaces are on, as the REST routes do, so the role there decides the
-// checks below and audit entries name the namespace.
+// scoped gives ctx the caller's access to the backend's namespace, as the
+// REST routes do, so the role there decides the checks below and audit
+// entries name the namespace.
 func (b a2aBackend) scoped(ctx context.Context) context.Context {
-	if b.access == nil {
-		return ctx
-	}
-	return withAuditNamespace(withNamespaceScope(ctx, *b.access), b.access.Namespace)
+	return withAuditNamespace(withNamespaceScope(ctx, b.access), b.access.Namespace)
 }
 
 // a2aAdmissionWait bounds how long a replay waits for the request that is
@@ -121,11 +117,7 @@ func (b a2aBackend) Admit(ctx context.Context, entry a2apub.Entry, adm a2ainboun
 		return a2ainbound.ErrAgentNotFound
 	}
 	// Run IDs are scoped to a DAG of one namespace.
-	key := entry.Target.Name + "/" + adm.RunID
-	if b.access != nil {
-		key = b.access.Namespace.ID + "/" + key
-	}
-	release, err := b.admitting.acquire(ctx, key)
+	release, err := b.admitting.acquire(ctx, b.access.Namespace.ID+"/"+entry.Target.Name+"/"+adm.RunID)
 	if err != nil {
 		return err
 	}
@@ -169,7 +161,7 @@ func (b a2aBackend) enqueue(ctx context.Context, entry a2apub.Entry, dag *ir.DAG
 	if err := launchParamsError(adm.Params); err != nil {
 		return invalidParams(ctx, err)
 	}
-	profileName, err := a.runProfileForDAG(ctx, definitionName(entry.DAG), dagWorkspaceName(dag), nil)
+	profileName, err := a.runProfileForDAG(ctx, definitionName(entry.DAG), nil)
 	if err != nil {
 		return err
 	}
@@ -180,12 +172,8 @@ func (b a2aBackend) enqueue(ctx context.Context, entry a2apub.Entry, dag *ir.DAG
 	if err := a.checkDates(dag, profileName, slot); err != nil {
 		return invalidParams(ctx, err)
 	}
-	var namespaceID string
-	if b.access != nil {
-		namespaceID = b.access.Namespace.ID
-	}
 	contextID := cmp.Or(adm.ContextID, adm.RunID)
-	contextKey := a2ainbound.ContextKey(adm.Subject, namespaceID, entry.ID, contextID)
+	contextKey := a2ainbound.ContextKey(adm.Subject, b.access.Namespace.ID, entry.ID, contextID)
 	err = a.enqueuePreparedDAGRunIn(ctx, a.defaultRunQueue(), dag, adm.Params, adm.RunID,
 		ir.TriggerTypeA2A, profileName, false, nil, nil, slot,
 		func(req *intake.QueueRequest) {

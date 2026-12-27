@@ -20,17 +20,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
-const (
-	// globalConnectionWorkspace is how the API names
-	// secretpkg.GlobalWorkspace, which holds the connections of DAGs
-	// without a workspace label.
-	globalConnectionWorkspace = "global"
-	brokenConnectionReason    = "The connection's token state is missing or cannot be decoded or decrypted. Remove the connection and add it again."
-)
+const brokenConnectionReason = "The connection's token state is missing or cannot be decoded or decrypted. Remove the connection and add it again."
 
 var (
 	errConnectionsUnavailable = &Error{
@@ -88,19 +80,19 @@ func (a *API) ConnectionsEnabled() bool {
 	return a.config != nil && a.config.ConnectionsEnabled
 }
 
-// ListConnections lists the connections of one workspace. Those who may
-// list tools also see the stored catalog of each mcp connection.
+// ListConnections lists the connections of the API's namespace. Those who
+// may list tools also see the stored catalog of each mcp connection.
 func (a *API) ListConnections(ctx context.Context, request api.ListConnectionsRequestObject) (api.ListConnectionsResponseObject, error) {
-	ws, err := a.connectionWorkspace(ctx, request.Params.Workspace, auth.Role.IsSet)
+	namespace, err := a.connectionNamespaceFor(ctx, auth.Role.IsSet)
 	if err != nil {
 		return nil, err
 	}
-	role, _, err := a.effectiveRoleForWorkspace(ctx, ws)
+	role, _, err := a.effectiveRoleForWorkspace(ctx, namespace)
 	if err != nil {
 		return nil, err
 	}
 	listsTools := role.CanWrite() && a.toolCatalog != nil
-	conns, err := a.connectionStore.List(ctx, ws)
+	conns, err := a.connectionStore.List(ctx, namespace)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list connections: %w", err)
 	}
@@ -152,7 +144,7 @@ func (a *API) catalogSummary(ctx context.Context, conn *connection.Connection, g
 
 // CreateConnection creates a pending connection on an existing app.
 func (a *API) CreateConnection(ctx context.Context, request api.CreateConnectionRequestObject) (api.CreateConnectionResponseObject, error) {
-	ws, err := a.connectionWorkspace(ctx, request.Params.Workspace, auth.Role.CanManageAudit)
+	namespace, err := a.connectionNamespaceFor(ctx, auth.Role.CanManageAudit)
 	if err != nil {
 		return nil, err
 	}
@@ -161,13 +153,13 @@ func (a *API) CreateConnection(ctx context.Context, request api.CreateConnection
 		return nil, badConnectionRequest("Request body is required")
 	}
 	if connection.Provider(valueOf(body.Provider)).WorkloadIdentity() {
-		return a.createIdentity(ctx, ws, body)
+		return a.createIdentity(ctx, namespace, body)
 	}
 	if body.Identity != nil {
 		return nil, badConnectionRequest("identity is taken only with provider aws, gcp, azure, vault, or oidc")
 	}
 	if body.Grant != nil && *body.Grant == api.CreateConnectionRequestGrantStatic {
-		return a.createStatic(ctx, ws, body)
+		return a.createStatic(ctx, namespace, body)
 	}
 	if body.Token != nil || body.Headers != nil {
 		return nil, badConnectionRequest("token and headers are taken only with the grant static")
@@ -176,7 +168,7 @@ func (a *API) CreateConnection(ctx context.Context, request api.CreateConnection
 		if *body.Provider == api.CreateConnectionRequestProviderMcp {
 			return nil, badConnectionRequest("provider mcp is given only with the grant static; an OAuth mcp connection is created from resource")
 		}
-		return a.createModel(ctx, ws, body)
+		return a.createModel(ctx, namespace, body)
 	}
 	if hasModelFields(body) {
 		return nil, badConnectionRequest("preset, protocols, modelsUrl, allowedModels, and key are taken only with provider model")
@@ -194,21 +186,21 @@ func (a *API) CreateConnection(ctx context.Context, request api.CreateConnection
 	}
 	var mcp *connect.MCPClient
 	if body.Resource != nil {
-		// Discovery calls other servers, so it runs before the workspace
-		// lock is taken.
-		if mcp, err = a.mcpClient(ctx, ws, body, grant); err != nil {
+		// Discovery calls other servers, so it runs before the
+		// connection is stored.
+		if mcp, err = a.mcpClient(ctx, namespace, body, grant); err != nil {
 			return nil, err
 		}
 	}
-	created, err := a.createConnection(ctx, ws, body, grant, mcp)
+	created, err := a.createConnection(ctx, namespace, body, grant, mcp)
 	if err != nil {
 		a.discardMCPClient(ctx, mcp)
 		return nil, err
 	}
 	a.logAudit(ctx, audit.CategoryConnection, "connection_create", connectionAuditDetails(created))
 	if created.Grant == connection.GrantClientCredentials {
-		// The fetch runs after the workspace lock is released, so a slow
-		// token endpoint holds up no other write. A failed fetch leaves the
+		// The fetch runs after the connection is stored, so a slow token
+		// endpoint holds up no other write. A failed fetch leaves the
 		// connection pending with its error, which the response shows.
 		a.auditTokenFetch(ctx, created, a.connectEngine.Fetch(ctx, created))
 	}
@@ -220,9 +212,9 @@ func (a *API) CreateConnection(ctx context.Context, request api.CreateConnection
 }
 
 // mcpClient returns the client and resource of the mcp connection that
-// body asks for in ws: the app it names, or one that discovery picks or
-// registers. A client registered for it is audited.
-func (a *API) mcpClient(ctx context.Context, ws string, body *api.CreateConnectionRequest, grant connection.Grant) (*connect.MCPClient, error) {
+// body asks for in namespace: the app it names, or one that discovery picks
+// or registers. A client registered for it is audited.
+func (a *API) mcpClient(ctx context.Context, namespace string, body *api.CreateConnectionRequest, grant connection.Grant) (*connect.MCPClient, error) {
 	if grant != connection.GrantAuthorizationCode {
 		return nil, badConnectionRequest(fmt.Sprintf("An mcp connection uses the %s grant", connection.GrantAuthorizationCode))
 	}
@@ -230,7 +222,7 @@ func (a *API) mcpClient(ctx context.Context, ws string, body *api.CreateConnecti
 		return nil, badConnectionRequest("client picks the client that discovery finds, so it is not taken with app")
 	}
 	// A taken or invalid name fails before a client is registered for it.
-	key := connection.Key{Workspace: ws, Name: body.Name}
+	key := connection.Key{Namespace: namespace, Name: body.Name}
 	if err := key.Validate(); err != nil {
 		return nil, badConnectionRequest(err.Error())
 	}
@@ -286,27 +278,19 @@ func errConnectionExists(name string) *Error {
 	return &Error{
 		HTTPStatus: http.StatusConflict,
 		Code:       api.ErrorCodeAlreadyExists,
-		Message:    fmt.Sprintf("Connection %q already exists in this workspace", name),
+		Message:    fmt.Sprintf("Connection %q already exists in this namespace", name),
 	}
 }
 
-// createConnection stores the connection that body describes in ws, on the
-// client of mcp when it is set. Workspace deletes and renames hold the
-// write lock while they check for connections, so none runs between the
-// workspace check and the create; once created, the connection is what
-// they find.
-func (a *API) createConnection(ctx context.Context, ws string, body *api.CreateConnectionRequest, grant connection.Grant, mcp *connect.MCPClient) (*connection.Connection, error) {
-	a.workspaceWikiMu.RLock()
-	defer a.workspaceWikiMu.RUnlock()
-	if err := a.requireWorkspaceExists(ctx, ws); err != nil {
-		return nil, err
-	}
+// createConnection stores the connection that body describes in namespace,
+// on the client of mcp when it is set.
+func (a *API) createConnection(ctx context.Context, namespace string, body *api.CreateConnectionRequest, grant connection.Grant, mcp *connect.MCPClient) (*connection.Connection, error) {
 	app, err := a.connectionApp(ctx, body, grant, mcp)
 	if err != nil {
 		return nil, err
 	}
 	conn := &connection.Connection{
-		Workspace:        ws,
+		Namespace:        namespace,
 		Name:             body.Name,
 		Provider:         app.Provider,
 		App:              app.ID,
@@ -374,7 +358,7 @@ func (a *API) connectionApp(ctx context.Context, body *api.CreateConnectionReque
 
 // GetConnection returns one connection.
 func (a *API) GetConnection(ctx context.Context, request api.GetConnectionRequestObject) (api.GetConnectionResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.IsSet)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.IsSet)
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +374,7 @@ func (a *API) GetConnection(ctx context.Context, request api.GetConnectionReques
 // replace its token with one fetched for them. A failed fetch leaves no
 // token and does not fail the update.
 func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnectionRequestObject) (api.UpdateConnectionResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanManageAudit)
 	if err != nil {
 		return nil, err
 	}
@@ -495,7 +479,7 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 // FetchConnectionToken reconnects a client_credentials connection: it
 // fetches a new token with the client's credentials.
 func (a *API) FetchConnectionToken(ctx context.Context, request api.FetchConnectionTokenRequestObject) (api.FetchConnectionTokenResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanManageAudit)
 	if err != nil {
 		return nil, err
 	}
@@ -537,7 +521,7 @@ func (a *API) auditTokenFetch(ctx context.Context, conn *connection.Connection, 
 // DeleteConnection removes a connection and revokes its refresh token as
 // the connect engine decides.
 func (a *API) DeleteConnection(ctx context.Context, request api.DeleteConnectionRequestObject) (api.DeleteConnectionResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanManageAudit)
 	if err != nil {
 		return nil, err
 	}
@@ -567,7 +551,7 @@ func (a *API) removeConnection(ctx context.Context, conn *connection.Connection)
 // the connect engine reports, to the audit log. The entry holds no token.
 func (a *API) AuditRevocation(ctx context.Context, r connect.Revocation) {
 	details := map[string]any{
-		"workspace": connectionWorkspaceToAPI(r.Connection.Workspace),
+		"namespace": r.Connection.Namespace,
 		"name":      r.Connection.Name,
 		"id":        r.ConnectionID,
 		"app":       r.App,
@@ -580,88 +564,26 @@ func (a *API) AuditRevocation(ctx context.Context, r connect.Revocation) {
 	a.logAudit(ctx, audit.CategoryConnection, "connection_token_revoke", details)
 }
 
-// requireNoConnections refuses to delete or rename workspaceName while it
-// owns connections. Either would orphan them, and a workspace created later
-// under the old name would inherit them.
-func (a *API) requireNoConnections(ctx context.Context, workspaceName string) error {
-	// While namespaces are on, a workspace owns no connection.
-	if a.connectionNamespace() != "" {
-		return nil
-	}
-	store := a.connectionStore
-	if store == nil && a.storedConnections != nil {
-		var err error
-		if store, err = a.storedConnections(); err != nil {
-			return fmt.Errorf("failed to open the stored connections: %w", err)
-		}
-	}
-	if store == nil {
-		return nil
-	}
-	conns, err := store.List(ctx, workspaceName)
-	if err != nil {
-		return fmt.Errorf("failed to list the workspace's connections: %w", err)
-	}
-	if len(conns) == 0 {
-		return nil
-	}
-	names := make([]string, len(conns))
-	for i, conn := range conns {
-		names[i] = conn.Name
-	}
-	return &Error{
-		HTTPStatus: http.StatusConflict,
-		Code:       api.ErrorCodeConflict,
-		Message:    fmt.Sprintf("Workspace %q owns connections %s. Remove them first", workspaceName, strings.Join(names, ", ")),
-	}
-}
-
-// requireWorkspaceExists refuses a connection in a workspace that does not
-// exist, which a workspace created later under that name would inherit.
-func (a *API) requireWorkspaceExists(ctx context.Context, workspaceName string) error {
-	if workspaceName == secretpkg.GlobalWorkspace || a.workspaceStore == nil || a.connectionNamespace() != "" {
-		return nil
-	}
-	_, err := a.workspaceStore.GetByName(ctx, workspaceName)
-	if errors.Is(err, workspace.ErrWorkspaceNotFound) {
-		return &Error{
-			HTTPStatus: http.StatusNotFound,
-			Code:       api.ErrorCodeNotFound,
-			Message:    fmt.Sprintf("Workspace %q not found", workspaceName),
-		}
-	}
-	if err != nil {
-		return fmt.Errorf("failed to read workspace: %w", err)
-	}
-	return nil
-}
-
-// connectionWorkspace returns the owner of the connections that raw names,
-// once the caller is found to have a role there that allowed accepts: the
-// workspace raw names, or, while namespaces are on, the namespace the API
-// serves, whose connections take no workspace. A caller without access to
-// the owner finds no connection.
-func (a *API) connectionWorkspace(ctx context.Context, raw *string, allowed func(auth.Role) bool) (string, error) {
+// connectionNamespaceFor returns the namespace whose connections the API
+// serves, once the caller is found to have a role there that allowed
+// accepts. A caller without access to the namespace finds no connection.
+func (a *API) connectionNamespaceFor(ctx context.Context, allowed func(auth.Role) bool) (string, error) {
 	if a.connectionStore == nil || a.connectEngine == nil {
 		return "", errConnectionsUnavailable
 	}
-	return a.connectionOwner(ctx, raw, allowed)
+	return a.connectionOwner(ctx, allowed)
 }
 
-// connectionOwner returns what connectionWorkspace does, also while
+// connectionOwner returns what connectionNamespaceFor does, also while
 // connections are off, for a caller that reads none.
-func (a *API) connectionOwner(ctx context.Context, raw *string, allowed func(auth.Role) bool) (string, error) {
-	ws, err := parseConnectionWorkspace(raw)
-	if err != nil {
-		return "", err
+func (a *API) connectionOwner(ctx context.Context, allowed func(auth.Role) bool) (string, error) {
+	namespace := a.connectionNamespace()
+	// The empty namespace is the notification connection's, which has paths
+	// of its own.
+	if namespace == "" {
+		return "", errConnectionNotFound
 	}
-	if namespace := a.connectionNamespace(); namespace != "" {
-		if ws != secretpkg.GlobalWorkspace {
-			return "", badConnectionRequest("a namespace's connection takes no workspace")
-		}
-		ws = namespace
-	}
-	role, ok, err := a.effectiveRoleForWorkspace(ctx, ws)
+	role, ok, err := a.effectiveRoleForWorkspace(ctx, namespace)
 	if err != nil {
 		return "", err
 	}
@@ -671,15 +593,15 @@ func (a *API) connectionOwner(ctx context.Context, raw *string, allowed func(aut
 	if !allowed(role) {
 		return "", errInsufficientPermissions
 	}
-	return ws, nil
+	return namespace, nil
 }
 
-func (a *API) getConnection(ctx context.Context, name string, rawWorkspace *string, allowed func(auth.Role) bool) (*connection.Connection, error) {
-	ws, err := a.connectionWorkspace(ctx, rawWorkspace, allowed)
+func (a *API) getConnection(ctx context.Context, name string, allowed func(auth.Role) bool) (*connection.Connection, error) {
+	namespace, err := a.connectionNamespaceFor(ctx, allowed)
 	if err != nil {
 		return nil, err
 	}
-	conn, err := a.connectionStore.Get(ctx, connection.Key{Workspace: ws, Name: name})
+	conn, err := a.connectionStore.Get(ctx, connection.Key{Namespace: namespace, Name: name})
 	if errors.Is(err, connection.ErrNotFound) {
 		return nil, errConnectionNotFound
 	}
@@ -707,16 +629,11 @@ func (a *API) connectionResponseState(ctx context.Context, conn *connection.Conn
 		state = nil
 	}
 	resp := toConnectionResponse(conn, state)
-	if conn.Workspace != "" && conn.Workspace == a.connectionNamespace() {
-		resp.Workspace = globalConnectionWorkspace
-	}
 	a.setIdentityClaims(ctx, &resp, conn)
 	return resp, state, nil
 }
 
-// connectionNamespace returns the namespace whose connections the API serves
-// while namespaces are on, or "" while they are off, when workspaces own
-// connections.
+// connectionNamespace returns the namespace whose connections the API serves.
 func (a *API) connectionNamespace() string {
 	return a.dagRunMgr.Namespace()
 }
@@ -752,7 +669,7 @@ func storedTokenState(ctx context.Context, store connection.Store, conn *connect
 func toConnectionResponse(conn *connection.Connection, state *connection.TokenState) api.Connection {
 	resp := api.Connection{
 		Name:             conn.Name,
-		Workspace:        connectionWorkspaceToAPI(conn.Workspace),
+		Namespace:        conn.Namespace,
 		Provider:         api.ConnectionProviderName(conn.Provider),
 		App:              conn.App,
 		Grant:            api.ConnectionGrant(conn.Grant),
@@ -801,26 +718,6 @@ func toConnectionResponse(conn *connection.Connection, state *connection.TokenSt
 		resp.StatusReason = new(fmt.Sprintf("shared key %q: %s", shared.Name, shared.StatusReason))
 	}
 	return resp
-}
-
-// parseConnectionWorkspace returns the workspace that raw names. One that no
-// run can be in is refused: no run could use its connections.
-func parseConnectionWorkspace(raw *string) (string, error) {
-	name := strings.TrimSpace(valueOf(raw))
-	if name == "" || name == globalConnectionWorkspace {
-		return secretpkg.GlobalWorkspace, nil
-	}
-	if err := workspace.ValidateRunWorkspace(name); err != nil {
-		return "", badConnectionRequest(err.Error())
-	}
-	return name, nil
-}
-
-func connectionWorkspaceToAPI(name string) string {
-	if name == secretpkg.GlobalWorkspace {
-		return globalConnectionWorkspace
-	}
-	return name
 }
 
 // connectableApp refuses an app that a new connection of grant cannot use.
@@ -946,7 +843,7 @@ func connectionAuditDetails(conn *connection.Connection) map[string]any {
 		services[i] = svc.Name + ":" + string(svc.Access)
 	}
 	details := map[string]any{
-		"workspace":          connectionWorkspaceToAPI(conn.Workspace),
+		"namespace":          conn.Namespace,
 		"name":               conn.Name,
 		"id":                 conn.ID,
 		"provider":           string(conn.Provider),

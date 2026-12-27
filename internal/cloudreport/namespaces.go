@@ -8,11 +8,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 )
 
-// namespacesProtocolVersion is the report protocol of a server with namespaces,
-// whose runs name their namespace. Protocol 3 named it project.
-const namespacesProtocolVersion = 4
-
-// Namespace is a namespace as reports read it while namespaces are on.
+// Namespace is a namespace as reports read it.
 type Namespace struct {
 	ID          string
 	Name        string
@@ -48,10 +44,8 @@ type reportedNamespace struct {
 	DisplayName string `json:"display_name"`
 }
 
-// eventSource is an event store whose runs reports carry: the server's
-// while namespaces are off, or one namespace's.
+// eventSource is the event store of a namespace whose runs reports carry.
 type eventSource struct {
-	// namespace is zero while namespaces are off.
 	namespace reportedNamespace
 	// reader is nil while the store cannot be read.
 	reader   eventstore.DAGRunReader

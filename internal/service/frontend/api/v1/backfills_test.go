@@ -65,7 +65,7 @@ steps:
 	id := submitted.Backfill.Id
 	// The scheduler finds the DAG's file from the record, so the record
 	// names the file, not the name in the URL.
-	record, err := filebackfill.New(filebackfill.Dir(server.Config.Paths.DataDir)).Get(context.Background(), id)
+	record, err := filebackfill.New(filebackfill.Dir(server.NamespacePaths.OtherStateDir)).Get(context.Background(), id)
 	require.NoError(t, err)
 	assert.FileExists(t, record.DAGFile)
 	assert.Equal(t, api.BackfillStatusWaitingForScheduler, submitted.Backfill.Status)
@@ -129,7 +129,7 @@ func TestListDAGRunsOfABackfill(t *testing.T) {
 	now := time.Now()
 	// Run directories name their creation to the second.
 	submitted := now.Add(-48 * time.Hour).Truncate(time.Second).Add(500 * time.Millisecond)
-	store := filebackfill.New(filebackfill.Dir(server.Config.Paths.DataDir))
+	store := filebackfill.New(filebackfill.Dir(server.NamespacePaths.OtherStateDir))
 	slots := []backfill.RecordSlot{
 		{At: time.Date(2025, 10, 1, 2, 0, 0, 0, time.UTC)},
 		{At: time.Date(2025, 10, 2, 2, 0, 0, 0, time.UTC)},
@@ -586,7 +586,7 @@ steps:
 	}).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &submitted)
 	require.NotNil(t, submitted.Backfill)
 	require.Len(t, submitted.Plan.Slots, 1)
-	record, err := filebackfill.New(filebackfill.Dir(server.Config.Paths.DataDir)).Get(context.Background(), submitted.Backfill.Id)
+	record, err := filebackfill.New(filebackfill.Dir(server.NamespacePaths.OtherStateDir)).Get(context.Background(), submitted.Backfill.Id)
 	require.NoError(t, err)
 	assert.Equal(t, "prod", record.Options.Profile)
 

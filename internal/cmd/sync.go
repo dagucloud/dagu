@@ -763,14 +763,14 @@ func syncConnectionTokens(ctx *Context) (gitsync.TokenSource, error) {
 	if err != nil {
 		return nil, err
 	}
-	return gitsync.ConnectionTokens(conns, tokens, gitsync.DefaultConnectionOwner(ctx.Config)), nil
+	return gitsync.ConnectionTokens(conns, tokens, namespace.DefaultName), nil
 }
 
 // newSyncService creates a new GitSync service from the context configuration.
 // It serves the default namespace only, and refuses a command that addresses
 // another one.
 func newSyncService(ctx *Context) (gitsync.Service, error) {
-	if ctx.Config.NamespacesEnabled && !strings.EqualFold(ctx.namespace.Name, namespace.DefaultName) {
+	if !strings.EqualFold(ctx.namespace.Name, namespace.DefaultName) {
 		return nil, fmt.Errorf("dagu sync works on the default namespace only, and this command addresses %q: use that namespace's Git sync page, or pass --%s %s",
 			ctx.namespace.Name, namespaceFlag.name, namespace.DefaultName)
 	}
@@ -808,13 +808,11 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 		}
 		opts = append(opts, gitsync.WithTokenSource(tokens))
 	}
-	if ctx.Config.NamespacesEnabled {
-		excluded, err := namespaceSyncExclusions(ctx, syncCfg)
-		if err != nil {
-			return nil, err
-		}
-		opts = append(opts, gitsync.WithExcludedPaths(func(*gitsync.Config) ([]string, error) { return excluded, nil }))
+	excluded, err := namespaceSyncExclusions(ctx, syncCfg)
+	if err != nil {
+		return nil, err
 	}
+	opts = append(opts, gitsync.WithExcludedPaths(func(*gitsync.Config) ([]string, error) { return excluded, nil }))
 	return gitsync.NewService(syncCfg, ctx.Config.Paths.DAGsDir, ctx.Config.Paths.WikiDir, ctx.Config.Paths.CalendarsDir, ctx.Config.Paths.DataDir, opts...), nil
 }
 

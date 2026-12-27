@@ -265,7 +265,7 @@ Lists, such as `runs` and `dags`, cannot be watched.
 
 ## Namespaces
 
-While `experimental_namespaces` is on, the [rules of Spec 020](020-mcp-server.md#namespaces) hold here too:
+The [rules of Spec 020](020-mcp-server.md#namespaces) hold here too:
 
 - The field `namespace`, or the parameter `namespace` of a URI, names the [namespace](102-namespaces.md) of the DAG or
   the run. The result repeats it as `namespace`.

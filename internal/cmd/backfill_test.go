@@ -99,7 +99,7 @@ steps:
 	item, err := dagsettings.New(dagsettings.UpdateInput{DAGName: dag.Name, Profile: "prod"}, time.Now())
 	require.NoError(t, err)
 	require.NoError(t, settings.Upsert(ctx, item))
-	resolved, err := dagsettings.ResolveProfile(ctx, settings, profiles, dag.Name, "")
+	resolved, err := dagsettings.ResolveProfile(ctx, settings, profiles, dag.Name)
 	require.NoError(t, err)
 	require.Equal(t, "prod", resolved)
 

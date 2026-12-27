@@ -31,7 +31,7 @@ import (
 
 // setApartDirName holds the state of each namespace beside the others in a
 // path set apart, and beside a link's target.
-const setApartDirName = ".namespaces"
+const setApartDirName = "namespaces"
 
 // attentionItem is one item that needs attention.
 type attentionItem struct {

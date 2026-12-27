@@ -107,7 +107,7 @@ func watchToolInputSchema() json.RawMessage {
 }
 
 func (svc *Service) watchTool(ctx context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
-	input, inputErr := parseWatchToolInput(req.Params.Arguments, svc.namespacesEnabled())
+	input, inputErr := parseWatchToolInput(req.Params.Arguments)
 	if inputErr != nil {
 		return readErrorResult(inputErr), nil
 	}
@@ -129,7 +129,7 @@ func (svc *Service) watchTool(ctx context.Context, req *mcpsdk.CallToolRequest) 
 // parseWatchToolInput parses the watch tool's arguments: since and
 // waitTimeoutSeconds, and the fields of the read to watch, which parse as
 // dagu_read parses them.
-func parseWatchToolInput(raw json.RawMessage, namespaces bool) (watchInput, *readToolError) {
+func parseWatchToolInput(raw json.RawMessage) (watchInput, *readToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
@@ -137,10 +137,8 @@ func parseWatchToolInput(raw json.RawMessage, namespaces bool) (watchInput, *rea
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return watchInput{}, invalidToolInput("Tool input must be a JSON object.", "")
 	}
-	if namespaces {
-		if msg := aliasLegacyNamespace(fields); msg != "" {
-			return watchInput{}, invalidToolInput(msg, fieldNamespace)
-		}
+	if msg := aliasLegacyNamespace(fields); msg != "" {
+		return watchInput{}, invalidToolInput(msg, fieldNamespace)
 	}
 
 	input := watchInput{timeout: watchDefaultTimeoutSeconds * time.Second}
@@ -182,7 +180,7 @@ func parseWatchToolInput(raw json.RawMessage, namespaces bool) (watchInput, *rea
 	if err != nil {
 		return watchInput{}, invalidToolInput("Tool input must be a JSON object.", "")
 	}
-	read, readErr := parseReadToolInput(rawRead, namespaces)
+	read, readErr := parseReadToolInput(rawRead)
 	if readErr != nil {
 		return watchInput{}, readErr
 	}

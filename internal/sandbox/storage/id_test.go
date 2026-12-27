@@ -33,7 +33,7 @@ func TestHostID(t *testing.T) {
 	for _, id := range ids {
 		assert.Equal(t, ids[0], id)
 	}
-	again, err := storage.Host{Dir: shared.Dir, Namespaces: true}.ID()
+	again, err := storage.Host{Dir: shared.Dir}.ID()
 	require.NoError(t, err)
 	assert.Equal(t, ids[0], again)
 

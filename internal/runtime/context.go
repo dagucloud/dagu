@@ -141,8 +141,6 @@ var (
 	WithConversations = runctx.WithConversations
 	// WithAttemptLiveness sets what tells whether an attempt still runs.
 	WithAttemptLiveness = runctx.WithAttemptLiveness
-	// WithRunStatuses sets what reads the status of the root DAG-run.
-	WithRunStatuses = runctx.WithRunStatuses
 	// WithMaterializationStore sets the build materialization store.
 	WithMaterializationStore = runctx.WithMaterializationStore
 	// WithNodeSelector sets where steps with nodes find their nodes.

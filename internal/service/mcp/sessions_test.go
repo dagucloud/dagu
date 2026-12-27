@@ -102,12 +102,15 @@ func TestSubscribeNeedsRunAccess(t *testing.T) {
 	registerResources(svc.server, svc)
 	handler := newHTTPHandler(svc.server, sseHeartbeatInterval, sessionIdleTimeout)
 
-	// connect returns a client of a user with access to workspace alone, and
-	// the notices that it gets.
-	connect := func(t *testing.T, ctx context.Context, version, workspace string) (*mcpsdk.ClientSession, <-chan string) {
-		user := &auth.User{ID: workspace, Role: auth.RoleNone, AuthProvider: auth.AuthProviderCloud, WorkspaceAccess: &auth.WorkspaceAccess{
-			Grants: []auth.WorkspaceGrant{{Workspace: workspace, Role: auth.RoleViewer}},
-		}}
+	// insider sees every namespace, and stranger only one other than that of
+	// the run.
+	insider := &auth.User{ID: "insider", Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud}
+	stranger := &auth.User{
+		ID: "stranger", Role: auth.RoleNone, AuthProvider: auth.AuthProviderCloud,
+		NamespaceGrants: []auth.NamespaceGrant{{NamespaceID: "sales", Role: auth.RoleViewer}},
+	}
+	// connect returns a client of user, and the notices that it gets.
+	connect := func(t *testing.T, ctx context.Context, version string, user *auth.User) (*mcpsdk.ClientSession, <-chan string) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			handler.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), user)))
 		}))
@@ -121,8 +124,8 @@ func TestSubscribeNeedsRunAccess(t *testing.T) {
 		t.Run(version, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
 			defer cancel()
-			member, memberNotices := connect(t, ctx, version, "ops")
-			outsider, outsiderNotices := connect(t, ctx, version, "sales")
+			member, memberNotices := connect(t, ctx, version, insider)
+			outsider, outsiderNotices := connect(t, ctx, version, stranger)
 
 			_, err := outsider.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: hidden})
 			require.Error(t, err)
@@ -159,8 +162,8 @@ func TestSubscribeNeedsRunAccess(t *testing.T) {
 	}
 }
 
-// newRunAPI returns an API whose only run is a run of the DAG name in the
-// workspace ops with status.
+// newRunAPI returns an API of the default namespace whose only run is a run
+// of the DAG name with status.
 func newRunAPI(t *testing.T, name, dagRunID string, status ir.Status) *frontendapi.API {
 	t.Helper()
 
@@ -170,11 +173,11 @@ func newRunAPI(t *testing.T, name, dagRunID string, status ir.Status) *frontenda
 	require.NoError(t, attempt.Open(t.Context()))
 	ref := ir.NewDAGRunRef(name, dagRunID)
 	require.NoError(t, attempt.Write(t.Context(), ir.DAGRunStatus{
-		Name: name, DAGRunID: dagRunID, Root: ref, AttemptID: attempt.ID(), Status: status, Labels: []string{"workspace=ops"},
+		Name: name, DAGRunID: dagRunID, Root: ref, AttemptID: attempt.ID(), Status: status,
 	}))
 	require.NoError(t, attempt.Close(t.Context()))
 	cfg := &config.Config{}
-	return frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil)
+	return frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil, withDefaultNamespace(t))
 }
 
 const initializeBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"` + sessionRevision +

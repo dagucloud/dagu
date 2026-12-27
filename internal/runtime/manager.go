@@ -132,7 +132,7 @@ type Manager struct {
 	nowFunc              func() time.Time
 	latestAttemptOptions persis.DAGRunLatestAttemptOptions
 	// namespace names the namespace whose runs the Manager handles. It is
-	// empty while namespaces are off.
+	// empty without WithManagerNamespace.
 	namespace string
 	// namespaceID is the ID of the namespace, or empty for the default one.
 	namespaceID string

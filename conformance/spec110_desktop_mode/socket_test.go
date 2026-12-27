@@ -44,6 +44,7 @@ func TestLocalSocketServes(t *testing.T) {
 			t.Parallel()
 			install := newDesktopInstall(t)
 			p := install.writeServerProfile(t)
+			install.launch(t)
 			run := filepath.Join(install.folder, runtimeFolder)
 			require.NoError(t, fileutil.MkdirPrivate(run))
 			socket := filepath.Join(run, p.key(t)+".sock")
@@ -76,6 +77,7 @@ func TestLocalSocketActsAsCredential(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
+	install.launch(t)
 	port := harness.FreePort(t)
 	server := install.startSocketServer(t, "start-all", port,
 		"DAGU_AUTH_MODE=builtin",
@@ -133,6 +135,7 @@ func TestSocketServerTakesProfileLock(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	install.writeServerProfile(t)
+	install.launch(t)
 	first := install.startSocketServer(t, "start-all", harness.FreePort(t))
 	waitForOutput(t, first, serverListening)
 
@@ -149,7 +152,10 @@ func TestLocalSocketUnavailable(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	install.useFolder(t, filepath.Join(shortTempDir(t), strings.Repeat("d", 110)))
-	install.writeServerProfile(t)
+	p := install.writeServerProfile(t)
+	// Dagu Desktop does not run a profile whose socket path is too long, so
+	// a process outside desktop mode migrates its data folder.
+	harness.NewRunner(t).RunWithEnv([]string{"DAGU_DATA_DIR=" + p.dataDir}, "history").ExpectExitCode(0)
 	port := harness.FreePort(t)
 
 	server := install.startSocketServer(t, "start-all", port)

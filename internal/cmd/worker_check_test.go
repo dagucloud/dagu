@@ -6,6 +6,7 @@ package cmd_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"google.golang.org/grpc/health/grpc_health_v1"
 
 	"github.com/dagucloud/dagu/v2/internal/cmd"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -184,12 +186,23 @@ func registerCoordinator(t *testing.T, home, addr string) {
 	t.Cleanup(func() { registry.Unregister(context.Background()) })
 }
 
+// noOtherNamespaces is the namespace source of a coordinator whose registry
+// holds only the default namespace. A worker takes tasks only from a
+// coordinator that serves namespaces.
+type noOtherNamespaces struct{}
+
+func (noOtherNamespaces) Stores(context.Context, dispatch.NamespaceScope) (*coordinator.NamespaceStores, error) {
+	return nil, errors.New("no namespace other than the default one is registered")
+}
+
+func (noOtherNamespaces) Namespaces() []dispatch.NamespaceScope { return nil }
+
 // startCheckCoordinator starts a coordinator on h2c that serves the health
 // service and the worker list, and returns its address.
 func startCheckCoordinator(t *testing.T) string {
 	t.Helper()
 	server := grpc.NewServer()
-	coordinatorv1.RegisterCoordinatorServiceServer(server, coordinator.NewHandler(coordinator.HandlerConfig{}))
+	coordinatorv1.RegisterCoordinatorServiceServer(server, coordinator.NewHandler(coordinator.HandlerConfig{Namespaces: noOtherNamespaces{}}))
 	healthServer := health.NewServer()
 	healthServer.SetServingStatus("", grpc_health_v1.HealthCheckResponse_SERVING)
 	grpc_health_v1.RegisterHealthServer(server, healthServer)

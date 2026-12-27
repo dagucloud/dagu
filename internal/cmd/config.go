@@ -7,9 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/spf13/cobra"
 )
 
@@ -87,8 +90,29 @@ func runConfig(ctx *Context, _ []string) error {
 	return renderSettingsTable(out, settings)
 }
 
+// renderConfigPaths prints the server's paths and those of the namespace the
+// command addresses.
 func renderConfigPaths(ctx *Context) error {
-	paths := ctx.Config.Paths
+	cfg := ctx.Config
+	paths := cfg.Paths
+	addressed, err := addressedNamespace(ctx, ctx.Command, cfg, file.NewServerStores(cfg).DAGOwners())
+	if err != nil {
+		return err
+	}
+	state, err := cfg.NamespacePaths(addressed.Name)
+	if err != nil {
+		return err
+	}
+	baseConfig, err := cfg.NamespaceBaseConfig(addressed.Name)
+	if err != nil {
+		return err
+	}
+	wikiDir := paths.WikiDir
+	if !strings.EqualFold(addressed.Name, namespace.DefaultName) {
+		if wikiDir, _, err = file.NamespaceWikiDir(cfg, addressed); err != nil {
+			return err
+		}
+	}
 
 	w := tabwriter.NewWriter(ctx.Command.OutOrStdout(), 0, 0, 3, ' ', 0)
 
@@ -97,18 +121,21 @@ func renderConfigPaths(ctx *Context) error {
 		value string
 	}{
 		{"Config file", paths.ConfigFileUsed},
-		{"Base config", paths.BaseConfig},
-		{"DAGs directory", paths.DAGsDir},
-		{"Wiki directory", paths.WikiDir},
-		{"DAG runs", paths.DAGRunsDir},
-		{"DAG-run work directory", paths.DAGRunWorkDir},
+		{"Namespace", addressed.Name},
+		{"Base config", baseConfig},
+		{"DAGs directory", state.DAGsDir},
+		{"Namespaces directory", paths.NamespacesDir},
+		{"Library", paths.AltDAGsDir},
+		{"Wiki directory", wikiDir},
+		{"DAG runs", state.DAGRunsDir},
+		{"DAG-run work directory", state.DAGRunWorkDir},
 		{"Data directory", paths.DataDir},
 		{"Tools directory", paths.ToolsDir},
-		{"Log directory", paths.LogDir},
+		{"Log directory", state.LogDir},
 		{"Admin logs", paths.AdminLogsDir},
-		{"Suspend flags", paths.SuspendFlagsDir},
-		{"Queue", paths.QueueDir},
-		{"Processes", paths.ProcDir},
+		{"Suspend flags", state.SuspendFlagsDir},
+		{"Queue", state.QueueDir},
+		{"Processes", state.ProcDir},
 		{"Service registry", paths.ServiceRegistryDir},
 		{"Executable", paths.Executable},
 	}

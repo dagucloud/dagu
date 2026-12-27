@@ -54,7 +54,7 @@ func TestMakeFull(t *testing.T) {
 
 	_, err := askTestLease(o.cfg.Dir, imageSettings(img), lim, io.Discard)
 	require.ErrorContains(t, err, "and sandbox.max_disk is 50MiB")
-	require.ErrorContains(t, err, `The named sandboxes of this namespace that no step or shell uses are idle (100MiB). Delete one on the page Sandboxes of the UI, or with "dagu sandbox rm idle"`)
+	require.ErrorContains(t, err, `The named sandboxes of this namespace that no step or shell uses are idle (100MiB). Delete one on the page Sandboxes of the UI, or with "dagu sandbox rm --namespace default idle"`)
 	require.ErrorIs(t, o.box.Exists(), storage.ErrNotFound, "no sandbox was made")
 	assert.DirExists(t, idle)
 }

@@ -17,32 +17,22 @@ import (
 
 // apiKeyManager is the caller of an API key route and the keys it manages.
 //
-// An admin manages every key. While namespaces are on, a manager of a namespace
-// also manages each key whose only roles are grants on namespaces in which the
-// caller is manager, up to the manager role, and that is a service account
-// or owned by the caller. A key with a server-wide role, a workspace grant,
-// or another user as owner needs an admin.
+// An admin manages every key. A manager of a namespace also manages each key
+// whose only roles are grants on namespaces in which the caller is manager,
+// up to the manager role, and that is a service account or owned by the
+// caller. A key with a server-wide role, a workspace grant, or another user
+// as owner needs an admin.
 type apiKeyManager struct {
-	// user is the caller while namespaces are on and roles apply to it.
+	// user is the caller while roles apply to it.
 	user  *auth.User
 	admin bool
-	// namespacesOn reports that the API surface of namespaces is on.
-	namespacesOn bool
 	// namespaces holds the namespaces the caller can see, by ID.
 	namespaces map[string]namespaceaccess.Access
 }
 
-// apiKeyManager returns what the caller of an API key route manages. While
-// namespaces are off, the caller must be an admin, as before namespaces.
+// apiKeyManager returns what the caller of an API key route manages.
 func (a *API) apiKeyManager(ctx context.Context) (*apiKeyManager, error) {
-	if a.namespaceAccess == nil {
-		if err := a.requireAdmin(ctx); err != nil {
-			return nil, err
-		}
-		return &apiKeyManager{admin: true}, nil
-	}
-
-	manager := &apiKeyManager{namespacesOn: true}
+	manager := &apiKeyManager{}
 	checkedUser, err := a.namespaceCaller(ctx)
 	if err != nil {
 		return nil, err
@@ -183,7 +173,7 @@ func keepFallback(grants, current []auth.NamespaceGrant) {
 // namespace delete holds while it removes the namespace's grants, so a grant
 // written after that removal cannot outlive the namespace.
 func (a *API) refuseGrantsOnDeleting(ctx context.Context, grants []auth.NamespaceGrant) error {
-	if len(grants) == 0 || a.namespaceAccess == nil {
+	if len(grants) == 0 {
 		return nil
 	}
 	registered, err := a.namespaceAccess.List(ctx, &auth.User{Role: auth.RoleAdmin})
@@ -205,14 +195,13 @@ func (a *API) refuseGrantsOnDeleting(ctx context.Context, grants []auth.Namespac
 }
 
 // toAPIKey converts key, naming each namespace of its grants that the caller
-// can see. Grants are left out while namespaces are off.
+// can see.
 func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 	apiKey := toAPIKey(key)
 	apiKey.NamespaceGrants = m.namedGrants(key.NamespaceGrants)
 	if access := key.EffectiveAccess; access != nil {
 		apiKey.EffectiveAccess = &api.APIKeyAccess{
-			Role:            api.UserRole(access.Role),
-			WorkspaceAccess: toAPIWorkspaceAccess(access.WorkspaceAccess),
+			Role:            apiServerRole(access.Role, access.WorkspaceAccess),
 			NamespaceGrants: m.namedGrants(access.NamespaceGrants),
 		}
 	}
@@ -220,9 +209,9 @@ func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 }
 
 // namedGrants names the namespace of each of grants that the caller can see.
-// It returns nil while namespaces are off or when there are no grants.
+// It returns nil when there are no grants.
 func (m *apiKeyManager) namedGrants(namespaceGrants []auth.NamespaceGrant) *api.NamespaceGrants {
-	if m == nil || !m.namespacesOn || len(namespaceGrants) == 0 {
+	if len(namespaceGrants) == 0 {
 		return nil
 	}
 	grants := make(api.NamespaceGrants, 0, len(namespaceGrants))
@@ -234,19 +223,55 @@ func (m *apiKeyManager) namedGrants(namespaceGrants []auth.NamespaceGrant) *api.
 	return &grants
 }
 
-// parseAPIKeyWorkspaceAccess parses the workspace access of a key. A key
-// with namespace grants may be limited to no workspace, which leaves it no
-// server-wide role; the auth service checks the rest of that case.
-func (a *API) parseAPIKeyWorkspaceAccess(
-	ctx context.Context,
-	role auth.Role,
-	access *api.WorkspaceAccess,
-	hasNamespaceGrants bool,
-) (*auth.WorkspaceAccess, error) {
-	if hasNamespaceGrants && access != nil && !access.All && len(access.Grants) == 0 {
-		return &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}, nil
+// storedAccess returns the role and workspace access that store the
+// server-wide role of a user or key. A nil role stores no server-wide role,
+// which leaves the account the roles of its namespace grants alone; the auth
+// service refuses such an account without grants.
+func storedAccess(role *api.UserRole) (auth.Role, *auth.WorkspaceAccess, error) {
+	if role == nil {
+		return auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}, nil
 	}
-	return a.parseAndValidateWorkspaceAccess(ctx, role, access)
+	parsed, err := auth.ParseRole(string(*role))
+	if err != nil {
+		return auth.RoleNone, nil, &Error{
+			Code:       api.ErrorCodeBadRequest,
+			Message:    "Invalid role",
+			HTTPStatus: http.StatusBadRequest,
+		}
+	}
+	return parsed, auth.AllWorkspaceAccess(), nil
+}
+
+// updatedAccess returns the role and workspace access that an update with
+// role and clearRole stores, or nil ones when it leaves the server-wide role
+// as it is.
+func updatedAccess(role *api.UserRole, clearRole *bool) (*auth.Role, *auth.WorkspaceAccess, error) {
+	clearing := valueOf(clearRole)
+	if role != nil && clearing {
+		return nil, nil, &Error{
+			Code:       api.ErrorCodeBadRequest,
+			Message:    "role and clearRole cannot be sent together",
+			HTTPStatus: http.StatusBadRequest,
+		}
+	}
+	if role == nil && !clearing {
+		return nil, nil, nil
+	}
+	stored, access, err := storedAccess(role)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &stored, access, nil
+}
+
+// apiServerRole returns the server-wide role of a user or key with the
+// stored role and workspace access, or nil when it has none.
+func apiServerRole(role auth.Role, access *auth.WorkspaceAccess) *api.UserRole {
+	serverRole := auth.ServerRole(role, access)
+	if !serverRole.IsSet() {
+		return nil
+	}
+	return ptrOf(api.UserRole(serverRole))
 }
 
 func badNamespaceGrantError(message string) *Error {
@@ -269,6 +294,6 @@ func apiKeyNotFoundError() *Error {
 // admin may create or change.
 var errAPIKeyNeedsAdmin = &Error{
 	Code:       api.ErrorCodeForbidden,
-	Message:    "Only an admin can manage an API key with a server-wide role, a workspace grant, a grant on a namespace the caller does not manage, or another user as owner",
+	Message:    "Only an admin can manage an API key with a server-wide role, a grant on a namespace the caller does not manage, or another user as owner",
 	HTTPStatus: http.StatusForbidden,
 }

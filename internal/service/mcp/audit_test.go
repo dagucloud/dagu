@@ -75,20 +75,18 @@ func TestResourceAuditDetailsPreservesInvalidLegacyWikiURI(t *testing.T) {
 	require.Equal(t, uri, details["resource_id"])
 }
 
-func TestDocumentChangeAuditMetadataUsesWorkspaceAndContentSize(t *testing.T) {
+func TestDocumentChangeAuditMetadataUsesContentSize(t *testing.T) {
 	t.Parallel()
 
 	metadata := changeAuditMetadata(changeInput{
-		Mode:      changeModeApply,
-		Type:      changeTypeUpsertWikiPage,
-		Workspace: "operations",
-		Path:      "runbooks/restart",
-		Content:   "# Restart",
+		Mode:    changeModeApply,
+		Type:    changeTypeUpsertWikiPage,
+		Path:    "runbooks/restart",
+		Content: "# Restart",
 	})
 
 	require.Equal(t, "doc", metadata.ResourceType)
 	require.Equal(t, "runbooks/restart", metadata.ResourceID)
-	require.Equal(t, "operations", metadata.Workspace)
 	require.Equal(t, len("# Restart"), metadata.Attributes["content_bytes"])
 }
 

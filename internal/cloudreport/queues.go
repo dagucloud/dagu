@@ -35,33 +35,27 @@ const (
 )
 
 // Queues is what reports read of the server's queues. A nil Store leaves
-// queues out of reports; a nil Procs, Leases, or Runs leaves out what it
-// tells. A report whose read of the queues or of the runs in progress
-// fails leaves the queues out, rather than send counts that are short.
+// queues out of reports; a nil Leases leaves out what it tells. A report
+// whose read of the queues or of the runs in progress fails leaves the
+// queues out, rather than send counts that are short.
 //
-// While namespaces are on, Store holds the queues config.yaml defines, which
-// every namespace shares, and Shared names them. Each namespace's own queues
-// and its runs on the server's processes come from the namespace
-// (Namespace.Queues and Namespace.Procs), and its queued runs are read through
-// Namespace.Runs; Procs and Runs are not used.
+// Store holds the queues config.yaml defines, which every namespace shares,
+// and Shared names them. Each namespace's own queues and its runs on the
+// server's processes come from the namespace (Namespace.Queues and
+// Namespace.Procs), and its queued runs are read through Namespace.Runs.
 type Queues struct {
 	// Store sums up the queues that hold queued runs, and reads a queue's
 	// next run in line.
 	Store QueueStore
-	// Procs lists the runs in progress on the server's own processes, by
-	// queue, and Leases those on distributed workers.
-	Procs  ProcLister
+	// Leases lists the runs in progress on distributed workers.
 	Leases LeaseLister
-	// Runs opens a queued run's attempt, to read why it cannot start.
-	Runs RunFinder
 	// Capacity is how many runs of the queue may run at once; a queue runs
 	// at least one, as the scheduler does.
 	Capacity func(queue string) int
-	// Shared names the queues config.yaml defines while namespaces are on.
+	// Shared names the queues config.yaml defines.
 	Shared []string
 
-	// namespaces lists the namespaces while they are on, and is nil while they
-	// are off. Reports set it from the reporter.
+	// namespaces lists the namespaces. Reports set it from the reporter.
 	namespaces func() ([]Namespace, bool)
 }
 
@@ -93,7 +87,7 @@ type RunFinder interface {
 // when the server knows, why it cannot start.
 type queueHealth struct {
 	// Namespace is the namespace whose own queue it is, and zero for a queue
-	// config.yaml defines or while namespaces are off.
+	// config.yaml defines.
 	Namespace     reportedNamespace `json:"namespace,omitzero"`
 	Name          string            `json:"name"`
 	Queued        int               `json:"queued"`
@@ -194,14 +188,12 @@ func (q Queues) read(ctx context.Context, now time.Time, checks reasonChecks) (q
 	return queueRead{queues: queues[:min(total, maxQueues)], total: total, at: now, checks: checks}, true
 }
 
-// queueLines is what one read lists: the server's queues while namespaces are
-// off, and while they are on, the queues every namespace shares and each
-// namespace's own.
+// queueLines is what one read lists: the queues every namespace shares and
+// each namespace's own.
 type queueLines struct {
 	Queues
 	// namespaces are the namespaces by ID, and scopes their IDs by the namespace
-	// ID their runs' leases and queued items carry. Both are nil while
-	// namespaces are off.
+	// ID their runs' leases and queued items carry.
 	namespaces map[string]Namespace
 	scopes     map[string]string
 	shared     map[string]struct{}
@@ -225,9 +217,6 @@ type procSource struct {
 // known.
 func (q Queues) lines() (queueLines, bool) {
 	lines := queueLines{Queues: q}
-	if q.namespaces == nil {
-		return lines, true
-	}
 	namespaces, ok := q.namespaces()
 	if !ok {
 		return queueLines{}, false
@@ -280,12 +269,6 @@ func (l queueLines) stores() []queueSource {
 }
 
 func (l queueLines) procs() []procSource {
-	if l.namespaces == nil {
-		if l.Procs == nil {
-			return nil
-		}
-		return []procSource{{procs: l.Procs}}
-	}
 	var procs []procSource
 	for _, p := range l.namespaces {
 		if p.Procs != nil {
@@ -296,10 +279,10 @@ func (l queueLines) procs() []procSource {
 }
 
 // owner returns the ID of the namespace whose own queue name is, for a run of
-// the namespace that scope names: empty while namespaces are off or for a
-// queue every namespace shares, and false for a namespace not listed.
+// the namespace that scope names: empty for a queue every namespace shares, and
+// false for a namespace not listed.
 func (l queueLines) owner(scope, name string) (string, bool) {
-	if l.namespaces == nil || l.shares(name) {
+	if l.shares(name) {
 		return "", true
 	}
 	id, ok := l.scopes[scope]
@@ -361,9 +344,6 @@ func (l queueLines) running(ctx context.Context, now time.Time) (map[queueKey]in
 // earlier reads asked of the queues still waiting.
 func (l queueLines) explain(ctx context.Context, queues []queueHealth, now time.Time, prev reasonChecks) reasonChecks {
 	checks := make(reasonChecks)
-	if l.namespaces == nil && l.Runs == nil {
-		return checks
-	}
 	var waiting []*queueHealth
 	for i := range queues {
 		h := &queues[i]
@@ -438,9 +418,6 @@ func (l queueLines) readBlockedReason(ctx context.Context, h *queueHealth) (stri
 // namespace with the given ID or, when it is empty, in a queue no single
 // namespace owns. It returns nil when nothing does.
 func (l queueLines) runsOf(namespaceID string, item queue.QueuedItemData) RunFinder {
-	if l.namespaces == nil {
-		return l.Runs
-	}
 	if namespaceID == "" {
 		scoped, ok := item.(queue.NamespaceItem)
 		if !ok {

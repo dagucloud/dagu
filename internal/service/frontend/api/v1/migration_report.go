@@ -52,6 +52,7 @@ func toAPIMigrationReport(report *migration.Report) api.MigrationReport {
 			ProfileDefaults:    p.ProfileDefaults,
 			NotificationRoutes: p.NotificationRoutes,
 			IncidentPolicies:   p.IncidentPolicies,
+			Views:              p.Views,
 		})
 	}
 	for _, mv := range report.Moves {

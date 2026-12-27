@@ -10,7 +10,7 @@ import { scopeOf, type IdentityTarget } from '@/features/identities/settings';
 import { useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
-import { LOCAL_NODE, useConnectionWorkspace } from '@/pages/connections/shared';
+import { LOCAL_NODE } from '@/pages/connections/shared';
 import { useWorkspaceData } from '../data/context';
 
 /** Whether the sub of the tokens names the DAG's file. */
@@ -37,9 +37,7 @@ function namesFile({
  */
 export function RenameTrustNotice(): React.ReactElement | null {
   const { ts } = useI18n();
-  const { dagData, workspaceName, remoteNode } =
-    useWorkspaceData('RenameTrustNotice');
-  const workspace = useConnectionWorkspace(workspaceName);
+  const { dagData, remoteNode } = useWorkspaceData('RenameTrustNotice');
 
   // The sub of a DAG defined in the file names the file too.
   const identities = [dagData, ...dagData.localDags].flatMap(
@@ -52,7 +50,7 @@ export function RenameTrustNotice(): React.ReactElement | null {
   const { data, error } = useQuery(
     '/connections',
     whenEnabled(!known && names.length > 0 && local, {
-      params: { query: { workspace, remoteNode } },
+      params: { query: { remoteNode } },
     })
   );
   const used = data?.connections.filter(({ name }) => names.includes(name));

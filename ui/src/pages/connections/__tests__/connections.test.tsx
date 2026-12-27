@@ -39,10 +39,6 @@ const mocks = vi.hoisted(() => ({
   routes: {} as Record<string, Handler>,
   events: [] as string[],
   role: 'manager',
-  // The user's workspace grants; undefined gives the role in every one.
-  workspaceAccess: undefined as
-    | { all: boolean; grants: { workspace: string; role: string }[] }
-    | undefined,
 }));
 
 /** A handler's answer that the client reports as an API error. */
@@ -96,11 +92,9 @@ vi.mock('@/hooks/api', async () => {
   };
 });
 vi.mock('@/contexts/AuthContext', () => ({
-  useAuth: () => ({
-    user: { role: mocks.role, workspaceAccess: mocks.workspaceAccess },
-  }),
+  useAuth: () => ({ user: { role: mocks.role } }),
   useIsAdmin: () => mocks.role === 'admin',
-  useCanWriteForWorkspace: () => true,
+  useCanWrite: () => true,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ authMode: 'builtin' }),
@@ -109,7 +103,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
 function connection(overrides: Partial<Connection> = {}): Connection {
   return {
     name: 'work',
-    workspace: 'ops',
+    namespace: 'ops',
     provider: ConnectionProviderName.google,
     app: 'app-1',
     grant: ConnectionGrant.authorization_code,
@@ -145,7 +139,6 @@ function renderAt(path: string, namespaces?: NamespaceContextValue) {
           {
             setTitle: vi.fn(),
             selectedRemoteNode: 'local',
-            workspaces: [{ id: 'w1', name: 'ops' }],
           } as never
         }
       >
@@ -166,7 +159,6 @@ beforeEach(() => {
   mocks.routes = {};
   mocks.events = [];
   mocks.role = UserRole.manager;
-  mocks.workspaceAccess = undefined;
 });
 
 afterEach(() => {
@@ -235,7 +227,7 @@ function cancelled(): unknown[] {
 }
 
 async function openDialog(user: ReturnType<typeof userEvent.setup>) {
-  renderAt('/connections/work?workspace=ops');
+  renderAt('/connections/work');
   await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
   const dialog = await screen.findByRole('dialog');
   await within(dialog).findByText(CALLBACK_URI);
@@ -243,7 +235,7 @@ async function openDialog(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('ConnectionsPage', () => {
-  it('lists the workspace connections', async () => {
+  it('lists the connections', async () => {
     mocks.routes['GET /connections'] = () => ({
       connections: [
         connection(),
@@ -255,10 +247,10 @@ describe('ConnectionsPage', () => {
       ],
     });
 
-    renderAt('/connections?workspace=ops');
+    renderAt('/connections');
 
     const link = await screen.findByRole('link', { name: 'work' });
-    expect(link).toHaveAttribute('href', '/connections/work?workspace=ops');
+    expect(link).toHaveAttribute('href', '/connections/work');
     const row = link.closest('tr')!;
     expect(within(row).getByText('Google Workspace')).toBeVisible();
     expect(within(row).getByText('ops@example.com')).toBeVisible();
@@ -290,7 +282,7 @@ describe('ConnectionsPage', () => {
       ],
     });
 
-    renderAt('/connections?workspace=ops');
+    renderAt('/connections');
 
     const row = async (name: string) =>
       (await screen.findByRole('link', { name })).closest('tr')!;
@@ -308,59 +300,59 @@ describe('ConnectionsPage', () => {
   });
 });
 
-/** Namespaces on, with the user a manager of the selected namespace. */
-const NAMESPACES_ON = {
-  enabled: true,
-  namespaces: [
-    { name: 'default', displayName: 'Main', role: UserRole.manager },
-  ],
-  loaded: true,
-  error: null,
-  namespace: 'default',
-  selectNamespace: vi.fn(),
-  refresh: vi.fn(),
-} as unknown as NamespaceContextValue;
+/** The selected namespace, default, with the user's role in it. */
+function inNamespace(role: UserRole): NamespaceContextValue {
+  return {
+    namespaces: [{ name: 'default', role }],
+    loaded: true,
+    error: null,
+    namespace: 'default',
+    selectNamespace: vi.fn(),
+    refresh: vi.fn(),
+  } as unknown as NamespaceContextValue;
+}
 
-// While namespaces are on, the page's namespace owns its connections: the
-// workspace an older link names is ignored rather than refused by the API.
+/** The user a manager of the selected namespace. */
+const NAMESPACES_ON = inNamespace(UserRole.manager);
+
+// The page's namespace owns its connections. The client adds the selected
+// namespace to each request, so the pages name no other scope.
 describe('Connections in a namespace', () => {
-  it('lists the namespace connections from an older link', async () => {
+  it('lists the namespace connections', async () => {
     const queries: unknown[] = [];
     mocks.routes['GET /connections'] = ({ params }) => {
       queries.push((params as { query: unknown }).query);
-      return { connections: [connection({ workspace: 'global' })] };
+      return { connections: [connection({ namespace: 'default' })] };
     };
 
-    renderAt('/connections?workspace=ops', NAMESPACES_ON);
+    renderAt('/connections', NAMESPACES_ON);
 
     expect(await screen.findByRole('link', { name: 'work' })).toBeVisible();
-    expect(queries).toEqual([{ workspace: 'global', remoteNode: 'local' }]);
-    expect(screen.queryByRole('combobox', { name: 'Workspace' })).toBeNull();
+    expect(queries).toEqual([{ remoteNode: 'local' }]);
 
     await userEvent
       .setup()
       .click(screen.getByRole('button', { name: 'New connection' }));
     expect(
-      await screen.findByText('The connection belongs to namespace Main.')
+      await screen.findByText('The connection belongs to namespace default.')
     ).toBeVisible();
   });
 
-  it('opens a namespace connection from an older link', async () => {
+  it('opens a namespace connection', async () => {
     const queries: unknown[] = [];
     mocks.routes['GET /connections/{name}'] = ({ params }) => {
       queries.push((params as { query: unknown }).query);
-      return connection({ workspace: 'global' });
+      return connection({ namespace: 'default' });
     };
     mocks.routes['GET /connections/{name}/tools'] = () => ({ servers: [] });
 
-    renderAt('/connections/work?workspace=ops', NAMESPACES_ON);
+    renderAt('/connections/work', NAMESPACES_ON);
 
     expect(await screen.findByText('ops@example.com')).toBeVisible();
-    expect(queries[0]).toEqual({ workspace: 'global', remoteNode: 'local' });
-    expect(screen.queryByText('Workspace')).toBeNull();
-    // The details name the namespace by its display name.
+    expect(queries[0]).toEqual({ remoteNode: 'local' });
+    // The details name the namespace.
     expect(screen.getByText('Namespace').nextElementSibling).toHaveTextContent(
-      'Main'
+      'default'
     );
   });
 });
@@ -381,7 +373,7 @@ describe('ConnectionPage', () => {
         ],
       });
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
 
     expect(
       await screen.findByText(
@@ -420,7 +412,7 @@ describe('ConnectionPage', () => {
     mocks.routes['GET /connections/{name}'] = () =>
       connection({ app: '', services: [], account: undefined, ...overrides });
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
 
     expect(await screen.findByRole('button', { name: 'Remove' })).toBeVisible();
     expect(
@@ -484,7 +476,7 @@ describe('ConnectionPage', () => {
       return connection();
     };
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByText(redirectUri)).toBeVisible();
@@ -553,7 +545,7 @@ describe('ConnectionPage', () => {
       callbackUri: recorded,
     });
     const user = userEvent.setup();
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
     const dialog = await screen.findByRole('dialog');
 
@@ -767,7 +759,7 @@ describe('ConnectionPage', () => {
   });
 
   // Done offers the starter DAGs, which become DAGs of the connection's
-  // workspace.
+  // namespace.
   it('creates a DAG from a starter once connected', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -825,7 +817,6 @@ describe('ConnectionPage', () => {
 
     await waitFor(() => expect(created?.name).toBe('ops-call'));
     expect(created?.spec).toContain('connection: work');
-    expect(created?.spec).toContain('workspace=ops');
   });
 
   it('links to sign-in when the popup is blocked', async () => {
@@ -907,7 +898,7 @@ describe('Device code sign-in', () => {
   }
 
   async function startSignIn(user: ReturnType<typeof userEvent.setup>) {
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
     const dialog = await screen.findByRole('dialog');
     await user.click(
@@ -1038,7 +1029,7 @@ describe('OAuth2 connection page', () => {
     const user = userEvent.setup();
     oauth2Routes(ConnectionGrant.authorization_code);
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     expect(await screen.findByText('Example')).toBeVisible();
     await user.click(
       screen.getByRole('button', { name: 'Edit scopes and hosts' })
@@ -1073,7 +1064,7 @@ describe('OAuth2 connection page', () => {
     oauth2Routes(ConnectionGrant.client_credentials);
     mocks.routes['POST /connections/{name}/token'] = () => connection();
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
 
     await waitFor(() =>
@@ -1085,13 +1076,13 @@ describe('OAuth2 connection page', () => {
     ).toBeNull();
   });
 
-  // Reading apps needs developer or above, or manager in some workspace,
+  // Reading apps needs developer or above, or manager in some namespace,
   // so a viewer sees the app's ID without asking for it.
   it('shows a viewer the app ID', async () => {
     mocks.role = UserRole.viewer;
     oauth2Routes(ConnectionGrant.authorization_code);
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
 
     expect(await screen.findByText('app-1')).toBeVisible();
     expect(mocks.events).not.toContain('GET /oauth-apps/{appId}');
@@ -1105,7 +1096,7 @@ describe('OAuth2 connection page', () => {
       'urn:example:read,write',
     ]);
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(
       await screen.findByRole('button', { name: 'Edit scopes and hosts' })
     );
@@ -1131,7 +1122,7 @@ describe('OAuth2 connection page', () => {
     mocks.role = UserRole.admin;
     oauth2Routes(ConnectionGrant.client_credentials);
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(
       await screen.findByRole('button', { name: 'Edit scopes and hosts' })
     );
@@ -1181,7 +1172,7 @@ describe('MCP connection page', () => {
   it('shows the server URL and client kind', async () => {
     mcpRoutes(mcpConnection({ grantedScopes: ['read', 'offline_access'] }));
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
 
     expect(await screen.findByText(MCP_URL)).toBeVisible();
     expect(
@@ -1237,7 +1228,7 @@ describe('MCP connection page', () => {
     user: ReturnType<typeof userEvent.setup>,
     button: string
   ) {
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(await screen.findByRole('button', { name: button }));
     const dialog = await screen.findByRole('dialog');
     await user.click(
@@ -1341,7 +1332,7 @@ describe('MCP connection page', () => {
 
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(
-      await screen.findByText('No connections in this workspace.')
+      await screen.findByText('No connections in this namespace.')
     ).toBeVisible();
   });
 
@@ -1432,7 +1423,7 @@ describe('Tools panel', () => {
     user: ReturnType<typeof userEvent.setup>,
     name: string
   ) {
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(await screen.findByRole('button', { name }));
   }
 
@@ -1500,7 +1491,7 @@ describe('Tools panel', () => {
       expect.objectContaining({
         params: {
           path: { name: 'work', call: 'c1' },
-          query: { workspace: 'ops', remoteNode: 'local' },
+          query: { remoteNode: 'local' },
         },
         body: { action: 'accept', content: { remember: true } },
       }),
@@ -1632,22 +1623,20 @@ describe('Tools panel', () => {
     expect(await screen.findByText('The call has ended.')).toBeVisible();
   });
 
-  // The role that counts is the one in the connection's workspace, ops.
+  // The role that counts is the one in the page's namespace; while requests
+  // name no namespace, the server-wide role.
   it.each([
-    { role: UserRole.viewer, grant: undefined, tryIt: false },
-    { role: UserRole.admin, grant: UserRole.viewer, tryIt: false },
-    { role: UserRole.viewer, grant: UserRole.developer, tryIt: true },
+    { role: UserRole.viewer, namespaceRole: undefined, tryIt: false },
+    { role: UserRole.admin, namespaceRole: UserRole.viewer, tryIt: false },
+    { role: UserRole.viewer, namespaceRole: UserRole.developer, tryIt: true },
   ])(
-    'offers Try it only to a developer of the workspace: $role, ops $grant',
-    async ({ role, grant, tryIt }) => {
+    'offers Try it only to a developer of the namespace: $role, $namespaceRole',
+    async ({ role, namespaceRole, tryIt }) => {
       mocks.role = role;
-      if (grant) {
-        mocks.workspaceAccess = {
-          all: false,
-          grants: [{ workspace: 'ops', role: grant }],
-        };
-      }
-      renderAt('/connections/work?workspace=ops');
+      renderAt(
+        '/connections/work',
+        namespaceRole ? inNamespace(namespaceRole) : undefined
+      );
       expect(await screen.findByText('Connected')).toBeVisible();
 
       if (!tryIt) {

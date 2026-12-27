@@ -45,7 +45,7 @@ func TestResolveSecretReferenceNeedsLeaseCertificate(t *testing.T) {
 	require.NoError(t, err)
 	now := time.Now().UTC()
 	sec, err := secretpkg.New(secretpkg.CreateInput{
-		Workspace: "payments", Ref: "prod/my-secret", ProviderType: secretpkg.ProviderDaguManaged, CreatedBy: "test",
+		Ref: "prod/my-secret", ProviderType: secretpkg.ProviderDaguManaged, CreatedBy: "test",
 	}, now)
 	require.NoError(t, err)
 	require.NoError(t, secretStore.Create(ctx, sec, &secretpkg.WriteValueInput{Value: "secret-value", CreatedBy: "test", CreatedAt: now}))
@@ -125,18 +125,22 @@ func TestResolveSecretReference(t *testing.T) {
 	require.NoError(t, err)
 
 	now := time.Now().UTC()
-	sec, err := secretpkg.New(secretpkg.CreateInput{
-		Workspace:    "payments",
-		Ref:          "prod/my-secret",
-		ProviderType: secretpkg.ProviderDaguManaged,
-		CreatedBy:    "test",
-	}, now)
-	require.NoError(t, err)
-	require.NoError(t, secretStore.Create(ctx, sec, &secretpkg.WriteValueInput{
-		Value:     "secret-value",
-		CreatedBy: "test",
-		CreatedAt: now,
-	}))
+	// The workspace the DAG names adds no layer: a worker gets the namespace's
+	// own secret of the ref, never the workspace's.
+	for workspace, value := range map[string]string{"": "secret-value", "payments": "workspace-value"} {
+		sec, err := secretpkg.New(secretpkg.CreateInput{
+			Workspace:    workspace,
+			Ref:          "prod/my-secret",
+			ProviderType: secretpkg.ProviderDaguManaged,
+			CreatedBy:    "test",
+		}, now)
+		require.NoError(t, err)
+		require.NoError(t, secretStore.Create(ctx, sec, &secretpkg.WriteValueInput{
+			Value:     value,
+			CreatedBy: "test",
+			CreatedAt: now,
+		}))
+	}
 
 	dagRunRepository := runtestutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
 	dagRepository := runtestutil.NewFileDAGRepository(filepath.Join(t.TempDir(), "dags"))
@@ -396,44 +400,6 @@ steps:
 	})
 	require.Error(t, err)
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-
-	// While namespaces are on, the workspace the DAG names adds no layer: a
-	// worker gets the namespace's own secret of the ref, or none.
-	namespaceHandler := coordinator.NewHandler(coordinator.HandlerConfig{
-		SecretStore:         secretStore,
-		DAGRepository:       dagRepository,
-		DAGRunRepository:    dagRunRepository,
-		DAGRunLeaseStore:    leaseStore,
-		StaleLeaseThreshold: time.Minute,
-		NamespacesEnabled:   true,
-	})
-	request := &coordinatorv1.ResolveSecretReferenceRequest{
-		Name:       "MY_SECRET",
-		Ref:        "prod/my-secret",
-		Workspace:  "payments",
-		WorkerId:   "worker-1",
-		AttemptKey: attemptKey,
-		AttemptId:  attempt.ID(),
-	}
-	_, err = namespaceHandler.ResolveSecretReference(ctx, request)
-	assert.Equal(t, codes.NotFound, status.Code(err))
-	namespaceSec, err := secretpkg.New(secretpkg.CreateInput{
-		Ref:          "prod/my-secret",
-		ProviderType: secretpkg.ProviderDaguManaged,
-		CreatedBy:    "test",
-	}, now)
-	require.NoError(t, err)
-	require.NoError(t, secretStore.Create(ctx, namespaceSec, &secretpkg.WriteValueInput{
-		Value:     "namespace-value",
-		CreatedBy: "test",
-		CreatedAt: now,
-	}))
-	resp, err = namespaceHandler.ResolveSecretReference(ctx, request)
-	require.NoError(t, err)
-	assert.Equal(t, "namespace-value", resp.GetValue())
-	resp, err = handler.ResolveSecretReference(ctx, request)
-	require.NoError(t, err)
-	assert.Equal(t, "secret-value", resp.GetValue())
 }
 
 // A worker may resolve the refs a DAG's SSH connections use, and no others:

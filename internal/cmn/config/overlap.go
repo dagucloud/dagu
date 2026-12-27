@@ -14,7 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
-// With namespaces on, DAG roots and state never share a directory:
+// DAG roots and state never share a directory:
 //
 //	DAG roots    paths.dags_dir, paths.namespaces_dir, paths.alt_dags_dir
 //	state roots  <data_dir>/namespaces, each path set apart, and the
@@ -23,6 +23,9 @@ import (
 // A DAG root must not be or contain paths.data_dir, must not be, contain, or
 // lie inside a state root, and must not be another DAG root. It may lie
 // anywhere else in paths.data_dir.
+//
+// A path set apart must not be paths.data_dir either: both keep namespaces/,
+// and migration would take the server's state there for the path's.
 
 // serverStoreDirNames are the directories that server-wide stores keep in
 // paths.data_dir under fixed names. Settings in paths place the others.
@@ -39,24 +42,67 @@ const (
 )
 
 // CheckNamespacePaths returns an error that names every overlap PathOverlaps
-// reports while namespaces are on. It returns nil while namespaces are off.
+// reports and how to end it. A path set apart that is paths.data_dir is
+// reported alone, since setting it elsewhere may change the other overlaps. An overlap of paths.namespaces_dir, which an
+// install that keeps paths.data_dir at its Dagu home meets at its default,
+// gets a fix that names the setting.
 func (c *Config) CheckNamespacePaths() error {
-	if !c.NamespacesEnabled {
-		return nil
+	if atDataDir := c.setApartAtDataDir(newLookups()); len(atDataDir) > 0 {
+		var msg strings.Builder
+		msg.WriteString("a path that holds logs, artifacts, or runs must not be paths.data_dir:")
+		for _, o := range atDataDir {
+			msg.WriteString("\n  " + o.desc)
+		}
+		msg.WriteString("\nSet each to a directory of its own, and move the DAG folders it holds there.")
+		return errors.New(msg.String())
 	}
-	overlaps := c.PathOverlaps()
+	overlaps := c.pathOverlaps()
 	if len(overlaps) == 0 {
 		return nil
 	}
-	return errors.New("DAG directories must not share a directory with state or with each other:\n  " +
-		strings.Join(overlaps, "\n  ") +
-		"\nSet each DAG directory above to a separate directory outside state, including any left at its default.")
+	descs := make([]string, 0, len(overlaps))
+	namespacesDir, others := false, false
+	for _, o := range overlaps {
+		descs = append(descs, o.desc)
+		namespacesDir = namespacesDir || o.namespacesDir
+		others = others || !o.namespacesDir
+	}
+	var msg strings.Builder
+	msg.WriteString("DAG directories must not share a directory with state or with each other:\n  ")
+	msg.WriteString(strings.Join(descs, "\n  "))
+	if namespacesDir {
+		msg.WriteString("\nSet " + namespacesDirKey + " (DAGU_NAMESPACES_DIR) to a directory apart from state and from the other DAG directories")
+		if c.Paths.DataDir != "" {
+			fmt.Fprintf(&msg, ", such as %q", filepath.Join(c.Paths.DataDir, "dag-namespaces"))
+		}
+		msg.WriteString(".")
+	}
+	if others {
+		msg.WriteString("\nSet each DAG directory above to a separate directory outside state, including any left at its default.")
+	}
+	return errors.New(msg.String())
 }
 
 // PathOverlaps describes each DAG root that is or contains paths.data_dir,
 // that is, contains, or lies inside a state root, or that is another DAG
-// root. It reports them whether or not namespaces are on.
+// root, and each path set apart that is paths.data_dir.
 func (c *Config) PathOverlaps() []string {
+	var descs []string
+	for _, o := range slices.Concat(c.setApartAtDataDir(newLookups()), c.pathOverlaps()) {
+		descs = append(descs, o.desc)
+	}
+	return descs
+}
+
+// pathOverlap is one overlap that PathOverlaps describes.
+type pathOverlap struct {
+	desc string
+	// namespacesDir reports whether paths.namespaces_dir is one of the two
+	// directories.
+	namespacesDir bool
+}
+
+func (c *Config) pathOverlaps() []pathOverlap {
 	fs := newLookups()
 	roots := locatePaths(c.dagRoots(), fs)
 	states := locatePaths(c.stateRoots(), fs)
@@ -65,7 +111,7 @@ func (c *Config) PathOverlaps() []string {
 		data = &located[0]
 	}
 
-	var overlaps []string
+	var overlaps []pathOverlap
 	for i, root := range roots {
 		holdsData := false
 		if data != nil {
@@ -92,10 +138,25 @@ func (c *Config) PathOverlaps() []string {
 	return overlaps
 }
 
+// setApartAtDataDir describes each path set apart that is paths.data_dir.
+func (c *Config) setApartAtDataDir(fs *lookups) []pathOverlap {
+	data := locatePaths([]namedPath{{"paths.data_dir", c.Paths.DataDir}}, fs)
+	if len(data) == 0 {
+		return nil
+	}
+	var overlaps []pathOverlap
+	for _, setApart := range locatePaths(c.setApartRoots(), fs) {
+		if setApart.dir.same(data[0].dir) {
+			overlaps = append(overlaps, describeOverlap(setApart, relationIs, data[0]))
+		}
+	}
+	return overlaps
+}
+
 func (c *Config) dagRoots() []namedPath {
 	return []namedPath{
 		{"paths.dags_dir", c.Paths.DAGsDir},
-		{"paths.namespaces_dir", c.Paths.NamespacesDir},
+		{namespacesDirKey, c.Paths.NamespacesDir},
 		{"paths.alt_dags_dir", c.Paths.AltDAGsDir},
 	}
 }
@@ -108,20 +169,7 @@ func (c *Config) stateRoots() []namedPath {
 	if c.Paths.DataDir != "" {
 		roots = append(roots, inData(namespaceStatesDirName))
 	}
-	explicit := c.Paths.Explicit
-	for _, setApart := range []struct {
-		set bool
-		namedPath
-	}{
-		{explicit.LogDir, namedPath{"paths.log_dir", c.Paths.LogDir}},
-		{explicit.ArtifactDir, namedPath{"paths.artifact_dir", c.Paths.ArtifactDir}},
-		{explicit.DAGRunsDir, namedPath{"paths.dag_runs_dir", c.Paths.DAGRunsDir}},
-		{explicit.DAGRunWorkDir, namedPath{"paths.dag_run_work_dir", c.Paths.DAGRunWorkDir}},
-	} {
-		if setApart.set {
-			roots = append(roots, setApart.namedPath)
-		}
-	}
+	roots = append(roots, c.setApartRoots()...)
 	roots = append(roots,
 		namedPath{"paths.users_dir", c.Paths.UsersDir},
 		namedPath{"paths.api_keys_dir", c.Paths.APIKeysDir},
@@ -139,13 +187,33 @@ func (c *Config) stateRoots() []namedPath {
 	return roots
 }
 
+// setApartRoots returns each path that the configuration sets apart.
+func (c *Config) setApartRoots() []namedPath {
+	var roots []namedPath
+	explicit := c.Paths.Explicit
+	for _, setApart := range []struct {
+		set bool
+		namedPath
+	}{
+		{explicit.LogDir, namedPath{"paths.log_dir", c.Paths.LogDir}},
+		{explicit.ArtifactDir, namedPath{"paths.artifact_dir", c.Paths.ArtifactDir}},
+		{explicit.DAGRunsDir, namedPath{"paths.dag_runs_dir", c.Paths.DAGRunsDir}},
+		{explicit.DAGRunWorkDir, namedPath{"paths.dag_run_work_dir", c.Paths.DAGRunWorkDir}},
+	} {
+		if setApart.set {
+			roots = append(roots, setApart.namedPath)
+		}
+	}
+	return roots
+}
+
 // describeOverlap leaves out the path of other when root spells it the same.
-func describeOverlap(root locatedPath, relation string, other locatedPath) string {
+func describeOverlap(root locatedPath, relation string, other locatedPath) pathOverlap {
 	desc := fmt.Sprintf("%s %q %s %s", root.name, root.path, relation, other.name)
 	if other.path != root.path {
 		desc += fmt.Sprintf(" %q", other.path)
 	}
-	return desc
+	return pathOverlap{desc: desc, namespacesDir: root.name == namespacesDirKey || other.name == namespacesDirKey}
 }
 
 // locatePaths returns the location of each path that is set.

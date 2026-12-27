@@ -165,10 +165,6 @@ const (
 	ActionCalendarsRead Action = "calendars.read"
 	// ActionCalendarsWrite changes calendars.
 	ActionCalendarsWrite Action = "calendars.write"
-	// ActionWorkspacesRead reads workspaces and their deprecation notice.
-	ActionWorkspacesRead Action = "workspaces.read"
-	// ActionWorkspacesWrite changes workspaces.
-	ActionWorkspacesWrite Action = "workspaces.write"
 	// ActionNamespacesRead reads namespaces and the namespaces migration report.
 	ActionNamespacesRead Action = "namespaces.read"
 	// ActionNamespacesWrite creates, changes, deletes or restores namespaces.

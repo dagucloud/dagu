@@ -901,7 +901,6 @@ func loadInProcessDAG(
 		dag.WorkingDir = req.DAG.WorkingDir
 	}
 	dag.SourceFile = req.DAG.SourceFile
-	dag.IdentityWorkspace = req.DAG.IdentityWorkspace
 	spec.KeepIdentityFile(dag, req.DAG)
 	// A DAG of the parent's file runs from a copy that writes the other DAGs
 	// anew, and the coordinator knows them by the text of the file.
@@ -911,10 +910,6 @@ func loadInProcessDAG(
 				local.YamlData = original.YamlData
 			}
 		}
-	}
-	if baseWorkspace := subWorkflowBaseWorkspace(req); baseWorkspace != nil ||
-		(dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
-		dag.BaseConfigWorkspace = baseWorkspace
 	}
 	return dag, workspace, nil
 }
@@ -955,9 +950,6 @@ func inProcessLoadOptions(
 	if req.DAG.SourceFile != "" {
 		loadOpts = append(loadOpts, spec.WithSourceFile(req.DAG.SourceFile))
 	}
-	if cfg != nil {
-		loadOpts = append(loadOpts, spec.WithWorkspaceBaseConfigDir(cfg.WorkspaceBaseConfigDir()))
-	}
 	// Params are always applied so that a child started without params still
 	// enforces its required params. A command step's child is the parent's
 	// definition, so it takes the parent run's param values.
@@ -984,9 +976,6 @@ func inProcessLoadOptions(
 // ctx carries, so a child gets its caller's namespace's base config, or "" when
 // none applies.
 func runBaseConfig(ctx context.Context, cfg *config.Config) string {
-	if !cfg.NamespacesEnabled {
-		return cfg.Paths.BaseConfig
-	}
 	// The name of a running namespace always places a DAG directory.
 	baseConfig, _ := cfg.NamespaceBaseConfig(runNamespace(ctx))
 	return baseConfig

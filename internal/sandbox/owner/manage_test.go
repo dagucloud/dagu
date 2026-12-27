@@ -29,9 +29,9 @@ import (
 
 // TestImage checks that a named sandbox keeps the image that it was made
 // from: a step with another image fails and names both images and the
-// command that deletes the sandbox, with its namespace while namespaces are
-// on, and a step without an image uses the sandbox as it is. After a
-// deletion, the next step makes the sandbox from its own image.
+// command that deletes the sandbox, with its namespace, and a step without an
+// image uses the sandbox as it is. After a deletion, the next step makes the
+// sandbox from its own image.
 func TestImage(t *testing.T) {
 	requireHost(t)
 	ctx := context.Background()
@@ -43,17 +43,13 @@ func TestImage(t *testing.T) {
 	other.Sandbox.Image = busybox
 	_, err := client.Open(ctx, host, other)
 	require.ErrorContains(t, err, "the sandbox image was made from the image "+alpine+", not "+busybox)
-	require.ErrorContains(t, err, `"dagu sandbox rm image" deletes it`)
-	namespaces := host
-	namespaces.Namespaces = true
-	_, err = client.Open(ctx, namespaces, other)
 	require.ErrorContains(t, err, `"dagu sandbox rm --namespace default image" deletes it`)
 
 	team := named("image")
 	team.Namespace = storage.Namespace{ID: "0b6d1a3e-5c1f-4e7a-9d0b-2f8c1e6a7b3d", Name: "team"}
 	require.NoError(t, open(t, team).Close())
 	team.Sandbox.Image = busybox
-	_, err = client.Open(ctx, namespaces, team)
+	_, err = client.Open(ctx, host, team)
 	require.ErrorContains(t, err, `"dagu sandbox rm --namespace team image" deletes it`)
 	require.NoError(t, owner.DeleteAndWait(ctx, host, team.Namespace, "image"))
 

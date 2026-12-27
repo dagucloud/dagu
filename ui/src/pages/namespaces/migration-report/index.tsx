@@ -267,6 +267,7 @@ function OwnSettings({
       namespace.incidentPolicies,
       ts('Incident policies: {count}', { count: namespace.incidentPolicies }),
     ],
+    [namespace.views, ts('Saved views: {count}', { count: namespace.views })],
   ];
   const moved = settings.filter(([count]) => count > 0);
   if (moved.length === 0) {

@@ -33,8 +33,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
-// deleteFixture is a data directory with namespaces on and the namespace
-// weather created.
+// deleteFixture is a data directory with the namespace weather created.
 type deleteFixture struct {
 	cfg      *config.Config
 	server   *persisfile.ServerStores
@@ -44,7 +43,7 @@ type deleteFixture struct {
 
 func newDeleteFixture(t *testing.T) *deleteFixture {
 	t.Helper()
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	cfg.Paths.UsersDir = filepath.Join(cfg.Paths.DataDir, "users")
 	cfg.Paths.APIKeysDir = filepath.Join(cfg.Paths.DataDir, "apikeys")
 	registry := namespaceregistry.New(cfg.Paths.DataDir)
@@ -305,7 +304,7 @@ func TestDeleteNamespaceFinishesPartialRemoval(t *testing.T) {
 
 // TestDeleteNamespaceRemovesLinkedState: a delete of a migrated namespace
 // removes the state that a link migration made leads to: a state root of
-// the namespace linked to .namespaces/<name> in the default namespace's same
+// the namespace linked to namespaces/<name> in the default namespace's same
 // root. A link anywhere else, as to a backup laid out alike, is removed
 // alone. A protected path in that state, or a record there that cannot be
 // read, refuses the delete, and a namespace not made by migration follows no
@@ -331,14 +330,14 @@ func TestDeleteNamespaceRemovesLinkedState(t *testing.T) {
 			t.Skipf("symbolic links are not available: %v", err)
 		}
 	}
-	weatherLogs := filepath.Join(defaultLogs, ".namespaces", "weather")
+	weatherLogs := filepath.Join(defaultLogs, "namespaces", "weather")
 	writeFile(t, filepath.Join(weatherLogs, "run.log"))
 	link(t, "weather", weatherLogs)
 	_, err = f.delete("weather", persisfile.DeleteNamespaceOptions{})
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(weatherLogs, "run.log"), "a namespace not made by migration")
 
-	backup := filepath.Join(t.TempDir(), ".namespaces", "ops")
+	backup := filepath.Join(t.TempDir(), "namespaces", "ops")
 	writeFile(t, filepath.Join(backup, "run.log"))
 	link(t, "ops", backup)
 	_, err = f.delete("ops", persisfile.DeleteNamespaceOptions{})
@@ -347,7 +346,7 @@ func TestDeleteNamespaceRemovesLinkedState(t *testing.T) {
 
 	_, err = persisfile.CreateNamespace(ctx, f.cfg, f.registry, namespace.CreateInput{Name: "ops", MigratedFrom: "ops"})
 	require.NoError(t, err)
-	logs := filepath.Join(defaultLogs, ".namespaces", "ops")
+	logs := filepath.Join(defaultLogs, "namespaces", "ops")
 	writeFile(t, filepath.Join(logs, "forecast", "run.log"))
 	link(t, "ops", logs)
 
@@ -365,9 +364,9 @@ func TestDeleteNamespaceRemovesLinkedState(t *testing.T) {
 	require.NoError(t, err)
 	assert.NoDirExists(t, logs)
 
-	// The default namespace's logs that are themselves .namespaces/default
+	// The default namespace's logs that are themselves namespaces/default
 	// on a disk have each namespace's beside them.
-	disk := filepath.Join(t.TempDir(), ".namespaces")
+	disk := filepath.Join(t.TempDir(), "namespaces")
 	require.NoError(t, os.MkdirAll(filepath.Join(disk, "default"), 0o750))
 	require.NoError(t, os.RemoveAll(defaults.LogDir))
 	if err := os.Symlink(filepath.Join(disk, "default"), defaults.LogDir); err != nil {
@@ -607,7 +606,7 @@ func TestDeleteNamespaceRefusals(t *testing.T) {
 			require.NoError(t, err)
 			for _, name := range []string{"mail", "alerts"} {
 				_, err := conns.Create(ctx, &connection.Connection{
-					Workspace: "weather", Name: name, Provider: connection.ProviderGoogle, App: "app-1",
+					Namespace: "weather", Name: name, Provider: connection.ProviderGoogle, App: "app-1",
 					Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 				})
 				require.NoError(t, err)
@@ -634,7 +633,7 @@ func TestDeleteNamespaceRefusals(t *testing.T) {
 		conns, err := f.server.ConnectionStore()
 		require.NoError(t, err)
 		_, err = conns.Create(ctx, &connection.Connection{
-			Workspace: "weather", Name: "mail", Provider: connection.ProviderGoogle, App: "app-1",
+			Namespace: "weather", Name: "mail", Provider: connection.ProviderGoogle, App: "app-1",
 			Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 		})
 		require.ErrorIs(t, err, connection.ErrInvalid)

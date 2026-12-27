@@ -44,6 +44,7 @@ func TestProfileLockRefusesSecondServer(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
+	install.launch(t)
 	first := install.startServer(t, harness.FreePort(t))
 	waitForOutput(t, first, serverListening)
 
@@ -67,6 +68,7 @@ func TestProfileLockEndsWithHolder(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	install.writeServerProfile(t)
+	install.launch(t)
 	first := install.startServer(t, harness.FreePort(t))
 	waitForOutput(t, first, serverListening)
 
@@ -82,6 +84,7 @@ func TestProfilesShareDataFolder(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	install.writeServerProfile(t)
+	install.launch(t)
 	first := install.startServer(t, harness.FreePort(t))
 	waitForOutput(t, first, serverListening)
 
@@ -118,6 +121,7 @@ func TestStartLockOrdersStop(t *testing.T) {
 	}
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
+	install.launch(t)
 	port := harness.FreePort(t)
 	server := install.startServer(t, port)
 	waitForOutput(t, server, serverListening)
@@ -152,6 +156,7 @@ func TestQuietServerReleasesStartLock(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
+	install.launch(t)
 	port := harness.FreePort(t)
 	server := install.startServer(t, port, "--quiet")
 	startLock := filepath.Join(install.folder, runtimeFolder, p.key(t)+".start.lock")

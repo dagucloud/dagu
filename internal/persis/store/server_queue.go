@@ -31,10 +31,9 @@ const (
 	namespaceScanChunk = 100
 )
 
-// ServerQueueStore holds the queues defined in config.yaml while namespaces
-// are on: the items of every namespace's runs, each recording its namespace,
-// and the runs admitted to each queue. Its QueueStore methods address every
-// namespace's items.
+// ServerQueueStore holds the queues defined in config.yaml: the items of
+// every namespace's runs, each recording its namespace, and the runs admitted
+// to each queue. Its QueueStore methods address every namespace's items.
 type ServerQueueStore struct {
 	*QueueStore
 }

@@ -44,16 +44,11 @@ var identityFields = map[string]identityField{
 	"audience":        {"audience", func(i *api.ConnectionIdentity) **string { return &i.Audience }},
 }
 
-// requireIdentityTargetWrite allows changes to the target of an identity
-// connection of ws. The target gets the tokens of the DAGs that use the
-// connection, so setting it takes the right to change those DAGs.
-func (a *API) requireIdentityTargetWrite(ctx context.Context, ws string) error {
-	return a.requireDAGWriteForWorkspace(ctx, ws)
-}
-
-// createIdentity creates the identity connection that body describes in ws.
-func (a *API) createIdentity(ctx context.Context, ws string, body *api.CreateConnectionRequest) (api.CreateConnectionResponseObject, error) {
-	if err := a.requireIdentityTargetWrite(ctx, ws); err != nil {
+// createIdentity creates the identity connection that body describes in
+// namespace. The target gets the tokens of the DAGs that use the connection,
+// so setting it takes the right to change those DAGs.
+func (a *API) createIdentity(ctx context.Context, namespace string, body *api.CreateConnectionRequest) (api.CreateConnectionResponseObject, error) {
+	if err := a.requireDAGWriteForWorkspace(ctx, namespace); err != nil {
 		return nil, err
 	}
 	provider := connection.Provider(valueOf(body.Provider))
@@ -68,8 +63,8 @@ func (a *API) createIdentity(ctx context.Context, ws string, body *api.CreateCon
 	if body.Grant != nil {
 		grant = connection.Grant(*body.Grant)
 	}
-	created, err := a.storeInWorkspace(ctx, ws, &connection.Connection{
-		Workspace: ws,
+	created, err := a.storeConnection(ctx, &connection.Connection{
+		Namespace: namespace,
 		Name:      body.Name,
 		Provider:  provider,
 		Grant:     grant,
@@ -99,7 +94,7 @@ func (a *API) updateIdentityConnection(ctx context.Context, conn *connection.Con
 		return api.Connection{}, badConnectionRequest("Only identity is changed on an identity connection")
 	}
 	if body.Identity != nil {
-		if err := a.requireIdentityTargetWrite(ctx, conn.Workspace); err != nil {
+		if err := a.requireDAGWriteForWorkspace(ctx, conn.Namespace); err != nil {
 			return api.Connection{}, err
 		}
 	}

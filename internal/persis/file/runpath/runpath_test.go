@@ -12,7 +12,7 @@ import (
 )
 
 // layout is a v2 install and the directories of its default namespace after
-// namespaces are on.
+// migration.
 type layout struct {
 	namespace runpath.Dirs
 	legacy    runpath.Dirs
@@ -42,7 +42,7 @@ func TestStoreRelative(t *testing.T) {
 	assert.True(t, m.StoresRelative())
 }
 
-// With namespaces off, a record stores every path as given, as v2 does.
+// A record of v2's run directories stores every path as given, as v2 does.
 func TestStoreAsGiven(t *testing.T) {
 	l := newLayout(t)
 	m := runpath.New(l.namespace, l.namespace, false)
@@ -53,7 +53,7 @@ func TestStoreAsGiven(t *testing.T) {
 	assert.False(t, m.StoresRelative())
 }
 
-func TestResolveRelativeWithNamespacesOff(t *testing.T) {
+func TestResolveRelativeStoringAsGiven(t *testing.T) {
 	l := newLayout(t)
 	m := runpath.New(l.namespace, l.namespace, false)
 
@@ -98,7 +98,7 @@ func TestKeepPathsOutside(t *testing.T) {
 // one, and a path already under it stays where it is.
 func TestResolveSetApart(t *testing.T) {
 	logRoot := t.TempDir()
-	namespace := runpath.Dirs{Log: filepath.Join(logRoot, ".namespaces", "weather")}
+	namespace := runpath.Dirs{Log: filepath.Join(logRoot, "namespaces", "weather")}
 	m := runpath.New(namespace, runpath.Dirs{Log: logRoot}, true)
 
 	inNamespace := filepath.Join(namespace.Log, "etl", "dag-run_1.log")

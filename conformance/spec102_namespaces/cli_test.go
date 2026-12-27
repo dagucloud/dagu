@@ -6,6 +6,7 @@ package spec102_namespaces_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,7 +37,6 @@ func newNamespacesInstall(t *testing.T) namespacesInstall {
 		out:  t.TempDir(),
 		env: []string{
 			"DAGU_HOME=" + home,
-			"DAGU_EXPERIMENTAL_NAMESPACES=true",
 			"DAGU_ALT_DAGS_DIR=" + filepath.Join(home, "library"),
 		},
 	}
@@ -154,9 +154,73 @@ func TestCLINamespaceCommands(t *testing.T) {
 	result.ExpectStderrContains("a namespace with this name already exists")
 }
 
-// TestCLITestSelectsNamespace proves Spec 102 criterion 47: dagu test with
-// no argument inside a namespace's DAG directory runs that namespace's test
-// files and no other namespace's.
+// TestCLICreateRefusesBadNames proves Spec 102 "Names": dagu namespace create
+// refuses each name that breaks the name rules and stores nothing, and
+// takes a name of 64 characters.
+func TestCLICreateRefusesBadNames(t *testing.T) {
+	t.Parallel()
+	in := newNamespacesInstall(t)
+
+	for _, name := range []string{
+		"Bad Name", "-ops", "_internal", "my.namespace", "天気予報", "Default", "COM1", "lpt9", strings.Repeat("a", 65),
+	} {
+		// "--" passes a name that starts with "-" as the argument.
+		result := in.run(t, "namespace", "create", "--", name)
+		result.ExpectNonZeroExitCode()
+		result.ExpectStderrContains("invalid namespace name")
+		require.NoDirExists(t, filepath.Join(in.home, "namespaces", name))
+	}
+	require.Equal(t, []string{"default", "day-ahead", "intraday"}, in.namespaceNames(t))
+
+	in.run(t, "namespace", "create", strings.Repeat("a", 64)).ExpectExitCode(0)
+}
+
+// TestStrayDirectoryNotNamespace proves Spec 102 "Registry": a directory
+// under paths.namespaces_dir that no registered namespace uses is not a
+// namespace, though it holds a DAG, a base.yaml, and a dagu.json. Neither
+// dagu namespace list nor /namespaces lists it, neither a command nor the API
+// addresses it, and no search finds its DAG.
+func TestStrayDirectoryNotNamespace(t *testing.T) {
+	t.Parallel()
+	in := newNamespacesInstall(t)
+	in.writeDAG(t, "namespaces/stray/nowcast.yaml")
+	stray := filepath.Join(in.home, "namespaces", "stray")
+	require.NoError(t, os.WriteFile(filepath.Join(stray, "base.yaml"), []byte("env:\n  - REGION: eu\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(stray, "dagu.json"), []byte(`{"name":"stray"}`), 0o600))
+
+	require.Equal(t, []string{"default", "day-ahead", "intraday"}, in.namespaceNames(t))
+	result := in.run(t, "start", "--namespace", "stray", "nowcast")
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains(`namespace "stray" does not exist`)
+	require.Empty(t, in.namespaceOf(t, "nowcast"))
+
+	server, base := startNamespacesServer(t, in)
+	defer server.Stop()
+	list := listedNamespaces(t, base, "")
+	require.Equal(t, map[string]string{"default": "active", "day-ahead": "active", "intraday": "active"}, list.states())
+	require.Empty(t, list.UnattachedStateDirs)
+	code, body := get(t, base+"/dags?namespace=stray")
+	require.Equal(t, http.StatusNotFound, code, body)
+	require.Equal(t, []string{"day-ahead/auction", "default/cleanup", "intraday/forecast"},
+		searchHits(t, base+"/search/dags?q=DAGU_NAMESPACE"))
+}
+
+// namespaceNames returns the names that dagu namespace list prints.
+func (in namespacesInstall) namespaceNames(t *testing.T) []string {
+	t.Helper()
+	result := in.run(t, "namespace", "list")
+	result.ExpectExitCode(0)
+	lines := strings.Split(strings.TrimSpace(result.Stdout()), "\n")
+	names := make([]string, 0, len(lines))
+	for _, line := range lines[1:] {
+		names = append(names, strings.Fields(line)[0])
+	}
+	return names
+}
+
+// TestCLITestSelectsNamespace proves Spec 102 criterion 47: dagu test with no
+// argument inside a namespace's DAG directory runs that namespace's test files
+// and no other namespace's.
 func TestCLITestSelectsNamespace(t *testing.T) {
 	t.Parallel()
 	in := newNamespacesInstall(t)
@@ -194,7 +258,7 @@ func TestCLIFilesInPlace(t *testing.T) {
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	out := t.TempDir()
-	env := []string{"DAGU_HOME=" + home, "DAGU_EXPERIMENTAL_NAMESPACES=true"}
+	env := []string{"DAGU_HOME=" + home}
 	write := func(rel, content string) string {
 		path := filepath.Join(home, filepath.FromSlash(rel))
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
@@ -269,7 +333,7 @@ func TestCLIFilesInPlace(t *testing.T) {
 func TestCLIFileOutsideDAGs(t *testing.T) {
 	t.Parallel()
 	work := t.TempDir()
-	env := []string{"DAGU_HOME=" + t.TempDir(), "DAGU_EXPERIMENTAL_NAMESPACES=true"}
+	env := []string{"DAGU_HOME=" + t.TempDir()}
 	require.NoError(t, os.WriteFile(filepath.Join(work, "hello.yaml"), []byte("name: greeting\nsteps:\n  - id: greet\n    run: echo hello\n"), 0o600))
 	dagu := harness.NewRunner(t).InDir(work)
 
@@ -292,7 +356,7 @@ func TestCLIFileOutsideDAGs(t *testing.T) {
 func TestCLIFilesOutsideNamespaces(t *testing.T) {
 	t.Parallel()
 	work := t.TempDir()
-	env := []string{"DAGU_HOME=" + t.TempDir(), "DAGU_EXPERIMENTAL_NAMESPACES=true"}
+	env := []string{"DAGU_HOME=" + t.TempDir()}
 	write := func(rel, content string) {
 		path := filepath.Join(work, filepath.FromSlash(rel))
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
@@ -314,21 +378,4 @@ func TestCLIFilesOutsideNamespaces(t *testing.T) {
 	test := dagu.RunWithEnv(append(env, "DAGU_DAGS_DIR="+filepath.Join(work, "suite")), "test")
 	test.ExpectExitCode(0)
 	require.Contains(t, test.Stdout(), "PASS   suite/child.test.yaml: runs")
-}
-
-// TestCLINamespacesOff proves that with namespaces off the CLI is as before:
-// --project is an unknown flag and DAGU_PROJECT changes nothing.
-func TestCLINamespacesOff(t *testing.T) {
-	t.Parallel()
-	dagu := harness.NewRunner(t)
-	env := []string{"DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu"), "DAGU_PROJECT=nowhere"}
-
-	result := dagu.RunWithEnv(env, "validate", "--project", "weather", "noop.yaml")
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains("unknown flag: --project")
-	dagu.RunWithEnv(env, "validate", "noop.yaml").ExpectExitCode(0)
-
-	result = dagu.RunWithEnv(env, "project", "list")
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains(`unknown command "project" for "dagu"`)
 }

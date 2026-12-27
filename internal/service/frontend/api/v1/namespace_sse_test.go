@@ -297,6 +297,50 @@ func TestNamespaceParam_SSERereadsRunsMissedUnwatched(t *testing.T) {
 	assert.Contains(t, activityRunIDs(&current.Dags[0].Activity), missed.DagRunId)
 }
 
+// The notices of every namespace tell of a run of a namespace that no stream
+// watches, naming its namespace, and leave out the namespaces the caller
+// cannot see, whatever namespace the stream serves (RFC 033 "Notifications").
+func TestNamespaceParam_SSENoticesOfEveryNamespace(t *testing.T) {
+	t.Parallel()
+	server, token := setupNamespaceDAGsServer(t)
+	succeeded := func(details api.DAGRunDetails) bool { return details.Status == api.Status(ir.Succeeded) }
+	const topic = "dagrunnotices:allnamespaces"
+	viewer := createAPIKey(t, server, token, newNamespaceAPIKeyRequest("payments-viewer",
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer}))
+
+	_, every := openStream(t, server, token, streamQuery("", topic))
+	_, payments := openStream(t, server, viewer.Key, streamQuery("payments", topic))
+	nextFrame(t, every, topicMessage(topic, "changes"))
+	nextFrame(t, payments, topicMessage(topic, "changes"))
+
+	infra := startNamespaceRun(t, server, token, "infra", "report", succeeded)
+	notices := noticesOf(t, nextFrame(t, every, topicMessage(topic, infra.DagRunId)))
+	require.NotEmpty(t, notices.Changes)
+	assert.Equal(t, infra.DagRunId, notices.Changes[0].Run.DagRunId)
+	assert.Equal(t, "infra", notices.Changes[0].Namespace)
+
+	paid := startNamespaceRun(t, server, token, "payments", "etl", succeeded)
+	frame := nextFrame(t, payments, topicMessage(topic, paid.DagRunId))
+	assert.NotContains(t, frame.data, infra.DagRunId)
+
+	// A save of a namespace's settings builds its API again, and the notices
+	// of its runs go on.
+	server.Client().Put("/api/v1/sync/config?namespace=infra", api.UpdateSyncConfigJSONRequestBody{Enabled: new(false)}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	again := startNamespaceRun(t, server, token, "infra", "report", succeeded)
+	nextFrame(t, every, topicMessage(topic, again.DagRunId))
+}
+
+// noticesOf returns the notices of runs that frame carries.
+func noticesOf(t *testing.T, frame sseFrame) api.DAGRunNotices {
+	t.Helper()
+	var message struct {
+		Payload api.DAGRunNotices `json:"payload"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(frame.data), &message))
+	return message.Payload
+}
+
 // namespaceActivity reads the activity over the last hour of the DAG of
 // fileName in the namespace.
 func namespaceActivity(t *testing.T, server test.Server, token, namespaceName, fileName string) api.DAGListActivityPage {
@@ -360,10 +404,11 @@ func requireStreamCloses(t *testing.T, frames <-chan sseFrame) {
 	}
 }
 
-// While namespaces are off, a stream also checks its caller again at each
-// heartbeat: it closes once the credentials it opened with no longer
-// authenticate, and reads with the role the caller has now.
-func TestSSERevokedCallerWithoutNamespaces(t *testing.T) {
+// A stream of the default namespace, which its request does not name, checks
+// its caller again at each heartbeat too: it closes once the credentials it
+// opened with no longer authenticate, and reads with the role the caller has
+// now.
+func TestSSERevokedCallerInDefaultNamespace(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
 		cfg.Server.SSE.HeartbeatInterval = 100 * time.Millisecond
@@ -404,7 +449,7 @@ func TestSSERevokedCallerWithoutNamespaces(t *testing.T) {
 	})
 	t.Run("DisabledUser", func(t *testing.T) {
 		user := createUser(t, server, token, api.CreateUserRequest{
-			Username: "dev", Password: "testpass123", Role: api.UserRoleDeveloper,
+			Username: "dev", Password: "testpass123", Role: new(api.UserRoleDeveloper),
 		})
 		frames := open(t, loginAndGetToken(t, server, "dev", "testpass123"))
 		disabled := true
@@ -422,7 +467,7 @@ func TestSSERevokedCallerWithoutNamespaces(t *testing.T) {
 	})
 	t.Run("ChangedPassword", func(t *testing.T) {
 		createUser(t, server, token, api.CreateUserRequest{
-			Username: "changer", Password: "testpass123", Role: api.UserRoleDeveloper,
+			Username: "changer", Password: "testpass123", Role: new(api.UserRoleDeveloper),
 		})
 		login := loginAndGetToken(t, server, "changer", "testpass123")
 		frames := open(t, login)

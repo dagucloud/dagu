@@ -18,8 +18,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 )
 
-// searchesNamespaces holds the IDs of the operations that, while namespaces are
-// on, search every namespace the caller can see when the request names none.
+// searchesNamespaces holds the IDs of the operations that search every
+// namespace the caller can see when the request names none.
 var searchesNamespaces = map[string]bool{
 	"SearchDAGFeed":      true,
 	"SearchWikiPageFeed": true,
@@ -65,16 +65,16 @@ type namespaceSearchPage[T any] struct {
 // results. ctx addresses the namespace.
 type namespaceSearch[T any] func(ctx context.Context, target *API, cursor string, limit int) (namespaceSearchPage[T], error)
 
-// allNamespacesSearchKey marks a REST search that names no namespace while
-// namespaces are on. Other callers of the search handlers, such as MCP,
-// carry no mark and search the default namespace.
+// allNamespacesSearchKey marks a REST search that names no namespace. Other
+// callers of the search handlers, such as MCP, carry no mark and search the
+// default namespace.
 type allNamespacesSearchKey struct{}
 
 // searchesAllNamespaces reports whether a search request reaches every
 // namespace the caller can see.
 func (a *API) searchesAllNamespaces(ctx context.Context) bool {
 	all, _ := ctx.Value(allNamespacesSearchKey{}).(bool)
-	return all && a.namespaceRequests != nil
+	return all
 }
 
 // searchNamespaces returns up to limit results of search in the namespaces the
@@ -217,13 +217,13 @@ func decodeNamespaceSearchCursor(scope, raw string) (namespaceSearchCursor, erro
 
 // namespaceSearchCursor returns the cursor that the store of a one-namespace
 // search resumes from, and what turns the store's next cursor into the one
-// the response gives. While namespaces are on, a search that names a namespace
-// gives cursors that name it too, in the form of a search across namespaces,
-// so a cursor never resumes a search of another namespace.
+// the response gives. A search that names a namespace gives cursors that
+// name it too, in the form of a search across namespaces, so a cursor never
+// resumes a search of another namespace.
 func (a *API) namespaceSearchCursor(ctx context.Context, scope, raw string) (string, func(*string) *string, error) {
 	keep := func(next *string) *string { return next }
 	access, ok := namespaceScopeFrom(ctx)
-	if _, inner := ctx.Value(allNamespacesSearchKey{}).(bool); inner || !ok || a.namespaceRequests == nil {
+	if _, inner := ctx.Value(allNamespacesSearchKey{}).(bool); inner || !ok {
 		return raw, keep, nil
 	}
 	bind := func(next *string) *string {
@@ -347,11 +347,11 @@ func searchNamespace[T any](
 }
 
 // bindMatchesCursor returns next, a cursor of more snippets of one search
-// result, naming the namespace of the request while namespaces are on, so the
-// snippets resume only in that namespace.
+// result, naming the namespace of the request, so the snippets resume only in
+// that namespace.
 func (a *API) bindMatchesCursor(ctx context.Context, scope string, next *string) *string {
 	access, ok := namespaceScopeFrom(ctx)
-	if !ok || a.namespaceRequests == nil || next == nil || *next == "" {
+	if !ok || next == nil || *next == "" {
 		return next
 	}
 	return ptrOf(pagination.EncodeSearchCursor(namespaceSearchCursor{
@@ -368,7 +368,7 @@ func (a *API) bindMatchesCursor(ctx context.Context, scope string, next *string)
 // bindMatchesCursor made, and refuses one of another namespace.
 func (a *API) matchesCursor(ctx context.Context, scope, raw string) (string, error) {
 	access, ok := namespaceScopeFrom(ctx)
-	if !ok || a.namespaceRequests == nil || raw == "" {
+	if !ok || raw == "" {
 		return raw, nil
 	}
 	cursor, err := decodeNamespaceSearchCursor(scope, raw)

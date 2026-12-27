@@ -32,10 +32,8 @@ function listed(...namespaces: Namespace[]) {
   return { data: { namespaces }, response: { status: 200 } };
 }
 
-function renderState(enabled = true, remoteNode = 'local') {
-  return renderHook(() =>
-    useNamespaceState({ enabled, remoteNode, canFetch: true })
-  );
+function renderState(remoteNode = 'local') {
+  return renderHook(() => useNamespaceState({ remoteNode, canFetch: true }));
 }
 
 describe('useNamespaceState', () => {
@@ -141,27 +139,28 @@ describe('useNamespaceState', () => {
     expect(localStorage.getItem('dagu-selected-namespace')).toBe('infra');
   });
 
-  it('turns namespaces off for a node that answers that they are off', async () => {
+  // A node of an earlier version lists no namespaces.
+  it('names no namespace on a node that lists none', async () => {
     clientGET.mockResolvedValue({
       error: { message: 'not found' },
       response: { status: 404 },
     });
     const { result } = renderState();
 
-    await waitFor(() => expect(result.current.enabled).toBe(false));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
     expect(result.current.namespace).toBe('');
   });
 
   // Only a local admin may list a remote node's namespaces.
-  it('works without namespaces on a remote node that refuses the list', async () => {
+  it('names no namespace on a remote node that refuses the list', async () => {
     localStorage.setItem('dagu-selected-namespace', 'infra');
     clientGET.mockResolvedValue({
       error: { message: 'forbidden' },
       response: { status: 403 },
     });
-    const { result } = renderState(true, 'edge');
+    const { result } = renderState('edge');
 
-    await waitFor(() => expect(result.current.enabled).toBe(false));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
     expect(result.current.namespace).toBe('');
     expect(result.current.error).toBeNull();
   });
@@ -172,7 +171,7 @@ describe('useNamespaceState', () => {
       data: { projects: [namespace('default'), namespace('infra')] },
       response: { status: 200 },
     });
-    const { result } = renderState(true, 'edge');
+    const { result } = renderState('edge');
 
     await waitFor(() => expect(result.current.namespaces).toHaveLength(2));
     expect(result.current.error).toBeNull();
@@ -184,8 +183,7 @@ describe('useNamespaceState', () => {
       listed(namespace('default'), namespace('infra'))
     );
     const { result, rerender } = renderHook(
-      ({ canFetch }) =>
-        useNamespaceState({ enabled: true, remoteNode: 'local', canFetch }),
+      ({ canFetch }) => useNamespaceState({ remoteNode: 'local', canFetch }),
       { initialProps: { canFetch: true } }
     );
     await waitFor(() => expect(result.current.namespaces).toHaveLength(2));
@@ -204,18 +202,11 @@ describe('useNamespaceState', () => {
     await waitFor(() =>
       expect(result.current.error?.message).toBe('server down')
     );
-    expect(result.current.enabled).toBe(true);
+    expect(result.current.namespace).toBe('default');
 
     clientGET.mockResolvedValue(listed(namespace('default')));
     act(() => result.current.refresh());
     await waitFor(() => expect(result.current.error).toBeNull());
     expect(result.current.namespaces).toHaveLength(1);
-  });
-
-  it('reads nothing while the server has namespaces off', () => {
-    const { result } = renderState(false);
-    expect(result.current.enabled).toBe(false);
-    expect(result.current.namespace).toBe('');
-    expect(clientGET).not.toHaveBeenCalled();
   });
 });

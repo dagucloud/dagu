@@ -877,9 +877,8 @@ type PollRequest struct {
 	// "http.request", and "secret". The worker claims only a task whose
 	// connection_consumers it all runs.
 	ConnectionConsumers []string `protobuf:"bytes,5,rep,name=connection_consumers,json=connectionConsumers,proto3" json:"connection_consumers,omitempty"`
-	// The worker has namespaces on and runs the tasks of every namespace. A
-	// worker that sends none claims only tasks of the default namespace's own
-	// DAGs.
+	// The worker runs the tasks of every namespace. A worker that sends none
+	// claims only tasks of the default namespace's own DAGs.
 	Namespaces    bool `protobuf:"varint,6,opt,name=namespaces,proto3" json:"namespaces,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -990,9 +989,8 @@ type PollRequest_builder struct {
 	// "http.request", and "secret". The worker claims only a task whose
 	// connection_consumers it all runs.
 	ConnectionConsumers []string
-	// The worker has namespaces on and runs the tasks of every namespace. A
-	// worker that sends none claims only tasks of the default namespace's own
-	// DAGs.
+	// The worker runs the tasks of every namespace. A worker that sends none
+	// claims only tasks of the default namespace's own DAGs.
 	Namespaces bool
 }
 
@@ -1013,8 +1011,8 @@ func (b0 PollRequest_builder) Build() *PollRequest {
 type PollResponse struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	Task  *Task                  `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"` // The task to process.
-	// The coordinator has namespaces on and serves the tasks of every namespace.
-	// A worker with namespaces on takes no task from a coordinator that sends
+	// The coordinator serves the tasks of every namespace. A worker that runs
+	// the tasks of every namespace takes no task from a coordinator that sends
 	// none.
 	Namespaces    bool `protobuf:"varint,2,opt,name=namespaces,proto3" json:"namespaces,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1083,8 +1081,8 @@ type PollResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Task *Task
-	// The coordinator has namespaces on and serves the tasks of every namespace.
-	// A worker with namespaces on takes no task from a coordinator that sends
+	// The coordinator serves the tasks of every namespace. A worker that runs
+	// the tasks of every namespace takes no task from a coordinator that sends
 	// none.
 	Namespaces bool
 }
@@ -2699,9 +2697,9 @@ type WorkerInfo struct {
 	InviteId      string `protobuf:"bytes,15,opt,name=invite_id,json=inviteId,proto3" json:"invite_id,omitempty"`
 	// True while the worker's certificate is removing.
 	Removing bool `protobuf:"varint,16,opt,name=removing,proto3" json:"removing,omitempty"`
-	// True when the coordinator has namespaces on and the worker's last
-	// heartbeat did not say it has, so it gets only tasks of the default
-	// namespace's own DAGs.
+	// True when the coordinator serves every namespace and the worker's last
+	// heartbeat did not say it runs every namespace's tasks, so it gets only
+	// tasks of the default namespace's own DAGs.
 	DefaultNamespaceOnly bool         `protobuf:"varint,17,opt,name=default_namespace_only,json=defaultNamespaceOnly,proto3" json:"default_namespace_only,omitempty"`
 	SharesScreen         bool         `protobuf:"varint,18,opt,name=shares_screen,json=sharesScreen,proto3" json:"shares_screen,omitempty"` // As HeartbeatRequest.shares_screen
 	SandboxHost          *SandboxHost `protobuf:"bytes,19,opt,name=sandbox_host,json=sandboxHost,proto3" json:"sandbox_host,omitempty"`     // As HeartbeatRequest.sandbox_host
@@ -2981,9 +2979,9 @@ type WorkerInfo_builder struct {
 	InviteId      string
 	// True while the worker's certificate is removing.
 	Removing bool
-	// True when the coordinator has namespaces on and the worker's last
-	// heartbeat did not say it has, so it gets only tasks of the default
-	// namespace's own DAGs.
+	// True when the coordinator serves every namespace and the worker's last
+	// heartbeat did not say it runs every namespace's tasks, so it gets only
+	// tasks of the default namespace's own DAGs.
 	DefaultNamespaceOnly bool
 	SharesScreen         bool
 	SandboxHost          *SandboxHost

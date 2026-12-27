@@ -37,9 +37,6 @@ type Poller struct {
 	// removal is canceled once a coordinator refused the worker's
 	// certificate as revoked; nil is never canceled.
 	removal context.Context
-	// namespaces is set for a worker with namespaces on: it claims the tasks
-	// of every namespace, from coordinators that serve every namespace.
-	namespaces bool
 	// sandboxes is done once the host of the worker can start a sandbox:
 	// the poller then claims the tasks with a sandboxed step too.
 	sandboxes context.Context
@@ -238,7 +235,9 @@ func (p *Poller) pollForTask(ctx context.Context, policy backoff.RetryPolicy) (*
 		// tokens, for each consumer the DAG loader recognizes.
 		ConnectionTokens:    true,
 		ConnectionConsumers: connectionConsumers(sandboxes),
-		Namespaces:          p.namespaces,
+		// The worker claims the tasks of every namespace, from coordinators
+		// that serve every namespace.
+		Namespaces: true,
 	}
 	pollCtx := ctx
 	if !sandboxes {

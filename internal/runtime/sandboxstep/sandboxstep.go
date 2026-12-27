@@ -696,13 +696,12 @@ func HostOf(cfg *config.Config) storage.Host {
 			DefaultMemory: cfg.Sandbox.DefaultMemory,
 			DefaultDisk:   cfg.Sandbox.DefaultDisk,
 		},
-		Namespaces: cfg.NamespacesEnabled,
 	}
 }
 
 // namespaceOf returns the namespace of the sandboxes of the run of ctx: the
 // one of WithNamespace, or else that of the run on this host, the default
-// one with namespaces off. A run on a worker without the namespace of
+// one when the run names none. A run on a worker without the namespace of
 // WithNamespace, or without its name, which a coordinator of an older
 // release does not give, gets errNoNamespace: the namespace of the worker's
 // own runs is not that of the run.

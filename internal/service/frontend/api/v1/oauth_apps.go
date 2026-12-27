@@ -273,7 +273,7 @@ func (a *API) requireAppUnused(ctx context.Context, app *connection.App, action 
 
 // requireOAuthAppRead allows those who may change the notification
 // settings, developer or above, and those who manage connections in some
-// workspace, or, while namespaces are on, in some namespace.
+// namespace.
 func (a *API) requireOAuthAppRead(ctx context.Context) error {
 	if a.connectionStore == nil || a.connectEngine == nil {
 		return errConnectionsUnavailable
@@ -282,15 +282,7 @@ func (a *API) requireOAuthAppRead(ctx context.Context) error {
 		return err
 	}
 	user, _ := auth.UserFromContext(ctx)
-	if a.config != nil && a.config.NamespacesEnabled {
-		for _, grant := range user.NamespaceGrants {
-			if grant.Role.CanManageAudit() {
-				return nil
-			}
-		}
-		return errInsufficientPermissions
-	}
-	for _, grant := range auth.NormalizeWorkspaceAccess(user.WorkspaceAccess).Grants {
+	for _, grant := range user.NamespaceGrants {
 		if grant.Role.CanManageAudit() {
 			return nil
 		}
@@ -391,13 +383,13 @@ func toAppEndpoints(e *connection.Endpoints) *api.OAuthAppEndpoints {
 	}
 }
 
-// connectionLabel names conn with its workspace, since names repeat across
-// workspaces.
+// connectionLabel names conn with its namespace, since names repeat across
+// namespaces.
 func connectionLabel(conn *connection.Connection) string {
-	if conn.Workspace == "" {
+	if conn.Namespace == "" {
 		return conn.Name + " (notifications)"
 	}
-	return connectionWorkspaceToAPI(conn.Workspace) + "/" + conn.Name
+	return conn.Namespace + "/" + conn.Name
 }
 
 func oauthAppAuditDetails(app *connection.App, secretChanged bool) map[string]any {

@@ -278,7 +278,6 @@ describe('EditorLeaveGuard', () => {
     render(
       <NamespaceContext.Provider
         value={{
-          enabled: true,
           namespaces: [],
           loaded: true,
           error: null,

@@ -24,7 +24,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ basePath: '/base' }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => mocks.canWrite,
+  useCanWrite: () => mocks.canWrite,
 }));
 vi.mock('@/hooks/api', () => ({
   useClient: () => ({ PUT: mocks.put, DELETE: mocks.put }),
@@ -67,12 +67,7 @@ function renderIdentity({
               <WorkspaceDataContext.Provider
                 value={{ dagData } as WorkspaceDataValue}
               >
-                <DAGIdentity
-                  fileName="etl"
-                  dag={dag}
-                  workspaceName="ops"
-                  pinned={pinned}
-                />
+                <DAGIdentity fileName="etl" dag={dag} pinned={pinned} />
               </WorkspaceDataContext.Provider>
             }
           />
@@ -223,19 +218,15 @@ describe('DAGIdentity copy link', () => {
     ).toBeInTheDocument();
   });
 
-  it('keeps the remote node and the workspace of a scoped page', async () => {
+  // The ?workspace of an old link scopes nothing, so the copy leaves it out.
+  it('keeps the remote node of a scoped page', async () => {
     renderIdentity({
       url: '/dags/etl?run=r1&remoteNode=remote-a&workspace=ops',
       remoteNode: 'remote-a',
     });
     expect(await copyLink()).toBe(
-      origin + '/base/dags/etl?remoteNode=remote-a&workspace=ops'
+      origin + '/base/dags/etl?remoteNode=remote-a'
     );
-  });
-
-  it('drops a workspace name that the page does not accept', async () => {
-    renderIdentity({ url: '/dags/etl?workspace=all' });
-    expect(await copyLink()).toBe(origin + '/base/dags/etl');
   });
 
   it('keeps a remote node chosen in the app bar', async () => {

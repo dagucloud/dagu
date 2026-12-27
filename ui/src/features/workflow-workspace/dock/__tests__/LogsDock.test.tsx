@@ -169,7 +169,6 @@ function renderDock(
       value={{
         fileName: 'demo',
         dagData,
-        workspaceName: null,
         remoteNode: 'local',
         run: fakeRun(details),
         refresh: async () => {},

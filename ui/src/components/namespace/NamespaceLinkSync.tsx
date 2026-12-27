@@ -24,8 +24,7 @@ import {
 export function NamespaceLinkSync(): null {
   const [searchParams] = useSearchParams();
   const linked = linkedNamespace(searchParams)?.trim() ?? '';
-  const { enabled, loaded, namespaces, namespace, selectNamespace } =
-    useNamespaces();
+  const { namespace, loaded, namespaces, selectNamespace } = useNamespaces();
   // The namespaces read for the selected node are not yet those of the node
   // that the link names.
   const nodePending = useRemoteNodeLinkPending();
@@ -41,7 +40,8 @@ export function NamespaceLinkSync(): null {
       handled.current = '';
       return;
     }
-    if (!enabled || !loaded || nodePending || handled.current === linked) {
+    // A node that lists no namespaces for the user has none to select.
+    if (!namespace || !loaded || nodePending || handled.current === linked) {
       return;
     }
     handled.current = linked;
@@ -55,9 +55,9 @@ export function NamespaceLinkSync(): null {
       variant: 'error',
     });
   }, [
-    enabled,
     linked,
     loaded,
+    namespace,
     namespaces,
     nodePending,
     selectNamespace,
@@ -69,7 +69,6 @@ export function NamespaceLinkSync(): null {
   // namespace in its place would point the address at a resource of the same
   // name there.
   const unnamed =
-    enabled &&
     loaded &&
     !nodePending &&
     !!namespace &&

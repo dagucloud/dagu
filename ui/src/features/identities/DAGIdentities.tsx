@@ -6,16 +6,12 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { IdentitySetupErrorCode, type components } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
-import {
-  useNamespaces,
-  useRequestNamespace,
-} from '@/contexts/NamespaceContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { namespaceLink } from '@/lib/namespace';
 import { cn } from '@/lib/utils';
 import {
-  GLOBAL_WORKSPACE,
   LOCAL_NODE,
   PROVIDER_LABELS,
   connectionPath,
@@ -31,18 +27,15 @@ type DAGIdentity = components['schemas']['DAGIdentity'];
  * The identities that dag names, each with the steps that get it and, once
  * opened, the sub of its tokens and the setup of its provider. Above them it
  * says when the server signs no token because it is not connected. Nothing
- * shows for a DAG that names none. fileName is the DAG's file and workspace that
- * file's workspace, or empty without one. They decide the sub and the
- * connections, also for a DAG defined in another's file.
+ * shows for a DAG that names none. fileName is the DAG's file, which decides
+ * the sub, also for a DAG defined in another's file.
  */
 export function DAGIdentities({
   dag,
   fileName,
-  workspace,
 }: {
   dag: DAGDetails;
   fileName: string;
-  workspace: string;
 }): React.ReactElement | null {
   const { ts } = useI18n();
   if (!dag.identities?.length) return null;
@@ -62,7 +55,6 @@ export function DAGIdentities({
             key={identity.name}
             identity={identity}
             fileName={fileName}
-            workspace={workspace || GLOBAL_WORKSPACE}
             notConnectedShown={notConnected}
           />
         ))}
@@ -74,20 +66,16 @@ export function DAGIdentities({
 function IdentityItem({
   identity: { name, connection, provider, identity, ofDag, steps, secrets },
   fileName,
-  workspace,
   notConnectedShown,
 }: {
   identity: DAGIdentity;
   fileName: string;
-  workspace: string;
   notConnectedShown: boolean;
 }): React.ReactElement {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
   const namespace = useRequestNamespace();
-  const { enabled: namespacesEnabled } = useNamespaces();
   const [open, setOpen] = useState(false);
-  const owner = namespacesEnabled ? GLOBAL_WORKSPACE : workspace;
   return (
     <li className="min-w-0 rounded-md border border-border text-sm">
       <button
@@ -126,7 +114,7 @@ function IdentityItem({
         <div className="space-y-3 border-t border-border p-2">
           {connection && remoteNode === LOCAL_NODE && (
             <Link
-              to={namespaceLink(connectionPath(connection, owner), namespace)}
+              to={namespaceLink(connectionPath(connection), namespace)}
               className="text-primary hover:underline"
             >
               {ts('Open the connection')}
@@ -138,7 +126,6 @@ function IdentityItem({
             provider={provider}
             scope={provider && identity && scopeOf(provider, identity)}
             dag={fileName}
-            workspace={workspace}
             remoteNode={remoteNode}
             notConnectedShown={notConnectedShown}
           />

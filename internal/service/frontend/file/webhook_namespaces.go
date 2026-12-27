@@ -119,7 +119,7 @@ func (w *webhookNamespaces) target(ctx context.Context, p namespace.Namespace) (
 	if err != nil {
 		return nil, fmt.Errorf("open the DAG settings of namespace %s: %w", p.Name, err)
 	}
-	baseConfig, _ := stores.BaseConfig()
+	baseConfig := stores.BaseConfig()
 	target := &apiv1.WebhookNamespace{
 		Name:             p.Name,
 		Webhooks:         webhooks,

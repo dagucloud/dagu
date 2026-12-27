@@ -71,7 +71,7 @@ Other specs define these neighbouring topics. Where they speak of business days,
 - **Fire time**: a time at which a start schedule starts a run. [Spec 086](086-backfill.md#terms) calls it a slot.
 - **Catch-up**: the runs that the scheduler starts later for [fire times that it missed](085-scheduler-ha.md#missed-slots).
 - **Base config**: settings that many DAGs share.
-- **Namespace**: a part of a server with its own DAGs. In Dagu v2, a **workspace** groups DAGs instead
+- **Namespace**: a part of a server with its own DAGs
   ([Spec 102](102-namespaces.md#terms)).
 
 ## Choosing days in a schedule
@@ -269,7 +269,7 @@ are mistakes:
 
 ## Who can change calendars
 
-A calendar belongs to the server. All namespaces share it, or all workspaces while namespaces are off.
+A calendar belongs to the server. All namespaces share it.
 
 | Way | Who |
 | --- | --- |
@@ -277,7 +277,7 @@ A calendar belongs to the server. All namespaces share it, or all workspaces whi
 | The UI and the API | Users and keys with the server-wide role `developer` or higher. The server must have the permission `write_dags`. |
 | Git sync of the default namespace | Whoever can change the repository. The calendars are the files `calendars/<name>.yaml` in the synced folder. |
 
-- A role in only some namespaces or workspaces is not enough to change a calendar. Everyone who can sign in can read
+- A role in only some namespaces is not enough to change a calendar. Everyone who can sign in can read
   the calendars.
 - While publishing is turned off for this Git sync, the UI and the API refuse every change of a calendar.
 - The Git sync of any other namespace brings no calendars.
@@ -425,7 +425,7 @@ when `errors` is empty.
 | `spec` | One calendar | The text of the file. It is empty for `weekdays`. |
 | `errors`, `warnings` | One calendar | Lists of the problems and the warnings. A problem starts with its place in the file, such as `[6:9]`. |
 | `includedBy` | One calendar | The calendars that include it, directly or through others |
-| `usedBy` | One calendar | The DAGs that use it and that the caller can see. Each has `fileName` and `name`, its `namespace` or, while namespaces are off, its `workspace`, and in `via` the calendar that it names instead of this one. |
+| `usedBy` | One calendar | The DAGs that use it and that the caller can see. Each has `fileName` and `name`, its `namespace`, and in `via` the calendar that it names instead of this one. |
 
 ### Preview of a year
 

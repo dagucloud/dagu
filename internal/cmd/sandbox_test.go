@@ -30,7 +30,7 @@ import (
 // container.
 func TestSandboxHelp(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, false)
+	h := newNamespacesHome(t)
 
 	stdout, _, err := h.runDagu(t, []*cobra.Command{Sandbox()}, "sandbox", "--help")
 	require.NoError(t, err)
@@ -60,7 +60,7 @@ func TestSandboxDeletedNamespace(t *testing.T) {
 		t.Skip("no sandbox exists on Windows, which moves no folder with a locked file in it")
 	}
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	// dagu runs fresh commands, whose flags start unset.
 	dagu := func(args ...string) (string, error) {
 		stdout, _, err := h.runDagu(t, []*cobra.Command{Sandbox(), Namespace()}, args...)
@@ -142,7 +142,7 @@ func TestSandboxWorkerNamespace(t *testing.T) {
 		t.Skip("no sandbox exists on Windows, which moves no folder with a locked file in it")
 	}
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	dagu := func(args ...string) (string, error) {
 		stdout, _, err := h.runDagu(t, []*cobra.Command{Sandbox()}, args...)
 		return stdout, err
@@ -194,36 +194,31 @@ func namespacesOf(t *testing.T, table string) []string {
 }
 
 // TestSandboxCommands checks what the commands print for a host without
-// sandboxes, and that they name the namespace while namespaces are on.
+// sandboxes, and that they name the namespace.
 func TestSandboxCommands(t *testing.T) {
 	t.Parallel()
-	for _, namespaces := range []bool{false, true} {
-		h := newNamespacesHome(t, namespaces)
-		commands := []*cobra.Command{Sandbox()}
-		of := ""
-		if namespaces {
-			of = " of namespace default"
-		}
+	h := newNamespacesHome(t)
+	commands := []*cobra.Command{Sandbox()}
+	const of = " of namespace default"
 
-		stdout, _, err := h.runDagu(t, commands, "sandbox", "ls")
-		require.NoError(t, err)
-		assert.Equal(t, "No sandboxes\n", stdout)
-		stdout, _, err = h.runDagu(t, commands, "sandbox", "ls", "--json")
-		require.NoError(t, err)
-		assert.Equal(t, "[]\n", stdout)
-		_, _, err = h.runDagu(t, commands, "sandbox", "stop", "dev")
-		assert.EqualError(t, err, "stop sandbox dev"+of+": the sandbox does not exist")
-		_, _, err = h.runDagu(t, commands, "sandbox", "rm", "dev")
-		assert.EqualError(t, err, "delete sandbox dev"+of+": the sandbox does not exist")
-		_, _, err = h.runDagu(t, commands, "sandbox", "rm", "Dev")
-		assert.ErrorContains(t, err, `the sandbox name "Dev" must have 1 to 63 lowercase letters`)
-		// runDagu adds the flags of the home after the arguments, which
-		// follow -- here.
-		_, _, err = h.runDagu(t, commands, "sandbox", "shell", "--dagu-home="+h.home, "--config="+h.config, "--", "ls")
-		assert.ErrorContains(t, err, "requires the name of the sandbox before the command")
-		assert.NoDirExists(t, filepath.Join(h.home, "data", "sandboxes", "named", "default", "dev"),
-			"a command for a sandbox that does not exist makes no folder")
-	}
+	stdout, _, err := h.runDagu(t, commands, "sandbox", "ls")
+	require.NoError(t, err)
+	assert.Equal(t, "No sandboxes\n", stdout)
+	stdout, _, err = h.runDagu(t, commands, "sandbox", "ls", "--json")
+	require.NoError(t, err)
+	assert.Equal(t, "[]\n", stdout)
+	_, _, err = h.runDagu(t, commands, "sandbox", "stop", "dev")
+	assert.EqualError(t, err, "stop sandbox dev"+of+": the sandbox does not exist")
+	_, _, err = h.runDagu(t, commands, "sandbox", "rm", "dev")
+	assert.EqualError(t, err, "delete sandbox dev"+of+": the sandbox does not exist")
+	_, _, err = h.runDagu(t, commands, "sandbox", "rm", "Dev")
+	assert.ErrorContains(t, err, `the sandbox name "Dev" must have 1 to 63 lowercase letters`)
+	// runDagu adds the flags of the home after the arguments, which
+	// follow -- here.
+	_, _, err = h.runDagu(t, commands, "sandbox", "shell", "--dagu-home="+h.home, "--config="+h.config, "--", "ls")
+	assert.ErrorContains(t, err, "requires the name of the sandbox before the command")
+	assert.NoDirExists(t, filepath.Join(h.home, "data", "sandboxes", "named", "default", "dev"),
+		"a command for a sandbox that does not exist makes no folder")
 }
 
 // ls gives the sizes with which a sandbox started last, and says why the
@@ -234,7 +229,7 @@ func TestSandboxLsUnsaved(t *testing.T) {
 		t.Skip("no sandbox exists on Windows")
 	}
 	t.Parallel()
-	h := newNamespacesHome(t, false)
+	h := newNamespacesHome(t)
 	box := filepath.Join(h.home, "data", "sandboxes", "named", "default", "dev")
 	require.NoError(t, os.MkdirAll(box, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(box, "settings.json"),
@@ -245,12 +240,12 @@ func TestSandboxLsUnsaved(t *testing.T) {
 
 	stdout, _, err := h.runDagu(t, commands, "sandbox", "ls")
 	require.NoError(t, err)
-	assert.Equal(t, "NAME  STATE    IMAGE   CPUS  MEMORY  DISK   SIZE  LAST USED\n"+
-		"dev   stopped  alpine  2     4GiB    20GiB  -     -\n"+
-		"\nThe kept files of dev may lack changes that steps made: "+why+".\n", stdout)
+	assert.Equal(t, "NAMESPACE  NAME  STATE    IMAGE   CPUS  MEMORY  DISK   SIZE  LAST USED\n"+
+		"default    dev   stopped  alpine  2     4GiB    20GiB  -     -\n"+
+		"\nThe kept files of dev of namespace default may lack changes that steps made: "+why+".\n", stdout)
 	stdout, _, err = h.runDagu(t, commands, "sandbox", "ls", "--json")
 	require.NoError(t, err)
-	assert.JSONEq(t, `[{"name": "dev", "state": "stopped", "image": "alpine", "digest": "", "cpus": 2, "memory": 4294967296, "disk": 21474836480, "uses": [], "unsaved": "`+why+`"}]`, stdout)
+	assert.JSONEq(t, `[{"namespace": "default", "name": "dev", "state": "stopped", "image": "alpine", "digest": "", "cpus": 2, "memory": 4294967296, "disk": 21474836480, "uses": [], "unsaved": "`+why+`"}]`, stdout)
 }
 
 // dagu sandbox stop and rm wait until the sandbox ended, and say why they

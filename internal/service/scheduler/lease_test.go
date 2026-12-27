@@ -368,7 +368,7 @@ func (*unregistrable) Register(context.Context, serviceregistry.ServiceName, ser
 	return errors.New("service registry is read-only")
 }
 
-// While namespaces are on, a scheduler that cannot register does not start,
+// A scheduler that runs namespace units and cannot register does not start,
 // since a namespace delete waits only for the processes it finds registered.
 func TestStartNeedsRegistrationWithNamespaces(t *testing.T) {
 	t.Parallel()

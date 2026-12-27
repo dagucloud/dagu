@@ -94,7 +94,7 @@ func (c *Context) withHint(missing *dagNotFoundError) *dagNotFoundError {
 		msg += fmt.Sprintf(" Did you mean %q%s?", argument, defines)
 	}
 	ls := "dagu ls"
-	if c.Config.NamespacesEnabled && !strings.EqualFold(c.namespace.Name, namespace.DefaultName) {
+	if !strings.EqualFold(c.namespace.Name, namespace.DefaultName) {
 		ls += " --" + namespaceFlag.name + " " + c.namespace.Name
 	}
 	// Without an argument, the result gets no second hint.

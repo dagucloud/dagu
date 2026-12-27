@@ -50,7 +50,7 @@ export type NewSandboxValues = {
   /** The ID of the host of a worker; empty for the server's. */
   host: string;
   name: string;
-  /** Empty while namespaces are off. */
+  /** Empty on a node that lists none. */
   namespace: string;
   image: string;
 };
@@ -85,7 +85,8 @@ export function NewSandboxDialog({
 }): React.ReactElement {
   const { ts } = useI18n();
   const client = useClient();
-  const { enabled: namespacesOn, namespaces } = useNamespaces();
+  const { namespaces, namespace: selected } = useNamespaces();
+  const namespacesListed = selected !== '';
   const [host, setHost] = React.useState(initial.host);
   const [name, setName] = React.useState(initial.name);
   const [image, setImage] = React.useState(initial.image);
@@ -122,7 +123,7 @@ export function NewSandboxDialog({
     remoteNode,
     host,
     name,
-    namespace: namespacesOn ? namespace : '',
+    namespace: namespacesListed ? namespace : '',
     deletedNamespaceId: '',
     hostNamespaceId: '',
   };
@@ -269,7 +270,7 @@ export function NewSandboxDialog({
               </Select>
             </div>
           )}
-          {namespacesOn && (
+          {namespacesListed && (
             <div className="space-y-1.5">
               <Label>{ts('Namespace')}</Label>
               <Select value={namespace} onValueChange={setNamespace}>

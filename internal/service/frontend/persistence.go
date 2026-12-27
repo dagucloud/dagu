@@ -41,7 +41,6 @@ import (
 
 // Stores contains the persistence dependencies used by the frontend server.
 type Stores struct {
-	WorkspaceBaseConfig  dagsettings.BaseConfigProvider
 	BaseConfig           dagsettings.BaseConfigStore
 	Calendar             persis.CalendarStore
 	AuthService          *authservice.Service
@@ -68,7 +67,7 @@ type Stores struct {
 	HostKeys             inventory.HostKeyStore
 	WorkerNodes          inventory.WorkerNodeStore
 	PublicWebhooks       publicwebhook.Store
-	// Namespaces is the namespace registry. It is nil while namespaces are off.
+	// Namespaces is the namespace registry, which NewServer requires.
 	Namespaces namespace.Registry
 	// DefaultGitSync opens the default namespace's git sync settings, which
 	// the UI and API set when git_sync in config.yaml does not.
@@ -77,10 +76,6 @@ type Stores struct {
 	// encrypted storage or while connections are off, as Connect,
 	// ToolCatalog, StaticMCP, ModelCatalog, and ConnectEvents are.
 	Connections connection.Store
-	// StoredConnections opens the connections that an earlier run stored,
-	// or returns nil when there are none. It is set while connections are
-	// off, so workspace deletes and renames still check them.
-	StoredConnections func() (connection.Store, error)
 	// Connect runs connect sessions.
 	Connect *connect.Engine
 	// ToolCatalog reads the tool catalogs of connections. It is the
@@ -112,16 +107,15 @@ type Stores struct {
 	// RecordConnectionStatus records a status change that this process
 	// made to a connection or an OAuth app.
 	RecordConnectionStatus func(context.Context, broker.StatusChange)
-	// NamespaceLifecycle creates and deletes the registry's namespaces. It is
-	// nil while namespaces are off.
+	// NamespaceLifecycle creates and deletes the registry's namespaces.
 	NamespaceLifecycle apiv1.NamespaceLifecycle
 	// NamespaceWiki returns the wiki of a registered namespace other than the
-	// default one. It is nil while namespaces are off.
+	// default one. It is nil while Wiki is.
 	NamespaceWiki func(namespace.Namespace) wiki.PageStore
 	// NamespaceWikiDir returns the wiki directory of a registered namespace
 	// other than the default one, whether or not it exists yet. The pages of
 	// a namespace migrated from a v2 workspace stay in the default wiki
-	// directory until it does. It is nil while namespaces are off.
+	// directory until it does. It is nil while Wiki is.
 	NamespaceWikiDir func(context.Context, namespace.Namespace) (string, error)
 	// BoundUser is the desktop user of the desktop service under builtin
 	// authentication. It is nil otherwise.

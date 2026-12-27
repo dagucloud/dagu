@@ -48,10 +48,6 @@ import {
 } from '../../features/dag-runs/lib/runViews';
 import { ViewSelector } from '../../features/views/ViewSelector';
 import { BackfillRunsFilter } from '../../features/backfills/components/BackfillRunsFilter';
-import {
-  viewMatchesScope,
-  viewScopeForSelection,
-} from '../../features/views/viewScope';
 import { useViews, type View } from '../../hooks/useViews';
 import { useQuery } from '../../hooks/api';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
@@ -59,11 +55,7 @@ import { legacyRunPageRedirectURL } from '../../features/dag-runs/lib/dagRunUrls
 import { useBulkDAGRunSelection } from '../../features/dag-runs/hooks/useBulkDAGRunSelection';
 import { PeekHost } from '../../features/peek/PeekHost';
 import { withoutPeek } from '../../features/peek/peekParams';
-import {
-  withoutWorkspaceLabels,
-  workspaceSelectionKey,
-  workspaceSelectionQuery,
-} from '../../lib/workspace';
+import { withoutWorkspaceLabels } from '../../lib/workspace';
 import StatusChip from '@/components/ui/status-chip';
 import Title from '@/components/ui/title';
 import { I18nText } from '@/i18n/I18nText';
@@ -226,21 +218,8 @@ function DAGRuns() {
   const { preferences, updatePreference } = useUserPreferences();
   const searchState = useSearchState();
   const remoteKey = appBarContext.selectedRemoteNode || 'local';
-  const workspaceSelection = appBarContext.workspaceSelection;
-  const workspaceQuery = React.useMemo(
-    () => workspaceSelectionQuery(workspaceSelection),
-    [workspaceSelection]
-  );
-  const workspaceKey = workspaceSelectionKey(workspaceSelection);
-  const searchStateScope = JSON.stringify({
-    remoteNode: remoteKey,
-    workspace: workspaceKey,
-  });
-  const runViewScope = React.useMemo(
-    () => viewScopeForSelection(workspaceSelection),
-    [workspaceSelection]
-  );
-  const canManageRunViews = useCanManageViews(runViewScope.workspace);
+  const searchStateScope = JSON.stringify({ remoteNode: remoteKey });
+  const canManageRunViews = useCanManageViews();
   const {
     views: sharedRunViews,
     isLoading: runViewsLoading,
@@ -248,15 +227,11 @@ function DAGRuns() {
     updateView,
     deleteView,
   } = useViews(ViewSpecType.run);
-  const scopedRunViews = React.useMemo(
-    () => sharedRunViews.filter((view) => viewMatchesScope(view, runViewScope)),
-    [sharedRunViews, runViewScope]
-  );
   const runViews = React.useMemo(
-    () => scopedRunViews.map(dagRunsFilterViewFromView),
-    [scopedRunViews]
+    () => sharedRunViews.map(dagRunsFilterViewFromView),
+    [sharedRunViews]
   );
-  const defaultRunViewId = scopedRunViews.find((view) => view.isDefault)?.id;
+  const defaultRunViewId = sharedRunViews.find((view) => view.isDefault)?.id;
   const [activeRunViewId, setActiveRunViewId] = React.useState<string | null>(
     null
   );
@@ -553,9 +528,9 @@ function DAGRuns() {
       return;
     }
 
-    // URL parameters belong to the previous workspace when the scope has
-    // just changed; drop them and start from the destination's default view
-    // (or All runs), so another workspace's filters cannot leak in. The ref
+    // URL parameters belong to the previous node when the scope has just
+    // changed; drop them and start from the destination's default view (or
+    // All runs), so another node's filters cannot leak in. The ref
     // is only advanced once the cleanup actually runs, so a scope change
     // during view loading is still honored once loading completes.
     const scopeChanged = previousRunScopeRef.current !== searchStateScope;
@@ -777,7 +752,6 @@ function DAGRuns() {
       params: {
         query: {
           remoteNode: appBarContext.selectedRemoteNode || 'local',
-          ...workspaceQuery,
         },
       },
     },
@@ -807,7 +781,6 @@ function DAGRuns() {
               remoteNode: appBarContext.selectedRemoteNode || 'local',
               name: dagNameQuery,
               perPage: NAME_SUGGESTION_LIMIT,
-              ...workspaceQuery,
             },
           },
         }
@@ -876,7 +849,6 @@ function DAGRuns() {
               backfillNode || appBarContext.selectedRemoteNode || 'local',
             backfillId,
             limit: 100,
-            ...workspaceQuery,
           }
         : {
             remoteNode: appBarContext.selectedRemoteNode || 'local',
@@ -889,7 +861,6 @@ function DAGRuns() {
             toDate: formatDateForApi(apiToDate),
             limit: 100,
             excludeServiceDAGRuns: hideServiceDAGRuns ? true : undefined,
-            ...workspaceQuery,
           },
     [
       backfillId,
@@ -903,7 +874,6 @@ function DAGRuns() {
       apiLabels,
       apiToDate,
       appBarContext.selectedRemoteNode,
-      workspaceQuery,
     ]
   );
   const {
@@ -1147,7 +1117,7 @@ function DAGRuns() {
     setRunViewError(null);
     try {
       const view = await createView(
-        buildRunViewSpec(name, filters, makeDefault, pinned, runViewScope)
+        buildRunViewSpec(name, filters, makeDefault, pinned)
       );
       applyRunView(dagRunsFilterViewFromView(view));
     } catch (error) {
@@ -1159,7 +1129,7 @@ function DAGRuns() {
   };
 
   const handleUpdateRunView = async (): Promise<void> => {
-    const view = scopedRunViews.find((item) => item.id === activeRunViewId);
+    const view = sharedRunViews.find((item) => item.id === activeRunViewId);
     if (!view) {
       return;
     }
@@ -1172,8 +1142,7 @@ function DAGRuns() {
           view.name,
           filters,
           view.isDefault ?? false,
-          view.pinned ?? false,
-          runViewScope
+          view.pinned ?? false
         )
       );
       applyRunView(dagRunsFilterViewFromView(updated));
@@ -1188,7 +1157,7 @@ function DAGRuns() {
   const handleSetDefaultRunView = async (
     viewId: string | undefined
   ): Promise<void> => {
-    const target = scopedRunViews.find(
+    const target = sharedRunViews.find(
       (view) => view.id === (viewId ?? defaultRunViewId)
     );
     if (!target) {
@@ -1202,8 +1171,7 @@ function DAGRuns() {
           target.name,
           dagRunsFilterSetFromView(target),
           viewId !== undefined,
-          target.pinned ?? false,
-          runViewScope
+          target.pinned ?? false
         )
       );
     } catch (error) {
@@ -1220,7 +1188,7 @@ function DAGRuns() {
     viewId: string,
     pinned: boolean
   ): Promise<void> => {
-    const target = scopedRunViews.find((view) => view.id === viewId);
+    const target = sharedRunViews.find((view) => view.id === viewId);
     if (!target) {
       return;
     }
@@ -1232,8 +1200,7 @@ function DAGRuns() {
           target.name,
           dagRunsFilterSetFromView(target),
           target.isDefault ?? false,
-          pinned,
-          runViewScope
+          pinned
         )
       );
     } catch (error) {
@@ -1250,7 +1217,7 @@ function DAGRuns() {
     viewId: string,
     name: string
   ): Promise<void> => {
-    const target = scopedRunViews.find((view) => view.id === viewId);
+    const target = sharedRunViews.find((view) => view.id === viewId);
     if (!target) {
       return;
     }
@@ -1262,8 +1229,7 @@ function DAGRuns() {
           name,
           dagRunsFilterSetFromView(target),
           target.isDefault ?? false,
-          target.pinned ?? false,
-          runViewScope
+          target.pinned ?? false
         )
       );
     } catch (error) {

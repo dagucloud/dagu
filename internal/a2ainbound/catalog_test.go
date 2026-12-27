@@ -122,8 +122,7 @@ func TestCatalogIgnoresEndedRequest(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(logs.String(), "Invalid A2A publishing file"), logs.String())
 }
 
-// namespaceList serves the agents of several namespaces, as while namespaces are
-// on.
+// namespaceList serves the agents of several namespaces.
 type namespaceList []Namespace
 
 func (l namespaceList) Get(_ context.Context, name string) (Namespace, error) {
@@ -137,8 +136,8 @@ func (l namespaceList) Get(_ context.Context, name string) (Namespace, error) {
 
 func (l namespaceList) List(context.Context) ([]Namespace, error) { return l, nil }
 
-// With namespaces on, a namespace whose publishing folder cannot be read is left
-// out of the AI Catalog, and the agents of the other namespaces stay listed.
+// A namespace whose publishing folder cannot be read is left out of the AI
+// Catalog, and the agents of the other namespaces stay listed.
 func TestCatalogLeavesOutUnreadableNamespace(t *testing.T) {
 	g := newRig(t, time.Second)
 	unreadable := filepath.Join(t.TempDir(), "a2a")

@@ -92,7 +92,7 @@ func (a *API) missingSignIns(ctx context.Context, fileName string, dag *ir.DAG) 
 	}
 	given := make(variables)
 	given.addEnv(env.Env)
-	if err := a.addDefaultProfiles(ctx, given, fileName, dag); err != nil {
+	if err := a.addDefaultProfiles(ctx, given, fileName); err != nil {
 		return nil, err
 	}
 	uses = slices.DeleteFunc(uses, func(use signInUse) bool { return given.credential(use.cli) })
@@ -203,38 +203,22 @@ func (a *API) signInUses(dag *ir.DAG) []signInUse {
 }
 
 // addDefaultProfiles adds to given the variables that the profiles of a run
-// of dag give it when the run names no profile: the global and workspace
-// defaults, and the default profile of the DAG. A secret counts, as its
-// value is not read.
-func (a *API) addDefaultProfiles(ctx context.Context, given variables, fileName string, dag *ir.DAG) error {
+// of the DAG file fileName give it when the run names no profile: the
+// defaults of its namespace, and its default profile. A secret counts, as
+// its value is not read.
+func (a *API) addDefaultProfiles(ctx context.Context, given variables, fileName string) error {
 	if a.profileStore == nil {
 		return nil
 	}
-	// While namespaces are on, a run takes the defaults of no workspace.
-	workspaceName := dagWorkspaceName(dag)
-	if a.config != nil && a.config.NamespacesEnabled {
-		workspaceName = ""
-	}
-	refs := []profilepkg.InheritedRef{profilepkg.GlobalInheritedRef()}
-	if workspaceName != "" {
-		ref, err := profilepkg.WorkspaceInheritedRef(workspaceName)
-		if err != nil {
-			return err
-		}
-		refs = append(refs, ref)
-	}
 	var profiles []*profilepkg.Profile
-	for _, ref := range refs {
-		p, err := a.profileStore.GetInherited(ctx, ref)
-		switch {
-		case errors.Is(err, profilepkg.ErrNotFound):
-			continue
-		case err != nil:
-			return err
-		}
-		profiles = append(profiles, p)
+	defaults, err := a.profileStore.GetInherited(ctx, profilepkg.GlobalInheritedRef())
+	switch {
+	case err == nil:
+		profiles = append(profiles, defaults)
+	case !errors.Is(err, profilepkg.ErrNotFound):
+		return err
 	}
-	name, err := a.defaultRunProfileName(ctx, fileName, workspaceName)
+	name, err := a.defaultRunProfileName(ctx, fileName)
 	if err != nil {
 		return err
 	}

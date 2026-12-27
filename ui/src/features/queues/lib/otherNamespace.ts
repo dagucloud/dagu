@@ -9,9 +9,8 @@ const DEFAULT_NAMESPACE = 'default';
 
 /**
  * The namespace of a run when it is not pageNamespace, the one the page
- * addresses ('' for the default namespace), or undefined. While namespaces are
- * on, a queue defined in config.yaml lists the runs of every namespace the
- * caller can see.
+ * addresses ('' for the default namespace), or undefined. A queue defined in
+ * config.yaml lists the runs of every namespace the caller can see.
  */
 export function otherNamespace(
   dagRun: Pick<components['schemas']['DAGRunSummary'], 'namespace'>,

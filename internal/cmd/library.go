@@ -25,7 +25,7 @@ var errLibraryEnqueue = errors.New("library DAGs cannot be queued; no scheduler 
 // library stores when the DAG file that args name is a library DAG. A
 // sub-DAG run stays in the stores of its root's run.
 func (c *Context) inLibraryOf(args []string) (*Context, error) {
-	if !c.Config.NamespacesEnabled || c.namespaceStores == nil || len(args) == 0 ||
+	if c.namespaceStores == nil || len(args) == 0 ||
 		!takesDAGFile(commandFamilyName(c.Command)) || c.isSubDAGRunCommand() {
 		return c, nil
 	}
@@ -63,9 +63,9 @@ func (c *Context) inLibrary() bool {
 }
 
 // libraryDAGFile reports whether the DAG file at path is a library DAG of
-// the addressed namespace. It is false while namespaces are off.
+// the addressed namespace.
 func (c *Context) libraryDAGFile(path string) (bool, error) {
-	if !c.Config.NamespacesEnabled || c.namespaceStores == nil {
+	if c.namespaceStores == nil {
 		return false, nil
 	}
 	stores, err := c.namespaceStores.RunStores(c, path)
@@ -77,11 +77,8 @@ func (c *Context) libraryDAGFile(path string) (bool, error) {
 
 // dispatchNamespace returns the scope in which the coordinator records the
 // runs the command sends to workers: those of the addressed namespace's own
-// DAGs, or of its library DAGs. It is the zero scope while namespaces are off.
+// DAGs, or of its library DAGs.
 func (c *Context) dispatchNamespace() dispatch.NamespaceScope {
-	if !c.Config.NamespacesEnabled {
-		return dispatch.NamespaceScope{}
-	}
 	scope := dispatch.NamespaceScope{Library: c.inLibrary()}
 	if !strings.EqualFold(c.namespace.Name, namespace.DefaultName) {
 		scope.ID = c.namespace.ID
@@ -90,18 +87,19 @@ func (c *Context) dispatchNamespace() dispatch.NamespaceScope {
 }
 
 // subDAGStateStore returns how a child run finds its state store, or nil
-// while namespaces are off.
+// when the command opened no namespace's stores.
 func (c *Context) subDAGStateStore() func(ctx context.Context, path string) (dagrun.StateStore, error) {
-	if c.namespaceStores == nil || !c.Config.NamespacesEnabled {
+	if c.namespaceStores == nil {
 		return nil
 	}
 	return c.namespaceStores.StateStoreFor
 }
 
 // enqueueStores returns how dag.enqueue finds the stores that record the run
-// it admits, or nil while namespaces are off. A library DAG's run is refused.
+// it admits, or nil when the command opened no namespace's stores. A library
+// DAG's run is refused.
 func (c *Context) enqueueStores() func(ctx context.Context, path string) (coordinator.EnqueueStores, error) {
-	if c.namespaceStores == nil || !c.Config.NamespacesEnabled {
+	if c.namespaceStores == nil {
 		return nil
 	}
 	stores := c.namespaceStores

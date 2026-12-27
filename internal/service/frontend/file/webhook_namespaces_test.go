@@ -25,7 +25,7 @@ func TestWebhookNamespacesGet(t *testing.T) {
 
 	ctx := context.Background()
 	root := t.TempDir()
-	cfg := &config.Config{NamespacesEnabled: true}
+	cfg := &config.Config{}
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.NamespacesDir = filepath.Join(root, "namespaces")
 	registry := namespaceregistry.New(cfg.Paths.DataDir)

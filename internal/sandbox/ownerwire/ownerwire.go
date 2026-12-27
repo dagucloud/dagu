@@ -95,9 +95,6 @@ type LeaseRequest struct {
 	// Defaults are the defaults of the host for a new sandbox, as the dagu
 	// that asks read them once for the step.
 	Defaults storage.Defaults `json:"defaults"`
-	// Namespaces tells that namespaces are on, so that a command that an
-	// error names names the namespace of the sandbox.
-	Namespaces bool `json:"namespaces,omitempty"`
 	// Use is the step that asks, and is zero for a shell.
 	Use storage.Use `json:"use"`
 	// Shell asks for the sandbox with the settings that it has, but Deny of

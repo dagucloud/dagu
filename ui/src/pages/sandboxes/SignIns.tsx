@@ -36,7 +36,7 @@ const COLUMNS = 3;
 /**
  * Lists, for each host, the agent CLIs that a person can sign in for the
  * agent steps of namespace there, and whether each is, with Sign in and
- * Sign out. namespace is empty while namespaces are off. The host of the
+ * Sign out. namespace is empty on a node that lists none. The host of the
  * server comes first, unless Dagu runs no sandbox there, then the hosts of
  * workers. The sign-ins of a host are read when it shows, when reads
  * counts up, and after a sign-in or a sign-out; never by a poll.

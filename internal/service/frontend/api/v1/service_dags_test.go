@@ -132,28 +132,6 @@ func TestListServiceDAGsSeesTheLatestRunOfAnEarlierDay(t *testing.T) {
 	assert.NotEqual(t, api.ServiceDAGStatePending, list.Dags[0].State)
 }
 
-// A run keeps the workspace its DAG had when it started. After the DAG moves
-// to another workspace, a viewer of that workspace does not see the runs it
-// made in the previous one.
-func TestListServiceDAGsHidesRunsOfAnotherWorkspace(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	helper := test.Setup(t, test.WithStatusPersistence())
-	helper.CreateDAGFile(t, helper.Config.Paths.DAGsDir, "svc-moved", []byte("labels:\n  - workspace=dev\n"+serviceDAGSpec))
-	seedRunAt(t, helper, "svc-moved", "run-ops", ir.Running, ir.TriggerTypeRestart, time.Now(), "workspace=ops")
-
-	dev := api.Workspace("dev")
-	resp, err := newServiceDAGAPI(helper).ListServiceDAGs(ctx, api.ListServiceDAGsRequestObject{
-		Params: api.ListServiceDAGsParams{Workspace: &dev},
-	})
-	require.NoError(t, err)
-	list, ok := resp.(api.ListServiceDAGs200JSONResponse)
-	require.True(t, ok, "expected 200 response, got %T", resp)
-	require.Len(t, list.Dags, 1)
-	assert.Nil(t, list.Dags[0].LatestRun)
-	assert.Equal(t, api.ServiceDAGStatePending, list.Dags[0].State)
-}
-
 func TestListServiceDAGs(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

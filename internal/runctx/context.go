@@ -43,8 +43,8 @@ type Context struct {
 	BypassPreconditions bool
 	AttemptID           string
 	WorkerID            string
-	// Namespace names the run's namespace while namespaces are on. It is empty
-	// for a run on a worker.
+	// Namespace names the run's namespace. It is empty for a run on a worker or
+	// in the embedded engine.
 	Namespace string
 	// NamespaceID is the ID of the run's namespace, or empty for the default
 	// namespace. A namespace created again under the name of a deleted one
@@ -84,12 +84,10 @@ type Context struct {
 	// Conversations keeps the agent conversations of chat steps (RFC 040),
 	// and RunConversations are those of the root DAG-run of the run. Both
 	// are nil where no chat step runs, such as on a worker. Attempts tells
-	// whether an attempt of a DAG-run of the root DAG-run still runs, and
-	// RunStatuses reads the status of the root DAG-run.
+	// whether an attempt of a DAG-run of the root DAG-run still runs.
 	Conversations        dagrun.ConversationStore
 	RunConversations     dagrun.RunConversations
 	Attempts             dagrun.AttemptLiveness
-	RunStatuses          dagrun.RunStatuses
 	MaterializationStore build.MaterializationStore
 	DAGRunLogDir         string
 	DAGRunArtifactDir    string
@@ -640,13 +638,6 @@ func WithConversations(store dagrun.ConversationStore, run dagrun.RunConversatio
 func WithAttemptLiveness(attempts dagrun.AttemptLiveness) ContextOption {
 	return func(o *contextOptions) {
 		o.Attempts = attempts
-	}
-}
-
-// WithRunStatuses sets what reads the status of the root DAG-run.
-func WithRunStatuses(statuses dagrun.RunStatuses) ContextOption {
-	return func(o *contextOptions) {
-		o.RunStatuses = statuses
 	}
 }
 

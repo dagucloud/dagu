@@ -194,7 +194,6 @@ function renderHosts(children: ReactNode, url = `/dags/${FILE_NAME}`) {
                   fileName={FILE_NAME}
                   dagData={server.dag}
                   refreshDag={async () => undefined}
-                  workspaceName={null}
                 >
                   <WorkspaceRunHosts>
                     <Probe />

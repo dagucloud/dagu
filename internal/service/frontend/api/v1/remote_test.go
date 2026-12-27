@@ -96,6 +96,7 @@ func remoteNodeRouter(t *testing.T, a *API, remote http.Handler) http.Handler {
 		Name:       "edge",
 		APIBaseURL: remoteServer.URL + "/api/v1",
 	}}, nil)
+	WithNamespacesForTest(t)(a)
 	router := chi.NewRouter()
 	require.NoError(t, a.ConfigureRoutes(t.Context(), router, time.Second))
 	return router
@@ -412,7 +413,7 @@ func TestRemoteNodeNamespaceListNeedsAdmin(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"namespaces":[]}`))
 		})
-		status := serveRemoteNodeRequestWith(t, remote, &config.Config{NamespacesEnabled: true}, tc.user,
+		status := serveRemoteNodeRequestWith(t, remote, &config.Config{}, tc.user,
 			http.MethodGet, "/api/v1/namespaces", "", nil)
 		assert.Equal(t, tc.wantCall, called.Load(), tc.user.Role)
 		if !tc.wantCall {
@@ -431,7 +432,7 @@ func TestRemoteNodeNamespaceDeleteNeedsDAGWrites(t *testing.T) {
 			called.Store(true)
 			w.WriteHeader(http.StatusNoContent)
 		})
-		cfg := &config.Config{NamespacesEnabled: true}
+		cfg := &config.Config{}
 		cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: writes}
 		status := serveRemoteNodeRequestWith(t, remote, cfg, admin, http.MethodDelete, "/api/v1/namespaces/ops", "", nil)
 		assert.Equal(t, writes, called.Load(), "DAG writes %t", writes)
@@ -1304,6 +1305,7 @@ func TestRemoteStepLogForm(t *testing.T) {
 				authService:        remoteSyncAuthService{user: &auth.User{Role: auth.RoleAdmin, WorkspaceAccess: auth.AllWorkspaceAccess()}},
 				remoteNodeResolver: resolver,
 			}
+			WithNamespacesForTest(t)(a)
 			router := chi.NewRouter()
 			require.NoError(t, a.ConfigureRoutes(t.Context(), router, time.Second))
 			request := httptest.NewRequest(http.MethodPost, "/dagu/api/v1/dag-runs/example/run"+suffix+"?remoteNode=edge", strings.NewReader("token=caller-token"))

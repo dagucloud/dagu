@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Tab, Tabs } from '@/components/ui/tabs';
-import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanManageViews } from '@/contexts/AuthContext';
-import { workspaceRoleTarget } from '@/lib/workspaceAccess';
 import { ViewEditorDialog } from '@/features/views/ViewEditorDialog';
 import { ViewPanel } from '@/features/views/ViewPanel';
 import { PeekHost } from '@/features/peek/PeekHost';
@@ -68,11 +66,7 @@ export default function OverviewPage({
   initialTab,
 }: OverviewPageProps): React.ReactElement {
   const { views, isLoading: viewsLoading } = useViews();
-  const appBarContext = React.useContext(AppBarContext);
-  // A new view takes the selected workspace, as the editor does.
-  const canWrite = useCanManageViews(
-    workspaceRoleTarget(appBarContext.workspaceSelection)
-  );
+  const canWrite = useCanManageViews();
   const [activeTab, setActiveTab] = React.useState<OverviewTab>(() =>
     getInitialTab(initialTab)
   );
@@ -98,7 +92,6 @@ export default function OverviewPage({
   const activeView = activeViewId
     ? views.find((v) => v.id === activeViewId)
     : undefined;
-  const canEditActiveView = useCanManageViews(activeView?.workspace ?? '');
 
   // If the active view tab references a view that no longer exists once views
   // have loaded, fall back to the default tab instead of a blank panel.
@@ -125,7 +118,7 @@ export default function OverviewPage({
           <h2 className="truncate text-sm font-semibold text-foreground">
             {activeView.name}
           </h2>
-          {canEditActiveView && (
+          {canWrite && (
             <button
               type="button"
               onClick={() => openEdit(activeView)}

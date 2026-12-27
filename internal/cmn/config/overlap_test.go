@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -152,7 +153,7 @@ func TestPathOverlaps(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			cfg := namespacesTestConfig(t, true)
+			cfg := namespacesTestConfig(t)
 			want := tc.edit(filepath.Dir(cfg.Paths.DataDir), &cfg.Paths)
 			assert.Equal(t, want, cfg.PathOverlaps())
 		})
@@ -166,7 +167,7 @@ func TestPathOverlapsByIdentity(t *testing.T) {
 
 	t.Run("Symlink", func(t *testing.T) {
 		t.Parallel()
-		cfg := namespacesTestConfig(t, true)
+		cfg := namespacesTestConfig(t)
 		root := filepath.Dir(cfg.Paths.DataDir)
 		require.NoError(t, os.MkdirAll(cfg.Paths.DataDir, 0750))
 		link := filepath.Join(t.TempDir(), "home")
@@ -180,7 +181,7 @@ func TestPathOverlapsByIdentity(t *testing.T) {
 
 	t.Run("MissingBelowSymlink", func(t *testing.T) {
 		t.Parallel()
-		cfg := namespacesTestConfig(t, true)
+		cfg := namespacesTestConfig(t)
 		require.NoError(t, os.MkdirAll(cfg.Paths.DataDir, 0750))
 		link := filepath.Join(t.TempDir(), "data")
 		symlinkOrSkip(t, cfg.Paths.DataDir, link)
@@ -196,7 +197,7 @@ func TestPathOverlapsByIdentity(t *testing.T) {
 	// target, so the first start, which would create the target, refuses.
 	t.Run("LinkToMissingDir", func(t *testing.T) {
 		t.Parallel()
-		cfg := namespacesTestConfig(t, true)
+		cfg := namespacesTestConfig(t)
 		root := filepath.Dir(cfg.Paths.DataDir)
 		require.NoError(t, os.MkdirAll(cfg.Paths.DataDir, 0750))
 		namespacesLink := filepath.Join(t.TempDir(), "namespaces")
@@ -219,7 +220,7 @@ func TestPathOverlapsByIdentity(t *testing.T) {
 	// for a path that exists.
 	t.Run("LinkToMissingDirThroughLink", func(t *testing.T) {
 		t.Parallel()
-		cfg := namespacesTestConfig(t, true)
+		cfg := namespacesTestConfig(t)
 		root := filepath.Dir(cfg.Paths.DataDir)
 		live := filepath.Join(cfg.Paths.DataDir, "auth", "live")
 		require.NoError(t, os.MkdirAll(live, 0750))
@@ -237,7 +238,7 @@ func TestPathOverlapsByIdentity(t *testing.T) {
 
 	t.Run("LetterCase", func(t *testing.T) {
 		t.Parallel()
-		cfg := namespacesTestConfig(t, true)
+		cfg := namespacesTestConfig(t)
 		root := filepath.Dir(cfg.Paths.DataDir)
 		require.NoError(t, os.MkdirAll(cfg.Paths.DataDir, 0750))
 		upper := filepath.Join(root, "DATA")
@@ -257,7 +258,7 @@ func TestPathOverlapsByIdentity(t *testing.T) {
 	// form on APFS.
 	t.Run("OtherName", func(t *testing.T) {
 		t.Parallel()
-		cfg := namespacesTestConfig(t, true)
+		cfg := namespacesTestConfig(t)
 		root := filepath.Dir(cfg.Paths.DataDir)
 		dir, otherName := othername.Mkdir(t, root)
 		cfg.Paths.DataDir = dir
@@ -273,31 +274,56 @@ func TestPathOverlapsByIdentity(t *testing.T) {
 func TestCheckNamespacePaths(t *testing.T) {
 	t.Parallel()
 
-	overlapping := func(enabled bool) *config.Config {
-		cfg := namespacesTestConfig(t, enabled)
+	overlapping := func() *config.Config {
+		cfg := namespacesTestConfig(t)
 		cfg.Paths.NamespacesDir = filepath.Join(cfg.Paths.DataDir, "namespaces")
 		cfg.Paths.AltDAGsDir = cfg.Paths.DAGsDir
 		return cfg
 	}
 
-	t.Run("Off", func(t *testing.T) {
+	t.Run("WithoutOverlap", func(t *testing.T) {
 		t.Parallel()
-		assert.NoError(t, overlapping(false).CheckNamespacePaths())
+		assert.NoError(t, namespacesTestConfig(t).CheckNamespacePaths())
 	})
 
-	t.Run("OnWithoutOverlap", func(t *testing.T) {
+	t.Run("NamesOverlapsAndFix", func(t *testing.T) {
 		t.Parallel()
-		assert.NoError(t, namespacesTestConfig(t, true).CheckNamespacePaths())
-	})
-
-	t.Run("OnNamesOverlapsAndFix", func(t *testing.T) {
-		t.Parallel()
-		cfg := overlapping(true)
+		cfg := overlapping()
 		assert.EqualError(t, cfg.CheckNamespacePaths(),
 			"DAG directories must not share a directory with state or with each other:\n"+
 				"  "+overlap("paths.dags_dir", cfg.Paths.DAGsDir, "is", "paths.alt_dags_dir", "")+"\n"+
 				"  "+overlap("paths.namespaces_dir", cfg.Paths.NamespacesDir, "is", "<data_dir>/namespaces", "")+"\n"+
+				"Set paths.namespaces_dir (DAGU_NAMESPACES_DIR) to a directory apart from state and from the other DAG directories, "+
+				"such as "+strconv.Quote(filepath.Join(cfg.Paths.DataDir, "dag-namespaces"))+".\n"+
 				"Set each DAG directory above to a separate directory outside state, including any left at its default.")
+	})
+
+	// A path set apart that is paths.data_dir would share namespaces/ with it.
+	// Unset, the same value is only a v2 default and causes no error.
+	t.Run("RefusesSetApartDataDir", func(t *testing.T) {
+		t.Parallel()
+		cfg := namespacesTestConfig(t)
+		cfg.Paths.LogDir = cfg.Paths.DataDir
+		require.NoError(t, cfg.CheckNamespacePaths())
+
+		cfg.Paths.Explicit.LogDir = true
+		desc := overlap("paths.log_dir", cfg.Paths.LogDir, "is", "paths.data_dir", "")
+		assert.EqualError(t, cfg.CheckNamespacePaths(),
+			"a path that holds logs, artifacts, or runs must not be paths.data_dir:\n  "+desc+
+				"\nSet each to a directory of its own, and move the DAG folders it holds there.")
+		assert.Equal(t, []string{desc}, cfg.PathOverlaps())
+	})
+
+	// An install that keeps paths.data_dir at its Dagu home meets the
+	// overlap at the default paths.namespaces_dir, and the fix names it alone.
+	t.Run("NamesNamespacesDirFix", func(t *testing.T) {
+		t.Parallel()
+		cfg := namespacesTestConfig(t)
+		cfg.Paths.NamespacesDir = filepath.Join(cfg.Paths.DataDir, "namespaces")
+		err := cfg.CheckNamespacePaths()
+		require.Error(t, err)
+		assert.True(t, strings.HasSuffix(err.Error(), "\nSet paths.namespaces_dir (DAGU_NAMESPACES_DIR) to a directory apart from state "+
+			"and from the other DAG directories, such as "+strconv.Quote(filepath.Join(cfg.Paths.DataDir, "dag-namespaces"))+"."), err)
 	})
 }
 

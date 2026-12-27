@@ -12,8 +12,6 @@ type DAGRunPageURLInput = {
    */
   fileName?: string;
   remoteNode: string;
-  /** Workspace scope (?workspace) to keep on the target page. */
-  workspace?: string;
   /**
    * A sub-run of the root run. The link opens it on the sub-run stack of the
    * root run (?subRun); ?step then names a step of the sub-run.
@@ -28,7 +26,6 @@ type DAGRunPageURLInput = {
 type LegacyDAGPageURLInput = {
   fileName: string;
   remoteNode: string;
-  workspace?: string;
   tab?: string;
   rootDAGRunName?: string;
   rootDAGRunId?: string;
@@ -46,7 +43,6 @@ type LegacyDAGPageURLInput = {
 type WorkspaceDAGPageURLInput = {
   fileName: string;
   remoteNode: string;
-  workspace?: string;
   run?: string;
   /**
    * The DAG name of the run. The URL names it in ?dagRunName when it is not
@@ -92,7 +88,6 @@ export function buildDAGRunPageURL({
   rootDAGRunId,
   fileName,
   remoteNode,
-  workspace,
   subDAGRunId,
   step,
   dock,
@@ -100,7 +95,6 @@ export function buildDAGRunPageURL({
   return buildWorkspaceDAGPageURL({
     fileName: fileName ?? rootDAGRunName,
     remoteNode,
-    workspace,
     run: rootDAGRunId,
     runName: fileName ? rootDAGRunName : undefined,
     subRun:
@@ -140,7 +134,6 @@ export function buildDAGPageURL(input: DAGPageURLInput): string {
   const {
     fileName,
     remoteNode,
-    workspace,
     tab,
     rootDAGRunName,
     rootDAGRunId,
@@ -150,9 +143,6 @@ export function buildDAGPageURL(input: DAGPageURLInput): string {
   } = input as LegacyDAGPageURLInput;
   const params = new URLSearchParams();
   params.set('remoteNode', remoteNode);
-  if (workspace) {
-    params.set('workspace', workspace);
-  }
   if (rootDAGRunId) {
     params.set('dagRunId', rootDAGRunId);
   }
@@ -178,7 +168,6 @@ export function buildDAGPageURL(input: DAGPageURLInput): string {
 function buildWorkspaceDAGPageURL({
   fileName,
   remoteNode,
-  workspace,
   run,
   runName,
   subRun,
@@ -189,9 +178,6 @@ function buildWorkspaceDAGPageURL({
 }: WorkspaceDAGPageURLInput): string {
   const params = new URLSearchParams();
   params.set('remoteNode', remoteNode);
-  if (workspace) {
-    params.set('workspace', workspace);
-  }
   if (run) {
     params.set('run', run);
     if (runName && !fileGivesRunName(fileName, runName)) {
@@ -233,7 +219,7 @@ const LEGACY_RUN_TAB_DOCK: Readonly<Record<string, string>> = {
  * The workflow page URL for a link to the removed run page
  * /dag-runs/:name/:dagRunId. A sub-run link (?subDAGRunId with the root run
  * in ?dagRunId and ?dagRunName) opens its root run with the sub-run in
- * ?subRun, and ?step is a step of the sub-run. remoteNode and workspace stay;
+ * ?subRun, and ?step is a step of the sub-run. remoteNode and namespace stay;
  * the old ?tab becomes ?dock. ?focus stays on a link to a root run.
  */
 export function legacyRunPageRedirectURL(
@@ -253,7 +239,6 @@ export function legacyRunPageRedirectURL(
   const url = buildWorkspaceDAGPageURL({
     fileName: rootName || name,
     remoteNode: search.get('remoteNode')?.trim() || fallbackRemoteNode,
-    workspace: search.get('workspace') || undefined,
     run: runId === 'latest' ? undefined : runId,
     subRun,
     step: search.get('step') || undefined,

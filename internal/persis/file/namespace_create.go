@@ -21,7 +21,7 @@ import (
 // that is shared with all namespaces. It does nothing while connections are
 // off or no app was ever stored.
 func shareKeysWithAll(ctx context.Context, cfg *config.Config, registry namespace.Registry, name string, held func() error) error {
-	if !cfg.ConnectionsEnabled || !cfg.NamespacesEnabled {
+	if !cfg.ConnectionsEnabled {
 		return nil
 	}
 	stores := NewServerStores(cfg)
