@@ -1084,19 +1084,6 @@ steps:
 			errContains: "field 'retry_policy.interval_sec': exceeds the maximum of 9223372036 seconds",
 		},
 		{
-			// The sign is reported before the range.
-			name: "RetryPolicyNegativeIntervalPastMaxDuration",
-			yaml: `
-steps:
-  - name: "test"
-    run: "echo test"
-    retry_policy:
-      limit: 3
-      interval_sec: -10000000000
-`,
-			errContains: "field 'retry_policy.interval_sec': interval_sec must be >= 0",
-		},
-		{
 			name: "RetryPolicyMaxIntervalPastMaxDuration",
 			yaml: `
 steps:
@@ -1108,67 +1095,6 @@ steps:
       max_interval_sec: 10000000000
 `,
 			errContains: "field 'retry_policy.max_interval_sec': exceeds the maximum of 9223372036 seconds",
-		},
-		{
-			name: "RetryPolicyNegativeLimit",
-			yaml: `
-steps:
-  - name: "test"
-    run: "echo test"
-    retry_policy:
-      limit: -1
-      interval_sec: 1
-`,
-			errContains: "field 'retry_policy.limit': limit must be >= 0",
-		},
-		{
-			name: "RetryPolicyNegativeStringLimit",
-			yaml: `
-steps:
-  - name: "test"
-    run: "echo test"
-    retry_policy:
-      limit: "-1"
-      interval_sec: 1
-`,
-			errContains: "field 'retry_policy.limit': limit must be >= 0",
-		},
-		{
-			name: "RetryPolicyNegativeStringLimitPastMaxInt",
-			yaml: `
-steps:
-  - name: "test"
-    run: "echo test"
-    retry_policy:
-      limit: "-99999999999999999999"
-      interval_sec: 1
-`,
-			errContains: "field 'retry_policy.limit': limit must be >= 0",
-		},
-		{
-			name: "RetryPolicyNegativeStringInterval",
-			yaml: `
-steps:
-  - name: "test"
-    run: "echo test"
-    retry_policy:
-      limit: 3
-      interval_sec: "-1"
-`,
-			errContains: "field 'retry_policy.interval_sec': interval_sec must be >= 0",
-		},
-		{
-			name: "RetryPolicyNegativeMaxInterval",
-			yaml: `
-steps:
-  - name: "test"
-    run: "echo test"
-    retry_policy:
-      limit: 3
-      interval_sec: 1
-      max_interval_sec: -1
-`,
-			errContains: "field 'retry_policy.max_interval_sec': max_interval_sec must be >= 0",
 		},
 	}
 
@@ -1618,61 +1544,7 @@ steps:
 			errContains: "backoff must be greater than 1.0",
 		},
 		{
-			// A negative limit used to repeat the step until the run was stopped.
-			name: "RepeatPolicyNegativeLimit",
-			yaml: `
-steps:
-  - name: "test"
-    run: "echo test"
-    repeat_policy:
-      repeat: "while"
-      exit_code: [1]
-      limit: -1
-`,
-			errContains: "field 'repeat_policy.limit': limit must be >= 0",
-		},
-		{
-			name: "RepeatPolicyNegativeStringInterval",
-			yaml: `
-steps:
-  - name: "test"
-    run: "echo test"
-    repeat_policy:
-      repeat: "while"
-      exit_code: [1]
-      interval_sec: "-1"
-`,
-			errContains: "field 'repeat_policy.interval_sec': interval_sec must be >= 0",
-		},
-		{
-			name: "RepeatPolicyNegativeMaxInterval",
-			yaml: `
-steps:
-  - name: "test"
-    run: "echo test"
-    repeat_policy:
-      repeat: "while"
-      exit_code: [1]
-      interval_sec: 1
-      backoff: true
-      max_interval_sec: -1
-`,
-			errContains: "field 'repeat_policy.max_interval_sec': max_interval_sec must be >= 0",
-		},
-		{
-			// A block with no repeat mode is ignored, but its values are still checked.
-			name: "RepeatPolicyNegativeLimitWithoutMode",
-			yaml: `
-steps:
-  - name: "test"
-    run: "echo test"
-    repeat_policy:
-      limit: -1
-`,
-			errContains: "field 'repeat_policy.limit': limit must be >= 0",
-		},
-		{
-			// The sign is reported, not a missing limit.
+			// A negative limit counts as 0, which is no limit.
 			name: "RepeatPolicyNegativeLimitWithOnLimitFail",
 			yaml: `
 steps:
@@ -1685,7 +1557,7 @@ steps:
       limit: -1
       on_limit: "fail"
 `,
-			errContains: "field 'repeat_policy.limit': limit must be >= 0",
+			errContains: "repeat_policy.on_limit: fail requires a limit",
 		},
 	}
 
@@ -1696,6 +1568,99 @@ steps:
 			require.Error(t, err)
 			assert.Nil(t, dag)
 			assert.Contains(t, err.Error(), tt.errContains)
+		})
+	}
+}
+
+// A DAG with a negative number in a step's retry or repeat policy keeps
+// loading. The number counts as 0, and a build warning names it.
+func TestNegativeStepPolicyValues(t *testing.T) {
+	t.Parallel()
+
+	const (
+		noRetries = " is negative and counts as 0, which means no retries"
+		noLimit   = " is negative and counts as 0, which means no limit"
+		noWait    = " is negative and counts as 0"
+	)
+	repeatWhile := ir.RepeatPolicy{RepeatMode: ir.RepeatModeWhile, ExitCode: []int{1}}
+
+	tests := []struct {
+		name       string
+		step       string
+		wantRetry  ir.RetryPolicy
+		wantRepeat ir.RepeatPolicy
+		warnings   []string
+	}{
+		{
+			name: "Retry",
+			step: `retry_policy: {limit: -1, interval_sec: -2, max_interval_sec: -3}`,
+			warnings: []string{
+				"retry_policy.limit: -1" + noRetries,
+				"retry_policy.interval_sec: -2" + noWait,
+				"retry_policy.max_interval_sec: -3" + noWait,
+			},
+		},
+		{
+			name: "RetryStrings",
+			step: `retry_policy: {limit: "-1", interval_sec: "-2"}`,
+			warnings: []string{
+				"retry_policy.limit: -1" + noRetries,
+				"retry_policy.interval_sec: -2" + noWait,
+			},
+		},
+		{
+			name: "RetryPastRange",
+			step: `retry_policy: {limit: "-99999999999999999999", interval_sec: -10000000000}`,
+			warnings: []string{
+				"retry_policy.limit: -99999999999999999999" + noRetries,
+				"retry_policy.interval_sec: -10000000000" + noWait,
+			},
+		},
+		{
+			name:       "Repeat",
+			step:       `repeat_policy: {repeat: while, exit_code: [1], limit: -1, interval_sec: -2, max_interval_sec: -3}`,
+			wantRepeat: repeatWhile,
+			warnings: []string{
+				"repeat_policy.limit: -1" + noLimit,
+				"repeat_policy.interval_sec: -2" + noWait,
+				"repeat_policy.max_interval_sec: -3" + noWait,
+			},
+		},
+		{
+			name:       "RepeatStrings",
+			step:       `repeat_policy: {repeat: while, exit_code: [1], limit: "-1"}`,
+			wantRepeat: repeatWhile,
+			warnings:   []string{"repeat_policy.limit: -1" + noLimit},
+		},
+		{
+			// The policy has no effect, so its values are not described.
+			name: "RepeatWithoutMode",
+			step: `repeat_policy: {limit: -1}`,
+			warnings: []string{
+				"repeat_policy has no repeat, condition, or exit_code, so the step does not repeat; set repeat to while or until",
+			},
+		},
+		{
+			name:      "References",
+			step:      `retry_policy: {limit: "${N}", interval_sec: "-${N}"}`,
+			wantRetry: ir.RetryPolicy{LimitStr: "${N}", IntervalSecStr: "-${N}"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dag, err := spec.LoadYAML(context.Background(), []byte("name: negative\nsteps:\n  - name: test\n    run: \"true\"\n    "+tt.step+"\n"))
+			require.NoError(t, err)
+			require.Len(t, dag.Steps, 1)
+			assert.Equal(t, tt.wantRetry, dag.Steps[0].RetryPolicy)
+			assert.Equal(t, tt.wantRepeat, dag.Steps[0].RepeatPolicy)
+
+			var warnings []string
+			for _, warning := range tt.warnings {
+				warnings = append(warnings, `DAG "negative": step "steps.test": `+warning)
+			}
+			assert.Equal(t, warnings, dag.BuildWarnings)
 		})
 	}
 }
