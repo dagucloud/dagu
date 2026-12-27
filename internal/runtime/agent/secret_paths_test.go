@@ -31,6 +31,8 @@ func TestSelectedSecrets(t *testing.T) {
 		{name: "WholeSecret", yaml: `{run: "echo ${DATA}"}`},
 		{name: "OtherVariable", yaml: `{run: "echo ${ITEM.password}"}`},
 		{name: "VariableWithSecret", yaml: `{env: [{CONN: "${DATA}"}], run: "echo ${CONN.password}"}`, want: []string{"hunter2"}},
+		{name: "QualifiedVariable", yaml: `{env: [{CONN: "${env.DATA}"}], run: "echo ${CONN.password}"}`, want: []string{"hunter2"}},
+		{name: "QualifiedParam", yaml: `{env: [{CONN: "${params.LOGIN}"}], run: "echo ${CONN.password}"}`, env: []string{"LOGIN=" + secret[len("DATA="):]}, want: []string{"hunter2"}},
 		{name: "EntryWithSecret", yaml: `{env: ["CONN=${DATA}"], run: "echo ${CONN.password}"}`, want: []string{"hunter2"}},
 		{name: "VariableWithPart", yaml: `{env: [{APP: "${DATA.app}"}], run: "echo ${APP.key}"}`, want: []string{`{"key":"app-key"}`, "app-key"}},
 		{name: "ParamWithSecret", yaml: `{run: "echo ${CONN.password}"}`, env: []string{"CONN=" + secret[len("DATA="):]}, want: []string{"hunter2"}},

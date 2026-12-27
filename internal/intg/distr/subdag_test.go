@@ -1285,9 +1285,9 @@ steps:
 func TestSubDAG_ForeachScopeStaysOutOfChild(t *testing.T) {
 	parallelUnlessWindows(t)
 
-	for name, selector := range map[string]string{
-		"inProcess": "",
-		"onWorker":  "worker_selector:\n  type: test-worker\n",
+	for name, tc := range map[string]struct{ selector, workerID string }{
+		"inProcess": {workerID: "local"},
+		"onWorker":  {selector: "worker_selector:\n  type: test-worker\n", workerID: "worker-1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			parallelUnlessWindows(t)
@@ -1318,7 +1318,7 @@ steps:
         call_with_region: ${call_with_region.outputs.run}
 ---
 name: child
-`+selector+`
+`+tc.selector+`
 steps:
   - id: report
     action: outputs.write
@@ -1347,6 +1347,7 @@ steps:
 				require.NoError(t, err)
 				child, err := attempt.ReadStatus(f.coord.Context)
 				require.NoError(t, err)
+				assert.Equal(t, tc.workerID, child.WorkerID, step)
 				seen := requireNodeByID(t, *child, "report").OutputsValue
 				require.NotNil(t, seen)
 				assert.JSONEq(t, fmt.Sprintf(
