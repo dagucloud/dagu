@@ -306,6 +306,10 @@ A client can subscribe to the URI of a run. The server then sends a notice that 
 - when the run ends, with any result
 - each time the run stops to wait for a person
 
+The caller needs the same access as for reading the run. For a run that the caller cannot see, the subscription fails
+with the same error as for a run that does not exist. One `subscriptions/listen` request can name several runs. It fails
+as a whole when one of them fails, so the client asks again without that run.
+
 After the end of the run, no more notices follow. When the run has already ended, the client gets one notice soon after
 it subscribes. A notice does not say what happened, so the client reads the run again.
 

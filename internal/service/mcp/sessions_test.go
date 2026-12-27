@@ -5,7 +5,6 @@ package mcp
 
 import (
 	"context"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,11 +12,18 @@ import (
 	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
+	"github.com/dagucloud/dagu/v2/internal/testutil"
 )
 
 // A session client that disappears without sending DELETE leaves its session
@@ -32,10 +38,9 @@ func TestIdleSessionEnds(t *testing.T) {
 		idle = 100 * time.Millisecond
 	)
 	svc := &Service{
+		api:               newRunAPI(t, "etl", "r1", ir.Waiting),
 		watchers:          make(map[string]*resourceWatcher),
 		watchPollInterval: 10 * time.Millisecond,
-		// No API answers here; polling errors must not end the watcher.
-		watchMaxErrors: math.MaxInt,
 	}
 	svc.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: "dagu", Version: "v0.0.0"}, &mcpsdk.ServerOptions{
 		Capabilities:       &mcpsdk.ServerCapabilities{Resources: &mcpsdk.ResourceCapabilities{Subscribe: true}},
@@ -72,6 +77,104 @@ func TestIdleSessionEnds(t *testing.T) {
 	// Many idle periods later, the listening client is still subscribed.
 	time.Sleep(5 * idle)
 	require.Equal(t, 1, subscribers())
+}
+
+// A subscription needs the same access as a read of the run. A caller without
+// it gets the answer for a run that does not exist, and no notice, also while
+// another caller watches the same run.
+func TestSubscribeNeedsRunAccess(t *testing.T) {
+	t.Parallel()
+
+	const (
+		hidden  = "dagu://runs/etl/r1"
+		missing = "dagu://runs/etl/r2"
+	)
+	svc := &Service{
+		api:               newRunAPI(t, "etl", "r1", ir.Succeeded),
+		watchers:          make(map[string]*resourceWatcher),
+		watchPollInterval: 10 * time.Millisecond,
+	}
+	svc.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: "dagu", Version: "v0.0.0"}, &mcpsdk.ServerOptions{
+		Capabilities:       &mcpsdk.ServerCapabilities{Resources: &mcpsdk.ResourceCapabilities{Subscribe: true}},
+		SubscribeHandler:   svc.subscribe,
+		UnsubscribeHandler: svc.unsubscribe,
+	})
+	registerResources(svc.server, svc)
+	handler := newHTTPHandler(svc.server, sseHeartbeatInterval, sessionIdleTimeout)
+
+	// connect returns a client of a user with access to workspace alone, and
+	// the notices that it gets.
+	connect := func(t *testing.T, ctx context.Context, version, workspace string) (*mcpsdk.ClientSession, <-chan string) {
+		user := &auth.User{ID: workspace, Role: auth.RoleNone, AuthProvider: auth.AuthProviderCloud, WorkspaceAccess: &auth.WorkspaceAccess{
+			Grants: []auth.WorkspaceGrant{{Workspace: workspace, Role: auth.RoleViewer}},
+		}}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handler.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), user)))
+		}))
+		t.Cleanup(server.Close)
+		notices := make(chan string, 10)
+		return connectHTTPTestClient(t, ctx, server.URL, version, &mcpsdk.ClientOptions{
+			ResourceUpdatedHandler: func(_ context.Context, req *mcpsdk.ResourceUpdatedNotificationRequest) { notices <- req.Params.URI },
+		}, true), notices
+	}
+	for _, version := range []string{sessionRevision, sessionlessRevision} {
+		t.Run(version, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
+			defer cancel()
+			member, memberNotices := connect(t, ctx, version, "ops")
+			outsider, outsiderNotices := connect(t, ctx, version, "sales")
+
+			_, err := outsider.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: hidden})
+			require.Error(t, err)
+			if version == sessionlessRevision {
+				// The client does not report a refusal, so only the notices tell.
+				_ = outsider.Subscribe(ctx, &mcpsdk.SubscribeParams{URI: hidden})
+			} else {
+				for _, suffix := range []string{"", "/logs"} {
+					hiddenErr := outsider.Subscribe(ctx, &mcpsdk.SubscribeParams{URI: hidden + suffix})
+					require.Error(t, hiddenErr)
+					missingErr := outsider.Subscribe(ctx, &mcpsdk.SubscribeParams{URI: missing + suffix})
+					require.Error(t, missingErr)
+					require.Equal(t, strings.ReplaceAll(missingErr.Error(), missing, hidden), hiddenErr.Error())
+				}
+			}
+
+			// The server can send a notice before the stream of the client
+			// takes it, so subscribe until one arrives. The run has ended, so
+			// each new subscription brings one.
+			require.Eventually(t, func() bool {
+				if err := member.Subscribe(ctx, &mcpsdk.SubscribeParams{URI: hidden}); err != nil {
+					return false
+				}
+				select {
+				case uri := <-memberNotices:
+					return uri == hidden
+				case <-time.After(250 * time.Millisecond):
+					_ = member.Unsubscribe(ctx, &mcpsdk.UnsubscribeParams{URI: hidden})
+					return false
+				}
+			}, testConnectTimeout, 10*time.Millisecond)
+			require.Empty(t, outsiderNotices)
+		})
+	}
+}
+
+// newRunAPI returns an API whose only run is a run of the DAG name in the
+// workspace ops with status.
+func newRunAPI(t *testing.T, name, dagRunID string, status ir.Status) *frontendapi.API {
+	t.Helper()
+
+	repo := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	attempt, err := repo.CreateAttempt(t.Context(), &ir.DAG{Name: name, YamlData: []byte("name: " + name)}, time.Now(), dagRunID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(t.Context()))
+	ref := ir.NewDAGRunRef(name, dagRunID)
+	require.NoError(t, attempt.Write(t.Context(), ir.DAGRunStatus{
+		Name: name, DAGRunID: dagRunID, Root: ref, AttemptID: attempt.ID(), Status: status, Labels: []string{"workspace=ops"},
+	}))
+	require.NoError(t, attempt.Close(t.Context()))
+	cfg := &config.Config{}
+	return frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil)
 }
 
 const initializeBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"` + sessionRevision +

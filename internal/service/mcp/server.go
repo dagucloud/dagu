@@ -1334,8 +1334,11 @@ func (svc *Service) subscribe(ctx context.Context, req *mcpsdk.SubscribeRequest)
 	ctx = withMCPSubscriptionSourceContext(ctx, req, "subscribe_resource")
 	details := resourceAuditDetails(req.Params.URI)
 	// One watcher notifies every session subscribed to a URI, so each
-	// subscriber must see the run's namespace itself.
+	// subscriber must be able to read the run itself.
 	ctx, err := svc.checkResourceNamespace(ctx, req.Params.URI)
+	if err == nil {
+		err = svc.checkRunReadable(ctx, req.Params.URI)
+	}
 	if err != nil {
 		logMCPAudit(ctx, svc.api, "mcp.resource.subscribe.denied", withAuditResult(details, "denied"))
 		return err
@@ -1358,6 +1361,16 @@ func (svc *Service) subscribe(ctx context.Context, req *mcpsdk.SubscribeRequest)
 	go svc.watchRunResource(watchCtx, req.Params.URI, id)
 	logMCPAudit(ctx, svc.api, "mcp.resource.subscribe.succeeded", withAuditResult(details, "succeeded"))
 	return nil
+}
+
+// checkRunReadable returns an error when the caller cannot read the run of uri.
+// A run that the caller may not see gets the error of one that does not exist.
+func (svc *Service) checkRunReadable(ctx context.Context, uri string) error {
+	_, err := svc.runStatus(ctx, uri)
+	if apiErr, ok := errors.AsType[*frontendapi.Error](err); ok && apiErr.Code == daguapi.ErrorCodeNotFound {
+		return mcpsdk.ResourceNotFoundError(uri)
+	}
+	return err
 }
 
 func (svc *Service) unsubscribe(ctx context.Context, req *mcpsdk.UnsubscribeRequest) error {
