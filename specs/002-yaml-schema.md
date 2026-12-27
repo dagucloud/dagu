@@ -141,7 +141,7 @@ A DAG with `type: agent` also needs [`tasks` and `llm`](032-agent-dag.md#keys).
 | `sandbox` | A sandbox in which the steps run ([Spec 117](117-sandbox.md)). |
 | `ssh` | The host on which the steps run over SSH ([Spec 042](042-ssh-run.md)). |
 | `node` | `required` binds each run to one node ([Spec 089](089-node-targeting.md)). |
-| `worker_selector` | The labels of the workers that can take a run, or `local` for no worker. |
+| `worker_selector` | The labels of the workers that can take a run, or `local` for no worker. The labels of a DAG add to those of its base config. If one has labels and the other `local`, the DAG decides. |
 | `queue` | The queue in which the runs wait. |
 | `resources` | Limits for the CPU and the memory of a run. |
 | `identity` | Workload identities for the steps ([Spec 116](116-workload-identity.md)). |

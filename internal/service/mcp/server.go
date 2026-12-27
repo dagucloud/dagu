@@ -88,6 +88,9 @@ type resourceWatcher struct {
 // flight; an open event stream counts as one. Open
 // event streams carry periodic SSE comments so proxies keep them open.
 // watchTopic opens the live-update topics that dagu_watch waits on.
+//
+// The handler takes any Host header, as a proxy on the same host passes on the
+// public name. The caller checks the header where DNS rebinding is a threat.
 func NewHTTPHandler(api *frontendapi.API, watchTopic func(*frontendapi.API, string) (*sse.TopicWatch, error)) http.Handler {
 	return newHTTPHandler(newServer(api, nil, watchTopic), sseHeartbeatInterval, sessionIdleTimeout)
 }
@@ -116,7 +119,7 @@ func newHTTPHandler(server *mcpsdk.Server, heartbeat, idle time.Duration) http.H
 func newSessionHandler(server *mcpsdk.Server) http.Handler {
 	return mcpsdk.NewStreamableHTTPHandler(
 		func(*http.Request) *mcpsdk.Server { return server },
-		&mcpsdk.StreamableHTTPOptions{JSONResponse: true},
+		&mcpsdk.StreamableHTTPOptions{JSONResponse: true, DisableLocalhostProtection: true},
 	)
 }
 
@@ -125,7 +128,7 @@ func newSessionHandler(server *mcpsdk.Server) http.Handler {
 func newSessionlessHandler(server *mcpsdk.Server) http.Handler {
 	return mcpsdk.NewStreamableHTTPHandler(
 		func(*http.Request) *mcpsdk.Server { return server },
-		&mcpsdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true, PropagateRequestCancellation: true},
+		&mcpsdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true, PropagateRequestCancellation: true, DisableLocalhostProtection: true},
 	)
 }
 

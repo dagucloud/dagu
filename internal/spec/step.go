@@ -2429,7 +2429,9 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 			result.ExecutorConfig.Type = "container"
 		} else if transport && ctx.dag.SSH != nil {
 			result.ExecutorConfig.Type = "ssh"
-		} else if ctx.dag.Redis != nil {
+		} else if ctx.dag.Redis != nil && namesRedisOperation(stepConfig) {
+			// Redis settings are not a transport: they give the connection
+			// to Redis steps and change no other step.
 			result.ExecutorConfig.Type = "redis"
 		}
 		// A DAG-level harness: block is not inferred as a step type. Unlike
@@ -2564,6 +2566,19 @@ func shouldInferNoopStep(s *step, result *ir.Step) bool {
 		return false
 	}
 	return s.Command == nil && s.Exec == nil && strings.TrimSpace(s.Script) == ""
+}
+
+// redisOperationKeys are the config keys of which a Redis step needs one to
+// say what it does.
+var redisOperationKeys = []string{"command", "script", "script_file", "script_sha", "pipeline"}
+
+// namesRedisOperation reports whether config says what a Redis step does, as
+// a legacy Redis step without a type does.
+func namesRedisOperation(config map[string]any) bool {
+	return slices.ContainsFunc(redisOperationKeys, func(key string) bool {
+		_, ok := config[key]
+		return ok
+	})
 }
 
 // mergeRedisConfig merges DAG-level Redis defaults into step config.

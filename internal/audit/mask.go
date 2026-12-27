@@ -6,7 +6,6 @@ package audit
 import (
 	"context"
 	"reflect"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -62,17 +61,8 @@ var maskedFields = sync.OnceValue(func() [][]int {
 	return fields
 })
 
-// tokenPattern matches common credential formats: GitHub tokens, AWS access
-// key IDs, and Slack tokens.
-var tokenPattern = regexp.MustCompile(
-	`\bgh[pousr]_[A-Za-z0-9]{36,}\b` +
-		`|\bgithub_pat_[A-Za-z0-9_]{22,}\b` +
-		`|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b` +
-		`|\bxox[abposr]-[A-Za-z0-9-]{10,}`,
-)
-
 // tokenMasker masks the token formats alone, until secret values load.
-var tokenMasker = masking.NewValueMasker(nil, tokenPattern)
+var tokenMasker = masking.NewValueMasker(nil, masking.CommonTokens)
 
 // SecretSource supplies the secret values a Masker hides.
 type SecretSource interface {
@@ -157,6 +147,6 @@ func (m *Masker) current(ctx context.Context) (*masking.Masker, bool) {
 		logger.Warn(ctx, "Failed to load secret values for audit masking", tag.Error(err))
 		return m.secrets, false
 	}
-	m.secrets = masking.NewValueMasker(values, tokenPattern)
+	m.secrets = masking.NewValueMasker(values, masking.CommonTokens)
 	return m.secrets, true
 }

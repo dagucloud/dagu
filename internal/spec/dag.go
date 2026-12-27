@@ -1715,6 +1715,14 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	if currentSpec.Queue != nil {
 		effective.Queue = current.Queue
 	}
+	// worker_selector is either labels or local, so one form replaces the
+	// other. Labels add to inherited labels.
+	switch {
+	case current.ForceLocal:
+		effective.WorkerSelector = nil
+	case len(current.WorkerSelector) > 0:
+		effective.ForceLocal = false
+	}
 	// A service DAG is neither scheduled nor retried at the DAG level, so what the
 	// base configuration adds is dropped.
 	if effective.RestartPolicy.Enabled() {

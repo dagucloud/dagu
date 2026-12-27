@@ -1,0 +1,4 @@
+redis:
+  host: redis.example.invalid
+steps:
+  - run: echo hello

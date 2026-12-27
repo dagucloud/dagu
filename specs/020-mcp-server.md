@@ -192,7 +192,6 @@ Dagu checks the sign-in before it looks at the MCP message. A refused request ge
 | `400` | Sign-in is off, and the server does not know the host name in the address. | Add the name to `allowed_hosts`, or set `public_url`. |
 | `401` | The credential is missing or wrong, or the key has expired. | Check the key. |
 | `403` | The API key does not have the surface `mcp`, or the external service refuses the use of MCP. | Add the surface to the key, or ask an admin. |
-| `403` with `invalid Host header` | The request reaches Dagu at a loopback address, such as from a reverse proxy on the same host, but names another host. | Let the proxy send `Host: localhost`. The setting `allowed_hosts` does not help here. |
 | `503` | The external service gives no decision. | Try again later. |
 
 ## Protocol versions and sessions

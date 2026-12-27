@@ -187,7 +187,7 @@ func TestMailboxErrors(t *testing.T) {
 		command   string
 		wantError string
 	}{
-		{"password_and_oauth.yaml", "validate", `mail account "user@example.com": set exactly one of password or oauth`},
+		{"password_and_oauth.yaml", "validate", `mail account "user@example.com": set exactly one of password, oauth, or connection`},
 		{"imap_without_host.yaml", "validate", `mail account "user@example.com": imap.host is required`},
 		{"smtp_only_oauth_provider.yaml", "validate", "oauth.provider must be google_refresh or microsoft_refresh"},
 		{"unknown_security.yaml", "validate", "imap.security must be tls or starttls"},

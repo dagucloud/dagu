@@ -35,6 +35,16 @@ var providerTokens = []providerToken{
 	{prefix: "1//", symbols: "_-", minBody: 40, inBase64: true}, // Google refresh tokens
 }
 
+// CommonTokens matches common credential formats: GitHub tokens, AWS access
+// key IDs, and Slack tokens. A masker takes it as a pattern to hide tokens
+// whose values are unknown.
+var CommonTokens = regexp.MustCompile(
+	`\bgh[pousr]_[A-Za-z0-9]{36,}\b` +
+		`|\bgithub_pat_[A-Za-z0-9_]{22,}\b` +
+		`|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b` +
+		`|\bxox[abposr]-[A-Za-z0-9-]{10,}`,
+)
+
 // Masker provides masking functionality for sensitive data. It is safe for
 // concurrent use.
 type Masker struct {
