@@ -347,7 +347,7 @@ func operatorToken(t *testing.T, server test.Server, admin string) string {
 	server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username: "operator",
 		Password: "operatorpass",
-		Role:     api.UserRoleOperator,
+		Role:     new(api.UserRoleOperator),
 	}).WithBearerToken(admin).ExpectStatus(http.StatusCreated).Send(t)
 
 	resp := server.Client().Post("/api/v1/auth/login", api.LoginRequest{
