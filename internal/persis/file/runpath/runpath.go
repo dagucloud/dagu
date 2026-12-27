@@ -3,7 +3,7 @@
 
 // Package runpath converts the log, step output, and artifact paths of run
 // records between the absolute paths callers use and the paths a record
-// stores.
+// stores, and finds the work directory of a v2 run where migration put it.
 //
 // A stored path takes one of three forms:
 //
@@ -32,13 +32,16 @@ const relativePrefix = "./"
 type Mapper struct {
 	logs      root
 	artifacts root
+	work      root
 	relative  bool
 }
 
-// Dirs names a log directory and an artifact directory.
+// Dirs names a log directory, an artifact directory, and the directory of
+// the runs' work directories.
 type Dirs struct {
 	Log      string
 	Artifact string
+	Work     string
 }
 
 // root is a namespace's directory and the v2 directory it replaces.
@@ -58,6 +61,7 @@ func New(namespace, legacy Dirs, relative bool) Mapper {
 	return Mapper{
 		logs:      newRoot(namespace.Log, legacy.Log),
 		artifacts: newRoot(namespace.Artifact, legacy.Artifact),
+		work:      newRoot(namespace.Work, legacy.Work),
 		relative:  relative,
 	}
 }
@@ -100,6 +104,12 @@ func (m Mapper) StoreArtifact(path string) string {
 // ResolveArtifact returns the path that a stored artifact directory names.
 func (m Mapper) ResolveArtifact(path string) string {
 	return m.artifacts.resolve(path)
+}
+
+// ResolveWorkDir returns the path that a stored working directory names. A
+// record stores a working directory as given, relative to nothing.
+func (m Mapper) ResolveWorkDir(path string) string {
+	return m.work.resolve(path)
 }
 
 func (r root) store(path string, relative bool) string {
