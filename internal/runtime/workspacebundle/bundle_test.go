@@ -625,6 +625,10 @@ func TestPackDirectoryRejectsInvalidDependencies(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".git", "config"), []byte("git"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "target.txt"), []byte("target"), 0o644))
 	require.NoError(t, os.Symlink("target.txt", filepath.Join(root, "link.txt")))
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "outside.txt"), []byte("outside"), 0o644))
+	require.NoError(t, os.Mkdir(filepath.Join(root, "dir"), 0o755))
+	require.NoError(t, os.Symlink(outside, filepath.Join(root, "dir", "linked")))
 
 	tests := []struct {
 		name    string
@@ -638,6 +642,8 @@ func TestPackDirectoryRejectsInvalidDependencies(t *testing.T) {
 		{name: "NoMatch", include: "missing/**", wantErr: "matched no files"},
 		{name: "Git", include: ".git/config", wantErr: "does not support .git path"},
 		{name: "Symlink", include: "link.txt", wantErr: "does not support symlink"},
+		{name: "BelowSymlink", include: "dir/linked/outside.txt", wantErr: `does not support symlink "dir/linked"`},
+		{name: "GlobBelowSymlink", include: "**/outside.txt", wantErr: `does not support symlink "dir/linked"`},
 	}
 
 	for _, tt := range tests {
