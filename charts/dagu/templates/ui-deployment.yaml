@@ -89,7 +89,7 @@ spec:
               value: {{ printf "%ds" (int .) | quote }}
 {{- end }}
 {{- with include "dagu.extraEnv" . }}
-{{- . | indent 12 }}
+{{- . | nindent 12 }}
 {{- end }}
           ports:
             - name: http
@@ -101,7 +101,7 @@ spec:
             - name: config
               mountPath: /etc/dagu
 {{- with include "dagu.peerCAVolumeMount" . }}
-{{ . | indent 12 }}
+{{- . | nindent 12 }}
 {{- end }}
 {{- with .Values.extraVolumeMounts }}
 {{- toYaml . | nindent 12 }}
@@ -153,7 +153,7 @@ spec:
           configMap:
             name: {{ include "dagu.componentName" (dict "root" . "component" "config") }}
 {{- with include "dagu.peerCAVolume" (dict "root" .) }}
-{{- . | indent 8 }}
+{{- . | nindent 8 }}
 {{- end }}
 {{- with .Values.extraVolumes }}
 {{- toYaml . | nindent 8 }}
