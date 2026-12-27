@@ -17,7 +17,6 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
@@ -414,7 +413,7 @@ func expandStepDirEnvOnly(dir string, dag *ir.DAG) string {
 // resolveExpandedDir resolves an expanded directory path to an absolute path.
 func resolveExpandedDir(ctx context.Context, expandedDir, stepName string, dag *ir.DAG, rCtx Context) string {
 	if filepath.IsAbs(expandedDir) || strings.HasPrefix(expandedDir, "~") {
-		dir, err := fileutil.ResolvePath(expandedDir)
+		dir, err := cmnvalue.ResolvePath(expandedDir)
 		if err != nil {
 			logger.Warn(ctx, "Failed to resolve working directory for step",
 				tag.Step(stepName),
@@ -439,7 +438,7 @@ func resolveExpandedDir(ctx context.Context, expandedDir, stepName string, dag *
 
 func resolveExpandedDirStrict(ctx context.Context, expandedDir, stepName string, dag *ir.DAG, rCtx Context) (string, error) {
 	if filepath.IsAbs(expandedDir) || strings.HasPrefix(expandedDir, "~") {
-		dir, err := fileutil.ResolvePath(expandedDir)
+		dir, err := cmnvalue.ResolvePath(expandedDir)
 		if err != nil {
 			return "", fmt.Errorf("failed to resolve working directory for step %q: %w", stepName, err)
 		}
@@ -505,7 +504,7 @@ func expandDAGWorkingDir(ctx context.Context, workingDir string, rCtx Context) s
 	}
 	wd = expandDAGWorkingDirEnvOnly(wd, rCtx.EnvScope)
 	if strings.HasPrefix(wd, "~") {
-		resolved, err := fileutil.ResolvePath(wd)
+		resolved, err := cmnvalue.ResolvePath(wd)
 		if err != nil {
 			logger.Warn(ctx, "Failed to resolve working directory",
 				tag.Dir(wd),
@@ -525,7 +524,7 @@ func expandDAGWorkingDirStrict(ctx context.Context, workingDir string, rCtx Cont
 	}
 	wd = expandDAGWorkingDirEnvOnly(wd, rCtx.EnvScope)
 	if strings.HasPrefix(wd, "~") {
-		resolved, err := fileutil.ResolvePath(wd)
+		resolved, err := cmnvalue.ResolvePath(wd)
 		if err != nil {
 			return "", fmt.Errorf("failed to resolve working directory %q: %w", wd, err)
 		}

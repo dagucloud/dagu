@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -324,7 +324,7 @@ func getHostKeyCallback(strictHostKey bool, knownHostFile string) (ssh.HostKeyCa
 	}
 
 	// Expand path if it starts with ~
-	knownHostFile, err := fileutil.ResolvePath(knownHostFile)
+	knownHostFile, err := cmnvalue.ResolvePath(knownHostFile)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve known_hosts path: %w", err)
 	}

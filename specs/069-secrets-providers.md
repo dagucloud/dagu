@@ -167,8 +167,10 @@ Without `field`, the steps get the whole secret.
 2. a variable of the Dagu process
 
 A parameter or another secret of the DAG does not count.
-[Spec 006](006-value-resolution-env.md#which-host-variables-reach-a-step) defines which variables of the Dagu
-process no DAG can read.
+
+This provider does not read the [credentials of Dagu](006-value-resolution-env.md#which-host-variables-reach-a-step)
+from the Dagu process, such as `DAGU_ENCRYPTION_KEY`. A `key` with such a name fails the run, unless the first place has
+a variable with this name.
 
 There are no options.
 
@@ -369,6 +371,7 @@ cases names the secret and the provider:
 | --- | --- |
 | `unknown secret provider: <provider>` | No provider has this name. |
 | `environment variable "<key>" is not set` | `env` did not find the variable. |
+| `environment variable "<key>" is a credential of Dagu, which no DAG can read` | `key` of `env` names one of the credentials of Dagu. |
 | `secret file not found: <path>` | `file` did not find the file. |
 | `AWS Secrets Manager secret "<key>" was not found` | The secret does not exist in this region. |
 | `connection "<key>" does not allow token export` | An admin has not [allowed it](107-connections.md#token-export). |

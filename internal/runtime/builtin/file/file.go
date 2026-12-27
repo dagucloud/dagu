@@ -22,6 +22,7 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -746,7 +747,7 @@ func resolveFilePath(workDir, raw string) (string, error) {
 		return "", fmt.Errorf("%w: path must not be empty", errConfig)
 	}
 	if filepath.IsAbs(raw) || strings.HasPrefix(raw, "~") {
-		resolved, err := fileutil.ResolvePath(raw)
+		resolved, err := cmnvalue.ResolvePath(raw)
 		if err != nil {
 			return "", err
 		}
