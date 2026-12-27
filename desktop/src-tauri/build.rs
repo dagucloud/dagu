@@ -39,6 +39,8 @@ const COMMANDS: &[&str] = &[
     "read_messages",
     "set_locale",
     "update_app",
+    "follow_update",
+    "dismiss_update",
     "read_notifications",
     "set_up_notifications",
     "set_notified",

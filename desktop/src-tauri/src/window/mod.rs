@@ -139,11 +139,18 @@ pub(crate) fn run(hidden: bool) {
             }))
             .plugin(crate::update::plugin())
             .setup(move |app| {
-                crate::update::setup(app.handle());
+                let installed = crate::update::setup(app.handle());
                 STARTED.get_or_init(Instant::now);
+                // A restart for an update leaves the window as it was.
+                let hidden = installed.as_ref().map_or(hidden, |update| !update.window);
                 // Without a tray, nothing but the window shows the app.
-                if !tray::setup(app.handle()) || !hidden {
+                let hidden = tray::setup(app.handle()) && hidden;
+                if !hidden {
                     show(app.handle());
+                }
+                #[cfg(target_os = "macos")]
+                if hidden {
+                    activation::accessory();
                 }
                 crate::notify::setup(app.handle());
                 crate::runs::watch(app.handle());
@@ -203,7 +210,9 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             tray::settings::show_shortcuts,
             crate::i18n::read_messages,
             crate::i18n::set_locale,
-            crate::tray::update_app,
+            crate::update::update_app,
+            crate::update::follow_update,
+            crate::update::dismiss_update,
             crate::notify::read_notifications,
             crate::notify::set_up_notifications,
             crate::notify::set_notified,
@@ -224,6 +233,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
         .on_page_load(move |webview, payload| {
             if matches!(payload.event(), PageLoadEvent::Started) {
                 loading.close_page(webview.label());
+                crate::update::leave(webview.app_handle(), webview.label());
                 return;
             }
             #[cfg(windows)]
@@ -239,6 +249,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             }
             if matches!(event, WindowEvent::Destroyed) {
                 closing.close_page(window.label());
+                crate::update::leave(window.app_handle(), window.label());
             }
         })
         .build(tauri::generate_context!())
@@ -392,6 +403,13 @@ pub(crate) fn is_open(app: &AppHandle) -> bool {
     app.webview_windows()
         .keys()
         .any(|label| label.starts_with(LABEL_PREFIX))
+}
+
+/// Reports whether a window of Dagu has the focus.
+pub(crate) fn is_focused(app: &AppHandle) -> bool {
+    app.webview_windows().iter().any(|(label, window)| {
+        label.starts_with(LABEL_PREFIX) && window.is_focused().unwrap_or(false)
+    })
 }
 
 /// Loads the page of each window of Dagu again.

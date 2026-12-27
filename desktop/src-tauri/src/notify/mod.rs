@@ -86,7 +86,7 @@ pub(crate) enum Target {
     Dagu,
     /// The notifications in Settings.
     Settings,
-    /// The question whether to restart with the downloaded update.
+    /// The downloaded update, which waits for a restart.
     Update,
 }
 
@@ -421,7 +421,7 @@ pub(crate) fn show(app: &AppHandle, target: &Target) {
         Target::Run { name, dag_run_id } => window::show_run(app, name, dag_run_id),
         Target::Dagu => startup::open(app),
         Target::Settings => tray::settings::open_notifications(app),
-        Target::Update => update::ask_to_restart(app),
+        Target::Update => update::show(app),
     }
 }
 

@@ -345,6 +345,24 @@
     return invoke('set_locale', { locale: next }).catch(failWithError);
   }
 
+  // The status of the app's update, which the app sends once the page
+  // follows it, and those that the page calls after each change.
+  let update;
+  const updateListeners = new Set();
+  let followingUpdate = false;
+  function followUpdate(listener) {
+    updateListeners.add(listener);
+    if (!followingUpdate) {
+      followingUpdate = true;
+      const events = channel((status) => {
+        update = Object.freeze(status);
+        for (const listener of updateListeners) listener();
+      });
+      invoke('follow_update', { events }).catch(() => {});
+    }
+    return () => updateListeners.delete(listener);
+  }
+
   const states = [
     [DesktopEventSource, ['CONNECTING', 'OPEN', 'CLOSED']],
     [DesktopWebSocket, ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED']],
@@ -364,8 +382,13 @@
         return locale;
       },
       setLocale,
-      // Updates the app as its menu does, which tells the user in a dialog.
+      // Updates the app as its menu does. The status tells how it goes.
       updateApp: () => invoke('update_app').catch(failWithError),
+      get update() {
+        return update;
+      },
+      followUpdate,
+      dismissUpdate: () => invoke('dismiss_update').catch(failWithError),
       ...mcp,
       openEventSource: (url, headers) => new DesktopEventSource(url, headers),
       openWebSocket: (url, headers) => new DesktopWebSocket(url, headers),
