@@ -9,6 +9,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
@@ -90,6 +91,8 @@ pub(crate) struct Locator {
     profile: Mutex<Result<String, String>>,
     /// The server that the latest check accepted.
     server: Mutex<Option<Server>>,
+    /// Whether the window shows the splash in place of the server's pages.
+    holds_pages: AtomicBool,
 }
 
 /// A server that a private discovery record of the profile names, whose
@@ -300,6 +303,7 @@ impl Locator {
                 run: PathBuf::new(),
                 profile: Mutex::new(Err(tf("error.desktopFolder", &[("err", &err)]))),
                 server: Mutex::default(),
+                holds_pages: AtomicBool::default(),
             },
         }
     }
@@ -311,7 +315,23 @@ impl Locator {
             desktop,
             profile: Mutex::new(profile),
             server: Mutex::default(),
+            holds_pages: AtomicBool::default(),
         }
+    }
+
+    /// Keeps the window on the splash until release_pages, as while the
+    /// server that answers is about to be replaced.
+    pub(crate) fn hold_pages(&self) {
+        self.holds_pages.store(true, Ordering::Relaxed);
+    }
+
+    /// Lets the window load the pages of the server.
+    pub(crate) fn release_pages(&self) {
+        self.holds_pages.store(false, Ordering::Relaxed);
+    }
+
+    pub(super) fn holds_pages(&self) -> bool {
+        self.holds_pages.load(Ordering::Relaxed)
     }
 
     /// Makes id the profile whose server the locator finds, in place of the

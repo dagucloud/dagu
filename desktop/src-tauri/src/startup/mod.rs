@@ -164,11 +164,13 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
             Decision::Open => {
                 // The service may still be stopping after a Quit.
                 start_after_quit(app);
+                locator.release_pages();
                 show_dagu(app, &locator, false);
                 tray::poll_now(app);
                 return Ok(());
             }
             Decision::Browser { url, pid, record } => {
+                locator.release_pages();
                 tray::show_other_server(app, url, pid, record);
                 return Ok(());
             }
@@ -210,11 +212,7 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
     }
     tray::poll_now(app);
     let username = bind_desktop_user(app, &desktop, &locator);
-    // A window that opened before the handoff shows the web UI of the
-    // previous version, whose files the new service no longer serves.
-    if service::handoff().is_some() {
-        window::reload(app);
-    }
+    locator.release_pages();
     show_dagu(app, &locator, false);
     if let Candidate::Imported { report, .. } = candidate {
         welcome::open(

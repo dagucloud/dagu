@@ -267,7 +267,8 @@ that the app sets up run the same copy.
 - The new app hands the service over to the new Dagu: scheduling pauses for
   a few seconds and admitted runs keep running. Until the handoff, the
   service keeps running the previous Dagu, also across restarts, since it
-  runs from a per-version copy the updater does not touch.
+  runs from a per-version copy the updater does not touch. The window shows
+  the splash page during the handoff.
 - When the new Dagu is not ready within 60 seconds, the tray says so and
   offers the previous release's installer if that release can still read
   the data.

@@ -117,13 +117,13 @@ const GO_TO_PAGE: &str = r"(() => {
 pub(crate) fn run(hidden: bool) {
     #[cfg(windows)]
     webview2::clear_arguments_variable();
-    let chosen = crate::service::desktop_folder()
+    let settings = crate::service::desktop_folder()
         .and_then(|desktop| {
             crate::service::settings::read(&crate::service::settings_file(&desktop))
         })
-        .ok()
-        .and_then(|settings| settings.locale);
-    crate::i18n::init(chosen.as_deref());
+        .unwrap_or_default();
+    crate::i18n::init(settings.locale.as_deref());
+    let hands_over = settings.hands_over(env!("CARGO_PKG_VERSION"));
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.menu(shortcuts::menu);
@@ -145,6 +145,10 @@ pub(crate) fn run(hidden: bool) {
                 let hidden = installed.as_ref().map_or(hidden, |update| !update.window);
                 // Without a tray, nothing but the window shows the app.
                 let hidden = tray::setup(app.handle()) && hidden;
+                // The start replaces the Dagu that answers now.
+                if hands_over {
+                    app.state::<Arc<Locator>>().hold_pages();
+                }
                 if !hidden {
                     show(app.handle());
                 }
@@ -412,15 +416,6 @@ pub(crate) fn is_focused(app: &AppHandle) -> bool {
     app.webview_windows().iter().any(|(label, window)| {
         label.starts_with(LABEL_PREFIX) && window.is_focused().unwrap_or(false)
     })
-}
-
-/// Loads the page of each window of Dagu again.
-pub(crate) fn reload(app: &AppHandle) {
-    for (label, window) in app.webview_windows() {
-        if label.starts_with(LABEL_PREFIX) {
-            let _ = window.reload();
-        }
-    }
 }
 
 /// Opens the start page in each window of Dagu, as when Dagu serves another
