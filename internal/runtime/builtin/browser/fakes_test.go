@@ -21,10 +21,10 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/dagucloud/dagu/v2/internal/browserhost/certproxy"
-	"github.com/dagucloud/dagu/v2/internal/browserhost/writegate"
-	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/certproxy"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
+	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 )
 
 // fakeLauncher hands out one shared fakeEngine so a test can observe a

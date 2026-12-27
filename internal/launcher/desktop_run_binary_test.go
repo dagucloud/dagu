@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
 )
 
 // A process in desktop mode copies its binary once per build, into a folder

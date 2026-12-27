@@ -369,8 +369,8 @@ sandbox-init:
 # builds. Set GOOS and GOARCH to build for another host, such as GOOS=linux
 # on a Mac.
 SANDBOX_DIR=${BIN_DIR}/dagu-sandbox
-SANDBOX_INIT_DIGEST=github.com/dagucloud/dagu/v2/internal/sandbox/gvisor.initSHA256
-SANDBOX_VM_PKG=github.com/dagucloud/dagu/v2/internal/sandbox/vm
+SANDBOX_INIT_DIGEST=github.com/dagucloud/dagu/v3/internal/sandbox/gvisor.initSHA256
+SANDBOX_VM_PKG=github.com/dagucloud/dagu/v3/internal/sandbox/vm
 SANDBOX_PROGRAMS=GOOS=$$(go env GOHOSTOS) GOARCH=$$(go env GOHOSTARCH) go run ./internal/sandbox/gvisor/fetch -arch $$(go env GOARCH) -dir ${SANDBOX_DIR}
 # SANDBOX_GOOS is the system of the build: GOOS of the command line or of the
 # environment, or else of this host. The make of macOS does not give the

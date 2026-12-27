@@ -10,7 +10,7 @@ import (
 	"runtime"
 	"testing"
 
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

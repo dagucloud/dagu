@@ -16,11 +16,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 // A worker sends the notes of the start of a shell, such as the download of

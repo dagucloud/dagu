@@ -16,13 +16,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	apigen "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	apigen "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/aigateway"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
 )
 
 func (f *connectionsFixture) createSharedKey(ctx context.Context, body *apigen.CreateOAuthAppRequest) (apigen.OAuthApp, error) {

@@ -11,7 +11,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/desktop"
+	"github.com/dagucloud/dagu/v3/internal/desktop"
 )
 
 // maxHandled bounds how often one handler runs in a step, so a screen its

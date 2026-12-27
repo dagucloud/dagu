@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/clicache"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/image/imagetest"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/clicache"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/image/imagetest"
 )
 
 // Each setting of a host comes from the configuration, or else from what a

@@ -17,10 +17,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
 )
 
 // A tool that unattended does not name gets approval_required, and the

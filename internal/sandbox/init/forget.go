@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/wire"
 )
 
 // trashName is the folder of keep in which forget puts what it deletes. It is

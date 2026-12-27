@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/hostpattern"
+	"github.com/dagucloud/dagu/v3/internal/cmn/hostpattern"
 )
 
 // Main is the cert-proxy command. It reads a Config as JSON from stdin,

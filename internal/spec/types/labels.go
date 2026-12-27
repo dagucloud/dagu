@@ -8,8 +8,8 @@ import (
 	"sort"
 	"strings"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/goccy/go-yaml"
 )
 

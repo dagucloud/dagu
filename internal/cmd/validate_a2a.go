@@ -12,12 +12,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/a2apub"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/a2apub"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 )
 
 // publishingArg is an argument that names a publishing folder, or a file

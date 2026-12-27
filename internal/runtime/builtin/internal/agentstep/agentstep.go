@@ -18,8 +18,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 

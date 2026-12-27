@@ -12,10 +12,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmd"
-	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmd"
+	filebackfill "github.com/dagucloud/dagu/v3/internal/persis/file/backfill"
+	"github.com/dagucloud/dagu/v3/internal/test"
 )
 
 // A backfill of a DAG behind links records the DAG's entry in the DAG

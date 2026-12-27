@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
-	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	cmnconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/stretchr/testify/require"
 )
 

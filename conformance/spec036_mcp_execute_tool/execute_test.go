@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/conformance/mcptest"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/conformance/mcptest"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

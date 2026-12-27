@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/desktop"
-	"github.com/dagucloud/dagu/v2/internal/llm/computeruse"
+	"github.com/dagucloud/dagu/v3/internal/desktop"
+	"github.com/dagucloud/dagu/v3/internal/llm/computeruse"
 )
 
 // PinnedOperation is a device's recording of one operation in the form a

@@ -20,10 +20,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient"
-	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection/mcpclient"
+	"github.com/dagucloud/dagu/v3/internal/connection/mcpclient/mcpprobe"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
 )
 
 // Limits of one call of the MCP gateway (Spec 095 Limits).

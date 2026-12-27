@@ -6,8 +6,8 @@ package worker
 import (
 	"fmt"
 
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 func taskOwner(task *coordinatorv1.Task) (serviceregistry.HostInfo, error) {

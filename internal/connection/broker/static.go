@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 )
 
 // staticRejectedReason is the status reason of a static mcp connection

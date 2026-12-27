@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/service/worker"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/worker"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 	"github.com/spf13/cobra"
 )
 

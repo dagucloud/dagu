@@ -5,10 +5,10 @@ package scheduler_test
 
 import (
 	"context"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/require"
 )
 

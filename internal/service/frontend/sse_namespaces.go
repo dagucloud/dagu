@@ -15,15 +15,15 @@ import (
 	"sync"
 	"time"
 
-	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
+	authmodel "github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	fileeventstore "github.com/dagucloud/dagu/v3/internal/persis/file/eventstore"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/sse"
 )
 
 // Each stream serves one namespace, as each REST request does:

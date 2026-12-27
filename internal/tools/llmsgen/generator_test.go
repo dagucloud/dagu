@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/tools/llmsgen"
+	"github.com/dagucloud/dagu/v3/internal/tools/llmsgen"
 )
 
 const rawBase = "https://raw.githubusercontent.com/dagucloud/dagu/main/"

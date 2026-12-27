@@ -6,8 +6,8 @@ package chat
 import (
 	"context"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agenttools"
 )
 
 // startMCP makes the start checks of the step's mcp_servers and returns the

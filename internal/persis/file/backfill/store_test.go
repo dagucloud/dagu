@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/backfill"
-	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
+	"github.com/dagucloud/dagu/v3/internal/backfill"
+	filebackfill "github.com/dagucloud/dagu/v3/internal/persis/file/backfill"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

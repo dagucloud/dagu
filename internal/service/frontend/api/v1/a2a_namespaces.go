@@ -10,15 +10,15 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/dagucloud/dagu/v2/internal/a2ainbound"
-	"github.com/dagucloud/dagu/v2/internal/a2apub"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
+	"github.com/dagucloud/dagu/v3/internal/a2ainbound"
+	"github.com/dagucloud/dagu/v3/internal/a2apub"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/service/namespaceaccess"
 )
 
 // A2ANamespaces returns the namespaces whose agents A2A requests reach. It

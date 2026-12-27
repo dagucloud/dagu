@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	"github.com/dagucloud/dagu/v2/internal/service/worker"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/service/worker"
 )
 
 func (e *Engine) NewWorker(opts WorkerOptions) (*Worker, error) {

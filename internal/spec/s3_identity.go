@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // validateS3Identities returns an error for each s3 step of dag that gets an

@@ -7,9 +7,9 @@ package proc
 import (
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/cmn/sock"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
 )
 
 // DAGSocketAddr returns the control socket address for a DAG run of the

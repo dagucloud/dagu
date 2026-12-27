@@ -6,7 +6,7 @@ package api
 import (
 	"context"
 
-	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
 )
 
 // Callers that invoke the handlers of an API directly, such as MCP, address

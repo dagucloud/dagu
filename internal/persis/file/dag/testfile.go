@@ -7,10 +7,10 @@ import (
 	"context"
 	"path/filepath"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/yamlutil"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/yamlutil"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/goccy/go-yaml"
 )
 

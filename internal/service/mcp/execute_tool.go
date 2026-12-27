@@ -15,10 +15,10 @@ import (
 	"strings"
 	"time"
 
-	daguapi "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	daguapi "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

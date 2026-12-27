@@ -6,9 +6,9 @@ package cmd
 import (
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/agentturn"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/agentturn"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
 )
 
 // agentTurnsWait bounds how long the start of a service waits for another

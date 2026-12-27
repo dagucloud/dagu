@@ -14,7 +14,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 // joinStream is the stream of a worker that sends its join and then waits

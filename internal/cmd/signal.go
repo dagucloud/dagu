@@ -8,7 +8,7 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/signalctx"
+	"github.com/dagucloud/dagu/v3/internal/cmn/signalctx"
 )
 
 type shutdownSignalError struct {

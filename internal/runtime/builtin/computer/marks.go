@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/dagucloud/dagu/v2/internal/desktop"
+	"github.com/dagucloud/dagu/v3/internal/desktop"
 )
 
 // patternMarks name, on a mark, what an element performing a pattern does.

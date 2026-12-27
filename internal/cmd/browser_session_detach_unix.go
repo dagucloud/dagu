@@ -9,7 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
 )
 
 // startDetached starts the command in its own session, so the caller's

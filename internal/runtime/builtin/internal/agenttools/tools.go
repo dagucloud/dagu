@@ -11,10 +11,10 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/llm/toolschema"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/llm/toolschema"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
 )
 
 // toolParam represents a parsed parameter definition.

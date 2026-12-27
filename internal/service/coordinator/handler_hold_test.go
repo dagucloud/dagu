@@ -12,27 +12,27 @@ import (
 	"testing"
 	"time"
 
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	"github.com/dagucloud/dagu/v2/internal/rerun"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	persistestutil "github.com/dagucloud/dagu/v3/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	"github.com/dagucloud/dagu/v3/internal/rerun"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	// The mcp.call and http.request steps of the definitions above declare
 	// connections.
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/http"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/mcp"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/http"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/mcp"
 )
 
 // holdWait outlasts any test, so a held task stays claimable until a test

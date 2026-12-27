@@ -6,8 +6,8 @@ package computer
 import (
 	"fmt"
 
-	"github.com/dagucloud/dagu/v2/internal/computerhost"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v3/internal/computerhost"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 )
 
 const (

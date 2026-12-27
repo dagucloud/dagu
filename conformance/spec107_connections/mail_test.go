@@ -6,7 +6,7 @@ package spec107_connections_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 // The connection of a mail account or of smtp is checked when a step or a

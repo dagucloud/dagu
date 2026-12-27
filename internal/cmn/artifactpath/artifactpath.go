@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
 )
 
 // MetaSuffix is appended to a run directory name to address its sidecar.

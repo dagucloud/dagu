@@ -8,11 +8,11 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/a2ainbound"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
+	"github.com/dagucloud/dagu/v3/internal/a2ainbound"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	authmodel "github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/api/pathutil"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/auth"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )

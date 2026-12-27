@@ -322,7 +322,7 @@ read_modules() {
 	goos=$(setting GOOS) goarch=$(setting GOARCH) cgo=$(setting CGO_ENABLED)
 	GOBIN=$tmp go install "$GO_LICENSES"
 	printf '%s\n' "$GO_UNLICENSED" | awk NF >"$tmp/checked"
-	ignored=github.com/dagucloud/dagu/v2$(awk '{ printf ",%s", $1 }' "$tmp/checked")
+	ignored=github.com/dagucloud/dagu/v3$(awk '{ printf ",%s", $1 }' "$tmp/checked")
 
 	go_licenses check --allowed_licenses "$GO_ACCEPTED"
 	go_licenses report --template "$here/go.tpl" >"$tmp/libraries"

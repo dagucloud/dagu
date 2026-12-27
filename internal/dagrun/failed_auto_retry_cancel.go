@@ -6,7 +6,7 @@ package dagrun
 import (
 	"errors"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // FailedAutoRetryCancelEligibility describes whether a failed DAG-run can be

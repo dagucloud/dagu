@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // nodesKey is the JSON name of the status field that holds the step nodes.

@@ -19,9 +19,9 @@ import (
 
 	"github.com/gofrs/flock"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/gvisor"
-	"github.com/dagucloud/dagu/v2/internal/upgrade"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/gvisor"
+	"github.com/dagucloud/dagu/v3/internal/upgrade"
 )
 
 // selfExe runs the executable of this process, also after a new release

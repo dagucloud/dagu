@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"slices"
 
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 )
 
 // Spec 116, "Naming an identity". The rules in this file are the single

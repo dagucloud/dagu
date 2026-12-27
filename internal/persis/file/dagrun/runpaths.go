@@ -4,8 +4,8 @@
 package dagrun
 
 import (
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/runpath"
 )
 
 // withRunPaths sets how the attempt's record stores the paths of its log,

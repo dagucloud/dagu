@@ -24,7 +24,7 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver/v3"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/go-resty/resty/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -644,7 +644,7 @@ func TestInstallMethodUpgradeCommand(t *testing.T) {
 		{InstallMethodBinary, "dagu upgrade"},
 		{InstallMethodHomebrew, "brew upgrade dagu"},
 		{InstallMethodSnap, "snap refresh dagu"},
-		{InstallMethodGoInstall, "go install github.com/dagucloud/dagu/v2/cmd@latest"},
+		{InstallMethodGoInstall, "go install github.com/dagucloud/dagu/v3/cmd@latest"},
 		// Updating a container means pulling an image and recreating it.
 		{InstallMethodContainer, ""},
 		// The owner of an install-owner marker updates it.

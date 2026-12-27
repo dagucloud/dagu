@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	sqlexec "github.com/dagucloud/dagu/v2/internal/runtime/builtin/sql"
+	sqlexec "github.com/dagucloud/dagu/v3/internal/runtime/builtin/sql"
 	"github.com/gofrs/flock"
 
 	_ "modernc.org/sqlite" // Pure Go SQLite driver

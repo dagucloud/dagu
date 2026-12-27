@@ -6,8 +6,8 @@ package frontend
 import (
 	"net"
 
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 )
 
 // WorkerSandboxesForTest returns what reaches the sandboxes of the hosts of

@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 )
 
 type ReferenceResolver struct {

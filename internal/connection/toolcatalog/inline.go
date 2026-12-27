@@ -13,8 +13,8 @@ import (
 	"net/http"
 	"net/textproto"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/mcpclient/mcpprobe"
 )
 
 // ErrInlineRejected is the failure of a listing that the server of an

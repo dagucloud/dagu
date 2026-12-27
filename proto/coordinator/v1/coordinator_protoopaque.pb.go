@@ -21866,7 +21866,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"SendScreen\x12\x1b.coordinator.v1.ScreenFrame\x1a\".coordinator.v1.SendScreenResponse(\x01\x12R\n" +
 	"\fWatchScreens\x12#.coordinator.v1.WatchScreensRequest\x1a\x1b.coordinator.v1.ScreenFrame0\x01\x12O\n" +
 	"\vCallSandbox\x12\x1e.coordinator.v1.SandboxRequest\x1a\x1c.coordinator.v1.SandboxReply(\x010\x01\x12Q\n" +
-	"\rAnswerSandbox\x12\x1c.coordinator.v1.SandboxReply\x1a\x1e.coordinator.v1.SandboxRequest(\x010\x01BAZ?github.com/dagucloud/dagu/v2/proto/coordinator/v1;coordinatorv1b\x06proto3"
+	"\rAnswerSandbox\x12\x1c.coordinator.v1.SandboxReply\x1a\x1e.coordinator.v1.SandboxRequest(\x010\x01BAZ?github.com/dagucloud/dagu/v3/proto/coordinator/v1;coordinatorv1b\x06proto3"
 
 var file_proto_coordinator_v1_coordinator_proto_enumTypes = make([]protoimpl.EnumInfo, 17)
 var file_proto_coordinator_v1_coordinator_proto_msgTypes = make([]protoimpl.MessageInfo, 165)

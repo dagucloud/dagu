@@ -17,7 +17,7 @@ import (
 
 	"github.com/mholt/archives"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
 )
 
 // InstallOptions configures the installation operation.

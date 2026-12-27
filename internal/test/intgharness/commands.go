@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	testutil "github.com/dagucloud/dagu/v2/internal/test"
+	testutil "github.com/dagucloud/dagu/v3/internal/test"
 )
 
 type shellKind int

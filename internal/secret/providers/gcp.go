@@ -16,9 +16,9 @@ import (
 
 	secretmanager "cloud.google.com/go/secretmanager/apiv1"
 	"cloud.google.com/go/secretmanager/apiv1/secretmanagerpb"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 	"golang.org/x/oauth2/google/externalaccount"
 	"google.golang.org/api/option"
 	"google.golang.org/grpc/codes"

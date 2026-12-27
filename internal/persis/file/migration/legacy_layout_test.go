@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	procstore "github.com/dagucloud/dagu/v2/internal/persis/file/proc"
-	"github.com/dagucloud/dagu/v2/internal/proc"
+	procstore "github.com/dagucloud/dagu/v3/internal/persis/file/proc"
+	"github.com/dagucloud/dagu/v3/internal/proc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

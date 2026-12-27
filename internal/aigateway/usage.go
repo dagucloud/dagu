@@ -9,9 +9,9 @@ import (
 	"mime"
 	"net/http"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/llm/providers/chatusage"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/llm/providers/chatusage"
 )
 
 // maxUsageBytes bounds what the relay keeps of an answer, or of one line of

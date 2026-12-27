@@ -8,8 +8,8 @@ import (
 	"errors"
 	"io"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
 )
 
 var _ runctx.AgentStreamSaver = (*LogStreamer)(nil)

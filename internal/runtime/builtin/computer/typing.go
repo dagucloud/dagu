@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/dagucloud/dagu/v2/internal/desktop"
-	"github.com/dagucloud/dagu/v2/internal/llm/computeruse"
+	"github.com/dagucloud/dagu/v3/internal/desktop"
+	"github.com/dagucloud/dagu/v3/internal/llm/computeruse"
 )
 
 // typedSettle bounds how long the step waits for typing to show in a

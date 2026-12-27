@@ -8,7 +8,7 @@ package wiki
 import (
 	"errors"
 
-	wikimodel "github.com/dagucloud/dagu/v2/internal/wiki"
+	wikimodel "github.com/dagucloud/dagu/v3/internal/wiki"
 	"golang.org/x/sys/unix"
 )
 

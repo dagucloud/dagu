@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 
-	daguapi "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	daguapi "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // settableStepStatuses holds the statuses that set_status gives a step.

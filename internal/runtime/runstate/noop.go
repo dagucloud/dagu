@@ -6,8 +6,8 @@ package runstate
 import (
 	"context"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // NewNoopAttempt creates execution state for a run persisted outside this process.

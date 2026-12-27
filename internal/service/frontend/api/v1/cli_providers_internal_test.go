@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	apigen "github.com/dagucloud/dagu/v2/api/v1"
+	apigen "github.com/dagucloud/dagu/v3/api/v1"
 )
 
 // GET /cli-providers describes each built-in CLI from its definition: a

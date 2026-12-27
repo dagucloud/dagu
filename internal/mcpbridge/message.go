@@ -13,7 +13,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/desktop"
+	"github.com/dagucloud/dagu/v3/internal/cmn/desktop"
 )
 
 const (

@@ -6,7 +6,7 @@ package cmd
 import (
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dagtest"
+	"github.com/dagucloud/dagu/v3/internal/dagtest"
 )
 
 // jsonTestReport is the report that --format json writes (Spec 101, JSON

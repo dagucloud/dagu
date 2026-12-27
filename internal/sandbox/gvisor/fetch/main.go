@@ -28,7 +28,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/gvisor"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/gvisor"
 )
 
 // releaseURL is where gVisor publishes a release, by version and machine.

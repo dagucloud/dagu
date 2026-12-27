@@ -14,8 +14,8 @@ import (
 	"testing"
 
 	// Registers the built-in actions the parser checks steps against.
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"

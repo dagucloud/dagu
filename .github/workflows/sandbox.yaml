@@ -165,7 +165,7 @@ jobs:
       # pinned here.
       - name: Test the owner's check of the programs
         env:
-          VM_PACKAGE: github.com/dagucloud/dagu/v2/internal/sandbox/vm
+          VM_PACKAGE: github.com/dagucloud/dagu/v3/internal/sandbox/vm
           NO_FILE: "0000000000000000000000000000000000000000000000000000000000000000"
         run: >-
           go test -count=1 -run '^(TestStartOtherPrograms|TestProgramsFix)$'

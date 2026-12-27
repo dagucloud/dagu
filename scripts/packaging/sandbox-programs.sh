@@ -17,8 +17,8 @@
 # Runs from the repository root, with go and curl on PATH.
 set -eu
 
-GVISOR_PKG=github.com/dagucloud/dagu/v2/internal/sandbox/gvisor
-VM_PKG=github.com/dagucloud/dagu/v2/internal/sandbox/vm
+GVISOR_PKG=github.com/dagucloud/dagu/v3/internal/sandbox/gvisor
+VM_PKG=github.com/dagucloud/dagu/v3/internal/sandbox/vm
 
 usage() {
 	sed -n 's/^#   //p' "$0" >&2

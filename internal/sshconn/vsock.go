@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // checkVsock refuses a host written vsock/ with no context ID, and a vsock

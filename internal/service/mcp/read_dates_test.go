@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	daguapi "github.com/dagucloud/dagu/v2/api/v1"
+	daguapi "github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/stretchr/testify/assert"
 )
 

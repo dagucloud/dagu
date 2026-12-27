@@ -8,7 +8,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // FollowRetry queues again the slot of a backfill run that a retry is about

@@ -12,7 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/license"
 )
 
 // issuerPath is the path of a server's issuer below Dagu Cloud's URL, before

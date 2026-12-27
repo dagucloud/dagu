@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer/oauthconfig"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 	"github.com/robfig/cron/v3"
 )
 

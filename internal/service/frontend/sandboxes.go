@@ -7,9 +7,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/terminal"
 )
 
 // SandboxHost manages the named sandboxes of the host that the server runs

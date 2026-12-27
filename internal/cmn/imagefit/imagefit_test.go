@@ -8,7 +8,7 @@ import (
 	"image/color"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/imagefit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/imagefit"
 	"github.com/stretchr/testify/assert"
 )
 

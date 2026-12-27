@@ -7,7 +7,7 @@ import (
 	"errors"
 	"runtime"
 
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
 )
 
 // restartExit returns what a server ending with err exits with. After an
