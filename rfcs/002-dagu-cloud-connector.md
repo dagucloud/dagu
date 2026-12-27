@@ -538,8 +538,8 @@ highest role any remote user gets.
   server's admins: off, viewer, operator, or developer, chosen from a dialog
   that says what each allows, and warns that developer runs any command on
   the host, and a switch for **approvals**, which lets
-  calls approve, reject, or push back steps waiting for a person. Both start
-  off. A change applies at once and is persisted in the data directory; other
+  calls approve, reject, or push back steps waiting for a person, release
+  held steps, and set the status of a step. Both start off. A change applies at once and is persisted in the data directory; other
   processes sharing it apply it within 6 seconds. Turning remote access off
   closes the connection and cancels the calls in flight.
 - **Config.** For servers managed as code, `cloud.remote_access` and
@@ -556,7 +556,7 @@ cloud:
 | --- | --- |
 | `off` | Nothing; every call answers `403` |
 | `viewer` | Read DAGs, runs, and logs |
-| `operator` | Also start, enqueue, retry, and stop runs of existing DAGs, with any parameters they take, and, with approvals on, decide waiting steps |
+| `operator` | Also start, enqueue, retry, and stop runs of existing DAGs, with any parameters they take, hold steps of their runs, and, with approvals on, decide waiting steps, release held ones, and set the status of a step |
 | `developer` | Also change DAG definitions and run inline specs; since DAG steps run commands, any command on the host, as the user Dagu runs as |
 
 A `cloud:` identity can never change these settings (see below).
@@ -590,7 +590,8 @@ license key:
   basic auth).
 - **Approvals.** A call decides a waiting step only while remote approvals
   are on, and only with the `attemptId` it read, so a decision made from a
-  stale read is refused.
+  stale read is refused. Releasing a held step and setting the status of a step
+  need approvals on too.
 - Audit entries use credential type `cloud`, transport `cloud_relay`, the
   grant as credential ID, the app as credential name, and record the email
   and Dagu Cloud workspace. The license settings page lists the latest of

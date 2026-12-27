@@ -19,11 +19,17 @@
 //
 //	host                                  init
 //	Start                         ->
-//	                              <-      Started, or StartFailed and the end
+//	                              <-      SetupWaits, if the command is a
+//	                                      setup that waits for another
+//	                              <-      Started, or StartFailed or
+//	                                      SetupDone and the end
 //	Stdin, CloseStdin, Signal,    ->      (in any order, until Exit)
 //	Resize
 //	                              <-      Stdout, Stderr, StdinCredit, Refused
 //	                              <-      OutOfMemory, DiskFull (in the VM)
+//	                              <-      SetupNotRecorded, if the command
+//	                                      is a setup that init could not
+//	                                      record
 //	                              <-      Exit, and the end
 //
 // On the host, the owner of the sandbox relays each session between init and
@@ -37,6 +43,10 @@
 // A network stream carries one TCP connection of a program in the sandbox:
 // init sends Dial, the host sends Answer, and if the host connected, both
 // sides then send the bytes of the connection.
+//
+// A service stream does the same for a connection to a service of the
+// command, a port of 127.0.0.1 in Start.Services: it starts with DialService
+// in place of Dial.
 //
 // In the VM on a Mac, init opens one control stream, before any other stream
 // and before any program of the sandbox runs, so the host takes the first
@@ -126,6 +136,11 @@ const (
 	maxStart = 4 << 20
 	// maxFound bounds Found: a few paths of at most 4 KiB, as Linux allows.
 	maxFound = 64 << 10
+	// MaxForget is the most folders of Forget, and of Forgot.
+	MaxForget = 256
+	// maxForget bounds Forget and Forgot: MaxForget paths of at most 4 KiB,
+	// as Linux allows.
+	maxForget = 4 + MaxForget*(4+4<<10)
 	// maxText bounds the reason of StartFailed.
 	maxText = 1 << 10
 	// maxHost is the length of the longest host name.
@@ -152,6 +167,9 @@ const (
 	KindNetwork Kind = 2
 	// KindControl is the control stream of the VM on a Mac.
 	KindControl Kind = 3
+	// KindService carries one TCP connection of a program in the sandbox to
+	// a service of a command.
+	KindService Kind = 4
 )
 
 var magic = [4]byte{'D', 'S', 'B', 'X'}
@@ -180,10 +198,12 @@ func ReadHello(r io.Reader) (Kind, error) {
 		return 0, fmt.Errorf("%w: init speaks version %d and the host %d", ErrVersion, version, Version)
 	}
 	kind := Kind(hello[6])
-	if kind != KindSession && kind != KindNetwork && kind != KindControl {
+	switch kind {
+	case KindSession, KindNetwork, KindControl, KindService:
+		return kind, nil
+	default:
 		return 0, fmt.Errorf("%w: unknown stream kind %d", ErrProtocol, kind)
 	}
-	return kind, nil
 }
 
 // Message is a message of the protocol.

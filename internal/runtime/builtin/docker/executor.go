@@ -255,7 +255,7 @@ func (e *docker) runInExistingContainer(ctx context.Context, cli *Client, tw *ex
 
 	// Execute each command sequentially
 	for i, cmdEntry := range e.step.Commands {
-		cmd := e.buildCommand(cmdEntry)
+		cmd := containerCommand(cli.cfg.Shell, cmdEntry)
 
 		logger.Debug(ctx, "Docker executor: executing command in existing container",
 			slog.Int("commandIndex", i+1),
@@ -301,7 +301,7 @@ func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executo
 
 	// For single command, use the simple Run approach
 	if len(e.step.Commands) == 1 {
-		cmd := e.buildCommand(e.step.Commands[0])
+		cmd := containerCommand(e.cfg.Shell, e.step.Commands[0])
 		cmd = wrapCommandWithShell(e.cfg.Shell, cmd)
 
 		logger.Debug(ctx, "Docker executor: calling container.Run for single command",
@@ -344,7 +344,7 @@ func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executo
 		default:
 		}
 
-		cmd := e.buildCommandRaw(cmdEntry)
+		cmd := containerCommand(e.cfg.Shell, cmdEntry)
 
 		logger.Debug(ctx, "Docker executor: executing command",
 			slog.Int("commandIndex", i+1),
@@ -385,19 +385,14 @@ func (e *docker) setExitCode(code int) {
 	e.mu.Unlock()
 }
 
-// buildCommand builds a command slice from a CommandEntry, applying shell wrapping if configured.
-// This method is used when executing in an existing container where shell wrapping is needed.
-func (e *docker) buildCommand(cmdEntry ir.CommandEntry) []string {
-	// For shell wrapping, use CmdWithArgs (original string) instead of reconstructed array
-	// This preserves quoting and matches command executor behavior
-	if e.cfg != nil && len(e.cfg.Shell) > 0 && cmdEntry.CmdWithArgs != "" {
+// containerCommand returns the command that a container runs for cmdEntry.
+// shell is the shell of that container. With one, the command is a single
+// element, the text as written, because the quotes in it are for the shell.
+// Without one, it is the program and its arguments.
+func containerCommand(shell []string, cmdEntry ir.CommandEntry) []string {
+	if len(shell) > 0 && cmdEntry.CmdWithArgs != "" {
 		return []string{cmdEntry.CmdWithArgs}
 	}
-	return e.buildCommandRaw(cmdEntry)
-}
-
-// buildCommandRaw builds a command slice from a CommandEntry without shell consideration.
-func (e *docker) buildCommandRaw(cmdEntry ir.CommandEntry) []string {
 	if cmdEntry.Command == "" {
 		return nil
 	}

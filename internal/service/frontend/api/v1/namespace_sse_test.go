@@ -383,14 +383,114 @@ func TestNamespaceParam_SSERevokedCallerLosesTopics(t *testing.T) {
 	assert.Equal(t, `access to namespace "infra" ended: it was revoked, or the namespace was deleted; ask an administrator for a grant, or sign in with an account that has one`, topicErr.Message)
 
 	server.Client().Delete(keyPath).WithBearerToken(token).ExpectStatus(http.StatusNoContent).Send(t)
+	requireStreamCloses(t, payments)
+}
+
+// requireStreamCloses reads frames until the stream closes, failing the test
+// when it ends a topic instead or stays open for 15 seconds.
+func requireStreamCloses(t *testing.T, frames <-chan sseFrame) {
+	t.Helper()
 	timeout := time.After(15 * time.Second)
-	for closed := false; !closed; {
+	for {
 		select {
-		case frame, ok := <-payments:
-			closed = !ok
-			assert.NotEqual(t, "topic_error", frame.event, "a deleted key closes the stream")
+		case frame, ok := <-frames:
+			if !ok {
+				return
+			}
+			assert.NotEqual(t, "topic_error", frame.event)
 		case <-timeout:
-			require.FailNow(t, "the stream of a deleted key stayed open")
+			require.FailNow(t, "the stream stayed open")
 		}
 	}
+}
+
+// While namespaces are off, a stream also checks its caller again at each
+// heartbeat: it closes once the credentials it opened with no longer
+// authenticate, and reads with the role the caller has now.
+func TestSSERevokedCallerWithoutNamespaces(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
+		cfg.Server.SSE.HeartbeatInterval = 100 * time.Millisecond
+	})
+	token := getAdminToken(t, server)
+	dagFile := filepath.Join(server.Config.Paths.DAGsDir, "etl.yaml")
+	writeDAG := func(t *testing.T, description string) {
+		t.Helper()
+		spec := "description: " + description + "\nenv:\n  - REGION: tokyo\n" + namespaceTestDAG
+		require.NoError(t, os.WriteFile(dagFile, []byte(spec), 0o600))
+	}
+	writeDAG(t, "first")
+	open := func(t *testing.T, credential string) <-chan sseFrame {
+		t.Helper()
+		_, frames := openStream(t, server, credential, streamQuery("", "dag:etl"))
+		nextFrame(t, frames, topicMessage("dag:etl", "REGION=tokyo"))
+		return frames
+	}
+	keyPath := func(key api.CreateAPIKeyResponse) string { return "/api/v1/api-keys/" + key.ApiKey.Id }
+	developerKey := func(t *testing.T, name string) api.CreateAPIKeyResponse {
+		t.Helper()
+		return createAPIKey(t, server, token, newCreateAPIKeyRequest(name, api.UserRoleDeveloper))
+	}
+
+	t.Run("DeletedKey", func(t *testing.T) {
+		key := developerKey(t, "deleted")
+		frames := open(t, key.Key)
+		server.Client().Delete(keyPath(key)).WithBearerToken(token).ExpectStatus(http.StatusNoContent).Send(t)
+		requireStreamCloses(t, frames)
+	})
+	t.Run("ExpiredKey", func(t *testing.T) {
+		key := developerKey(t, "expired")
+		frames := open(t, key.Key)
+		past := time.Now().Add(-time.Minute)
+		server.Client().Patch(keyPath(key), api.UpdateAPIKeyRequest{ExpiresAt: api.NullableTime{Set: true, Time: &past}}).
+			WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+		requireStreamCloses(t, frames)
+	})
+	t.Run("DisabledUser", func(t *testing.T) {
+		user := createUser(t, server, token, api.CreateUserRequest{
+			Username: "dev", Password: "testpass123", Role: new(api.UserRoleDeveloper),
+		})
+		frames := open(t, loginAndGetToken(t, server, "dev", "testpass123"))
+		disabled := true
+		server.Client().Patch("/api/v1/users/"+user.Id, api.UpdateUserRequest{IsDisabled: &disabled}).
+			WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+		requireStreamCloses(t, frames)
+	})
+	t.Run("KeyWithoutREST", func(t *testing.T) {
+		key := developerKey(t, "narrowed")
+		frames := open(t, key.Key)
+		surfaces := []api.UpdateAPIKeyRequestAllowedSurfaces{api.UpdateAPIKeyRequestAllowedSurfacesMcp}
+		server.Client().Patch(keyPath(key), api.UpdateAPIKeyRequest{AllowedSurfaces: &surfaces}).
+			WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+		requireStreamCloses(t, frames)
+	})
+	t.Run("ChangedPassword", func(t *testing.T) {
+		createUser(t, server, token, api.CreateUserRequest{
+			Username: "changer", Password: "testpass123", Role: new(api.UserRoleDeveloper),
+		})
+		login := loginAndGetToken(t, server, "changer", "testpass123")
+		frames := open(t, login)
+		server.Client().Post("/api/v1/auth/change-password", api.ChangePasswordRequest{
+			CurrentPassword: "testpass123", NewPassword: "testpass456",
+		}).WithBearerToken(login).ExpectStatus(http.StatusOK).Send(t)
+		requireStreamCloses(t, frames)
+	})
+	t.Run("LoweredRole", func(t *testing.T) {
+		key := developerKey(t, "lowered")
+		frames := open(t, key.Key)
+		viewer := api.UserRoleViewer
+		server.Client().Patch(keyPath(key), api.UpdateAPIKeyRequest{Role: &viewer}).
+			WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+		// Heartbeats from before the change can still wait in frames. Without
+		// them, the second one follows a check that began after the change.
+		for len(frames) > 0 {
+			<-frames
+		}
+		for range 2 {
+			nextFrame(t, frames, func(f sseFrame) bool { return f.event == "heartbeat" })
+		}
+		writeDAG(t, "second")
+		frame := nextFrame(t, frames, topicMessage("dag:etl", `"description":"second"`))
+		assert.NotContains(t, frame.data, "REGION=tokyo")
+	})
 }

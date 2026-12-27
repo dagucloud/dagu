@@ -6,12 +6,13 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"math"
 	"testing"
 	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
 // A child run's log has a URI of its own, under its root run.
@@ -43,7 +44,11 @@ func TestChildRunLogsURI(t *testing.T) {
 func TestUnsubscribeKeepsOtherSessionsWatcher(t *testing.T) {
 	t.Parallel()
 
-	svc := &Service{watchers: make(map[string]*resourceWatcher), watchPollInterval: time.Hour}
+	svc := &Service{
+		api:               newRunAPI(t, "etl", "r1", ir.Waiting),
+		watchers:          make(map[string]*resourceWatcher),
+		watchPollInterval: time.Hour,
+	}
 	const uri = "dagu://runs/etl/r1"
 	subscriber, other := &mcpsdk.ServerSession{}, &mcpsdk.ServerSession{}
 	ctx := context.Background()
@@ -71,10 +76,9 @@ func TestRunWatcherDropsEndedSessions(t *testing.T) {
 
 	const uri = "dagu://runs/etl/r1"
 	svc := &Service{
+		api:               newRunAPI(t, "etl", "r1", ir.Waiting),
 		watchers:          make(map[string]*resourceWatcher),
 		watchPollInterval: 10 * time.Millisecond,
-		// No API answers here; polling errors must not end the watcher.
-		watchMaxErrors: math.MaxInt,
 	}
 	svc.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: "dagu", Version: "v0.0.0"}, &mcpsdk.ServerOptions{
 		Capabilities:       &mcpsdk.ServerCapabilities{Resources: &mcpsdk.ResourceCapabilities{Subscribe: true}},

@@ -72,7 +72,7 @@ func currentAssetVersion() string {
 	return formatAssetVersion(config.Version, currentBundleHash())
 }
 
-func (srv *Server) useTemplate(ctx context.Context, layout, name string) func(http.ResponseWriter, any) {
+func (srv *Server) useTemplate(ctx context.Context, layout, name string, cfg *funcsConfig) func(http.ResponseWriter, any) {
 	if srv.config.Server.Headless {
 		return func(w http.ResponseWriter, _ any) {
 			http.Error(w, "Web UI is disabled in headless mode", http.StatusForbidden)
@@ -83,7 +83,7 @@ func (srv *Server) useTemplate(ctx context.Context, layout, name string) func(ht
 		path.Join(templatePath, baseTemplateFile),
 		path.Join(templatePath, layout),
 	}
-	tmpl, err := template.New(name).Funcs(defaultFunctions(&srv.funcsConfig)).ParseFS(assetsFS, files...)
+	tmpl, err := template.New(name).Funcs(defaultFunctions(cfg)).ParseFS(assetsFS, files...)
 	if err != nil {
 		panic(err)
 	}
@@ -159,10 +159,11 @@ type funcsConfig struct {
 	OIDCButtonLabel       string
 	ProxyEnabled          bool
 	ProxyButtonLabel      string
-	TerminalEnabled       bool
+	TerminalEnabled       bool // the page opens the shell of the host
+	TunnelBlocksTerminal  bool // the tunnel keeps that shell, on at the server, closed to the page
 	GitSyncEnabled        func() bool
 	ConnectionsEnabled    bool
-	SandboxEnabled        bool
+	SandboxSupported      bool
 
 	SetupRequiredChecker SetupRequiredChecker
 	UpdateChecker        UpdateChecker
@@ -217,14 +218,15 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 			}
 			return "true"
 		},
-		"terminalEnabled": func() string { return boolStr(cfg.TerminalEnabled) },
+		"terminalEnabled":      func() string { return boolStr(cfg.TerminalEnabled) },
+		"tunnelBlocksTerminal": func() string { return boolStr(cfg.TunnelBlocksTerminal) },
 		"gitSyncEnabled": func() string {
 			return boolStr(cfg.GitSyncEnabled != nil && cfg.GitSyncEnabled())
 		},
 		"connectionsEnabled": func() string {
 			return boolStr(cfg.ConnectionsEnabled)
 		},
-		"sandboxEnabled": func() string { return boolStr(cfg.SandboxEnabled) },
+		"sandboxSupported": func() string { return boolStr(cfg.SandboxSupported) },
 
 		"setupRequired": func() string {
 			if cfg.SetupRequiredChecker == nil {

@@ -6,6 +6,7 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -22,6 +23,10 @@ func (Folders) Share(string) (*os.File, error) {
 	return nil, errors.New("no sandbox runs on this system")
 }
 
+// SharedFolder returns "": no sandbox runs on this system, so no folder is
+// shared.
+func (Folders) SharedFolder(string) (string, error) { return "", nil }
+
 // OpenFile opens the file at path as os.OpenFile does.
 func (Folders) OpenFile(path string, flag int, perm os.FileMode) (*os.File, error) {
 	return os.OpenFile(path, flag, perm) //nolint:gosec // a file of a step
@@ -37,6 +42,11 @@ func (Folders) MkdirAll(path string, perm os.FileMode) error {
 // it that does not exist.
 func (Folders) MkdirAllIn(dir, name string, perm os.FileMode) error {
 	return fileutil.MkdirAll(filepath.Join(dir, name), perm)
+}
+
+// Excluded fails: no sandbox runs on this system.
+func (Folders) Excluded(context.Context, string, []string) ([]string, error) {
+	return nil, errors.New("no sandbox runs on this system")
 }
 
 // Sweep does nothing: the list is empty on this system.

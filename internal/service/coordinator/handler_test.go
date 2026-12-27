@@ -2614,6 +2614,26 @@ func TestHandler_Heartbeat(t *testing.T) {
 					Status: ir.NodeFailed,
 					Error:  reason,
 				},
+				{
+					Step:   ir.Step{Name: "blocked-step", Depends: []string{"long-step"}},
+					Status: ir.NodeAborted,
+					Error:  "upstream failed",
+				},
+				{
+					Step:   ir.Step{Name: "held-step"},
+					Status: ir.NodeAborted,
+					Hold:   &ir.StepHold{By: "alice"},
+				},
+				{
+					Step:   ir.Step{Name: "failed-step"},
+					Status: ir.NodeFailed,
+					Error:  "exit status 1",
+				},
+				{
+					Step:   ir.Step{Name: "aborted-step", Depends: []string{"failed-step"}},
+					Status: ir.NodeAborted,
+					Error:  "upstream failed",
+				},
 			},
 		})
 
@@ -2645,7 +2665,7 @@ func TestHandler_Heartbeat(t *testing.T) {
 		assert.Equal(t, ir.Running, status.Status)
 		assert.Empty(t, status.Error)
 		assert.Empty(t, status.FinishedAt)
-		require.Len(t, status.Nodes, 3)
+		require.Len(t, status.Nodes, 7)
 		assert.Equal(t, ir.NodeRunning, status.Nodes[0].Status)
 		assert.Equal(t, "2026-04-20T00:00:00Z", status.Nodes[0].StartedAt)
 		assert.Empty(t, status.Nodes[0].FinishedAt)
@@ -2655,6 +2675,11 @@ func TestHandler_Heartbeat(t *testing.T) {
 		assert.Equal(t, "-", status.Nodes[2].StartedAt)
 		assert.Equal(t, "-", status.Nodes[2].FinishedAt)
 		assert.Empty(t, status.Nodes[2].Error)
+		assert.Equal(t, ir.NodeNotStarted, status.Nodes[3].Status)
+		assert.Empty(t, status.Nodes[3].Error)
+		assert.Equal(t, ir.NodeOnHold, status.Nodes[4].Status)
+		assert.Equal(t, ir.NodeFailed, status.Nodes[5].Status)
+		assert.Equal(t, ir.NodeAborted, status.Nodes[6].Status, "the run itself aborted it")
 
 		record, err := activeStore.Get(ctx, "attempt-key-1")
 		require.NoError(t, err)
@@ -4710,6 +4735,48 @@ func TestReportStatusRecordsRunOutputs(t *testing.T) {
 	assert.Equal(t, ir.Running, attempt.statusAtOutputs, "outputs come before the final status")
 }
 
+// The outputs of a run on a worker hold the results that its DAG declares. A
+// worker that predates them reports no declaration, so the one recorded at
+// dispatch counts.
+func TestReportStatusRecordsResults(t *testing.T) {
+	t.Parallel()
+
+	declared := map[string]ir.DAGOutput{"total": {Step: "count", Output: "orders"}}
+	for name, reported := range map[string]map[string]ir.DAGOutput{"Reported": declared, "OlderWorker": nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			store := newMockDAGRunStore()
+			h := NewHandler(HandlerConfig{DAGRunRepository: store.repository})
+			ref := ir.DAGRunRef{Name: "etl", ID: "run-1"}
+			attempt := store.addAttempt(ref, &ir.DAGRunStatus{
+				Name: ref.Name, DAGRunID: ref.ID, AttemptID: "attempt-1", Status: ir.Running, DAGOutputs: declared,
+			})
+			published := `{"orders":"12"}`
+			protoStatus, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
+				Name: ref.Name, DAGRunID: ref.ID, AttemptID: "attempt-1", Status: ir.Succeeded, DAGOutputs: reported,
+				Nodes: []*ir.Node{{
+					Step:             ir.Step{ID: "count", Outputs: []ir.StepOutputDeclaration{{Name: "orders"}}},
+					Status:           ir.NodeSucceeded,
+					StepOutputsValue: &published,
+				}},
+			})
+			require.NoError(t, err)
+			resp, err := h.ReportStatus(t.Context(), &coordinatorv1.ReportStatusRequest{Status: protoStatus})
+			require.NoError(t, err)
+			require.True(t, resp.Accepted, resp.Error)
+
+			outputs, err := attempt.ReadOutputs(t.Context())
+			require.NoError(t, err)
+			require.NotNil(t, outputs)
+			assert.Equal(t, map[string]string{"total": "12"}, outputs.Outputs)
+			saved, err := attempt.ReadStatus(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, declared, saved.DAGOutputs)
+		})
+	}
+}
+
 func TestHandler_ReportStatus(t *testing.T) {
 	t.Parallel()
 
@@ -4976,6 +5043,7 @@ func TestHandler_ReportStatus(t *testing.T) {
 			Nodes: []*ir.Node{
 				{Step: ir.Step{Name: "build"}, Status: ir.NodeSucceeded, StartedAt: "2026-03-13T10:00:01Z"},
 				{Step: ir.Step{Name: "deploy"}, Status: ir.NodeNotStarted},
+				{Step: ir.Step{Name: "announce"}, Status: ir.NodeOnHold, Hold: &ir.StepHold{By: "alice"}},
 			},
 		}
 		attempt := store.addAttempt(ref, stored)
@@ -4999,6 +5067,8 @@ func TestHandler_ReportStatus(t *testing.T) {
 		want.Status, want.StartedAt, want.FinishedAt, want.Error = report.Status, "", report.FinishedAt, report.Error
 		want.Nodes = []*ir.Node{stored.Nodes[0], {
 			Step: ir.Step{Name: "deploy"}, Status: ir.NodeFailed, FinishedAt: report.FinishedAt, Error: report.Error,
+		}, {
+			Step: ir.Step{Name: "announce"}, Status: ir.NodeAborted, Hold: &ir.StepHold{By: "alice"},
 		}}
 		// The worker repeats a report whose answer it missed.
 		for range 2 {
@@ -7875,7 +7945,8 @@ func TestReportStatusRecoversStatuslessSubAttempt(t *testing.T) {
 
 // A sub DAG-run in the process of its caller on a worker reports an attempt ID
 // that is not the one of its stored attempt. It can wait for a message, and a
-// later attempt of its caller reads its messages to continue it.
+// later attempt of its caller reads its messages to continue it. That is an
+// attempt of its own, which no late report of the one before can change.
 func TestSubDAGRunInWorkerProcessWaits(t *testing.T) {
 	t.Parallel()
 
@@ -7907,20 +7978,25 @@ func TestSubDAGRunInWorkerProcessWaits(t *testing.T) {
 	caller := lease(rootRef, root.ID())
 
 	messages := []ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "Propose a plan."}, {Role: ir.LLMRoleAssistant, Content: "Plan A."}}
-	report := func(runStatus ir.Status, node *ir.Node) {
+	report := func(attemptID, retries string, runStatus ir.Status, node *ir.Node) *coordinatorv1.ReportStatusResponse {
 		t.Helper()
 		reported, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
 			Name: "child-dag", DAGRunID: "child-run", Root: rootRef, Parent: rootRef,
-			AttemptID: "child-run", ClaimKey: caller.AttemptKey, WorkerID: "worker-1", Status: runStatus, Nodes: []*ir.Node{node},
+			AttemptID: attemptID, ClaimKey: caller.AttemptKey, WorkerID: "worker-1", Status: runStatus, Nodes: []*ir.Node{node},
 		})
 		require.NoError(t, err)
-		resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{Status: reported, WorkerId: "worker-1", ContinuesSubRuns: true})
+		resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{
+			Status: reported, WorkerId: "worker-1", ContinuesSubRuns: true, RetriesAttemptId: retries,
+		})
 		require.NoError(t, err)
-		require.True(t, resp.Accepted, resp.Error)
+		return resp
 	}
 	step := ir.Step{Name: "plan", Chat: true}
-	report(ir.Running, &ir.Node{Step: step, Status: ir.NodeRunning})
-	report(ir.Waiting, &ir.Node{Step: step, Status: ir.NodeWaiting, ChatMessages: messages})
+	running := &ir.Node{Step: step, Status: ir.NodeRunning}
+	resp := report("child-run", "", ir.Running, running)
+	require.True(t, resp.Accepted, resp.Error)
+	resp = report("child-run", "", ir.Waiting, &ir.Node{Step: step, Status: ir.NodeWaiting, ChatMessages: messages})
+	require.True(t, resp.Accepted, resp.Error)
 
 	read := func(caller *coordinatorv1.CallerAttempt, withMessages bool) (*ir.DAGRunStatus, error) {
 		resp, err := h.GetDAGRunStatus(ctx, &coordinatorv1.GetDAGRunStatusRequest{
@@ -7954,6 +8030,22 @@ func TestSubDAGRunInWorkerProcessWaits(t *testing.T) {
 		_, err := read(caller, true)
 		assert.Equal(t, codes.PermissionDenied, status.Code(err), "%s: %v", name, err)
 	}
+
+	succeeded := &ir.Node{Step: step, Status: ir.NodeSucceeded}
+	for _, retry := range []struct{ attemptID, retries string }{{"second", "child-run"}, {"third", "second"}} {
+		resp = report(retry.attemptID, retry.retries, ir.Running, running)
+		require.True(t, resp.Accepted, resp.Error)
+		resp = report(retry.attemptID, retry.retries, ir.Succeeded, succeeded)
+		require.True(t, resp.Accepted, resp.Error)
+	}
+	assert.False(t, report("second", "child-run", ir.Running, running).Accepted)
+	assert.False(t, report("child-run", "", ir.Running, running).Accepted)
+	require.NoError(t, leases.Delete(ctx, caller.AttemptKey))
+	assert.False(t, report("fourth", "third", ir.Running, running).Accepted, "the claim ended")
+	saved, err = read(nil, false)
+	require.NoError(t, err)
+	assert.Equal(t, "third", saved.AttemptID)
+	assert.Equal(t, ir.Succeeded, saved.Status)
 }
 
 // An accepted status report names the attempt of the status the coordinator

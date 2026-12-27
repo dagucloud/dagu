@@ -11,6 +11,7 @@ import (
 	"maps"
 	"math"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -45,6 +46,12 @@ const (
 	typeStopped
 	typeLookUp
 	typeFound
+	typeDialService
+	typeSetupWaits
+	typeSetupDone
+	typeSetupNotRecorded
+	typeForget
+	typeForgot
 )
 
 type decoder struct {
@@ -62,21 +69,27 @@ var fromHost = map[msgType]decoder{
 	typeResize:     {"Resize", 4, decodeResize},
 	typeAnswer:     {"Answer", 1, decodeAnswer},
 	typeLookUp:     {"LookUp", maxStart, decodeLookUp},
+	typeForget:     {"Forget", maxForget, decodeForget},
 }
 
 // fromInit are the messages that init sends.
 var fromInit = map[msgType]decoder{
-	typeStarted:     {"Started", 4, decodeStarted},
-	typeStartFailed: {"StartFailed", maxText, decodeStartFailed},
-	typeStdout:      {"Stdout", MaxData, func(p []byte) (Message, error) { return Stdout(p), nil }},
-	typeStderr:      {"Stderr", MaxData, func(p []byte) (Message, error) { return Stderr(p), nil }},
-	typeStdinCredit: {"StdinCredit", 4, decodeStdinCredit},
-	typeRefused:     {"Refused", 3 + maxHost, decodeRefused},
-	typeExit:        {"Exit", 2, decodeExit},
-	typeDial:        {"Dial", 2 + maxHost, decodeDial},
-	typeOutOfMemory: {"OutOfMemory", 4, decodeOutOfMemory},
-	typeDiskFull:    {"DiskFull", 0, func([]byte) (Message, error) { return DiskFull{}, nil }},
-	typeFound:       {"Found", maxFound, decodeFound},
+	typeStarted:          {"Started", 4 + maxText, decodeStarted},
+	typeStartFailed:      {"StartFailed", maxText, decodeStartFailed},
+	typeStdout:           {"Stdout", MaxData, func(p []byte) (Message, error) { return Stdout(p), nil }},
+	typeStderr:           {"Stderr", MaxData, func(p []byte) (Message, error) { return Stderr(p), nil }},
+	typeStdinCredit:      {"StdinCredit", 4, decodeStdinCredit},
+	typeRefused:          {"Refused", 3 + maxHost, decodeRefused},
+	typeExit:             {"Exit", 2, decodeExit},
+	typeDial:             {"Dial", 2 + maxHost, decodeDial},
+	typeOutOfMemory:      {"OutOfMemory", 4, decodeOutOfMemory},
+	typeDiskFull:         {"DiskFull", 0, func([]byte) (Message, error) { return DiskFull{}, nil }},
+	typeFound:            {"Found", maxFound, decodeFound},
+	typeDialService:      {"DialService", 2, decodeDialService},
+	typeSetupWaits:       {"SetupWaits", 0, func([]byte) (Message, error) { return SetupWaits{}, nil }},
+	typeSetupDone:        {"SetupDone", 0, func([]byte) (Message, error) { return SetupDone{}, nil }},
+	typeSetupNotRecorded: {"SetupNotRecorded", maxText, decodeSetupNotRecorded},
+	typeForgot:           {"Forgot", maxForget, decodeForgot},
 }
 
 // controlFromHost are the messages that the host sends on the control stream.
@@ -93,12 +106,13 @@ var controlFromInit = map[msgType]decoder{
 
 // fromOwner are the messages that the client of a command receives: those of
 // init, which the owner of the sandbox relays, and Limit, into which it
-// turns OutOfMemory and DiskFull.
+// turns OutOfMemory and DiskFull. Forgot answers the owner alone.
 var fromOwner = func() map[msgType]decoder {
 	types := map[msgType]decoder{typeLimit: {"Limit", 2 + maxText, decodeLimit}}
 	maps.Copy(types, fromInit)
 	delete(types, typeOutOfMemory)
 	delete(types, typeDiskFull)
+	delete(types, typeForgot)
 	return types
 }()
 
@@ -121,9 +135,60 @@ type Start struct {
 	// Exclude are folders of Dir, as relative paths, at which the command
 	// sees a folder of the sandbox instead of the shared one.
 	Exclude []string
+	// Hidden are absolute paths at which the command sees an empty folder
+	// that no program can write to, instead of what the sandbox or a share
+	// has there. Init makes a missing folder as it makes the path of a
+	// share, and fails the start where a file or a symbolic link is.
+	Hidden []string
+	// Links are symbolic links that the files of the sandbox have while the
+	// command runs. Init makes each where nothing is, with the folders on
+	// the way to it, and removes it once no command needs it. It takes a
+	// link to the same target that is there as its own, and leaves
+	// anything else there as it is. A link in a share or a hidden folder
+	// fails the start.
+	Links []Link
+	// Services are the ports of 127.0.0.1 of the host at which Dagu serves
+	// the command. Init listens at the same ports of 127.0.0.1 in the sandbox
+	// from before the command starts until it ended, and carries each
+	// connection to the host. A port that is taken there fails the start.
+	Services []int
 	// Terminal, if set, gives the command a terminal of this size, which is
 	// its standard input, output, and error. Init then sends no Stderr.
 	Terminal *TerminalSize
+	// NoStdin tells that the command, which has no terminal, gets no input.
+	// It reads /dev/null, by which programs tell that nobody gives them
+	// input, and the host sends neither Stdin nor CloseStdin.
+	NoStdin bool
+	// Setup, if not empty, makes the command a setup of the sandbox, which
+	// it names in 64 lowercase hexadecimal digits. Init runs one setup at a
+	// time, in the order in which they came, and none whose name it
+	// recorded: it answers SetupDone instead, also to a setup that waits.
+	// Once a setup exits with 0, init records its name with the files of
+	// the sandbox, after what the sandbox wrote is on its disk, and then
+	// sends Exit. A name that init cannot record leaves the setup to run
+	// again, and init sends SetupNotRecorded before Exit.
+	Setup string
+	// GitConfig, if not empty, is a configuration of git that ranks below
+	// every other one in the sandbox. Init keeps it before the command
+	// starts, for the command and those after it, in a file that
+	// /etc/gitconfig includes before its own values. Started says why
+	// init did not.
+	GitConfig string
+}
+
+// setupNameLength is the length of the name of a setup.
+const setupNameLength = 64
+
+// checkSetup returns why name names no setup, or nil. A name is used as a
+// file name in the sandbox.
+func checkSetup(name string) error {
+	if name == "" {
+		return nil
+	}
+	if len(name) != setupNameLength || strings.Trim(name, "0123456789abcdef") != "" {
+		return fmt.Errorf("the setup %q is not named by %d lowercase hexadecimal digits", name, setupNameLength)
+	}
+	return nil
 }
 
 // LookUp asks init where a command would find programs. It is the first
@@ -147,6 +212,21 @@ type Found struct {
 	Paths []string
 }
 
+// Forget asks init to delete the folders that the sandbox keeps for the
+// excluded paths in each of Dirs, folders that the host removed, at
+// absolute and clean paths. The host sends it as the sandbox starts, before
+// any command: no command may see what init deletes. It is the first
+// message of a session instead of Start, and init answers it with Forgot.
+type Forget struct {
+	Dirs []string
+}
+
+// Forgot answers Forget with the folders of its Dirs for which the sandbox
+// keeps nothing now. The session ends after it.
+type Forgot struct {
+	Dirs []string
+}
+
 // Share is a folder or a file that the host makes appear in ShareRoot under
 // Name, for init to mount at Path, its path on the host. Name is a name, or
 // in the VM on a Mac, where the host shares only folders, the name of a
@@ -154,6 +234,12 @@ type Found struct {
 type Share struct {
 	Name string
 	Path string
+}
+
+// Link is a symbolic link at Path to Target, both absolute and clean.
+type Link struct {
+	Path   string
+	Target string
 }
 
 // systemPaths are the paths of the sandbox at and below which a share would
@@ -200,11 +286,29 @@ type Signal struct {
 // Resize changes the size of the terminal of the command.
 type Resize TerminalSize
 
+// SetupWaits tells the host that the command, a setup, waits until another
+// setup of the sandbox ended. It comes once at most, before Started.
+type SetupWaits struct{}
+
+// SetupDone answers a setup whose name the sandbox recorded, in place of
+// Started: the command does not run, and the session ends.
+type SetupDone struct{}
+
+// SetupNotRecorded tells the host why init could not record a setup that
+// exited with 0, which then runs again. It comes before Exit, and its reason
+// travels as that of StartFailed does.
+type SetupNotRecorded struct {
+	Reason string
+}
+
 // Started tells the host that the command runs.
 type Started struct {
 	// Pid is the ID of the process of the command in the sandbox, which
 	// leads the process group of the command.
 	Pid int
+	// GitConfigErr is why init did not keep the GitConfig of Start, or
+	// empty. It travels as the reason of StartFailed does.
+	GitConfigErr string
 }
 
 // StartFailed tells the host why the command did not start. The session ends
@@ -321,15 +425,22 @@ type Dial struct {
 	Port int
 }
 
-// Answer tells init the outcome of Dial: Err is nil when the host connected,
-// ErrUnreachable when the destination did not answer, and a reason of
-// package sandbox when the host refused it.
+// DialService asks the host for a connection to a service of a command that
+// runs, by its port.
+type DialService struct {
+	Port int
+}
+
+// Answer tells init the outcome of Dial or DialService: Err is nil when the
+// host connected, ErrUnreachable when the destination did not answer, and a
+// reason of package sandbox when the host refused it.
 type Answer struct {
 	Err error
 }
 
 // ErrUnreachable is the outcome of Dial when the host found no destination
-// that answered.
+// that answered, and of DialService when no command that runs has a service
+// at the port, or the service did not answer.
 var ErrUnreachable = errors.New("the destination is unreachable")
 
 // reasons are the outcomes of Dial and the reasons of Refused, in the order
@@ -364,21 +475,42 @@ func reasonOf(code byte) (error, error) {
 
 // The payload of Start holds its fields in order. A string is its length in
 // four bytes and its bytes, a list is its length in four bytes and its items,
-// a share is its name and its path, and the terminal is a byte of 0 for none,
-// or 1 and its rows and columns in two bytes each.
+// a share is its name and its path, a link is its path and its target, a
+// service is its port in two bytes, the terminal is a byte of 0 for none, or
+// 1 and its rows and columns in two bytes each, whether there is no input is
+// a byte of 0 or 1, and the setup and the configuration of git are strings.
 func (m Start) encode() (msgType, []byte, error) {
+	if err := checkSetup(m.Setup); err != nil {
+		return 0, nil, err
+	}
 	var p []byte
 	p = appendStrings(p, m.Args)
 	p = appendStrings(p, m.Env)
 	p = appendString(p, m.Dir)
 	p = appendShares(p, m.Shares)
 	p = appendStrings(p, m.Exclude)
+	p = appendStrings(p, m.Hidden)
+	p = appendLinks(p, m.Links)
+	p = binary.BigEndian.AppendUint32(p, uint32(len(m.Services))) //nolint:gosec // maxStart bounds the payload.
+	for _, port := range m.Services {
+		if err := checkPort(port); err != nil {
+			return 0, nil, err
+		}
+		p = binary.BigEndian.AppendUint16(p, uint16(port)) //nolint:gosec // checkPort bounds it.
+	}
 	if m.Terminal == nil {
 		p = append(p, 0)
 	} else {
 		p = binary.BigEndian.AppendUint16(append(p, 1), m.Terminal.Rows)
 		p = binary.BigEndian.AppendUint16(p, m.Terminal.Cols)
 	}
+	if m.NoStdin {
+		p = append(p, 1)
+	} else {
+		p = append(p, 0)
+	}
+	p = appendString(p, m.Setup)
+	p = appendString(p, m.GitConfig)
 	if len(p) > maxStart {
 		return 0, nil, fmt.Errorf("the command, its environment, and its folders take %d bytes, over the limit of %d", len(p), maxStart)
 	}
@@ -387,7 +519,10 @@ func (m Start) encode() (msgType, []byte, error) {
 
 func decodeStart(p []byte) (Message, error) {
 	f := fields{p: p}
-	m := Start{Args: f.strings(), Env: f.strings(), Dir: f.string(), Shares: f.shares(), Exclude: f.strings()}
+	m := Start{
+		Args: f.strings(), Env: f.strings(), Dir: f.string(), Shares: f.shares(), Exclude: f.strings(), Hidden: f.strings(),
+		Links: f.links(), Services: f.ports(),
+	}
 	if terminal := f.take(1); len(terminal) == 1 && terminal[0] != 0 {
 		size := f.take(4)
 		if terminal[0] != 1 || len(size) != 4 {
@@ -395,6 +530,11 @@ func decodeStart(p []byte) (Message, error) {
 		}
 		m.Terminal = &TerminalSize{Rows: binary.BigEndian.Uint16(size), Cols: binary.BigEndian.Uint16(size[2:])}
 	}
+	if noStdin := f.take(1); len(noStdin) == 1 {
+		m.NoStdin = noStdin[0] != 0
+	}
+	m.Setup = f.string()
+	m.GitConfig = f.string()
 	switch {
 	case f.err != nil:
 		return nil, f.err
@@ -402,8 +542,15 @@ func decodeStart(p []byte) (Message, error) {
 		return nil, fmt.Errorf("%d bytes after the fields", len(f.p))
 	case len(m.Args) == 0:
 		return nil, errors.New("no command")
+	case slices.Contains(m.Services, 0):
+		return nil, checkPort(0)
 	case m.Terminal != nil && (m.Terminal.Rows == 0 || m.Terminal.Cols == 0):
 		return nil, errors.New("a terminal without rows or columns")
+	case m.Terminal != nil && m.NoStdin:
+		return nil, errors.New("a terminal without input")
+	}
+	if err := checkSetup(m.Setup); err != nil {
+		return nil, err
 	}
 	return m, nil
 }
@@ -459,6 +606,63 @@ func decodeFound(p []byte) (Message, error) {
 	return Found{Paths: paths}, nil
 }
 
+// The payload of Forget, and of Forgot, is a list of strings.
+func (m Forget) encode() (msgType, []byte, error) {
+	p, err := encodeDirs(m.Dirs)
+	return typeForget, p, err
+}
+
+func decodeForget(p []byte) (Message, error) {
+	dirs, err := decodeDirs(p)
+	return Forget{Dirs: dirs}, err
+}
+
+func (m Forgot) encode() (msgType, []byte, error) {
+	p, err := encodeDirs(m.Dirs)
+	return typeForgot, p, err
+}
+
+func decodeForgot(p []byte) (Message, error) {
+	dirs, err := decodeDirs(p)
+	return Forgot{Dirs: dirs}, err
+}
+
+func encodeDirs(dirs []string) ([]byte, error) {
+	if err := checkDirs(dirs); err != nil {
+		return nil, err
+	}
+	p := appendStrings(nil, dirs)
+	if len(p) > maxForget {
+		return nil, fmt.Errorf("the folders take %d bytes, over the limit of %d", len(p), maxForget)
+	}
+	return p, nil
+}
+
+func decodeDirs(p []byte) ([]string, error) {
+	f := fields{p: p}
+	dirs := f.strings()
+	switch {
+	case f.err != nil:
+		return nil, f.err
+	case len(f.p) > 0:
+		return nil, fmt.Errorf("%d bytes after the fields", len(f.p))
+	}
+	return dirs, checkDirs(dirs)
+}
+
+// checkDirs returns why dirs are not the folders of Forget, or nil.
+func checkDirs(dirs []string) error {
+	if len(dirs) > MaxForget {
+		return fmt.Errorf("%d folders are over the limit of %d", len(dirs), MaxForget)
+	}
+	for _, dir := range dirs {
+		if !path.IsAbs(dir) || path.Clean(dir) != dir {
+			return fmt.Errorf("%q is not an absolute, clean path", dir)
+		}
+	}
+	return nil
+}
+
 // checkFound returns why paths are not the answer of a LookUp, or nil.
 func checkFound(paths []string) error {
 	if len(paths) == 0 {
@@ -470,6 +674,14 @@ func checkFound(paths []string) error {
 		}
 	}
 	return nil
+}
+
+func appendLinks(p []byte, links []Link) []byte {
+	p = binary.BigEndian.AppendUint32(p, uint32(len(links))) //nolint:gosec // maxStart bounds the payload.
+	for _, link := range links {
+		p = appendString(appendString(p, link.Path), link.Target)
+	}
+	return p
 }
 
 func appendShares(p []byte, shares []Share) []byte {
@@ -545,6 +757,35 @@ func (f *fields) shares() []Share {
 	return shares
 }
 
+// links reads a list of links. An empty list is nil.
+func (f *fields) links() []Link {
+	// A link takes at least the lengths of its path and its target.
+	n := f.length(8)
+	if n == 0 {
+		return nil
+	}
+	links := make([]Link, n)
+	for i := range links {
+		links[i] = Link{Path: f.string(), Target: f.string()}
+	}
+	return links
+}
+
+// ports reads a list of ports. An empty list is nil.
+func (f *fields) ports() []int {
+	n := f.length(2)
+	if n == 0 {
+		return nil
+	}
+	ports := make([]int, n)
+	for i := range ports {
+		if b := f.take(2); b != nil {
+			ports[i] = int(binary.BigEndian.Uint16(b))
+		}
+	}
+	return ports
+}
+
 // strings reads a list of strings. An empty list is nil.
 func (f *fields) strings() []string {
 	n := f.length(4)
@@ -617,22 +858,28 @@ func decodeAnswer(p []byte) (Message, error) {
 	return Answer{Err: reason}, err
 }
 
+// The payload of Started is the process ID in four bytes, and the error of
+// the configuration of git.
 func (m Started) encode() (msgType, []byte, error) {
 	if m.Pid < 1 || m.Pid > math.MaxInt32 {
 		return 0, nil, fmt.Errorf("%d is not a process ID", m.Pid)
 	}
-	return typeStarted, binary.BigEndian.AppendUint32(nil, uint32(m.Pid)), nil //nolint:gosec // checked above.
+	p := binary.BigEndian.AppendUint32(nil, uint32(m.Pid)) //nolint:gosec // checked above.
+	return typeStarted, appendText(p, m.GitConfigErr), nil
 }
 
 func decodeStarted(p []byte) (Message, error) {
-	if len(p) != 4 {
+	if len(p) < 4 {
 		return nil, errors.New("not a process ID")
 	}
 	pid := binary.BigEndian.Uint32(p)
 	if pid < 1 || pid > math.MaxInt32 {
 		return nil, fmt.Errorf("%d is not a process ID", pid)
 	}
-	return Started{Pid: int(pid)}, nil
+	if !printable(p[4:]) {
+		return nil, errors.New("the error of the configuration of git is not printable UTF-8")
+	}
+	return Started{Pid: int(pid), GitConfigErr: string(p[4:])}, nil
 }
 
 func (m StartFailed) encode() (msgType, []byte, error) {
@@ -685,6 +932,17 @@ func decodeStartFailed(p []byte) (Message, error) {
 		return nil, errors.New("the reason is not printable UTF-8")
 	}
 	return StartFailed{Reason: string(p)}, nil
+}
+
+func (m SetupNotRecorded) encode() (msgType, []byte, error) {
+	return typeSetupNotRecorded, appendText(nil, m.Reason), nil
+}
+
+func decodeSetupNotRecorded(p []byte) (Message, error) {
+	if !printable(p) {
+		return nil, errors.New("the reason is not printable UTF-8")
+	}
+	return SetupNotRecorded{Reason: string(p)}, nil
 }
 
 func (m Stdout) encode() (msgType, []byte, error) { return typeStdout, m, checkData(m) }
@@ -784,6 +1042,10 @@ func decodeOutOfMemory(p []byte) (Message, error) {
 
 func (DiskFull) encode() (msgType, []byte, error) { return typeDiskFull, nil, nil }
 
+func (SetupWaits) encode() (msgType, []byte, error) { return typeSetupWaits, nil, nil }
+
+func (SetupDone) encode() (msgType, []byte, error) { return typeSetupDone, nil, nil }
+
 func (Sync) encode() (msgType, []byte, error) { return typeSync, nil, nil }
 
 func (m Synced) encode() (msgType, []byte, error) { return typeSynced, appendText(nil, m.Err), nil }
@@ -814,6 +1076,29 @@ func (m Dial) encode() (msgType, []byte, error) {
 func decodeDial(p []byte) (Message, error) {
 	host, port, err := readDestination(p)
 	return Dial{Host: host, Port: port}, err
+}
+
+func (m DialService) encode() (msgType, []byte, error) {
+	if err := checkPort(m.Port); err != nil {
+		return 0, nil, err
+	}
+	return typeDialService, binary.BigEndian.AppendUint16(nil, uint16(m.Port)), nil //nolint:gosec // checkPort bounds it.
+}
+
+func decodeDialService(p []byte) (Message, error) {
+	if len(p) != 2 {
+		return nil, errors.New("not a port")
+	}
+	m := DialService{Port: int(binary.BigEndian.Uint16(p))}
+	return m, checkPort(m.Port)
+}
+
+// checkPort returns why port is not a port of TCP, or nil.
+func checkPort(port int) error {
+	if port < 1 || port > 65535 {
+		return fmt.Errorf("%d is not a port", port)
+	}
+	return nil
 }
 
 // appendDestination appends a port in two bytes and a host of 1 to 253

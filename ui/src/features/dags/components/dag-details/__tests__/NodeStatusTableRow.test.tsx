@@ -784,12 +784,17 @@ describe('NodeStatusTableRow', () => {
     });
   });
 
-  it('retries a child step through its root DAG run', async () => {
+  // Only a root run that is known to be running decides the scope.
+  it.each([
+    ['ended', { ...dagRun, status: Status.Failed }],
+    ['not loaded', undefined],
+  ])('retries only a child step when its root run is %s', async (_, rootRun) => {
     const user = userEvent.setup();
     postMock.mockResolvedValueOnce({});
     const refresh = vi.fn();
     const node = {
       step: { name: 'build' },
+      failureId: 'attempt.1',
       status: NodeStatus.Failed,
       statusLabel: NodeStatusLabel.failed,
       stdout: '',
@@ -809,7 +814,7 @@ describe('NodeStatusTableRow', () => {
                 refresh,
                 name: 'child',
                 dagRunId: 'child-run',
-                rootRun: { ...dagRun, status: Status.Failed },
+                rootRun,
               }}
             >
               <DAGContext.Provider
@@ -860,6 +865,7 @@ describe('NodeStatusTableRow', () => {
           body: {
             dagRunId: 'root-run',
             stepName: 'build',
+            failureId: 'attempt.1',
             subDAGRunId: 'child-run',
           },
         }

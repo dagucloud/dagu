@@ -128,10 +128,15 @@ submit(cmd)                          park()
 - **Parking is the last write.** The five-second wait for a process to settle,
   which approvals make today, is not needed.
 - **A stuck lock does not hold a run.** Only who parks a run holds its lock, and
-  the bell rings before anyone waits for it. Both sides wait for two seconds at
-  most. A repair then leaves the run to the next one, as it could undo another.
-  The worst case is a command left on a parked run, which the next change
-  of that run applies first.
+  the coordinator while it changes a waiting child for an owner on a worker, so that
+  the owner cannot park or end meanwhile. The bell rings before anyone waits for it.
+  Both sides wait for two seconds at most. A repair then leaves the run to the next
+  one, as it could undo another. The worst case is a command left on a parked run,
+  which the next change of that run applies first.
+- **A command about a step is not applied at a park.** The process could not
+  follow it up anymore. The run refuses it as `waiting` or `ended` in the write
+  that parks it, and the sender, which still waits, then changes the parked run
+  itself.
 
 RFC 027 gave each request four states, a claim, and three timeouts, so that a
 retry never runs after the API said no. Here the API never says no on behalf of
@@ -185,8 +190,9 @@ Every operation of today is one of them:
 | Retry a step, live or finished | `rerun` |
 | Approve, complete a task, set a status, end a chat | `settle` |
 | Reject | `settle` as rejected |
-| Push back | `rerun` with input, including later steps |
+| Push back | `settle` as pushed back, which runs the rewind target and later steps again |
 | Chat message, answer to an agent | `deliver` |
+| Restart the agent session of a waiting step | `settle` as restarted, which runs the step again from its start |
 | **New:** hold and release a step | `set hold`, `set run` on the step |
 | **Later:** hold and release a run | `set hold`, `set run` |
 | **New:** stop one step | `set stop` on the step |
@@ -199,7 +205,7 @@ A command, here a retry inside a child run:
   "id": "01K8X...",
   "op": "rerun",
   "target": {
-    "path": [{"step": "fanout", "run": "eth-run"}],
+    "path": [{"step": "fanout", "runId": "eth-run"}],
     "step": "transform",
     "epoch": 1
   },
@@ -209,7 +215,8 @@ A command, here a retry inside a child run:
 }
 ```
 
-`path` names the calls from the root to the child run, and is empty for the root.
+`path` names the calls from the run that gets the command down to the ended child
+run that holds the step. It is empty for a step of that run itself.
 The server sets `actor` and `at`. The others differ only in their own fields:
 
 ```json
@@ -217,6 +224,10 @@ The server sets `actor` and `at`. The others differ only in their own fields:
 {"op": "settle", "target": {"step": "gate", "epoch": 1}, "outcome": "succeeded", "outputs": {"ticket": "OPS-12"}}
 {"op": "deliver", "target": {"step": "chat", "epoch": 1}, "message": "Use staging"}
 ```
+
+A person's decision is one `settle` command for all four outcomes: approved,
+rejected, completed, and pushed back. Its target names the waiting execution as
+`<attempt>.<epoch>`, like a failure, so no field is added.
 
 The answer is `applied`, `refused`, or `pending`:
 
@@ -236,8 +247,15 @@ The command goes to the innermost run on the path that has not ended. If that
 run ended meanwhile, it answers `ended` and the sender looks once more. When
 every run on the path has ended, the root opens a new attempt, as today.
 
-A new execution of a call checks its preconditions and routes, like any other,
-unless the command says to bypass them.
+A rerun checks the preconditions and routes of the call, unless the command says
+to bypass them. The run does that before it answers, so a command whose call does
+not meet them is refused with the name of the call, and nothing changes. What is
+met then counts for the rerun, also when it waits for a slot. A run cannot check
+the preconditions of a call inside a child run, so it refuses a command that
+needs such a check.
+
+The steps that the failure blocked follow in every run on the path, and a used
+result is refused in every run on the path.
 
 **When a later step already used the result,** the default is to refuse and name
 that step. With `consumed: rerun`, the later steps run again too. This is a
@@ -255,18 +273,24 @@ build ok --> test running --> deploy (on hold)
   refused: it can only be stopped.
 - The steps before it and on other branches run as usual. The steps after it
   wait.
-- When the run reaches the step, the step is on hold. When nothing else is left
-  to do, the run parks and its process exits, so a hold can last for a month and
+- When the run reaches the step, the status of the step is `on_hold`. Until then
+  it is `not_started`, with a mark. When nothing else is left to do, the run
+  parks as `waiting` and its process exits, so a hold can last for a month and
   use no slot, process, or worker.
 - A release before the run reaches the step removes the mark, and the run never
   stops. A later release starts the step.
 - `stop` works on a run with a step on hold.
+- Only a person removes a hold: with a release, or with a retry of that very
+  step. Every other retry, automatic or manual, keeps it, so the run stops at the
+  step again. A new run has none.
 - The DAG timeout starts again after a park, as it does for a waiting run today.
 
-The UI shows **On hold** and who set it, apart from **Waiting**, which means an
-approval or a task. The words are "hold" and "release", since "suspend" already
-means turning off the schedule of a DAG, and a step on hold never started, so it
-has nothing to resume.
+The UI shows **On hold** in yellow and who set it, apart from **Waiting**, which
+means an approval or a task. A step has a status of its own for it, since a
+`waiting` step with a mark reads as an approval wherever nobody looks at the mark.
+The run needs none: it waits for a person either way. The words are "hold" and
+"release", since "suspend" already means turning off the schedule of a DAG, and a
+step on hold never started, so it has nothing to resume.
 
 Holding a whole run is the same field on the run, and comes later if users need
 it. Work in progress then finishes, as in Temporal, Conductor, and Argo. Pausing
@@ -275,14 +299,50 @@ SSH session, or a lease cannot be frozen.
 
 ### Workers
 
-No new RPC is needed.
+Commands and answers need no new RPC. A child run that waits needs one,
+`ChangeChildRun`: the coordinator stores the child, and a report of its owner can
+only save the status of the owner.
 
-- Commands travel in the heartbeat response, where `cancelled_runs` is today.
-- Answers travel in `ReportStatus`, since they are part of the status.
+- The sender saves a command in the control log of the run, as for a local run.
+  Its bell is a status request to the coordinators that names the operation of
+  the command. The reply tells whether the worker of the run takes it.
+- Commands travel in the heartbeat response, where `cancelled_runs` is today. The
+  coordinator reads the log of a run only after a bell, and at the first
+  heartbeat that it sees of the run, since a bell can reach another coordinator
+  or one that restarts. It sends a command with each heartbeat until the saved
+  status has the answer. Heartbeats come each second, so an answer takes about
+  one second, well within the seven that a sender waits.
+- A child run in the process of its caller has no heartbeats of its own. Its
+  commands travel with those of the task that runs the process, and each names the
+  attempt that takes it. The coordinator reads the log of a child run only after a
+  bell. One that restarts gets the next bell of the sender.
+- Answers travel in `ReportStatus`, since they are part of the status. When a
+  report fails, the worker cannot tell whether it was saved. It repeats the report
+  before it acts on the answer.
+- For a child run that waits, the owner sends the coordinator the ID of the command
+  alone. The coordinator checks that the caller holds the claim of the owner, and
+  takes the command and the path to the child from its own store. It then does what
+  a local owner does: one write saves the effect, the answer, and the checkpoint of
+  the next attempt. The same request again changes nothing. When the owner parks
+  without the response, a scheduler continues the child, as after a process that
+  died. When the coordinator is too old for the RPC, the command is refused with a
+  reason.
+- For the retry of a step in a child run that has ended, the same RPC only tells
+  whether the child can take it. The child gets its new attempt when the call runs
+  it again. The task for that says that a person asked during the run, so that the
+  steps that the failure blocked follow. A worker that is too old for this gets no
+  such task.
 - The coordinator holds the lock when a worker's run parks. If a command is
-  unanswered, it says so, and the worker continues.
-- A worker that does not announce support gets `stop` only. Other commands are
-  refused at once with `owner_too_old`.
+  unanswered, it saves nothing and returns the command. The worker refuses it, as
+  a local run does then, and reports again.
+- With each heartbeat of its runs, a worker names the operations that it takes. A
+  worker that does not announce support gets `stop` only. Other commands are
+  refused at once with a reason.
+- An older worker would start a held step. A run with one continues only on a
+  worker that announces `hold`.
+- An answer to an agent names its session. The run that gets the command looks for
+  the session on its own host, and refuses the answer when it is gone. This needs no
+  request from the server to the worker, and is the same check for a local run.
 
 ### What the API and the UI show
 
@@ -354,15 +414,20 @@ or ended run.
 
 ## Compatibility
 
-- Added status fields are ignored by older binaries. A step on hold is stored
-  as `waiting` with a condition, so no status value is added.
+- Added status fields are ignored by older binaries. A step on hold has a new
+  status value, `on_hold`, stored as 10. Older binaries show it as `unknown`.
 - During an upgrade, an owner older than this RFC still gets `stop` through the
   present flag. Other commands to it are refused.
 - Older binaries change a parked run under the lock of its DAG. While they are
   supported, a command to a parked run takes that lock, and never together with
-  the lock of the run.
-- Before a downgrade, release held steps. An older binary shows them as waiting
-  and cannot release them.
+  the lock of the run. Only the coordinator takes both, the lock of the run first:
+  to save a worker's run that waits, and to change a waiting child of a worker's
+  run that is running. For the latter it takes the lock of the worker's run, and
+  that of the DAG of the root run.
+- Before a downgrade, release held steps. An older binary cannot release them. It
+  loses no data, but takes the step for one that has ended: when it continues the
+  run, as after an approval on another branch, the run can end without the step,
+  as `succeeded` if no step comes after it.
 
 ## Delivery
 
@@ -389,14 +454,131 @@ Each step ships alone and removes the code that it replaces.
      the command and waits up to seven seconds for the answer. A used result is
      always refused, so no execution can have a basis that is out of date, and
      the basis is not stored yet: a later step used a result if it started.
-   - **Finished calls.** Until then, a step of an ended child run can only be
-     retried through a parallel step that still runs.
+   - **Finished calls.** A call that has ended runs again for the one child, in
+     its next execution. A call that still runs, such as a parallel step, takes
+     the child up at once instead, so that its other children go on. Both
+     follow the same rules. A step of an ended child run that is an agent step,
+     a human task, or has `nodes`, and a call that repeats or has `nodes`, wait
+     for the end of the root run.
 4. **Hold a step.** The test of this design: it should need one field, one
-   condition in `Next`, and a button. If it needs more, the core is wrong.
+   condition in `Next`, and a button. If it needs more, the core is wrong. It
+   refuses what is hard:
+   - The field is `hold` on a step, with who set it and when. A running run saves
+     it with the answer. It outlives the run, so that a retry stops there again.
+   - It needed one thing more, the status `on_hold`. With the field alone, each
+     place that handles a waiting step had to tell an approval from a hold.
+   - A release of a parked run takes the path of the end of a chat: the lock of
+     the DAG, a resume, and the undo of a resume that fails.
+   - Holds and releases in a waiting child run whose root runs another step came
+     with step 5.
+   - [Spec 118](../specs/118-step-hold.md) defines the behavior.
 5. **Settle and deliver.** Approvals, tasks, chats, and agent answers. Fixes
-   approval during a running branch, and #2839. Removes the outside writers.
-6. **Workers.** Until then, a run on a worker gets what it has today, and other
-   commands to it are refused with a reason.
+   approval during a running branch, and #2839. Removes the outside writers. It
+   ships in five parts:
+   - **Decisions in a root run, and in a child run that runs or whose root is
+     parked.** One function decides a step, for the owner of a running run and
+     for whoever holds the lock of a parked one.
+     - A resume never runs a failed, aborted, or rejected step again, whatever
+       caused it. A decision continues only what it allows. Only a retry runs a
+       failed step again.
+     - A push back is refused, with the name of the step, while a step that it
+       would run again has not ended. It does not stop that step. During a run it
+       is also refused for a build step.
+     - A push back that resets a call starts its child runs over, as new runs,
+       since a child run that continued would not see the feedback. The earlier
+       ones stay as history. The path to them no longer resolves, so they take no
+       command, and those that wait are aborted as cleanup. A run that
+       `dag.enqueue` started is independent and goes on. A rerun of the call
+       continues its child runs, as above.
+     - A decision about a queued run waits for the run for up to seven seconds,
+       and is then refused. It is never stored where a new attempt could miss it.
+     - A rejection ends a parked run at once and runs no handler, as before. In a
+       running run, the other branches finish, and then `on_failure` and
+       `on_exit` run.
+     - Agent DAGs take decisions only when they wait, and so do runs on a worker
+       until step 6.
+   - **Child runs that wait while their root runs.** Decisions, holds, and
+     releases.
+     - The innermost running run above the child owns the change. It gets the
+       command with the path to the child, as for a retry in a finished call.
+     - One write to the child saves the effect, the answer, and the checkpoint
+       of its next attempt. The owner then saves its own answer and runs the call
+       again for that child. If it cannot save its answer, the sender finds the
+       one in the child.
+     - A rejection ends the child, and the call takes the result. No
+       `retry_policy` follows it, at any level: only a person runs the child
+       again. A change that lets no step start leaves the child waiting, and
+       nothing runs.
+     - A stop before the call has its slot keeps the change. A retry of the root
+       run goes on from it.
+     - A call that repeats or has `nodes`, a child of an agent or a handler, and,
+       until step 6, an owner on a worker are refused until the root waits too.
+   - **Chats.** Messages, and the end of a chat.
+     - A message is a `deliver`, and the end of a chat a `settle`. Both take the
+       path of a decision and name the turn that waits. One that comes after
+       another turn has run is refused.
+     - The command file holds the text of a message until the answer is saved. The
+       status and the conversation then keep it as before. No answer, log line, or
+       audit entry holds it.
+     - A root no longer runs one turn at a time for all of its child runs. Turns
+       of a conversation that several runs share still cannot overlap, so a turn
+       waits until the active one ends.
+     - A message that the API has taken stays stored when the retry that resumes
+       the run exits early, like a decision. The scheduler tries again.
+   - **Agent sessions.** Answers to an agent, and the restart of a session.
+     - An answer is a `deliver` that also names the question. It takes the path of
+       a message. A second answer to the same question is refused.
+     - The run that gets the command checks whether the browser, desktop, or
+       OpenCode session is still there, once per command. The step still handles one
+       that goes away later. The server also checks what is on its own host before it
+       sends the command, since the run may wait by then. A lost session is marked only
+       while no running run owns the status.
+     - Only the OpenCode server that asked knows the question, while the session is
+       on disk. So the command also names that server, and an answer is refused once
+       another one runs.
+     - A process keeps the connection to the OpenCode server that it was started
+       with. When that server was replaced, its run takes a restart only once it
+       waits, since it gets the new connection when it resumes.
+     - The restart of a step that has ended is a retry of its run, not a command. It
+       needs a run that does not run.
+     - A child run whose root has ended takes both and resumes alone, as before.
+   - **A status set by hand.** While the run runs, only a failed step can get
+     another status. Later work can already build on any other result.
+     - The command is a `settle` that takes the path of a retry. It names the
+       failure, and it is refused with the name of the later step when one has used
+       the result.
+     - The step can succeed, with outputs, succeed partially, or be skipped. The
+       steps that the failure blocked then go on from that result. Any other status
+       would let nothing go on, so it is refused.
+     - A router that failed is refused, since the steps that it lists would read its
+       value again.
+     - It reaches a root run and a child run that run, also on a worker. A step of a
+       child run that waits or has ended is refused until the root run ends.
+     - The status and the outputs have a field of their own in the command. An owner
+       of an older version does not know it, and refuses the command.
+6. **Workers.** Until a part ships, its commands to a run on a worker are refused
+   with a reason. It ships in six parts:
+   - **The transport, with holds and releases** of steps of a root run on a worker.
+   - **Retries, decisions, and messages** to a root run on a worker.
+     - A step can then run twice in one attempt, so the worker continues its log
+       on the coordinator.
+     - When a worker dies, whoever ends its run also answers and removes the
+       commands left in the control log. Their senders may be gone, and they can
+       hold the text of a message.
+   - **Child runs that run on a worker,** in the process of their caller or with a
+     task of their own.
+   - **Child runs that wait,** when one of them or of the runs above them is on a
+     worker.
+   - **Retries in child runs that have ended,** when one of them or of the runs
+     above them is on a worker.
+   - **Answers to an agent** whose browser, desktop, or OpenCode server is on the
+     worker, and restarts of its session.
+     - The run that continues a waiting child run can be on another host than the
+       session of the child, and nothing of the child runs on the host of the session.
+       It refuses the answer until the root waits too, since nobody can tell whether
+       the session is still there. It takes the restart, which needs no old session.
+     - To take that answer as well, the server would have to ask the worker of the
+       session, which needs a request to a worker that no run is tied to.
 
 Holding a whole run is not planned until users ask for it.
 
@@ -428,6 +610,4 @@ Holding a whole run is not planned until users ask for it.
 
 1. When a later step used the result, should the UI offer to run it again, or
    only explain the refusal? Proposed: offer it as an explicit choice.
-2. Should a hold have an optional end time?
-3. Does a run with a step on hold block the next scheduled run under
-   `overlap_policy: skip`? A waiting run is the closest case.
+2. Should a hold have an optional end time? Not in step 4.

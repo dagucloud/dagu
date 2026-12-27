@@ -139,19 +139,6 @@ func TestConditionEvalFieldRunsCommandSubstitution(t *testing.T) {
 	assert.Equal(t, "one and two", got)
 }
 
-func TestResolverWithoutCommandSubstitutionPreservesDynamicEvalCommands(t *testing.T) {
-	t.Parallel()
-
-	resolver := value.NewResolver(
-		value.StaticScope{},
-		value.RuntimeScope{},
-		value.WithoutCommandSubstitution(),
-	)
-	got, err := resolver.String(context.Background(), "`printf one` and $(printf two)", value.ConditionEvalField("steps[0].preconditions[0].eval"))
-	require.NoError(t, err)
-	assert.Equal(t, "`printf one` and $(printf two)", got)
-}
-
 func TestDynamicEvalDoesNotExecuteExpandedVariableCommands(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {

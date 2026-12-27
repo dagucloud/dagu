@@ -24,6 +24,7 @@ import (
 
 	apigen "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -49,7 +50,9 @@ const (
 func newIdentityFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFixture {
 	t.Helper()
 	publisher := identity.NewPublisher(identity.NewMinter(&identitytest.KeyStore{}, connectedServer()))
-	return newConnectionsFixture(t, append([]apiv1.APIOption{apiv1.WithWorkloadIdentity(publisher)}, opts...)...)
+	f := newConnectionsFixture(t, append([]apiv1.APIOption{apiv1.WithWorkloadIdentity(publisher)}, opts...)...)
+	f.cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true, config.PermissionRunDAGs: true}
+	return f
 }
 
 // fakeSTS is an AWS STS that assumes the role of any token, or refuses each
@@ -97,13 +100,11 @@ func newProbedFixture(t *testing.T, sts *fakeSTS, server identity.Server) *conne
 // whose tests of an identity trade with the AWS STS at url.
 func newTestingFixture(t *testing.T, keys identity.KeyStore, server identity.Server, url string, opts ...apiv1.APIOption) *connectionsFixture {
 	t.Helper()
-	f := newIdentityFixture(t, append(opts,
+	return newIdentityFixture(t, append(opts,
 		apiv1.WithWorkloadIdentity(identity.NewPublisher(identity.NewMinter(keys, server))),
 		apiv1.WithIdentityProber(&probe.Prober{
 			Keys: keys, Server: server, Clouds: exchange.Client{Endpoints: exchange.Endpoints{AWSSTS: url}},
 		}))...)
-	f.cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true, config.PermissionRunDAGs: true}
-	return f
 }
 
 // createTarget creates the identity connection target of scope in the namespace
@@ -306,6 +307,41 @@ func TestUpdateIdentityConnection(t *testing.T) {
 	_, err = f.updateModel(f.admin(), "mail", &apigen.UpdateConnectionRequest{Identity: &identity})
 	requireStatus(t, http.StatusBadRequest, err)
 	assert.ErrorContains(t, err, "only for an identity connection")
+}
+
+// The target of an identity connection decides who gets the tokens of the DAGs
+// that use it. On a server whose DAGs cannot be changed, neither can a target,
+// also by a delete and a create under the same name.
+func TestIdentityTargetNeedsDAGWrite(t *testing.T) {
+	t.Parallel()
+	for name, restrict := range map[string]func(*connectionsFixture){
+		"NoWrites":        func(f *connectionsFixture) { f.cfg.Server.Permissions[config.PermissionWriteDAGs] = false },
+		"ReadOnlyGitSync": func(f *connectionsFixture) { f.api.SetGitSyncMode(true, false) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newIdentityFixture(t)
+			manager := opsManager()
+			vault := func(address string) *apigen.ConnectionIdentity {
+				return &apigen.ConnectionIdentity{Address: &address, Role: new("backup"), Audience: new("vault")}
+			}
+			create := func(name string) error {
+				_, err := f.createIn(manager, &apigen.CreateConnectionRequest{
+					Name: name, Provider: new(apigen.CreateConnectionRequestProviderVault), Identity: vault("https://vault.example.com"),
+				})
+				return err
+			}
+			require.NoError(t, create("target"))
+			restrict(f)
+
+			_, err := f.updateModel(manager, "target", &apigen.UpdateConnectionRequest{Identity: vault("https://other.example.com")})
+			requireForbidden(t, err)
+			requireForbidden(t, create("another"))
+			got, err := f.store.Get(t.Context(), connection.Key{Namespace: "ops", Name: "target"})
+			require.NoError(t, err)
+			assert.Equal(t, "https://vault.example.com", got.Identity.Vault.Address)
+		})
+	}
 }
 
 // An identity connection has nothing to sign in to, so the routes of a sign-in
@@ -603,6 +639,49 @@ func TestTestIdentityRepeatsUpload(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the server did not send the keys again")
 	}
+}
+
+// Dagu Cloud stops serving the keys that it took once the license is revoked. A
+// test asks it again, and says why it does not take them. That can name files of
+// the server, so only an admin reads it.
+func TestTestIdentityAfterRevocation(t *testing.T) {
+	t.Parallel()
+	const (
+		failed = "Sending the server's keys to Dagu Cloud failed just now: "
+		reason = "Dagu Cloud: Unauthorized; renew the server's license"
+	)
+	f, cloud, _ := newCloudTestFixture(t)
+	accepted, err := f.test(f.admin())
+	require.NoError(t, err)
+	require.True(t, accepted.Ok)
+
+	cloud.refusal = &cloudconn.RefusalError{Status: http.StatusUnauthorized}
+	<-cloud.served // AWS finds no key from now on.
+	admin, err := f.test(f.admin())
+	require.NoError(t, err)
+	assert.Contains(t, valueOf(admin.Error), "AccessDenied")
+	require.Len(t, admin.Notes, 1, "a note to try again later would mislead")
+	assert.Contains(t, admin.Notes[0], failed+reason)
+
+	manager, err := f.test(opsManager())
+	require.NoError(t, err)
+	require.Len(t, manager.Notes, 1)
+	assert.Contains(t, manager.Notes[0], failed+"an admin finds the reason in the server's log.")
+	assert.NotContains(t, manager.Notes[0], "Unauthorized")
+}
+
+// AWS may go on without a new key that Dagu Cloud serves already.
+func TestTestIdentityWithNewKey(t *testing.T) {
+	t.Parallel()
+	f, cloud, _ := newCloudTestFixture(t)
+	// AWS finds only what waits here, so it does not find what Dagu Cloud takes.
+	cloud.served = make(chan identity.JWKS)
+	go func() { <-cloud.served }()
+	refused, err := f.test(f.admin())
+	require.NoError(t, err)
+	assert.False(t, refused.Ok)
+	require.Len(t, refused.Notes, 1)
+	assert.Contains(t, refused.Notes[0], "Try again later")
 }
 
 // Only the relying party of an oidc identity can accept its token, so the test

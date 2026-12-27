@@ -70,6 +70,18 @@ type LogStreamer struct {
 	// step, and agentStreamMu guards the map.
 	agentStreamMu sync.Mutex
 	agentStreams  map[string]*stepLogWriter
+
+	// logEnds holds where the closed writers of the log files of steps ended, and
+	// logEndMu guards the map.
+	logEndMu sync.Mutex
+	logEnds  map[stepLog]uint64
+}
+
+// stepLog names a log file of a step, which each execution of the step in the attempt
+// continues.
+type stepLog struct {
+	attemptID, step string
+	streamType      int
 }
 
 // NewLogStreamer creates a new LogStreamer
@@ -192,6 +204,7 @@ func (s *LogStreamer) NewStepWriter(ctx context.Context, stepName string, stream
 		ctx = context.Background()
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
+	log := stepLog{attemptID: s.getAttemptID(), step: stepName, streamType: streamType}
 	w := &stepLogWriter{
 		parentCtx:  ctx,
 		ctx:        streamCtx,
@@ -200,11 +213,29 @@ func (s *LogStreamer) NewStepWriter(ctx context.Context, stepName string, stream
 		stepName:   stepName,
 		streamType: streamType,
 		buffer:     make([]byte, 0, logBufferSize),
+		log:        log,
+		byteOffset: s.logEnd(log),
 	}
 	if streamType == runctx.StreamTypeAgentStream {
 		s.setAgentStreamWriter(stepName, w)
 	}
 	return w
+}
+
+// logEnd returns where the last closed writer of log ended.
+func (s *LogStreamer) logEnd(log stepLog) uint64 {
+	s.logEndMu.Lock()
+	defer s.logEndMu.Unlock()
+	return s.logEnds[log]
+}
+
+func (s *LogStreamer) setLogEnd(log stepLog, end uint64) {
+	s.logEndMu.Lock()
+	defer s.logEndMu.Unlock()
+	if s.logEnds == nil {
+		s.logEnds = make(map[stepLog]uint64)
+	}
+	s.logEnds[log] = end
 }
 
 // NewSchedulerLogWriter creates a writer that writes to both a local file
@@ -310,6 +341,7 @@ type stepLogWriter struct {
 	streamer          *LogStreamer
 	stepName          string
 	streamType        int
+	log               stepLog
 	buffer            []byte
 	remoteBuffer      []byte
 	sequence          uint64
@@ -540,6 +572,7 @@ func (w *stepLogWriter) Close() error {
 	}
 	w.closed = true
 	defer w.cancelStream()
+	defer func() { w.streamer.setLogEnd(w.log, w.byteOffset) }()
 
 	retryCtx, cancel := context.WithTimeout(w.parentCtx, finalDeliveryRetryTimeout)
 	defer cancel()

@@ -16,6 +16,7 @@ type resolver struct {
 	scope                  *EnvScope
 	expandOS               bool
 	deferShellVars         bool
+	trackDeferredReads     bool
 	recognizeEscapedDollar bool
 	maskedReads            *maskedReads
 	hostReads              *hostReads
@@ -30,6 +31,7 @@ func newResolver(ctx context.Context, opts *options) *resolver {
 		scope:                  GetEnvScope(ctx),
 		expandOS:               opts.ExpandOS,
 		deferShellVars:         opts.DeferShellVars,
+		trackDeferredReads:     opts.TrackDeferredReads,
 		recognizeEscapedDollar: opts.RecognizeEscapedDollar,
 		maskedReads:            maskedReadsFrom(ctx),
 		hostReads:              hostReadsFrom(ctx),
@@ -49,6 +51,14 @@ func (r *resolver) shieldQuotedExpandedValue(raw, rendered string) string {
 		return rendered
 	}
 	return r.shield.shieldQuoted(raw, rendered)
+}
+
+// hideDollars keeps later phases from expanding references in text.
+func (r *resolver) hideDollars(text string) string {
+	if r == nil || r.shield == nil {
+		return text
+	}
+	return r.shield.hideDollars(text)
 }
 
 // lookupVariable searches the explicit variable maps for the given name and
@@ -141,9 +151,21 @@ func (r *resolver) resolveForReplace(name string) (string, bool) {
 			r.maskedReads.noteEntry(entry)
 			return entry.Value, true
 		}
+		r.noteDeferredRead(name)
 		return "", false
 	}
 	return r.lookupScopeNonOS(name)
+}
+
+// noteDeferredRead records the read of a variable that is left to the shell,
+// when the field tracks such reads.
+func (r *resolver) noteDeferredRead(name string) {
+	if !r.trackDeferredReads {
+		return
+	}
+	if entry, ok := r.peekScopeNonOSEntry(name); ok {
+		r.maskedReads.noteEntry(entry)
+	}
 }
 
 // resolveTemplateName resolves a bare "${NAME}" in a template slot that the
@@ -171,6 +193,7 @@ func (r *resolver) resolveQuotedName(name string) (string, bool) {
 		return val, true
 	}
 	if r.deferShellVars && !isNumericVar(name) {
+		r.noteDeferredRead(name)
 		return "", false
 	}
 	return r.lookupScopeNonOS(name)

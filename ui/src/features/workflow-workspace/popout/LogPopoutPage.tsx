@@ -3,7 +3,6 @@
 
 import { useContext } from 'react';
 import { Link } from 'react-router-dom';
-import { Stream } from '@/api/v1/schema';
 import { PageLoading } from '@/components/PageStates';
 import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
@@ -16,7 +15,8 @@ import { isServiceDAG } from '@/lib/dagSchedule';
 import { namespaceLink } from '@/lib/namespace';
 import type { ApiDAGRunDetails, DAGPageData } from '../contracts';
 import { useWorkspaceUrl } from '../state/workspaceUrl';
-import { PopoutBar } from './PopoutBar';
+import { toStream } from '../step/StepLogPane';
+import { PopoutBar, withCarry } from './PopoutBar';
 
 export interface LogPopoutPageProps {
   fileName: string;
@@ -57,7 +57,7 @@ export function LogPopoutPage({
   const run = shown?.dagRunId ? shown : undefined;
   const dagName = dagData.dag?.name ?? fileName;
   const step = url.step;
-  const stream = url.stream === 'stderr' ? Stream.stderr : Stream.stdout;
+  const stream = toStream(url.stream);
 
   let body;
   if (runLoading) {

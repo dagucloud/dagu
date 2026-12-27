@@ -44,6 +44,28 @@ func TestResolveUsesCompletedRuntimeSnapshot(t *testing.T) {
 	require.Equal(t, "first", buildenv.ToMap(reused.Env)["VALUE"])
 }
 
+// The last expansion of working_dir also reaches a name that the resolver
+// leaves as text, and it hides the credentials of Dagu. No t.Parallel: the test
+// sets process variables.
+func TestResolveWorkingDirHidesCredentials(t *testing.T) {
+	t.Setenv("DAGU_PEER_TOKEN", "credential")
+	t.Setenv("DAGU_PEER.TOKEN", "credential")
+	t.Setenv("WORKING_DIR_VISIBLE", "visible")
+
+	root := t.TempDir()
+	for _, tc := range []struct{ name, ref, want string }{
+		{name: "credential", ref: "'$DAGU_PEER_TOKEN'", want: "''"},
+		{name: "dotted credential", ref: "${DAGU_PEER.TOKEN}", want: ""},
+		{name: "other variable", ref: "'$WORKING_DIR_VISIBLE'", want: "'visible'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := runtimeenv.ResolveWorkingDir(t.Context(), &ir.DAG{WorkingDir: filepath.Join(root, "dir-"+tc.ref)})
+			require.NoError(t, err)
+			require.Equal(t, filepath.Join(root, "dir-"+tc.want), got)
+		})
+	}
+}
+
 func TestDotenvReferences(t *testing.T) {
 	t.Parallel()
 

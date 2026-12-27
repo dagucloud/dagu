@@ -131,6 +131,23 @@ func TestMasker_MaskString(t *testing.T) {
 			input:    `{"pem":"line one\nline two"}`,
 			expected: `{"pem":"*******"}`,
 		},
+		// Editors end a file with a line break, and $(...) in a shell drops it.
+		{
+			name: "secret with a line break at its end",
+			sources: SourcedEnvVars{
+				Secrets: []string{"TOKEN=secret123\n", "DOS=secret456\r\n"},
+			},
+			input:    "a secret123 b\nsecret123\n" + `{"t":"secret123","whole":"secret123\n"}` + "\nsecret456;\r\n",
+			expected: "a ******* b\n*******\n" + `{"t":"*******","whole":"*******\n"}` + "\n*******;\r\n",
+		},
+		{
+			name: "secret of line breaks only",
+			sources: SourcedEnvVars{
+				Secrets: []string{"BLANK=\r\n\n"},
+			},
+			input:    "one\r\n\ntwo\n",
+			expected: "one\r\n\ntwo\n",
+		},
 		{
 			name: "non-ASCII secret as unicode escapes",
 			sources: SourcedEnvVars{

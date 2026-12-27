@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -149,9 +150,12 @@ func TestNamespaceParam_MCPReads(t *testing.T) {
 	// subscribe on the revisions that keep a session.
 	limited = connectMCPOn(t, server, viewer.Key, "2025-11-25")
 	session = connectMCPOn(t, server, token, "2025-11-25")
-	err = limited.Subscribe(t.Context(), &mcpsdk.SubscribeParams{URI: "dagu://runs/report/r1?namespace=infra"})
-	require.Error(t, err)
-	require.NoError(t, session.Subscribe(t.Context(), &mcpsdk.SubscribeParams{URI: "dagu://runs/report/r1?namespace=infra"}))
+	run := startNamespaceRun(t, server, token, "infra", "report", func(details api.DAGRunDetails) bool {
+		return details.Status == api.Status(ir.Succeeded)
+	})
+	runURI := "dagu://runs/report/" + run.DagRunId + "?namespace=infra"
+	require.Error(t, limited.Subscribe(t.Context(), &mcpsdk.SubscribeParams{URI: runURI}))
+	require.NoError(t, session.Subscribe(t.Context(), &mcpsdk.SubscribeParams{URI: runURI}))
 }
 
 // A DAG search that names no namespace covers every namespace the caller can

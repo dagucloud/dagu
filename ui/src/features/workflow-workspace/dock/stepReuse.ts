@@ -4,6 +4,7 @@
 import { NodeStatus } from '@/api/v1/schema';
 import { previousOfExecuted } from '@/features/visual-editor/run/upstreamSteps';
 import { buildRunOverlay } from '@/features/visual-editor/run/runOverlay';
+import { isUnstartedNodeStatus } from '@/lib/status-utils';
 import type { ApiDAGRunDetails } from '../contracts';
 
 /** What the run did with a step that it did not execute. */
@@ -35,7 +36,7 @@ export function stepReuse(
         state &&
         !state.reused &&
         node.status !== NodeStatus.Skipped &&
-        node.status !== NodeStatus.NotStarted
+        !isUnstartedNodeStatus(node.status)
       );
     })
     .map((node) => node.step.name);

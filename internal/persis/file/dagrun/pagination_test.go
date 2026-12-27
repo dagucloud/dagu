@@ -4,10 +4,14 @@
 package dagrun
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,10 +21,14 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/dagrunindex"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
+	indexv1 "github.com/dagucloud/dagu/v2/proto/index/v1"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 // seededRun is what a test wrote for one run, to compute expected pages.
@@ -92,6 +100,18 @@ func (s *oracleSeed) update(t *testing.T, name, id string, status ir.Status) {
 // expected lists the seeded runs matching query in list order.
 func (s *oracleSeed) expected(t *testing.T, query persis.DAGRunStatusQuery) []string {
 	t.Helper()
+	matched := s.expectedRuns(t, query)
+	keys := make([]string, 0, len(matched))
+	for _, run := range matched {
+		keys = append(keys, listKey(run.name, run.id, run.status, run.attemptID, run.labels))
+	}
+	return keys
+}
+
+// expectedRuns returns the seeded runs matching query in list order: newest
+// first, then by the directory of their DAG, then by run ID, larger first.
+func (s *oracleSeed) expectedRuns(t *testing.T, query persis.DAGRunStatusQuery) []seededRun {
+	t.Helper()
 	labelFilters, err := ir.ParseLabelFilters(query.Labels)
 	require.NoError(t, err)
 	var matched []seededRun
@@ -114,15 +134,11 @@ func (s *oracleSeed) expected(t *testing.T, query persis.DAGRunStatusQuery) []st
 	slices.SortFunc(matched, func(left, right seededRun) int {
 		return cmp.Or(
 			right.created.Compare(left.created),
-			cmp.Compare(left.name, right.name),
+			cmp.Compare(dagDirName(left.name), dagDirName(right.name)),
 			cmp.Compare(right.id, left.id),
 		)
 	})
-	keys := make([]string, 0, len(matched))
-	for _, run := range matched {
-		keys = append(keys, listKey(run.name, run.id, run.status, run.attemptID, run.labels))
-	}
-	return keys
+	return matched
 }
 
 // listKey identifies a listed run with saved fields both read paths carry,
@@ -385,6 +401,33 @@ func TestQueryStatusesOverIndexedDay(t *testing.T) {
 		require.Equal(t, 10, cache.Size())
 	})
 
+	// A page of whole statuses keeps them in the cache, also with no filter,
+	// so that a refetch of the history of a DAG parses none of them.
+	t.Run("FullStatusKeepsThePage", func(t *testing.T) {
+		store, cache := newStore(t)
+		page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 10, FullStatus: true})
+		require.NoError(t, err)
+		require.Len(t, page.Items, 10)
+		for _, item := range page.Items {
+			require.Len(t, item.Nodes, 1, item.DAGRunID)
+		}
+		require.Equal(t, 10, cache.Size())
+	})
+
+	// A page larger than a live one, such as a metrics scrape, takes its rows
+	// from the summaries of the day index, which have no nodes, and puts no
+	// status into the cache.
+	t.Run("LargePageUsesIndex", func(t *testing.T) {
+		store, cache := newStore(t)
+		page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 1000})
+		require.NoError(t, err)
+		require.Len(t, page.Items, 40)
+		for _, item := range page.Items {
+			require.Empty(t, item.Nodes, item.DAGRunID)
+		}
+		require.Zero(t, cache.Size())
+	})
+
 	// A query that skips the status cache keeps none of the statuses that it
 	// reads in the cache: neither the whole statuses of a page nor the runs
 	// that no index covers. It runs last, as it adds those runs.
@@ -524,4 +567,430 @@ func TestQueryStatusesUnderGlobCharacters(t *testing.T) {
 	runs := root.listDAGRunsInRange(ctx,
 		persis.NewUTC(now.Add(-24*time.Hour)), persis.NewUTC(now.Add(24*time.Hour)), nil)
 	require.Len(t, runs, 1)
+}
+
+// pageOrderDAGs hold a capital letter, which sorts before small letters, and
+// a dot: the directory of my.svc is my_svc-3e7c, which sorts after my_svc,
+// although my.svc sorts before it.
+var pageOrderDAGs = []string{"alpha", "Beta", "my.svc", "my_svc", "zeta"}
+
+// seedRandomRuns writes runs of pageOrderDAGs over two days at random seconds
+// of a few minutes, so that runs of one second meet within and across DAGs,
+// and days of ten runs or more get an index. Runs that list nothing are mixed
+// in: a hidden attempt, a status that cannot be read, and an attempt with no
+// status yet.
+func seedRandomRuns(t *testing.T, rng *rand.Rand) *oracleSeed {
+	t.Helper()
+	seed := &oracleSeed{th: setupTestRepository(t)}
+	ctx := seed.th.Context
+	base := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	statuses := []ir.Status{ir.Succeeded, ir.Failed, ir.Succeeded, ir.Aborted, ir.Succeeded, ir.Running}
+	for _, name := range pageOrderDAGs {
+		idPrefix := strings.ReplaceAll(name, ".", "-")
+		for day := range 2 {
+			for i := range rng.IntN(15) {
+				seed.write(t, seededRun{
+					name:    name,
+					id:      fmt.Sprintf("%s-%d-%02d", idPrefix, day, i),
+					created: base.Add(time.Duration(day)*24*time.Hour + time.Duration(rng.IntN(120))*time.Second),
+					status:  statuses[rng.IntN(len(statuses))],
+				}, false)
+			}
+			created := base.Add(time.Duration(day)*24*time.Hour + time.Duration(rng.IntN(120))*time.Second)
+			dag := &ir.DAG{Name: name}
+			for _, kind := range []string{"hidden", "unreadable", "nostatus"} {
+				attempt, err := seed.th.Backend.CreateAttempt(ctx, persis.DAGRunCreateAttemptRequest{
+					DAG: dag, Timestamp: created, DAGRunID: fmt.Sprintf("%s-%d-%s", idPrefix, day, kind),
+				})
+				require.NoError(t, err)
+				require.NoError(t, attempt.Open(ctx))
+				if kind == "hidden" {
+					status := ir.InitialStatus(dag)
+					status.DAGRunID = fmt.Sprintf("%s-%d-%s", idPrefix, day, kind)
+					status.Status = ir.Queued
+					require.NoError(t, attempt.Write(ctx, status))
+				}
+				require.NoError(t, attempt.Close(ctx))
+				switch kind {
+				case "hidden":
+					require.NoError(t, attempt.(*Attempt).Hide(ctx))
+				case "unreadable":
+					require.NoError(t, os.WriteFile(attempt.(*Attempt).file, []byte("{broken\n"), 0o600))
+				}
+			}
+		}
+	}
+	// Build the day indexes.
+	listAll(t, seed.th.Backend, persis.DAGRunStatusQuery{})
+	return seed
+}
+
+// runIDs returns the DAG and ID of each status.
+func runIDs(statuses []*ir.DAGRunStatus) []string {
+	ids := make([]string, 0, len(statuses))
+	for _, status := range statuses {
+		ids = append(ids, status.Name+"/"+status.DAGRunID)
+	}
+	return ids
+}
+
+// Every page of a list follows the full order of its runs, newest first, then
+// by the directory of their DAG and by run ID, and its cursor resumes after
+// its last run. A page that reads only its own runs and one that reads whole
+// days share the order. Runs that list nothing neither shorten a page nor end
+// the paging. Rows of indexed days differ in form between the two, so only
+// order and cursors are compared.
+func TestQueryStatusesPagesFollowTheFullOrder(t *testing.T) {
+	t.Parallel()
+	seed := seedRandomRuns(t, rand.New(rand.NewPCG(5650, 1)))
+	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	queries := map[string]persis.DAGRunStatusQuery{
+		"Unfiltered": {},
+		"Filtered":   {Statuses: []ir.Status{ir.Succeeded, ir.Failed, ir.Aborted, ir.Running}},
+		"Range":      {From: persis.NewUTC(base.Add(10*time.Hour + 30*time.Second)), To: persis.NewUTC(base.Add(34*time.Hour + time.Minute))},
+	}
+	for name, query := range queries {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			want := seed.expectedRuns(t, query)
+			require.NotEmpty(t, want)
+			limits := []int{1, 2, 3, 4, 5, 7, 10, len(want) - 1, len(want), len(want) + 1}
+			for _, limit := range limits {
+				query := query
+				query.Limit = limit
+				for start := 0; ; start += limit {
+					page, err := seed.th.Backend.QueryStatuses(t.Context(), query)
+					require.NoError(t, err)
+					end := min(start+limit, len(want))
+					var wantIDs []string
+					for _, run := range want[start:end] {
+						wantIDs = append(wantIDs, run.name+"/"+run.id)
+					}
+					require.Equal(t, wantIDs, runIDs(page.Items), "limit %d, page from %d", limit, start)
+					if end == len(want) {
+						require.Empty(t, page.NextCursor, "limit %d", limit)
+						break
+					}
+					last := want[end-1]
+					cursor, err := encodeQueryCursor(query, dagRunListKey{
+						Timestamp: last.created.UTC(), DAGDir: dagDirName(last.name), DAGRunID: last.id,
+					})
+					require.NoError(t, err)
+					require.Equal(t, cursor, page.NextCursor, "limit %d, page from %d", limit, start)
+					query.Cursor = page.NextCursor
+				}
+			}
+		})
+	}
+}
+
+// A page with no filter on what a status holds reads the statuses of its own
+// runs and of the one run that tells a next page exists, however many runs
+// the day holds. The status of every other run cannot be read, so a list that
+// read one would log it.
+func TestQueryStatusesReadsOnlyThePage(t *testing.T) {
+	t.Parallel()
+	for _, dags := range []int{4, 16} {
+		t.Run(fmt.Sprintf("DAGs%d", dags), func(t *testing.T) {
+			t.Parallel()
+			th := setupTestRepository(t)
+			base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+			for d := range dags {
+				dag := th.DAG(fmt.Sprintf("dag-%02d", d)).DAG
+				for i := range 3 {
+					n := d*3 + i
+					attempt := th.CreateAttemptWithDAG(t, base.Add(time.Duration(n)*time.Minute), fmt.Sprintf("run-%02d-%d", d, i), ir.Succeeded, dag)
+					if n < dags*3-5 {
+						require.NoError(t, os.WriteFile(attempt.file, []byte("{broken\n"), 0o600))
+					}
+				}
+			}
+			var logs bytes.Buffer
+			ctx := logger.WithFixedLogger(th.Context, logger.NewLogger(
+				logger.WithQuiet(), logger.WithFormat("text"), logger.WithWriter(&logs),
+			))
+
+			page, err := th.Backend.QueryStatuses(ctx, persis.DAGRunStatusQuery{Limit: 4})
+			require.NoError(t, err)
+			require.Len(t, page.Items, 4)
+			require.NotEmpty(t, page.NextCursor)
+			require.NotContains(t, logs.String(), "Failed to read status")
+		})
+	}
+}
+
+// A live list refetched while new runs arrive keeps none of its rows in the
+// shared status cache on a day with an index, and keeps the rows that it
+// shows of a day too small for one, as a whole-day read does.
+func TestQueryStatusesCachesOnlyRowsOfSmallDays(t *testing.T) {
+	t.Parallel()
+	th := setupTestRepository(t)
+	cache := fileutil.NewCache[*ir.DAGRunStatus]("test", 1000, time.Hour)
+	store := NewStore(th.TmpDir, WithHistoryFileCache(cache))
+	writeRuns(t, th, th.DAG("quiet").DAG, 120, 123, ir.Succeeded)
+	for refetch := range 4 {
+		writeRuns(t, th, th.DAG("busy").DAG, refetch*30, (refetch+1)*30, ir.Succeeded)
+		page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 100})
+		require.NoError(t, err)
+		require.Len(t, page.Items, min(100, 3+(refetch+1)*30))
+		require.Equal(t, 3, cache.Size(), "refetch %d", refetch)
+	}
+}
+
+// writeRuns writes the runs from to to of dag, created a minute apart, and
+// returns their directories.
+func writeRuns(t *testing.T, th RepositoryTest, dag *ir.DAG, from, to int, status ir.Status) []string {
+	t.Helper()
+	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	dirs := make([]string, 0, to-from)
+	for i := from; i < to; i++ {
+		attempt := th.CreateAttemptWithDAG(t, base.Add(time.Duration(i)*time.Minute), fmt.Sprintf("run-%03d", i), status, dag)
+		dirs = append(dirs, filepath.Dir(filepath.Dir(attempt.file)))
+	}
+	return dirs
+}
+
+// indexedRunDirs returns the run directories that the index of dayDir names,
+// whether or not their entries still match disk.
+func indexedRunDirs(t *testing.T, dayDir string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dayDir, dagrunindex.IndexFileName))
+	require.NoError(t, err)
+	var index indexv1.DAGRunIndex
+	require.NoError(t, proto.Unmarshal(data, &index))
+	names := make([]string, 0, len(index.Entries))
+	for _, entry := range index.Entries {
+		names = append(names, entry.DagRunDir)
+	}
+	return names
+}
+
+// A live page keeps the index of a day that it opens current: it adds every
+// run that finished since the index was written, also the runs beyond the
+// page, and no run that is still active. With nothing new finished, it
+// leaves the index as it is.
+func TestQueryStatusesLivePageIndexesFinishedRuns(t *testing.T) {
+	t.Parallel()
+	th := setupTestRepository(t)
+	dag := th.DAG("hourly").DAG
+	live := persis.DAGRunStatusQuery{Limit: 5}
+	first := writeRuns(t, th, dag, 0, 20, ir.Succeeded)
+	_, err := th.Backend.QueryStatuses(th.Context, live)
+	require.NoError(t, err)
+	finished := append(first, writeRuns(t, th, dag, 20, 50, ir.Succeeded)...)
+	active := writeRuns(t, th, dag, 50, 52, ir.Running)
+
+	page, err := th.Backend.QueryStatuses(th.Context, live)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 5)
+	indexed := func(runDir string) bool {
+		run, err := NewDAGRun(runDir)
+		require.NoError(t, err)
+		_, ok := dagrunindex.NewDayIndex(filepath.Dir(runDir), len(finished)).Lookup(filepath.Base(runDir), run.timestamp)
+		return ok
+	}
+	for _, runDir := range finished {
+		require.True(t, indexed(runDir), runDir)
+	}
+	for _, runDir := range active {
+		require.False(t, indexed(runDir), runDir)
+	}
+
+	indexPath := filepath.Join(filepath.Dir(first[0]), dagrunindex.IndexFileName)
+	before, err := os.Stat(indexPath)
+	require.NoError(t, err)
+	_, err = th.Backend.QueryStatuses(th.Context, live)
+	require.NoError(t, err)
+	after, err := os.Stat(indexPath)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(before, after), "the index was written again")
+}
+
+// A live page checks against disk only the indexed runs that it shows. The
+// status files of the indexed runs beyond the page are broken here, so a
+// page that checked or read one would leave it out of the index that it
+// writes for the runs added since. A run whose directory is gone leaves it.
+func TestQueryStatusesLivePageLeavesIndexedRunsBeyondIt(t *testing.T) {
+	t.Parallel()
+	th := setupTestRepository(t)
+	dag := th.DAG("hourly").DAG
+	indexed := writeRuns(t, th, dag, 0, 20, ir.Succeeded)
+	_, err := th.Backend.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Statuses: []ir.Status{ir.Succeeded}})
+	require.NoError(t, err)
+	for _, runDir := range indexed {
+		statusFiles, err := filepath.Glob(filepath.Join(runDir, "*", JSONLStatusFile))
+		require.NoError(t, err)
+		require.Len(t, statusFiles, 1)
+		require.NoError(t, os.WriteFile(statusFiles[0], []byte("{broken\n"), 0o600))
+	}
+	require.NoError(t, os.RemoveAll(indexed[0]))
+	added := writeRuns(t, th, dag, 20, 30, ir.Succeeded)
+
+	page, err := th.Backend.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 5})
+	require.NoError(t, err)
+	require.Equal(t, []string{"hourly/run-029", "hourly/run-028", "hourly/run-027", "hourly/run-026", "hourly/run-025"}, runIDs(page.Items))
+	var want []string
+	for _, runDir := range append(indexed[1:], added...) {
+		want = append(want, filepath.Base(runDir))
+	}
+	require.Equal(t, want, indexedRunDirs(t, filepath.Dir(added[0])))
+}
+
+// A retried run whose index entry no longer matches disk shows its new
+// attempt at once, in a live page and in a filtered list, and neither keeps
+// its status in the shared cache.
+func TestQueryStatusesShowsARetriedIndexedRun(t *testing.T) {
+	t.Parallel()
+	seed := &oracleSeed{th: setupTestRepository(t)}
+	cache := fileutil.NewCache[*ir.DAGRunStatus]("test", 100, time.Hour)
+	store := NewStore(seed.th.TmpDir, WithHistoryFileCache(cache))
+	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	for i := range 20 {
+		seed.write(t, seededRun{name: "hourly", id: fmt.Sprintf("run-%02d", i), created: base.Add(time.Duration(i) * time.Minute), status: ir.Succeeded}, false)
+	}
+	live := persis.DAGRunStatusQuery{Limit: 5}
+	_, err := store.QueryStatuses(seed.th.Context, live)
+	require.NoError(t, err)
+	seed.write(t, seededRun{name: "hourly", id: "run-18", created: base.Add(30 * time.Minute), status: ir.Running}, true)
+
+	for _, query := range []persis.DAGRunStatusQuery{live, {Statuses: []ir.Status{ir.Running}}} {
+		page, err := store.QueryStatuses(seed.th.Context, query)
+		require.NoError(t, err)
+		want := seed.expected(t, query)
+		if query.Limit > 0 {
+			want = want[:query.Limit]
+		}
+		var got []string
+		for _, status := range page.Items {
+			got = append(got, listKey(status.Name, status.DAGRunID, status.Status, status.AttemptID, status.Labels))
+		}
+		require.Equal(t, want, got)
+		require.Zero(t, cache.Size())
+	}
+}
+
+// A live page rereads a failed run that awaits an automatic retry once its
+// index entry no longer matches disk, also beyond the page, so the index
+// holds the result of the retry for the lists that follow.
+func TestQueryStatusesLivePageReindexesAnAutoRetriedRun(t *testing.T) {
+	t.Parallel()
+	th := setupTestRepository(t)
+	dag := th.DAG("hourly").DAG
+	dag.RetryPolicy = &ir.DAGRetryPolicy{Limit: 1}
+	runDirs := writeRuns(t, th, dag, 0, 20, ir.Failed)
+	live := persis.DAGRunStatusQuery{Limit: 5}
+	_, err := th.Backend.QueryStatuses(th.Context, live)
+	require.NoError(t, err)
+
+	attempt, err := th.Backend.CreateAttempt(th.Context, persis.DAGRunCreateAttemptRequest{
+		DAG:       dag,
+		Timestamp: time.Date(2026, 3, 1, 1, 0, 0, 0, time.UTC),
+		DAGRunID:  "run-010",
+		Retry:     true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(th.Context))
+	status := ir.InitialStatus(dag)
+	status.DAGRunID = "run-010"
+	status.AttemptID = attempt.ID()
+	status.Status = ir.Succeeded
+	status.AutoRetryCount = 1
+	require.NoError(t, attempt.Write(th.Context, status))
+	require.NoError(t, attempt.Close(th.Context))
+
+	_, err = th.Backend.QueryStatuses(th.Context, live)
+	require.NoError(t, err)
+	run, err := NewDAGRun(runDirs[10])
+	require.NoError(t, err)
+	entry, ok := dagrunindex.NewDayIndex(filepath.Dir(runDirs[10]), len(runDirs)).Lookup(filepath.Base(runDirs[10]), run.timestamp)
+	require.True(t, ok, "the index holds no current entry of the retried run")
+	require.Equal(t, ir.Succeeded, entry.Status)
+}
+
+// A DAG's first run of a day, of a year and of a month shows at the next list
+// of that day, after a list that found no directory for it.
+func TestQueryStatusesFindsTheFirstRunOfADay(t *testing.T) {
+	t.Parallel()
+	th := setupTestRepository(t)
+	dag := th.DAG("daily").DAG
+	th.CreateAttemptWithDAG(t, time.Date(2025, 12, 30, 1, 0, 0, 0, time.UTC), "old", ir.Succeeded, dag)
+	for _, day := range []time.Time{
+		time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC),
+	} {
+		query := persis.DAGRunStatusQuery{From: persis.NewUTC(day), To: persis.NewUTC(day.Add(24 * time.Hour)), Limit: 10}
+		page, err := th.Backend.QueryStatuses(th.Context, query)
+		require.NoError(t, err)
+		require.Empty(t, page.Items)
+
+		id := "first-" + day.Format("20060102")
+		th.CreateAttemptWithDAG(t, day.Add(time.Hour), id, ir.Succeeded, dag)
+		page, err = th.Backend.QueryStatuses(th.Context, query)
+		require.NoError(t, err)
+		require.Equal(t, []string{"daily/" + id}, runIDs(page.Items))
+	}
+}
+
+// A cursor that an earlier server issued names the DAG of its last run, not
+// the DAG's directory. The list resumes after that run all the same, also
+// after my.svc, whose name sorts before my_svc but whose directory sorts
+// after it.
+func TestQueryStatusesResumesAnEarlierCursor(t *testing.T) {
+	t.Parallel()
+	seed := &oracleSeed{th: setupTestRepository(t)}
+	same := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	for _, name := range pageOrderDAGs {
+		seed.write(t, seededRun{name: name, id: "run", created: same, status: ir.Succeeded}, false)
+	}
+	query := persis.DAGRunStatusQuery{Limit: 2}
+	payload, err := json.Marshal(queryCursorPayload{
+		Version:    dagNameCursorVersion,
+		FilterHash: queryFilterHash(query),
+		Timestamp:  same.Format(time.RFC3339Nano),
+		Name:       "my.svc",
+		DAGRunID:   "run",
+	})
+	require.NoError(t, err)
+	query.Cursor = base64.RawURLEncoding.EncodeToString(payload)
+
+	page, err := seed.th.Backend.QueryStatuses(t.Context(), query)
+	require.NoError(t, err)
+	require.Equal(t, []string{"zeta/run"}, runIDs(page.Items))
+	require.Empty(t, page.NextCursor)
+}
+
+// The days of a short range found by listing its months are those that a walk
+// from the top finds, also around a missing month, a missing year, and a file
+// in place of a month.
+func TestListDayPathsByMonthMatchesTheWalk(t *testing.T) {
+	t.Parallel()
+	rng := rand.New(rand.NewPCG(5650, 2))
+	root := newDataRoot(t.TempDir(), "daily", "")
+	first := time.Date(2025, 11, 1, 0, 0, 0, 0, time.UTC)
+	for day := first; day.Before(time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)); day = day.AddDate(0, 0, 1) {
+		// No runs in December, and runs on some other days only.
+		if day.Month() != time.December && rng.IntN(3) == 0 {
+			require.NoError(t, os.MkdirAll(filepath.Join(root.dagRunsDir, day.Format("2006/01/02")), 0o750))
+		}
+	}
+	// A file where the directory of December would be is no month.
+	require.NoError(t, os.WriteFile(filepath.Join(root.dagRunsDir, "2025", "12"), nil, 0o600))
+	for range 200 {
+		start := first.Add(time.Duration(rng.IntN(120*24)) * time.Hour)
+		end := start.Add(time.Duration(rng.IntN(40*24)) * time.Hour)
+		if monthsSpanned(start, end) > shortRangeMonths {
+			continue
+		}
+		byMonth, err := listDayPathsByMonth(root, start, end)
+		require.NoError(t, err)
+		walked, err := walkDayPaths(root, start, end)
+		require.NoError(t, err)
+		if len(walked) == 0 {
+			// No days come as nil or as an empty slice.
+			require.Empty(t, byMonth, "from %s to %s", start, end)
+			continue
+		}
+		require.Equal(t, walked, byMonth, "from %s to %s", start, end)
+	}
 }

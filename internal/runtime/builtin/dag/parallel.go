@@ -157,24 +157,14 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 	pendingSet := make(map[string]struct{}, len(e.runParamsList))
 	busyRuns := make(map[string]struct{}, len(e.runParamsList))
 	path := runctx.GetContext(ctx).RetryPath
-	hop, targeted := path.Current()
-	targeted = targeted && hop.Step == e.step.Name
+	hop, targeted := retriedChild(path, e.step.Name, e.runParamsList[0])
 	targetFound := false
 	for _, params := range e.runParamsList {
 		attempt := scheduledAttempt{runParams: params, reuse: !targeted && e.reusesNode(params.RunID)}
 		if targeted {
 			if params.RunID == hop.RunID {
+				attempt.follow(path)
 				attempt.runParams.ContinuesRun = path.ContinuesRuns() && !params.Retried
-				switch path.NextLeaf() {
-				case dagrun.RetryLeafResume:
-					// A plain attempt continues the existing child run from
-					// its checkpoint.
-				case dagrun.RetryLeafReuse:
-					attempt.reuse = true
-				default:
-					attempt.stepName = path.NextStep()
-					attempt.retryPath = path.Advance()
-				}
 				targetFound = true
 			} else {
 				attempt.reuse = true
@@ -309,10 +299,10 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 			e.noteNodeFinish(res.attempt.runParams.RunID, res.result, retries)
 
 		case req := <-e.childRetries:
-			attempt, refusal, err := e.scheduleChildRetry(req.retry, pending, busyRuns)
-			if refusal == "" && err == nil {
-				pending = append(pending, attempt)
-				pendingSet[pendingAttemptKey(attempt)] = struct{}{}
+			attempt, refusal, err := e.scheduleChildRetry(runCtx, req.retry, pending, busyRuns)
+			if attempt != nil {
+				pending = append(pending, *attempt)
+				pendingSet[pendingAttemptKey(*attempt)] = struct{}{}
 			}
 			req.reply <- childRetryReply{refusal: refusal, err: err}
 
@@ -662,11 +652,7 @@ func (e *parallelExecutor) runAttempt(ctx context.Context, attempt *scheduledAtt
 		return child.Reuse(ctx, attempt.runParams, e.workDir)
 	}
 	if attempt.childRetry != nil {
-		run := runctx.GetContext(ctx)
-		run.IncludeDownstream = attempt.childRetry.IncludeDownstream
-		run.BypassPreconditions = attempt.childRetry.BypassPreconditions
-		run.TriggerActor = attempt.childRetry.Actor
-		ctx = runctx.WithContext(ctx, run)
+		ctx = runtime.WithRerun(ctx, attempt.childRetry.Command)
 	}
 	if attempt.stepName != "" {
 		return child.Retry(ctx, attempt.runParams, attempt.stepName, e.workDir, attempt.retryPath)

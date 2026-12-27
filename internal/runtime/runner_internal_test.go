@@ -52,7 +52,7 @@ func TestRerunErrorOwnership(t *testing.T) {
 		queued := make(map[*Node]*queuedStepRetry)
 		cmd, err := dagrun.NewRerunCommand(dagrun.Target{Step: "retry", Failure: "attempt.1"}, dagrun.RerunOptions{}, "", time.Now())
 		require.NoError(t, err)
-		target, err := r.answerCommand(ctx, p, cmd, queued, nil)
+		target, err := r.answerCommand(ctx, p, cmd, queued, nil, nil)
 		require.NoError(t, err)
 		require.NotNil(t, target)
 		require.True(t, r.startStepRetry(ctx, p, target, queued[target]))

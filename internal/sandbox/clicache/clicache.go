@@ -66,9 +66,14 @@ const (
 	tmpSuffix = ".tmp-"
 )
 
-// client downloads builds. It has no timeout of its own: the context of a
-// fetch bounds it.
-var client = &http.Client{CheckRedirect: httpsRedirect}
+// transport reaches the servers of builds, and is http.DefaultTransport if
+// nil. maxSilence is how long a server may send nothing before a download
+// fails; a download that keeps coming is bound only by the context of its
+// fetch.
+var (
+	transport  *http.Transport
+	maxSilence = sandbox.MaxSilence
+)
 
 // Held is a build in place that a step or a shell uses. No removal takes it
 // away until Release.
@@ -101,7 +106,8 @@ type Stored struct {
 // space for b: it runs before the download, and again once b is in place
 // and held, so that b counts. When room then fails, Fetch removes b unless
 // another step or shell holds it. log gets a line when the download
-// starts.
+// starts, or waits for that of another process, and lines that tell how far
+// it is.
 func Fetch(ctx context.Context, dir, name, version string, b agentcli.Build, room func(context.Context) error, log io.Writer) (*Held, error) {
 	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return nil, err
@@ -110,7 +116,9 @@ func Fetch(ctx context.Context, dir, name, version string, b agentcli.Build, roo
 		return held, err
 	}
 	folder := filepath.Join(dir, b.SHA256)
-	unlock, err := lockDownload(ctx, folder)
+	unlock, err := lockDownload(ctx, folder, func() {
+		_, _ = fmt.Fprintf(log, "Dagu already downloads %s %s for another step or shell. This one waits.\n", name, version)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +146,7 @@ func fetchLocked(ctx context.Context, dir, folder, name, version string, b agent
 		return nil, err
 	}
 	_, _ = fmt.Fprintf(log, "Dagu downloads %s %s for the sandbox, once for this host: %s\n", name, version, b.URL)
-	held, err := download(ctx, dir, folder, name, b)
+	held, err := download(ctx, dir, folder, name, version, b, log)
 	if err != nil {
 		return nil, fmt.Errorf("download %s from %s: %w", name, b.URL, err)
 	}
@@ -304,14 +312,18 @@ func removeLeftovers(folder string) error {
 
 // lockDownload takes the lock of the download of the build in folder, and
 // waits while another process downloads the build, until ctx is done. It
-// returns the unlock of tryLockDownload.
-func lockDownload(ctx context.Context, folder string) (func() error, error) {
+// calls waiting once before it waits, and returns the unlock of
+// tryLockDownload.
+func lockDownload(ctx context.Context, folder string, waiting func()) (func() error, error) {
 	ticker := time.NewTicker(lockPoll)
 	defer ticker.Stop()
-	for {
+	for first := true; ; first = false {
 		unlock, ok, err := tryLockDownload(folder)
 		if err != nil || ok {
 			return unlock, err
+		}
+		if first {
+			waiting()
 		}
 		select {
 		case <-ctx.Done():
@@ -359,16 +371,17 @@ func atPath(lock *flock.Flock) (bool, error) {
 	return os.SameFile(held, current), nil
 }
 
-// download downloads b, checks its digest, and puts its program at name in
-// folder, a new folder of dir, which it holds.
-func download(ctx context.Context, dir, folder, name string, b agentcli.Build) (*Held, error) {
+// download downloads b, the build of the CLI name at version, checks its
+// digest, and puts its program at name in folder, a new folder of dir, which
+// it holds.
+func download(ctx context.Context, dir, folder, name, version string, b agentcli.Build, log io.Writer) (*Held, error) {
 	work, err := os.MkdirTemp(dir, filepath.Base(folder)+tmpSuffix)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(work) }()
 	file := filepath.Join(work, "download")
-	if err := fetch(ctx, b.URL, file, b.SHA256); err != nil {
+	if err := fetch(ctx, name+" "+version, b.URL, file, b.SHA256, log); err != nil {
 		return nil, err
 	}
 	stage := filepath.Join(work, "build")
@@ -404,9 +417,10 @@ func download(ctx context.Context, dir, folder, name string, b agentcli.Build) (
 	return held, nil
 }
 
-// fetch writes what url serves to the new file path, executable as it can
-// be the program, and fails unless its SHA-256 is want, in hex.
-func fetch(ctx context.Context, url, path, want string) error {
+// fetch writes the build what, which url serves, to the new file path,
+// executable as it can be the program, and fails unless its SHA-256 is want,
+// in hex. log gets lines that tell how far it is.
+func fetch(ctx context.Context, what, url, path, want string, log io.Writer) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -414,6 +428,7 @@ func fetch(ctx context.Context, url, path, want string) error {
 	if req.URL.Scheme != "https" {
 		return fmt.Errorf("%s is not an HTTPS address", url)
 	}
+	client := &http.Client{Transport: sandbox.BoundSilence(transport, maxSilence), CheckRedirect: httpsRedirect}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -427,7 +442,8 @@ func fetch(ctx context.Context, url, path, want string) error {
 		return err
 	}
 	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, hash), io.LimitReader(resp.Body, maxBuild+1))
+	progress := sandbox.NewProgress(what, resp.ContentLength, func(text string) { _, _ = fmt.Fprintln(log, text) })
+	n, err := io.Copy(io.MultiWriter(f, hash, progress), io.LimitReader(resp.Body, maxBuild+1))
 	if err = errors.Join(err, fileutil.Sync(f), f.Close()); err != nil {
 		return err
 	}

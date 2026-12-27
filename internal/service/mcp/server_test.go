@@ -548,6 +548,9 @@ func TestChildRetryInput(t *testing.T) {
 		{`"action":"retry","subDAGRunId":"invalid/child","stepName":"build"`, executeFieldSubDAGRunID},
 		{`"action":"retry","dryRun":true`, executeFieldStepName},
 		{`"action":"retry","attemptId":"a","stepName":"build"`, executeFieldAttemptID},
+		{`"action":"retry","expectedIteration":0,"stepName":"build"`, executeFieldExpectedIteration},
+		{`"action":"end_chat","expectedIteration":0,"stepName":"build"`, executeFieldExpectedIteration},
+		{`"action":"approve","expectedIteration":"0","stepName":"build"`, executeFieldExpectedIteration},
 		{`"action":"stop","failureId":"failed"`, executeFieldFailureID},
 		{`"action":"retry","failureId":"failed"`, executeFieldStepName},
 		{`"action":"retry","stepName":"build","dryRun":true,"wait":true`, executeFieldWait},
@@ -2252,8 +2255,18 @@ func TestNormalizeRunDetailsDescribesWaitingSteps(t *testing.T) {
 							RewindTo: &rewindTo,
 						},
 					},
-					Status:      daguapi.NodeStatusWaiting,
-					StatusLabel: "waiting",
+					ApprovalIteration: new(2),
+					Status:            daguapi.NodeStatusWaiting,
+					StatusLabel:       "waiting",
+				},
+				{
+					// A step on hold has not opened its task yet.
+					Step: daguapi.Step{
+						Name:      "held",
+						HumanTask: &daguapi.HumanTaskConfig{Prompt: "Confirm the rollout"},
+					},
+					Status:      daguapi.NodeStatusOnHold,
+					StatusLabel: "on_hold",
 				},
 			},
 		},
@@ -2265,15 +2278,18 @@ func TestNormalizeRunDetailsDescribesWaitingSteps(t *testing.T) {
 	steps, ok := data["steps"].([]map[string]any)
 	require.True(t, ok)
 	require.Equal(t, map[string]any{
-		"prompt": "Choose the release target",
-		"form":   form,
+		"prompt":    "Choose the release target",
+		"form":      form,
+		"iteration": 0,
 	}, steps[0]["humanTask"])
-	require.Equal(t, map[string]any{"prompt": "Confirm maintenance has started"}, steps[1]["humanTask"])
+	require.Equal(t, map[string]any{"prompt": "Confirm maintenance has started", "iteration": 0}, steps[1]["humanTask"])
 	require.Equal(t, map[string]any{
-		"prompt":   approvalPrompt,
-		"input":    approvalInput,
-		"required": approvalInput,
+		"prompt":    approvalPrompt,
+		"input":     approvalInput,
+		"required":  approvalInput,
+		"iteration": 2,
 	}, steps[2]["approval"])
+	require.NotContains(t, steps[3], "humanTask")
 }
 
 // A run whose human-task input was accepted still reports itself as waiting
@@ -2362,6 +2378,7 @@ func TestHasWaitingStep(t *testing.T) {
 	}{
 		{name: "open human task", nodes: []daguapi.Node{answered, waitingHumanTask}, want: true},
 		{name: "open approval gate", nodes: []daguapi.Node{answered, waitingApproval}, want: true},
+		{name: "step on hold", nodes: []daguapi.Node{answered, {Status: daguapi.NodeStatusOnHold}}, want: true},
 		// The run still reports itself as waiting here, but it resumes on its
 		// own once the retry is queued, so there is nobody to prompt.
 		{name: "answered with resume not yet queued", nodes: []daguapi.Node{answered}, want: false},

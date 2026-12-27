@@ -64,6 +64,7 @@ import type {
   EditResult,
   ReferenceScope,
   HandlerEvent,
+  NewStepSandbox,
   PaletteTarget,
   StepKey,
   StepNameMap,
@@ -157,6 +158,11 @@ export interface VisualEditorValidation {
   dag?: ApiDAGDetails;
   issues: ValidationIssue[];
   referenceScope?: ReferenceScope;
+  /**
+   * By action, the key `sandbox` of a step that the list of steps adds
+   * (Spec 117). An action without an entry adds a step without the key.
+   */
+  newStepSandboxes?: Record<string, NewStepSandbox>;
   /**
    * Type of a DAG whose text has no `type` key: the type of the base config.
    * Defaults to the type of `dag`, which holds while the text stays the one
@@ -515,9 +521,14 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     () => groupIssues(model, validation?.issues ?? [], names),
     [model, validation?.issues, names]
   );
+  const newStepSandboxes = validation?.newStepSandboxes;
   const catalog = useMemo(
-    () => buildActionCatalog(schema ?? {}, customActions, model.hasLLM),
-    [schema, customActions, model.hasLLM]
+    () =>
+      buildActionCatalog(schema ?? {}, customActions, {
+        dagHasLLM: model.hasLLM,
+        sandboxes: newStepSandboxes,
+      }),
+    [schema, customActions, model.hasLLM, newStepSandboxes]
   );
   const formSchema = useMemo(
     () => withLocalHarnesses(schema ?? {}, harnesses),
@@ -1154,6 +1165,13 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
       pasteStepsOp(parseDagDoc(input, inheritedType), yaml, after)
     );
   };
+  // An edit of the host is one undo step, as an edit of the form is.
+  const edit = (op: DagEditOp): EditResult => {
+    if (!canEdit) return NOTHING_TO_EDIT;
+    const result = session.apply(op);
+    afterEdit(result);
+    return result;
+  };
   const duplicateSelection = (step?: StepKey): EditResult => {
     const steps = clipboardSteps(step);
     if (!canEdit || steps.length === 0) return NOTHING_TO_EDIT;
@@ -1584,6 +1602,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     onCommand,
     copySelection,
     paste,
+    edit,
     duplicateSelection,
     toggleWorkflow,
     openLauncher,
@@ -1605,6 +1624,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     onCommand,
     copySelection,
     paste,
+    edit,
     duplicateSelection,
     toggleWorkflow,
     openLauncher,
@@ -1655,10 +1675,16 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
       openLauncher: (id) => live.current.openLauncher(id),
       closeLauncher: () => live.current.closeLauncher(),
       toggleYaml: (open) => live.current.toggleYaml(open),
-      openForm: (name) => {
+      openForm: (name, field) => {
         const key = live.current.keyOf(name);
         if (key === null || !live.current.hasForm(key)) return false;
-        live.current.showFormFor(key);
+        if (field === undefined) live.current.showFormFor(key);
+        else
+          live.current.onCommand({
+            kind: 'openInspector',
+            step: key,
+            focus: field,
+          });
         revealSoon(key);
         return true;
       },
@@ -1671,6 +1697,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
       },
       copySelection: () => live.current.copySelection(),
       paste: (yaml) => live.current.paste(yaml),
+      edit: (op) => live.current.edit(op),
       duplicateSelection: () => live.current.duplicateSelection(),
       undo: () => {
         if (live.current.editable) live.current.session.undo();

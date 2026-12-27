@@ -34,6 +34,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/signal"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -57,9 +58,11 @@ type Node struct {
 	cmdEvaluated atomic.Bool
 	// continueOnStart excludes diagnostic history kept across step retries.
 	continueOnStart int64
-	// retryPending keeps the completed failure visible until dispatch.
-	// Guarded by the plan lock.
-	retryPending bool
+	// retryOf is the earlier end of a node that waits to run again, which stays
+	// visible until dispatch, or NodeNotStarted. Guarded by the plan lock.
+	retryOf ir.NodeStatus
+	// inBackoff reports that the node waits for its retry_policy to run it again.
+	inBackoff atomic.Bool
 	// retryLog keeps the original log files for a step retry.
 	retryLog string
 	// bypassPreconditions skips step precondition evaluation for this node.
@@ -189,7 +192,7 @@ func (n *Node) ShouldContinue(ctx context.Context) bool {
 		// Rejected nodes should not allow dependents to continue
 		return false
 
-	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting:
+	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting, ir.NodeOnHold:
 		// Unexpected state
 		logger.Error(ctx, "Unexpected node status",
 			tag.Status(s.String()),
@@ -395,8 +398,10 @@ func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeou
 		// Check if this is a timeout error
 		if stepTimeout > 0 && (errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded || elapsed >= stepTimeout) {
 			exitCode, timeoutErr := n.handleTimeout(ctx, step, stepTimeout, elapsed)
-			if executor.IsUnsettled(err) {
-				// Keep the unsettled marker when the step also timed out.
+			if executor.IsUnsettled(err) || errors.Is(err, dagrun.ErrConversationBusy) || errors.Is(err, ErrSandboxSetup) {
+				// Keep the unsettled marker when the step also timed out, the
+				// name of the conversation that the step waited for, and the
+				// setup of the sandbox that it ran or waited for.
 				timeoutErr = errors.Join(timeoutErr, err)
 				n.SetError(timeoutErr)
 			}
@@ -1111,6 +1116,17 @@ func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (co
 			_ = executor.CloseExecutor(cmd)
 			return ctx, nil, err
 		}
+		// The child runs of a repeat have random IDs. An execution that goes on
+		// after its child run waited keeps them, by position.
+		if n.IsRepeated() && inChildRerun(ctx, n) {
+			runs := n.State().SubRuns
+			if len(runs) != len(runParams) {
+				return ctx, nil, fmt.Errorf("the step waits on %d child DAG runs, but its items now make %d", len(runs), len(runParams))
+			}
+			for i, run := range runs {
+				runParams[i].RunID = run.DAGRunID
+			}
+		}
 		n.SetSubRuns(subRunsFromParams(runParams))
 
 		if err := n.configureSubDAGExecutor(cmd, runParams); err != nil {
@@ -1542,7 +1558,7 @@ func (n *Node) Cancel() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	status := n.Status()
-	if status == ir.NodeRunning || status == ir.NodeWaiting {
+	if status == ir.NodeRunning || status.IsWaiting() {
 		n.SetStatus(ir.NodeAborted)
 	}
 }
@@ -1619,7 +1635,12 @@ func (n *Node) keepChildRuns(previous NodeState) {
 // starting. The graph does not read it back.
 func (n *Node) showBlocked(state stepState) {
 	switch state.blockedBy {
-	case outcomeNone, outcomePassed:
+	case outcomeNone, outcomeWaiting, outcomePassed:
+		if state.held {
+			n.SetStatus(ir.NodeOnHold)
+		} else if n.Status() == ir.NodeOnHold {
+			n.SetStatus(ir.NodeNotStarted)
+		}
 		return
 	case outcomeFailed:
 		n.SetStatus(ir.NodeAborted)
@@ -1639,9 +1660,12 @@ func (n *Node) showBlocked(state stepState) {
 	n.dropEarlierChildRuns()
 }
 
-// start marks the node as running, without the child runs of an earlier attempt.
-func (n *Node) start() {
-	n.dropEarlierChildRuns()
+// start marks the node as running, without the child runs of an earlier attempt
+// unless it only runs one of them again.
+func (n *Node) start(keepChildRuns bool) {
+	if !keepChildRuns {
+		n.dropEarlierChildRuns()
+	}
 	n.SetStatus(ir.NodeRunning)
 }
 
@@ -1663,6 +1687,19 @@ func (n *Node) ResetForRerun(step ir.Step) {
 	n.ClearState(step)
 	n.cmdEvaluated.Store(false)
 	n.setRepeatCheck(nil)
+}
+
+// forgetExecution drops what the latest execution left on the node besides its
+// state, so that the next one evaluates and runs the step anew.
+func (n *Node) forgetExecution() {
+	n.cmdEvaluated.Store(false)
+	n.setRepeatCheck(nil)
+	n.done.Store(false)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.continueOnStart = -1
+	n.cmd = nil
+	n.cmdReturned = false
 }
 
 // resetForAttempt restores the declared step so that the next execution
@@ -1799,7 +1836,7 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 		}
 		dagName := subDAG.Name
 		repeated := n.IsRepeated()
-		if repeated && len(n.State().SubRuns) > 0 {
+		if repeated && !inChildRerun(ctx, n) && len(n.State().SubRuns) > 0 {
 			n.AddSubRunsRepeated(n.State().SubRuns[0])
 		}
 		workerSelector, err := resolveWorkerSelector(
@@ -1896,7 +1933,7 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 	indexByID := make(map[string]int)
 	repeated := n.IsRepeated()
 
-	if repeated {
+	if repeated && !inChildRerun(ctx, n) {
 		n.AddSubRunsRepeated(n.State().SubRuns...)
 	}
 
@@ -2163,7 +2200,10 @@ func (n *Node) setupRetryPolicy(ctx context.Context) error {
 			return fmt.Errorf("failed to substitute retry interval %q: %w", step.RetryPolicy.IntervalSecStr, err)
 		}
 
-		interval = time.Duration(v) * time.Second
+		interval, err = ir.DurationFromSeconds(int64(v))
+		if err != nil {
+			return fmt.Errorf("invalid retry interval %q (%d): %w", step.RetryPolicy.IntervalSecStr, v, err)
+		}
 	}
 
 	n.retryPolicy = RetryPolicy{

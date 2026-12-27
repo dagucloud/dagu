@@ -39,6 +39,7 @@ func init() {
 			Deliver:     copilotDeliver,
 		},
 		Agent: &Driver{
+			SystemDir:     copilotSystemDir,
 			Build:         copilotCommand,
 			Read:          parseCopilotStream,
 			Watch:         copilotWatch,
@@ -54,9 +55,44 @@ func init() {
 			// copilot -p denies each tool that no option allows.
 			Unattended: map[string]any{"allow-all": true},
 			Permission: Refusal{"allowall", "yolo", "allowalltools", "allowallpaths", "allowallurls", "allowtool", "allowurl", "assistedapproval"},
+			Release:    &copilotRelease,
+
+			NotSignedIn: "No authentication information found.",
+			KeyEnv:      "COPILOT_GITHUB_TOKEN",
 		},
 	})
 }
+
+// copilotRelease is the Linux builds of copilot that GitHub publishes, with
+// the digests of its release.
+var copilotRelease = Release{
+	Version: copilotVersion,
+	Builds: []Build{
+		{
+			Arch: "amd64", Libc: LibcGNU, URL: copilotBuildURL + "copilot-linux-x64.tar.gz", Program: "copilot",
+			SHA256: "b505a3226876543e5f24a20fe00916b80ece8d349a78e7ab6d37dcb368bddf87",
+		},
+		{
+			Arch: "amd64", Libc: LibcMusl, URL: copilotBuildURL + "copilot-linuxmusl-x64.tar.gz", Program: "copilot",
+			SHA256: "e89a2420568d3596f476c25b6093ff9fce313635bb0c38c2be1f82872f4646c3",
+		},
+		{
+			Arch: "arm64", Libc: LibcGNU, URL: copilotBuildURL + "copilot-linux-arm64.tar.gz", Program: "copilot",
+			SHA256: "cf54443fc1a324fa72eb1a5a94f22f622252b54bf43af7c9d8e892f155ea6701",
+		},
+		{
+			Arch: "arm64", Libc: LibcMusl, URL: copilotBuildURL + "copilot-linuxmusl-arm64.tar.gz", Program: "copilot",
+			SHA256: "0fb981542876c915b352628fdee195b1992b487d8baa4d1435ce792f6c2913ea",
+		},
+	},
+}
+
+const (
+	// copilotVersion is the version of copilotRelease.
+	copilotVersion = "1.0.129"
+	// copilotBuildURL is the address of the files of copilotRelease.
+	copilotBuildURL = "https://github.com/github/copilot-cli/releases/download/v" + copilotVersion + "/"
+)
 
 // The copilot adapter of Spec 093 "Adapters": an attempt of copilot on a
 // model connection runs offline, with the relay of the attempt as its only
@@ -112,6 +148,10 @@ func useCopilotConnection(a *Attempt, route Route) {
 func copilotProvider(route Route) []string {
 	return append([]string{"COPILOT_PROVIDER_BASE_URL=" + route.BaseURL}, copilotProviders[route.Protocol]...)
 }
+
+// copilotSystemDir is the folder of the managed settings of the system that
+// copilot reads on Linux.
+const copilotSystemDir = "/etc/github-copilot"
 
 // checkCopilotHost is the HostCheck of copilot: copilot ranks the managed
 // settings of the host above every other setting, and they can change the

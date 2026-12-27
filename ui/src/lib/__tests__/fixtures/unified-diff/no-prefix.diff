@@ -1,0 +1,9 @@
+diff --git notes.txt notes.txt
+index ff8d764..785f823 100644
+--- notes.txt
++++ notes.txt
+@@ -2,3 +2,4 @@ line one
+ line 2
+ last line now with newline
+ feature line
++x

@@ -23,14 +23,14 @@ export const RETRY_DISABLED_REASON =
 
 const STATUS_LOCKED_RUN_STATES: readonly Status[] = [
   Status.NotStarted,
-  Status.Running,
   Status.Queued,
   Status.Waiting,
 ];
 
 /**
  * Tells whether a person can set the status of a step by hand. The rule is the
- * same for the step table and the status graph.
+ * same for the step table and the status graph. While the run runs, only a failed
+ * step can be set, and the server tells when that one cannot either.
  */
 export function canChangeStepStatus(
   run: { status: Status } | null,
@@ -55,10 +55,74 @@ export function canChangeStepStatus(
   if (node.step.humanTask) {
     return { ok: false, reason: 'A human task step completes from its task.' };
   }
+  if (run.status === Status.Running) {
+    const reason =
+      node.status === NodeStatus.Failed && node.failureId
+        ? node.retryRefusal
+        : 'Only a failed step can be set by hand while its run is running.';
+    if (reason) return { ok: false, reason };
+    if (node.step.router) {
+      return {
+        ok: false,
+        reason:
+          'This router failed to choose its next steps, so it cannot be set by hand while its run is running.',
+      };
+    }
+  }
   return { ok: true };
 }
 
 type Run = components['schemas']['DAGRunDetails'];
+
+/** The step that runs the agent of an agent DAG. */
+const AGENT_RUN_STEP = '__agent__';
+
+export type StepHoldAction = 'hold' | 'release';
+
+export const STEP_HOLD_LABELS: Record<StepHoldAction, string> = {
+  hold: 'Hold',
+  release: 'Release',
+};
+
+/** What each action does, as a tooltip. */
+export const STEP_HOLD_EFFECTS: Record<StepHoldAction, string> = {
+  hold: 'The step does not start until it is released. Other steps go on.',
+  release: 'The step can start again.',
+};
+
+type LiveRun = Partial<Run> & Pick<Run, 'status'>;
+
+/**
+ * Whether a person can change steps of the run while it is live: not those of
+ * an agent DAG.
+ */
+export function changesLiveSteps(run: LiveRun): boolean {
+  return (
+    (run.status === Status.Running || run.status === Status.Waiting) &&
+    !run.nodes?.some((n) => n.step.name === AGENT_RUN_STEP)
+  );
+}
+
+/**
+ * What a person can do with a step that has not started. Undefined for any other
+ * step, a handler, and a step of an agent DAG or of a run that is not live.
+ */
+export function stepHoldAction(
+  run: (Partial<Run> & Pick<Run, 'status'>) | null,
+  node: Node,
+  p: { runDags: boolean }
+): StepHoldAction | undefined {
+  if (
+    !p.runDags ||
+    !run ||
+    !changesLiveSteps(run) ||
+    !run.nodes?.some((n) => n.step.name === node.step.name)
+  ) {
+    return undefined;
+  }
+  if (node.hold) return 'release';
+  return node.status === NodeStatus.NotStarted ? 'hold' : undefined;
+}
 
 /**
  * Tells whether a surface offers 'Retry step' for a step, and whether it can

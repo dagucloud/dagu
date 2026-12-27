@@ -7,6 +7,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { components, NodeStatus, Status } from '@/api/v1/schema';
 import RunOutput from '../RunOutput';
 
+vi.mock('../../../hooks/useDefaultStream', () => ({
+  useDefaultStream: ({ stepName }: { stepName: string }) =>
+    stepName === 'agent' ? 'stderr' : 'stdout',
+}));
 vi.mock('../StepLog', () => ({
   default: ({
     stepName,
@@ -80,6 +84,16 @@ describe('RunOutput', () => {
     );
     expect(screen.getByRole('button', { name: '2 failed' })).toBeVisible();
     expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('follows the stream that a step writes until the reader picks one', () => {
+    const dagRun = run([NodeStatus.Running]);
+    dagRun.nodes![0]!.step.name = 'agent';
+    render(<RunOutput dagRun={dagRun} onInspect={inspect} />);
+    expect(screen.getByText('agent stderr output')).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: 'stdout' }));
+    expect(screen.getByText('agent stdout output')).toBeVisible();
   });
 
   it('advances after the selected step delivers its final output', () => {

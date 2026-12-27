@@ -776,6 +776,10 @@ export const baseFrench = {
   'Failed to approve step': 'Impossible d’approuver l’étape',
   'Failed to reject the run': 'Impossible de rejeter l’exécution',
   'Failed to retry step': 'Impossible de réessayer l’étape',
+  'Failed to complete the human task.':
+    'Impossible de terminer la tâche humaine.',
+  'Failed to push back the human task.':
+    'Impossible de renvoyer la tâche humaine.',
   'Failed to load DAG run details':
     'Impossible de charger les détails de l’exécution',
   'Failed to load DAG spec:':
@@ -865,7 +869,6 @@ export const baseFrench = {
   'Hide events': 'Masquer les événements',
   History: 'Historique',
   'Connection: {id}': 'Connexion\u00a0: {id}',
-  'Command: {command}': 'Commande\u00a0: {command}',
   'N/A': 'N/D',
   '{key}: {count} item': '{key}\u00a0: {count} élément',
   '{key}: {count} items': '{key}\u00a0: éléments ({count})',
@@ -878,7 +881,6 @@ export const baseFrench = {
   '{count} queues': 'Files d’attente\u00a0: {count}',
   worker: 'worker',
   task: 'tâche',
-  '({count} up)': '({count} en ligne)',
   '{count} item': '{count} élément',
   '{count} items': '{count} éléments',
   '{count} match shown': '{count} correspondance affichée',
@@ -937,6 +939,16 @@ export const baseFrench = {
     'Les règles héritées ne s’appliquent pas tant que cette surcharge du workflow existe. Ajoutez un canal ou réinitialisez pour hériter des règles.',
   'Inline preview is truncated. Use Copy or Download for the full file.':
     'L’aperçu intégré est tronqué. Utilisez «\u00a0Copier\u00a0» ou «\u00a0Télécharger\u00a0» pour obtenir le fichier complet.',
+  '{count} changed file': '{count} fichier modifié',
+  '{count} changed files': '{count} fichiers modifiés',
+  'New file': 'Nouveau fichier',
+  'Deleted file': 'Fichier supprimé',
+  'Renamed file': 'Fichier renommé',
+  'Copied file': 'Fichier copié',
+  'Binary file': 'Fichier binaire',
+  Executable: 'Exécutable',
+  'Symbolic link': 'Lien symbolique',
+  Submodule: 'Sous-module',
   'Inputs:': 'Entrées\u00a0:',
   'Inspect step': 'Inspecter l’étape',
   'Interactive shell connection to local server as':
@@ -1231,6 +1243,18 @@ export const baseFrench = {
     'Aucune page du wiki ne fait encore référence à ce DAG.',
   'No Wiki pages yet.': 'Aucune page du wiki pour l’instant.',
   'No workers connected': 'Aucun worker connecté',
+  'Late heartbeat': 'Heartbeat en retard',
+  'Not responding': 'Ne répond pas',
+  Standby: 'En veille',
+  'Older version': 'Version antérieure',
+  'Newer version': 'Version plus récente',
+  'Default namespace only': 'Espace de noms par défaut uniquement',
+  Platform: 'Plateforme',
+  'Last heartbeat': 'Dernier heartbeat',
+  '{running} of {total}': '{running} sur {total}',
+  '{running} of {total} running': '{running} sur {total} en cours',
+  '{count} not responding': '{count} sans réponse',
+  'Details of {name}': 'Détails de {name}',
   'Version not reported': 'Version non communiquée',
   'older than the server': 'plus ancienne que celle du serveur',
   'gets only default-namespace runs':
@@ -1959,8 +1983,21 @@ export const baseFrench = {
   'Retry request accepted': 'Demande de nouvelle tentative acceptée',
   'Only a failed step can be retried while its run is running.':
     'Pendant l’exécution, seule une étape en échec peut être relancée.',
+  'Only a failed step can be set by hand while its run is running.':
+    'Pendant l’exécution, seul le statut d’une étape en échec peut être défini manuellement.',
+  'This router failed to choose its next steps, so it cannot be set by hand while its run is running.':
+    'Ce routeur n’a pas pu choisir les étapes suivantes. Son statut ne peut donc pas être défini manuellement pendant l’exécution.',
   'This server runs an older version of Dagu, so the step can be retried once the run ends.':
     'Ce serveur utilise une ancienne version de Dagu : l’étape pourra être relancée une fois l’exécution terminée.',
+  'The outputs of this step could not be loaded.':
+    'Impossible de charger les sorties de cette étape.',
+  'Success publishes these values. They are stored as plain text.':
+    '« Réussi » publie ces valeurs. Elles sont enregistrées en clair.',
+  'Read by {readers}': 'Lu par {readers}',
+  'Read by {readers}. No value yet.':
+    'Lu par {readers}. Pas encore de valeur.',
+  'The stored value is kept': 'La valeur enregistrée est conservée',
+  'workflow outputs': 'sorties du workflow',
   'The steps that this failure blocked run after it.':
     'Les étapes bloquées par cet échec s’exécutent ensuite.',
   'This retry is no longer available. Close this dialog and check the run.':
@@ -1971,6 +2008,16 @@ export const baseFrench = {
   'Retry: {step}': 'Réessayer\u00a0: {step}',
   'Retry this step?': 'Réessayer cette étape\u00a0?',
   'Retrying...': 'Nouvelle tentative…',
+  Hold: 'Retenir',
+  Release: 'Libérer',
+  'On hold': 'Retenue',
+  'Hold set': 'Retenue prévue',
+  'On hold by {name}': 'Retenue par {name}',
+  'Hold set by {name}': 'Retenue prévue par {name}',
+  'The step does not start until it is released. Other steps go on.':
+    'L’étape ne démarre pas tant qu’elle n’est pas libérée. Les autres étapes continuent.',
+  'The step can start again.': 'L’étape peut à nouveau démarrer.',
+  'Failed to change the hold': 'Impossible de modifier la retenue',
   'Reuse previous output': 'Réutiliser la sortie précédente',
   Revert: 'Restaurer',
   'Revert to last saved version': 'Restaurer la dernière version enregistrée',
@@ -3380,8 +3427,8 @@ export const baseFrench = {
   'Remote MCP status unavailable': 'État du MCP distant indisponible',
   Access: 'Accès',
   Approvals: 'Approbations',
-  'Let MCP calls complete human tasks. Needs the Operator or Developer role.':
-    'Permettre aux appels MCP d’accomplir les tâches humaines. Nécessite le rôle Opérateur ou Développeur.',
+  'Let MCP calls complete human tasks, release held steps, and set step status. Needs the Operator or Developer role.':
+    'Permettre aux appels MCP d’accomplir les tâches humaines, de libérer les étapes retenues et de modifier le statut des étapes. Nécessite le rôle Opérateur ou Développeur.',
   On: 'Activé',
   'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.':
     'Ces réglages sont définis par cloud.remote_access et cloud.remote_approvals dans la configuration du serveur. Modifiez-les à cet endroit, puis redémarrez Dagu.',
@@ -3447,6 +3494,29 @@ export const baseFrench = {
   'Update available: v{current} → {latest} {guideLink} · {updateNow}':
     'Mise à jour disponible\u00a0: v{current} → {latest} {guideLink} · {updateNow}',
   'Update now': 'Mettre à jour maintenant',
+  'Checking for updates…': 'Recherche de mises à jour…',
+  'Downloading Dagu Desktop {version}':
+    'Téléchargement de Dagu Desktop {version}',
+  'Download progress': 'Progression du téléchargement',
+  'Dagu Desktop {version} is ready': 'Dagu Desktop {version} est prêt',
+  'Restart to update. Runs in progress keep running.':
+    'Redémarrez pour installer la mise à jour. Les exécutions en cours continuent.',
+  'Restart to update': 'Redémarrer et mettre à jour',
+  Later: 'Plus tard',
+  "What's new": 'Nouveautés',
+  'Discard and restart': 'Abandonner et redémarrer',
+  'This page has unsaved changes. The restart discards them.':
+    'Cette page contient des modifications non enregistrées. Le redémarrage les abandonne.',
+  'Installing Dagu Desktop {version}…':
+    'Installation de Dagu Desktop {version}…',
+  'Dagu Desktop restarts by itself when it is done.':
+    'Dagu Desktop redémarre ensuite automatiquement.',
+  'Dagu Desktop is up to date': 'Dagu Desktop est à jour',
+  'Version {version}': 'Version {version}',
+  'Dagu Desktop was not updated': 'Dagu Desktop n’a pas été mis à jour',
+  'Dagu Desktop was updated to {version}':
+    'Dagu Desktop a été mis à jour vers la version {version}',
+  Hide: 'Masquer',
   'The update did not start: {error}':
     'La mise à jour n’a pas démarré\u00a0: {error}',
   'Update Dagu': 'Mettre à jour Dagu',

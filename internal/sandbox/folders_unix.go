@@ -25,17 +25,21 @@ import (
 
 // The list in the folder of the sandboxes of a host:
 //
-//	shared/<device>-<inode>   the entry of a folder by its identity
-//	shared/p-<hash>           the entry of the same folder by its path
-//	shared.lock               held while a folder is added or the list is
-//	                          swept, and shared while entries are read; it
-//	                          holds the count of the entries
+//	shared/<device>-<inode>-<birth>   the entry of a folder by its identity
+//	shared/p-<hash>                   the entry of the same folder by its
+//	                                  path
+//	shared.lock                       held while a folder is added or the
+//	                                  list is swept, and shared while entries
+//	                                  are read; it holds the count of the
+//	                                  entries
 //
 // Both entries of a folder hold its path, with the links resolved, and the
 // mount point at or above it. The identity finds the folder at whatever
-// path, as below a bind mount or a renamed folder. But a volume that is
-// mounted again, as after a reboot, can have another device number, and some
-// file systems then number their files anew. The path finds the folder then.
+// path, as below a bind mount or a renamed folder. Its time of birth tells it
+// from a later folder, since many file systems give the inode number of a
+// deleted folder to a new one. But a volume that is mounted again, as after a
+// reboot, can have another device number, and some file systems then number
+// their files anew. The path finds the folder then.
 //
 // An entry appears whole, by a rename, before Dagu shares its folder. A
 // lookup of a link takes no lock: it asks only whether an entry of a folder
@@ -63,16 +67,17 @@ type listCount struct {
 	SweepAt int `json:"sweepAt"`
 }
 
-// fileID names a file of the host while it exists.
-type fileID struct{ dev, ino uint64 }
-
-func idOf(st *unix.Stat_t) fileID {
-	return fileID{dev: devOf(st), ino: st.Ino}
+// fileID names a file of the host. born, the time at which the file was made
+// in nanoseconds, tells it from a deleted file that had its inode number. It
+// is 0 where the system does not tell or no file gets the number of another.
+type fileID struct {
+	dev, ino uint64
+	born     int64
 }
 
 // String returns the name of the entry of the folder id.
 func (id fileID) String() string {
-	return strconv.FormatUint(id.dev, 16) + "-" + strconv.FormatUint(id.ino, 16)
+	return strconv.FormatUint(id.dev, 16) + "-" + strconv.FormatUint(id.ino, 16) + "-" + strconv.FormatInt(id.born, 16)
 }
 
 // pathEntry returns the name of the entry of the folder at path.
@@ -97,13 +102,13 @@ func (f Folders) Share(path string) (*os.File, error) {
 		_ = unix.Close(fd)
 		return nil, err
 	}
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
+	id, isDir, err := identify(fd)
+	if err != nil {
 		_ = unix.Close(fd)
 		return nil, &os.PathError{Op: "stat", Path: path, Err: err}
 	}
-	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
-		if err := f.add(idOf(&st), resolved); err != nil {
+	if isDir {
+		if err := f.add(id, resolved); err != nil {
 			_ = unix.Close(fd)
 			return nil, fmt.Errorf("add %s to the folders that Dagu shared with a sandbox: %w", path, err)
 		}
@@ -159,13 +164,11 @@ func (f Folders) MkdirAllIn(dir, name string, perm os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	var st unix.Stat_t
-	err = unix.Fstat(fd, &st)
+	strict, _, err := identify(fd)
 	_ = unix.Close(fd)
 	if err != nil {
 		return &os.PathError{Op: "stat", Path: dir, Err: err}
 	}
-	strict := idOf(&st)
 	fd, _, err = f.open(filepath.Join(dir, name), openOptions{folder: true, mkdir: true, perm: uint32(perm.Perm()), strict: &strict})
 	if err != nil {
 		return err
@@ -188,17 +191,53 @@ type openOptions struct {
 	strict *fileID
 }
 
+// SharedFolder returns the innermost folder of the list that is the file
+// or folder at path, an absolute path, or holds it, with its links
+// resolved, or "" when none does. A program of a sandbox that got that
+// folder, or one that holds it, can have written at path. It follows the
+// symbolic links on the path, its last name too, under the rule of
+// OpenFile.
+func (f Folders) SharedFolder(path string) (string, error) {
+	w := f.walker(nil)
+	defer w.close()
+	fd, resolved, err := w.walk(path, openOptions{flag: shareFlags})
+	if err != nil {
+		return "", err
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		_ = unix.Close(fd)
+		return "", &os.PathError{Op: "stat", Path: path, Err: err}
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+		w.folders = append(w.folders, folder{fd: fd, path: resolved})
+	} else {
+		_ = unix.Close(fd)
+	}
+	for _, d := range slices.Backward(w.folders) {
+		shared, _, err := w.listed(d)
+		if err != nil {
+			return "", err
+		}
+		if shared {
+			return d.path, nil
+		}
+	}
+	return "", nil
+}
+
 // open opens path, as the kernel resolves it, and returns the descriptor
 // of its last name and the path with its links resolved.
 func (f Folders) open(path string, o openOptions) (int, string, error) {
-	if !filepath.IsAbs(path) {
-		return -1, "", fmt.Errorf("%s is not an absolute path", path)
-	}
-	l := &list{dir: filepath.Join(f.dir, sharedDir), fd: -1}
-	defer l.close()
-	w := &walker{list: l, strict: o.strict}
+	w := f.walker(o.strict)
 	defer w.close()
 	return w.walk(path, o)
+}
+
+// walker returns a walker that looks folders up in the list of f, with the
+// strict folder strict, or nil.
+func (f Folders) walker(strict *fileID) *walker {
+	return &walker{list: &list{dir: filepath.Join(f.dir, sharedDir), fd: -1}, strict: strict}
 }
 
 // walker walks a path one name at a time from the root folder, by the
@@ -220,6 +259,7 @@ func (w *walker) close() {
 	for _, d := range w.folders {
 		_ = unix.Close(d.fd)
 	}
+	w.list.close()
 }
 
 // up leaves the folders above the first n.
@@ -236,6 +276,9 @@ func (w *walker) up(n int) {
 // walk reached, as the kernel does, so that .. in a link applies after the
 // links before it.
 func (w *walker) walk(path string, o openOptions) (int, string, error) {
+	if !filepath.IsAbs(path) {
+		return -1, "", fmt.Errorf("%s is not an absolute path", path)
+	}
 	root, err := unix.Open("/", dirFlags|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return -1, "", &os.PathError{Op: "open", Path: "/", Err: err}
@@ -314,16 +357,7 @@ func (w *walker) checkLink(name string) (string, error) {
 		return "", &os.PathError{Op: "readlink", Path: link, Err: err}
 	}
 	for _, d := range slices.Backward(w.folders) {
-		var st unix.Stat_t
-		if err := unix.Fstat(d.fd, &st); err != nil {
-			return "", &os.PathError{Op: "stat", Path: d.path, Err: err}
-		}
-		path, err := pathOf(d.fd, d.path)
-		if err != nil {
-			return "", err
-		}
-		id := idOf(&st)
-		shared, err := w.list.has(id.String(), pathEntry(path))
+		shared, id, err := w.listed(d)
 		if err != nil {
 			return "", err
 		}
@@ -332,6 +366,21 @@ func (w *walker) checkLink(name string) (string, error) {
 		}
 	}
 	return target, nil
+}
+
+// listed tells whether the folder d of the walk is a folder of the list,
+// and returns its identity.
+func (w *walker) listed(d folder) (bool, fileID, error) {
+	id, _, err := identify(d.fd)
+	if err != nil {
+		return false, fileID{}, &os.PathError{Op: "stat", Path: d.path, Err: err}
+	}
+	path, err := pathOf(d.fd, d.path)
+	if err != nil {
+		return false, fileID{}, err
+	}
+	shared, err := w.list.has(id.String(), pathEntry(path))
+	return shared, id, err
 }
 
 // LinkError tells that a path passes through a symbolic link that Dagu does
@@ -582,17 +631,16 @@ func present(entry string) bool {
 	}
 	path, mount, _ := strings.Cut(string(data), "\x00")
 	byPath := filepath.Base(entry) == pathEntry(path)
-	var st unix.Stat_t
-	err = unix.Stat(path, &st)
+	id, isDir, err := identifyPath(path)
 	switch {
 	case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR):
 		return byPath && !isMountPoint(mount)
 	case err != nil:
 		return true
 	case byPath:
-		return st.Mode&unix.S_IFMT == unix.S_IFDIR
+		return isDir
 	default:
-		return filepath.Base(entry) == idOf(&st).String()
+		return filepath.Base(entry) == id.String()
 	}
 }
 

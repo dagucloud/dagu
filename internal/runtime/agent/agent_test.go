@@ -283,6 +283,7 @@ func TestStopCleanupDeadline(t *testing.T) {
 			go dagAgent.Signal(th.Context, os.Interrupt)
 			select {
 			case <-done:
+			// Far less than the 30 seconds that the steps pause.
 			case <-time.After(5 * time.Second):
 				t.Fatal("run exceeded its cleanup deadline")
 			}
@@ -1214,11 +1215,13 @@ func TestAgent_Run(t *testing.T) {
 		require.NoError(t, err)
 		dag.AssertLatestStatus(t, ir.Waiting)
 	})
-	// Sandboxes do not run on workers yet, so a worker fails such a run
-	// before its first step.
-	t.Run("SandboxedStepRejectedOnRemoteWorker", func(t *testing.T) {
+	// A worker gives the namespace of a run, which its coordinator names, to
+	// the sandboxes of the run. Without one, as from a coordinator of an older
+	// release, a sandboxed step fails before its command, which never runs on
+	// the host, and the steps on the host run.
+	t.Run("SandboxedStepWithoutNamespaceOnRemoteWorker", func(t *testing.T) {
 		t.Parallel()
-		th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.SandboxEnabled = true }))
+		th := test.Setup(t)
 		dag := th.DAG(t, `type: chain
 steps:
   - id: host
@@ -1229,13 +1232,15 @@ steps:
 `)
 		dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{WorkerID: "worker-1"}))
 
-		err := dagAgent.Run(th.Context)
-		require.ErrorContains(t, err, "a worker does not run a DAG run with a sandboxed step yet")
+		dagAgent.RunError(t)
 		status := dagAgent.Status(th.Context)
-		require.Equal(t, ir.Failed, status.Status)
-		for _, node := range status.Nodes {
-			require.Equal(t, ir.NodeNotStarted, node.Status, node.Step.Name)
-		}
+		require.Len(t, status.Nodes, 2)
+		host, boxed := status.Nodes[0], status.Nodes[1]
+		require.Equal(t, ir.NodeSucceeded, host.Status)
+		require.Equal(t, ir.NodeFailed, boxed.Status)
+		require.Contains(t, boxed.Error, "on the host of the worker worker-1: the coordinator did not name the namespace of this run")
+		require.NotNil(t, boxed.Sandbox)
+		require.Empty(t, boxed.Sandbox.Digest, "no sandbox opened")
 	})
 	t.Run("HumanTaskRejectedInSubDAG", func(t *testing.T) {
 		t.Parallel()
@@ -1333,7 +1338,7 @@ steps:
 			_ = os.WriteFile(releaseFile, []byte("cleanup"), 0600)
 			select {
 			case <-runErr:
-			case <-time.After(5 * time.Second):
+			case <-time.After(agentRunCompletionTimeout()):
 				dagAgent.Abort()
 			}
 		})
@@ -1359,7 +1364,7 @@ steps:
 		case err := <-runErr:
 			runDone = true
 			require.NoError(t, err, "failed to run agent")
-		case <-time.After(5 * time.Second):
+		case <-time.After(agentRunCompletionTimeout()):
 			require.Fail(t, "DAG did not finish after release")
 		}
 

@@ -134,7 +134,10 @@ type API struct {
 	identity             *identity.Publisher
 	identityUploader     *cloudidentity.Uploader
 	identityProber       *probe.Prober
-	sandboxes            SandboxHost // nil while the server serves no sandboxes
+	sandboxes            ServerSandboxHost // nil while the server serves no sandboxes
+	workerSandboxes      WorkerSandboxes   // nil without the sandboxes of workers
+	sandboxEndWait       time.Duration     // how long a stop or a deletion waits for the end
+	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
 	staticMCP            *toolcatalog.StaticMCPLister // opens Try it calls of static mcp connections
@@ -720,6 +723,12 @@ func New(
 		defaultExecMode:     cfg.DefaultExecMode,
 		leaseStaleThreshold: dagrun.DefaultStaleLeaseThreshold,
 		runSortDAGLimit:     maxRunSortDAGs,
+		sandboxEndWait:      sandboxEndWait,
+	}
+	if cc != nil {
+		a.dagRunMgr = drm.WithWorkerBell(func(ctx context.Context, run *ir.DAGRunStatus, op string) error {
+			return coordinator.RingRun(ctx, cc, run, op)
+		})
 	}
 	// Child commands address the namespace whose runs drm handles.
 	if name := drm.Namespace(); name != "" {
@@ -798,8 +807,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 
 	r.Group(func(r chi.Router) {
 		r.Use(a.restAuditSeedMiddleware())
-		r.Use(frontendauth.ClientIPMiddleware())
-		r.Use(frontendauth.LoginRateLimitMiddleware(loginPath))
+		r.Use(frontendauth.LoginRateLimitMiddleware(loginPath, a.tunnelLoginLimit()))
 		r.Use(stepLogDownloadFormAuth(mountedAPIPath))
 		r.Use(frontendauth.Middleware(authOptions))
 		r.Use(a.externalIdentityMiddleware(frontendauth.PublicPathMatcher(authOptions)))
@@ -1183,6 +1191,20 @@ func (a *API) createValidatorMiddleware(swagger *openapi3.T) func(http.Handler) 
 			ErrorHandlerWithOpts: writeValidationError,
 		},
 	)
+}
+
+// tunnelLoginLimit returns the limit of tunnel.rate_limiting on the failed
+// sign-ins of each client of the tunnel, or nil while it is off.
+func (a *API) tunnelLoginLimit() *frontendauth.LoginLimit {
+	rl := a.config.Tunnel.RateLimiting
+	if !a.config.Tunnel.Enabled || !rl.Enabled {
+		return nil
+	}
+	return &frontendauth.LoginLimit{
+		Attempts: rl.LoginAttempts,
+		Window:   time.Duration(rl.WindowSeconds) * time.Second,
+		Block:    time.Duration(rl.BlockDurationSeconds) * time.Second,
+	}
 }
 
 func (a *API) buildAuthOptions(mountedAPIPath string) (frontendauth.Options, error) {
