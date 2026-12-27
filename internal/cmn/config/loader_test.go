@@ -1749,12 +1749,12 @@ paths:
 		assert.Equal(t, ExplicitPaths{}, cfg.Paths.Explicit)
 	})
 
-	t.Run("EventStoreEnvironment", func(t *testing.T) {
-		for _, name := range []string{"DAGU_EVENT_STORE_DIR", "DAGU__EVENT_STORE_DIR"} {
+	for _, name := range []string{"DAGU_EVENT_STORE_DIR", "DAGU__EVENT_STORE_DIR"} {
+		t.Run(name, func(t *testing.T) {
 			cfg := loadWithEnv(t, "# empty", map[string]string{name: "/env/events"})
-			assert.Equal(t, ExplicitPaths{EventStoreDir: true}, cfg.Paths.Explicit, name)
-		}
-	})
+			assert.Equal(t, ExplicitPaths{EventStoreDir: true}, cfg.Paths.Explicit)
+		})
+	}
 }
 
 func TestLoad_WikiDirectoryCompatibility(t *testing.T) {
