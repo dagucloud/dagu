@@ -1846,8 +1846,10 @@ maybe_enable_linux_linger() {
         return 0
     fi
     if prompt_yes_no "Keep the Dagu background service running even after you log out?" "yes"; then
-        if command -v sudo >/dev/null 2>&1; then
-            sudo loginctl enable-linger "${INSTALL_OWNER}" >/dev/null 2>&1 || ui_warn "Could not enable linger automatically."
+        # systemd lets users set this for themselves, but not on every host.
+        if ! loginctl --no-ask-password enable-linger "${INSTALL_OWNER}" >/dev/null 2>&1 &&
+            ! sudo loginctl enable-linger "${INSTALL_OWNER}" >/dev/null 2>&1; then
+            ui_warn "Could not keep the service running after logout. Run as root: loginctl enable-linger ${INSTALL_OWNER}"
         fi
     fi
 }
