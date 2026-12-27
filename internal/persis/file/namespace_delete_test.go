@@ -304,7 +304,7 @@ func TestDeleteNamespaceFinishesPartialRemoval(t *testing.T) {
 
 // TestDeleteNamespaceRemovesLinkedState: a delete of a migrated namespace
 // removes the state that a link migration made leads to: a state root of
-// the namespace linked to .namespaces/<name> in the default namespace's same
+// the namespace linked to namespaces/<name> in the default namespace's same
 // root. A link anywhere else, as to a backup laid out alike, is removed
 // alone. A protected path in that state, or a record there that cannot be
 // read, refuses the delete, and a namespace not made by migration follows no
@@ -330,14 +330,14 @@ func TestDeleteNamespaceRemovesLinkedState(t *testing.T) {
 			t.Skipf("symbolic links are not available: %v", err)
 		}
 	}
-	weatherLogs := filepath.Join(defaultLogs, ".namespaces", "weather")
+	weatherLogs := filepath.Join(defaultLogs, "namespaces", "weather")
 	writeFile(t, filepath.Join(weatherLogs, "run.log"))
 	link(t, "weather", weatherLogs)
 	_, err = f.delete("weather", persisfile.DeleteNamespaceOptions{})
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(weatherLogs, "run.log"), "a namespace not made by migration")
 
-	backup := filepath.Join(t.TempDir(), ".namespaces", "ops")
+	backup := filepath.Join(t.TempDir(), "namespaces", "ops")
 	writeFile(t, filepath.Join(backup, "run.log"))
 	link(t, "ops", backup)
 	_, err = f.delete("ops", persisfile.DeleteNamespaceOptions{})
@@ -346,7 +346,7 @@ func TestDeleteNamespaceRemovesLinkedState(t *testing.T) {
 
 	_, err = persisfile.CreateNamespace(ctx, f.cfg, f.registry, namespace.CreateInput{Name: "ops", MigratedFrom: "ops"})
 	require.NoError(t, err)
-	logs := filepath.Join(defaultLogs, ".namespaces", "ops")
+	logs := filepath.Join(defaultLogs, "namespaces", "ops")
 	writeFile(t, filepath.Join(logs, "forecast", "run.log"))
 	link(t, "ops", logs)
 
@@ -364,9 +364,9 @@ func TestDeleteNamespaceRemovesLinkedState(t *testing.T) {
 	require.NoError(t, err)
 	assert.NoDirExists(t, logs)
 
-	// The default namespace's logs that are themselves .namespaces/default
+	// The default namespace's logs that are themselves namespaces/default
 	// on a disk have each namespace's beside them.
-	disk := filepath.Join(t.TempDir(), ".namespaces")
+	disk := filepath.Join(t.TempDir(), "namespaces")
 	require.NoError(t, os.MkdirAll(filepath.Join(disk, "default"), 0o750))
 	require.NoError(t, os.RemoveAll(defaults.LogDir))
 	if err := os.Symlink(filepath.Join(disk, "default"), defaults.LogDir); err != nil {

@@ -98,7 +98,7 @@ func TestKeepPathsOutside(t *testing.T) {
 // one, and a path already under it stays where it is.
 func TestResolveSetApart(t *testing.T) {
 	logRoot := t.TempDir()
-	namespace := runpath.Dirs{Log: filepath.Join(logRoot, ".namespaces", "weather")}
+	namespace := runpath.Dirs{Log: filepath.Join(logRoot, "namespaces", "weather")}
 	m := runpath.New(namespace, runpath.Dirs{Log: logRoot}, true)
 
 	inNamespace := filepath.Join(namespace.Log, "etl", "dag-run_1.log")

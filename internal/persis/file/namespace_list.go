@@ -63,7 +63,7 @@ func (s *ServerStores) NamespaceState(ctx context.Context, p namespace.Namespace
 }
 
 // UnattachedStateDirs returns the state directories that record a namespace
-// registry lacks: those in <data_dir>/namespaces/ and in each .namespaces/
+// registry lacks: those in <data_dir>/namespaces/ and in each namespaces/
 // folder of a path set apart. A state directory is never attached to a
 // namespace by its name.
 func (s *ServerStores) UnattachedStateDirs(ctx context.Context, registry namespace.Registry) ([]UnattachedStateDir, error) {

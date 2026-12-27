@@ -298,6 +298,22 @@ func TestCheckNamespacePaths(t *testing.T) {
 				"Set each DAG directory above to a separate directory outside state, including any left at its default.")
 	})
 
+	// A path set apart that is paths.data_dir would share namespaces/ with it.
+	// Unset, the same value is only a v2 default and causes no error.
+	t.Run("RefusesSetApartDataDir", func(t *testing.T) {
+		t.Parallel()
+		cfg := namespacesTestConfig(t)
+		cfg.Paths.LogDir = cfg.Paths.DataDir
+		require.NoError(t, cfg.CheckNamespacePaths())
+
+		cfg.Paths.Explicit.LogDir = true
+		desc := overlap("paths.log_dir", cfg.Paths.LogDir, "is", "paths.data_dir", "")
+		assert.EqualError(t, cfg.CheckNamespacePaths(),
+			"a path that holds logs, artifacts, or runs must not be paths.data_dir:\n  "+desc+
+				"\nSet each to a directory of its own, and move the DAG folders it holds there.")
+		assert.Equal(t, []string{desc}, cfg.PathOverlaps())
+	})
+
 	// An install that keeps paths.data_dir at its Dagu home meets the
 	// overlap at the default paths.namespaces_dir, and the fix names it alone.
 	t.Run("NamesNamespacesDirFix", func(t *testing.T) {

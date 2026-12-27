@@ -605,10 +605,10 @@ with its runs, settings and grants:
 | Folder | Holds |
 | --- | --- |
 | `<data_dir>/namespaces/<name>/` | The data of the namespace, such as its runs, logs, artifacts and settings |
-| `.namespaces/<name>/` in a folder of your own | One kind of data of the namespace, when you set `paths.log_dir`, `paths.artifact_dir`, `paths.dag_runs_dir` or `paths.dag_run_work_dir` |
-| `.namespaces/<name>.library/` in the same folder | The same kind of data, for the runs of library DAGs in the namespace |
+| `namespaces/<name>/` in a folder of your own | One kind of data of the namespace, when you set `paths.log_dir`, `paths.artifact_dir`, `paths.dag_runs_dir` or `paths.dag_run_work_dir` |
+| `namespaces/<name>.library/` in the same folder | The same kind of data, for the runs of library DAGs in the namespace |
 
-With `paths.log_dir: /var/log/dagu`, the logs of `intraday` are in `/var/log/dagu/.namespaces/intraday/`.
+With `paths.log_dir: /var/log/dagu`, the logs of `intraday` are in `/var/log/dagu/namespaces/intraday/`.
 
 All namespaces encrypt their secrets with the key of the server: `DAGU_ENCRYPTION_KEY`, or else the file
 `auth/encryption_key` in `<data_dir>`. A copy of the data of a namespace opens on another server only with the
@@ -625,6 +625,8 @@ A DAG directory must not share a folder with data of Dagu. Dagu refuses to start
 - is the same folder as another of the three
 
 Another folder inside `<data_dir>` is allowed, such as `/data/dags`.
+
+Dagu also refuses to start when a folder of your own, such as `paths.log_dir`, is `<data_dir>`.
 
 **Example.** When the Dagu home and `<data_dir>` are the same folder `/data`, the default `<namespaces_dir>`
 is `/data/namespaces`, where Dagu keeps its data. Dagu refuses to start until you set another folder:
@@ -858,6 +860,10 @@ migration waits for: a run, a v2 process or free space. Every other request gets
 
 The migration also creates the empty DAG directory of each new namespace. When it cannot, such as below a
 read-only folder, it logs a warning and goes on. The DAGs still run from their files.
+
+**A DAG named `namespaces`.** In a folder of your own, such as `paths.log_dir`, v2 kept the data of such a DAG
+in `namespaces/`, where the data of the namespaces now goes. The migration moves the data of the DAG into
+`namespaces/default/namespaces/` in the same folder.
 
 **The same name in several namespaces.** v2 kept the data of a DAG by its name. When DAGs of several
 namespaces have the same name, or their files do, the data goes here:

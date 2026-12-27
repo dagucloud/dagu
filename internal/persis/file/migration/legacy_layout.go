@@ -27,7 +27,7 @@ import (
 //	<data_dir>/projects/                  -> namespaces/
 //	<data_dir>/projects/*/project.json    -> namespace.json
 //	<data_dir>/projects-removing/         -> namespaces-removing/
-//	<root>/.projects/                     -> .namespaces/, for each path set apart
+//	<root>/.projects/                     -> namespaces/, for each path set apart
 //
 // The registry is renamed last: while it keeps its old name, the layout is
 // the old one, and a migration killed partway renames the rest. The locks of
