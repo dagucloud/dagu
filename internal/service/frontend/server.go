@@ -1113,9 +1113,10 @@ func (u *updateChecker) UpdateStatus() UpdateStatus {
 		if cache := upgrade.GetCachedUpdateInfo(u.store); cache != nil {
 			status.UpdateAvailable = cache.UpdateAvailable
 			status.LatestVersion = cache.LatestVersion
+			// A new major version is installed on the host alone.
+			status.WebUpgradeAvailable = u.webUpgrade && cache.UpdateAvailable && !cache.MajorUpgrade() && !status.RestartRequired
 		}
 	}
-	status.WebUpgradeAvailable = u.webUpgrade && status.UpdateAvailable && !status.RestartRequired
 	// The service is read only once a restart is due or offered, so the
 	// notice reflects changes made to it since, such as keeping runs.
 	if status.RestartRequired || status.WebUpgradeAvailable {
