@@ -698,8 +698,10 @@ token to a server it has not identified through the OS.
   asking.
 - **Readiness:** Dagu is ready when the expected instance answers. The
   window loads the UI only once the socket also accepts the desktop user,
-  and shows the splash page until then. The scheduler reports `standby`
-  while waiting for its lock, `starting` while initializing, and `active`.
+  and shows the splash page until then. A loaded page goes back to the
+  splash page while the service restarts, unless it holds unsaved edits.
+  The scheduler reports `standby` while waiting for its lock, `starting`
+  while initializing, and `active`.
 
 ### Coordinator
 

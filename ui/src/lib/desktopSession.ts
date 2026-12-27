@@ -152,12 +152,17 @@ declare global {
 
 const GENERATION_HEADER = 'Dagu-Desktop-Generation';
 const ME_TIMEOUT_MS = 10_000;
+/** The route of the app that tells whether Dagu answers, or starts. */
+const STARTUP_ROUTE = '/.dagu-desktop/startup';
+/** The status of the app's answer to a request that does not reach Dagu. */
+const DAGU_UNREACHABLE = 502;
 
 /** The API URL of the session, once it starts. */
 let sessionAPIURL: string | null = null;
 let pinnedGeneration: string | null = null;
 let sessionChanged = false;
 let checkingGeneration = false;
+let checkingStartup = false;
 const sessionChangeListeners = new Set<() => void>();
 
 /** Returns the bridge of a desktop session, or undefined outside one. */
@@ -247,16 +252,19 @@ export function desktopSessionHeaders(): Record<string, string> {
 
 /**
  * Marks the session changed when response refuses a request of an older
- * generation, and then reloads the page unless it holds unsaved edits. It
- * has no effect outside a desktop session.
+ * generation, and then reloads the page unless it holds unsaved edits. A
+ * response that did not reach Dagu makes the page wait while Dagu starts.
+ * It has no effect outside a desktop session.
  */
 export function noteDesktopResponse(response: Response): void {
-  if (
-    response.status !== 401 ||
-    response.bodyUsed ||
-    sessionChanged ||
-    !isDesktopSession()
-  ) {
+  if (sessionChanged || !isDesktopSession()) {
+    return;
+  }
+  if (response.status === DAGU_UNREACHABLE) {
+    waitForDagu();
+    return;
+  }
+  if (response.status !== 401 || response.bodyUsed) {
     return;
   }
   void response
@@ -270,6 +278,28 @@ export function noteDesktopResponse(response: Response): void {
       },
       () => undefined
     );
+}
+
+/**
+ * Reloads the page while Dagu starts, unless it holds unsaved edits. The app
+ * answers with its splash, which returns to the page once Dagu is ready.
+ */
+function waitForDagu(): void {
+  if (checkingStartup) {
+    return;
+  }
+  checkingStartup = true;
+  fetch(STARTUP_ROUTE, { cache: 'no-store' })
+    .then((response) => response.json())
+    .then((state: { stage?: unknown } | null) => {
+      if (state?.stage && !hasUnsavedEdits()) {
+        window.location.reload();
+      }
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      checkingStartup = false;
+    });
 }
 
 function markSessionChanged(): void {
