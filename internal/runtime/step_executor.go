@@ -203,6 +203,10 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 
 	e.captureExecutorSideChannels(cmd, node)
 	if outputErr := captureStepOutputs(ctx, cmd, node, err == nil); outputErr != nil {
+		if keeper, ok := cmd.(executor.TurnKeeper); ok && err == nil {
+			outputErr = keeper.KeptTurnFailure(outputErr)
+			node.SetError(outputErr)
+		}
 		// The attempt fails, so it publishes nothing, including the outputs
 		// its action published before it failed.
 		node.clearOutputsValue()

@@ -140,6 +140,16 @@ func (e *harnessExecutor) initFailure(ctx context.Context, prompt string, err er
 	return e.chatFailure(turn, false, err)
 }
 
+// KeptTurnFailure returns err, a failure after the turn was kept, as the
+// step takes it: the agent has seen the prompt, so no retry sends it again,
+// and a chat waits for the person.
+func (e *harnessExecutor) KeptTurnFailure(err error) error {
+	if !e.turnKept {
+		return err
+	}
+	return executor.ChatWaits(executor.Unsettled(err))
+}
+
 // messageID identifies the message of a turn by a hash that holds none of
 // its content, and is "" for a turn without one. A retry or a resume
 // delivers the same message again, with the same sender and time.
@@ -210,6 +220,7 @@ func (c *acpChat) end(ctx context.Context, e *harnessExecutor, reply string, err
 		*err = errors.Join(*err, keepErr)
 	} else {
 		c.turn.ended = true
+		e.turnKept = succeeded
 	}
 	if *err != nil {
 		*err = e.chatFailure(c.turn, true, *err)

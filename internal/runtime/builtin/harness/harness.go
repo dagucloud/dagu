@@ -92,7 +92,9 @@ type containerRunResult struct {
 }
 
 type harnessExecutor struct {
-	mu                     sync.Mutex
+	mu sync.Mutex
+	// turnKept tells that the successful turn of a conversation was kept.
+	turnKept               bool
 	process                stepprocess.Process
 	skillCancel            context.CancelFunc
 	gatewayCancel          context.CancelFunc

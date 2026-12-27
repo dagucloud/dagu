@@ -25,3 +25,12 @@ func IsChatWaits(err error) bool {
 	_, ok := errors.AsType[chatWaitsError](err)
 	return ok
 }
+
+// TurnKeeper is implemented by an executor that keeps the turn of a
+// conversation before the runner has captured its outputs.
+type TurnKeeper interface {
+	// KeptTurnFailure returns err, a failure of the step after its turn was
+	// kept, as the step takes it. The agent has seen the prompt, so the step
+	// is not run again by itself.
+	KeptTurnFailure(err error) error
+}

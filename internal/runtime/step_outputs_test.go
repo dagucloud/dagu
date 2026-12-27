@@ -28,6 +28,7 @@ import (
 
 type declaredOutputExecutor struct {
 	run    func(context.Context, *declaredOutputExecutor) error
+	kept   bool
 	stdout io.Writer
 	stderr io.Writer
 }
@@ -35,6 +36,12 @@ type declaredOutputExecutor struct {
 func (e *declaredOutputExecutor) SetStdout(out io.Writer) { e.stdout = out }
 func (e *declaredOutputExecutor) SetStderr(out io.Writer) { e.stderr = out }
 func (e *declaredOutputExecutor) Kill(os.Signal) error    { return nil }
+func (e *declaredOutputExecutor) KeptTurnFailure(err error) error {
+	if !e.kept {
+		return err
+	}
+	return runtimeexec.ChatWaits(runtimeexec.Unsettled(err))
+}
 func (e *declaredOutputExecutor) Run(ctx context.Context) error {
 	if e.run == nil {
 		return nil
@@ -196,6 +203,23 @@ func TestStepExecutorFailsOnUndeclaredStepOutputWrite(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), `undeclared step output "unexpected"`)
 	require.Nil(t, node.State().StepOutputsValue)
+}
+
+// An executor whose turn was kept, as one of an agent conversation, is not
+// run again when the capture of its outputs fails, whatever the retry policy.
+func TestStepExecutorKeptTurnOutputFailureIsNotRetried(t *testing.T) {
+	executorType := registerDeclaredOutputExecutor(t, func(ctx context.Context, e *declaredOutputExecutor) error {
+		e.kept = true
+		return os.WriteFile(outputFilePathFromContext(t, ctx), []byte("unexpected=value\n"), 0o600)
+	})
+
+	node := newDeclaredOutputNode(t, executorType, nil)
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log")
+
+	err := runtime.NewStepExecutor().Execute(ctx, node)
+	require.ErrorContains(t, err, `undeclared step output "unexpected"`)
+	assert.True(t, runtimeexec.IsUnsettled(err))
+	assert.True(t, runtimeexec.IsChatWaits(err))
 }
 
 func TestStepExecutorFailsOnInvalidJSONStepOutput(t *testing.T) {

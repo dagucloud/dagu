@@ -6,6 +6,7 @@ package harness
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,6 +38,8 @@ type acpChatFixture struct {
 	expireOnPrompt bool
 	// stopOnPrompt stops the step gracefully once the agent got the prompt.
 	stopOnPrompt bool
+	// last is the executor of the last turn.
+	last *harnessExecutor
 }
 
 // plainConversations is a store without the session of an agent.
@@ -96,6 +99,7 @@ func (f *acpChatFixture) turn(mode, message string, chat bool) (string, error) {
 			_ = exec.(*harnessExecutor).Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM))
 		}()
 	}
+	f.last = exec.(*harnessExecutor)
 	err = exec.Run(runCtx)
 	assert.NotContains(f.t, stderr.String()+errText(err), "test-session", "a session ID is shown")
 	return out.String(), err
@@ -466,4 +470,22 @@ func TestACPChatLaterInitFailureWaits(t *testing.T) {
 	require.ErrorContains(t, err, "unsupported protocol version")
 	assert.True(t, executor.IsChatWaits(err))
 	assert.Nil(t, f.store.active)
+}
+
+// A failure after the turn was kept, as one of the capture of the outputs,
+// never makes a retry send the prompt again: the step does not retry and a
+// chat waits. A turn that was not kept leaves the failure as it is.
+func TestACPChatKeptTurnFailure(t *testing.T) {
+	f := newACPChat(t)
+	failure := errors.New("output missing")
+
+	_, err := f.turn("echo", "", true)
+	require.NoError(t, err)
+	got := f.last.KeptTurnFailure(failure)
+	assert.True(t, executor.IsUnsettled(got))
+	assert.True(t, executor.IsChatWaits(got))
+
+	_, err = f.turn("noload", "next", true)
+	require.Error(t, err)
+	assert.Equal(t, failure, f.last.KeptTurnFailure(failure))
 }
