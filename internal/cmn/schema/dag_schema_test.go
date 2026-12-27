@@ -4072,6 +4072,32 @@ steps: [{run: "true"}]
 tools: [jqlang/jq@latest#` + digest + `]
 steps: [{run: "true"}]
 `, false},
+		{"zero step policy values", `
+defaults: {repeat_policy: {repeat: while, exit_code: [1], interval_sec: 0, max_interval_sec: 0}}
+steps:
+  - {run: "true", retry_policy: {limit: 0, interval_sec: 0}}
+  - {run: "true", repeat_policy: {repeat: while, exit_code: [1], interval_sec: 0, max_interval_sec: 0}}
+`, true},
+		{"negative step retry limit", `
+steps: [{run: "true", retry_policy: {limit: -1, interval_sec: 1}}]
+`, false},
+		{"negative step retry interval", `
+steps: [{run: "true", retry_policy: {limit: 1, interval_sec: -1}}]
+`, false},
+		{"negative step repeat interval", `
+steps: [{run: "true", repeat_policy: {repeat: while, exit_code: [1], interval_sec: -1}}]
+`, false},
+		{"negative step repeat max interval", `
+steps: [{run: "true", repeat_policy: {repeat: while, exit_code: [1], max_interval_sec: -1}}]
+`, false},
+		{"negative default repeat interval", `
+defaults: {repeat_policy: {repeat: while, exit_code: [1], interval_sec: -1}}
+steps: [{run: "true"}]
+`, false},
+		{"negative default repeat max interval", `
+defaults: {repeat_policy: {repeat: while, exit_code: [1], max_interval_sec: -1}}
+steps: [{run: "true"}]
+`, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

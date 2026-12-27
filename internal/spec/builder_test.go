@@ -987,6 +987,16 @@ steps:
 			wantBackoff:     2.0, // true converts to 2.0
 			wantMaxInterval: 10 * time.Second,
 		},
+		{
+			name: "RetryPolicyZero",
+			yaml: `
+steps:
+  - run: "echo 2"
+    retry_policy:
+      limit: 0
+      interval_sec: 0
+`,
+		},
 	}
 
 	for _, tt := range retryPolicyTests {
@@ -1074,6 +1084,7 @@ steps:
 			errContains: "field 'retry_policy.interval_sec': exceeds the maximum of 9223372036 seconds",
 		},
 		{
+			// The sign is reported before the range.
 			name: "RetryPolicyNegativeIntervalPastMaxDuration",
 			yaml: `
 steps:
@@ -1083,7 +1094,7 @@ steps:
       limit: 3
       interval_sec: -10000000000
 `,
-			errContains: "field 'retry_policy.interval_sec': is below the minimum of -9223372036 seconds",
+			errContains: "field 'retry_policy.interval_sec': interval_sec must be >= 0",
 		},
 		{
 			name: "RetryPolicyMaxIntervalPastMaxDuration",
@@ -1097,6 +1108,67 @@ steps:
       max_interval_sec: 10000000000
 `,
 			errContains: "field 'retry_policy.max_interval_sec': exceeds the maximum of 9223372036 seconds",
+		},
+		{
+			name: "RetryPolicyNegativeLimit",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    retry_policy:
+      limit: -1
+      interval_sec: 1
+`,
+			errContains: "field 'retry_policy.limit': limit must be >= 0",
+		},
+		{
+			name: "RetryPolicyNegativeStringLimit",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    retry_policy:
+      limit: "-1"
+      interval_sec: 1
+`,
+			errContains: "field 'retry_policy.limit': limit must be >= 0",
+		},
+		{
+			name: "RetryPolicyNegativeStringLimitPastMaxInt",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    retry_policy:
+      limit: "-99999999999999999999"
+      interval_sec: 1
+`,
+			errContains: "field 'retry_policy.limit': limit must be >= 0",
+		},
+		{
+			name: "RetryPolicyNegativeStringInterval",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    retry_policy:
+      limit: 3
+      interval_sec: "-1"
+`,
+			errContains: "field 'retry_policy.interval_sec': interval_sec must be >= 0",
+		},
+		{
+			name: "RetryPolicyNegativeMaxInterval",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    retry_policy:
+      limit: 3
+      interval_sec: 1
+      max_interval_sec: -1
+`,
+			errContains: "field 'retry_policy.max_interval_sec': max_interval_sec must be >= 0",
 		},
 	}
 
@@ -1384,6 +1456,21 @@ steps:
 			wantExpected:  "done",
 			wantOnLimit:   "",
 		},
+		{
+			name: "RepeatPolicyZero",
+			yaml: `
+steps:
+  - run: "echo 2"
+    repeat_policy:
+      repeat: while
+      exit_code: [1]
+      limit: 0
+      interval_sec: 0
+      max_interval_sec: 0
+`,
+			wantMode:     ir.RepeatModeWhile,
+			wantExitCode: []int{1},
+		},
 	}
 
 	for _, tt := range repeatPolicyTests {
@@ -1529,6 +1616,76 @@ steps:
       exit_code: [1]
 `,
 			errContains: "backoff must be greater than 1.0",
+		},
+		{
+			// A negative limit used to repeat the step until the run was stopped.
+			name: "RepeatPolicyNegativeLimit",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    repeat_policy:
+      repeat: "while"
+      exit_code: [1]
+      limit: -1
+`,
+			errContains: "field 'repeat_policy.limit': limit must be >= 0",
+		},
+		{
+			name: "RepeatPolicyNegativeStringInterval",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    repeat_policy:
+      repeat: "while"
+      exit_code: [1]
+      interval_sec: "-1"
+`,
+			errContains: "field 'repeat_policy.interval_sec': interval_sec must be >= 0",
+		},
+		{
+			name: "RepeatPolicyNegativeMaxInterval",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    repeat_policy:
+      repeat: "while"
+      exit_code: [1]
+      interval_sec: 1
+      backoff: true
+      max_interval_sec: -1
+`,
+			errContains: "field 'repeat_policy.max_interval_sec': max_interval_sec must be >= 0",
+		},
+		{
+			// A block with no repeat mode is ignored, but its values are still checked.
+			name: "RepeatPolicyNegativeLimitWithoutMode",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    repeat_policy:
+      limit: -1
+`,
+			errContains: "field 'repeat_policy.limit': limit must be >= 0",
+		},
+		{
+			// The sign is reported, not a missing limit.
+			name: "RepeatPolicyNegativeLimitWithOnLimitFail",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    repeat_policy:
+      repeat: "until"
+      condition: "echo done"
+      expected: "done"
+      limit: -1
+      on_limit: "fail"
+`,
+			errContains: "field 'repeat_policy.limit': limit must be >= 0",
 		},
 	}
 

@@ -2911,7 +2911,7 @@ func parseConcreteDAGRetryInt(fieldName string, val any, allowZero bool) (int, s
 		if allowZero {
 			operator = ">= 0"
 		}
-		return 0, "", ir.NewValidationError(fieldName, value, fmt.Errorf("%s must be %s", retryFieldLabel(fieldName), operator))
+		return 0, "", ir.NewValidationError(fieldName, value, fmt.Errorf("%s must be %s", fieldLabel(fieldName), operator))
 	}
 
 	switch v := val.(type) {
@@ -2939,7 +2939,7 @@ func parseConcreteDAGRetryInt(fieldName string, val any, allowZero bool) (int, s
 	case string:
 		parsed, err := strconv.Atoi(v)
 		if err != nil {
-			return 0, "", ir.NewValidationError(fieldName, v, fmt.Errorf("%s must be an integer or numeric string", retryFieldLabel(fieldName)))
+			return 0, "", ir.NewValidationError(fieldName, v, fmt.Errorf("%s must be an integer or numeric string", fieldLabel(fieldName)))
 		}
 		if parsed < 0 || (!allowZero && parsed == 0) {
 			return invalidPositiveValue(v)
@@ -2950,7 +2950,9 @@ func parseConcreteDAGRetryInt(fieldName string, val any, allowZero bool) (int, s
 	}
 }
 
-func retryFieldLabel(fieldName string) string {
+// fieldLabel returns the last segment of a field path, such as limit for
+// retry_policy.limit.
+func fieldLabel(fieldName string) string {
 	if idx := strings.LastIndex(fieldName, "."); idx >= 0 {
 		return fieldName[idx+1:]
 	}
