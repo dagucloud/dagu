@@ -895,7 +895,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	for label, value := range masks {
 		statusSecrets = append(statusSecrets, label+"="+value)
 	}
-	dag, runEnv := a.dag, slices.Concat(resolvedEnv.Env, a.dag.Params)
+	// A variable that the caller of a child run set can hold a secret as well.
+	dag, runEnv := a.dag, slices.Concat(resolvedEnv.Env, a.dag.Params, a.extraEnvs)
+	for _, entry := range a.inheritedEnvs {
+		runEnv = append(runEnv, entry.Key+"="+entry.Value)
+	}
 	for i, value := range selectedSecrets(startupCtx, dag, runEnv, statusSecrets) {
 		label := selectedSecretPrefix + strconv.Itoa(i)
 		masks[label] = value

@@ -87,12 +87,17 @@ func selectedSecrets(ctx context.Context, dag *ir.DAG, env, secrets []string) []
 		grown = false
 		for _, t := range texts {
 			for _, ref := range variableReference.FindAllStringSubmatch(t.text, -1) {
-				name, path := ref[1]+ref[3], ref[2]+ref[4]
+				text, name, path := ref[0], ref[1]+ref[3], ref[2]+ref[4]
+				if name == "env" || name == "params" {
+					// ${env.NAME} and ${params.NAME} have the whole value of NAME.
+					name, path = strings.TrimPrefix(path, "."), ""
+					text = "${" + name + "}"
+				}
 				for _, source := range held[name] {
 					scope := cmnvalue.NewEnvScope(nil, false).WithEntry(name, source, cmnvalue.EnvSourceSecret)
 					value, err := cmnvalue.NewResolver(cmnvalue.StaticScope{}, cmnvalue.RuntimeScope{Env: scope}).
-						String(ctx, ref[0], cmnvalue.DAGEnvCompletionField(name))
-					if err != nil || value == ref[0] {
+						String(ctx, text, cmnvalue.DAGEnvCompletionField(name))
+					if err != nil || value == text {
 						continue
 					}
 					if path != "" && maskable(value) && !slices.Contains(selected, value) {

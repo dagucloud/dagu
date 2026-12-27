@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -153,6 +154,36 @@ steps:
 	response := dag.ReadOutputs(t)["response"]
 	assert.NotContains(t, response, parentValue)
 	assert.Contains(t, response, "*******")
+}
+
+// A child run masks what a path selects from a JSON secret that a variable of
+// its caller holds.
+func TestAgentMasksPathOfCallerEnv(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the steps use a POSIX shell")
+	}
+	const secret, password = `{"password":"caller-pw-xyz789"}`, "caller-pw-xyz789"
+	for name, opts := range map[string]agent.Options{
+		"Passed":    {ExtraEnvs: []string{"CONN=" + secret}},
+		"Inherited": {InheritedEnvs: []cmnvalue.EnvEntry{{Key: "CONN", Value: secret, Source: cmnvalue.EnvSourceDAGEnv}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			opts.ParentSecrets = []string{secret}
+			dag := test.Setup(t).DAG(t, `
+steps:
+  - name: main
+    run: echo "password ${CONN.password}"
+    output: RESPONSE
+`)
+			dag.Agent(test.WithAgentOptions(opts)).RunSuccess(t)
+
+			response := dag.ReadOutputs(t)["response"]
+			assert.NotContains(t, response, password)
+			assert.Contains(t, response, "password *******")
+		})
+	}
 }
 
 // The status that the socket of a running run serves holds no secret value
