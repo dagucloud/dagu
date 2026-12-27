@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -106,6 +107,10 @@ type testCase struct {
 	// host holds the values the run took from the host, set when the run
 	// ends.
 	host hostValues
+	// secrets lists the values that the secrets of the case resolve to, each
+	// as written and as a regular expression quotes it, set when the run
+	// starts. The report masks them.
+	secrets []string
 }
 
 // openCase creates a case directory and the stores rooted in it. The case
@@ -149,6 +154,9 @@ func (c *testCase) run(dag *ir.DAG) (*ir.DAGRunStatus, error) {
 	secrets, err := caseSecrets(dag, c.opts.secrets, c.hasRealSteps())
 	if err != nil {
 		return nil, err
+	}
+	for _, value := range secrets {
+		c.secrets = append(c.secrets, value, regexp.QuoteMeta(value))
 	}
 	trigger, err := caseTrigger(c.opts.trigger)
 	if err != nil {
