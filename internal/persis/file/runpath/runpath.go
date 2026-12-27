@@ -32,15 +32,17 @@ const relativePrefix = "./"
 type Mapper struct {
 	logs      root
 	artifacts root
+	runs      root
 	work      root
 	relative  bool
 }
 
-// Dirs names a log directory, an artifact directory, and the directory of
-// the runs' work directories.
+// Dirs names a log directory, an artifact directory, a run history, and the
+// directory of the runs' work directories.
 type Dirs struct {
 	Log      string
 	Artifact string
+	Runs     string
 	Work     string
 }
 
@@ -61,6 +63,7 @@ func New(namespace, legacy Dirs, relative bool) Mapper {
 	return Mapper{
 		logs:      newRoot(namespace.Log, legacy.Log),
 		artifacts: newRoot(namespace.Artifact, legacy.Artifact),
+		runs:      newRoot(namespace.Runs, legacy.Runs),
 		work:      newRoot(namespace.Work, legacy.Work),
 		relative:  relative,
 	}
@@ -107,9 +110,18 @@ func (m Mapper) ResolveArtifact(path string) string {
 }
 
 // ResolveWorkDir returns the path that a stored working directory names. A
-// record stores a working directory as given, relative to nothing.
+// record stores a working directory as given. Up to v2.13, a run's own one
+// lay in the run history.
 func (m Mapper) ResolveWorkDir(path string) string {
-	return m.work.resolve(path)
+	for _, r := range []root{m.work, m.runs} {
+		if _, ok := within(r.dir, path); ok {
+			return path
+		}
+		if rel, ok := within(r.legacy, path); ok {
+			return filepath.Join(r.dir, rel)
+		}
+	}
+	return path
 }
 
 func (r root) store(path string, relative bool) string {

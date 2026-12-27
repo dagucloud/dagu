@@ -153,9 +153,14 @@ func NamespaceRunStores(cfg *config.Config, namespaces []namespace.Namespace) ([
 func runPaths(cfg *config.Config, p config.NamespacePaths, v2Runs bool) runpath.Mapper {
 	var v2 runpath.Dirs
 	if v2Runs {
-		v2 = runpath.Dirs{Log: cfg.Paths.LogDir, Artifact: cfg.Paths.ArtifactDir, Work: cfg.Paths.DAGRunWorkDir}
+		v2 = runpath.Dirs{
+			Log:      cfg.Paths.LogDir,
+			Artifact: cfg.Paths.ArtifactDir,
+			Runs:     cfg.Paths.DAGRunsDir,
+			Work:     cfg.Paths.DAGRunWorkDir,
+		}
 	}
-	return runpath.New(runpath.Dirs{Log: p.LogDir, Artifact: p.ArtifactDir, Work: p.DAGRunWorkDir}, v2, true)
+	return runpath.New(runpath.Dirs{Log: p.LogDir, Artifact: p.ArtifactDir, Runs: p.DAGRunsDir, Work: p.DAGRunWorkDir}, v2, true)
 }
 
 // v2RunPaths returns how run records in the v2 directories p store the paths
