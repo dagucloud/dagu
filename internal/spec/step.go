@@ -1079,7 +1079,7 @@ func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 // negativePolicyValue returns the error for a negative count or wait in a
 // step's retry or repeat policy.
 func negativePolicyValue(field string, value any) error {
-	return ir.NewValidationError(field, value, fmt.Errorf("%s must be >= 0", retryFieldLabel(field)))
+	return ir.NewValidationError(field, value, fmt.Errorf("%s must be >= 0", fieldLabel(field)))
 }
 
 // isNegativeLiteral reports whether s is written as a negative integer,
@@ -1190,6 +1190,20 @@ func buildStepRepeatPolicy(_ stepBuildContext, s *step) (ir.RepeatPolicy, error)
 	}
 	rp := s.RepeatPolicy
 
+	// A negative value is refused even in a block that sets no repeat mode.
+	for _, field := range []struct {
+		name  string
+		value int
+	}{
+		{"repeat_policy.limit", rp.Limit.Int()},
+		{"repeat_policy.interval_sec", rp.IntervalSec.Int()},
+		{"repeat_policy.max_interval_sec", rp.MaxIntervalSec.Int()},
+	} {
+		if field.value < 0 {
+			return ir.RepeatPolicy{}, negativePolicyValue(field.name, field.value)
+		}
+	}
+
 	// Determine repeat mode from typed RepeatMode field
 	var mode ir.RepeatMode
 	if rp.Repeat.IsSet() {
@@ -1223,20 +1237,6 @@ func buildStepRepeatPolicy(_ stepBuildContext, s *step) (ir.RepeatPolicy, error)
 		}
 	default:
 		return ir.RepeatPolicy{}, fmt.Errorf("repeat_policy.on_limit must be \"fail\" or \"succeed\", got %q", rp.OnLimit)
-	}
-
-	// Negative values are refused before the mode gate for the same reason.
-	for _, field := range []struct {
-		name  string
-		value int
-	}{
-		{"repeat_policy.limit", rp.Limit.Int()},
-		{"repeat_policy.interval_sec", rp.IntervalSec.Int()},
-		{"repeat_policy.max_interval_sec", rp.MaxIntervalSec.Int()},
-	} {
-		if field.value < 0 {
-			return ir.RepeatPolicy{}, negativePolicyValue(field.name, field.value)
-		}
 	}
 
 	// No repeat if mode is not determined

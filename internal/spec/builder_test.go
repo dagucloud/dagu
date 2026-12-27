@@ -1671,6 +1671,22 @@ steps:
 `,
 			errContains: "field 'repeat_policy.limit': limit must be >= 0",
 		},
+		{
+			// The sign is reported, not a missing limit.
+			name: "RepeatPolicyNegativeLimitWithOnLimitFail",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    repeat_policy:
+      repeat: "until"
+      condition: "echo done"
+      expected: "done"
+      limit: -1
+      on_limit: "fail"
+`,
+			errContains: "field 'repeat_policy.limit': limit must be >= 0",
+		},
 	}
 
 	for _, tt := range repeatPolicyErrorTests {
