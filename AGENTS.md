@@ -108,6 +108,15 @@ Review generated diffs with the source change that caused them.
 - Keep comments current and impersonal. Godoc describes caller-visible contracts.
 - Keep Go test names short; explain complex intent in a comment above the test.
 
+## Release lines
+
+- `main` is v3. New features and breaking changes go there.
+- `release/v2.x` is v2. It takes bug and security fixes only.
+- Fix a bug on `main` first, then bring the commit to `release/v2.x` with
+  `git cherry-pick -x`, in a pull request based on that branch. A bug that
+  only v2 has is fixed on `release/v2.x` alone.
+- A push to either branch runs every check its changes cover.
+
 ## Credit
 
 - A change built on another person's pull request, patch, or branch has a
