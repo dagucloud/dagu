@@ -4,7 +4,6 @@
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import React from 'react';
 import { Link } from 'react-router-dom';
@@ -54,7 +53,6 @@ export default function AdministrationPage(): React.ReactElement {
   const { setTitle } = React.useContext(AppBarContext);
   const { t } = useI18n();
   const config = useConfig();
-  const { enabled: namespacesOn } = useNamespaces();
 
   React.useEffect(() => {
     setTitle(t('navigation.administration'));
@@ -64,15 +62,11 @@ export default function AdministrationPage(): React.ReactElement {
     {
       title: t('navigation.access'),
       links: [
-        ...(namespacesOn
-          ? [
-              {
-                to: '/namespaces',
-                label: t('navigation.namespaces'),
-                description: t('administration.namespacesDescription'),
-              },
-            ]
-          : []),
+        {
+          to: '/namespaces',
+          label: t('navigation.namespaces'),
+          description: t('administration.namespacesDescription'),
+        },
         ...(config.authMode === 'builtin'
           ? [
               {

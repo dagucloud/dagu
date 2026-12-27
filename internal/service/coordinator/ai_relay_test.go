@@ -189,16 +189,16 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 		connection.ProtocolOpenAIResponses: {BaseURL: provider.server.URL, Auth: connection.AuthXAPIKey},
 	}
 	for key, endpoints := range map[connection.Key]map[connection.Protocol]connection.ModelEndpoint{
-		{Workspace: namespace.DefaultName, Name: "anthropic-main"}: anthropic,
-		{Workspace: "eng", Name: "elsewhere"}:                      anthropic,
-		{Workspace: namespace.DefaultName, Name: "openai-team"}:    openAI,
-		{Workspace: namespace.DefaultName, Name: "mixed"}: {
+		{Namespace: namespace.DefaultName, Name: "anthropic-main"}: anthropic,
+		{Namespace: "eng", Name: "elsewhere"}:                      anthropic,
+		{Namespace: namespace.DefaultName, Name: "openai-team"}:    openAI,
+		{Namespace: namespace.DefaultName, Name: "mixed"}: {
 			connection.ProtocolAnthropicMessages: anthropic[connection.ProtocolAnthropicMessages],
 			connection.ProtocolOpenAIChat:        openAI[connection.ProtocolOpenAIChat],
 		},
 	} {
 		conn, err := conns.Create(ctx, &connection.Connection{
-			Workspace: key.Workspace, Name: key.Name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+			Namespace: key.Namespace, Name: key.Name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 			Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
 		})
 		require.NoError(t, err)
@@ -216,7 +216,7 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 	})
 	require.NoError(t, err)
 	_, err = conns.Create(ctx, &connection.Connection{
-		Workspace: namespace.DefaultName, Name: "work", Provider: connection.ProviderOAuth2, App: app.ID,
+		Namespace: namespace.DefaultName, Name: "work", Provider: connection.ProviderOAuth2, App: app.ID,
 		Grant: connection.GrantAuthorizationCode, BoundHosts: []string{"api.example.com"},
 	})
 	require.NoError(t, err)
@@ -272,7 +272,6 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 		dagRepository = runtestutil.NewFileDAGRepository(filepath.Join(t.TempDir(), "dags"))
 		require.NoError(t, dagRepository.Create(ctx, "fetched-child", []byte(`
 name: fetched-child
-labels: [workspace=ops]
 llm: {connection: anthropic-main, model: claude-sonnet-4-6}
 steps:
   - name: review

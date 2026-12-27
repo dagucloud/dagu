@@ -199,7 +199,7 @@ steps:
 	assert.Equal(t, []api.MissingSignIn{{Cli: "claude", Step: "fix", Connection: true}}, signIns.Missing)
 
 	// The default profile of the DAG gives its variables to a run that
-	// names no profile, and the global defaults to every run.
+	// names no profile, and the defaults of the namespace to every run.
 	writeDAG(t, dir, "profiled.yaml", agentDAG("sandbox: true\n", "provider: claude"))
 	server.Client().Post("/api/v1/profiles", api.CreateRuntimeProfileJSONRequestBody{Name: "prod"}).
 		ExpectStatus(http.StatusCreated).Send(t)
@@ -212,11 +212,11 @@ steps:
 	assert.Empty(t, signIns.Missing)
 
 	writeDAG(t, dir, "global.yaml", agentDAG("sandbox: true\n", "provider: codex"))
-	server.Client().Put("/api/v1/profiles/_global/variables/OPENAI_API_KEY", api.SetRuntimeProfileVariableRequest{Value: "a-key"}).
+	server.Client().Put("/api/v1/profiles/_defaults/variables/OPENAI_API_KEY", api.SetRuntimeProfileVariableRequest{Value: "a-key"}).
 		ExpectStatus(http.StatusOK).Send(t)
 	_, signIns = signInsOf(t, server, "global")
 	assert.Equal(t, []api.MissingSignIn{{Cli: "codex", Step: "review", Connection: true}}, signIns.Missing)
-	server.Client().Put("/api/v1/profiles/_global/variables/CODEX_API_KEY", api.SetRuntimeProfileVariableRequest{Value: "a-key"}).
+	server.Client().Put("/api/v1/profiles/_defaults/variables/CODEX_API_KEY", api.SetRuntimeProfileVariableRequest{Value: "a-key"}).
 		ExpectStatus(http.StatusOK).Send(t)
 	_, signIns = signInsOf(t, server, "global")
 	assert.Empty(t, signIns.Missing)

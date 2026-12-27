@@ -1,8 +1,8 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// While namespaces are on, each request of an operation that takes namespace
-// names the namespace of the page, and the SWR key of a query holds it.
+// Each request of an operation that takes namespace names the namespace of the
+// page, and the SWR key of a query holds it.
 
 import { renderHook } from '@testing-library/react';
 import React from 'react';
@@ -26,16 +26,12 @@ vi.mock('openapi-fetch', () => ({
   default: () => ({ GET: clientGET, use: vi.fn() }),
 }));
 
-function namespaces(
-  enabled: boolean,
-  namespace = 'ops'
-): NamespaceContextValue {
+function namespaces(namespace = 'ops'): NamespaceContextValue {
   return {
-    enabled,
     namespaces: [],
     loaded: true,
     error: null,
-    namespace: enabled ? namespace : '',
+    namespace,
     selectNamespace: vi.fn(),
     refresh: vi.fn(),
   };
@@ -75,46 +71,47 @@ describe('namespace of API requests', () => {
 
   it('names the selected namespace in a query that takes namespace', async () => {
     expect(
-      await queryInit(namespaces(true), '/dags', {
+      await queryInit(namespaces(), '/dags', {
         params: { query: { remoteNode: 'local' } },
       })
     ).toEqual({ params: { query: { remoteNode: 'local', namespace: 'ops' } } });
     expect(
-      await queryInit(namespaces(true), '/dags/{fileName}', undefined)
+      await queryInit(namespaces(), '/dags/{fileName}', undefined)
     ).toEqual({ params: { query: { namespace: 'ops' } } });
   });
 
   it('leaves out a query that takes no namespace, or names its own', async () => {
     const list = { params: { query: { remoteNode: 'local' } } };
-    expect(await queryInit(namespaces(true), '/namespaces', list)).toBe(list);
+    expect(await queryInit(namespaces(), '/namespaces', list)).toBe(list);
     const named = { params: { query: { namespace: 'infra' } } };
-    expect(await queryInit(namespaces(true), '/dags', named)).toBe(named);
+    expect(await queryInit(namespaces(), '/dags', named)).toBe(named);
     // A page asks for no namespace with null; undefined names none.
     const none = { params: { query: { namespace: null } } };
-    expect(await queryInit(namespaces(true), '/dags', none)).toBe(none);
+    expect(await queryInit(namespaces(), '/dags', none)).toBe(none);
     expect(
-      await queryInit(namespaces(true), '/dags', {
+      await queryInit(namespaces(), '/dags', {
         params: { query: { namespace: undefined } },
       })
     ).toEqual({ params: { query: { namespace: 'ops' } } });
-    expect(await queryInit(namespaces(true), '/dags', null)).toBeNull();
+    expect(await queryInit(namespaces(), '/dags', null)).toBeNull();
   });
 
-  it('names no namespace while namespaces are off', async () => {
+  // A node that lists no namespaces for the user addresses its default one.
+  it('names no namespace on a node that lists none', async () => {
     const init = { params: { query: { remoteNode: 'local' } } };
-    expect(await queryInit(namespaces(false), '/dags', init)).toBe(init);
+    expect(await queryInit(namespaces(''), '/dags', init)).toBe(init);
   });
 
   it('names the namespace of a part of the page that shows another', async () => {
-    expect(
-      await queryInit(namespaces(true), '/dags', undefined, 'infra')
-    ).toEqual({ params: { query: { namespace: 'infra' } } });
+    expect(await queryInit(namespaces(), '/dags', undefined, 'infra')).toEqual({
+      params: { query: { namespace: 'infra' } },
+    });
   });
 
   it('names the namespace in a call of the client', async () => {
     const { useClient } = await import('../api');
     const { result } = renderHook(() => useClient(), {
-      wrapper: wrapper(namespaces(true)),
+      wrapper: wrapper(namespaces()),
     });
     void result.current.GET('/dag-runs', {
       params: { query: { remoteNode: 'local' } },

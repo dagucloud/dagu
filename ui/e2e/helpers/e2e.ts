@@ -42,13 +42,6 @@ export type UserRole =
   | 'developer'
   | 'operator'
   | 'viewer';
-type WorkspaceAccessPayload = {
-  all: boolean;
-  grants: Array<{
-    workspace: string;
-    role: UserRole;
-  }>;
-};
 export type RunStatusLabel =
   | 'not_started'
   | 'running'
@@ -295,15 +288,11 @@ export async function createUser(
     username: string;
     password: string;
     role: UserRole;
-    workspaceAccess?: WorkspaceAccessPayload;
   }
 ): Promise<void> {
   const response = await request.post('/api/v1/users?remoteNode=local', {
     headers: authHeaders(token),
-    data: {
-      ...user,
-      workspaceAccess: user.workspaceAccess ?? { all: true, grants: [] },
-    },
+    data: user,
   });
 
   const failureBody = response.ok() ? '' : await response.text();

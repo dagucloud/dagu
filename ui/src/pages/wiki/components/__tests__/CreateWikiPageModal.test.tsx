@@ -25,14 +25,7 @@ Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
 });
 
 function renderModal(onSubmit = vi.fn().mockResolvedValue(undefined)) {
-  render(
-    <CreateWikiPageModal
-      isOpen
-      onClose={() => {}}
-      onSubmit={onSubmit}
-      workspace={null}
-    />
-  );
+  render(<CreateWikiPageModal isOpen onClose={() => {}} onSubmit={onSubmit} />);
   return onSubmit;
 }
 

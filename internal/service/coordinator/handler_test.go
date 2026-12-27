@@ -215,6 +215,7 @@ func TestHandlerAgentSessionCleanup(t *testing.T) {
 		DAGRunRepository:         store.repository,
 		AgentSessionCleanupQueue: queue,
 		Owner:                    dispatch.CoordinatorEndpoint{ID: "coordinator-a", Host: "127.0.0.1", Port: 50055},
+		Namespaces:               &recordingNamespaces{},
 	})
 
 	claimed, err := handler.ClaimAgentSessionCleanup(t.Context(), &coordinatorv1.ClaimAgentSessionCleanupRequest{WorkerId: "worker-a"})
@@ -801,10 +802,6 @@ func TestCreateAttemptForTaskCarriesDAGLabels(t *testing.T) {
 	status, err := prepared.attempt.ReadStatus(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"workspace=ops", "team=platform"}, status.Labels)
-	dag, err := prepared.attempt.ReadDAG(context.Background())
-	require.NoError(t, err)
-	require.NotNil(t, dag.BaseConfigWorkspace)
-	assert.Equal(t, "ops", *dag.BaseConfigWorkspace)
 }
 
 // A task dispatched with its own selector is persisted with it, so a retry or
@@ -7298,7 +7295,7 @@ func TestHandler_StreamLogs_Full(t *testing.T) {
 
 		h := NewHandler(HandlerConfig{}) // No logDir
 		stream := &mockStreamLogsServer{
-			chunks: []*coordinatorv1.LogChunk{},
+			chunks: []*coordinatorv1.LogChunk{{DagName: "test-dag", DagRunId: "run-123", AttemptId: "attempt-1"}},
 			ctx:    context.Background(),
 		}
 

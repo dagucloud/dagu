@@ -151,7 +151,7 @@ func (a *API) ConnectSyncGitHubAccount(ctx context.Context, req api.ConnectSyncG
 		return api.ConnectSyncGitHubAccount200JSONResponse{Connection: conn.Name}, nil
 	}
 	created, err := a.connectionStore.Create(ctx, &connection.Connection{
-		Workspace:    owner,
+		Namespace:    owner,
 		Name:         githubConnectionName(account.Account, conns),
 		Provider:     connection.ProviderGitHub,
 		Holder:       connection.HolderCloud,
@@ -186,7 +186,7 @@ func (a *API) checkGitSyncConnection(ctx context.Context, cfg *gitsync.Config) e
 	if a.connectionStore == nil {
 		return refuse("connections are off on this server")
 	}
-	conn, err := a.connectionStore.Get(ctx, connection.Key{Workspace: a.gitSyncConnectionOwner(), Name: cfg.Auth.Connection})
+	conn, err := a.connectionStore.Get(ctx, connection.Key{Namespace: a.gitSyncConnectionOwner(), Name: cfg.Auth.Connection})
 	if errors.Is(err, connection.ErrNotFound) {
 		return refuse(fmt.Sprintf("there is no connection %q", cfg.Auth.Connection))
 	}

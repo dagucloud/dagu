@@ -88,8 +88,8 @@ func (cli *clientImpl) callOwnerOrAny(ctx context.Context, owner serviceregistry
 
 // ResolveConnectionToken answers a connection that the DAG of an attempt
 // dispatched to the calling worker declares, resolved in the attempt's
-// namespace while namespaces are on, and otherwise in the DAG's workspace. The
-// notification connection, which belongs to neither, never resolves.
+// namespace. The notification connection, which belongs to no namespace, never
+// resolves.
 func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
 	// Only the coordinator's switch counts for a run on a worker, so the
 	// refusal names the coordinator.
@@ -124,14 +124,12 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 		}
 		return nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
 	}
-	owner, ok := h.connectionOwner(ctx)
-	if !ok {
-		return nil, status.Errorf(codes.InvalidArgument, "connection %q: the DAG's workspace labels name no single valid workspace", ref.Name)
-	}
-	key := connection.Key{Workspace: owner, Name: ref.Name}
+	namespace := h.connectionNamespace(ctx)
+	key := connection.Key{Namespace: namespace, Name: ref.Name}
 
 	if req.GetCheckOnly() {
-		if err := h.admitConnection(ctx, owner, ref); err != nil {
+		err := connection.Admit(ctx, h.connectionStore, namespace, ref.Name, spec.RefConsumers(ref.Consumers), ref.Servers, ref.Origins)
+		if err != nil {
 			return nil, connectionRPCError(err, codes.InvalidArgument)
 		}
 	}
@@ -202,11 +200,7 @@ func (h *Handler) inheritedConnectionBinding(ctx context.Context, dag *ir.DAG, r
 	if !req.GetCheckOnly() || !inheritsConnection(dag, req.GetConnection()) {
 		return nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
 	}
-	owner, ok := h.connectionOwner(ctx)
-	if !ok {
-		return nil, status.Errorf(codes.InvalidArgument, "connection %q: the DAG's workspace labels name no single valid workspace", req.GetConnection())
-	}
-	conn, err := h.connectionStore.Get(ctx, connection.Key{Workspace: owner, Name: req.GetConnection()})
+	conn, err := h.connectionStore.Get(ctx, connection.Key{Namespace: h.connectionNamespace(ctx), Name: req.GetConnection()})
 	if err != nil {
 		return nil, connectionRPCError(fmt.Errorf("connection %q: %w", req.GetConnection(), err), codes.Internal)
 	}
@@ -220,25 +214,13 @@ func (h *Handler) inheritedConnectionBinding(ctx context.Context, dag *ir.DAG, r
 	return &coordinatorv1.ResolveConnectionTokenResponse{Binding: binding}, nil
 }
 
-// connectionOwner returns the owner of the connections of a run in the
-// namespace ctx addresses: that namespace. It reports false when the run has no
-// owner.
-func (h *Handler) connectionOwner(ctx context.Context) (string, bool) {
-	name := h.stores(ctx).Name
+// connectionNamespace returns the namespace whose connections a run in the
+// namespace ctx addresses uses: that namespace.
+func (h *Handler) connectionNamespace(ctx context.Context) string {
 	if scopeOf(ctx) == (dispatch.NamespaceScope{}) {
-		name = namespace.DefaultName
+		return namespace.DefaultName
 	}
-	return name, name != ""
-}
-
-// admitConnection admits ref among the connections of owner, as
-// connectionOwner returns it.
-func (h *Handler) admitConnection(ctx context.Context, owner string, ref ir.ConnectionRef) error {
-	err := connection.Admit(ctx, h.connectionStore, owner, ref.Name, spec.RefConsumers(ref.Consumers), ref.Servers, ref.Origins)
-	if errors.Is(err, connection.ErrNotFound) {
-		return fmt.Errorf("%w: %q in namespace %q", connection.ErrNotFound, ref.Name, owner)
-	}
-	return err
+	return h.stores(ctx).Name
 }
 
 // connectionAccount returns the account that conn acts as. A token state

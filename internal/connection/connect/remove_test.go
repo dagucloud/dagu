@@ -551,7 +551,7 @@ func (f *fixture) addConnection(t *testing.T, namespace, clientID, accountID str
 	})
 	require.NoError(t, err)
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: namespace,
+		Namespace: namespace,
 		Name:      name,
 		Provider:  connection.ProviderOAuth2,
 		App:       app.ID,
@@ -578,7 +578,7 @@ func (f *fixture) assertRemoved(t *testing.T) {
 // namespace.
 func (f *fixture) files(t *testing.T, dir string) []string {
 	t.Helper()
-	paths, err := (&config.Config{Paths: config.PathsConfig{DataDir: f.dataDir}}).NamespacePaths(f.conn.Workspace)
+	paths, err := (&config.Config{Paths: config.PathsConfig{DataDir: f.dataDir}}).NamespacePaths(f.conn.Namespace)
 	require.NoError(t, err)
 	var files []string
 	err = filepath.WalkDir(filepath.Join(paths.SettingsDir, dir), func(path string, d fs.DirEntry, err error) error {

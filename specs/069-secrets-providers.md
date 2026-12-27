@@ -64,7 +64,7 @@ log shows `*******` instead.
 - **Run record**: what Dagu keeps about a run, such as its status, its errors and the outputs of its steps.
 - **Handler**: a step under `handler_on`, which runs before the other steps or after an event, such as the
   failure of the run.
-- **Base config**: a file with settings that all DAGs inherit.
+- **Base config**: a file with settings that all DAGs of a namespace inherit.
 - **Dagu process**: the process that executes the run.
 - **Worker** and **coordinator**: a worker is a Dagu process that runs steps on another host. The
   coordinator is the Dagu process that sends runs to the workers.
@@ -112,11 +112,7 @@ secrets:
 The value of `ref` has one or more parts, separated by `/`. Each part starts with a lowercase letter or a
 digit. The other characters are lowercase letters, digits and `-`.
 
-Where Dagu looks for the secret depends on the server:
-
-- With [namespaces](102-namespaces.md#settings), it looks in the namespace of the DAG.
-- Without namespaces, it looks in the workspace that the `workspace` label of the DAG names. When there is
-  no secret with this name, or no label, it looks among the global secrets.
+Dagu looks for the secret in the [namespace](102-namespaces.md#settings) of the DAG.
 
 A secret that was disabled fails the run.
 
@@ -397,6 +393,14 @@ this form.
 Some programs drop the line breaks at the end of a value, as `$(...)` in a shell does. Dagu finds the value with and
 without them, and does not mask the line breaks themselves.
 
+**Values in a JSON secret.** When a DAG takes a value out of a JSON secret with a path, as in `${DATA.password}`,
+Dagu masks this value too, from the start of the run:
+
+- The path can be in the DAG file or in its base config.
+- It can also start at a variable or a parameter that has the value of the secret, or a part of it.
+- Dagu does not mask a selected value with fewer than four characters, nor `true`, `false` and `null`. Too much
+  other text contains them.
+
 [Spec 107](107-connections.md#masking) defines which tokens Dagu masks although no secret holds them.
 
 ### What stays visible
@@ -405,6 +409,7 @@ Dagu looks for the whole value. So these stay visible:
 
 - a value that a program has changed, for example into Base64
 - a part of the value, such as one line of a private key
+- a value that a step takes out of a JSON secret itself, such as with `jq`
 - files that a step writes itself, also artifacts
 - the parameters in the record of a child run. The child DAG should declare the secret itself, and not take it
   as a parameter.

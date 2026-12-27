@@ -124,8 +124,7 @@ func newDAGRunRepository(
 }
 
 // NamespaceRunStores returns the run stores of each of namespaces and of the
-// library DAGs that run in it: their histories and their ephemeral runs. It
-// fails while namespaces are off.
+// library DAGs that run in it: their histories and their ephemeral runs.
 func NamespaceRunStores(cfg *config.Config, namespaces []namespace.Namespace) ([]persis.DAGRunStore, error) {
 	var stores []persis.DAGRunStore
 	for _, p := range namespaces {

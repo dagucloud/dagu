@@ -26,7 +26,7 @@ import { useWorkspaceNotices } from '../useWorkspaceNotices';
 
 vi.mock('@/contexts/AuthContext', () => ({
   useIsAdmin: vi.fn(),
-  useCanExecuteForWorkspace: () => true,
+  useCanExecute: () => true,
 }));
 
 const ws = vi.hoisted(() => ({ dock: null as unknown }));
@@ -175,7 +175,6 @@ function renderNotices(setup: Setup = {}) {
   const value = {
     fileName: 'example.yaml',
     dagData,
-    workspaceName: null,
     remoteNode: 'local',
     run,
     refresh: vi.fn(async () => undefined),

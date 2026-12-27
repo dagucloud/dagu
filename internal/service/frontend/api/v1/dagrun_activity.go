@@ -71,12 +71,11 @@ var activityQueueScan = queueScan{total: 200, perQueue: 5, running: 200}
 func (a *API) GetDAGRunActivity(ctx context.Context, request api.GetDAGRunActivityRequestObject) (api.GetDAGRunActivityResponseObject, error) {
 	params := request.Params
 	query, err := a.newActivityQuery(ctx, activityParams{
-		hours:     params.Hours,
-		fromDate:  params.FromDate,
-		toDate:    params.ToDate,
-		labels:    params.Labels,
-		workspace: params.Workspace,
-		cursor:    params.Cursor,
+		hours:    params.Hours,
+		fromDate: params.FromDate,
+		toDate:   params.ToDate,
+		labels:   params.Labels,
+		cursor:   params.Cursor,
 
 		excludeServiceDAGRuns: params.ExcludeServiceDAGRuns != nil && *params.ExcludeServiceDAGRuns,
 	}, time.Now())
@@ -134,17 +133,15 @@ func (a *API) activityQueryFromString(ctx context.Context, queryString string) (
 		}
 		params.excludeServiceDAGRuns = exclude
 	}
-	params.workspace = workspaceParamFromValues(values)
 	return a.newActivityQuery(ctx, params, time.Now())
 }
 
 type activityParams struct {
-	hours     *int
-	fromDate  *int64
-	toDate    *int64
-	labels    *string
-	workspace *api.Workspace
-	cursor    *string
+	hours    *int
+	fromDate *int64
+	toDate   *int64
+	labels   *string
+	cursor   *string
 	// excludeServiceDAGRuns leaves out the runs of the service DAGs.
 	excludeServiceDAGRuns bool
 }
@@ -209,11 +206,7 @@ func (a *API) newActivityQuery(ctx context.Context, params activityParams, now t
 	if params.cursor != nil {
 		query.cursor = *params.cursor
 	}
-	filter, err := a.workspaceFilterForParams(ctx, params.workspace)
-	if err != nil {
-		return activityQuery{}, err
-	}
-	query.workspaceFilter = filter
+	query.workspaceFilter = a.workspaceFilterForContext(ctx)
 	query.excludeServiceDAGRuns = params.excludeServiceDAGRuns
 	return query, nil
 }

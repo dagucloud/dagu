@@ -783,91 +783,13 @@ func TestListWikiPages(t *testing.T) {
 		assert.Len(t, *listResp.Tree, 2)
 	})
 
-	t.Run("prefix scopes a named workspace and preserves visible paths", func(t *testing.T) {
-		t.Parallel()
-
-		setup := newWikiPageTestSetupWithWorkspaces(t, "ops")
-		setup.store.pages["ops/guides/deploy"] = &wiki.Page{ID: "ops/guides/deploy", Title: "deploy", Content: "deploy"}
-		setup.store.pages["ops/runbooks/restart"] = &wiki.Page{ID: "ops/runbooks/restart", Title: "restart", Content: "restart"}
-		workspace := apigen.Workspace("ops")
-		prefix := apigen.WikiPagePrefix("guides")
-		flat := true
-
-		resp, err := setup.api.ListWikiPages(adminCtx(), apigen.ListWikiPagesRequestObject{
-			Params: apigen.ListWikiPagesParams{
-				Workspace: &workspace,
-				Prefix:    &prefix,
-				Flat:      &flat,
-				Page:      new(1),
-				PerPage:   new(10),
-			},
-		})
-		require.NoError(t, err)
-
-		listResp, ok := resp.(apigen.ListWikiPages200JSONResponse)
-		require.True(t, ok)
-		require.NotNil(t, listResp.Items)
-		require.Len(t, *listResp.Items, 1)
-		assert.Equal(t, "guides/deploy", (*listResp.Items)[0].Id)
-		require.NotNil(t, (*listResp.Items)[0].Workspace)
-		assert.Equal(t, "ops", *(*listResp.Items)[0].Workspace)
-		assert.Equal(t, "ops/guides", setup.store.lastListOpts.PathPrefix)
-	})
-
-	t.Run("no workspace scope filters known workspace roots before pagination", func(t *testing.T) {
-		t.Parallel()
-
-		setup := newWikiPageTestSetupWithWorkspaces(t, "aaa")
-		setup.store.pages["aaa/hidden"] = &wiki.Page{ID: "aaa/hidden", Title: "hidden", Content: "private"}
-		setup.store.pages["bbb"] = &wiki.Page{ID: "bbb", Title: "bbb", Content: "public"}
-		flat := true
-		page := 1
-		perPage := 1
-		workspace := apigen.Workspace("default")
-
-		resp, err := setup.api.ListWikiPages(adminCtx(), apigen.ListWikiPagesRequestObject{
-			Params: apigen.ListWikiPagesParams{
-				Workspace: &workspace,
-				Flat:      &flat,
-				Page:      &page,
-				PerPage:   &perPage,
-			},
-		})
-		require.NoError(t, err)
-
-		listResp, ok := resp.(apigen.ListWikiPages200JSONResponse)
-		require.True(t, ok)
-		require.NotNil(t, listResp.Items)
-		require.NotNil(t, listResp.Pagination)
-		require.Len(t, *listResp.Items, 1)
-		assert.Equal(t, "bbb", (*listResp.Items)[0].Id)
-		assert.Equal(t, 1, listResp.Pagination.TotalRecords)
-		assert.Equal(t, 1, listResp.Pagination.TotalPages)
-	})
-
-	t.Run("no workspace scope fails closed when workspace names cannot be loaded", func(t *testing.T) {
+	t.Run("fails closed when workspace names cannot be loaded", func(t *testing.T) {
 		t.Parallel()
 
 		store := &mockWikiStore{pages: make(map[string]*wiki.Page)}
 		setup := newWikiPageTestSetupWithStore(t, store, &mockWorkspaceStore{err: errForced})
-		workspace := apigen.Workspace("default")
 
-		_, err := setup.api.ListWikiPages(adminCtx(), apigen.ListWikiPagesRequestObject{
-			Params: apigen.ListWikiPagesParams{Workspace: &workspace},
-		})
-		require.Error(t, err)
-	})
-
-	t.Run("all scope fails closed when workspace names cannot be loaded", func(t *testing.T) {
-		t.Parallel()
-
-		store := &mockWikiStore{pages: make(map[string]*wiki.Page)}
-		setup := newWikiPageTestSetupWithStore(t, store, &mockWorkspaceStore{err: errForced})
-		workspace := apigen.Workspace("all")
-
-		_, err := setup.api.ListWikiPages(adminCtx(), apigen.ListWikiPagesRequestObject{
-			Params: apigen.ListWikiPagesParams{Workspace: &workspace},
-		})
+		_, err := setup.api.ListWikiPages(adminCtx(), apigen.ListWikiPagesRequestObject{})
 		require.Error(t, err)
 	})
 
@@ -902,28 +824,6 @@ func TestListWikiPageBacklinks(t *testing.T) {
 		require.True(t, ok)
 		require.Len(t, linksResp.Items, 1)
 		assert.Equal(t, "linker", linksResp.Items[0].Id)
-	})
-
-	t.Run("workspace scope resolves relative links and trims IDs", func(t *testing.T) {
-		t.Parallel()
-
-		setup := newWikiPageTestSetupWithWorkspaces(t, "ops")
-		setup.store.pages["ops/guides/target"] = &wiki.Page{ID: "ops/guides/target", Title: "target", Content: "doc"}
-		setup.store.pages["ops/runbooks/linker"] = &wiki.Page{ID: "ops/runbooks/linker", Title: "linker", Content: "see [[guides/target]]"}
-		setup.store.pages["outside"] = &wiki.Page{ID: "outside", Title: "outside", Content: "see [[ops/guides/target]]"}
-		workspace := apigen.Workspace("ops")
-
-		resp, err := setup.api.ListWikiPageBacklinks(adminCtx(), apigen.ListWikiPageBacklinksRequestObject{
-			Params: apigen.ListWikiPageBacklinksParams{Target: "guides/target", Workspace: &workspace},
-		})
-		require.NoError(t, err)
-
-		linksResp, ok := resp.(apigen.ListWikiPageBacklinks200JSONResponse)
-		require.True(t, ok)
-		require.Len(t, linksResp.Items, 1)
-		assert.Equal(t, "runbooks/linker", linksResp.Items[0].Id)
-		require.NotNil(t, linksResp.Items[0].Workspace)
-		assert.Equal(t, "ops", *linksResp.Items[0].Workspace)
 	})
 
 	t.Run("scheme target matches verbatim", func(t *testing.T) {

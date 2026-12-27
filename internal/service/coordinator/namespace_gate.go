@@ -20,19 +20,10 @@ import (
 // A worker that predates namespaces would run another namespace's task as one
 // of the default namespace, so it claims only default-namespace tasks.
 
-// servesNamespaces reports whether the coordinator has a NamespaceSource, and
-// so serves the tasks of every namespace.
-func (h *Handler) servesNamespaces() bool {
-	return h != nil && h.namespaces != nil
-}
-
 // logDefaultOnlyWorker logs that a worker whose heartbeat does not say it
 // has namespaces gets only default-namespace tasks, with both versions and what
 // to upgrade.
 func (h *Handler) logDefaultOnlyWorker(ctx context.Context, workerID, workerVersion string) {
-	if !h.servesNamespaces() {
-		return
-	}
 	logger.Warn(ctx, "Worker gets only tasks of the default namespace's own DAGs: it runs a Dagu version without namespaces; upgrade it to the coordinator's version",
 		tag.WorkerID(workerID),
 		slog.String("worker-version", workerVersion),

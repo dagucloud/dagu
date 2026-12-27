@@ -136,7 +136,6 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"DownloadSkill":                   remoteNodeAccessRead,
 	"DownloadSkills":                  remoteNodeAccessRead,
 	"GetSchedulerPauseState":          remoteNodeAccessRead,
-	"GetWorkspaceBaseConfig":          remoteNodeAccessRead,
 	"GetSyncConfig":                   remoteNodeAccessRead,
 	"GetSyncItemDiff":                 remoteNodeAccessRead,
 	"GetSyncStatus":                   remoteNodeAccessRead,
@@ -149,8 +148,6 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"GetWikiPageRevision":             remoteNodeAccessRead,
 	"ListWikiPageRevisions":           remoteNodeAccessRead,
 	"SearchWikiPages":                 remoteNodeAccessRead,
-	"ListWorkspaces":                  remoteNodeAccessRead,
-	"GetWorkspace":                    remoteNodeAccessRead,
 	"ListSandboxes":                   remoteNodeAccessRead,
 	"CheckSandboxHost":                remoteNodeAccessRead,
 	"ListSandboxHosts":                remoteNodeAccessRead,
@@ -243,9 +240,6 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"GetSchedulerStatus":   remoteNodeAccessDeveloper,
 	"GetTunnelStatus":      remoteNodeAccessDeveloper,
 	"GetWorkers":           remoteNodeAccessDeveloper,
-	"CreateWorkspace":      remoteNodeAccessDeveloper,
-	"DeleteWorkspace":      remoteNodeAccessDeveloper,
-	"UpdateWorkspace":      remoteNodeAccessDeveloper,
 
 	// Audit and event logs, open to managers and above.
 	"ListAuditLogs": remoteNodeAccessManager,

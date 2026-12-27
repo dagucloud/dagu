@@ -9,8 +9,7 @@ import { RunBar } from '../RunBar';
 
 const { useQueryMock, auth, specs } = vi.hoisted(() => ({
   useQueryMock: vi.fn(),
-  // The workspaces where the user may run workflows; null allows every one.
-  auth: { runIn: null as string[] | null },
+  auth: { canExecute: true },
   specs: {
     run: undefined as string | undefined,
     saved: undefined as string | undefined,
@@ -19,8 +18,7 @@ const { useQueryMock, auth, specs } = vi.hoisted(() => ({
 
 vi.mock('@/hooks/api', () => ({ useQuery: useQueryMock }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanExecuteForWorkspace: (workspace?: string | null) =>
-    auth.runIn === null || auth.runIn.includes(workspace ?? ''),
+  useCanExecute: () => auth.canExecute,
 }));
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'node-1',
@@ -41,7 +39,6 @@ function renderBar(
   props: {
     runId?: string | null;
     isDirty?: boolean;
-    workspace?: string;
     actions?: EditorRunActions;
   } = {}
 ) {
@@ -55,14 +52,13 @@ function renderBar(
       onRunIdChange={onRunIdChange}
       actions={actions}
       isDirty={props.isDirty ?? false}
-      workspace={props.workspace}
     />
   );
   return { onRunIdChange, actions };
 }
 
 beforeEach(() => {
-  auth.runIn = null;
+  auth.canExecute = true;
   specs.run = undefined;
   specs.saved = undefined;
   useQueryMock.mockReset();
@@ -126,23 +122,11 @@ describe('RunBar run buttons', () => {
 
 describe('RunBar permission', () => {
   it('disables the draft button without execute permission', () => {
-    auth.runIn = [];
+    auth.canExecute = false;
     renderBar({ isDirty: true });
     const button = screen.getByRole('button', { name: 'Run unsaved draft' });
     expect(button).toBeDisabled();
     expect(button.title).toMatch(/permission/);
-  });
-
-  // The role is checked in the workspace of the DAG, not in the one that the
-  // app bar shows.
-  it.each([
-    ['team-a', true],
-    ['team-b', false],
-  ])('checks the permission in workspace %s of the DAG', (workspace, ok) => {
-    auth.runIn = ['team-a'];
-    renderBar({ isDirty: true, workspace });
-    const button = screen.getByRole('button', { name: 'Run unsaved draft' });
-    expect(button.hasAttribute('disabled')).toBe(!ok);
   });
 });
 

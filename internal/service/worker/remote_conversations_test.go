@@ -348,8 +348,8 @@ func TestRemoteConversationTurnOwner(t *testing.T) {
 }
 
 // A step on a worker that names a conversation continues the one of the
-// root DAG-run that steps of the root and of its sub DAG-runs share, in the
-// root's workspace alone. An active turn of another DAG-run blocks a start
+// root DAG-run that steps of the root and of its sub DAG-runs share, whatever
+// labels their DAGs have. An active turn of another DAG-run blocks a start
 // while a worker holds a fresh lease of the claim that run's status names.
 func TestRemoteNamedConversation(t *testing.T) {
 	t.Parallel()
@@ -401,8 +401,9 @@ func TestRemoteNamedConversation(t *testing.T) {
 	assert.ErrorContains(t, err, "conversation access denied", "the conversation of another step")
 
 	lab, labAttempt := subRun("sub-lab", "worker-1", ir.DAGRunStatus{Labels: []string{"workspace=lab"}})
-	_, err = start(lab, labAttempt, "review", false)
-	assert.ErrorContains(t, err, `the conversation "main" belongs to the workspace ""`)
+	head, err = start(lab, labAttempt, "review", false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, head.Turns)
 
 	// sub-2 runs on worker-2 under its own lease, and sub-3 in its process
 	// under the claim of sub-2.

@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext } from '@/contexts/ConfigContext';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
-import { WorkspaceKind } from '@/lib/workspace';
 import { useServiceDAGs } from '../useServiceDAGs';
 
 // The live stream runs for real down to the manager, which records the node
@@ -37,15 +36,7 @@ function AppBar({ children }: { children: React.ReactNode }) {
   return (
     <ConfigContext.Provider value={{ apiURL: '/api/v1' } as never}>
       <AppBarContext.Provider
-        value={
-          {
-            selectedRemoteNode: 'bar-node',
-            workspaceSelection: {
-              kind: WorkspaceKind.workspace,
-              workspace: 'ops',
-            },
-          } as never
-        }
+        value={{ selectedRemoteNode: 'bar-node' } as never}
       >
         {children}
       </AppBarContext.Provider>
@@ -73,13 +64,10 @@ describe('the node of useServiceDAGs', () => {
     renderHook(() => useServiceDAGs(), { wrapper: AppBar });
 
     expect(h.inits).toContainEqual({
-      params: { query: { remoteNode: 'bar-node', workspace: 'ops' } },
+      params: { query: { remoteNode: 'bar-node' } },
     });
     expect(h.topics).toEqual([
-      {
-        endpoint: '/events/service-dags?workspace=ops',
-        remoteNode: 'bar-node',
-      },
+      { endpoint: '/events/service-dags', remoteNode: 'bar-node' },
     ]);
   });
 
@@ -88,16 +76,13 @@ describe('the node of useServiceDAGs', () => {
     renderHook(() => useServiceDAGs(), { wrapper: Scoped });
 
     expect(h.inits).toContainEqual({
-      params: { query: { remoteNode: 'scoped-node', workspace: 'ops' } },
+      params: { query: { remoteNode: 'scoped-node' } },
     });
     expect(h.inits).not.toContainEqual({
-      params: { query: { remoteNode: 'bar-node', workspace: 'ops' } },
+      params: { query: { remoteNode: 'bar-node' } },
     });
     expect(h.topics).toEqual([
-      {
-        endpoint: '/events/service-dags?workspace=ops',
-        remoteNode: 'scoped-node',
-      },
+      { endpoint: '/events/service-dags', remoteNode: 'scoped-node' },
     ]);
   });
 });

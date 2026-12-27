@@ -140,7 +140,6 @@ function renderSubRuns(
           value={{
             fileName: 'example.yaml',
             dagData: { dag: { name: 'example' } } as DAGPageData,
-            workspaceName: null,
             remoteNode: 'edge',
             run: runValue(),
             refresh: vi.fn(),

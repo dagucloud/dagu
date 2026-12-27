@@ -127,7 +127,7 @@ steps:
 	store, err := persisfile.NewServerStores(f.coord.Config).ConnectionStore()
 	require.NoError(t, err)
 	_, err = store.Create(f.coord.Context, &connection.Connection{
-		Workspace: namespace.DefaultName, Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Namespace: namespace.DefaultName, Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 		Resource: "https://docs.example.com",
 	})
 	require.NoError(t, err)
@@ -258,7 +258,7 @@ func createWorkGoogle(t *testing.T, f *testFixture) (connection.Store, *connecti
 	})
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: namespace.DefaultName, Name: "work-google", Provider: connection.ProviderGoogle, App: app.ID,
+		Namespace: namespace.DefaultName, Name: "work-google", Provider: connection.ProviderGoogle, App: app.ID,
 		Grant:    connection.GrantAuthorizationCode,
 		Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 	})

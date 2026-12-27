@@ -46,23 +46,3 @@ func TestProcessLoginMapsNamespaceGrants(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, persisted.NamespaceGrants)
 }
-
-// Without a namespace registry, login leaves namespace grants as stored.
-func TestProcessLoginKeepsNamespaceGrantsWithoutRegistry(t *testing.T) {
-	ctx := context.Background()
-	userStore := newTestUserStore(t)
-	grants := []auth.NamespaceGrant{{NamespaceID: "namespace-a", Role: auth.RoleManager}}
-	existing := auth.NewUser("trusted", "", auth.RoleViewer)
-	existing.AuthProvider = auth.AuthProviderProxy
-	existing.TrustedProxyUser = "opaque-user"
-	existing.NamespaceGrants = grants
-	require.NoError(t, userStore.Create(ctx, existing))
-	service := newTestService(t, userStore, func(config *Config) {
-		config.RoleMapping.GroupMappings = map[string]auth.Role{"Operators": auth.RoleOperator}
-	})
-
-	user, _, err := service.ProcessLogin(ctx, "opaque-user", []string{"Operators"})
-	require.NoError(t, err)
-	assert.Equal(t, auth.RoleOperator, user.Role)
-	assert.Equal(t, grants, user.NamespaceGrants)
-}

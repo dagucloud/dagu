@@ -132,7 +132,6 @@ function workspace(dagData: Partial<DAGPageData>): WorkspaceDataValue {
   return {
     fileName: 'review',
     dagData: { spec: DOCUMENT, ...dagData } as DAGPageData,
-    workspaceName: null,
     remoteNode: 'local',
     run: {} as WorkspaceRunValue,
     refresh: vi.fn(async () => undefined),

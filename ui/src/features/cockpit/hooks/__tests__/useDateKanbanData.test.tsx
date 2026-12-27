@@ -60,7 +60,6 @@ describe('useRangeKanbanData', () => {
   // its filters match. A view of only service DAGs would otherwise be empty.
   it.each([
     ['a DAG name', { name: 'worker' }],
-    ['a workspace', { workspace: 'ops' }],
     ['labels', { labels: ['team=a'] }],
     ['no filter', {}],
   ])('keeps the runs of service DAGs in a saved view by %s', (_, filters) => {

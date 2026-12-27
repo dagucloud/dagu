@@ -68,7 +68,8 @@ The answer has what was read in `data`:
 - **Root run**: the run at the top, which no step started.
 - **Attempt**: one pass through a run. A retry starts a new attempt, and so does a run that goes on after it
   waited for a person.
-- **Workspace**: a named group of DAGs, Wiki pages and connections, for example those of one team.
+- **Namespace**: a separate area with its own DAGs, runs, Wiki and connections, as [Namespaces](#namespaces)
+  describes.
 
 ## Targets
 
@@ -78,7 +79,7 @@ The answer has what was read in `data`:
 | [`dag`](#dag-one-dag) | One DAG, with its steps and its latest run | `name` | |
 | [`dag_spec`](#dag_spec-the-yaml-of-a-dag) | The YAML of a DAG | `name` | |
 | [`dag_profile`](#dag_profile-the-default-profile-of-a-dag) | The profile that a DAG runs with by default | `name` | |
-| [`dag_search`](#dag_search-search-in-dags) | DAGs whose YAML has a text | `search` | `workspace`, `cursor`, `limit` |
+| [`dag_search`](#dag_search-search-in-dags) | DAGs whose YAML has a text | `search` | `cursor`, `limit` |
 | [`runs`](#runs-list-runs) | The list of runs | | `query` |
 | [`run`](#run-one-run) | One run, with its steps and outputs | `name`, `dagRunId` | `subRunId` |
 | [`diagnose`](#diagnose-why-a-run-failed) | Where a run and its child runs failed | `name`, `dagRunId` | |
@@ -86,9 +87,9 @@ The answer has what was read in `data`:
 | [`step_log`](#step_log-the-output-of-a-step) | The output of a step | `name`, `dagRunId`, `stepName` | `subRunId`, `item` with `bodyStepName`, `query` |
 | [`foreach_items`](#foreach_items-list-the-items-of-a-step) | The items of a `foreach` step | `name`, `dagRunId`, `stepName` | `subRunId`, `query` |
 | [`foreach_item`](#foreach_item-one-item) | One item of a `foreach` step | `name`, `dagRunId`, `stepName`, `item` | `subRunId` |
-| [`wiki`](#wiki-list-wiki-pages) | The tree or the list of Wiki pages | | `workspace`, `prefix`, `query` |
-| [`wiki_page`](#wiki_page-one-wiki-page) | One Wiki page | `workspace`, `path` | |
-| [`wiki_search`](#wiki_search-search-in-the-wiki) | Wiki pages that have a text | `search` | `workspace`, `prefix`, `cursor`, `limit` |
+| [`wiki`](#wiki-list-wiki-pages) | The tree or the list of Wiki pages | | `prefix`, `query` |
+| [`wiki_page`](#wiki_page-one-wiki-page) | One Wiki page | `path` | |
+| [`wiki_search`](#wiki_search-search-in-the-wiki) | Wiki pages that have a text | `search` | `prefix`, `cursor`, `limit` |
 | [`skills`](#skills-list-skills) | The list of skills | | |
 | [`skill`](#skill-one-skill) | One skill | `name` | |
 | [`skill_file`](#skill_file-one-file-of-a-skill) | One file of a skill | `name`, `path` | |
@@ -97,15 +98,15 @@ The answer has what was read in `data`:
 | [`nodes`](#nodes-list-nodes) | The list of nodes | | `query` |
 | [`node`](#node-one-node) | One node | `name` | |
 | [`inventories`](#inventories-list-inventories) | The list of inventories | | |
-| [`connections`](#connections-list-connections) | The connections of a workspace | | `workspace`, `query` |
-| [`connection`](#connection-one-connection) | One connection, with its tools | `name` | `workspace` |
+| [`connections`](#connections-list-connections) | The connections of a namespace | | `query` |
+| [`connection`](#connection-one-connection) | One connection, with its tools | `name` | |
 | [`workbook`](#workbooks) | The structure of an Excel file on the server | `path` | `password` |
 | [`sandboxes`](#sandboxes) | The hosts that keep named sandboxes | | |
 | [`upgrade`](#upgrade) | Whether Dagu can upgrade itself, and how far an upgrade is | | |
 | [`references`](#references-list-reference-topics) | The list of the built-in guides for AI clients | | |
 | [`reference`](#reference-one-reference-topic) | One guide | | `name` |
 
-While namespaces are on, most targets also take [`namespace` and `library`](#namespaces).
+Most targets also take [`namespace` and `library`](#namespaces).
 
 **Rights.** A caller sees only what it is allowed to see in Dagu. Some targets have rules of their own:
 
@@ -113,7 +114,7 @@ While namespaces are on, most targets also take [`namespace` and `library`](#nam
 | --- | --- |
 | `workbook` | Whoever can write DAGs, since the path can name any file that the server can read |
 | `upgrade` | Role `admin` |
-| `connections`, `connection` | Role `viewer` or higher in the workspace. The tools of a connection need `developer` or higher. |
+| `connections`, `connection` | Role `viewer` or higher in the namespace. The tools of a connection need `developer` or higher. |
 | `sync`, `sync_item` | Whoever can read the page of Git sync |
 
 ## Calling the tool
@@ -172,18 +173,17 @@ These URIs can be read. The target decides what the result looks like. The last 
 | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach` | `foreach_items` | `dag_run_foreach_items` |
 | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}` | `foreach_item` | `dag_run_foreach_item` |
 | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}/steps/{bodyStepName}/logs` | `step_log` | `dag_run_foreach_step_log` |
-| `dagu://wiki`, `dagu://wiki/{workspace}` | `wiki` | `wiki` |
-| `dagu://wiki/{workspace}/{path}` | `wiki_page` | `wiki_page` |
+| `dagu://wiki`, `dagu://wiki/{namespace}` | `wiki` | `wiki` |
+| `dagu://wiki/{namespace}/{path}` | `wiki_page` | `wiki_page` |
 | `dagu://reference` | `references` | `dagu_references` |
 | `dagu://reference/{name}` | `reference` | `dagu_reference` |
 
 - **Child runs.** Every URI of a run also works for a child run, with `/sub/{subRunId}` after the run ID. An
   example is `dagu://runs/{name}/{dagRunId}/sub/{subRunId}/logs`. The link name then starts with `sub_`.
 - **Parameters.** A URI takes the same parameters after `?` as the `query` of its target. A URI whose target
-  takes no `query` has none.
+  takes no `query` has none. URIs of DAGs and runs also take [`namespace` and `library`](#namespaces).
 - **Special characters.** They are percent-encoded, as [Spec 020](020-mcp-server.md#resource-uri-model)
   defines. The `/` in the path of a Wiki page is encoded too.
-- **All workspaces.** `dagu://wiki` stands for all of them. `dagu://wiki/all` is not valid.
 
 ## Result
 
@@ -196,8 +196,8 @@ A successful result has these fields:
 | `uri` | The URI of what was read, when the [table of URIs](#reading-by-uri) has one. With `target`, the lists `dags`, `runs` and `references` have no `uri`. |
 | `references` | The URIs of three [reference topics](#reference-topics): `authoring`, `tools` and `notifications` |
 
-- **Repeated input.** The result repeats `workspace`, `path` and `prefix` of the call. For `step_log`,
-  `foreach_items` and `foreach_item`, it also repeats the fields that name the run, the step and the item.
+- **Repeated input.** The result repeats `path` and `prefix` of the call. For `step_log`, `foreach_items`
+  and `foreach_item`, it also repeats the fields that name the run, the step and the item.
 - **Text.** The text of the result is `Dagu read completed.` For `dags`, `data` follows as indented JSON.
 - **Link.** A result with `uri` also has an MCP resource link to it. Its type is `application/yaml` for
   `dag_spec`, `text/markdown` for `wiki_page` and `reference`, and `application/json` for the others.
@@ -269,7 +269,8 @@ has these fields:
 | `latestRun` | object | When the DAG has run: `dagRunId`, `uri`, `status`, `statusLabel`, `startedAt` and `finishedAt` |
 | `errors` | array | When the DAG is not valid |
 
-The list also has the DAGs of `paths.alt_dags_dir`, unless namespaces are on.
+The list has the DAGs of the namespace. With [`library: true`](#namespaces), it has those of the library
+instead.
 
 ### `dag`: one DAG
 
@@ -306,7 +307,7 @@ gets when its start names none:
 | `dagName` | string | The DAG |
 | `configuredProfile` | string or null | The profile that is set for this DAG |
 | `effectiveProfile` | string or null | The profile that a run gets |
-| `source` | string | Where the profile comes from: `dag`, `workspace` or `none` |
+| `source` | string | Where the profile comes from: `dag`, `namespace` or `none` |
 
 ### `dag_search`: search in DAGs
 
@@ -314,7 +315,6 @@ The search looks for `search` in the YAML of the DAGs.
 
 | Field | Meaning |
 | --- | --- |
-| `workspace` | `all`, the default. Or the name of a workspace, or `default` for the DAGs without one. |
 | `limit` | The most results in one answer, from 1 to 50. The default is 20. |
 | `cursor` | The place to go on, from [`nextCursor`](#long-lists) |
 
@@ -325,7 +325,7 @@ The search looks for `search` in the YAML of the DAGs.
 | `name`, `uri` | string | The DAG, and the URI of its YAML |
 | `matches` | array | Where the text is. Each match has the number of the line in `lineNumber`, and an excerpt in `line`, which starts at the line `startLine`. |
 | `hasMoreMatches` | boolean | Whether the DAG has more places with the text |
-| `workspace` | string | When the DAG has a workspace |
+| `namespace` | string | The namespace in which the search found the DAG |
 
 ## Runs
 
@@ -603,7 +603,6 @@ its end.
 
 ### `wiki`: list Wiki pages
 
-`workspace` is a workspace name, `default` for the pages outside the named workspaces, or `all`, the default.
 `prefix` limits the list to the pages under a folder, such as `guides`. It can be a field or a parameter of
 `query`, but not both.
 
@@ -622,24 +621,24 @@ its end.
 - **`tree`**: folders and Wiki pages. Each entry has `id`, `name` and `type`, which is `directory` or `file`. A
   file has a `uri`, and a directory has its content in `children`. `perPage` counts only the entries of the top
   level. Each directory comes with everything under it.
-- **`items`**: Wiki pages only. Each has `id`, `title`, `description` and `uri`.
+- **`items`**: Wiki pages only. Each has `id`, `title`, `description`, `namespace` and `uri`.
 
-An entry of either list also has `tags`, `modifiedAt` and `workspace` when they are known.
+An entry of either list also has `tags` and `modifiedAt` when they are known.
 
 ### `wiki_page`: one Wiki page
 
-`workspace` must be one workspace, not `all`. `path` is the path of the page, such as `guides/deploy`.
+`path` is the path of the page, such as `guides/deploy`.
 
-`data` has `id`, `title`, `description`, the Markdown text in `content`, its `mimeType` `text/markdown`, and
-`uri`. It has `tags`, `createdAt`, `updatedAt` and `workspace` when they are known.
+`data` has `id`, `title`, `description`, `namespace`, the Markdown text in `content`, its `mimeType`
+`text/markdown`, and `uri`. It has `tags`, `createdAt` and `updatedAt` when they are known.
 
 ### `wiki_search`: search in the Wiki
 
-The search looks for `search` in the pages. It takes `workspace` and `prefix` as in
-[`wiki`](#wiki-list-wiki-pages), and `limit` and `cursor` as in [`dag_search`](#dag_search-search-in-dags).
+The search looks for `search` in the pages. It takes `prefix` as in [`wiki`](#wiki-list-wiki-pages), and
+`limit` and `cursor` as in [`dag_search`](#dag_search-search-in-dags).
 
 `data` has `results`, `hasMore` and `nextCursor`, also as in `dag_search`. Each result has `id`, `title`,
-`description`, `uri`, `matches` and `hasMoreMatches`. It has `tags`, `modifiedAt` and `workspace` when they are
+`description`, `namespace`, `uri`, `matches` and `hasMoreMatches`. It has `tags` and `modifiedAt` when they are
 known.
 
 ## Skills
@@ -764,8 +763,7 @@ inventory are filled in.
 A [connection](107-connections.md) gives steps access to an outside service, such as a Google account. No
 result ever has a token, a secret or a key.
 
-`workspace` is the name of a workspace, or `global`, the default, for the connections of DAGs without a
-workspace. Here, `default` is not valid.
+Each [namespace](#namespaces) has its own connections.
 
 While connections are [turned off](107-connections.md#turning-connections-off), both targets give
 `unsupported_read_target`.
@@ -783,7 +781,7 @@ section, but without its tools.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `name`, `workspace`, `provider` | string | The connection |
+| `name`, `namespace`, `provider` | string | The connection |
 | `status` | string | The [status](107-connections.md#connection-status) |
 | `statusReason` | string | When known: the reason for the status |
 | `services` | array | The services, each with `name`, `access`, and the permissions it lacks in `missingScopes` |
@@ -899,8 +897,8 @@ Dagu has built-in guides for AI clients, for example about writing a DAG.
 
 ## Namespaces
 
-[Namespaces](102-namespaces.md) divide the DAGs, the runs and the Wiki of a server. These two fields exist only
-while `experimental_namespaces` is on:
+[Namespaces](102-namespaces.md) divide the DAGs, the runs and the Wiki of a server. Two fields choose what a
+call reads:
 
 | Field | Type | Meaning | Targets |
 | --- | --- | --- | --- |
@@ -909,11 +907,12 @@ while `experimental_namespaces` is on:
 
 The role of the caller in the namespace decides what it can read.
 
-**No workspaces.** No target takes `workspace` while namespaces are on, and `wiki_page` needs only `path`. The
-path of a page that was in a workspace starts with the name of the workspace, such as `ops/runbook`.
+**Workspaces of v2.** No target takes `workspace`, and the error says to name the namespace instead. The pages
+of a v2 workspace belong to the namespace that the migration made of it
+([Spec 102](102-namespaces.md#wiki-of-migrated-namespaces)).
 
 **Search.** Without `namespace` and `library`, `dag_search` and `wiki_search` look in every namespace that the
-caller can see. Each result then has its `namespace`. A result from the library has `library`.
+caller can see. Each result has its `namespace`. A result from the library has `library`.
 
 **URIs.** A URI of a DAG or a run takes the parameters `namespace` and `library`. Each such URI in a result has
 the ones that lead back to the same thing. The Wiki of a namespace is `dagu://wiki/{namespace}`, and one page is

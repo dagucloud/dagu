@@ -33,10 +33,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useCanWriteForWorkspace, useIsAdmin } from '@/contexts/AuthContext';
+import { useCanWrite, useIsAdmin } from '@/contexts/AuthContext';
 import {
   useNamespaceLabel,
-  useNamespaces,
   useRequestNamespace,
 } from '@/contexts/NamespaceContext';
 import { isIdentityProvider } from '@/features/identities/settings';
@@ -83,12 +82,11 @@ import {
   sharedKeyRequest,
 } from './model';
 import { fitsOAuth2, splitList, splitScopes } from './oauth2';
-import { SharePicker, shareable, useShareKey } from './SharedKeys';
+import { SharePicker, useShareKey } from './SharedKeys';
 import { useStaticCredential } from './StaticCredential';
 import {
   type Connection,
   CopyableValue,
-  GLOBAL_WORKSPACE,
   LOCAL_NODE,
   NameField,
   PROVIDER_LABELS,
@@ -221,8 +219,8 @@ function clientFileType(text: string): OAuthClientType | null {
 }
 
 /**
- * Adds a connection to a workspace: the provider gallery, then the Google
- * wizard's Services, Agents, and OAuth app steps, the OAuth2 wizard's
+ * Adds a connection to the current namespace: the provider gallery, then the
+ * Google wizard's Services, Agents, and OAuth app steps, the OAuth2 wizard's
  * OAuth app and connection steps, the MCP wizard's one step, whose client
  * the server discovers as it creates the connection, the model wizard's one
  * step, or the one step of the identity providers. Once created, the dialog
@@ -233,10 +231,9 @@ function clientFileType(text: string): OAuthClientType | null {
  * listed, and an identity connection has nothing to sign in to. With
  * onShared, an admin may also create a shared key and share it, after
  * which the dialog closes and hands onShared its name and whether the
- * workspace got a connection on it.
+ * namespace got a connection on it.
  */
 export function NewConnectionDialog({
-  workspace,
   existing,
   offers = EVERY_PROVIDER,
   mcpCredentials = MCP_CREDENTIALS,
@@ -245,8 +242,7 @@ export function NewConnectionDialog({
   onCreated,
   onShared,
 }: {
-  workspace: string;
-  /** The names of the workspace's connections, which a new one cannot take. */
+  /** The names of the namespace's connections, which a new one cannot take. */
   existing: string[];
   /** Whether the gallery offers provider; every provider by default. */
   offers?: (provider: ConnectionProviderName) => boolean;
@@ -281,15 +277,13 @@ export function NewConnectionDialog({
   // The model key stays in its field, out of any state, until it is sent.
   const keyRef = useRef<HTMLInputElement>(null);
   const [keyEntered, setKeyEntered] = useState(false);
-  const { enabled: namespacesEnabled } = useNamespaces();
-  const requestNamespace = useRequestNamespace();
-  // The owner of the connections that the dialog adds, as Share names it.
-  const here = namespacesEnabled ? requestNamespace : workspace;
-  // Until the person picks, a shared key goes to this owner alone.
+  // The namespace of the connections that the dialog adds, as Share names it.
+  const here = useRequestNamespace();
+  // Until the person picks, a shared key goes to this namespace alone.
   const [pickedTarget, setShareTarget] = useState<ShareTarget | null>(null);
   const shareTarget = pickedTarget ?? {
     all: false,
-    namespaces: shareable(here, namespacesEnabled) ? [here] : [],
+    namespaces: here ? [here] : [],
   };
   // A shared key that the dialog created and has not yet shared, which a
   // retry shares rather than creating it again.
@@ -327,9 +321,7 @@ export function NewConnectionDialog({
     )
   );
   const isAdmin = useIsAdmin();
-  const canWriteDAGs = useCanWriteForWorkspace(
-    workspace === GLOBAL_WORKSPACE ? '' : workspace
-  );
+  const canWriteDAGs = useCanWrite();
   // A created key that is not yet shared decides the path, whatever the
   // draft became while it was created.
   const sharing =
@@ -358,7 +350,7 @@ export function NewConnectionDialog({
     (preset) => chosen[preset.name]
   );
   const nameValid = NAME_PATTERN.test(name);
-  // A shared key may skip this workspace, so only Share refuses its name.
+  // A shared key may skip this namespace, so only Share refuses its name.
   const taken = !sharing && existing.includes(name);
   // A client credentials connection has its token once created, a model
   // connection its key, and a static mcp connection its credential, while an
@@ -494,7 +486,7 @@ export function NewConnectionDialog({
         error: apiError,
         response,
       } = await client.POST('/connections', {
-        params: { query: { workspace, remoteNode: LOCAL_NODE } },
+        params: { query: { remoteNode: LOCAL_NODE } },
         body,
       });
       if (apiError || !data) {
@@ -608,14 +600,9 @@ export function NewConnectionDialog({
                       : ts('Connect Google Workspace')}
           </DialogTitle>
           <DialogDescription>
-            {namespaceLabel
-              ? ts('The connection belongs to namespace {namespace}.', {
-                  namespace: namespaceLabel,
-                })
-              : ts('The connection belongs to workspace {workspace}.', {
-                  workspace:
-                    workspace === GLOBAL_WORKSPACE ? ts('Global') : workspace,
-                })}
+            {ts('The connection belongs to namespace {namespace}.', {
+              namespace: namespaceLabel,
+            })}
           </DialogDescription>
         </DialogHeader>
 
@@ -674,7 +661,6 @@ export function NewConnectionDialog({
           {step === 'services' && google && (
             <ServicesStep
               provider={google}
-              workspace={workspace}
               name={name}
               nameValid={nameValid}
               taken={taken}
@@ -718,7 +704,6 @@ export function NewConnectionDialog({
             <OAuth2ConnectionStep
               app={oauth2App}
               providers={providers}
-              workspace={workspace}
               name={name}
               nameValid={nameValid}
               taken={taken}
@@ -729,7 +714,6 @@ export function NewConnectionDialog({
           )}
           {mcpWizard && providers && (
             <MCPConnectionStep
-              workspace={workspace}
               name={name}
               nameValid={nameValid}
               taken={taken}
@@ -762,7 +746,6 @@ export function NewConnectionDialog({
           )}
           {modelWizard && modelPresets && !unsharedKey && (
             <ModelConnectionStep
-              workspace={workspace}
               name={name}
               nameValid={nameValid}
               taken={taken}
@@ -785,7 +768,6 @@ export function NewConnectionDialog({
           )}
           {identityWizard && providers && (
             <IdentityConnectionStep
-              workspace={workspace}
               name={name}
               nameValid={nameValid}
               taken={taken}
@@ -921,7 +903,6 @@ function Gallery({
 
 function ServicesStep({
   provider,
-  workspace,
   name,
   nameValid,
   taken,
@@ -930,7 +911,6 @@ function ServicesStep({
   onChosen,
 }: {
   provider: Provider;
-  workspace: string;
   name: string;
   nameValid: boolean;
   taken: boolean;
@@ -951,7 +931,6 @@ function ServicesStep({
   return (
     <div className="space-y-3">
       <NameField
-        workspace={workspace}
         name={name}
         nameValid={nameValid}
         taken={taken}

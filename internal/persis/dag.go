@@ -182,8 +182,7 @@ type DAGRepositoryOptions struct {
 	BaseConfigPath string
 	// BaseConfigFallback is the base config while BaseConfigPath does not
 	// exist; see spec.WithBaseConfigFallback.
-	BaseConfigFallback     []string
-	WorkspaceBaseConfigDir string
+	BaseConfigFallback []string
 	// DAGsDir lets a definition that has no file find the skills directory.
 	DAGsDir string
 	// Calendars loads the calendar files that schedules name.
@@ -242,7 +241,6 @@ type DAGGrepResult struct {
 type DAGSearchResult struct {
 	Name              string
 	FileName          string
-	Workspace         string
 	Matches           []*textsearch.Match
 	HasMoreMatches    bool
 	NextMatchesCursor string

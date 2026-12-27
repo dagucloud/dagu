@@ -32,6 +32,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	cmnschema "github.com/dagucloud/dagu/v2/internal/cmn/schema"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -142,7 +143,7 @@ func TestRegisterDedicatedSSEFetchersUsesEventStoreInvalidationForRunTopics(t *t
 			t.Cleanup(mux.Shutdown)
 
 			srv := &Server{
-				apiV1:        &apiv1.API{},
+				apiV1:        namespacesAPI(t),
 				eventService: eventstore.New(nil),
 				appStream:    testAppStream(t),
 			}
@@ -382,7 +383,7 @@ func TestSSERejectsInvalidDAGRunsTopic(t *testing.T) {
 	mux := sse.NewMultiplexer(sse.StreamConfig{HeartbeatInterval: time.Hour}, nil)
 	t.Cleanup(mux.Shutdown)
 
-	srv := &Server{apiV1: &apiv1.API{}}
+	srv := &Server{apiV1: namespacesAPI(t)}
 	srv.registerDedicatedSSEFetchers(mux)
 
 	var fetches atomic.Int64
@@ -424,6 +425,7 @@ func TestDAGFileChangeWakesDAGsListSSETopic(t *testing.T) {
 		apiV1:        &apiv1.API{},
 		eventService: eventstore.New(nil),
 	}
+	srv.namespaceStreams = newNamespaceStreams(srv, &persisfile.NamespaceStoreCache{}, nil)
 
 	router := chi.NewMux()
 	srv.setupSSERoute(testContext(t), router, "/api/v1")
@@ -502,6 +504,7 @@ func TestSchedulerStateWake(t *testing.T) {
 		apiV1:        &apiv1.API{},
 		eventService: eventstore.New(nil),
 	}
+	srv.namespaceStreams = newNamespaceStreams(srv, &persisfile.NamespaceStoreCache{}, nil)
 
 	router := chi.NewMux()
 	srv.setupSSERoute(testContext(t), router, "/api/v1")
@@ -633,6 +636,7 @@ func TestSetupSSERouteDoesNotExposeAppStreamEndpoint(t *testing.T) {
 		config: &config.Config{},
 		apiV1:  &apiv1.API{},
 	}
+	srv.namespaceStreams = newNamespaceStreams(srv, &persisfile.NamespaceStoreCache{}, nil)
 
 	router := chi.NewMux()
 	srv.setupSSERoute(testContext(t), router, "/api/v1")
@@ -933,6 +937,27 @@ func namespaceSetup(t *testing.T, ctx context.Context, cfg *config.Config, store
 		Stores:          stores,
 		NamespaceStores: persisfile.NewNamespaceStoreCache(stores.Namespaces, defaults, open, server.NamespaceReleases),
 	}
+}
+
+// namespacesAPI returns an API that serves the default namespace of a registry
+// of its own, as the API of every server does.
+func namespacesAPI(t *testing.T) *apiv1.API {
+	t.Helper()
+	registry := namespaceregistry.New(t.TempDir())
+	_, err := registry.EnsureDefault(t.Context())
+	require.NoError(t, err)
+	var a *apiv1.API
+	serve := func(namespace.Namespace) (*apiv1.API, bool) { return a, true }
+	a = apiv1.New(nil, nil, nil, nil, runtime.Manager{}, &config.Config{}, nil, nil, nil, nil,
+		apiv1.WithNamespaceAPIs(registry, serve, nil, nil))
+	return a
+}
+
+// idleNamespaceSyncs returns namespace git syncs that follow no namespace, which
+// a server built without NewServer stops when it shuts down.
+func idleNamespaceSyncs(t *testing.T) *namespaceSyncs {
+	t.Helper()
+	return newNamespaceSyncs(t.Context(), &config.Config{}, &persisfile.NamespaceStoreCache{}, &gitsync.Config{}, nil)
 }
 
 // newServeConfig returns the smallest configuration Serve runs with on the
@@ -1411,8 +1436,8 @@ func TestRunChangesTopicNeedsTheEventService(t *testing.T) {
 		return firstTopicEvent(t, srv, "dagrunchanges:all")
 	}
 
-	assert.Contains(t, stream(&Server{apiV1: &apiv1.API{}}), `"code":"unsupported_topic"`)
-	body := stream(&Server{apiV1: &apiv1.API{}, eventService: eventstore.New(nil)})
+	assert.Contains(t, stream(&Server{apiV1: namespacesAPI(t)}), `"code":"unsupported_topic"`)
+	body := stream(&Server{apiV1: namespacesAPI(t), eventService: eventstore.New(nil)})
 	assert.NotContains(t, body, "unsupported_topic")
 	assert.Contains(t, body, topicEvent("dagrunchanges:all"))
 }
@@ -1432,7 +1457,7 @@ func TestConnectionAttentionTopicNeedsConnections(t *testing.T) {
 	stream := func(connectionsOn bool, topic string) string {
 		return firstTopicEvent(t, &Server{
 			config:       &config.Config{ConnectionsEnabled: connectionsOn},
-			apiV1:        &apiv1.API{},
+			apiV1:        namespacesAPI(t),
 			eventService: eventstore.New(nil),
 		}, topic)
 	}

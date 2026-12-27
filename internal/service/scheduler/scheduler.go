@@ -460,7 +460,6 @@ func newScheduler(
 		cfg.DefaultExecMode,
 		sc.baseConfig,
 		WithDAGExecutorProfileResolver(profileResolver),
-		WithDAGExecutorWorkspaceBaseConfigDir(sc.workspaceBaseConfigDir),
 		withDAGExecutorBaseConfigFallback(sc.baseConfigFallback),
 	)
 	healthServer := NewHealthServer(cfg.Scheduler.Port)
@@ -504,7 +503,6 @@ func newScheduler(
 				sc.logDir,
 				sc.artifactDir,
 				sc.baseConfig,
-				sc.workspaceBaseConfigDir,
 				sc.dagsDir,
 				entry.DefinitionID,
 				dag,
@@ -1375,7 +1373,7 @@ func hasGlobalQueue(cfg *config.Config, sc scope) HasGlobalQueueFunc {
 		if !cfg.Queues.Enabled || len(cfg.Queues.Config) == 0 {
 			return false, nil
 		}
-		resolved, err := rehydrateExecutionDAG(ctx, dag, params, sc.baseConfig, sc.workspaceBaseConfigDir, sc.dagsDir)
+		resolved, err := rehydrateExecutionDAG(ctx, dag, params, sc.baseConfig, sc.dagsDir)
 		if err != nil {
 			return false, fmt.Errorf("resolve the queue of the run: %w", err)
 		}
@@ -1700,7 +1698,6 @@ func (s *Scheduler) enqueueFileRun(ctx context.Context, entry DAGEntry, runID, p
 		s.scope.logDir,
 		s.scope.artifactDir,
 		s.scope.baseConfig,
-		s.scope.workspaceBaseConfigDir,
 		s.scope.dagsDir,
 		entry.DefinitionID,
 		entry.DAG,

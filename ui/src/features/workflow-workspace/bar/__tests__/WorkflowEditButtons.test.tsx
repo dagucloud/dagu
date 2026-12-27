@@ -30,7 +30,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => mocks.canWrite,
+  useCanWrite: () => mocks.canWrite,
 }));
 vi.mock('@/hooks/api', () => ({
   useClient: () => ({ POST: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() }),
@@ -64,12 +64,10 @@ function buttons({
     <MemoryRouter initialEntries={['/dags/etl']}>
       <RemoteNodeProvider remoteNode={remoteNode}>
         <WorkspaceDataContext.Provider
-          value={
-            { dagData, workspaceName: 'ops', remoteNode } as WorkspaceDataValue
-          }
+          value={{ dagData, remoteNode } as WorkspaceDataValue}
         >
-          <WorkflowRenameButton fileName="etl" workspaceName="ops" />
-          <WorkflowDeleteButton fileName="etl" workspaceName="ops" />
+          <WorkflowRenameButton fileName="etl" />
+          <WorkflowDeleteButton fileName="etl" />
         </WorkspaceDataContext.Provider>
       </RemoteNodeProvider>
     </MemoryRouter>
@@ -215,7 +213,7 @@ describe('the rename dialog of a workflow with identities', () => {
       expect(mocks.query).not.toHaveBeenCalled();
       await openRename();
       expect(mocks.query).toHaveBeenCalledWith('/connections', {
-        params: { query: { workspace: 'ops', remoteNode: 'local' } },
+        params: { query: { remoteNode: 'local' } },
       });
       expect(warning() !== null).toBe(warns);
     }

@@ -57,19 +57,15 @@ func (a *API) CreateServiceAccount(ctx context.Context, request api.CreateServic
 		return nil, err
 	}
 
-	role, err := auth.ParseRole(string(request.Body.Role))
+	role, workspaceAccess, err := storedAccess(request.Body.Role)
 	if err != nil {
-		return nil, invalidRoleError()
+		return nil, err
 	}
 	var namespaceGrants []auth.NamespaceGrant
-	if manager.namespacesOn && request.Body.NamespaceGrants != nil {
+	if request.Body.NamespaceGrants != nil {
 		if namespaceGrants, err = manager.namespaceGrants(*request.Body.NamespaceGrants); err != nil {
 			return nil, err
 		}
-	}
-	workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, role, request.Body.WorkspaceAccess, len(namespaceGrants) > 0)
-	if err != nil {
-		return nil, err
 	}
 	currentUser, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -175,14 +171,10 @@ func (a *API) UpdateServiceAccount(ctx context.Context, request api.UpdateServic
 		Description: body.Description,
 		Disabled:    body.Disabled,
 	}
-	if body.Role != nil {
-		role, err := auth.ParseRole(string(*body.Role))
-		if err != nil {
-			return nil, invalidRoleError()
-		}
-		input.Role = &role
+	if input.Role, input.WorkspaceAccess, err = updatedAccess(body.Role, body.ClearRole); err != nil {
+		return nil, err
 	}
-	if manager.namespacesOn && body.NamespaceGrants != nil {
+	if body.NamespaceGrants != nil {
 		namespaceGrants, err := manager.namespaceGrants(*body.NamespaceGrants)
 		if err != nil {
 			return nil, err
@@ -192,19 +184,6 @@ func (a *API) UpdateServiceAccount(ctx context.Context, request api.UpdateServic
 		}
 		keepFallback(namespaceGrants, current.NamespaceGrants)
 		input.NamespaceGrants = &namespaceGrants
-	}
-	if body.WorkspaceAccess != nil {
-		role := current.Role
-		if input.Role != nil {
-			role = *input.Role
-		}
-		hasNamespaceGrants := len(current.NamespaceGrants) > 0
-		if input.NamespaceGrants != nil {
-			hasNamespaceGrants = len(*input.NamespaceGrants) > 0
-		}
-		if input.WorkspaceAccess, err = a.parseAPIKeyWorkspaceAccess(ctx, role, body.WorkspaceAccess, hasNamespaceGrants); err != nil {
-			return nil, err
-		}
 	}
 	var change accountChange
 	input.Check = manager.checkAccountChange(&change, serviceAccountNotFoundError(), errServiceAccountNeedsAdmin)
@@ -436,7 +415,10 @@ func (a *API) managedServiceAccount(
 // logServiceAccountCreate writes the audit entry of a created account.
 func (a *API) logServiceAccountCreate(ctx context.Context, account *auth.ServiceAccount) {
 	details := serviceAccountAuditDetails(account)
-	details["role"] = string(account.Role)
+	// An account whose only roles are its namespace grants has no role.
+	if role := auth.ServerRole(account.Role, account.WorkspaceAccess); role.IsSet() {
+		details["role"] = string(role)
+	}
 	if len(account.NamespaceGrants) > 0 {
 		details["namespace_grants"] = account.NamespaceGrants
 	}
@@ -456,11 +438,9 @@ func (a *API) logServiceAccountUpdate(ctx context.Context, before, after *auth.S
 	if before.Description != after.Description {
 		details["description"] = after.Description
 	}
-	if before.Role != after.Role {
-		details["role"] = string(after.Role)
-	}
-	if !auth.WorkspaceAccessEqual(before.WorkspaceAccess, after.WorkspaceAccess) {
-		details["workspace_access"] = toAPIWorkspaceAccess(after.WorkspaceAccess)
+	// An empty role is one cleared, which leaves the namespace grants alone.
+	if from, to := auth.ServerRole(before.Role, before.WorkspaceAccess), auth.ServerRole(after.Role, after.WorkspaceAccess); from != to {
+		details["role"] = string(to)
 	}
 	if !auth.NamespaceGrantsEqual(before.NamespaceGrants, after.NamespaceGrants) {
 		details["namespace_grants"] = after.NamespaceGrants
@@ -503,8 +483,7 @@ func (m *apiKeyManager) toServiceAccount(account *authservice.ServiceAccountWith
 		Id:              account.Account.ID,
 		Name:            account.Account.Name,
 		Description:     ptrOf(account.Account.Description),
-		Role:            api.UserRole(account.Account.Role),
-		WorkspaceAccess: toAPIWorkspaceAccess(account.Account.WorkspaceAccess),
+		Role:            apiServerRole(account.Account.Role, account.Account.WorkspaceAccess),
 		NamespaceGrants: m.namedGrants(account.Account.NamespaceGrants),
 		Disabled:        account.Account.Disabled,
 		ManagedBy:       ptrOf(api.ServiceAccountManager(account.Account.ManagedBy)),
@@ -575,18 +554,10 @@ func invalidRequestBodyError() *Error {
 	}
 }
 
-func invalidRoleError() *Error {
-	return &Error{
-		Code:       api.ErrorCodeBadRequest,
-		Message:    "Invalid role",
-		HTTPStatus: http.StatusBadRequest,
-	}
-}
-
 // errServiceAccountNeedsAdmin is returned when a manager asks for an account
 // that only an admin may create or change.
 var errServiceAccountNeedsAdmin = &Error{
 	Code:       api.ErrorCodeForbidden,
-	Message:    "Only an admin can manage a service account with a server-wide role, a workspace grant, or a grant on a namespace the caller does not manage",
+	Message:    "Only an admin can manage a service account with a server-wide role, or a grant on a namespace the caller does not manage",
 	HTTPStatus: http.StatusForbidden,
 }

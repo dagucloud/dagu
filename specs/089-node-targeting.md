@@ -159,8 +159,6 @@ Validation checks these rules:
 - In the body of a `foreach` step, a `dag.run` step can have `nodes`, but a command step cannot.
 - A command step and a command handler that both have `nodes` need different names. For example, no such step can be
   named `onSuccess` beside a `success` handler, because that is the name of the handler.
-- A DAG with a `workspace` label cannot use `nodes` or `node: required`, since inventories do not belong to
-  workspaces.
 
 A `container` or `ssh` block of the DAG does not apply to a step with `nodes`.
 
@@ -365,8 +363,6 @@ reference, such as `dag: deploy-${params.app}`. Such a child run has less access
 - a [connection](107-connections.md)
 
 An entry of `secrets` with a `provider` other than `connection` still works.
-
-The child run also fails when its `workspace` label names another workspace than the label of the DAG that starts it.
 
 These child runs do not have the limit:
 

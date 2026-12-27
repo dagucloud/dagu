@@ -1742,7 +1742,7 @@
         },
         "share_screen": {
           "type": "boolean",
-          "description": "Lets developers, managers, and admins watch this worker's screen in the web UI, including whatever a step shows on it. Admins only when namespaces are on. The desktop image turns it on. Default: false."
+          "description": "Lets admins watch this worker's screen in the web UI, including whatever a step shows on it. The desktop image turns it on. Default: false."
         },
         "labels": {
           "oneOf": [

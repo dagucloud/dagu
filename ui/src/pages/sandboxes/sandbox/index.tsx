@@ -106,7 +106,8 @@ export default function SandboxPage(): React.ReactElement {
   const { name = '' } = useParams();
   const [searchParams] = useSearchParams();
   const remoteNode = useScopedRemoteNode();
-  const { enabled: namespacesOn, namespace: selected } = useNamespaces();
+  const { namespace: selected } = useNamespaces();
+  const namespacesListed = selected !== '';
   const host = searchParams.get(SANDBOX_HOST_PARAM) ?? '';
   const deletedNamespaceId = searchParams.get(DELETED_NAMESPACE_PARAM) ?? '';
   const hostNamespaceId = deletedNamespaceId
@@ -114,7 +115,7 @@ export default function SandboxPage(): React.ReactElement {
     : (searchParams.get(HOST_NAMESPACE_PARAM) ?? '');
   const linked = linkedNamespace(searchParams)?.trim() ?? '';
   const namespace =
-    namespacesOn && !deletedNamespaceId && !hostNamespaceId
+    namespacesListed && !deletedNamespaceId && !hostNamespaceId
       ? linked || selected
       : '';
   // A terminal and its session belong to one sandbox of one host: the page
@@ -151,7 +152,7 @@ function SandboxView({
   const appBar = React.useContext(AppBarContext);
   const location = useLocation();
   const navigate = useNavigate();
-  const { enabled: namespacesOn } = useNamespaces();
+  const namespacesListed = useNamespaces().namespace !== '';
   const rightsOf = useSandboxRights();
   const createSandbox = useCreateSandbox();
   const access = useShellAccess(remoteNode, target.namespace);
@@ -200,8 +201,7 @@ function SandboxView({
   const sandboxes = list.data?.sandboxes ?? [];
   const sandbox = sandboxes.find((item) => isSandboxOf(item, target));
   const unsupported =
-    useHostSupported(remoteNode, target.host, check.data?.supported) ===
-    false;
+    useHostSupported(remoteNode, target.host, check.data?.supported) === false;
   // The check of this page is that of the host of the sandbox, which tells
   // of the host of the server only for a sandbox there.
   const serverSupported = useHostSupported(
@@ -447,7 +447,7 @@ function SandboxView({
           <SandboxDetails
             sandbox={sandbox}
             host={namedHost}
-            namespacesOn={namespacesOn}
+            namespacesListed={namespacesListed}
             remoteNode={remoteNode}
           />
         )}
@@ -474,8 +474,8 @@ function SandboxView({
           !sandbox.deletedNamespaceId &&
           !sandbox.hostNamespaceId &&
           !unsupported && (
-          <SandboxYAML sandbox={sandbox} namespace={target.namespace} />
-        )}
+            <SandboxYAML sandbox={sandbox} namespace={target.namespace} />
+          )}
       </>
     );
   }
@@ -541,12 +541,12 @@ function sameSandbox(a: SandboxTarget, b: SandboxTarget): boolean {
 function SandboxDetails({
   sandbox,
   host,
-  namespacesOn,
+  namespacesListed,
   remoteNode,
 }: {
   sandbox: Sandbox;
   host: SandboxHost | undefined;
-  namespacesOn: boolean;
+  namespacesListed: boolean;
   remoteNode: string;
 }): React.ReactElement {
   const { ts } = useI18n();
@@ -565,7 +565,7 @@ function SandboxDetails({
             </span>
           </Detail>
         )}
-        {namespacesOn && (
+        {namespacesListed && (
           <Detail label={ts('Namespace')}>
             <span className="inline-flex flex-wrap items-center gap-1.5">
               {sandbox.namespace}
@@ -597,7 +597,7 @@ function SandboxDetails({
         <Detail label={ts('Used by')}>
           <SandboxUses
             sandbox={sandbox}
-            namespacesOn={namespacesOn}
+            namespacesListed={namespacesListed}
             remoteNode={remoteNode}
           />
         </Detail>

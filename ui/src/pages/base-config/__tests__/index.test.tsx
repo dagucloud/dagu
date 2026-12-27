@@ -20,10 +20,6 @@ vi.mock('@/hooks/api', () => ({
   useQuery: vi.fn(),
 }));
 
-vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => true,
-}));
-
 vi.mock('../../../contexts/ConfigContext', () => ({
   useConfig: () => ({ permissions: { writeDags: true } }),
 }));
@@ -69,7 +65,6 @@ function renderPage(
         {
           setTitle: vi.fn(),
           selectedRemoteNode: 'local',
-          workspaceSelection: { kind: 'all' },
         } as never
       }
     >
@@ -99,9 +94,8 @@ describe('BaseConfigPage', () => {
     expect(screen.queryByTestId('base-config-editor')).toBeNull();
   });
 
-  // While namespaces are on, the page edits the selected namespace's base
-  // config.
-  it('names the selected namespace while namespaces are on', () => {
+  // The page edits the selected namespace's base config.
+  it('names the selected namespace', () => {
     useQueryMock.mockReturnValue({
       data: { spec: '' },
       error: undefined,

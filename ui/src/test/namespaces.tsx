@@ -8,9 +8,8 @@ import {
 } from '@/contexts/NamespaceContext';
 import type { Namespace } from '@/lib/namespace';
 
-/** Namespace state with namespaces on and payments, shown as Payments, selected. */
+/** Namespace state with payments, shown as Payments, selected. */
 export const namespacesOn: NamespaceContextValue = {
-  enabled: true,
   namespaces: [{ name: 'payments', displayName: 'Payments' } as Namespace],
   loaded: true,
   error: null,

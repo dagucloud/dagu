@@ -155,42 +155,7 @@ func TestLocalAgentSessionCleanupDrainsNamespaceQueue(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runLocalAgentSessionCleanup(cleanupCtx, Persistence{}, f.cache, func(_ context.Context, r ir.AgentSessionResource) error {
-			deleted <- r
-			return nil
-		})
-	}()
-	defer func() {
-		cancel()
-		<-done
-	}()
-
-	awaitCleanupDeleted(t, deleted, resource)
-}
-
-// Without namespaces the local loop drains the default namespace's queue with
-// the default run repository.
-func TestLocalAgentSessionCleanupWithoutNamespacesDrainsDefaultQueue(t *testing.T) {
-	ctx := t.Context()
-	root := t.TempDir()
-	cfg := &config.Config{}
-	cfg.Core.SkipExamples = true
-	cfg.Paths.DataDir = filepath.Join(root, "data")
-	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
-	server := file.NewServerStores(cfg)
-	stores, err := file.NewNamespaceStores(ctx, cfg, server, namespace.Namespace{Name: namespace.DefaultName}, file.NamespaceStoreOptions{})
-	require.NoError(t, err)
-	persistence := newPersistence(server, stores)
-
-	resource := ir.AgentSessionResource{Provider: "opencode", SessionID: "ses-default", Directory: "/workspace/default"}
-	require.NoError(t, persistence.AgentSessionCleanupQueue.EnqueueDAGRunRemoval(ctx, ir.NewDAGRunRef("build", "run-1"), []ir.AgentSessionResource{resource}))
-
-	deleted := make(chan ir.AgentSessionResource, 1)
-	cleanupCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		runLocalAgentSessionCleanup(cleanupCtx, persistence, nil, func(_ context.Context, r ir.AgentSessionResource) error {
+		runLocalAgentSessionCleanup(cleanupCtx, f.cache, func(_ context.Context, r ir.AgentSessionResource) error {
 			deleted <- r
 			return nil
 		})
@@ -226,7 +191,7 @@ func TestLocalAgentSessionCleanupKeepsLibraryRunSessions(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runLocalAgentSessionCleanup(cleanupCtx, Persistence{}, f.cache, func(_ context.Context, r ir.AgentSessionResource) error {
+		runLocalAgentSessionCleanup(cleanupCtx, f.cache, func(_ context.Context, r ir.AgentSessionResource) error {
 			deleted <- r
 			return nil
 		})
@@ -259,7 +224,7 @@ func TestLocalAgentSessionCleanupReleaseWaitsForInFlightJob(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runLocalAgentSessionCleanup(cleanupCtx, Persistence{}, f.cache, func(_ context.Context, r ir.AgentSessionResource) error {
+		runLocalAgentSessionCleanup(cleanupCtx, f.cache, func(_ context.Context, r ir.AgentSessionResource) error {
 			started <- r
 			<-unblock
 			return nil

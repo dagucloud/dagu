@@ -30,6 +30,19 @@ func TestEnvProviderMasksValue(t *testing.T) {
 	require.NotContains(t, result.Stdout(), "supersecret123")
 }
 
+// A value that a path selects from a JSON secret is masked too, also in the
+// log of a step that gets it from another step. A short one is not.
+func TestJSONPathMasksValue(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv([]string{`SOURCE_SECRET_VALUE={"password":"supersecret123","name":"db"}`}, "start", "json_path.yaml")
+	result.ExpectExitCode(0)
+	require.Contains(t, result.Stdout(), "value is *******")
+	require.Contains(t, result.Stdout(), "got value is ******* for db")
+	require.NotContains(t, result.Stdout(), "supersecret123")
+}
+
 // Masking keeps a final line that has no trailing newline, in the step log
 // and in a stdout redirect file.
 func TestMaskedLogKeepsFinalLine(t *testing.T) {

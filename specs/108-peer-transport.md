@@ -729,8 +729,8 @@ Error: 1 of 1 coordinators did not pass the check
   when it starts. A removed worker with a new invite passes too, because it joins again when it starts.
 - **Without `worker.coordinators`**, the command checks the coordinators that are registered in its data directory.
   It then still exits with code 1, because a worker does not start without this setting.
-- **Namespaces.** A worker that serves namespaces does not pass when the coordinator does not serve them
-  ([Spec 102](102-namespaces.md)).
+- **Namespaces.** A worker does not pass when the coordinator does not serve namespaces, like one of an older
+  version ([Spec 102](102-namespaces.md)).
 
 ## REST API
 

@@ -56,8 +56,8 @@ import { SyncSettingsDialog } from '../SyncSettingsDialog';
 
 const itemID = 'scripts/a,b.sh';
 
-const NAMESPACES_OFF: NamespaceContextValue = {
-  enabled: false,
+// A node that lists no namespaces for the user.
+const NO_NAMESPACES: NamespaceContextValue = {
   namespaces: [],
   loaded: true,
   error: null,
@@ -67,8 +67,7 @@ const NAMESPACES_OFF: NamespaceContextValue = {
 };
 
 const WEATHER: NamespaceContextValue = {
-  ...NAMESPACES_OFF,
-  enabled: true,
+  ...NO_NAMESPACES,
   namespaces: [
     { name: 'default', displayName: 'Default' },
     { name: 'weather', displayName: 'Weather' },
@@ -76,7 +75,7 @@ const WEATHER: NamespaceContextValue = {
   namespace: 'weather',
 };
 
-function renderPage(search = '?type=file', namespaces = NAMESPACES_OFF) {
+function renderPage(search = '?type=file', namespaces = NO_NAMESPACES) {
   render(
     <MemoryRouter initialEntries={[`/${search}`]}>
       <NamespaceContext.Provider value={namespaces}>
@@ -405,20 +404,20 @@ describe('GitSyncPage', () => {
     ).toBeVisible();
   });
 
-  it('lets admins set up git sync while namespaces are off', async () => {
+  it('lets admins set up git sync on a node that lists no namespaces', async () => {
     mocks.isAdmin = true;
     withoutSync();
     const user = userEvent.setup();
     renderPage('');
 
     expect(
-      screen.getByRole('heading', { name: 'Git sync is off' })
+      screen.getByRole('heading', { name: 'Git sync is off for default' })
     ).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Set up Git sync' }));
 
     expect(
       screen.getByText(
-        'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.'
+        'Syncs the DAGs and Wiki pages of default with a Git repository. A save takes effect at once, and credentials are stored encrypted.'
       )
     ).toBeVisible();
   });

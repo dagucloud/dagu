@@ -20,9 +20,6 @@ type Host struct {
 	// this process sets, which come before those that a person sets with
 	// SetSettings.
 	Configured HostSettings
-	// Namespaces tells that namespaces are on. A command that an error
-	// names then names the namespace of the sandbox.
-	Namespaces bool
 }
 
 // Images returns the folder of the image store of package image.
@@ -40,8 +37,7 @@ func (h Host) Programs() string {
 // ID of its namespace, so a namespace that is created again under the name
 // of a deleted one has none of the sandboxes of the deleted one.
 type Namespace struct {
-	// ID is the ID of the namespace, or empty for the default namespace,
-	// which has the same sandboxes while namespaces are on and off.
+	// ID is the ID of the namespace, or empty for the default namespace.
 	ID string `json:"id,omitempty"`
 	// Name is the name of the namespace, which the record of a named
 	// sandbox keeps for people to read.
@@ -62,14 +58,10 @@ func NamespaceOf(p namespace.Namespace) Namespace {
 }
 
 // RmCommand returns the command that deletes a sandbox of ns, but its
-// name, with the namespace while namespaces are on. A namespace of runs of
-// a worker that the host does not hold goes by its ID, since several of
-// them can share a name.
-func RmCommand(ns Namespace, namespaces bool) string {
-	switch {
-	case !namespaces:
-		return "dagu sandbox rm"
-	case ns.Remote:
+// name. A namespace of runs of a worker that the host does not hold goes by
+// its ID, since several of them can share a name.
+func RmCommand(ns Namespace) string {
+	if ns.Remote {
 		return "dagu sandbox rm --namespace " + ns.ID
 	}
 	return "dagu sandbox rm --namespace " + ns.Name

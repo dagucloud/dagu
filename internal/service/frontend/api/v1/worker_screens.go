@@ -26,11 +26,7 @@ const maxScreenWidth = 7680
 // WatchWorkerScreens implements the watchWorkerScreens operation.
 func (a *API) WatchWorkerScreens(ctx context.Context, request api.WatchWorkerScreensRequestObject) (api.WatchWorkerScreensResponseObject, error) {
 	// A worker's screen shows the runs of every namespace.
-	require := a.requireDeveloperOrAbove
-	if a.NamespacesEnabled() {
-		require = a.requireAdmin
-	}
-	if err := require(ctx); err != nil {
+	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
 	if a.coordinatorCli == nil {

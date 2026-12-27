@@ -27,7 +27,7 @@ A DAG or a step names the connection to get credentials for the target. The
 provider must trust the server first: 'dagu identity setup' prints what makes it
 do so, and 'dagu identity test' tests it.`,
 		Args: cobra.MaximumNArgs(1),
-	}, append(identityTargetFlags(provider), connectionWorkspaceFlag), func(ctx *Context, c *connectionCLI, args []string) error {
+	}, identityTargetFlags(provider), func(ctx *Context, c *connectionCLI, args []string) error {
 		target, err := identityTargetOf(ctx, provider)
 		if err != nil {
 			return err

@@ -18,20 +18,20 @@ import { useQuery } from '@/hooks/api';
 import ProfilesPage from '..';
 
 const mutateMock = vi.fn();
+const patchMock = vi.fn();
 const postMock = vi.fn();
 const isAdminMock = vi.fn(() => false);
 
 vi.mock('@/contexts/AuthContext', () => ({
   useCanManageProfiles: () => true,
   useCanManageSecrets: () => true,
-  useCanWriteWorkspaceSettings: () => false,
   useIsAdmin: () => isAdminMock(),
 }));
 
 vi.mock('@/hooks/api', () => ({
   useClient: () => ({
     DELETE: vi.fn(),
-    PATCH: vi.fn(),
+    PATCH: patchMock,
     POST: postMock,
     PUT: vi.fn(),
   }),
@@ -65,7 +65,6 @@ function renderInNamespace() {
     <MemoryRouter initialEntries={['/profiles']}>
       <NamespaceContext.Provider
         value={{
-          enabled: true,
           namespaces: [
             {
               name: 'payments',
@@ -189,7 +188,7 @@ describe('ProfilesPage', () => {
     ).toBeVisible();
   });
 
-  it('names the selected namespace while namespaces are on', () => {
+  it('names the selected namespace', () => {
     renderInNamespace();
 
     expect(
@@ -205,9 +204,23 @@ describe('ProfilesPage', () => {
 
     const calls = (useQuery as unknown as { mock: { calls: unknown[][] } }).mock
       .calls;
-    const global = calls.filter(([path]) => path === '/profiles/_global');
-    expect(global.length).toBeGreaterThan(0);
-    expect(global.every(([, init]) => init != null)).toBe(true);
+    const defaults = calls.filter(([path]) => path === '/profiles/_defaults');
+    expect(defaults.length).toBeGreaterThan(0);
+    expect(defaults.every(([, init]) => init != null)).toBe(true);
+  });
+
+  it('sets the default profile of a namespace', async () => {
+    const user = userEvent.setup();
+    patchMock.mockResolvedValue({ data: {} });
+    renderInNamespace();
+
+    await user.click(screen.getByRole('combobox', { name: 'Default profile' }));
+    await user.click(screen.getByRole('option', { name: /prod/ }));
+
+    expect(patchMock).toHaveBeenCalledWith('/profiles/_defaults', {
+      params: { query: { remoteNode: 'local' } },
+      body: { defaultProfile: 'prod' },
+    });
   });
 
   it('copies a profile through its actions menu', async () => {

@@ -1173,11 +1173,8 @@ func (a *API) ListDAGs(ctx context.Context, request api.ListDAGsRequestObject) (
 	if err != nil {
 		return nil, err
 	}
-	workspaceFilter, err := a.workspaceFilterForParams(ctx, request.Params.Workspace)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := a.listDAGsDataWithSearchPaths(ctx, persis.DAGListOptions{
+	workspaceFilter := a.workspaceFilterForContext(ctx)
+	resp, err := a.listDAGsData(ctx, persis.DAGListOptions{
 		Paginator:       &pg,
 		Name:            valueOf(request.Params.Name),
 		Labels:          labels,
@@ -1185,17 +1182,15 @@ func (a *API) ListDAGs(ctx context.Context, request api.ListDAGsRequestObject) (
 		Sort:            sortField,
 		Order:           sortOrder,
 		WorkspaceFilter: workspaceFilter,
-	}, dagListSource{pinnedFirst: true})
+	})
 	if err != nil {
 		return nil, err
 	}
 	return &resp, nil
 }
 
-func (a *API) GetAllDAGLabels(ctx context.Context, request api.GetAllDAGLabelsRequestObject) (api.GetAllDAGLabelsResponseObject, error) {
-	if filter, err := a.workspaceFilterForParams(ctx, request.Params.Workspace); err != nil {
-		return nil, err
-	} else if filter != nil {
+func (a *API) GetAllDAGLabels(ctx context.Context, _ api.GetAllDAGLabelsRequestObject) (api.GetAllDAGLabelsResponseObject, error) {
+	if filter := a.workspaceFilterForContext(ctx); filter != nil {
 		pg := pagination.NewPaginator(1, int(^uint(0)>>1))
 		result, errs, err := a.dagRepository.List(ctx, persis.DAGListOptions{
 			Paginator:       &pg,
@@ -1231,10 +1226,8 @@ func (a *API) GetAllDAGLabels(ctx context.Context, request api.GetAllDAGLabelsRe
 	}, nil
 }
 
-func (a *API) GetAllDAGTags(ctx context.Context, request api.GetAllDAGTagsRequestObject) (api.GetAllDAGTagsResponseObject, error) {
-	if filter, err := a.workspaceFilterForParams(ctx, request.Params.Workspace); err != nil {
-		return nil, err
-	} else if filter != nil {
+func (a *API) GetAllDAGTags(ctx context.Context, _ api.GetAllDAGTagsRequestObject) (api.GetAllDAGTagsResponseObject, error) {
+	if filter := a.workspaceFilterForContext(ctx); filter != nil {
 		pg := pagination.NewPaginator(1, int(^uint(0)>>1))
 		result, errs, err := a.dagRepository.List(ctx, persis.DAGListOptions{
 			Paginator:       &pg,
@@ -2030,7 +2023,7 @@ func (a *API) dispatchStartToCoordinator(ctx context.Context, dag *ir.DAG, opts 
 		taskOpts = append(taskOpts, executor.WithDates(dates))
 	}
 	taskOpts = append(taskOpts, executor.WithTriggerType(opts.triggerType), executor.WithSkills(ir.SkillEntries(dag)))
-	taskOpts = append(taskOpts, executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig), dag.BaseConfigWorkspace))
+	taskOpts = append(taskOpts, executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig)))
 	if dag.SourceFile != "" {
 		taskOpts = append(taskOpts, executor.WithSourceFile(dag.SourceFile, dag.IdentityFile))
 	}
@@ -2660,24 +2653,6 @@ func (a *API) GetDAGHistoryData(ctx context.Context, identifier string) (any, er
 // GetDAGsListData returns DAGs list for SSE, with pinned DAGs first.
 // Identifier format: URL query string (e.g., "page=1&perPage=100&name=mydag")
 func (a *API) GetDAGsListData(ctx context.Context, queryString string) (any, error) {
-	return a.getDAGsListData(ctx, queryString, dagListSource{pinnedFirst: true})
-}
-
-// GetDAGsListDataIncludingAltDirs is like GetDAGsListData but the returned list
-// also includes DAGs found under paths.alt_dags_dir. Query semantics are applied
-// to the combined collection, and pins do not affect the order.
-func (a *API) GetDAGsListDataIncludingAltDirs(ctx context.Context, queryString string) (any, error) {
-	return a.getDAGsListData(ctx, queryString, dagListSource{includeSearchPaths: true})
-}
-
-// dagListSource selects which DAGs a list includes and whether pinned DAGs
-// come first. Every list reports which DAGs are pinned.
-type dagListSource struct {
-	includeSearchPaths bool
-	pinnedFirst        bool
-}
-
-func (a *API) getDAGsListData(ctx context.Context, queryString string, source dagListSource) (any, error) {
 	return withDAGRunReadTimeout(ctx, dagRunReadRequestInfo{
 		endpoint: "/dags",
 	}, func(readCtx context.Context) (any, error) {
@@ -2685,7 +2660,7 @@ func (a *API) getDAGsListData(ctx context.Context, queryString string, source da
 		if err != nil {
 			return nil, err
 		}
-		return a.listDAGsDataWithSearchPaths(readCtx, listOpts, source)
+		return a.listDAGsData(readCtx, listOpts)
 	})
 }
 
@@ -2733,11 +2708,7 @@ func (a *API) buildDAGListOptions(ctx context.Context, queryString string) (pers
 	}
 
 	pg := pagination.NewPaginator(page, perPage)
-	workspaceParam := workspaceParamFromValues(params)
-	workspaceFilter, err := a.workspaceFilterForParams(ctx, workspaceParam)
-	if err != nil {
-		return persis.DAGListOptions{}, err
-	}
+	workspaceFilter := a.workspaceFilterForContext(ctx)
 	return persis.DAGListOptions{
 		Paginator:       &pg,
 		Name:            params.Get("name"),
@@ -2749,15 +2720,13 @@ func (a *API) buildDAGListOptions(ctx context.Context, queryString string) (pers
 	}, nil
 }
 
-// listDAGsDataWithSearchPaths lists DAGs and, when source.includeSearchPaths
-// is true, also includes DAGs found under the configured alternate directory
-// (paths.alt_dags_dir). Query semantics are applied to the combined collection.
-func (a *API) listDAGsDataWithSearchPaths(ctx context.Context, listOpts persis.DAGListOptions, source dagListSource) (api.ListDAGs200JSONResponse, error) {
+// listDAGsData lists DAGs, with pinned DAGs first.
+func (a *API) listDAGsData(ctx context.Context, listOpts persis.DAGListOptions) (api.ListDAGs200JSONResponse, error) {
 	// Sorting by status or lastRun needs the latest run of every matching DAG,
 	// which is only known after the catalog is loaded. Route those sorts to a
 	// dedicated path that reads all matching DAGs, sorts, and then paginates.
 	if listOpts.Sort == "status" || listOpts.Sort == "lastRun" {
-		return a.listDAGsDataSortedByRun(ctx, listOpts, source)
+		return a.listDAGsDataSortedByRun(ctx, listOpts)
 	}
 
 	projectionTime := time.Now()
@@ -2766,20 +2735,9 @@ func (a *API) listDAGsDataWithSearchPaths(ctx context.Context, listOpts persis.D
 	listOpts.Time = &projectionTime
 	listOpts.NextRunProjection = nextRunProjection
 	pinnedIDs := a.pinnedDAGIDs(ctx)
-	if source.pinnedFirst {
-		listOpts.PinnedIDs = pinnedIDs
-	}
+	listOpts.PinnedIDs = pinnedIDs
 
-	var (
-		result  pagination.PaginatedResult[persis.DAGListItem]
-		errList []string
-		err     error
-	)
-	if source.includeSearchPaths {
-		result, errList, err = a.dagRepository.ListIncludingSearchPaths(ctx, listOpts)
-	} else {
-		result, errList, err = a.dagRepository.List(ctx, listOpts)
-	}
+	result, errList, err := a.dagRepository.List(ctx, listOpts)
 	if err != nil {
 		return api.ListDAGs200JSONResponse{}, fmt.Errorf("error listing DAGs: %w", err)
 	}
@@ -2825,15 +2783,13 @@ func (a *API) listDAGsDataWithSearchPaths(ctx context.Context, listOpts persis.D
 // latest run, so every matching DAG is loaded, keyed, sorted, and then
 // paginated. The number of DAGs is capped by a.runSortDAGLimit; a larger match
 // set is listed with the name sort instead, and errors[] says so.
-func (a *API) listDAGsDataSortedByRun(ctx context.Context, listOpts persis.DAGListOptions, source dagListSource) (api.ListDAGs200JSONResponse, error) {
+func (a *API) listDAGsDataSortedByRun(ctx context.Context, listOpts persis.DAGListOptions) (api.ListDAGs200JSONResponse, error) {
 	projectionTime := time.Now()
 	listOpts.Time = &projectionTime
 	listOpts.NextRunProjection = a.nextRunProjection(ctx)
 	nextRunProjection := listOpts.NextRunProjection
 	pinnedIDs := a.pinnedDAGIDs(ctx)
-	if source.pinnedFirst {
-		listOpts.PinnedIDs = pinnedIDs
-	}
+	listOpts.PinnedIDs = pinnedIDs
 
 	// Save the caller's paginator. It is replaced below with an unbounded one
 	// so the repository returns every matching DAG for the sort, then restored
@@ -2842,16 +2798,7 @@ func (a *API) listDAGsDataSortedByRun(ctx context.Context, listOpts persis.DAGLi
 	all := pagination.NewPaginator(1, int(^uint(0)>>1))
 	listOpts.Paginator = &all
 
-	var (
-		result  pagination.PaginatedResult[persis.DAGListItem]
-		errList []string
-		err     error
-	)
-	if source.includeSearchPaths {
-		result, errList, err = a.dagRepository.ListIncludingSearchPaths(ctx, listOpts)
-	} else {
-		result, errList, err = a.dagRepository.List(ctx, listOpts)
-	}
+	result, errList, err := a.dagRepository.List(ctx, listOpts)
 	if err != nil {
 		return api.ListDAGs200JSONResponse{}, fmt.Errorf("error listing DAGs: %w", err)
 	}
@@ -2866,7 +2813,7 @@ func (a *API) listDAGsDataSortedByRun(ctx context.Context, listOpts persis.DAGLi
 		requested := listOpts.Sort
 		listOpts.Sort = "name"
 		listOpts.Paginator = callerPaginator
-		resp, fallbackErr := a.listDAGsDataWithSearchPaths(ctx, listOpts, source)
+		resp, fallbackErr := a.listDAGsData(ctx, listOpts)
 		if fallbackErr != nil {
 			return resp, fallbackErr
 		}
@@ -2909,10 +2856,8 @@ func (a *API) listDAGsDataSortedByRun(ctx context.Context, listOpts persis.DAGLi
 		direction = -1
 	}
 	slices.SortFunc(keyed, func(a, b keyedItem) int {
-		if source.pinnedFirst {
-			if c := comparePinned(pinnedIDs, a.item.ID, b.item.ID); c != 0 {
-				return c
-			}
+		if c := comparePinned(pinnedIDs, a.item.ID, b.item.ID); c != 0 {
+			return c
 		}
 		var c int
 		if listOpts.Sort == "status" {

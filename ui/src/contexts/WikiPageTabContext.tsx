@@ -15,17 +15,12 @@ export interface WikiPageTab {
   id: string;
   wikiPagePath: string;
   title: string;
-  workspace?: string | null;
 }
 
 interface WikiPageTabContextType {
   tabs: WikiPageTab[];
   activeTabId: string | null;
-  openWikiPage: (
-    wikiPagePath: string,
-    title: string,
-    workspace?: string | null
-  ) => void;
+  openWikiPage: (wikiPagePath: string, title: string) => void;
   closeTab: (tabId: string) => void;
   closeAllTabs: () => void;
   closeOtherTabs: (keepTabId: string) => void;
@@ -33,7 +28,7 @@ interface WikiPageTabContextType {
   getActiveWikiPagePath: () => string | null;
   updateTab: (
     tabId: string,
-    updates: Partial<Pick<WikiPageTab, 'wikiPagePath' | 'title' | 'workspace'>>
+    updates: Partial<Pick<WikiPageTab, 'wikiPagePath' | 'title'>>
   ) => void;
 
   // Draft content persistence
@@ -67,7 +62,22 @@ export function useWikiPageTabContext() {
 type StoredWikiPageTab = Omit<WikiPageTab, 'wikiPagePath'> & {
   wikiPagePath?: string;
   docPath?: string;
+  // The workspace v2 opened the page in; null for a page of no workspace.
+  workspace?: string | null;
 };
+
+/** Tabs that earlier releases stored for this wiki. */
+interface PreviousWikiTabStorage {
+  /**
+   * Keys under which a release with namespaces as an option kept these
+   * same tabs, read in order before the keys of v2's selections.
+   */
+  namespaceKeys?: string[];
+  /** The keys of v2's workspace selections that showed this wiki's pages. */
+  keys: string[];
+  /** Workspace whose tabs belong here; null keeps the tabs of no workspace. */
+  workspace: string | null;
+}
 
 interface StoredTabState {
   tabs: StoredWikiPageTab[];
@@ -97,27 +107,23 @@ function legacyStorageKey(storageKey: string): string | null {
 
 function readStoredTabState(
   storageKey: string,
-  previousStorageKey?: string
+  previous?: PreviousWikiTabStorage
 ): StoredTabState | null {
   try {
     const legacyKey = legacyStorageKey(storageKey);
     const current = localStorage.getItem(storageKey);
-    const stored =
+    const own =
       current ??
-      (legacyKey ? localStorage.getItem(legacyKey) : null) ??
-      (previousStorageKey ? localStorage.getItem(previousStorageKey) : null);
-    if (!stored) return null;
-
-    const parsed = JSON.parse(stored) as StoredTabState;
-    const normalized: StoredTabState = {
-      ...parsed,
-      tabs: (parsed.tabs ?? [])
-        .map(({ docPath, ...tab }) => ({
-          ...tab,
-          wikiPagePath: tab.wikiPagePath ?? docPath ?? '',
-        }))
-        .filter((tab) => tab.wikiPagePath !== ''),
-    };
+      [legacyKey, ...(previous?.namespaceKeys ?? [])]
+        .map((key) => (key ? localStorage.getItem(key) : null))
+        .find((stored) => stored !== null) ??
+      null;
+    const normalized = own
+      ? normalizeTabState(JSON.parse(own) as StoredTabState)
+      : previous
+        ? readPreviousTabState(previous)
+        : null;
+    if (!normalized) return null;
     if (current === null) {
       localStorage.setItem(storageKey, JSON.stringify(normalized));
     }
@@ -126,6 +132,63 @@ function readStoredTabState(
     // Ignore parse errors
   }
   return null;
+}
+
+function normalizeTabState(parsed: StoredTabState): StoredTabState {
+  return {
+    ...parsed,
+    tabs: (parsed.tabs ?? [])
+      .map(({ docPath, ...tab }) => ({
+        ...tab,
+        wikiPagePath: tab.wikiPagePath ?? docPath ?? '',
+      }))
+      .filter((tab) => tab.wikiPagePath !== ''),
+  };
+}
+
+// readPreviousTabState merges the tabs that v2 opened in previous.workspace
+// under each of previous.keys, or returns null when v2 stored none.
+function readPreviousTabState(
+  previous: PreviousWikiTabStorage
+): StoredTabState | null {
+  const states = previous.keys
+    .map((key) => localStorage.getItem(key))
+    .filter((stored): stored is string => stored !== null)
+    .map((stored) =>
+      keepWorkspaceTabs(
+        normalizeTabState(JSON.parse(stored) as StoredTabState),
+        previous.workspace
+      )
+    );
+  if (states.length === 0) return null;
+  return {
+    tabs: states.flatMap((state) => state.tabs),
+    activeTabId: states.find((state) => state.activeTabId)?.activeTabId ?? null,
+    drafts: states.flatMap((state) => state.drafts ?? []),
+    unsavedTabIds: states.flatMap((state) => state.unsavedTabIds ?? []),
+  };
+}
+
+// keepWorkspaceTabs keeps the tabs of state that v2 opened in workspace,
+// with their drafts and unsaved marks. A tab of another workspace names a
+// page that has moved to that workspace's namespace.
+function keepWorkspaceTabs(
+  state: StoredTabState,
+  workspace: string | null
+): StoredTabState {
+  const tabs = state.tabs
+    .filter((tab) => (tab.workspace ?? null) === workspace)
+    .map((tab) => ({ ...tab, workspace: undefined }));
+  const ids = new Set(tabs.map((tab) => tab.id));
+  return {
+    tabs,
+    activeTabId:
+      state.activeTabId && ids.has(state.activeTabId)
+        ? state.activeTabId
+        : null,
+    drafts: state.drafts?.filter(([key]) => ids.has(draftTabIdFromKey(key))),
+    unsavedTabIds: state.unsavedTabIds?.filter((id) => ids.has(id)),
+  };
 }
 
 function writeStoredTabState(storageKey: string, state: StoredTabState): void {
@@ -138,9 +201,9 @@ function writeStoredTabState(storageKey: string, state: StoredTabState): void {
 
 function restoreWikiPageTabState(
   storageKey: string,
-  previousStorageKey?: string
+  previous?: PreviousWikiTabStorage
 ): WikiPageTabState {
-  const stored = readStoredTabState(storageKey, previousStorageKey);
+  const stored = readStoredTabState(storageKey, previous);
   const tabs = (stored?.tabs ?? []) as WikiPageTab[];
   const activeTabId =
     stored?.activeTabId && tabs.some((tab) => tab.id === stored.activeTabId)
@@ -182,19 +245,16 @@ function draftKeyMatchesTabId(key: string, tabId: string): boolean {
 export function WikiPageTabProvider({
   children,
   storageKey = STORAGE_KEY,
-  previousStorageKey,
+  previous,
 }: {
   children: React.ReactNode;
   storageKey?: string;
-  /**
-   * Key that an earlier release kept the same tabs under, read while
-   * storageKey holds none.
-   */
-  previousStorageKey?: string;
+  /** Where earlier releases stored these tabs; read while storageKey holds none. */
+  previous?: PreviousWikiTabStorage;
 }) {
   const { setHasUnsavedChanges } = useUnsavedChanges();
   const [state, setState] = useState<WikiPageTabState>(() =>
-    restoreWikiPageTabState(storageKey, previousStorageKey)
+    restoreWikiPageTabState(storageKey, previous)
   );
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -216,13 +276,10 @@ export function WikiPageTabProvider({
   }, [state.unsavedTabIds, setHasUnsavedChanges]);
 
   const openWikiPage = useCallback(
-    (wikiPagePath: string, title: string, workspace?: string | null) => {
+    (wikiPagePath: string, title: string) => {
       const current = stateRef.current;
-      const normalizedWorkspace = workspace ?? null;
       const existingTab = current.tabs.find(
-        (t) =>
-          t.wikiPagePath === wikiPagePath &&
-          (t.workspace ?? null) === normalizedWorkspace
+        (t) => t.wikiPagePath === wikiPagePath
       );
       if (existingTab) {
         commitState({ ...current, activeTabId: existingTab.id });
@@ -233,7 +290,6 @@ export function WikiPageTabProvider({
         id: generateTabId(),
         wikiPagePath,
         title,
-        workspace: normalizedWorkspace,
       };
       commitState({
         ...current,
@@ -327,9 +383,7 @@ export function WikiPageTabProvider({
   const updateTab = useCallback(
     (
       tabId: string,
-      updates: Partial<
-        Pick<WikiPageTab, 'wikiPagePath' | 'title' | 'workspace'>
-      >
+      updates: Partial<Pick<WikiPageTab, 'wikiPagePath' | 'title'>>
     ) => {
       const current = stateRef.current;
       const nextTabs = current.tabs.map((tab) =>

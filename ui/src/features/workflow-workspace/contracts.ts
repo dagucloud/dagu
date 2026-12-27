@@ -60,8 +60,6 @@ export interface WorkflowWorkspaceProps {
   tab: string | undefined;
   dagData: DAGPageData;
   refreshDag(): Promise<unknown>;
-  /** workspaceNameFromLabels([...labels, ...tags]) */
-  workspaceName: string | null;
   /** Legacy /history?idx=n or /executions?idx=n link, resolved at the root of the workspace. */
   legacyHistoryIdx: number | null;
   /**
@@ -76,5 +74,4 @@ export interface WorkflowWorkspaceProps {
 export interface BarSlotProps {
   fileName: string;
   dag: ApiDAGDetails;
-  workspaceName: string | null;
 }

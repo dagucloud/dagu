@@ -34,7 +34,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
-	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -50,7 +49,6 @@ import (
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 // NewStores creates the file-backed stores used by the frontend service from
@@ -96,13 +94,6 @@ func initStores(
 	// Base config edits change every DAG definition, so they signal the
 	// scheduler on other hosts the same way DAG edits do.
 	changeMarker := filedag.NewChangeMarker(namespace.DAGChangeMarkerPath())
-	stores.WorkspaceBaseConfig = func(workspaceName string) (dagsettings.BaseConfigStore, error) {
-		return filebaseconfig.New(
-			workspace.BaseConfigPath(namespace.Paths.DAGsDir, workspaceName),
-			filebaseconfig.WithSkipDefault(true),
-			filebaseconfig.WithOnChange(changeMarker.Bump),
-		)
-	}
 	// Calendar edits change the business days of the DAGs that use them.
 	if cfg.Paths.CalendarsDir != "" {
 		calendarStore, err := server.CalendarStore(filecalendar.WithOnChange(changeMarker.Bump))
@@ -276,13 +267,11 @@ func storePathExists(path string) (bool, error) {
 	return false, fmt.Errorf("inspect %s: %w", path, err)
 }
 
+// newWorkspaceStore opens the v2 workspace records, which the server only
+// reads. It creates no directory, so a fresh install has none.
 func newWorkspaceStore(cfg *config.Config, server *persisfile.ServerStores) (*store.WorkspaceStore, error) {
-	dir := cfg.Paths.WorkspacesDir
-	if dir == "" {
+	if cfg.Paths.WorkspacesDir == "" {
 		return nil, fmt.Errorf("workspace store: WorkspacesDir cannot be empty")
-	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return nil, fmt.Errorf("workspace store: create directory %s: %w", dir, err)
 	}
 	return server.WorkspaceStore()
 }
@@ -312,8 +301,6 @@ func initEncryptedStores(
 			stores.Connect = connectEngine
 			stores.ConnectEvents = connectEvents
 		}
-	} else {
-		stores.StoredConnections = server.StoredConnectionStore
 	}
 
 	remoteNodeStore, err := newRemoteNodeStore(cfg, server, encryptor)

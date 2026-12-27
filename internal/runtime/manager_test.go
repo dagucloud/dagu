@@ -34,7 +34,7 @@ import (
 
 // TestManagerNamespaceID checks that a Manager bound to a namespace gives
 // its runs the namespace's ID, and none for the default namespace, whose
-// sandboxes stay the same while namespaces are on and off.
+// sandboxes belong to no ID.
 func TestManagerNamespaceID(t *testing.T) {
 	t.Parallel()
 	cfg := &config.Config{}

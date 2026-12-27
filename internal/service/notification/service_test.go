@@ -2283,12 +2283,11 @@ func TestAttachmentsEventRoundTrip(t *testing.T) {
 	}
 }
 
-// While namespaces are on, a notification of a run in a namespace other than
-// the default one names the namespace by its display name: its title reads
-// "<display name> / <title>", its default text starts with a Namespace line,
-// and its webhook items name the namespace. Notifications of the default
-// namespace, and all notifications while namespaces are off, stay byte for
-// byte as they were, so filters on them keep matching.
+// A notification of a run in a namespace other than the default one names
+// the namespace by its display name: its title reads "<display name> /
+// <title>", its default text starts with a Namespace line, and its webhook
+// items name the namespace. Notifications of the default namespace stay byte
+// for byte as they were, so filters on them keep matching.
 func TestNotificationsNameTheNamespace(t *testing.T) {
 	t.Parallel()
 
@@ -2395,8 +2394,7 @@ func TestNotificationsReadTheDisplayNameWhenSent(t *testing.T) {
 // A channel's own templates, as the UI saves them, name a namespace other
 // than the default one too, unless they place a namespace token themselves:
 // the subject is led by the display name, and each message by a Namespace
-// line. The templates of the default namespace, and all of them while
-// namespaces are off, render as written.
+// line. The templates of the default namespace render as written.
 func TestNotificationTemplatesNameTheNamespace(t *testing.T) {
 	t.Parallel()
 

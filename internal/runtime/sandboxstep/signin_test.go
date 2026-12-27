@@ -109,11 +109,11 @@ func TestNotSignedIn(t *testing.T) {
 		in   SignIn
 		want string
 	}{
-		{"NamespacesOff", &Sandbox{namespace: storage.Namespace{Name: namespace.DefaultName}}, "claude", SignIn{},
+		{"Default", &Sandbox{namespace: storage.Namespace{Name: namespace.DefaultName}}, "claude", SignIn{},
 			`claude has no sign-in and no key: sign it in with "dagu sandbox sign-in claude", or give the step its API key in ANTHROPIC_API_KEY, in env or secrets`},
-		{"Named", &Sandbox{host: storage.Host{Namespaces: true}, namespace: ops}, "codex", SignIn{},
+		{"Named", &Sandbox{namespace: ops}, "codex", SignIn{},
 			`codex has no sign-in and no key: sign it in with "dagu sandbox sign-in --namespace ops codex", or give the step its API key in CODEX_API_KEY, in env or secrets`},
-		{"Worker", &Sandbox{host: storage.Host{Namespaces: true}, namespace: storage.Namespace{ID: ops.ID, Name: "ops", Remote: true}, run: runtime.Context{WorkerID: "gpu-1"}}, "claude", SignIn{},
+		{"Worker", &Sandbox{namespace: storage.Namespace{ID: ops.ID, Name: "ops", Remote: true}, run: runtime.Context{WorkerID: "gpu-1"}}, "claude", SignIn{},
 			`claude has no sign-in and no key: sign it in with "dagu sandbox sign-in --namespace 0b3a8e0e-6f0b-4c47-9d64-1f1f7c1a2b3c claude" on the host of the worker gpu-1, or give the step its API key in ANTHROPIC_API_KEY, in env or secrets`},
 		{"Given", &Sandbox{namespace: storage.Namespace{Name: namespace.DefaultName}}, "claude", given,
 			`claude found no sign-in, although Dagu gave it the one of the namespace: sign it in again with "dagu sandbox sign-in claude", or update the claude of the image`},
