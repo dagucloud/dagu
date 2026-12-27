@@ -312,10 +312,10 @@ func watchACPCancellation(ctx context.Context, conn *acp.ClientSideConnection, c
 func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConnection, client *acpHarnessClient, directory, prompt string) (err error) {
 	init, err := conn.Initialize(ctx, acp.InitializeRequest{ProtocolVersion: acp.ProtocolVersionNumber})
 	if err != nil {
-		return fmt.Errorf("initialize: %w", err)
+		return e.initFailure(ctx, prompt, fmt.Errorf("initialize: %w", err))
 	}
 	if init.ProtocolVersion < 1 || init.ProtocolVersion > acp.ProtocolVersionNumber {
-		return fmt.Errorf("unsupported protocol version %d", init.ProtocolVersion)
+		return e.initFailure(ctx, prompt, fmt.Errorf("unsupported protocol version %d", init.ProtocolVersion))
 	}
 	chat, err := e.startACPChat(ctx, client, init, directory, prompt)
 	if err != nil {

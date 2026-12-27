@@ -137,7 +137,8 @@ last reply. Each new turn replaces the result of the turn before.
 - **`chat.completion`, `claude` and `codex`:** a turn that fails fails the step, and `retry_policy` applies. A new
   attempt answers the same message.
 - **An [ACP agent](#acp-agents):** a chat step does not fail when a turn that the agent may have seen fails, times
-  out or is stopped by a person (stopping the whole run still ends it). It waits for the person with the error, and no failure alert is sent. Dagu never sends such a
+  out. It waits for the person with the error, and no failure alert is sent. Stopping the whole run still ends the
+  step. Dagu never sends such a
   prompt again by itself, so `retry_policy` does not apply. A turn that failed before its prompt, as one that
   cannot load the session, fails the first turn of a chat as any step, and leaves a later chat waiting. A step
   with only `conversation` fails.
@@ -284,13 +285,13 @@ When several turns wait, any of them can be the next. A turn whose process died 
 
 ## Supported providers and keys
 
-| Action | `chat`, `ask_user` | `conversation` |
-| --- | --- | --- |
-| `chat.completion` | Any provider | Not available |
-| `agent.run` | `claude` or `codex` | `claude` or `codex` |
-| `harness.run` | `claude`, or an ACP agent | `claude`, or an ACP agent |
+| Action | `chat` | `ask_user` | `conversation` |
+| --- | --- | --- | --- |
+| `chat.completion` | Any provider | Any provider | Not available |
+| `agent.run` | `claude`, `codex`, or an ACP agent | `claude` or `codex` | `claude`, `codex`, or an ACP agent |
+| `harness.run` | `claude`, or an ACP agent | `claude` | `claude`, or an ACP agent |
 
-An ACP agent of `harnesses` works in `agent.run` and `harness.run` with `chat` and `conversation`, but not with
+An ACP agent of `harnesses` works with `chat` and `conversation`, but not with
 `ask_user`, `output_schema`, `session` or `fallback`. See [ACP agents](#acp-agents).
 
 In `harness.run`, the provider must be a literal name, not a reference.

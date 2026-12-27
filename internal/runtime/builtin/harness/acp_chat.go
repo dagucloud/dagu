@@ -125,6 +125,21 @@ func (e *harnessExecutor) startACPChat(ctx context.Context, client *acpHarnessCl
 	return chat, nil
 }
 
+// initFailure returns err, the failure of the agent to initialize, as the
+// step takes it: a later turn of a chat leaves the chat waiting, which no
+// prompt preceded.
+func (e *harnessExecutor) initFailure(ctx context.Context, prompt string, err error) error {
+	if !e.step.Chat || !e.step.HoldsConversation() || e.correction != "" {
+		return err
+	}
+	turn, beginErr := e.beginTurn(ctx, prompt)
+	if beginErr != nil {
+		return err
+	}
+	turn.release(ctx)
+	return e.chatFailure(turn, false, err)
+}
+
 // messageID identifies the message of a turn by a hash that holds none of
 // its content, and is "" for a turn without one. A retry or a resume
 // delivers the same message again, with the same sender and time.

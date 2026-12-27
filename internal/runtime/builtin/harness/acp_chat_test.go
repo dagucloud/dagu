@@ -450,3 +450,20 @@ func TestACPChatRefusesCLIConversation(t *testing.T) {
 	require.ErrorContains(t, err, "belongs to a CLI")
 	assert.Nil(t, f.store.active)
 }
+
+// A later turn whose agent fails to initialize leaves the chat waiting, as
+// any failed turn does; the first turn fails.
+func TestACPChatLaterInitFailureWaits(t *testing.T) {
+	f := newACPChat(t)
+
+	_, err := f.turn("version", "", true)
+	require.ErrorContains(t, err, "unsupported protocol version")
+	assert.False(t, executor.IsChatWaits(err))
+
+	_, err = f.turn("echo", "", true)
+	require.NoError(t, err)
+	_, err = f.turn("version", "next", true)
+	require.ErrorContains(t, err, "unsupported protocol version")
+	assert.True(t, executor.IsChatWaits(err))
+	assert.Nil(t, f.store.active)
+}

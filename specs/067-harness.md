@@ -543,11 +543,12 @@ steps:
     with: { provider: coding-agent, prompt: Implement the plan., conversation: main }
 ```
 
-- The first turn starts a session. Each later turn, in a new process, loads it, so the agent must advertise
+- The first turn starts a session. Each later turn, in a new process (a new connection for a remote agent), loads it, so the agent must advertise
   `loadSession`. Dagu checks this before the first prompt.
 - The turns continue with the same provider, endpoint or command, working directory and host. A rotated
   credential does not matter.
-- Dagu records each prompt before it sends it, and never sends one again that the agent may have seen. A
+- Dagu stores the session and a mark of the prompt, not its text, before it sends it, and records the prompt
+  when the turn ends. It never sends one again that the agent may have seen. A
   person's message can continue the session.
 - The conversation runs on the host of the server, not on a worker, and not in a sandbox.
 
