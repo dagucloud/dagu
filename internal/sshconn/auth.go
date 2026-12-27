@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -213,7 +214,7 @@ func keySigner(ctx context.Context, auth ir.SSHAuth, prefix string) (ssh.Signer,
 		return signer, nil
 	}
 
-	resolvedPath, err := fileutil.ResolvePath(auth.Key)
+	resolvedPath, err := cmnvalue.ResolvePath(auth.Key)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve %skey path: %w", prefix, err)
 	}

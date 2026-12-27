@@ -20,6 +20,7 @@ import type { SSEState } from '@/hooks/useSSE';
 import { DAGContext } from '../../../contexts/DAGContext';
 import { PanelPlacementProvider } from '../../step-details/PanelShell';
 import { NO_ID_MESSAGE } from '@/features/visual-editor/doc/issueMessages';
+import type { VisualEditorValidation } from '@/features/visual-editor';
 import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
 import { NO_CONNECTIONS, type EditorConnections } from '../connectionSchema';
 import DAGSpec from '../DAGSpec';
@@ -259,7 +260,7 @@ vi.mock('../DAGEditorWithDocs', () => ({
 type VisualProps = {
   text: string;
   onTextChange(text: string): void;
-  validation: unknown;
+  validation: VisualEditorValidation | null;
   editable: boolean;
   isDirty: boolean;
   onRevertToSave?(): void;
@@ -1151,6 +1152,34 @@ describe('DAGSpec visual view', () => {
       referenceScope,
       inheritedType: 'graph',
     });
+  });
+
+  // Spec 117: a new step of the visual editor starts in the sandbox that the
+  // validation of the text gives, and in none while the draft has errors,
+  // though the saved spec gave one.
+  it('passes the sandbox of a new step of the validated text', async () => {
+    vi.useFakeTimers();
+    const newStepSandboxes = { 'harness.run': { name: 'example' } };
+    mocks.post.mockResolvedValueOnce({
+      data: { valid: true, errors: [], issues: [], newStepSandboxes },
+    });
+    await renderSpec();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(visual.props?.validation?.newStepSandboxes).toEqual(
+      newStepSandboxes
+    );
+
+    mocks.post.mockResolvedValueOnce({
+      data: { valid: false, errors: ['bad'], issues: [] },
+    });
+    fireEvent.click(screen.getByText('Visual edit'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(mocks.post).toHaveBeenCalledTimes(2);
+    expect(visual.props?.validation?.newStepSandboxes).toBeUndefined();
   });
 
   // The type of a built DAG is the type of the base config only when its

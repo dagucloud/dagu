@@ -53,6 +53,7 @@ type loopbackServer struct {
 	secret    string
 	secretSum [sha256.Size]byte
 	url       string
+	port      int
 	http      *http.Server
 	served    chan struct{}
 
@@ -83,6 +84,7 @@ func listenLoopback(what string) (*loopbackServer, net.Listener, error) {
 		secret:    secret,
 		secretSum: sha256.Sum256([]byte(secret)),
 		url:       "http://" + listener.Addr().String() + loopbackPath,
+		port:      listener.Addr().(*net.TCPAddr).Port,
 		served:    make(chan struct{}),
 		conns:     make(map[net.Conn]http.ConnState),
 	}, listener, nil
@@ -110,6 +112,9 @@ func (s *loopbackServer) serve(ctx context.Context, listener net.Listener, handl
 
 // URL returns the address of the MCP endpoint. It holds no secret.
 func (s *loopbackServer) URL() string { return s.url }
+
+// Port returns the port of 127.0.0.1 at which the server listens.
+func (s *loopbackServer) Port() int { return s.port }
 
 // Secret returns the secret of the attempt. The caller gives it to the CLI
 // and to nothing else: it must not enter a log, a record or an error.

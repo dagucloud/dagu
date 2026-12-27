@@ -59,6 +59,7 @@ vi.mock('@/hooks/useDAGRunSSE', () => ({
 vi.mock('@/contexts/AuthContext', () => ({
   useCanExecute: () => true,
   useIsAdmin: () => false,
+  useCanWrite: () => true,
 }));
 vi.mock('@/pages/connections/shared', async (importOriginal) => ({
   ...(await importOriginal<object>()),

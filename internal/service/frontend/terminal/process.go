@@ -4,7 +4,6 @@
 package terminal
 
 import (
-	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -13,13 +12,8 @@ import (
 	"github.com/creack/pty"
 )
 
-// errInputDropped is the error of a Write of input that no shell takes yet,
-// which the process drops.
-var errInputDropped = errors.New("no shell takes input yet")
-
 // process is the shell of a session and the terminal it runs in. Read
-// returns the output of the terminal, and Write takes its input, or returns
-// errInputDropped.
+// returns the output of the terminal, and Write takes its input.
 type process interface {
 	io.ReadWriter
 	resize(rows, cols uint16) error

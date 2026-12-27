@@ -224,9 +224,10 @@ function DAGRunActions({
     };
   }, [client, dagRun?.dagRunId, isRetryModal, name, remoteNode]);
 
-  const { isWaiting, waitingApprovalNodes } = getManualActionState(dagRun);
-  const waitingApprovalStepName = waitingApprovalNodes[0]?.step.name;
-  const hasWaitingApprovals = Boolean(waitingApprovalStepName);
+  const { isWaiting, takesDecisions, waitingApprovalNodes } =
+    getManualActionState(dagRun);
+  const waitingApproval = waitingApprovalNodes[0];
+  const hasWaitingApprovals = Boolean(waitingApproval);
   // The reject dialog goes away with its approval and must not open by itself
   // for the next one.
   React.useEffect(() => {
@@ -299,7 +300,7 @@ function DAGRunActions({
   // Determine which buttons should be enabled based on current status and root level
   const buttonState = {
     terminate: terminateAction !== 'none',
-    reject: isRootLevel && isWaiting && hasWaitingApprovals,
+    reject: isRootLevel && takesDecisions && hasWaitingApprovals,
     retry: retryEligible && !dagRun?.retryDisabled && !dagDisabled,
     dequeue: isRootLevel && dagRun?.status === Status.Queued,
   };
@@ -323,7 +324,7 @@ function DAGRunActions({
         className={`flex items-center ${displayMode === 'full' ? 'space-x-2' : 'space-x-1'}`}
       >
         {/* Reject Button */}
-        {isWaiting &&
+        {takesDecisions &&
           hasWaitingApprovals &&
           !(hideUnavailable && !buttonState.reject) && (
             <Tooltip>
@@ -841,13 +842,14 @@ function DAGRunActions({
           </ConfirmModal>
         </I18nProps>
 
-        {waitingApprovalStepName && (
+        {waitingApproval && (
           <RejectDAGRunDialog
             open={isRejectModal}
             onOpenChange={setIsRejectModal}
             dagName={name}
             dagRunId={dagRun.dagRunId}
-            stepName={waitingApprovalStepName}
+            stepName={waitingApproval.step.name}
+            iteration={waitingApproval.approvalIteration ?? 0}
             onSettled={reloadData}
           />
         )}

@@ -22,16 +22,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/computerhost"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/chat"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -4210,6 +4213,76 @@ func TestRunner_RepeatForcedStopAfterCommand(t *testing.T) {
 	result.assertNodeStatus(t, "1", ir.NodeSucceeded)
 }
 
+// A run waits its delay after each start of a step before it starts the next.
+func TestRunnerDelay(t *testing.T) {
+	t.Parallel()
+
+	// Both steps are ready at once, so the second is queued during the wait.
+	newSteps := func() []ir.Step {
+		return []ir.Step{
+			newStep("first", withExecutorType(succeedExecutorType)),
+			newStep("second", withExecutorType(succeedExecutorType)),
+		}
+	}
+
+	t.Run("BetweenStarts", func(t *testing.T) {
+		t.Parallel()
+		const delay = 300 * time.Millisecond
+		r := setupRunner(t, withTimeout(time.Minute), withDelay(delay))
+
+		start := time.Now()
+		r.newPlan(t, newSteps()...).assertRun(t, ir.Succeeded)
+
+		assert.GreaterOrEqual(t, time.Since(start), delay)
+	})
+
+	// The timeout of the run ends the wait.
+	t.Run("EndsWithTimeout", func(t *testing.T) {
+		t.Parallel()
+		const delay = 30 * time.Second
+		r := setupRunner(t, withTimeout(platformTestDuration(time.Second, 3*time.Second)), withDelay(delay))
+
+		start := time.Now()
+		result := r.newPlan(t, newSteps()...).assertRun(t, ir.Failed)
+
+		assert.Less(t, time.Since(start), delay)
+		result.assertNodeStatus(t, "first", ir.NodeSucceeded)
+		result.assertNodeStatus(t, "second", ir.NodeAborted)
+	})
+
+	// The wait holds up neither the answer to a person nor what follows from
+	// it: with the last step that can start on hold, the run waits for them.
+	t.Run("AnswersCommands", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t, withDelay(time.Hour))
+		steps := append(newSteps(), newStep("third", withDepends("second"), withExecutorType(succeedExecutorType)))
+		p := r.newPlan(t, steps...)
+		ctx, stop := context.WithCancel(r.Context)
+		ctx = runtime.NewContext(ctx, &ir.DAG{Name: "delay", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
+		done := make(chan error, 1)
+		go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
+		defer func() {
+			r.runner.RequestStop(p.Plan)
+			stop()
+		}()
+		require.Eventually(t, func() bool { return p.GetNodeByName("first").Status() == ir.NodeSucceeded }, 10*time.Second, 10*time.Millisecond)
+
+		hold, err := dagrun.NewHoldCommand(dagrun.Target{Step: "second"}, true, "alice", time.Now())
+		require.NoError(t, err)
+		answer, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		require.NoError(t, r.runner.AnswerCommand(answer, p.Plan, hold))
+
+		assert.NotNil(t, p.GetNodeByName("second").State().Hold)
+		select {
+		case <-done:
+			assert.Equal(t, ir.Waiting, r.runner.Status(ctx, p.Plan))
+		case <-time.After(10 * time.Second):
+			t.Fatal("the run waits for its delay")
+		}
+	})
+}
+
 // TestRunner_SkipWaits gives each skipped wait an hour, so a run that ends
 // within runBound skipped it. The run timeout ends a run that waits, so a
 // regression fails instead of hanging. The waits are the runner's, so the
@@ -4659,6 +4732,35 @@ func TestRunner_ComplexRetryScenarios(t *testing.T) {
 		assert.Equal(t, 3, node.State().DoneCount)
 	})
 
+	// The output that a repeat command check reads reaches the shell as data.
+	t.Run("RepeatPolicyCommandConditionReadsOutputAsData", func(t *testing.T) {
+		t.Parallel()
+		if windowsShellTest() {
+			t.Skip("uses POSIX command snippets")
+		}
+		r := setupRunner(t)
+
+		marker := filepath.Join(t.TempDir(), "ran")
+		payload := fmt.Sprintf("$(touch %s)", marker)
+		plan := r.newPlan(t,
+			newStep("1",
+				withScript(fmt.Sprintf("printf '%%s' '%s'", payload)),
+				withOutput("RESULT"),
+				func(step *ir.Step) {
+					step.RepeatPolicy.RepeatMode = ir.RepeatModeUntil
+					step.RepeatPolicy.Condition = &ir.Condition{
+						Condition: fmt.Sprintf(`test "$RESULT" = '%s'`, payload),
+					}
+					step.RepeatPolicy.Limit = 2
+				},
+			),
+		)
+
+		result := plan.assertRun(t, ir.Succeeded)
+		assert.Equal(t, 1, result.nodeByName(t, "1").State().DoneCount)
+		assert.NoFileExists(t, marker)
+	})
+
 	t.Run("RepeatPolicyOutputVariablesReloadedBeforeConditionEval", func(t *testing.T) {
 		t.Parallel()
 		r := setupRunner(t)
@@ -5021,13 +5123,13 @@ func TestRerunJoin(t *testing.T) {
 			ctx := runtime.NewContext(r.Context, dag, r.cfg.DAGRunID, "")
 			done := make(chan error, 1)
 			go func() { done <- r.runner.Run(ctx, plan, nil) }()
+			join := plan.GetNodeByName("D")
 			var id string
+			// B shows its failure shortly before the steps that it blocks do.
 			require.Eventually(t, func() bool {
 				id = failureOf(plan, "B")
-				return id != "" && plan.GetNodeByName("C").Status() == ir.NodeRunning
+				return id != "" && plan.GetNodeByName("C").Status() == ir.NodeRunning && join.Status() == tc.before
 			}, 5*time.Second, 10*time.Millisecond)
-			join := plan.GetNodeByName("D")
-			require.Equal(t, tc.before, join.Status())
 			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "fixed"), nil, 0600))
 			require.Empty(t, r.rerun(ctx, plan, "B", id).Reason)
 			require.Eventually(t, func() bool {
@@ -5075,6 +5177,60 @@ func TestRerunBudget(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "B\nB\nB\n", string(content))
 	require.Equal(t, 1, p.GetNodeByName("B").GetRetryCount())
+}
+
+// The status of a step that the run reaches and does not start is saved then, and
+// not only when another step changes: that can take as long as a branch runs.
+func TestReachedStepIsSaved(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		exit   int
+		deploy runtime.NodeState
+		shown  ir.NodeStatus
+		end    ir.Status
+	}{
+		"Hold":    {deploy: runtime.NodeState{Hold: &ir.StepHold{By: "alice"}}, shown: ir.NodeOnHold, end: ir.Waiting},
+		"Blocked": {exit: 1, shown: ir.NodeAborted, end: ir.Failed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := setupRunner(t, withTimeout(10*time.Second))
+			steps := []ir.Step{
+				newStep("build", withScript(fmt.Sprintf("while [ ! -f started ]; do sleep 0.05; done; exit %d", tc.exit))),
+				newStep("deploy", withDepends("build"), withScript("exit 1")),
+				newStep("lint", withScript("touch started; while [ ! -f release ]; do sleep 0.05; done")),
+			}
+			dag := &ir.DAG{Name: "reached", Steps: steps, WorkingDir: t.TempDir()}
+			plan, err := runtime.CreateRetryPlan(r.Context, dag,
+				runtime.NewNode(steps[0], runtime.NodeState{}),
+				runtime.NewNode(steps[1], tc.deploy),
+				runtime.NewNode(steps[2], runtime.NodeState{}),
+			)
+			require.NoError(t, err)
+
+			updates := make(chan runtime.ProgressUpdate)
+			saved := make(chan bool, 1)
+			go func() {
+				reached := false
+				for u := range updates {
+					if !reached && plan.GetNodeByName("deploy").Status() == tc.shown && plan.GetNodeByName("lint").Status() == ir.NodeRunning {
+						reached = true
+						_ = os.WriteFile(filepath.Join(dag.WorkingDir, "release"), nil, 0600)
+					}
+					u.Ack(nil)
+				}
+				saved <- reached
+			}()
+			ctx := runtime.NewContext(r.Context, dag, r.cfg.DAGRunID, "")
+			_ = r.runner.Run(ctx, plan, updates)
+			close(updates)
+			require.True(t, <-saved)
+			require.Equal(t, tc.end, r.runner.Status(ctx, plan))
+		})
+	}
 }
 
 // An accepted rerun that cannot start gives the step its failure back, as if
@@ -5271,6 +5427,107 @@ func TestRerunDropped(t *testing.T) {
 	require.ErrorIs(t, p.GetNodeByName("D").Error(), runtime.ErrUpstreamFailed)
 }
 
+// The preconditions of a call are checked once for a retry in its child run,
+// however often the run looks at the command. A slow check changes nothing and
+// holds up neither other commands nor a stop.
+func TestRerunSlowCallCheck(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	r := setupRunner(t, withTimeout(10*time.Second), func(cfg *runtime.Config) {
+		cfg.ChildRefusal = func(context.Context, dagrun.Command) (reason, blocker string, err error) { return "", "", nil }
+	})
+	call := newStep("call", withPrecondition(&ir.Condition{Condition: "test ! -f closed || { echo check >> checks; sleep 60; }"}))
+	call.SubDAG = &ir.SubDAG{Name: "missing"}
+	steps := []ir.Step{call, failStep("other"), newStep("hold", withScript("sleep 60"))}
+	p := r.newPlan(t, steps...)
+	ctx := runtime.NewContext(r.Context, &ir.DAG{Name: "slow", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
+	done := make(chan error, 1)
+	go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
+	require.Eventually(t, func() bool {
+		return !p.GetNodeByName("call").State().FinishedAt.IsZero() && failureOf(p.Plan, "other") != "" &&
+			p.GetNodeByName("hold").Status() == ir.NodeRunning
+	}, 5*time.Second, 10*time.Millisecond)
+	failed := p.GetNodeByName("call").NodeData()
+	require.Equal(t, ir.NodeFailed, failed.State.Status)
+	require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "closed"), nil, 0600))
+
+	cmd, err := dagrun.NewRerunCommand(dagrun.Target{
+		Path: []dagrun.RetryHop{{Step: "call", RunID: "child"}}, Step: "work", Failure: "child.1",
+	}, dagrun.RerunOptions{}, "", time.Now())
+	require.NoError(t, err)
+	look := func() error {
+		ctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+		return r.runner.AnswerCommand(ctx, p.Plan, cmd)
+	}
+	require.Error(t, look())
+	require.Eventually(t, func() bool { return fileutil.FileExists(filepath.Join(p.workDir, "checks")) }, 5*time.Second, 10*time.Millisecond)
+	require.Error(t, look())
+	require.Empty(t, r.rerun(ctx, p.Plan, "other", failureOf(p.Plan, "other")).Reason)
+	require.Equal(t, failed, p.GetNodeByName("call").NodeData())
+
+	r.runner.Signal(ctx, p.Plan, syscall.SIGTERM, nil, false)
+	<-done
+	require.Equal(t, ir.Aborted, r.runner.Status(ctx, p.Plan))
+	checks, err := os.ReadFile(filepath.Join(p.workDir, "checks"))
+	require.NoError(t, err)
+	require.Equal(t, "check\n", string(checks))
+}
+
+// A run finds the browser and the desktop session that a command goes to on its own
+// host, under the ID of the run that holds the step. It passes on an answer to a session
+// that is there, and every restart.
+func TestAgentSessionCheck(t *testing.T) {
+	const passedOn = dagrun.RefusedConsumed
+	childRefusal := func(context.Context, dagrun.Command) (reason, blocker string, err error) { return passedOn, "", nil }
+	r := setupRunner(t, withTimeout(10*time.Second), func(cfg *runtime.Config) {
+		cfg.WorkerID, cfg.ChildRefusal = "worker-1", childRefusal
+	})
+	call := newStep("call", withScript("sleep 60"))
+	call.SubDAG = &ir.SubDAG{Name: "missing"}
+	steps := []ir.Step{call, newStep("hold", withScript("sleep 60"))}
+	p := r.newPlan(t, steps...)
+	ctx := runtime.NewContext(r.Context, &ir.DAG{Name: "sessions", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
+	done := make(chan error, 1)
+	go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
+	defer func() {
+		r.runner.Signal(ctx, p.Plan, syscall.SIGTERM, nil, false)
+		<-done
+	}()
+	require.Eventually(t, func() bool { return p.GetNodeByName("hold").Status() == ir.NodeRunning }, 5*time.Second, 10*time.Millisecond)
+	sessions := computerhost.NewStore(filepath.Join(r.Config.Paths.DataDir, computerhost.DataDirName))
+	require.NoError(t, sessions.Save(computerhost.Record{DAGRunID: "child", StepName: "post", Deadline: time.Now().Add(time.Hour)}))
+
+	for name, tc := range map[string]struct {
+		provider, worker, runID string
+		restart                 bool
+		want                    string
+	}{
+		"Waits":            {provider: computerhost.AgentProvider, worker: "worker-1", runID: "child", want: passedOn},
+		"OfAnotherRun":     {provider: computerhost.AgentProvider, worker: "worker-1", runID: "sibling", want: dagrun.RefusedAgentSession},
+		"BrowserGone":      {provider: browserhost.AgentProvider, worker: "worker-1", runID: "child", want: dagrun.RefusedAgentSession},
+		"RestartOfGone":    {provider: browserhost.AgentProvider, worker: "worker-1", runID: "child", restart: true, want: passedOn},
+		"OnOtherHost":      {provider: computerhost.AgentProvider, worker: "worker-2", runID: "child", want: dagrun.RefusedAgentWorker},
+		"RestartElsewhere": {provider: opencodehost.AgentProvider, worker: "worker-2", runID: "child", restart: true, want: passedOn},
+	} {
+		t.Run(name, func(t *testing.T) {
+			target := dagrun.Target{
+				Path: []dagrun.RetryHop{{Step: "call", RunID: tc.runID}}, Step: "post",
+				Session: &ir.AgentSession{Provider: tc.provider, OwnerWorkerID: tc.worker},
+			}
+			cmd, err := dagrun.NewAnswerCommand(target, dagrun.AgentAnswer{}, "alice", time.Now())
+			if tc.restart {
+				cmd, err = dagrun.NewDecisionCommand(target, dagrun.Decision{Outcome: dagrun.OutcomeSessionRestarted}, "alice", time.Now())
+			}
+			require.NoError(t, err)
+			require.NoError(t, r.runner.AnswerCommand(ctx, p.Plan, cmd))
+			answers := r.runner.Answers()
+			require.Equal(t, tc.want, answers[len(answers)-1].Reason)
+		})
+	}
+}
+
 func TestRerunStep(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("uses POSIX shell file gates")
@@ -5389,6 +5646,63 @@ func TestRerunStep(t *testing.T) {
 				require.ErrorIs(t, err, p.GetNodeByName("E").Error())
 			}
 			require.False(t, retry())
+		})
+	}
+}
+
+// A result set by hand for a failed step takes the place of the failure while another
+// step runs: the steps that the failure blocked go on from it, and the run ends as if
+// the step had ended that way.
+func TestSetStepResult(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	for _, tc := range []struct {
+		name   string
+		result dagrun.StepResult
+		next   ir.NodeStatus
+		runs   string
+	}{
+		{"Succeeded", dagrun.StepResult{Status: ir.NodeSucceeded, Outputs: map[string]string{"RESULT": "given"}}, ir.NodeSucceeded, "B\nD given\nE\n"},
+		{"Skipped", dagrun.StepResult{Status: ir.NodeSkipped}, ir.NodeSkipped, "B\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := setupRunner(t, withTimeout(10*time.Second))
+			steps := []ir.Step{
+				newStep("B", withOutput("RESULT"), withScript("echo B >> runs; exit 1")),
+				newStep("C", withScript("while [ ! -f release ]; do sleep 0.05; done")),
+				newStep("D", withDepends("B"), withScript(`echo D "$RESULT" >> runs`)),
+				newStep("E", withDepends("D"), withScript("echo E >> runs")),
+			}
+			p := r.newPlan(t, steps...)
+			ctx := runtime.NewContext(r.Context, &ir.DAG{Name: "result", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
+			done := make(chan error, 1)
+			go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
+			await := func(want map[string]ir.NodeStatus) {
+				t.Helper()
+				require.Eventually(t, func() bool {
+					for step, status := range want {
+						if p.GetNodeByName(step).State().Status != status {
+							return false
+						}
+					}
+					return true
+				}, 5*time.Second, 10*time.Millisecond)
+			}
+			await(map[string]ir.NodeStatus{"B": ir.NodeFailed, "C": ir.NodeRunning, "E": ir.NodeAborted})
+
+			failure := failureOf(p.Plan, "B")
+			require.Equal(t, ir.CommandApplied, r.setResult(ctx, p.Plan, "B", failure, tc.result).Verdict)
+			require.Equal(t, dagrun.RefusedStale, r.setResult(ctx, p.Plan, "B", failure, tc.result).Reason)
+			await(map[string]ir.NodeStatus{"B": tc.result.Status, "C": ir.NodeRunning, "D": tc.next, "E": tc.next})
+			content, err := os.ReadFile(filepath.Join(p.workDir, "runs"))
+			require.NoError(t, err)
+			require.Equal(t, tc.runs, string(content))
+
+			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
+			require.NoError(t, <-done)
+			require.Equal(t, ir.Succeeded, r.runner.Status(ctx, p.Plan))
+			require.Zero(t, r.runner.GetMetrics()["failedNodes"])
 		})
 	}
 }
@@ -7353,24 +7667,29 @@ func TestRetryMaskedOutputs(t *testing.T) {
 }
 
 // A precondition command that reads a masked output fails the step without
-// running.
+// running, also when the variable is left to the shell.
 func TestRetryMaskedOutputPreconditionCommand(t *testing.T) {
 	t.Parallel()
 
-	r := setupRunner(t)
-	ran := filepath.Join(t.TempDir(), "ran")
-	fetch := newStep("fetch", withID("fetch"), withOutput("TOKEN"))
-	use := newStep("use", withDepends("fetch"), withCommand("true"),
-		withPrecondition(&ir.Condition{Condition: "echo ${TOKEN} > " + ran}))
-	dag := &ir.DAG{Name: "test_dag", Steps: []ir.Step{fetch, use}}
-	plan, err := runtime.CreateRetryPlan(r.Context, dag,
-		restoredNode(fetch, "*******", &ir.MaskedOutputs{Variables: []string{"TOKEN"}}),
-		runtime.NewNode(use, runtime.NodeState{Status: ir.NodeNotStarted}),
-	)
-	require.NoError(t, err)
-	result := (planHelper{testHelper: r, Plan: plan, workDir: t.TempDir()}).assertRun(t, ir.Failed)
-	assert.ErrorContains(t, result.nodeByName(t, "use").Error(), `reads output "TOKEN" of step "fetch"`)
-	assert.NoFileExists(t, ran)
+	for _, token := range []string{"${TOKEN}", `"${TOKEN}"`, `"$TOKEN"`} {
+		t.Run(token, func(t *testing.T) {
+			t.Parallel()
+			r := setupRunner(t)
+			ran := filepath.Join(t.TempDir(), "ran")
+			fetch := newStep("fetch", withID("fetch"), withOutput("TOKEN"))
+			use := newStep("use", withDepends("fetch"), withCommand("true"),
+				withPrecondition(&ir.Condition{Condition: "echo " + token + " > " + ran}))
+			dag := &ir.DAG{Name: "test_dag", Steps: []ir.Step{fetch, use}}
+			plan, err := runtime.CreateRetryPlan(r.Context, dag,
+				restoredNode(fetch, "*******", &ir.MaskedOutputs{Variables: []string{"TOKEN"}}),
+				runtime.NewNode(use, runtime.NodeState{Status: ir.NodeNotStarted}),
+			)
+			require.NoError(t, err)
+			result := (planHelper{testHelper: r, Plan: plan, workDir: t.TempDir()}).assertRun(t, ir.Failed)
+			assert.ErrorContains(t, result.nodeByName(t, "use").Error(), `reads output "TOKEN" of step "fetch"`)
+			assert.NoFileExists(t, ran)
+		})
+	}
 }
 
 // The error names the producing step by its name, which retry selects it by,
@@ -7619,6 +7938,36 @@ func TestRunner_ReportsHandlerStart(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, []ir.NodeStatus{ir.NodeRunning, ir.NodeSucceeded}, <-drained)
+}
+
+// A step that fails before it starts is reported, so that its failure shows
+// while other steps run.
+func TestRunner_ReportsSetupFailure(t *testing.T) {
+	t.Parallel()
+
+	helper := setupRunner(t)
+	step := successStep("deploy")
+	step.Stdout = os.DevNull + "/deploy.log"
+	plan := helper.newPlan(t, step)
+	dag := &ir.DAG{Name: "test_dag", WorkingDir: plan.workDir}
+	logFile := filepath.Join(helper.cfg.LogDir, dag.Name+".log")
+	ctx := runtime.NewContext(helper.Context, dag, helper.cfg.DAGRunID, logFile)
+
+	progressCh := make(chan runtime.ProgressUpdate)
+	drained := make(chan []ir.NodeStatus, 1)
+	go func() {
+		var statuses []ir.NodeStatus
+		for update := range progressCh {
+			statuses = append(statuses, update.Node.State().Status)
+			update.Ack(nil)
+		}
+		drained <- statuses
+	}()
+	err := helper.runner.Run(ctx, plan.Plan, progressCh)
+	close(progressCh)
+
+	require.Error(t, err)
+	require.Equal(t, []ir.NodeStatus{ir.NodeFailed}, <-drained)
 }
 
 // Each inline retry is reported, so that its count is persisted before the

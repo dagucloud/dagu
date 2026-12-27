@@ -82,6 +82,8 @@ pub(crate) struct Settings {
     /// The language that the user chose in the web UI of the window, for
     /// the app's own text.
     pub(crate) locale: Option<String>,
+    /// The version of the app whose copy the service runs, if it runs one.
+    pub(super) active_version: Option<String>,
     /// Whether the window opens links to other sites in the browser without
     /// asking first.
     #[serde(default)]
@@ -92,6 +94,14 @@ pub(crate) struct Settings {
 }
 
 impl Settings {
+    /// Reports whether the service runs another version than version, that
+    /// of the app, which hands the service over when it starts.
+    pub(crate) fn hands_over(&self, version: &str) -> bool {
+        self.active_version
+            .as_deref()
+            .is_some_and(|active| active != version)
+    }
+
     /// Reports whether the profile id, which ran before, keeps the binding
     /// of its desktop user for its next run.
     pub(crate) fn keeps_desktop_user(&self, id: &str) -> bool {
@@ -795,6 +805,19 @@ mod tests {
             serde_json::json!({"mutedNamespaces": ["data"]})
         );
         assert!(!notifications_of(&settings).mutes("ops", "etl"));
+    }
+
+    #[test]
+    fn hands_over_a_service_of_another_version() {
+        let hands_over = |settings: Value| {
+            serde_json::from_value::<Settings>(settings)
+                .unwrap()
+                .hands_over("2.0.0")
+        };
+
+        assert!(hands_over(serde_json::json!({"activeVersion": "1.0.0"})));
+        assert!(!hands_over(serde_json::json!({"activeVersion": "2.0.0"})));
+        assert!(!hands_over(serde_json::json!({})));
     }
 
     #[test]

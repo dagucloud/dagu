@@ -86,6 +86,7 @@ vi.mock('@/hooks/api', async () => {
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ user: { role: mocks.role } }),
   useIsAdmin: () => mocks.role === UserRole.admin,
+  useCanWrite: () => true,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ authMode: 'builtin' }),

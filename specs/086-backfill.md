@@ -1,549 +1,163 @@
-# Spec: Backfill
+# Spec 086: Backfill
 
-## Status
-
-Partially implemented. Slot history, `slot_retention_days`, planning,
-submitting with `dagu backfill start`, the scheduler running a backfill, and
-`dagu backfill ls`, `status`, `cancel`, and `resume` are implemented, and
-conformance covers them. The summary a backfill sends when it ends is not
-implemented. Further sections are added as the behavior they describe lands.
+A backfill runs a scheduled DAG for past times of its schedule. Dagu starts one run for each time that still
+needs one, from the oldest to the newest.
 
 ## Scope
 
-This spec defines how Dagu knows what happened to each schedule slot of a
-DAG, and how a backfill chooses and records the slots that still need a run.
-It does not define what a slot or its window is (spec 017), how history
-retention picks the runs it removes, or how a run executes.
+This spec defines:
+
+- which times a backfill runs, and what happens to times that already ran
+- how a backfill is started, followed, cancelled and resumed
+- how the runs of a backfill share the queue with the normal schedule
+- the notice about times that passed while a DAG could not run
+- what a DAG keeps when it is renamed, such as its settings and its suspension
+
+Other specs define these neighbouring topics:
+
+| Topic | Spec |
+| --- | --- |
+| The scheduled time and the window of a run, and how steps read them | [Spec 017](017-built-in-run-context.md#schedule) |
+| The backfill actions for AI clients | [Spec 036](036-mcp-execute-tool.md#backfills) |
+| Params that an entry of `schedule` sets for its runs | [Spec 063](063-schedule.md#parameter-overrides) |
+| Runtime profiles | [Spec 070](070-runtime-profiles.md) |
+| Business calendars, which leave out holidays | [Spec 084](084-business-calendars.md#fire-times) |
+| What a scheduler runs after an outage | [Spec 085](085-scheduler-ha.md#missed-slots) |
+| The key `dates`, which gives a run the dates of its data | [Spec 097](097-derived-dates.md) |
 
 ## Goal
 
-An operator can backfill a range of past slots and have only the slots that
-need a run start, even after history retention has removed the runs that show
-a slot is done.
+A new DAG needs the data of last month, a bug spoiled three days, or no scheduler ran for a night. In each
+case, an operator wants to run the past times that need it, without working out by hand which ones those are.
+The normal schedule should go on meanwhile.
 
-## Behavior
+This DAG runs each night at 02:00 and loads the data of the day before:
 
-### Slot history
-
-- Each DAG keeps a slot history. For each slot it holds the runs that slot had
-  and, when the scheduler did not run the slot, why.
-- A run belongs to a slot when it is a top-level run with a scheduled time,
-  whatever started it: the scheduler, catchup, or a manual run on a chosen
-  slot. Its slot is its `context.run.scheduled_at`.
-- These runs do not belong to a slot of their own:
-  - A sub-DAG run, including one that `dag.enqueue` starts. It takes its
-    parent's slot.
-  - An ephemeral run.
-  - A retry. It is the same run of the same slot.
-- For each run, the history holds its run ID, its trigger type, and the
-  recurring schedule that fires at the slot. That schedule is read from the
-  definition the run was created with, so it stays known after the schedule
-  changes. A run on a time that no recurring schedule fires at has none.
-- While a run exists, its status is read from the run. When history retention
-  removes a finished run, the slot keeps that run and its final status.
-- When an operator removes a run, the run no longer counts for its slot. This
-  covers `dagu rm --history`, `dagu cleanup`, and deleting a run from the API
-  or the UI. A removal refused because the run is active changes nothing.
-- A run whose removal the slot history cannot record is not removed. The
-  removal fails with an error, and other runs in the same retention pass are
-  still removed.
-- The scheduler records a slot that comes due and that it does not run, with
-  one of these reasons:
-
-  | Reason | When |
-  | --- | --- |
-  | `succeeded` | `skip_if_successful` held the slot back. |
-  | `running` | A run of the DAG was running. |
-  | `queued` | A run of the DAG was queued. |
-  | `overlap` | The catchup overlap policy `skip` dropped the slot. |
-
-  A slot whose checks failed is not recorded as skipped. A slot that already
-  has a run is recorded through that run.
-- Each read of a DAG's slot history first adds the runs in its run history
-  that it lacks, except runs whose slots are older than `slot_retention_days`:
-  the whole history on the first read, and later the runs created since the
-  previous read. A run that could not be recorded when it was created is
-  added this way. A run removed while its history is being added stays
-  removed.
-- A slot stays in the history for at least `slot_retention_days` days after
-  its scheduled time, whatever `hist_retention_days` or `hist_retention_runs`
-  remove.
-
-### Slot state
-
-A backfill reads each slot's state from its history:
-
-- A run counts for its slot while it exists, with its own status. A removed
-  run counts with the final status the slot kept, unless it was dropped.
-- A run that never started counts for nothing: one cancelled or dequeued
-  while it was queued. A run whose retry was cancelled that way did start.
-- A slot is active while any run that counts for it is queued, running, or
-  waiting. Otherwise it takes the status of its latest run that counts.
-  Partially succeeded counts as succeeded.
-- A slot with no run that counts is succeeded when the scheduler skipped it
-  as `succeeded`, and missing otherwise.
-- A run that the scheduler, catchup, or a backfill started under an earlier
-  schedule covers the current slot nearest to it, ties going to the later
-  slot, when the two schedules fire on the same days, once a day or once an
-  hour, and differ only in when. After a move from 02:00 to 01:00, the 02:00
-  run of October 5 covers the 01:00 slot of October 5. A run of another
-  cadence covers nothing, even at a current fire time: an hourly run at
-  02:00 does not cover a daily 02:00 slot. Days are compared by the days a
-  schedule selects, so `MON-FRI` and `1-5` fire on the same days. A manual
-  run counts only for its own slot.
-
-### Starting a backfill
-
-```sh
-dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --slot <time>...) [flags]
+```yaml
+schedule: "0 2 * * *"
+dates:
+  target_day: -1d
+steps:
+  - id: load
+    run: ./load.sh --date "${dates.target_day}"
 ```
 
-| Flag | Meaning | Default |
-| --- | --- | --- |
-| `--from` | First slot, inclusive. A date, a time without an offset, or an RFC 3339 time. | required without `--slot` |
-| `--to` | Last slot, inclusive. | now |
-| `--by` | An entry of the DAG's `dates` ([Spec 097](097-derived-dates.md)). `--from` and `--to` are then dates of that entry, not fire times. | none |
-| `--slot` | A slot to run. Repeatable. Excludes `--from`, `--to`, `--by`, and `--rerun`. | none |
-| `--rerun` | `none`, `failed`, or `all`. | `none` |
-| `--max-concurrency` | Runs of the backfill allowed at once. | `1` |
-| `--on-failure` | `stop` or `continue`. | `stop` |
-| `--params` | Params for every run. | the slot's schedule overrides and the DAG's defaults |
-| `--profile` | Runtime profile for every run. | the DAG's default |
-| `--dry-run` | Print the plan and start nothing. | off |
-| `--format` | Plan output: `text` or `json`. | `text` |
-| `--yes` | Start without asking. | off |
-
-- The slots are the fire times of the DAG's recurring start schedules for the
-  profile, with business calendars applied, in `[--from, --to]`.
-- A date means the start of that day for `--from` and its end for `--to`. A
-  date or a time without an offset is read in the zone of the schedules, as
-  `--scheduled-at` is.
-- A `--to` at or after the current minute is clamped to just before it, and
-  the plan says so. A `--from` later than now is rejected.
-- A `--slot` that is not a fire time, or that is later than now, is rejected.
-- With `--by`, `--from` and `--to` are dates (`YYYY-MM-DD`). A slot is in the
-  range when the calendar date of the entry's instant, in the entry's zone,
-  falls between them, whatever the entry's format. For a list entry, when any
-  of its values does. The entry is resolved as the slot's run resolves it. A
-  `--to` of today or later runs to now and is clamped, and a `--from` later
-  than today is rejected.
-- Each slot's action follows `--rerun`:
-
-  | Slot state | `none` | `failed` | `all` | `--slot` |
-  | --- | --- | --- | --- | --- |
-  | missing | `run` | `run` | `run` | `run` |
-  | succeeded | `skip: succeeded` | `skip: succeeded` | `run` | `run` |
-  | failed | `skip: failed` | `run` | `run` | `run` |
-  | active | `skip: active` | `skip: active` | `skip: active` | `skip: active` |
-
-  A slot that an open backfill of the DAG has yet to run is active.
-- The plan lists every slot with its window start and action, and the number
-  of slots each `--rerun` value would run. The text plan shows the first and
-  last three slots; `--format json` shows every slot.
-- For a DAG with `dates`, the plan gives each slot the dates its run gets.
-  The text plan adds a column and a `Loads <first> to <last> (<entry>)` line
-  for the `--by` entry, else the DAG's first, over the slots it runs.
-- Without `--yes`, the command prints the plan and asks before starting. With
-  no terminal to ask on, or with `--format json`, it fails and names `--yes`.
-- A submit records the backfill, with the DAG's definition and each slot's
-  window as they are at submit, and prints its 8-character ID.
-- Each open backfill also has a summary: its slot count and how many of its
-  slots ended and failed, which the dispatcher updates as runs end. A
-  failed backfill keeps its summary until someone dismisses its notice,
-  every failed slot succeeds, or its DAG is gone. The scheduler periodically
-  clears stale summaries. Other outcomes remove the summary immediately.
-  The DAG list reads only these summaries.
-- A submit with the same range and options as an open backfill of the DAG
-  starts nothing and names that backfill. A submit that selects no slot
-  creates no backfill.
-- A dry run starts nothing and prints the plan a submit would then record.
-- Planning and recording hold a lock per DAG, so two submits never select the
-  same slot.
-- The plan states the concurrency, which is the lower of `--max-concurrency`
-  and the limit of the DAG's queue. It also states the queue's limit. When
-  the DAG has recent successful runs, the plan gives an estimate: the median
-  duration of up to 20 of those runs, times the number of rounds the runs
-  take at that concurrency.
-- The plan warns when no scheduler is running, when the DAG is suspended,
-  when the DAG does not read its slot, so every run does the same work,
-  when the queue's limit lowers the concurrency, when the backfill can fill
-  the queue so live runs may wait behind an executing backfill run (with the
-  median duration when known), which `handler_on` steps will run once per
-  slot, how many slots run because the schedule's cadence changed since
-  their runs, and which `--params` name a param whose `eval` reads the run's
-  dates, since the value given holds for every slot.
-
-### Running a backfill
-
-- The scheduler that holds the scheduler lock runs open backfills. It queues
-  the next slots of a backfill, oldest first, while fewer than
-  `--max-concurrency` of its runs are queued, running, or waiting. With a
-  concurrency of 1, a slot is queued only after the slot before it finished.
-- A backfill waits while no scheduler runs.
-- A paused scheduler queues no new run of a backfill and holds its queued
-  runs: they are neither started nor aborted, and start when the scheduler
-  resumes. A suspended DAG's backfill runs still run.
-- These rules follow a backfill run's retries, by hand or by the DAG's retry
-  policy. A retry of a run of a backfill that ended `succeeded` or `failed`
-  opens the backfill again until the retry ends; the slots a stopped
-  backfill did not reach stay `not run`. A cancelled backfill stays
-  cancelled.
-- A backfill whose DAG is renamed, deleted, or disabled ends `cancelled`,
-  with the slots it had not queued cancelled. A rename of the file, or of
-  the DAG inside it, counts as a rename. A disabled DAG's queued backfill
-  runs are aborted, and a resume runs the backfill once the DAG is enabled
-  again.
-- A backfill run that history retention removed counts for the backfill with
-  the final status its slot kept.
-
-### Live runs come first
-
-- A backfill run is queued behind every other run of its queue. Other runs
-  keep their order among themselves. An executing backfill run is not
-  stopped for a live run, and the queue's limit still holds.
-- A queued or running backfill run does not make the scheduler skip a live
-  slot because the DAG is queued or running, and does not count for
-  `skip_if_successful`. The live slot's run is queued instead.
-- A DAG's run history, in the API and its live feed, leaves out backfill
-  runs unless asked for them with `includeBackfill`, so a long backfill does
-  not push the live runs out of a page. A DAG whose only runs are backfill
-  runs lists them.
-- `mail_on` and notification routes do not fire for a backfill run, except
-  for a run waiting for a person. A backfill run neither opens nor resolves
-  an incident. `handler_on` steps still run.
-- When a backfill ends succeeded or failed, the scheduler sends one summary
-  to the notification targets a run of its DAG with that outcome notifies:
-  its DAG's notification settings, else its workspace's routes. The summary
-  gives the slot counts, the time from submission to the end, up to 10
-  groups of failed slots by step and error with a link to each group's
-  first run, and a link to the backfill. Slack, Teams, Telegram, email, and
-  webhook targets receive it; a webhook gets `{"type": "backfill.ended",
-  "backfill": …, "message": …}`. Command targets and a cancelled backfill
-  send none. The DAG's own `mail_on` mail sends no summary.
-- Catchup skips a slot whose latest backfill run is active or succeeded.
-  A manual run does not keep catchup off a slot.
-- Dagu records each period in which start-schedule slots cannot run once it
-  ends, and keeps the periods that ended in the last 30 days, at most 100
-  each for the scheduler's outages, the operator's pauses, and each DAG:
-  - `suspended`: from a DAG's suspension to its resume, for that DAG. The
-    suspend flag holds when the suspension began, and suspending again
-    keeps it. A resume through the API records the period before it clears
-    the flag, and fails, leaving the DAG suspended, when it cannot; a
-    retried resume records the period once;
-  - `paused`: from an operator's pause of the scheduler to its resume, for
-    every DAG, kept with the pause state and recorded in the same write as
-    the resume. Pausing again while paused keeps the time the pause began.
-    A wake hold records none, as the ticks it held run after it;
-  - `down`: when a scheduler starts, takes over, or ticks, more than a
-    minute after the last tick, from that tick to its own, or to where a
-    takeover's recovery window starts, for every DAG. A first tick that
-    comes after the minute the scheduler started in counts from the minute
-    before that one.
-  A DAG's own periods follow it when Dagu renames it and are removed when Dagu
-  deletes it.
-- A renamed DAG stays suspended, since the same time. That holds for a rename
-  through the API, for a git sync move, and for a git sync pull in which a DAG
-  file is gone and a new one has the content it was last synced with. When
-  several files with that content are gone, the new DAG is suspended when one
-  of them was. The pull's result and the log name the DAGs that it suspended.
-  When git sync renames a DAG to a name that another DAG in the DAG directory
-  has, the two have one suspend flag, which stays as it is. If it is not set, the
-  renamed DAG is not suspended, and the result of the move or pull and the log
-  say so. When only a DAG in a search path or the library has the name, the
-  renamed DAG hides it and stays suspended. The flag also holds back the queued
-  runs and retries of the hidden DAG, which the result and the log say too.
-  A file that comes back with its name and content in another folder is no
-  rename, since a folder is no part of the name that a suspension is kept by,
-  and a file that an earlier pull found gone counts no more. The old name
-  keeps its suspend flag, which holds back the runs queued or retried under it.
-- An active DAG that is renamed through the API stays active, also under a name
-  that has the flag of an earlier DAG.
-- A renamed DAG keeps what is stored for it under its file name: its DAG
-  settings, notification settings, incident policy, webhook, pin, and own
-  periods. That holds for the same renames as the suspension, except that a pull
-  leaves the webhook. The log names the old and the new name, and what moved.
-  - A rename through the API to a name that another DAG has answers HTTP 409 and
-    changes nothing. That DAG can have either extension, lie in a folder that
-    DAGs are read from, in a search path, or in the library, and need not load.
-  - A rename through the API that cannot move them fails, and the DAG keeps its
-    old name with all of them. What a deleted DAG left under the new name is
-    removed, also of the kinds that the renamed DAG does not have, and is put
-    back when the rename fails. A webhook left there is not, since its callers
-    would start the renamed DAG: the rename answers HTTP 409.
-  - Git sync copies them before the file has its new name, and removes them
-    from the old name once that file is gone. A pull that cannot copy them
-    fails before it changes a file, and the next one tries again. When Dagu
-    stops after the files changed, the pin, and the webhook of a move, can stay
-    under the old name.
-  - A pull only finds that a new DAG has the content of one that is gone, which
-    can be the DAG of another customer. It leaves the webhook, with its public
-    URL, under the old name, so that its senders do not start the new DAG. A
-    webhook that a deleted DAG left under the new name does start the new DAG. A
-    git sync move takes the webhook along, unless the new name has one.
-  - The pull's result names the old and the new DAG of each webhook that it left,
-    and says to create one for the new name. The webhook of a DAG that is gone is
-    still listed, and can be deleted.
-  - A DAG that is saved under the old name in the meantime keeps what is there.
-  - A git sync move that records a rename made on disk keeps what the new name
-    has of its own; the rest stays under the old name.
-  - When a pull keeps the old DAG for its local edits, that DAG keeps its
-    webhook and pin, and both DAGs have the rest.
-  - When a pull finds several gone or several new files with one content, which
-    DAG became which is unknown. What they have stays under the old names, and
-    the log names them.
-  - Git sync moves nothing to a name that another DAG has, which may be one that
-    is not published, one that does not load, or one of the library. What each
-    of them has stays, and the log says so.
-  - What is stored under a name that files in several folders have is that of
-    the DAG at the top of the DAG directory, also when it arrives with the same
-    pull. When none is at the top, what a DAG renamed to that name has stays
-    under its old name.
-  - When something is changed under both names while the DAG is renamed, each
-    name keeps its own.
-  - A run that is queued or runs while its DAG is renamed reports under the old
-    name. Its alerts may miss the DAG's own notification settings and incident
-    policy, and then follow the workspace's or the global ones.
-- A DAG's latest run is its newest run that is not a backfill run, wherever
-  the latest run is shown or checked: the DAG list, the DAG's details,
-  `dagu status`, and the scheduler. A DAG whose only runs are backfill runs
-  shows the newest of them.
-- A DAG's latest backfill is its newest open backfill. Without one, it is
-  the DAG's newest undismissed backfill that ended `failed` and has a failed
-  slot that has not succeeded since. `GET /api/v1/dags/{fileName}` returns it
-  as `latestBackfill`. `dagu status <DAG>` without `--run-id` prints it
-  after the latest run, except in a remote context.
-- `GET /api/v1/dags` gives each DAG the backfill it mentions as `backfill`:
-  its newest open backfill, else its newest backfill that ended failed and
-  keeps its summary, with its slot count and how many slots ended and
-  failed. The list reads the summaries once per request, whatever the
-  number of DAGs.
-- `POST /api/v1/backfills/{id}/dismissal` hides a failed backfill from
-  `latestBackfill` and `GET /api/v1/dags` for everyone. An older unresolved,
-  undismissed failure can then appear. Backfill history keeps the failed status.
-  The server returns 404 for missing backfills or hidden workspaces and 403
-  unless `run_dags` and workspace execute permission are granted. An open
-  backfill returns 409. Closed backfills return 204. Only a new dismissal
-  records the time and actor and emits the DAG audit event `backfill_dismiss`
-  with `dag_name` and `backfill_id`. Resume or retry clears the dismissal
-  when it reopens the backfill, so another failure appears again.
-- A DAG reads its slot when it declares `dates`, refers in its definition
-  or base config to `${context.run.scheduled_at}`, `interval_start`,
-  `interval_end`, `next_scheduled_at`, or `${dates.*}`, or calls a sub-DAG,
-  which inherits the slot. A run reaches its slot only through these.
-- A DAG's missed slots are the fire times of its start schedules for its
-  active profile that came due strictly inside those periods, the newest
-  10,000 at most, whether or not a run filled them later. They are read from
-  the periods and the scheduler state only, never from the DAG's slot or run
-  history; the backfill planner decides which of them still need a run.
-  Left out: slots older than `slot_retention_days`; the slots of an outage
-  that the DAG's catch-up queues when a scheduler starts again or ticks
-  late, which with queues enabled are the newest slots within its
-  `catchup_window` before then, at most 1,000, or only the newest under
-  `overlap_policy: latest`; and the slots of the scheduler's outages and
-  pauses up to when the scheduler first tracked the DAG, which its
-  watermark keeps once as `firstSeen`, so a DAG created after an outage did
-  not miss it. A DAG the scheduler never tracked counts only its
-  suspensions. A queued slot that catch-up never runs is not counted
-  either: a restart queues again only the saved slots within the
-  `catchup_window` before it, and a pause or a suspension drops the queue.
-- `GET /api/v1/dags/{fileName}/missed-slots` returns the missed slots of a
-  DAG that reads its slot as `missedSlots`: their count, the `first` and
-  `last`, the `reasons` of the periods that hold them, and `until`, when the
-  newest such period ended. The runs of any other DAG all do the same work,
-  so it has none. The DAG's details and their live feed do not carry them.
-- `GET /api/v1/dag-list-missed-slots?fileName=a&fileName=b` returns the DAGs
-  it names, at most 100, as `dags`, each with its `fileName` and the same
-  `missedSlots`, absent when it missed none. A name that names no DAG the user
-  can see is left out. A DAG whose missed slots cannot be read is left out
-  too, adds to `errors`, and leaves the others as they are. One request reads
-  the scheduler's outages, the operator's pauses, and the scheduler state
-  once, and a DAG's definition only when its listed schedule came due in one
-  of the periods.
-- The DAG list marks each DAG that missed slots with their count, which opens
-  the DAG's page. It reads them apart from the DAGs and their live feed, one
-  request at a time and none while its browser tab is hidden: for each DAG as
-  it is listed and again when its suspension changes, and for all when the
-  list is refreshed or its tab is shown again, at most once a minute for the
-  latter.
-- The DAG list offers one action that backfills the listed DAGs that missed
-  slots and that the user may run. It plans each DAG from its first to its
-  last missed slot with the default options, and shows how many slots each
-  DAG would run and what its plan warns of. It then starts one backfill for
-  each DAG the user kept, one DAG after another, with the revision of the plan
-  shown. A DAG with no slot to run, whose plan changed, or whose request fails
-  starts nothing and leaves the others as they are. Each backfill that starts
-  dismisses its DAG's missed slots, as one started from their notice does,
-  and so does an open backfill with the same options that the start returns
-  instead, which the panel says is already running.
-- The DAG's page reads them as it opens only, as no backfill changes them,
-  and then says `12 slots passed from 2026-11-01 09:00 to 2026-11-01 20:00
-  while this DAG was suspended` (or while the scheduler was paused or down,
-  or while this DAG could not run, for more than one reason), or `1 slot
-  passed at 2026-11-01 09:00 ...`. For a user who may run the DAG, it has a
-  Backfill action that opens the start panel on the first and last slot,
-  with its bounds editable, since the range may hold more slots than one
-  backfill may run. A backfill started there opens its page in place of
-  the panel's, so going back leads to the page the action was taken on.
-  Once it starts, the page dismisses the notice as Dismiss does; a
-  dismissal that fails then is logged in the browser and leaves the
-  backfill started. A backfill started anywhere but there or from the DAG
-  list dismisses nothing.
-- A user who may suspend the DAG may dismiss the notice: the server allows
-  running DAGs, and the user has an operator role or above in the DAG's
-  workspace. Others see the notice without a Dismiss button, and the server
-  refuses their dismissal as it refuses their suspension; a user who cannot
-  see the DAG gets not found.
-  `POST /api/v1/dags/{fileName}/missed-slots/dismissal` records the server's
-  time and the user with the DAG's periods, and writes an audit entry. A
-  dismissal covers every period that ended by then, so the notice is hidden
-  for every user until a period that ends after the dismissal adds missed
-  slots; that notice counts only the periods that ended after the
-  dismissal. A suspension still running when the notice was dismissed ends
-  later, so it counts in full. A later dismissal replaces an earlier one. A
-  dismissal that fails leaves the notice and shows the error.
-- Each run is queued through the DAG's queue and counts against its limit.
-  It runs the definition pinned at submit, with the backfill's profile and
-  its explicit params or the first matching recurring schedule's overrides.
-  It has its slot's scheduled time and window. Its
-  `context.trigger.type` is `backfill`.
-- Every run records a digest of the YAML it runs as `definitionDigest`.
-- Each run evaluates its params' `eval` when it starts, from its own slot's
-  dates, so a param with `eval: ${dates.target_day}` takes each slot's date.
-  A value given with `--params` replaces that `eval`, so the param holds that
-  value in every slot.
-- A backfill run's ID is `backfill-<backfill id>-<generation>-<slot>`, with
-  the slot in UTC as `20060102T150405Z`. A scheduler that restarts finds the
-  runs it queued before and queues none of them again.
-- When a slot's turn comes, it is skipped instead of run when another run of
-  it is active, or when it gained a run since the backfill was submitted that
-  `--rerun` would skip.
-- A slot whose run did not succeed stops a backfill with `--on-failure stop`:
-  no further slot is queued, active runs finish, and the slots not reached
-  are not run. With `--on-failure continue`, the backfill goes on.
-- The DAG's retry policy applies to a backfill run first: a failed run with
-  retries left, within `scheduler.retry_failure_window`, holds its slot as
-  active until the retries succeed or run out.
-- A backfill ends `succeeded` when every slot's run succeeded or the slot was
-  skipped, and `failed` otherwise.
-- A backfill that ended more than `slot_retention_days` ago is removed when
-  its DAG next gets a backfill.
-
-### Listing and following backfills
+This command loads all of October. It first shows a plan and asks before it starts anything:
 
 ```sh
-dagu backfill ls [<DAG>]
-dagu backfill status <backfill id> [--watch] [--format text|json]
+dagu backfill start etl --by target_day --from 2026-10-01 --to 2026-10-31
 ```
 
-- `ls` lists the backfills of every DAG, or of one, oldest first, with their
-  status and number of slots.
-- `status` shows a backfill's status and each slot's state: `pending`,
-  `queued`, `running`, `waiting`, `succeeded`, `failed`, `skipped`,
-  `not run`, or `cancelled`, with the slot's run ID once queued.
-- An open backfill's status is `running`, or `waiting for scheduler` when no
-  scheduler runs. An ended backfill's status is `succeeded`, `failed`, or
-  `cancelled`.
-- `status` also says why an open backfill makes no progress. A run waiting
-  for a person gives `Blocked: the run of slot <slot> is waiting for a
-  person`. Otherwise, the backfill's oldest queued run gives `Waiting: queue
-  at limit, <n> runs ahead` when the queue runs its limit, `Waiting: <n> runs
-  ahead in the queue`, or `Waiting: next in the queue`.
-- `status` gives about how long an open backfill's slots left take, from the
-  pace of the runs that ended since its slots were last planned:
-  `About 1h 40m left, at the pace of its runs so far`. The API gives it as
-  `secondsLeft`, and the run that blocks a backfill as `waitingRunId`.
-- `status` groups the failed slots by the step their runs failed at and the
-  first line of its error, the largest group first, each with its slot
-  count, its earliest slot, and that slot's run:
-  `Failed: 2 slots at step load: connection refused (first <slot>, run <id>)`.
-  The dispatcher records the step and error when it sees a run fail, so
-  reading them needs no run's status. The API gives them as `failures`.
-- `status` marks a slot whose run ran another definition than the one the
-  backfill runs now, as a run a resume of an edited DAG carries:
-  `running (older definition)`. The API gives it as `otherDefinition`.
-- `status --watch` prints a line each time the backfill's progress changes,
-  then the status when the backfill ends. It exits 0 only when the backfill
-  succeeded. With `--format json`, the progress lines go to stderr and stdout
-  holds only the final status.
+## Terms
 
-### Cancelling and resuming
+- **DAG**: a workflow, written in a YAML file.
+- **Run**: one execution of a DAG.
+- **Slot**: one time at which the recurring start schedule of a DAG fires, such as 2026-10-05 02:00.
+- **Window**: the time from the previous slot to this slot.
+- **Run of a slot**: a run that has the slot as its scheduled time.
+- **Backfill run**: a run that a backfill started. A retry of it is still a backfill run.
+- **Live run**: any other run, such as a run of the normal schedule.
+- **Open backfill**: a backfill that has not ended.
+- **Catch-up**: the runs that the scheduler starts later for slots that it missed. The DAG key
+  `catchup_window` turns it on and limits how far back it goes.
+- **Queue**: the line in which runs wait. It has a limit for how many of them execute at once.
+- **Suspended DAG**: a DAG whose schedule a person has switched off for a while.
+- **Paused scheduler**: a scheduler that a person has told to start no run of any DAG for a while.
+- **Workspace**: a named group of DAGs, for example those of one team.
 
-```sh
-dagu backfill cancel <backfill id> [--stop-running]
-dagu backfill resume <backfill id> [--max-concurrency <n>] [--on-failure <policy>] [--dry-run] [--format text|json] [--yes]
-```
+## Which slots a backfill runs
 
-- `cancel` ends an open backfill `cancelled`. Its queued runs are withdrawn,
-  so their slots count as missing again, and the slots it had not queued are
-  `cancelled`. Running and waiting runs finish, unless `--stop-running`
-  stops them too. Cancelling an ended backfill fails.
-- `resume` plans again the slots of a backfill that have not succeeded or
-  been skipped, with the DAG's current definition, and runs them in order
-  with new runs. A slot that gained a successful run since is skipped. On an
-  open backfill it first withdraws the queued runs. Its running and waiting
-  runs finish as part of the resumed backfill: they count against its
-  concurrency, and a failure among them fails it. `--max-concurrency` and
-  `--on-failure` replace the backfill's.
-- `resume` shows its plan and asks before resuming, as `start` does. A dry
-  run prints the plan the resume then runs. The backfill keeps its ID. The
-  plan warns when the DAG's definition changed since the backfill started:
-  new runs run the current one, and active runs keep theirs.
+A backfill gets either a range or a list of slots.
 
-### API
+The slots come from the recurring start schedules that are active for the runtime profile of the backfill.
+Business calendars apply, so a schedule for business days has no slot on a holiday.
 
-| Endpoint | Purpose |
+### A range of slots
+
+`--from` and `--to` give the first and the last slot. Both ends are included.
+
+| Value | Meaning |
 | --- | --- |
-| `POST /api/v1/dags/{fileName}/backfills` | Plan and submit, with the options of `dagu backfill start`. `dryRun` returns the plan only. |
-| `GET /api/v1/dags/{fileName}/slots` | The slots of a range, each with its window start and state: `missing`, `succeeded`, `failed`, or `active`; the trigger of the run its state comes from; and, for a DAG with `dates`, the dates its run gets. |
-| `GET /api/v1/backfills` | Backfills, oldest first, of every DAG or of `dag`. |
-| `GET /api/v1/backfills/{id}` | A backfill's status, the number of slots in each state, and `waiting`, the reason `status` gives. |
-| `GET /api/v1/backfills/{id}/slots` | A backfill's slots, `limit` at a time from `offset`, filtered by `state`. |
-| `POST /api/v1/backfills/{id}/cancel` | Cancel, with `stopRunning`. |
-| `POST /api/v1/backfills/{id}/resume` | Resume, with `maxConcurrency` and `onFailure`. `dryRun` returns the plan only. |
-| `GET /api/v1/dag-runs?backfillId={id}` | The runs of a backfill, from its submission on unless `fromDate` or `toDate` is set. Every run carries `backfillId`, which a retry keeps. |
-| `GET /api/v1/dag-runs?backfill=exclude` or `only` | The run list without backfill runs, or with only them. A saved run view keeps the choice as `backfill`: `all`, `exclude`, or `only`. |
-| `GET /api/v1/queues/{name}/items?backfill=exclude` or `only` | A queue's queued runs without backfill runs, or with only them. |
+| A date, such as `2026-10-02` | The start of the day for `--from`, and the end of the day for `--to` |
+| A time without an offset, such as `2026-10-02T02:00` | This time in the time zone of the schedule |
+| An RFC 3339 time, such as `2026-10-02T02:00:00+09:00` | Exactly this time |
 
-- A plan carries the number of slots each `rerun` value would run and a
-  `revision`. A submit or resume that sends a `revision` the plan no longer
-  has starts nothing and answers 409 with the new plan.
-- Submitting, cancelling, and resuming need permission to run DAGs and are
-  recorded in the audit log.
-- A request with invalid times or options, and a submit or resume of a DAG
-  that sets `disabled: true`, answers 400, an unknown DAG or backfill 404,
-  and cancelling an ended backfill 409.
-- The event stream's `backfill` topic, identified by the backfill ID, sends
-  what `GET /api/v1/backfills/{id}` returns. A change to one of the
-  backfill's runs updates it within seconds, at most once every 2s; other
-  changes reach it within 30s.
-- A backfill run's details give `backfillSlot`: the place of its slot among
-  the backfill's slots, from 1, and how many slots the backfill has.
+- When the schedules of a DAG use different time zones, a value needs an offset.
+- Without `--to`, the range ends now. A later `--to` is cut to now, and the plan says so.
+- A slot in the current minute belongs to the normal schedule, so the range ends before it.
 
-## Configuration
+### A range of dates
 
-| Key | Default | Meaning |
-| --- | --- | --- |
-| `slot_retention_days` | `730` | Days a slot stays in the slot history, and an ended backfill stays listed. A positive integer. |
-| `scheduler.backfill_max_slots` | `10000` | Most slots one backfill may cover. |
+Often the date of the data matters, not the time at which the run started. `--by` names an entry of the key
+`dates`. `--from` and `--to` are then dates of this entry.
 
-## Errors
+- The backfill runs each slot whose entry has a date in the range. When the entry is a list, one date in the
+  range is enough.
+- Both ends have the form `YYYY-MM-DD`, whatever format the entry has. They are dates in the time zone of the
+  entry.
+- When `--to` is today or later, the range runs to now.
 
-- `slot_retention_days` that is zero or negative: validation fails with an
-  error naming `slot_retention_days`.
-- `dagu backfill start` exits with status 1 and starts nothing when:
-  - neither `--from` nor `--slot` is given, or `--slot` is combined with
-    `--from`, `--to`, `--by`, or `--rerun`;
-  - `--by` names no entry of the DAG's `dates`, or `--from` or `--to` is not
-    a date with `--by`, or `--to` is before `--from`;
-  - `--from` or a `--slot` is later than now, or a `--slot` is not a fire time;
-  - the range has more slots than `scheduler.backfill_max_slots`;
-  - the DAG has no schedule;
-  - the DAG sets `disabled: true`, a dry run included;
-  - queues are disabled, except for a dry run; the error names
-    `queues.enabled`;
-  - it would start runs without `--yes` and has no terminal to ask on.
+In the example above, the data of October 31 is loaded on November 1 at 02:00. With `--by target_day`, the
+operator does not need to know this.
 
-## Examples
+### Single slots
+
+`--slot` names one slot, and can be repeated. It takes the same values as `--scheduled-at` of `dagu start`
+([Spec 017](017-built-in-run-context.md#choosing-the-scheduled-time)). A value that is not a slot is refused, and the
+error names the nearest slots.
+
+```sh
+dagu backfill start etl --slot 2026-10-05T02:00 --slot 2026-10-12T02:00
+```
+
+## Slots that already ran
+
+### What `--rerun` decides
+
+Before a backfill starts, Dagu looks up the state of each slot:
+
+| State | Meaning |
+| --- | --- |
+| missing | The slot has no run that counts. |
+| succeeded | Its latest run succeeded, or succeeded in part. |
+| failed | Its latest run ended in any other way. |
+| active | A run of the slot is queued, running or waiting, or the slot belongs to an open backfill of the DAG. |
+
+`--rerun` then decides which slots run. The default is `none`.
+
+| State | `--rerun none` | `--rerun failed` | `--rerun all` | Named with `--slot` |
+| --- | --- | --- | --- | --- |
+| missing | runs | runs | runs | runs |
+| succeeded | skipped | skipped | runs | runs |
+| failed | skipped | runs | runs | runs |
+| active | skipped | skipped | skipped | skipped |
+
+An active slot is always skipped, so two backfills never run the same slot at the same time.
+
+### Which runs count
+
+These runs count for a slot:
+
+- a run of the normal schedule, of catch-up or of a backfill
+- a run that a person started for this slot, for example with `dagu start --scheduled-at`
+
+A retry belongs to the run that it retries.
+
+These runs do not count:
+
+- a run that was cancelled while it was still queued, so it never started
+- a run that a person deleted, in the web UI, through the API, or with `dagu cleanup` or `dagu rm --history`
+- a run that a step of another run started
+- an ephemeral run, which leaves no trace in the history
+
+A slot that the scheduler left out because of `skip_if_successful` counts as succeeded.
+
+### Runs that the history no longer has
+
+The settings `hist_retention_days` and `hist_retention_runs` of a DAG delete old runs. A slot still remembers
+how its runs ended, so a later backfill does not run it again.
+
+Dagu remembers each slot for at least `slot_retention_days`, counted from the time of the slot:
 
 ```yaml
 schedule: "0 2 * * *"
@@ -553,26 +167,541 @@ steps:
   - run: ./load.sh
 ```
 
-The run for 2026-10-01 02:00 succeeds. History retention removes it in
-November. Its slot still counts as succeeded until at least 2028-09-30.
+Here, the run of 2026-10-01 succeeds and is deleted in November. The slot counts as succeeded until at least
+2028-09-30.
 
-## Conformance
+### After the schedule changes
 
-`conformance/spec086_backfill` asserts that `dagu validate` accepts a positive
-`slot_retention_days` and rejects zero. Through `dagu backfill start`, it
-asserts that the plan skips slots whose latest run succeeded or failed and
-counts the slots of each `--rerun` value; that a slot keeps the status of a
-run history retention removed; that a run removed with `dagu rm --history` no
-longer counts; that a scheduler run under an earlier schedule covers the
-nearest slot after the schedule moves; that `--to` is clamped to now; that
-`--by` selects the slots whose entry falls in the range, whatever its format,
-including a list entry, and that the plan shows each slot's dates; that the
-rejections under Errors fail with status 1; and that submitting the same
-backfill while it is open starts nothing while an overlapping one leaves the
-open backfill's slots active. With a scheduler running, it asserts that a
-backfill's slots each end with a succeeded run of the backfill, that the
-backfill ends `succeeded`, and that `ls` lists it; that a param whose
-`eval` reads a date takes each slot's own date, and that the plan warns when
-`--params` gives it one value. It asserts that `cancel`
-cancels an open backfill's slots and fails on an ended one, and that
-`resume` makes the slots pending again.
+Suppose a nightly DAG moves from 02:00 to 01:00. Its old runs at 02:00 did the work of the new slots at 01:00,
+so they should not run again.
+
+Dagu lets an old run count for the nearest new slot when all of this is true:
+
+- Both schedules fire on the same days.
+- Both fire once a day, or both fire once an hour. They differ only in the time.
+- The scheduler, catch-up or a backfill started the old run. A run that a person started counts only for its
+  own slot.
+
+When an old run lies exactly between two new slots, it counts for the later one.
+
+After any other change, the old runs count for no new slot. When an hourly DAG becomes a daily one, for example,
+its old run at 02:00 does not count for the daily slot at 02:00. The plan says how many slots run for this
+reason.
+
+## Starting a backfill
+
+### The command
+
+```text
+dagu backfill start <DAG> --from <time> [--to <time>] [--by <entry>] [options]
+dagu backfill start <DAG> --slot <time> [--slot <time>]... [options]
+```
+
+| Option | Meaning | Default |
+| --- | --- | --- |
+| `--from`, `--to` | The first and the last slot of the range | `--to` is now |
+| `--by` | The entry of `dates` that the range is about | none |
+| `--slot` | One slot to run. It excludes `--from`, `--to`, `--by` and `--rerun`. | none |
+| `--rerun` | Which slots run again: `none`, `failed` or `all` | `none` |
+| `--max-concurrency` | The most runs of the backfill at once | `1` |
+| `--on-failure` | What happens after a slot fails: `stop` or `continue` | `stop` |
+| `--params` | Params for every run | what a scheduled run of the slot gets |
+| `--profile` | The runtime profile for every run | the default profile of the DAG |
+| `--dry-run` | Print the plan and start nothing | off |
+| `--format` | The format of the plan: `text` or `json` | `text` |
+| `--yes` | Start without a question | off |
+
+### The plan
+
+The command prints a plan before it starts anything:
+
+```text
+Backfill etl, Asia/Tokyo, --rerun none
+
+Fires       2026-10-02 02:00 to 2026-11-01 02:00
+Windows     2026-10-01 02:00 to 2026-11-01 02:00
+Loads       2026-10-01 to 2026-10-31 (target_day)
+
+31 slots: run 28, skip succeeded 2, skip active 1
+Concurrency 1 (queue limit 1), on failure stop
+Estimate 56m from recent runs
+
+SLOT              WINDOW START      TARGET_DAY  ACTION
+2026-10-02 02:00  2026-10-01 02:00  2026-10-01  run
+2026-10-03 02:00  2026-10-02 02:00  2026-10-02  skip: succeeded
+2026-10-04 02:00  2026-10-03 02:00  2026-10-03  skip: succeeded
+...
+2026-10-30 02:00  2026-10-29 02:00  2026-10-29  run
+2026-10-31 02:00  2026-10-30 02:00  2026-10-30  run
+2026-11-01 02:00  2026-10-31 02:00  2026-10-31  run
+
+Warning: Live runs may wait behind an executing backfill run, which typically takes 2m.
+
+Start 28 runs? [y/N]
+```
+
+- **Slots.** The text shows the first three and the last three slots. `--format json` has all of them, and the
+  number of slots that each value of `--rerun` would run.
+- **Dates.** For a DAG with `dates`, the plan shows the dates that the runs get, so a range that is off by one
+  day is easy to see. It shows the entry of `--by`, or else the first entry of the DAG.
+- **Concurrency.** This is the lower of `--max-concurrency` and the limit of the queue of the DAG.
+- **Estimate.** It comes from the usual duration of recent successful runs. It is missing when there are none.
+
+### Warnings in the plan
+
+A warning does not stop the backfill. The plan warns when:
+
+- no scheduler is running, so the backfill waits until one does
+- the DAG is suspended, since its backfill runs start anyway
+- the DAG does not [read its slot](#dags-that-read-their-slot), so every run does the same work
+- the limit of the queue is lower than `--max-concurrency`
+- the backfill can fill the queue, so a live run may have to wait for one of its runs
+- steps in `handler_on` will run once for each slot
+- slots have to run because the schedule [changed](#after-the-schedule-changes)
+- `--params` sets a param that otherwise takes a date from each slot, since every slot then gets the same value
+
+### Confirming the plan
+
+After the plan, the command asks whether to start. With `--format json`, or without a terminal, it cannot ask.
+It then fails unless `--yes` is given.
+
+A started backfill gets an ID of 8 characters, which the command prints. In two cases, nothing starts:
+
+- No slot needs a run. No backfill is created.
+- An open backfill of the DAG has the same range and options. The command prints the ID of that backfill.
+
+## How the runs go
+
+The scheduler starts the runs of a backfill, so a scheduler must be running. The runs always go through the
+queue of the DAG, so queues must be enabled.
+
+### Order and number of runs
+
+The oldest slot runs first. The scheduler queues the next slot while fewer than `--max-concurrency` runs of the
+backfill are queued, running or waiting for a person. With the default of 1, a slot starts only after the slot
+before it has ended.
+
+Each run also counts against the limit of the queue.
+
+When the turn of a slot comes, Dagu looks at the slot once more. It skips the slot when a run of it is active,
+or when it has a new run that `--rerun` would skip.
+
+### What each run gets
+
+A run gets the scheduled time, the window and the dates of its slot, as a scheduled run of this slot would.
+
+- **Definition.** All runs use the DAG as it was when the backfill started. A later edit does not change them.
+- **Params.** Without `--params`, a run gets the params that the matching entry of `schedule` sets, and the
+  defaults of the DAG. A param with an `eval` that reads `${dates.*}` gets the dates of its own slot.
+- **Profile.** All runs use the profile of the backfill.
+- **Trigger.** `context.trigger.type` is `backfill`. A step or a handler can use it to act differently in a
+  backfill.
+
+### Pause, suspension and other interruptions
+
+| What happens | Effect on an open backfill |
+| --- | --- |
+| No scheduler runs | It waits, and goes on when a scheduler starts. No slot runs twice. |
+| The scheduler is paused | No run starts, and queued runs stay queued. All go on after the pause. |
+| The DAG is suspended | Its backfill runs start anyway. |
+| The DAG is disabled with `disabled: true` | Its queued runs are aborted, and the backfill ends as `cancelled`. After the DAG is enabled again, a [resume](#resuming-a-backfill) runs the rest. |
+| The DAG file is renamed or deleted, or the DAG gets another `name` | The backfill ends as `cancelled`. The slots that were not queued do not run. |
+
+## When a slot fails
+
+A failed run is first retried as the retry policy of the DAG says, within `scheduler.retry_failure_window`.
+The slot stays active until a retry succeeds or no retry is left. After that, `--on-failure` decides:
+
+- **`stop`**: no further slot is queued. Runs that are already active finish. The slots after them end as
+  `not run`.
+- **`continue`**: the backfill goes on with the next slot.
+
+The backfill ends as `succeeded` when every slot succeeded or was skipped. Otherwise, it ends as `failed`.
+
+A later retry of one of its runs opens a `succeeded` or `failed` backfill again until the retry ends. The slots
+that were `not run` stay so. A cancelled backfill stays cancelled.
+
+## Live runs come first
+
+A backfill can take hours. Meanwhile, the normal schedule goes on, and the DAG looks as if there were no
+backfill.
+
+### Queue and schedule
+
+- Backfill runs wait behind every live run in the queue. A live run waits at most for backfill runs that
+  already execute, which are never stopped for it.
+- The scheduler can skip a slot because an earlier run of the DAG is still queued or running. A backfill run
+  never causes this: the live run is queued instead.
+- A backfill run does not count for `skip_if_successful`.
+- Catch-up skips a slot whose latest backfill run is active or succeeded. It does not skip a slot because a
+  person started a run for it.
+
+### Latest run and run history
+
+- The latest run of a DAG is its newest live run. The list of DAGs, the page of the DAG, `dagu status` and the
+  scheduler all use it. A failed slot of last month therefore does not make a healthy DAG look broken.
+- The run history of a DAG leaves out backfill runs, unless the reader asks for them.
+- A DAG that has only backfill runs shows them in both places.
+
+### Notifications and incidents
+
+- `mail_on`, `mail_on_error` and notification routes stay silent for backfill runs. The one exception is a run
+  that waits for a person.
+- A backfill run neither opens nor resolves an incident.
+- Steps in `handler_on` still run for each run.
+
+### The summary at the end
+
+A backfill that ends as `succeeded` or `failed` sends one summary. A cancelled backfill sends none.
+
+The summary goes to the targets that a run with the same result notifies: those in the notification settings of
+the DAG, or else the routes of its workspace. Slack, Teams, Telegram, email and webhook targets get it. Command
+targets and the `mail_on` of the DAG do not.
+
+It has:
+
+- the number of slots by result, and the time from start to end
+- up to 10 groups of failed slots with the same step and error, each with a link to its first run
+- a link to the backfill
+
+A webhook gets a JSON object with `type`, which is `backfill.ended`, `backfill` and `message`.
+
+## Following a backfill
+
+```text
+dagu backfill ls [<DAG>]
+dagu backfill status <backfill ID> [--watch] [--format text|json]
+```
+
+`ls` lists the backfills of all DAGs, or of one DAG, from the oldest to the newest.
+
+### Status of a backfill and its slots
+
+| Status of a backfill | Meaning |
+| --- | --- |
+| `running` | It is open. |
+| `waiting for scheduler` | It is open, but no scheduler runs. |
+| `succeeded` | Every slot succeeded or was skipped. |
+| `failed` | At least one slot did not. |
+| `cancelled` | A person cancelled it, or its DAG was renamed, deleted or disabled. |
+
+| State of a slot | Meaning |
+| --- | --- |
+| `pending` | Its turn has not come. |
+| `queued`, `running` | Its run is queued or running. |
+| `waiting` | Its run waits for a person. |
+| `succeeded`, `failed` | Its run ended this way. |
+| `skipped` | It had another run when its turn came. |
+| `not run` | The backfill stopped after a failure before this slot. |
+| `cancelled` | The backfill was cancelled before the slot ran. |
+
+`dagu backfill status` also shows:
+
+- **The time left**, such as `About 1h 40m left, at the pace of its runs so far`.
+- **The failures**, grouped by step and error, with the largest group first:
+  `Failed: 2 slots at step load: connection refused (first <slot>, run <run ID>)`.
+- **Old definitions.** `running (older definition)` marks a run that uses the DAG as it was before a
+  [resume](#resuming-a-backfill).
+
+### Why a backfill makes no progress
+
+`dagu backfill status` gives one of these reasons:
+
+| Text | What the backfill waits for |
+| --- | --- |
+| `Blocked: the run of slot <slot> is waiting for a person` | A person has to act on this run. |
+| `Waiting: queue at limit, <n> runs ahead` | The queue is full, and other runs start first. |
+| `Waiting: queue at limit` | The queue is full, and the backfill is next. |
+| `Waiting: <n> runs ahead in the queue` | Other runs start first. |
+| `Waiting: next in the queue` | Its run starts next. |
+
+### Waiting for the end in a script
+
+`dagu backfill status --watch` prints a line whenever the progress changes, and the full status at the end. It
+exits with 0 only when the backfill succeeded.
+
+With `--format json`, only the final status goes to standard output. The lines before it go to standard error.
+
+### Backfills on the page of a DAG
+
+The list of DAGs and the page of a DAG mention one backfill of the DAG. `dagu status <DAG>` does so too, when
+it shows the latest run of a DAG on the local server. This backfill is:
+
+- its newest open backfill
+- without one, its newest `failed` backfill, as long as one of the failed slots has not succeeded since
+
+A user can dismiss a failed backfill. It then disappears from these places for everyone, but keeps its status
+in the list of backfills. An older failed backfill can take its place. When a resume or a retry opens the
+dismissed backfill again, it is mentioned again.
+
+## Cancelling a backfill
+
+```text
+dagu backfill cancel <backfill ID> [--stop-running]
+```
+
+The backfill ends as `cancelled`:
+
+- Queued runs are taken out of the queue. The next backfill sees their slots as missing again.
+- Slots that were not queued do not run.
+- Runs that are running, or that wait for a person, finish. With `--stop-running`, they are stopped.
+
+A backfill that has already ended cannot be cancelled.
+
+## Resuming a backfill
+
+```text
+dagu backfill resume <backfill ID> [--max-concurrency <n>] [--on-failure stop|continue]
+    [--dry-run] [--format text|json] [--yes]
+```
+
+A resume runs the slots of a backfill that have neither succeeded nor been skipped. It is the usual step after
+the cause of a failure is fixed.
+
+- The new runs use the current definition of the DAG, so a fix takes effect. The plan warns when the definition
+  changed.
+- A slot that got a successful run in the meantime is skipped.
+- The backfill keeps its ID, its params and its profile. `--max-concurrency` and `--on-failure` replace its
+  former values.
+- The command shows a plan and asks first, as [`start`](#confirming-the-plan) does.
+
+An open backfill can be resumed too, for example to raise its concurrency or to use a fixed DAG. Its queued runs
+are withdrawn and planned again. Its running and waiting runs go on with the old definition. They count against
+the concurrency, and a failure among them counts as a failure of the backfill.
+
+## Missed slots
+
+When a DAG could not run for a while, Dagu tells which slots passed and offers to backfill them.
+
+### Which slots count as missed
+
+A slot is missed when it falls in a period of one of these kinds:
+
+| Reason | Period |
+| --- | --- |
+| `suspended` | The DAG was suspended. |
+| `paused` | A person paused the scheduler. |
+| `down` | No scheduler ran. |
+
+- A period counts after it has ended, so a DAG that is still suspended shows no notice for this suspension.
+- Dagu keeps a period for 30 days after its end, and at most the newest 100 of each kind.
+- Slots older than `slot_retention_days` do not count.
+- Slots that catch-up queues after an outage do not count.
+- A pause or an outage from before the scheduler first saw the DAG does not count for it.
+- At most the newest 10,000 slots count.
+
+A slot stays in the count when a run fills it later. The plan of the backfill then decides which slots still
+need a run.
+
+### DAGs that read their slot
+
+Only a DAG that reads its slot has missed slots. All runs of any other DAG do the same work, so there is nothing
+to make up for. A DAG reads its slot when at least one of these is true:
+
+- It has the key `dates`.
+- It uses `${dates.*}`, or one of `scheduled_at`, `interval_start`, `interval_end` and `next_scheduled_at` of
+  `${context.run.*}`. The base configuration counts too.
+- It calls another DAG, since that DAG gets the slot too.
+
+### The notice on the page of a DAG
+
+The page of the DAG shows the number of slots, the first and the last one, and the reason:
+
+```text
+12 slots passed from 2026-11-01 09:00 to 2026-11-01 20:00 while this DAG was suspended
+```
+
+**Backfill** opens the form for a new backfill with this range filled in. The user can change the range, for
+example when it has more slots than one backfill can run.
+
+**Dismiss** hides the notice for every user. A backfill started from the notice hides it too. A backfill
+started in another way does not. The notice comes back when a period that ends later adds missed slots, and it
+then counts only the periods that ended after the dismissal.
+
+### Missed slots in the list of DAGs
+
+The list of DAGs marks each DAG that missed slots. One action there backfills several of these DAGs:
+
+1. It plans each DAG that the user may run, from its first to its last missed slot, with the default options.
+2. It shows how many slots each DAG would run, with the warnings of its plan. The user can leave out DAGs.
+3. It starts one backfill for each remaining DAG.
+
+Nothing starts for a DAG that needs no run, or whose plan changed after it was shown. A failure for one DAG does
+not affect the others. A started backfill dismisses the notice of its DAG. So does a backfill with the same
+options that was already open.
+
+## Renamed DAGs
+
+Dagu keeps some things about a DAG outside its file, under the name of the file. A DAG file can be renamed in
+Dagu itself, by a move in git sync, or by a pull that brings a renamed file.
+
+### What a DAG keeps
+
+After each kind of rename, the DAG keeps these things, unless [the new name is
+taken](#when-the-new-name-is-taken):
+
+- its suspension, with the time at which it began
+- its settings, notification settings and incident policy
+- its pin in the list of DAGs
+- its periods of [missed slots](#missed-slots)
+
+Its webhook follows only in some cases:
+
+| Rename | Webhook |
+| --- | --- |
+| In Dagu | It follows the DAG. |
+| By a move in git sync | It follows the DAG, unless the new name already has one. |
+| Found by a pull | It stays under the old name. The [result of the pull](115-mcp-sync-tool.md#output) says so. |
+
+A pull can only guess that a new file is a renamed one. If the guess were wrong, the callers of the webhook
+would start another DAG than they mean to. The old webhook stays in the list of webhooks and can be deleted
+there. If a deleted DAG left a webhook under the new name, that webhook now starts the renamed DAG.
+
+### What a DAG does not keep
+
+- **Backfills.** An open backfill ends as `cancelled`.
+- **Slots.** Runs and slots belong to the name of the DAG. This is its key `name`, or else the name of its file.
+  When the name changes, a new backfill sees the earlier slots as missing.
+- **Runs in progress.** Dagu itself refuses to rename a DAG while its latest run is running. In other cases, a
+  queued or running run keeps the old name. Its alerts can then follow the settings of the workspace instead of
+  those of the DAG.
+
+The old name of a suspended DAG stays suspended too. This holds back runs that are still queued or retried under
+that name.
+
+### When the new name is taken
+
+**In Dagu**, a rename to the name of another DAG fails with `409`, and nothing changes. This includes DAGs in
+other folders, in a search path and in the library.
+
+A deleted DAG can have left settings under the new name. They are removed. If it left a webhook, the rename
+fails with `409`, since the callers of this webhook would start the renamed DAG. Delete the webhook first.
+
+**In git sync**, the rename goes through. The other DAG keeps its settings, and those of the renamed DAG stay
+under the old name. The suspension depends on where the other DAG is:
+
+| The other DAG is | Suspension |
+| --- | --- |
+| in the DAG directory | Both DAGs share the suspension of the new name. When the other DAG is not suspended, the renamed DAG is not either, and its schedule runs. The result of the pull or the move says so. |
+| only in a search path or in the library | The renamed DAG stays suspended and hides the other one. Queued runs and retries of the other DAG are held back too. |
+
+### When a pull sees a rename
+
+A pull treats a new file as renamed when it has the content that a file which is now gone had at the last sync.
+
+- A file that only moves to another folder is not renamed. It keeps everything.
+- When several files with the same content are gone or new, Dagu cannot tell which one became which. A new DAG
+  is suspended when one of the old ones was. Everything else stays under the old names.
+- When a pull keeps the old file because it has local edits, both DAGs exist afterwards. The webhook and the pin
+  stay with the old one, and both have the rest.
+
+## API
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/v1/dags/{fileName}/backfills` | Start a backfill. `dryRun` returns only the plan. |
+| `GET /api/v1/backfills` | List backfills, from the oldest to the newest. `dag` limits the list to one DAG. |
+| `GET /api/v1/backfills/{id}` | Get the status of a backfill and the number of slots in each state |
+| `GET /api/v1/backfills/{id}/slots` | List the slots of a backfill. `state` selects a state. `limit`, 100 by default and at most 1000, and `offset` select a page. |
+| `POST /api/v1/backfills/{id}/cancel` | Cancel a backfill. `stopRunning` also stops its running and waiting runs. |
+| `POST /api/v1/backfills/{id}/resume` | Resume a backfill. `dryRun` returns only the plan. |
+| `POST /api/v1/backfills/{id}/dismissal` | Dismiss a failed backfill |
+| `GET /api/v1/dags/{fileName}/slots` | List the slots of a DAG from `from` to `to`, each with its state, window and dates. A slot that an open backfill has not queued yet is `missing` here. |
+| `GET /api/v1/dags/{fileName}/missed-slots` | Get the missed slots of a DAG |
+| `GET /api/v1/dag-list-missed-slots` | Get the missed slots of up to 100 DAGs. Each `fileName` names one. |
+| `POST /api/v1/dags/{fileName}/missed-slots/dismissal` | Dismiss the notice about missed slots |
+
+### Starting and resuming through the API
+
+A request to start has the options of the command as `from`, `to`, `by`, `slots`, `rerun`, `maxConcurrency`,
+`onFailure`, `params` and `profile`. A request to resume takes `maxConcurrency` and `onFailure`.
+
+A plan has a `revision`. A client that sends this `revision` starts exactly the plan that it showed. When the
+plan has changed since, nothing starts, and the answer is `409` with the new plan.
+
+`existing: true` in the answer means that a backfill with the same options was already open.
+
+### Fields about a backfill
+
+| Field | Where | Meaning |
+| --- | --- | --- |
+| `waiting`, `waitingRunId` | One backfill | Why it makes no progress, and the run that waits for a person |
+| `secondsLeft` | A backfill | About how long the rest takes |
+| `failures` | A backfill | The groups of failed slots |
+| `otherDefinition` | A slot of a backfill | `true` when its run used another definition than the backfill now does |
+| `latestBackfill` | The details of a DAG | The backfill that the page of the DAG mentions |
+| `backfill` | A DAG in the list | The same backfill, with `slots`, `done` and `failed` as numbers |
+| `backfillId` | A run | The backfill that started the run. A retry keeps it. |
+| `backfillSlot` | The details of a run | The place of its slot in the backfill, from 1, and the number of slots |
+
+### Fields about missed slots
+
+`missedSlots` has the number of `slots`, the `first` and the `last` one, the `reasons`, and `until`, the end of
+the newest period that counts. It is absent when the DAG missed none.
+
+`dag-list-missed-slots` returns `dags`, one entry for each DAG with its `fileName`, and `errors`. A DAG that the
+caller cannot see is left out.
+
+### Backfill runs in lists of runs
+
+| Request | Result |
+| --- | --- |
+| `GET /api/v1/dags/{fileName}/dag-runs?includeBackfill=true` | The run history of a DAG with its backfill runs |
+| `GET /api/v1/dag-runs?backfillId={id}` | The runs of one backfill |
+| `GET /api/v1/dag-runs?backfill=exclude` | All runs but backfill runs. `only` gives only them. |
+| `GET /api/v1/queues/{name}/items?backfill=exclude` | The same choice for the queued runs of a queue |
+
+A saved view of the run list keeps the choice.
+
+### Live updates
+
+The topic `backfill` of the event stream, with the ID of a backfill, sends what `GET /api/v1/backfills/{id}`
+returns. A change to a run of the backfill arrives within seconds, and any other change within 30 seconds.
+
+### Rights
+
+To plan, start, cancel, resume or dismiss, a user needs the role `operator` or higher in the workspace of the
+DAG, and the server must have the permission `run_dags`. The slots of a DAG can be listed only with this role
+too. Only an administrator can choose a protected profile. A user who can see the DAG but lacks these rights
+sees the notices without their actions.
+
+The audit log records each start, cancel, resume and dismissal.
+
+### Status codes
+
+| Code | Cause |
+| --- | --- |
+| `400` | An option or a time is wrong, or the DAG [cannot be backfilled](#errors). |
+| `403` | The user lacks the right. This is also the answer when a user starts a backfill of a DAG in a workspace that they cannot see, or lists its slots. |
+| `404` | The DAG or the backfill does not exist, or the user cannot see it. |
+| `409` | The plan has changed, the backfill to cancel has ended, or the backfill to dismiss is still open. |
+
+## Configuration
+
+| Key | Where | Default | Meaning |
+| --- | --- | --- | --- |
+| `slot_retention_days` | DAG | `730` | How many days Dagu remembers a slot, and lists a backfill that has ended. It must be a positive integer, or validation fails. |
+| `scheduler.backfill_max_slots` | Server | `10000` | The most slots in one backfill |
+
+An ended backfill that is older than `slot_retention_days` is deleted when the DAG gets its next backfill.
+
+## Errors
+
+`dagu backfill start` exits with status 1 and starts nothing in these cases. The API answers `400`.
+
+**The slots are wrong:**
+
+- Neither `--from` nor `--slot` is given, or `--slot` is combined with an option that it excludes.
+- `--from`, or a `--slot`, is later than now.
+- `--to` is before `--from`.
+- A `--slot` is not a slot of the DAG.
+- `--by` names no entry of `dates`, or its range has something other than dates.
+- The range has more slots than `scheduler.backfill_max_slots`.
+
+**The DAG cannot be backfilled:**
+
+- It has no recurring start schedule for the profile.
+- It has `disabled: true`. This also stops a dry run and a resume.
+- It is a DAG of the shared library, whose runs are never queued
+  ([Spec 102](102-namespaces.md#runs-of-library-dags)).
+- Queues are disabled. The error names `queues.enabled`. A dry run still works.

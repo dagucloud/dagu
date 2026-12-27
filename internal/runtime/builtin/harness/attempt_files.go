@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 )
 
 var _ agentcli.Files = (*attemptFiles)(nil)
@@ -117,6 +118,16 @@ func (f *attemptFiles) newDir(pattern string) (string, error) {
 	}
 	f.folders = append(f.folders, attemptFolder{path: dir, remove: remove})
 	return dir, nil
+}
+
+// shares returns the folders of the attempt, for a CLI that runs in a
+// sandbox.
+func (f *attemptFiles) shares() []client.Share {
+	shares := make([]client.Share, len(f.folders))
+	for i, folder := range f.folders {
+		shares[i] = client.Share{Path: folder.path}
+	}
+	return shares
 }
 
 // holding returns the folder of the attempt that holds path, or "" when none

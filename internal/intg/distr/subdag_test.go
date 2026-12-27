@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -805,6 +806,63 @@ steps:
 	})
 }
 
+// The results that a child's DAG declares reach the parent and the outputs that
+// the coordinator records of the child, whether the child runs in the process of
+// its parent on a worker, which leaves the coordinator no definition of its DAG, or
+// is dispatched to a worker of its own.
+func TestSubDAG_ResultsOnWorker(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	for name, childSelector := range map[string]string{
+		"InParentProcess": "",
+		"Dispatched":      "worker_selector:\n  type: test-worker\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestFixture(t, `
+worker_selector:
+  type: test-worker
+steps:
+  - id: child
+    action: dag.run
+    with:
+      dag: counted
+  - id: use
+    depends: child
+    run: echo '${child.outputs.total}'
+    output: SEEN
+
+---
+name: counted
+`+childSelector+`outputs:
+  total: ${count.outputs.orders}
+steps:
+  - id: count
+    run: printf 'orders=12\n' >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: orders
+`, withLabels(map[string]string{"type": "test-worker"}), withWorkerCount(2))
+			defer f.cleanup()
+
+			require.NoError(t, f.start())
+			f.startScheduler(30 * time.Second)
+			status := f.waitForStatus(ir.Succeeded, 30*time.Second)
+
+			use := requireNodeByID(t, status, "use")
+			require.NotNil(t, use.OutputValue)
+			require.Equal(t, "12", *use.OutputValue)
+
+			child := requireNodeByID(t, status, "child")
+			require.Len(t, child.SubRuns, 1)
+			attempt, err := f.coord.DAGRunRepository.FindSubAttempt(f.coord.Context, status.DAGRun(), child.SubRuns[0].DAGRunID)
+			require.NoError(t, err)
+			outputs, err := attempt.ReadOutputs(f.coord.Context)
+			require.NoError(t, err)
+			require.NotNil(t, outputs)
+			require.Equal(t, map[string]string{"total": "12"}, outputs.Outputs)
+		})
+	}
+}
+
 func TestSubDAG_PassEnvDistributed(t *testing.T) {
 	parallelUnlessWindows(t)
 
@@ -1111,6 +1169,68 @@ steps:
 			require.Equal(t, tt.want, child.Name)
 		})
 	}
+}
+
+// A call step that retries runs its child again while the parent goes on in the
+// same attempt. Each execution of the child, and of a child of that child, is
+// an attempt of its own on the coordinator, which goes on from the failed step
+// and leaves the logs of the one before it.
+func TestSubDAG_RetriedInRunningParent(t *testing.T) {
+	parallelUnlessWindows(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("the steps are POSIX shell scripts")
+	}
+
+	dir := t.TempDir()
+	f := newTestFixture(t, fmt.Sprintf(`
+worker_selector:
+  test: "true"
+steps:
+  - id: call
+    action: dag.run
+    with:
+      dag: child
+    retry_policy:
+      limit: 1
+      interval_sec: 1
+---
+name: child
+steps:
+  - id: build
+    run: echo run >> %[2]q; echo "build $(grep -c run %[2]q)"
+  - id: nested
+    depends: build
+    action: dag.run
+    with:
+      dag: grandchild
+---
+name: grandchild
+steps:
+  - id: deploy
+    run: |
+      echo run >> %[1]q
+      echo "deploy $(grep -c run %[1]q)"
+      [ "$(grep -c run %[1]q)" -gt 1 ]
+`, filepath.Join(dir, "deploys"), filepath.Join(dir, "builds")), withIsolatedWorker(), withLogPersistence())
+
+	_, err := f.dispatchDirect()
+	require.NoError(t, err)
+	status := f.waitForStatusIn([]ir.Status{ir.Succeeded, ir.Failed}, executionStatusTimeout())
+	require.Equal(t, ir.Succeeded, status.Status, status.Error)
+
+	root := ir.NewDAGRunRef(status.Name, status.DAGRunID)
+	child := readDistributedSubAttemptStatus(t, f, root, requireNodeByID(t, status, "call").SubRuns[0].DAGRunID)
+	require.Equal(t, ir.Succeeded, child.Status)
+	require.Equal(t, "build 1\n", getLogContent(t, requireNodeByID(t, *child, "build").Stdout))
+	nested := readDistributedSubAttemptStatus(t, f, root, requireNodeByID(t, *child, "nested").SubRuns[0].DAGRunID)
+	require.Equal(t, ir.Succeeded, nested.Status)
+	require.Equal(t, "deploy 2\n", getLogContent(t, requireNodeByID(t, *nested, "deploy").Stdout))
+
+	var logs []string
+	for _, path := range findLogFiles(t, f.logDir(), status.Name, status.DAGRunID, "deploy", "stdout") {
+		logs = append(logs, getLogContent(t, path))
+	}
+	require.ElementsMatch(t, []string{"deploy 1\n", "deploy 2\n"}, logs)
 }
 
 // Two items of a foreach step that call one DAG with the same params each get

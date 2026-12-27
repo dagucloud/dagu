@@ -32,6 +32,7 @@ type mockSyncService struct {
 	moveFn           func(ctx context.Context, oldID, newID, message string, force bool) error
 	getSyncItemDiff  func(ctx context.Context, itemID string) (*gitsync.SyncItemDiff, error)
 	publishChanges   func(ctx context.Context, changes gitsync.ChangeSet) (*gitsync.ChangeResult, error)
+	discardErr       error
 }
 
 func (m *mockSyncService) Items(context.Context, []gitsync.ItemSelector) ([]gitsync.ItemView, error) {
@@ -75,7 +76,7 @@ func (m *mockSyncService) PublishAll(ctx context.Context, message string, itemID
 	return m.publishAllFn(ctx, message, itemIDs)
 }
 
-func (m *mockSyncService) Discard(_ context.Context, _ string) error { return nil }
+func (m *mockSyncService) Discard(context.Context, string) error { return m.discardErr }
 
 func (m *mockSyncService) Forget(ctx context.Context, itemIDs []string) ([]string, error) {
 	if m.forgetFn != nil {
@@ -1300,7 +1301,7 @@ func TestSyncConfigHidesURLCredentials(t *testing.T) {
 func TestSyncWritesWaitForPathPull(t *testing.T) {
 	t.Parallel()
 	pending := fmt.Errorf("the sync path changed to %q and a pull of it is running; retry once it finishes: %w",
-		"ops", gitsync.ErrPathPullPending)
+		"ops", gitsync.ErrPullPending)
 	a := newSyncAPIForTest(&mockSyncService{
 		publishFn: func(context.Context, string) (*gitsync.SyncResult, error) { return nil, pending },
 		publishAllFn: func(context.Context, string, []string) (*gitsync.SyncResult, error) {
@@ -1312,9 +1313,14 @@ func TestSyncWritesWaitForPathPull(t *testing.T) {
 		},
 		deleteAllMissing: func(context.Context, string) ([]string, error) { return nil, pending },
 		moveFn:           func(context.Context, string, string, string, bool) error { return pending },
+		discardErr:       pending,
 	})
 	ctx := context.Background()
 
+	_, err := a.DiscardSyncItemChanges(ctx, apigen.DiscardSyncItemChangesRequestObject{ItemId: "etl"})
+	discard, ok := errors.AsType[*Error](err)
+	require.True(t, ok, "error = %v", err)
+	assert.Equal(t, &Error{Code: apigen.ErrorCodeConflict, Message: pending.Error(), HTTPStatus: http.StatusConflict}, discard)
 	publish, err := a.PublishSyncItem(ctx, apigen.PublishSyncItemRequestObject{ItemId: "etl"})
 	require.NoError(t, err)
 	assert.Equal(t, apigen.PublishSyncItem409JSONResponse{ItemId: "etl", Message: pending.Error()}, publish)

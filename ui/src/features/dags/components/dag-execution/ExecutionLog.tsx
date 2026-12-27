@@ -42,19 +42,17 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { LogChunks } from './LogChunks';
 import {
   awayKeys,
-  distanceFromLiveEnd,
   lineAt,
   LogOrderToggle,
   useLogOrder,
 } from './LogOrderToggle';
 import { LogViewModeSwitch, type LogViewMode } from './LogViewModeSwitch';
+import { useLiveEnd } from './useLiveEnd';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
 
 // Largest tail size streamed over SSE; larger page sizes fall back to REST
 // polling so a live stream does not push very large payloads on every update.
 const MAX_SSE_TAIL_LINES = 10000;
-/** Distance from the bottom, in pixels, that still counts as following. */
-const TAIL_THRESHOLD_PX = 4;
 
 // Extended Log type with pagination fields
 interface LogWithPagination {
@@ -162,7 +160,6 @@ function ExecutionLog({
   // Refs to track component state
   const isInitialLoad = useRef(true);
   const navigationTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const logContainerRef = useRef<HTMLDivElement>(null);
 
   // Determine if this is a sub dagRun - check both rootDAGRunId AND rootDAGRunName
   const isSubDAGRun =
@@ -257,15 +254,6 @@ function ExecutionLog({
   const sseLogData: LogWithPagination | null =
     useSSE && sseResult.data ? sseResult.data.schedulerLog : null;
 
-  // The live end of the log: the bottom when the oldest line is at the top,
-  // the top when the newest line is.
-  const scrollToLiveEnd = useCallback(() => {
-    const container = logContainerRef.current;
-    if (container) {
-      container.scrollTop = newestFirst ? 0 : container.scrollHeight;
-    }
-  }, [newestFirst]);
-
   const latestData = (sseLogData || data || cachedData) as
     | LogWithPagination
     | null
@@ -295,18 +283,15 @@ function ExecutionLog({
   // newest lines and keeps following them until its reader moves.
   const followedDisplayMode = canFollow ? displayMode : undefined;
   const keepsReaderPlace = !isLiveMode && readerAwayRange === range;
-  useLayoutEffect(() => {
-    if (following && viewMode === 'tail' && !keepsReaderPlace) {
-      scrollToLiveEnd();
-    }
-  }, [
-    latestData?.content,
-    followedDisplayMode,
-    following,
-    keepsReaderPlace,
-    viewMode,
+  const pinned = following && viewMode === 'tail' && !keepsReaderPlace;
+  const {
+    container: logContainerRef,
     scrollToLiveEnd,
-  ]);
+    onScroll,
+  } = useLiveEnd({ pinned, newestFirst, onLeave: pauseFollowing });
+  useLayoutEffect(() => {
+    if (pinned) scrollToLiveEnd();
+  }, [latestData?.content, followedDisplayMode, pinned, scrollToLiveEnd]);
 
   // Handle data loading and navigation state
   useEffect(() => {
@@ -821,14 +806,7 @@ function ExecutionLog({
             pauseFollowing();
           }
         }}
-        onScroll={(event) => {
-          if (
-            distanceFromLiveEnd(event.currentTarget, newestFirst) >
-            TAIL_THRESHOLD_PX
-          ) {
-            pauseFollowing();
-          }
-        }}
+        onScroll={onScroll}
         className={`relative min-h-0 flex-1 overflow-auto rounded-lg ${displayMode === 'raw' ? `bg-muted pb-4 pr-4 pt-4 ${preferences.logWrap ? '' : 'overflow-x-auto'}` : 'border border-border bg-card'}`}
       >
         {isNavigating && (

@@ -5,6 +5,9 @@ package store_test
 
 import (
 	"context"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 )
@@ -346,8 +350,11 @@ type dispatchAdmissionTestStores struct {
 func newDispatchAdmissionTestStores(t *testing.T) dispatchAdmissionTestStores {
 	t.Helper()
 
+	return dispatchAdmissionTestStoresOn(testutil.NewMemoryBackend().Collection("dispatch_tasks"))
+}
+
+func dispatchAdmissionTestStoresOn(dispatchCol persis.Collection) dispatchAdmissionTestStores {
 	backend := testutil.NewMemoryBackend()
-	dispatchCol := backend.Collection("dispatch_tasks")
 	leaseStore := store.NewDAGRunLeaseStore(backend.Collection("dag_run_leases"))
 	activeStore := store.NewActiveDistributedRunStore(backend.Collection("active_runs"))
 	first := store.NewDispatchTaskStore(dispatchCol, store.WithDispatchAdmissionLiveness(leaseStore, activeStore))
@@ -647,4 +654,132 @@ func TestDispatchAdmissionStore_KeepsNamespaceQueuesApart(t *testing.T) {
 	count, err = s.CountOutstandingByQueue(ctx, dispatch.NamespaceScope{}, "queue-a", time.Minute)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
+}
+
+// newFileAdmissionStores returns stores that keep their dispatch records as
+// files, and a function that overwrites the one admission record of a kind.
+func newFileAdmissionStores(t *testing.T) (dispatchAdmissionTestStores, func(kind, content string)) {
+	t.Helper()
+	dir := t.TempDir()
+	return dispatchAdmissionTestStoresOn(file.NewCollection(dir)), func(kind, content string) {
+		t.Helper()
+		var paths []string
+		require.NoError(t, filepath.WalkDir(filepath.Join(dir, "admissions", kind), func(path string, _ fs.DirEntry, err error) error {
+			if filepath.Ext(path) == ".json" {
+				paths = append(paths, path)
+			}
+			return err
+		}))
+		require.Len(t, paths, 1)
+		require.NoError(t, os.WriteFile(paths[0], []byte(content), 0o600))
+	}
+}
+
+var corruptAdmissionRecords = []struct{ name, kind, content string }{
+	{name: "AttemptNotJSON", kind: "attempts", content: "{"},
+	{name: "AttemptWrongShape", kind: "attempts", content: "[]"},
+	{name: "SlotNotJSON", kind: "slots", content: "{"},
+	{name: "SlotWrongShape", kind: "slots", content: "[]"},
+}
+
+// An attempt or slot record that cannot be read stops no other queue. Its own
+// queue counts the run behind it until that run is finalized.
+func TestDispatchAdmissionStore_CorruptRecordStopsNoOtherQueue(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range corruptAdmissionRecords {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			stores, overwrite := newFileAdmissionStores(t)
+			s := stores.first
+			run := reserveAdmission(ctx, s, dispatchAdmissionRequest("queue-a", "attempt-key-a", "attempt-a", 1))
+			require.NoError(t, run.err)
+			require.True(t, run.decision.Reserved)
+			overwrite(tt.kind, tt.content)
+
+			other := reserveAdmission(ctx, s, dispatchAdmissionRequest("queue-b", "attempt-key-b", "attempt-b", 1))
+			require.NoError(t, other.err)
+			assert.True(t, other.decision.Reserved)
+
+			own := reserveAdmission(ctx, s, dispatchAdmissionRequest("queue-a", "attempt-key-c", "attempt-c", 1))
+			require.NoError(t, own.err)
+			assert.False(t, own.decision.Reserved, "the run lost its slot")
+
+			require.NoError(t, s.FinalizeAdmissionAttempt(ctx, "attempt-key-a"))
+			time.Sleep(50 * time.Millisecond)
+			next := reserveAdmission(ctx, s, staleRequest("attempt-key-c", "attempt-c"))
+			require.NoError(t, next.err)
+			assert.True(t, next.decision.Reserved, "the finalized run kept its slot")
+		})
+	}
+}
+
+// However old it is, a slot stays taken while its attempt cannot be read, as
+// the run may still be going. A stale attempt that can be read frees its slot,
+// readable or not.
+func TestDispatchAdmissionStore_CleanupWithCorruptRecord(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range corruptAdmissionRecords {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			stores, overwrite := newFileAdmissionStores(t)
+			reserveStale(t, stores.first, staleRequest("attempt-key-a", "attempt-a"))
+			overwrite(tt.kind, tt.content)
+
+			next := reserveAdmission(context.Background(), stores.first, staleRequest("attempt-key-b", "attempt-b"))
+			require.NoError(t, next.err)
+			assert.Equal(t, tt.kind == "slots", next.decision.Reserved)
+		})
+	}
+}
+
+// A run whose attempt cannot be read counts once, by its slot, and not again
+// by its lease.
+func TestDispatchAdmissionStore_CorruptAttemptCountsOnce(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stores, overwrite := newFileAdmissionStores(t)
+	run := reserveAdmission(ctx, stores.first, dispatchAdmissionRequest("queue-a", "attempt-key-a", "attempt-a", 2))
+	require.NoError(t, run.err)
+	require.True(t, run.decision.Reserved)
+	require.NoError(t, stores.leaseStore.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey:      "attempt-key-a",
+		DAGRun:          ir.NewDAGRunRef("dag-a", "run-attempt-a"),
+		AttemptID:       "attempt-a",
+		QueueName:       "queue-a",
+		WorkerID:        "worker-a",
+		LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+	}))
+	overwrite("attempts", "{")
+
+	next := reserveAdmission(ctx, stores.first, dispatchAdmissionRequest("queue-a", "attempt-key-b", "attempt-b", 2))
+	require.NoError(t, next.err)
+	assert.True(t, next.decision.Reserved)
+}
+
+// Finalizing an attempt that cannot be read leaves its token behind. That
+// token does not release a later reservation of the same attempt.
+func TestDispatchAdmissionStore_OldTokenKeepsNewReservation(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stores, overwrite := newFileAdmissionStores(t)
+	s := stores.first
+	req := dispatchAdmissionRequest("queue-a", "attempt-key-a", "attempt-a", 2)
+	first := reserveAdmission(ctx, s, req)
+	require.NoError(t, first.err)
+	require.True(t, first.decision.Reserved)
+	overwrite("attempts", "{")
+	require.NoError(t, s.FinalizeAdmissionAttempt(ctx, "attempt-key-a"))
+
+	second := reserveAdmission(ctx, s, req)
+	require.NoError(t, second.err)
+	require.True(t, second.decision.Reserved)
+	require.ErrorIs(t, s.ReleaseAdmissionToken(ctx, first.decision.ReservationToken), dispatch.ErrDispatchAdmissionConflict)
+	require.NoError(t, s.ReleaseAdmissionToken(ctx, second.decision.ReservationToken), "the new reservation is gone")
 }

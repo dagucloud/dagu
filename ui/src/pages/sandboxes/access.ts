@@ -16,8 +16,9 @@ export type SandboxRights = { stop: boolean; delete: boolean };
 /**
  * Returns what the user may do with each sandbox, as the server decides:
  * stop with the right to run the DAGs of its namespace, delete as its admin.
- * The sandboxes of a namespace that no longer exists, which only a user who
- * sees every namespace sees, take the role of the user in every namespace.
+ * The sandboxes of a namespace that no longer exists, or that only the host
+ * of a worker holds, which only a user who sees every namespace sees, take
+ * the role of the user in every namespace.
  */
 export function useSandboxRights(): (sandbox: Sandbox) => SandboxRights {
   const config = useConfig();
@@ -27,9 +28,10 @@ export function useSandboxRights(): (sandbox: Sandbox) => SandboxRights {
     if (config.authMode !== 'builtin') {
       return { stop: config.permissions.runDags, delete: true };
     }
-    const existing = sandbox.deletedNamespaceId
-      ? undefined
-      : findNamespace(namespaces, sandbox.namespace);
+    const existing =
+      sandbox.deletedNamespaceId || sandbox.hostNamespaceId
+        ? undefined
+        : findNamespace(namespaces, sandbox.namespace);
     const role = existing?.role ?? user?.role;
     return {
       stop: config.permissions.runDags && roleAtLeast(role, UserRole.operator),
@@ -39,10 +41,12 @@ export function useSandboxRights(): (sandbox: Sandbox) => SandboxRights {
 }
 
 /**
- * Why the web terminal cannot open a shell in a sandbox of a node: it is
- * off, or the node is remote, while the terminal opens on this server.
+ * Why the web terminal cannot open a shell in a sandbox of a node: the
+ * server has no built-in authentication, which tells apart the people who
+ * use the terminal, it does not let people write and run DAGs, or the node
+ * is remote, while the terminal opens on this server.
  */
-export type TerminalBlock = 'off' | 'remote';
+export type TerminalBlock = 'no-builtin-auth' | 'no-dag-changes' | 'remote';
 
 /**
  * How the user can get a shell in a sandbox: null when they may not, as
@@ -63,10 +67,31 @@ export function useShellAccess(
   namespace: string
 ): ShellAccess {
   const isAdmin = useIsAdmin();
-  const { terminalEnabled } = useConfig();
+  const { authMode, permissions } = useConfig();
   const { namespaces, namespace: selected } = useNamespaces();
   if (!isAdmin) return null;
   if (selected && !findNamespace(namespaces, namespace)) return null;
   if (remoteNode !== 'local') return 'remote';
-  return terminalEnabled ? 'open' : 'off';
+  // terminal.enabled governs only the shell of the host of the server.
+  if (authMode !== 'builtin') return 'no-builtin-auth';
+  return permissions.writeDags && permissions.runDags
+    ? 'open'
+    : 'no-dag-changes';
+}
+
+/**
+ * Whether Dagu ever starts a sandbox on a host of remoteNode: false where
+ * nothing that the host adds helps, as on Windows, and undefined while that
+ * is not known. host is the ID of the host of a worker, or empty for the
+ * host of the node's server. The page config tells it for the host of this
+ * server, and checkSupported, the answer of the check of the host, for
+ * another.
+ */
+export function useHostSupported(
+  remoteNode: string,
+  host: string,
+  checkSupported?: boolean
+): boolean | undefined {
+  const { sandboxSupported } = useConfig();
+  return remoteNode === 'local' && !host ? sandboxSupported : checkSupported;
 }

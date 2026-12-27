@@ -198,6 +198,9 @@ func TestPeerTokenAuthClientCertificate(t *testing.T) {
 			auth.AcceptWorkerCertificates(h)
 			assert.Equal(t, tc.want, status.Code(auth.authorize(ctx, coordinatorv1.CoordinatorService_Poll_FullMethodName)))
 			assert.Equal(t, tc.wantAdministration, status.Code(auth.authorize(ctx, coordinatorv1.CoordinatorService_CreateInvite_FullMethodName)))
+			// Only the server calls the sandboxes of a worker; a worker answers.
+			assert.Equal(t, tc.wantAdministration, status.Code(auth.authorize(ctx, coordinatorv1.CoordinatorService_CallSandbox_FullMethodName)))
+			assert.Equal(t, tc.want, status.Code(auth.authorize(ctx, coordinatorv1.CoordinatorService_AnswerSandbox_FullMethodName)))
 		})
 	}
 }

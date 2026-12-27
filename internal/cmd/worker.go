@@ -15,6 +15,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/platform"
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/service/worker"
@@ -177,6 +181,7 @@ func runWorker(ctx *Context, _ []string) error {
 		membership,
 	)
 
+	registry := namespaceregistry.New(ctx.Config.Paths.DataDir)
 	handlerCfg := worker.RemoteTaskHandlerConfig{
 		WorkerID:          workerID,
 		CoordinatorClient: coordinatorCli,
@@ -184,12 +189,30 @@ func runWorker(ctx *Context, _ []string) error {
 		Config:            ctx.Config,
 		SecretStore:       ctx.settings.SecretStore(ctx),
 		ProfileStore:      ctx.settings.ProfileStore(ctx),
+		NamespaceRegistry: registry,
 	}
 	w.SetHandler(worker.NewRemoteTaskHandler(handlerCfg))
 	logger.Info(ctx, "Using remote task handler")
 
 	w.SetMachine(machine)
 	w.SetHealthServer(health)
+	// The worker runs sandboxed steps once its host can start a sandbox. On
+	// a host where Dagu never starts one, as in a container or on Windows,
+	// it takes no such run and says nothing of it.
+	if platform.Unsupported() == nil {
+		host := sandboxstep.HostOf(ctx.Config)
+		w.SetSandboxCheck(func() error { return client.Check(host) })
+		// The server manages the named sandboxes of this host through the
+		// worker. The ID of their folder names the host, so that workers
+		// that share the folder, or restart, are one host to the server.
+		// Without an ID the worker still takes runs.
+		id, name, err := sandboxHostName(host, ctx.Config.Worker.ID)
+		if err != nil {
+			logger.Warn(ctx, "The server cannot manage the sandboxes of this host", tag.Error(err))
+		} else {
+			w.SetSandboxHost(id, name, workerSandboxHost{sandboxHost: sandboxHost{host: host, sources: ctx.Config.Sources}, registry: registry})
+		}
+	}
 
 	logger.Info(ctx, "Starting worker", tag.WorkerID(workerID), tag.MaxConcurrency(maxActiveRuns), slog.Any("labels", labels))
 	// Run status lives with the coordinator, so the worker closes waiting

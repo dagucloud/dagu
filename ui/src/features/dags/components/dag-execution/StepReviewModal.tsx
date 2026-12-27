@@ -118,7 +118,7 @@ export function StepReviewModal({
   const actionVariant = onApprove ? ('primary' as const) : ('outline' as const);
 
   return (
-    <Dialog open={visible} onOpenChange={dismissModal}>
+    <Dialog open={visible} onOpenChange={() => !loading && dismissModal()}>
       <DialogContent className="sm:max-w-[450px]">
         <DialogHeader>
           <DialogTitle className="text-base">

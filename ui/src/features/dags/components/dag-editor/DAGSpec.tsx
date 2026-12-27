@@ -519,6 +519,7 @@ function DAGSpec({
     dag?: components['schemas']['DAGDetails'];
     issues: components['schemas']['ValidationIssue'][];
     referenceScope?: components['schemas']['ReferenceScope'];
+    newStepSandboxes?: VisualEditorValidation['newStepSandboxes'];
   } | null>(null);
   const [isValidating, setIsValidating] = React.useState(false);
   const [isSaving, setIsSaving] = React.useState(false);
@@ -553,6 +554,7 @@ function DAGSpec({
               dag: result.dag,
               issues: result.issues ?? [],
               referenceScope: result.referenceScope,
+              newStepSandboxes: result.newStepSandboxes,
             });
           } else {
             // A failed request leaves the buffer's validity unknown; stale
@@ -621,6 +623,7 @@ function DAGSpec({
                 dag: result.dag,
                 issues: result.issues ?? [],
                 referenceScope: result.referenceScope,
+                newStepSandboxes: result.newStepSandboxes,
               }
             : null
         )
@@ -673,6 +676,8 @@ function DAGSpec({
       referenceScope: unbuilt
         ? (savedResult?.referenceScope ?? liveValidation.referenceScope)
         : (liveValidation.referenceScope ?? savedResult?.referenceScope),
+      // Unlike the scope, a draft with errors gives a new step no sandbox.
+      newStepSandboxes: liveValidation.newStepSandboxes,
     };
   }, [
     data?.dag,
@@ -1476,9 +1481,11 @@ function DAGSpec({
   // The last step that the host lights before then is lit when the editor
   // binds; a null request drops it.
   const pendingHighlightRef = React.useRef<string | null>(null);
+  const [hasVisualEditor, setHasVisualEditor] = React.useState(false);
   const setVisualHandle = React.useCallback(
     (handle: VisualEditorHandle | null) => {
       visualHandleRef.current = handle;
+      setHasVisualEditor(handle !== null);
       if (handle && pendingPanelRef.current) {
         const open = pendingPanelRef.current;
         pendingPanelRef.current = null;
@@ -1507,6 +1514,7 @@ function DAGSpec({
     saveState,
     hasDraft: editable && !!draft,
     conflict: conflict.hasConflict,
+    hasVisualEditor,
   };
   const editorFieldsRef = React.useRef(editorFields);
   editorFieldsRef.current = editorFields;
@@ -1547,6 +1555,7 @@ function DAGSpec({
     saveState,
     draft,
     conflict.hasConflict,
+    hasVisualEditor,
     onEditorStateChange,
   ]);
   // With compact notices, the frozen canvas and the refused edit show in the
@@ -1598,6 +1607,10 @@ function DAGSpec({
     setSectionOpen,
     closeSection,
   };
+  const listenersRef = React.useRef(new Set<() => void>());
+  React.useEffect(() => {
+    for (const listener of listenersRef.current) listener();
+  }, [currentValue, serverSpec, localHasUnsavedChanges, visualValidation.dag]);
   const editorHandle = React.useMemo<WorkspaceEditorHandle>(() => {
     const source = () => handleSourceRef.current;
     const visual = () => visualHandleRef.current;
@@ -1616,6 +1629,13 @@ function DAGSpec({
       isDirty: () => source().dirty,
       getBuffer: () => source().buffer,
       getDag: () => source().dag,
+      subscribe: (listener) => {
+        const listeners = listenersRef.current;
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
       copyYaml: () => source().copySpec(source().buffer),
       toggleYaml: (open) => {
         // The visual editor also closes its own panels, as its YAML button does.
@@ -1653,10 +1673,11 @@ function DAGSpec({
         else pendingPanelRef.current = run;
       },
       closeLauncher: () => visual()?.closeLauncher?.(),
-      openForm: (name) => visual()?.openForm(name) ?? false,
+      openForm: (name, field) => visual()?.openForm(name, field) ?? false,
       openYaml: (name) => visual()?.openYaml(name) ?? false,
       copySelection: () => visual()?.copySelection() ?? null,
       paste: (text) => visual()?.paste(text) ?? NO_VISUAL_EDITOR,
+      edit: (op) => visual()?.edit(op) ?? NO_VISUAL_EDITOR,
       duplicateSelection: () =>
         visual()?.duplicateSelection() ?? NO_VISUAL_EDITOR,
       undo: () => visual()?.undo(),
@@ -2016,11 +2037,7 @@ function DAGSpec({
     const fileShown = sectionOpen && yamlKind === 'file';
     const field = relativeFieldPath(issue.stepPath ?? '', issue.fieldPath);
     if (!fileShown && issue.stepName && field && hostMode) {
-      if (editorHandle.openForm(issue.stepName)) {
-        // The form opens in a transition: the field to focus goes with it.
-        React.startTransition(() => inspectorView.setFocusPath(field));
-        return;
-      }
+      if (editorHandle.openForm(issue.stepName, field)) return;
     }
     if (issue.stepName) visualHandleRef.current?.revealStep(issue.stepName);
     if (!fileShown) {
@@ -2058,10 +2075,7 @@ function DAGSpec({
       onRevealIssue={revealIssue}
       onRevealStep={(step, field) => {
         // A row that names a field opens the form of the step on it.
-        if (hostMode && field && editorHandle.openForm(step)) {
-          React.startTransition(() => inspectorView.setFocusPath(field));
-          return;
-        }
+        if (hostMode && field && editorHandle.openForm(step, field)) return;
         visualHandleRef.current?.revealStep(step);
       }}
     />

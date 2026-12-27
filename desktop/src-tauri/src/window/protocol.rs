@@ -85,13 +85,18 @@ fn respond(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     }
     // Readiness changes must not replace the splash and restart its animation.
     if request.method() == Method::GET && request.uri().path() == "/.dagu-desktop/startup" {
-        let state = match locator.report() {
-            Ok(report) if report.refused.is_some() => {
-                serde_json::json!({ "stage": t("splash.preparing") })
+        let connecting = || serde_json::json!({ "stage": t("splash.connecting") });
+        let state = if locator.holds_pages() {
+            connecting()
+        } else {
+            match locator.report() {
+                Ok(report) if report.refused.is_some() => {
+                    serde_json::json!({ "stage": t("splash.preparing") })
+                }
+                Ok(_) => serde_json::json!({ "ready": true }),
+                Err(_) if locator.starting() => connecting(),
+                Err(err) => serde_json::json!({ "error": err.0 }),
             }
-            Ok(_) => serde_json::json!({ "ready": true }),
-            Err(_) if locator.starting() => serde_json::json!({ "stage": t("splash.connecting") }),
-            Err(err) => serde_json::json!({ "error": err.0 }),
         };
         return Response::builder()
             .header(CONTENT_TYPE, "application/json")
@@ -99,18 +104,22 @@ fn respond(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
             .body(state.to_string().into_bytes())
             .expect("the response is valid");
     }
-    // The web UI would show its sign-in forms, whose passwords the window
-    // refuses.
     if wants_page(request) {
+        let wait = |stage| {
+            html(
+                StatusCode::SERVICE_UNAVAILABLE,
+                splash().replace("<!-- stage -->", t(stage)),
+            )
+        };
+        if locator.holds_pages() {
+            return wait("splash.connecting");
+        }
         match locator.report() {
+            // The web UI would show its sign-in forms, whose passwords the
+            // window refuses.
             Ok(Report {
                 refused: Some(_), ..
-            }) => {
-                return html(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    splash().replace("<!-- stage -->", t("splash.preparing")),
-                );
-            }
+            }) => return wait("splash.preparing"),
             Ok(_) => {}
             Err(err) => return unavailable(locator, request, &err),
         }
@@ -524,6 +533,29 @@ mod tests {
             serde_json::json!({ "stage": t("splash.connecting") })
         );
         assert_eq!(startup_state(&locator)["error"], "Dagu is not running.");
+    }
+
+    // The previous Dagu still answers before the service is handed over.
+    #[test]
+    fn answer_shows_the_splash_until_the_handoff() {
+        let desktop = Desktop::new(PROFILE, echo);
+        let locator = desktop.locator();
+        locator.hold_pages();
+
+        let response = answer(&locator, &page("/dags/a"));
+
+        let body = String::from_utf8(response.body().clone()).unwrap();
+        assert!(body.contains("Starting Dagu"), "{body}");
+        assert_eq!(
+            startup_state(&locator),
+            serde_json::json!({ "stage": t("splash.connecting") })
+        );
+        locator.release_pages();
+        assert_eq!(startup_state(&locator)["ready"], true);
+        assert_eq!(
+            answer(&locator, &page("/dags/a")).status(),
+            StatusCode::CREATED
+        );
     }
 
     #[test]

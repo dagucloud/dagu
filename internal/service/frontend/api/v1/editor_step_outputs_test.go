@@ -4,7 +4,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -14,10 +16,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -43,6 +47,42 @@ func newStepOutputsAPI(t *testing.T, nodes ...*ir.Node) *API {
 		dagRunMgr:        runtimepkg.NewManager(repository, nil, cfg),
 		config:           cfg,
 	}
+}
+
+// A running run answers for itself before it stores its status, and the page of the
+// run shows that answer. The outputs of a step that it shows as finished are there too.
+func TestStepOutputsOfRunningRun(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	cfg := &config.Config{}
+	a := &API{dagRunRepository: repository, dagRunMgr: runtimepkg.NewManager(repository, nil, cfg), config: cfg}
+	dag := &ir.DAG{Name: "demo"}
+	runID := uuid.NewString()
+	attempt, err := repository.CreateAttempt(ctx, dag, time.Now().UTC(), runID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	status := ir.InitialStatus(dag)
+	status.DAGRunID, status.AttemptID, status.Status = runID, attempt.ID(), ir.Running
+	status.Nodes = []*ir.Node{{Step: ir.Step{Name: "build"}, Status: ir.NodeRunning}}
+	require.NoError(t, attempt.Write(ctx, status))
+	require.NoError(t, attempt.Close(ctx))
+
+	status.Nodes = []*ir.Node{stepOutputsNode("build", "", map[string]any{"alpha": 3})}
+	live, err := json.Marshal(status)
+	require.NoError(t, err)
+	server, err := sock.NewServer(a.dagRunMgr.SocketAddr(status.DAGRun()), func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(live)
+	})
+	require.NoError(t, err)
+	listening := make(chan error, 1)
+	go func() { _ = server.Serve(ctx, listening) }()
+	require.NoError(t, <-listening)
+	t.Cleanup(func() { _ = server.Shutdown(context.Background()) })
+
+	got := requireStepOutputs(t, getStepOutputs(t, a, runID, "build"))
+	assert.Equal(t, openapiv1.NodeStatus(ir.NodeSucceeded), got.Status)
+	assert.Equal(t, []openapiv1.StepOutputValue{{Name: "alpha", Value: "3", Size: 1}}, got.Outputs)
 }
 
 func stepOutputsNode(name, id string, outputs map[string]any) *ir.Node {

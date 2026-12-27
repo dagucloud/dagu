@@ -118,13 +118,17 @@ type OpenCodeDef struct {
 	EnvPassthrough []string `mapstructure:"env_passthrough"`
 }
 
-// SandboxDef holds the limits of the sandboxes of this host (Spec 117).
+// SandboxDef holds the settings of the sandboxes of this host (Spec 117).
 type SandboxDef struct {
-	MaxRunning  int      `mapstructure:"max_running"`
-	MaxMemory   string   `mapstructure:"max_memory"`
-	MaxDisk     string   `mapstructure:"max_disk"`
-	KeepUnused  string   `mapstructure:"keep_unused"`
-	DenyNetwork []string `mapstructure:"deny_network"`
+	MaxMemory     string   `mapstructure:"max_memory"`
+	MaxCPUs       int      `mapstructure:"max_cpus"`
+	MaxDisk       string   `mapstructure:"max_disk"`
+	KeepUnused    string   `mapstructure:"keep_unused"`
+	DefaultImage  string   `mapstructure:"default_image"`
+	DefaultCPUs   int      `mapstructure:"default_cpus"`
+	DefaultMemory string   `mapstructure:"default_memory"`
+	DefaultDisk   string   `mapstructure:"default_disk"`
+	DenyNetwork   []string `mapstructure:"deny_network"`
 }
 
 // BrowserDef configures the browsers that browser steps start on this host.

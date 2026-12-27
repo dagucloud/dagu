@@ -41,9 +41,9 @@ type dagExecutor struct {
 }
 
 // declaredChildOutputs returns the outputs a child run published explicitly,
-// through `outputs.write` or `stdout.outputs`. It returns nil when the child
-// published nothing that way, so a step whose child only sets flat `output:`
-// variables keeps reporting through the child run itself.
+// through `outputs.write`, `stdout.outputs`, or the root `outputs` of its DAG. It
+// returns nil when the child published nothing that way, so a step whose child
+// only sets flat `output:` variables keeps reporting through the child run itself.
 func declaredChildOutputs(result *ir.RunStatus) map[string]any {
 	if result == nil || len(result.OutputValues) == 0 {
 		return nil
@@ -89,6 +89,15 @@ var (
 // does not produce.
 func errTargetRunMissing(runID, stepName string) error {
 	return fmt.Errorf("target child DAG run %s is not present in step %s", runID, stepName)
+}
+
+// retriedChild returns the call on path that an attempt of the step stepName makes
+// again, if any. When a person retried a step of its child run while the root run
+// was running, only the first attempt is about that. One that a retry_policy
+// starts runs every failed child run again, like any other.
+func retriedChild(path dagrun.RetryPath, stepName string, params executor.RunParams) (dagrun.RetryHop, bool) {
+	hop, ok := path.Current()
+	return hop, ok && hop.Step == stepName && (!path.Live || !params.Retried)
 }
 
 func validateSubDAG(childDAG *ir.DAG, name string, workerSelector map[string]string) error {
@@ -154,7 +163,7 @@ func (e *dagExecutor) Run(ctx context.Context) error {
 	var result *ir.RunStatus
 	var execErr error
 	path := runctx.GetContext(ctx).RetryPath
-	if hop, ok := path.Current(); ok && hop.Step == e.step.Name {
+	if hop, ok := retriedChild(path, e.step.Name, e.runParams); ok {
 		if hop.RunID != e.runParams.RunID {
 			return errTargetRunMissing(hop.RunID, e.step.Name)
 		}
@@ -197,13 +206,14 @@ func (e *dagExecutor) Run(ctx context.Context) error {
 }
 
 // unsettledFailure marks err as unsettled when one of the child runs has an
-// unsettled failure: running the step again would run that child again.
+// unsettled failure, or was rejected by a person: running the step again would run
+// that child again.
 func unsettledFailure(err error, results ...*ir.RunStatus) error {
 	if err == nil || executor.IsUnsettled(err) {
 		return err
 	}
 	for _, result := range results {
-		if result != nil && result.Unsettled {
+		if result != nil && (result.Unsettled || result.Status == ir.Rejected) {
 			return executor.Unsettled(err)
 		}
 	}

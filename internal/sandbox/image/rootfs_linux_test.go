@@ -51,8 +51,9 @@ func TestGet(t *testing.T) {
 	s, dir := openStore(t, 1<<30)
 
 	var pulls []Pull
-	img, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{OnPull: func(p Pull) { pulls = append(pulls, p) }})
+	img, endTurn, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{OnPull: func(p Pull) { pulls = append(pulls, p) }})
 	require.NoError(t, err)
+	require.NoError(t, endTurn())
 
 	assert.Equal(t, desc.Digest, img.Digest)
 	assert.Equal(t, []string{"PATH=/usr/bin", "LANG=C.UTF-8"}, img.Env)
@@ -291,13 +292,14 @@ func TestLayers(t *testing.T) {
 			reg := newTestRegistry(t)
 			reg.push("app", "1", img)
 			s, dir := openStore(t, 1<<30)
-			got, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+			got, endTurn, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
 			if tt.err != "" {
 				require.ErrorContains(t, err, tt.err)
 				assert.Zero(t, storedBytes(t, dir))
 				return
 			}
 			require.NoError(t, err)
+			require.NoError(t, endTurn())
 			assert.Equal(t, tt.want, listing(t, got.RootFS))
 		})
 	}

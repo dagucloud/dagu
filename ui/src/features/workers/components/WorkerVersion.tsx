@@ -27,7 +27,7 @@ export function WorkerVersion({ worker }: { worker: Worker }) {
   }
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs">
-      <span className="min-w-0 whitespace-normal break-all font-mono text-muted-foreground">
+      <span className="min-w-0 whitespace-normal break-all font-mono">
         {worker.version.startsWith('v') ? worker.version : `v${worker.version}`}
       </span>
       {worker.versionDrift === WorkerVersionDrift.behind && (

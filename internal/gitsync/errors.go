@@ -50,20 +50,19 @@ var (
 	// ErrNetworkError is returned when a network operation fails.
 	ErrNetworkError = errors.New("network error")
 
-	// ErrPathPullPending is returned by a change of the remote while no
-	// pull of a changed sync path has finished. The change succeeds once
-	// that pull has.
-	ErrPathPullPending = errors.New("no pull of the changed sync path has finished")
+	// ErrPullPending is returned by an operation that needs a finished pull
+	// first: of the branch, or of a changed sync path.
+	ErrPullPending = errors.New("a pull has to finish first")
 )
 
-// pathPullError is ErrPathPullPending naming the path that waits.
-type pathPullError struct {
+// pullPendingError is ErrPullPending naming what waits for the pull.
+type pullPendingError struct {
 	msg string
 }
 
-func (e *pathPullError) Error() string { return e.msg }
+func (e *pullPendingError) Error() string { return e.msg }
 
-func (e *pathPullError) Unwrap() error { return ErrPathPullPending }
+func (e *pullPendingError) Unwrap() error { return ErrPullPending }
 
 // UnpublishedEditsError reports the items that a handoff of their path to
 // another sync would lose: their local edits are not published.

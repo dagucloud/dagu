@@ -36,6 +36,7 @@ var workerMethods = map[string]bool{
 	coordinatorv1.CoordinatorService_AckTaskClaim_FullMethodName:                true,
 	coordinatorv1.CoordinatorService_RunHeartbeat_FullMethodName:                true,
 	coordinatorv1.CoordinatorService_ReportStatus_FullMethodName:                true,
+	coordinatorv1.CoordinatorService_ChangeChildRun_FullMethodName:              true,
 	coordinatorv1.CoordinatorService_StreamLogs_FullMethodName:                  true,
 	coordinatorv1.CoordinatorService_StreamArtifacts_FullMethodName:             true,
 	coordinatorv1.CoordinatorService_GetWorkspaceBundle_FullMethodName:          true,
@@ -61,6 +62,7 @@ var workerMethods = map[string]bool{
 	coordinatorv1.CoordinatorService_Enroll_FullMethodName:                      true,
 	coordinatorv1.CoordinatorService_RenewCertificate_FullMethodName:            true,
 	coordinatorv1.CoordinatorService_SendScreen_FullMethodName:                  true,
+	coordinatorv1.CoordinatorService_AnswerSandbox_FullMethodName:               true,
 }
 
 // H2CCallersClient reads the h2c callers of one coordinator.

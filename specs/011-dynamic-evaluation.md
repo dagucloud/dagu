@@ -1,8 +1,4 @@
-# Spec: Dynamic Evaluation
-
-## Status
-
-Implemented.
+# Spec 011: Dynamic Evaluation
 
 ## Scope
 
@@ -32,7 +28,7 @@ Example:
 params:
   - name: build_date
     type: string
-    eval: `date +%Y%m%d`
+    eval: "`date +%Y%m%d`"
 steps:
   - name: print
     run: echo ${params.build_date}
@@ -150,7 +146,7 @@ Parameter value from backtick substitution:
 params:
   - name: today
     type: string
-    eval: `printf 20260131`
+    eval: "`printf 20260131`"
 steps:
   - name: print
     run: echo ${params.today}
@@ -177,7 +173,7 @@ params:
     default: prod
   - name: service_name
     type: string
-    eval: `printf '%s-api' ${params.environment}`
+    eval: "`printf '%s-api' ${params.environment}`"
 steps:
   - name: print
     run: echo ${params.service_name}

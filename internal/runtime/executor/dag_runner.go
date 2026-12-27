@@ -294,6 +294,9 @@ func (e *SubDAGExecutor) Retry(ctx context.Context, runParams RunParams, stepNam
 
 	req := e.subWorkflowRequest(ctx, runParams, workDir)
 	req.RetryPath = path
+	if path.Live && len(path.Hops) == 0 {
+		req.TriggerActor = path.Actor
+	}
 	if err := validateSubWorkflowRequest(req); err != nil {
 		return nil, err
 	}
@@ -311,8 +314,10 @@ func (e *SubDAGExecutor) Retry(ctx context.Context, runParams RunParams, stepNam
 		return nil, err
 	}
 	// Only an explicit child retry path carries the parent's bypass scope.
-	// Automatic retries of a newly started child have no retry path.
-	bypassPreconditions := runctx.GetContext(ctx).BypassPreconditions && path.Step != ""
+	// Automatic retries of a newly started child have no retry path. On the way to a
+	// child run that goes on, only the first attempt of a call carries it.
+	bypassPreconditions := runctx.GetContext(ctx).BypassPreconditions &&
+		(path.Step != "" || path.ContinuesRuns() && !runParams.Retried)
 	return reportSubRunUsage(ctx)(e.subWorkflowRunner.Retry(runCtx, SubWorkflowRetryRequest{
 		SubWorkflowRequest:  req,
 		StepName:            stepName,

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { NodeStatus, ReusedInputVia, type components } from '@/api/v1/schema';
+import { isUnstartedNodeStatus } from '@/lib/status-utils';
 import { isReusedNode } from './stepRunInfo';
 
 type Node = components['schemas']['Node'];
@@ -307,7 +308,7 @@ export function runInputProvenance(
   // user retried): only a step that did not run is a reused one.
   for (const node of run.nodes ?? []) {
     if (
-      node.status !== NodeStatus.NotStarted &&
+      !isUnstartedNodeStatus(node.status) &&
       node.status !== NodeStatus.Skipped
     ) {
       found.delete(node.step.name);

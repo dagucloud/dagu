@@ -119,6 +119,10 @@ type DispatchTask struct {
 	IncludeDownstream   bool
 	BypassPreconditions bool
 	RetryPath           string
+	// LiveRetry and LiveRetryActor are Live and Actor of the dagrun.RetryPath that
+	// leads to the step to retry.
+	LiveRetry      bool   `json:",omitempty"`
+	LiveRetryActor string `json:",omitempty"`
 
 	WorkspaceBundleDigest      string
 	WorkspaceBundleSize        int64
@@ -132,6 +136,9 @@ type DispatchTask struct {
 	// Namespace is the namespace whose run the task starts or retries. Its
 	// key keeps its old name, which stored tasks and older releases use.
 	Namespace NamespaceScope `json:"Project,omitzero"`
+	// NamespaceName is the name of Namespace, which the coordinator sets
+	// for the worker's sandboxes of the run.
+	NamespaceName string `json:",omitempty"`
 }
 
 // NamespaceScope addresses the runs of one namespace: those of its own DAGs, or

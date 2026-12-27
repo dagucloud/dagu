@@ -131,12 +131,13 @@ const visual = vi.hoisted(() => ({
     quickFixSource?: { getPlan(): unknown };
   },
   formVisible: undefined as boolean | undefined,
-  openForm: vi.fn<(name: string) => void>(),
+  openForm: vi.fn<(name: string, field?: string) => void>(),
   focusPaths: [] as (string | null)[],
 }));
 
 // Stands in for the editor around the real step form: it selects steps by
-// their names and shows the form of the selection in the drawer body.
+// their names, shows the form of the selection in the drawer body, and
+// focuses the field on which a host opens the form.
 vi.mock('@/features/visual-editor', async () => {
   const { parseDagDoc } = await import('@/features/visual-editor/doc/parse');
   const { StepInspector } = await import(
@@ -165,8 +166,9 @@ vi.mock('@/features/visual-editor', async () => {
       const keyOf = (name: string) =>
         model.steps.find((step) => (step.explicitName ?? step.id) === name)
           ?.key ?? null;
-      const live = React.useRef({ props, keyOf });
-      live.current = { props, keyOf };
+      const { setFocusPath } = useInspectorView();
+      const live = React.useRef({ props, keyOf, setFocusPath });
+      live.current = { props, keyOf, setFocusPath };
       React.useImperativeHandle(
         props.handleRef,
         () =>
@@ -183,12 +185,13 @@ vi.mock('@/features/visual-editor', async () => {
               live.current.props.onYamlVisibleChange?.(true);
               return true;
             },
-            openForm: (name: string) => {
-              visual.openForm(name);
+            openForm: (name: string, field?: string) => {
+              visual.openForm(name, field);
               if (live.current.keyOf(name) === null) return false;
               setSelected(name);
               live.current.props.onFormVisibleChange?.(true);
               live.current.props.onYamlVisibleChange?.(true);
+              if (field !== undefined) live.current.setFocusPath(field);
               return true;
             },
           }) as unknown as VisualEditorHandle,
@@ -425,7 +428,7 @@ describe.skipIf(realSchema === null)('DAGSpec ndv segments', () => {
       )
     );
 
-    expect(visual.openForm).toHaveBeenCalledWith('fetch');
+    expect(visual.openForm).toHaveBeenCalledWith('fetch', 'with.url');
     expect(visual.focusPaths).toContain('with.url');
     expect(formTitle()).toBe('fetch');
     expect(segment(/^Parameters/)).toHaveAttribute('aria-pressed', 'true');

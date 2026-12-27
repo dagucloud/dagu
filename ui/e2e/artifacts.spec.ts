@@ -160,3 +160,108 @@ steps:
   await page.keyboard.press('k');
   await expect(runFile).toBeFocused();
 });
+
+test('shows a saved diff as one', async ({ page, request }) => {
+  const stack = await loadStack();
+  const token = await loginViaAPI(
+    request,
+    stack.auth.adminUsername,
+    stack.auth.adminPassword
+  );
+  const name = uniqueName('e2e-diff-artifact');
+  const fileName = await writeLocalDAG(
+    name,
+    `
+name: ${name}
+steps:
+  - id: diff
+    action: artifact.write
+    with:
+      path: changes.diff
+      content: |
+        diff --git a/app.py b/app.py
+        index 35340d6..3f821d1 100644
+        --- a/app.py
+        +++ b/app.py
+        @@ -1,2 +1,2 @@
+         def greet(name):
+        -    return "Hello, " + name
+        +    return f"Hello, {name}!"
+        diff --git a/old.md b/new.md
+        similarity index 100%
+        rename from old.md
+        rename to new.md
+        diff --git a/passwd b/passwd
+        new file mode 120000
+        index 0000000..3594e94
+        --- /dev/null
+        +++ b/passwd
+        @@ -0,0 +1 @@
+        +/etc/passwd
+        \\ No newline at end of file
+        diff --git "a/invoice\\342\\200\\256fdp.exe" "b/invoice\\342\\200\\256fdp.exe"
+        new file mode 100644
+        index 0000000..e86802d
+        diff --git a/two  spaces.txt b/two  spaces.txt
+        new file mode 100644
+        index 0000000..e69de29
+`
+  );
+  await waitForDAGAvailable(request, token, fileName);
+  const run = await enqueueDAG(request, token, fileName);
+  await waitForRunStatus(request, token, name, run, ['succeeded']);
+
+  await signInAsAdmin(page);
+  await page.goto(`/dag-runs/${name}/${run}?tab=artifacts`);
+  await page
+    .getByRole('treeitem', { name: 'changes.diff', exact: true })
+    .click();
+  const preview = page.getByRole('region', {
+    name: 'changes.diff',
+    exact: true,
+  });
+  const files = preview.getByRole('navigation', { name: '5 changed files' });
+  await expect(files.getByRole('button')).toHaveText([
+    'app.py +1 −1',
+    'old.md → new.md Renamed file +0 −0',
+    'passwd New file Symbolic link +1 −0',
+    // U+202E, which would show the name as "invoiceexe.pdf".
+    '"invoice\\342\\200\\256fdp.exe" New file +0 −0',
+    'two  spaces.txt New file +0 −0',
+  ]);
+  // Matching text collapses spaces, and the text as it shows keeps them.
+  const twoSpaces = files.getByText('two  spaces.txt', { exact: true });
+  expect(await twoSpaces.evaluate((path) => path.innerText)).toBe(
+    'two  spaces.txt'
+  );
+  // The header of the file, which the list leads to, folds it.
+  const file = (expanded: boolean) =>
+    preview.getByRole('button', { name: 'app.py +1 −1', expanded });
+  await expect(file(true)).toBeVisible();
+  const added = preview.getByText('return f"Hello, {name}!"').locator('..');
+  const removed = preview.getByText('return "Hello, " + name').locator('..');
+  await expect(added).toHaveText(/^2\+/);
+  await expect(removed).toHaveText(/^2-/);
+
+  // Added and removed lines have backgrounds of their own in both themes.
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    const backgrounds = await Promise.all(
+      [added, removed].map((row) =>
+        row.evaluate((element) => getComputedStyle(element).backgroundColor)
+      )
+    );
+    expect(backgrounds[0]).not.toBe(backgrounds[1]);
+    expect(backgrounds).not.toContain('rgba(0, 0, 0, 0)');
+  }
+  await page.emulateMedia({ colorScheme: null });
+
+  await file(true).click();
+  await expect(file(false)).toBeVisible();
+  await expect(added).toBeHidden();
+
+  await page.getByRole('button', { name: 'Raw', exact: true }).click();
+  await expect(preview.locator('pre')).toContainText(
+    'diff --git a/app.py b/app.py'
+  );
+});
