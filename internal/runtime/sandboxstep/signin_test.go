@@ -14,8 +14,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 )
 
 // A command of a CLI gets the sign-in of the namespace while there is one:
@@ -25,11 +26,11 @@ import (
 // the step itself gives wins, and those of the image or an empty one do
 // not.
 func TestSignIn(t *testing.T) {
-	host := owner.Host{Dir: t.TempDir()}
+	host := storage.Host{Dir: t.TempDir()}
 	claude, codex := lookUpCLI(t, "claude"), lookUpCLI(t, "codex")
 	box := &Sandbox{
 		host:      host,
-		namespace: owner.Namespace{Name: namespace.DefaultName},
+		namespace: storage.Namespace{Name: namespace.DefaultName},
 		env:       []string{"HOME=/root", "CODEX_HOME=/image/codex", "ANTHROPIC_API_KEY="},
 		stepEnv:   map[string]string{"ANTHROPIC_API_KEY": ""},
 	}
@@ -41,7 +42,7 @@ func TestSignIn(t *testing.T) {
 
 	signIn := func(cli, file string) string {
 		t.Helper()
-		dir, err := owner.SignInDir(host, box.namespace, cli)
+		dir, err := storage.SignInDir(host, box.namespace, cli)
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, file), []byte("{}"), 0o600))
 		return dir
@@ -51,12 +52,12 @@ func TestSignIn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, SignIn{
 		Env:    []string{"CLAUDE_SECURESTORAGE_CONFIG_DIR=" + claudeDir},
-		Shares: []owner.Share{{Path: claudeDir}},
+		Shares: []client.Share{{Path: claudeDir}},
 	}, in)
 	in, err = box.SignIn(codex)
 	require.NoError(t, err)
 	assert.Equal(t, SignIn{
-		Shares: []owner.Share{{Path: codexDir}},
+		Shares: []client.Share{{Path: codexDir}},
 		Links:  []guest.Link{{Path: "/image/codex/auth.json", Target: filepath.Join(codexDir, "auth.json")}},
 	}, in)
 	box.env = []string{"HOME=/home/node"}
@@ -99,8 +100,8 @@ func TestSignIn(t *testing.T) {
 // nothing more. A CLI that no person signs in for a namespace is signed in
 // in a named sandbox.
 func TestNotSignedIn(t *testing.T) {
-	ops := owner.Namespace{ID: "0b3a8e0e-6f0b-4c47-9d64-1f1f7c1a2b3c", Name: "ops"}
-	given := SignIn{Shares: []owner.Share{{Path: "/data/sign-ins/default/claude"}}}
+	ops := storage.Namespace{ID: "0b3a8e0e-6f0b-4c47-9d64-1f1f7c1a2b3c", Name: "ops"}
+	given := SignIn{Shares: []client.Share{{Path: "/data/sign-ins/default/claude"}}}
 	for _, tc := range []struct {
 		name string
 		box  *Sandbox
@@ -108,22 +109,22 @@ func TestNotSignedIn(t *testing.T) {
 		in   SignIn
 		want string
 	}{
-		{"NamespacesOff", &Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}}, "claude", SignIn{},
+		{"NamespacesOff", &Sandbox{namespace: storage.Namespace{Name: namespace.DefaultName}}, "claude", SignIn{},
 			`claude has no sign-in and no key: sign it in with "dagu sandbox sign-in claude", or give the step its API key in ANTHROPIC_API_KEY, in env or secrets`},
-		{"Named", &Sandbox{host: owner.Host{Namespaces: true}, namespace: ops}, "codex", SignIn{},
+		{"Named", &Sandbox{host: storage.Host{Namespaces: true}, namespace: ops}, "codex", SignIn{},
 			`codex has no sign-in and no key: sign it in with "dagu sandbox sign-in --namespace ops codex", or give the step its API key in CODEX_API_KEY, in env or secrets`},
-		{"Worker", &Sandbox{host: owner.Host{Namespaces: true}, namespace: owner.Namespace{ID: ops.ID, Name: "ops", Remote: true}, run: runtime.Context{WorkerID: "gpu-1"}}, "claude", SignIn{},
+		{"Worker", &Sandbox{host: storage.Host{Namespaces: true}, namespace: storage.Namespace{ID: ops.ID, Name: "ops", Remote: true}, run: runtime.Context{WorkerID: "gpu-1"}}, "claude", SignIn{},
 			`claude has no sign-in and no key: sign it in with "dagu sandbox sign-in --namespace 0b3a8e0e-6f0b-4c47-9d64-1f1f7c1a2b3c claude" on the host of the worker gpu-1, or give the step its API key in ANTHROPIC_API_KEY, in env or secrets`},
-		{"Given", &Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}}, "claude", given,
+		{"Given", &Sandbox{namespace: storage.Namespace{Name: namespace.DefaultName}}, "claude", given,
 			`claude found no sign-in, although Dagu gave it the one of the namespace: sign it in again with "dagu sandbox sign-in claude", or update the claude of the image`},
-		{"OwnFolder", &Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}}, "codex", SignIn{Own: "CODEX_HOME"},
+		{"OwnFolder", &Sandbox{namespace: storage.Namespace{Name: namespace.DefaultName}}, "codex", SignIn{Own: "CODEX_HOME"},
 			`codex has no sign-in in the folder that the step names in CODEX_HOME: sign it in there, or leave CODEX_HOME out of the step to use the sign-in of "dagu sandbox sign-in codex"`},
-		{"OwnKey", &Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}}, "claude", SignIn{Own: "ANTHROPIC_API_KEY"}, ""},
-		{"OwnToken", &Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}}, "codex", SignIn{Own: "CODEX_ACCESS_TOKEN"}, ""},
-		{"OwnProvider", &Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}}, "claude", SignIn{Own: "CLAUDE_CODE_USE_BEDROCK"}, ""},
+		{"OwnKey", &Sandbox{namespace: storage.Namespace{Name: namespace.DefaultName}}, "claude", SignIn{Own: "ANTHROPIC_API_KEY"}, ""},
+		{"OwnToken", &Sandbox{namespace: storage.Namespace{Name: namespace.DefaultName}}, "codex", SignIn{Own: "CODEX_ACCESS_TOKEN"}, ""},
+		{"OwnProvider", &Sandbox{namespace: storage.Namespace{Name: namespace.DefaultName}}, "claude", SignIn{Own: "CLAUDE_CODE_USE_BEDROCK"}, ""},
 		{"NamedSandbox", &Sandbox{namespace: ops, name: "dev"}, "gemini", SignIn{},
 			`gemini has no sign-in and no key in the sandbox: sign it in with "dagu sandbox shell --namespace ops dev -- gemini", or give the step its API key in GEMINI_API_KEY, in env or secrets`},
-		{"SandboxOfRun", &Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}}, "gemini", SignIn{},
+		{"SandboxOfRun", &Sandbox{namespace: storage.Namespace{Name: namespace.DefaultName}}, "gemini", SignIn{},
 			`gemini has no sign-in and no key in the sandbox: give the step its API key in GEMINI_API_KEY, in env or secrets, or name the sandbox and sign gemini in with "dagu sandbox shell NAME -- gemini"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

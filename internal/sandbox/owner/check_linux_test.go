@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 )
 
 // TestHostCheck runs on a host that lacks the settings that
@@ -43,7 +43,7 @@ func TestHostCheck(t *testing.T) {
 	}
 
 	var hostErr *sandbox.HostError
-	require.ErrorAs(t, owner.Check(host), &hostErr)
+	require.ErrorAs(t, client.Check(host), &hostErr)
 	var got, fixes []string
 	for _, need := range hostErr.Missing {
 		i := slices.IndexFunc(want, func(what string) bool { return strings.HasPrefix(need.What, what) })
@@ -57,7 +57,7 @@ func TestHostCheck(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	_, err := owner.Open(ctx, host, named("unfit"))
+	_, err := client.Open(ctx, host, named("unfit"))
 	var stepErr *sandbox.HostError
 	require.ErrorAs(t, err, &stepErr)
 	assert.Equal(t, hostErr.Missing, stepErr.Missing)

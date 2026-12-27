@@ -6,7 +6,7 @@
   [Spec 117](../specs/117-sandbox.md) (workers), and
   [Spec 108](../specs/108-peer-transport.md) (invites, **Add worker**)
 - **Affected areas:** `dispatch`, `service/coordinator`, `service/worker`,
-  `sandbox/owner`, `service/scheduler`, `service/frontend`, `service/mcp`,
+  `sandbox/storage`, `service/scheduler`, `service/frontend`, `service/mcp`,
   `cmd`, `proto`, `api/v1`, `ui`, `scripts/installer.sh`, `specs` (108, 117),
   `conformance`, and `docs`
 

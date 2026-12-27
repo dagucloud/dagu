@@ -13,7 +13,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 )
 
 // GetSandboxSettings returns the settings of the sandboxes of a host to a
@@ -43,7 +43,7 @@ func (a *API) UpdateSandboxSettings(ctx context.Context, request api.UpdateSandb
 		return nil, err
 	}
 	if request.Body == nil {
-		return nil, settingsError(fmt.Errorf("%w: the request has no settings", owner.ErrInvalidSetting))
+		return nil, settingsError(fmt.Errorf("%w: the request has no settings", storage.ErrInvalidSetting))
 	}
 	set, err := fromSandboxSettingValues(*request.Body)
 	if err != nil {
@@ -72,9 +72,9 @@ func (a *API) UpdateSandboxSettings(ctx context.Context, request api.UpdateSandb
 // settings of a host.
 func settingsError(err error) error {
 	switch {
-	case errors.Is(err, owner.ErrSetByConfiguration):
+	case errors.Is(err, storage.ErrSetByConfiguration):
 		return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: err.Error()}
-	case errors.Is(err, owner.ErrInvalidSetting):
+	case errors.Is(err, storage.ErrInvalidSetting):
 		return &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: err.Error()}
 	}
 	return sandboxHostError(err)
@@ -83,11 +83,11 @@ func settingsError(err error) error {
 // setByConfiguration returns the API error that names the variable or the
 // file when set has a value of a setting that the configuration of the
 // host sets, as report tells.
-func setByConfiguration(report owner.SettingsReport, set owner.HostSettings) error {
+func setByConfiguration(report storage.SettingsReport, set storage.HostSettings) error {
 	for _, s := range []struct {
 		key    string
 		set    bool
-		source owner.SettingSource
+		source storage.SettingSource
 	}{
 		{config.SandboxMaxMemoryKey, set.MaxMemory != nil, report.MaxMemory.Source},
 		{config.SandboxMaxCPUsKey, set.MaxCPUs != nil, report.MaxCPUs.Source},
@@ -103,11 +103,11 @@ func setByConfiguration(report owner.SettingsReport, set owner.HostSettings) err
 		}
 		var where string
 		switch s.source.Kind {
-		case owner.SourceEnv:
+		case storage.SourceEnv:
 			where = "the variable " + s.source.Name
-		case owner.SourceFile:
+		case storage.SourceFile:
 			where = "the config file " + s.source.Name
-		case owner.SourceUI, owner.SourceDefault:
+		case storage.SourceUI, storage.SourceDefault:
 			continue
 		}
 		return &Error{
@@ -120,10 +120,10 @@ func setByConfiguration(report owner.SettingsReport, set owner.HostSettings) err
 }
 
 // fromSandboxSettingValues converts the values of a request to the settings
-// of a host, or returns an error that wraps owner.ErrInvalidSetting for a
+// of a host, or returns an error that wraps storage.ErrInvalidSetting for a
 // number that its setting cannot hold.
-func fromSandboxSettingValues(v api.SandboxHostSettingValues) (owner.HostSettings, error) {
-	set := owner.HostSettings{
+func fromSandboxSettingValues(v api.SandboxHostSettingValues) (storage.HostSettings, error) {
+	set := storage.HostSettings{
 		MaxMemory:     v.MaxMemory,
 		MaxDisk:       v.MaxDisk,
 		DefaultImage:  v.DefaultImage,
@@ -132,17 +132,17 @@ func fromSandboxSettingValues(v api.SandboxHostSettingValues) (owner.HostSetting
 	}
 	var err error
 	if set.MaxCPUs, err = settingCPUs(config.SandboxMaxCPUsKey, v.MaxCpus); err != nil {
-		return owner.HostSettings{}, err
+		return storage.HostSettings{}, err
 	}
 	if set.DefaultCPUs, err = settingCPUs(config.SandboxDefaultCPUsKey, v.DefaultCpus); err != nil {
-		return owner.HostSettings{}, err
+		return storage.HostSettings{}, err
 	}
 	if v.KeepUnused != nil {
 		switch seconds := *v.KeepUnused; {
 		case seconds < 0:
-			return owner.HostSettings{}, fmt.Errorf("%w: %s must be 0, for never, or more, got %d seconds", owner.ErrInvalidSetting, config.SandboxKeepUnusedKey, seconds)
+			return storage.HostSettings{}, fmt.Errorf("%w: %s must be 0, for never, or more, got %d seconds", storage.ErrInvalidSetting, config.SandboxKeepUnusedKey, seconds)
 		case seconds > math.MaxInt64/int64(time.Second):
-			return owner.HostSettings{}, fmt.Errorf("%w: %s of %d seconds is too long", owner.ErrInvalidSetting, config.SandboxKeepUnusedKey, seconds)
+			return storage.HostSettings{}, fmt.Errorf("%w: %s of %d seconds is too long", storage.ErrInvalidSetting, config.SandboxKeepUnusedKey, seconds)
 		}
 		set.KeepUnused = new(time.Duration(*v.KeepUnused) * time.Second)
 	}
@@ -155,36 +155,36 @@ func settingCPUs(key string, cpus *int64) (*int, error) {
 	case cpus == nil:
 		return nil, nil
 	case *cpus > math.MaxInt32:
-		return nil, fmt.Errorf("%w: %s of %d is too large", owner.ErrInvalidSetting, key, *cpus)
+		return nil, fmt.Errorf("%w: %s of %d is too large", storage.ErrInvalidSetting, key, *cpus)
 	}
 	return new(int(*cpus)), nil
 }
 
 // setInUI returns the values that the UI sets in report, for the audit log.
-func setInUI(report owner.SettingsReport) api.SandboxHostSettingValues {
+func setInUI(report storage.SettingsReport) api.SandboxHostSettingValues {
 	var v api.SandboxHostSettingValues
-	if report.MaxMemory.Source.Kind == owner.SourceUI {
+	if report.MaxMemory.Source.Kind == storage.SourceUI {
 		v.MaxMemory = new(report.MaxMemory.Value)
 	}
-	if report.MaxCPUs.Source.Kind == owner.SourceUI {
+	if report.MaxCPUs.Source.Kind == storage.SourceUI {
 		v.MaxCpus = new(int64(report.MaxCPUs.Value))
 	}
-	if report.MaxDisk.Source.Kind == owner.SourceUI {
+	if report.MaxDisk.Source.Kind == storage.SourceUI {
 		v.MaxDisk = new(report.MaxDisk.Value)
 	}
-	if report.KeepUnused.Source.Kind == owner.SourceUI {
+	if report.KeepUnused.Source.Kind == storage.SourceUI {
 		v.KeepUnused = new(int64(report.KeepUnused.Value.Seconds()))
 	}
-	if report.DefaultImage.Source.Kind == owner.SourceUI {
+	if report.DefaultImage.Source.Kind == storage.SourceUI {
 		v.DefaultImage = new(report.DefaultImage.Value)
 	}
-	if report.DefaultCPUs.Source.Kind == owner.SourceUI {
+	if report.DefaultCPUs.Source.Kind == storage.SourceUI {
 		v.DefaultCpus = new(int64(report.DefaultCPUs.Value))
 	}
-	if report.DefaultMemory.Source.Kind == owner.SourceUI {
+	if report.DefaultMemory.Source.Kind == storage.SourceUI {
 		v.DefaultMemory = new(report.DefaultMemory.Value)
 	}
-	if report.DefaultDisk.Source.Kind == owner.SourceUI {
+	if report.DefaultDisk.Source.Kind == storage.SourceUI {
 		v.DefaultDisk = new(report.DefaultDisk.Value)
 	}
 	return v
@@ -192,11 +192,11 @@ func setInUI(report owner.SettingsReport) api.SandboxHostSettingValues {
 
 // toSandboxSettings converts the settings of a host to the API shape, where
 // a limit of 0 CPUs and a keep_unused of 0 are absent.
-func toSandboxSettings(r owner.SettingsReport) api.SandboxHostSettings {
+func toSandboxSettings(r storage.SettingsReport) api.SandboxHostSettings {
 	return api.SandboxHostSettings{
 		MaxMemory: toSandboxHostLimit(r.MaxMemory.Setting, r.MaxMemory.Used, r.MaxMemory.Total),
 		MaxCpus: toSandboxHostLimit(
-			owner.Setting[int64]{Value: int64(r.MaxCPUs.Value), BuiltIn: int64(r.MaxCPUs.BuiltIn), Source: r.MaxCPUs.Source},
+			storage.Setting[int64]{Value: int64(r.MaxCPUs.Value), BuiltIn: int64(r.MaxCPUs.BuiltIn), Source: r.MaxCPUs.Source},
 			int64(r.MaxCPUs.Used), int64(r.MaxCPUs.Total)),
 		MaxDisk: toSandboxHostLimit(r.MaxDisk.Setting, r.MaxDisk.Used, r.MaxDisk.Total),
 		KeepUnused: api.SandboxHostKeepUnused{
@@ -219,7 +219,7 @@ func toSandboxSettings(r owner.SettingsReport) api.SandboxHostSettings {
 	}
 }
 
-func toSandboxHostLimit(s owner.Setting[int64], used, total int64) api.SandboxHostLimit {
+func toSandboxHostLimit(s storage.Setting[int64], used, total int64) api.SandboxHostLimit {
 	return api.SandboxHostLimit{
 		Value:   nonZero(s.Value),
 		Default: nonZero(s.BuiltIn),
@@ -229,7 +229,7 @@ func toSandboxHostLimit(s owner.Setting[int64], used, total int64) api.SandboxHo
 	}
 }
 
-func toSandboxSettingSource(s owner.SettingSource) api.SandboxHostSettingSource {
+func toSandboxSettingSource(s storage.SettingSource) api.SandboxHostSettingSource {
 	out := api.SandboxHostSettingSource{Kind: api.SandboxHostSettingSourceKind(s.Kind)}
 	if s.Name != "" {
 		out.Name = new(s.Name)

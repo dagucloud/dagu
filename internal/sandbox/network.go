@@ -5,6 +5,7 @@ package sandbox
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"slices"
@@ -34,6 +35,27 @@ type Network struct {
 	// Deny holds the entries of sandbox.deny_network, which no sandbox
 	// reaches.
 	Deny []Destination
+}
+
+// NetworkOf returns what a sandbox with the key network reaches on a host
+// that denies deny.
+func NetworkOf(network, deny []string) (Network, error) {
+	n := Network{Open: network == nil}
+	for _, entry := range network {
+		d, err := ParseDestination(entry, DefaultPort)
+		if err != nil {
+			return Network{}, fmt.Errorf("the network entry %q: %w", entry, err)
+		}
+		n.Allow = append(n.Allow, d)
+	}
+	for _, entry := range deny {
+		d, err := ParseDestination(entry, 0)
+		if err != nil {
+			return Network{}, fmt.Errorf("the entry %q of sandbox.deny_network: %w", entry, err)
+		}
+		n.Deny = append(n.Deny, d)
+	}
+	return n, nil
 }
 
 // CheckHost returns why a connection to host and port is refused before host

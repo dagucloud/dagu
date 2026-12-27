@@ -25,8 +25,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
 // A turn of a chat step on this host (RFC 040 "Turns"):
@@ -341,7 +341,7 @@ func realDir(dir string) (string, error) {
 // through the shares that placeInSandbox returns. So the sandbox keeps nothing
 // of the conversation, and no program of it can lead Dagu to another folder of
 // this host with a link.
-func (t *chatTurn) placeInSandbox(ctx context.Context, env []string, workDir string, files *attemptFiles) ([]owner.Share, error) {
+func (t *chatTurn) placeInSandbox(ctx context.Context, env []string, workDir string, files *attemptFiles) ([]client.Share, error) {
 	if t == nil {
 		return nil, nil
 	}
@@ -357,7 +357,7 @@ func (t *chatTurn) placeInSandbox(ctx context.Context, env []string, workDir str
 	if err := t.fill(ctx, agentturn.Files{Dir: dir, AttemptDir: private}); err != nil {
 		return nil, err
 	}
-	shares := []owner.Share{{Path: placement.Dir, Source: dir}}
+	shares := []client.Share{{Path: placement.Dir, Source: dir}}
 	if t.adapter.Discard == nil {
 		return shares, nil
 	}
@@ -366,7 +366,7 @@ func (t *chatTurn) placeInSandbox(ctx context.Context, env []string, workDir str
 		if err := os.MkdirAll(state, 0o700); err != nil {
 			return nil, fmt.Errorf("chat: make the folder of the state of the turn: %w", err)
 		}
-		shares = append(shares, owner.Share{Path: filepath.Join(placement.StateDir, filepath.FromSlash(name)), Source: state})
+		shares = append(shares, client.Share{Path: filepath.Join(placement.StateDir, filepath.FromSlash(name)), Source: state})
 	}
 	return shares, nil
 }
