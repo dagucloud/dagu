@@ -23,9 +23,9 @@ import (
 // hostValues holds the values that a case's run took from the host
 // environment (Spec 101, Host Values): those of the variables that
 // resolving the DAG and its steps read from the host, and of those that
-// Dagu forwards to steps, except the variables it forwards by default, with
-// each string and number in a value that is JSON. --update writes none of
-// them, and the report masks them.
+// Dagu forwards to steps, except the variables it forwards by default other
+// than proxy URLs, with each string and number in a value that is JSON.
+// --update writes none of them, and the report masks them.
 type hostValues struct {
 	// vars holds each host variable, sorted by name.
 	vars []hostVar
@@ -66,7 +66,7 @@ func newHostValues(ctx context.Context, base config.BaseEnv) hostValues {
 func hostValuesOf(read map[string][]string) hostValues {
 	var h hostValues
 	for _, name := range slices.Sorted(maps.Keys(read)) {
-		if config.ForwardedByDefault(name) {
+		if config.ForwardedByDefault(name) && !config.IsProxyURLEnv(name) {
 			continue
 		}
 		var parts hostParts

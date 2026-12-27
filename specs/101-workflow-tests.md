@@ -1260,7 +1260,9 @@ variables in `variables`, and in `env` the variables that the case can set.
 
 For a value that is JSON, each text and number in it counts too. A value with fewer than four characters counts only
 when it is the whole value, not when it is a part of a longer one. Variables that Dagu gives to every step, such as
-`PATH`, do not count. But `--update` never writes such a variable of the host into `env` of `called_with`.
+`PATH`, do not count, except `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY`, in any case, because the URL of a proxy can
+include a password. `--update` never writes a variable of the host that Dagu gives to every step into `env` of
+`called_with`.
 
 **Masks.** The report masks these values in a failed `outputs` or `called_with` assertion. It does not mask the
 recipients of a mail.

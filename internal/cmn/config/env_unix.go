@@ -53,6 +53,17 @@ func init() {
 		"DOCKER_TLS_VERIFY",  // Enable TLS verification
 		"DOCKER_CERT_PATH",   // Path to TLS certificates
 		"DOCKER_API_VERSION", // Pin Docker API version
+
+		// Proxy for outbound traffic. Programs differ in the case they read;
+		// curl reads only the lowercase http_proxy.
+		"HTTP_PROXY",
+		"HTTPS_PROXY",
+		"ALL_PROXY",
+		"NO_PROXY",
+		"http_proxy",
+		"https_proxy",
+		"all_proxy",
+		"no_proxy",
 	} {
 		defaultWhitelist[key] = true
 	}

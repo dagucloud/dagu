@@ -248,7 +248,10 @@ of them:
 | Language, time and terminal | `LANG`, `TZ`, `TERM`, `EDITOR`, `VISUAL` | `TZ` |
 | Desktop session | `DISPLAY`, `XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS` | None |
 | SSH agent and Docker | `SSH_AUTH_SOCK`, `DOCKER_HOST`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH`, `DOCKER_API_VERSION` | The same, and `SSH_AGENT_PID` |
+| Proxy | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, and the same names in lowercase | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` |
 | Names that start with | `DAGU_`, `DAG_`, `LC_`, `KUBERNETES_` | The same |
+
+The URL of a proxy can include a password. Every step can then read it, and Dagu does not mask it in logs.
 
 An operator can add names with `env_passthrough` in the configuration file, and beginnings of names with
 `env_passthrough_prefixes`. The variables `DAGU_ENV_PASSTHROUGH` and `DAGU_ENV_PASSTHROUGH_PREFIXES` do the same.
