@@ -13,7 +13,7 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // Agent is what the engine of agent.run runs for one attempt: the command

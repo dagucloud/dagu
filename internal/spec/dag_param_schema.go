@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 

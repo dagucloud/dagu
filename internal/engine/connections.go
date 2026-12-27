@@ -8,13 +8,13 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	rtagent "github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	"github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	rtagent "github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 // errNoWorkspace refuses the connections of a DAG whose malformed or

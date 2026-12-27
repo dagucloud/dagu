@@ -23,14 +23,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/skill"
-	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/skill"
+	dagutools "github.com/dagucloud/dagu/v3/internal/tools"
 )
 
 // The lockfile pins the installer and every dependency it loads, and npm

@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 )
 
 // The uptime of a run history is the time in which a run was active. A run

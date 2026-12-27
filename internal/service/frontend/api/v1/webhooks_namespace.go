@@ -10,17 +10,17 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagsettings"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagsettings"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	profilepkg "github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 )
 
 // WebhookNamespace is a namespace that webhook requests reach: its webhooks and

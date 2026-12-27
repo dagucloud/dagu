@@ -8,8 +8,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/ownerwire"
 )
 
 // SandboxOwner returns the command that owns a sandbox for the steps that

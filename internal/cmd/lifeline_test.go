@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/intake"
 	"github.com/stretchr/testify/require"
 )
 

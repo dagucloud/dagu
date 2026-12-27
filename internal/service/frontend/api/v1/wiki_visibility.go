@@ -10,9 +10,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/wiki"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/wiki"
 )
 
 func validateWikiPagePath(path string) error {

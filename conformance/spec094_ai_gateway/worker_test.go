@@ -14,7 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 // peerToken is the peer token of the coordinator and the worker, which have

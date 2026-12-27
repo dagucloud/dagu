@@ -15,10 +15,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/skill"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/skill"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

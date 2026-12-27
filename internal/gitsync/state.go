@@ -16,11 +16,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/a2apub"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/skill"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/a2apub"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/skill"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 // SyncStatus represents the synchronization status of a tracked item.

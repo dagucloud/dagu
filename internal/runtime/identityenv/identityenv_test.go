@@ -26,8 +26,8 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 
-	"github.com/dagucloud/dagu/v2/internal/connection/vaultauth"
-	"github.com/dagucloud/dagu/v2/internal/runtime/identityenv"
+	"github.com/dagucloud/dagu/v3/internal/connection/vaultauth"
+	"github.com/dagucloud/dagu/v3/internal/runtime/identityenv"
 )
 
 const (

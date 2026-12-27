@@ -24,15 +24,15 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/artifact"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/statusfile"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/artifactpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/artifact"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/dagrun/statusfile"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/runpath"
 )
 
 // Error definitions for common issues

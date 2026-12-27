@@ -4,7 +4,7 @@
 package mcp
 
 import (
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 )
 
 // diagnosisData shapes a run diagnosis for dagu_read, with the URI of each

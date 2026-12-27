@@ -9,12 +9,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/a2apub"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/a2apub"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

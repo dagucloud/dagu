@@ -7,8 +7,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 )
 
 // SetRunningStatusSnapshotForTest makes the agent write its delayed

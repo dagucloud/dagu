@@ -17,9 +17,9 @@ import (
 	"os/exec"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
-	"github.com/dagucloud/dagu/v2/internal/upgrade"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v3/internal/upgrade"
 )
 
 // Kind is what differs between the kinds of sandboxes: gVisor on Linux,

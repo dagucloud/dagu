@@ -9,10 +9,10 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/gitsync"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/gitsync"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 )
 
 // namespaceSyncService serves the git sync of a namespace other than the

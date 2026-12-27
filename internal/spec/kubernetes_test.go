@@ -7,8 +7,8 @@ import (
 	"context"
 	"testing"
 
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/kubernetes"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/kubernetes"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

@@ -11,7 +11,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 )
 
 // ModelUpdate is a change of a model connection. A zero field keeps what

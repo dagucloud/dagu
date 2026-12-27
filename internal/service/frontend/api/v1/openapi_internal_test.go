@@ -8,8 +8,8 @@ import (
 	"slices"
 	"testing"
 
-	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	openapiv1 "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/stretchr/testify/require"
 )
 

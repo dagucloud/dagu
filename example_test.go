@@ -7,7 +7,7 @@ import (
 	"context"
 	"log"
 
-	"github.com/dagucloud/dagu/v2"
+	"github.com/dagucloud/dagu/v3"
 )
 
 func Example() {

@@ -15,17 +15,17 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/incident"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/notification"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/view"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/incident"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/notification"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/view"
 )
 
 // profileDefaultsRefPrefix starts the refs of the secrets of every

@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/api/pathutil"
 )
 
 // Options configures the authentication middleware.

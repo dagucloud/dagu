@@ -10,8 +10,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/proc"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/proc"
 )
 
 // ProcRepository provides application-level access to process liveness.

@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	profilepkg "github.com/dagucloud/dagu/v3/internal/profile"
+	secretpkg "github.com/dagucloud/dagu/v3/internal/secret"
 )
 
 func profileStoreUnavailable() *Error {

@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/mcptest"
-	"github.com/dagucloud/dagu/v2/internal/cmn/workbook"
+	"github.com/dagucloud/dagu/v3/conformance/mcptest"
+	"github.com/dagucloud/dagu/v3/internal/cmn/workbook"
 	"github.com/stretchr/testify/require"
 	"github.com/xuri/excelize/v2"
 )

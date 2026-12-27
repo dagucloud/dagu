@@ -9,8 +9,8 @@ import (
 	"maps"
 	"net/http"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
 )
 
 // ListEventLogs returns centralized event log entries matching the filter criteria.

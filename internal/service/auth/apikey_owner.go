@@ -8,7 +8,7 @@ import (
 	"errors"
 	"log/slog"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/auth"
 )
 
 // applyEffectiveAccess sets the effective access of each user's key among

@@ -6,8 +6,8 @@ package runtime
 import (
 	"context"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
 )
 
 // Spec 103, "Step secrets". The run context keeps the secrets of the run.

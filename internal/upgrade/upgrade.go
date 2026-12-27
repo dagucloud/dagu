@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver/v3"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 )
 
 // Options configures the upgrade operation.
@@ -103,7 +103,7 @@ var installMethodUpgradeCommands = map[InstallMethod]string{
 	InstallMethodBinary:    "dagu upgrade",
 	InstallMethodHomebrew:  "brew upgrade dagu",
 	InstallMethodSnap:      "snap refresh dagu",
-	InstallMethodGoInstall: "go install github.com/dagucloud/dagu/v2/cmd@latest",
+	InstallMethodGoInstall: "go install github.com/dagucloud/dagu/v3/cmd@latest",
 }
 
 // String returns a human-readable name for the install method.

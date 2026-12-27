@@ -10,9 +10,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/desktop"
-	"github.com/dagucloud/dagu/v2/internal/mcpbridge"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/discovery"
+	"github.com/dagucloud/dagu/v3/internal/cmn/desktop"
+	"github.com/dagucloud/dagu/v3/internal/mcpbridge"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/discovery"
 	"github.com/spf13/cobra"
 )
 

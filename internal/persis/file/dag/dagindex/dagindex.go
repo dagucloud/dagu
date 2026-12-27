@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	indexv1 "github.com/dagucloud/dagu/v2/proto/index/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	indexv1 "github.com/dagucloud/dagu/v3/proto/index/v1"
 	"google.golang.org/protobuf/proto"
 )
 

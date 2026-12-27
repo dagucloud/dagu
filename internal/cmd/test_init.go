@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/dagucloud/dagu/v2/internal/dagtest"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/dagtest"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // checkInitArgs returns the usage error of --init with --update, with other

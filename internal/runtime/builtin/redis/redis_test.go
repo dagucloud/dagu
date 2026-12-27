@@ -12,13 +12,13 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	redisexec "github.com/dagucloud/dagu/v2/internal/runtime/builtin/redis"
+	redisexec "github.com/dagucloud/dagu/v3/internal/runtime/builtin/redis"
 )
 
 // Helper function to create an executor via the registry

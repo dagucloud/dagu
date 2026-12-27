@@ -4,11 +4,11 @@
 package file
 
 import (
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	fileartifact "github.com/dagucloud/dagu/v2/internal/persis/file/artifact"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	fileartifact "github.com/dagucloud/dagu/v3/internal/persis/file/artifact"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/runpath"
 )
 
 // ArtifactRepositoryOption configures the file-backed artifact repository.

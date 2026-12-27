@@ -16,7 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/hostpattern"
+	"github.com/dagucloud/dagu/v3/internal/cmn/hostpattern"
 )
 
 // forwardingHeaders are the request headers httputil.ReverseProxy drops in

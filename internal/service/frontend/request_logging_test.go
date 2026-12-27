@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	frontendauth "github.com/dagucloud/dagu/v3/internal/service/frontend/auth"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/httplog/v2"
 	"github.com/stretchr/testify/assert"

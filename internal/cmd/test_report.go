@@ -13,10 +13,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
-	"github.com/dagucloud/dagu/v2/internal/dagtest"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v3/internal/dagtest"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
 )
 
 // caseResult is the outcome of one case: invalid when it has errors, failed

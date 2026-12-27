@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	fileserviceregistry "github.com/dagucloud/dagu/v2/internal/persis/file/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	fileserviceregistry "github.com/dagucloud/dagu/v3/internal/persis/file/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 )
 
 // start-all waits for the runs it stopped however long their cleanup takes,

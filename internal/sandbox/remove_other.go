@@ -5,7 +5,7 @@
 
 package sandbox
 
-import "github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+import "github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 
 // RemoveAll removes path and all it holds. No sandbox runs on this system.
 func RemoveAll(path string) error {

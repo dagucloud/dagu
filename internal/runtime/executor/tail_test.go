@@ -10,7 +10,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
 	"github.com/stretchr/testify/assert"
 	"golang.org/x/text/encoding/japanese"
 )

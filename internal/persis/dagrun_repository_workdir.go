@@ -7,7 +7,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
 )
 
 // MaterializeWorkDir makes a DAG-run work directory available locally.

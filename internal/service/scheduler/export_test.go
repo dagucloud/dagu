@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 )
 
 // TestHooks exposes selected internal scheduler hooks to external tests only.

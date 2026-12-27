@@ -22,13 +22,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/gitsync"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	filewiki "github.com/dagucloud/dagu/v2/internal/persis/file/wiki"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/gitsync"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
+	filewiki "github.com/dagucloud/dagu/v3/internal/persis/file/wiki"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 )
 
 // An agent writes a DAG, publishes the items the write returned, and the

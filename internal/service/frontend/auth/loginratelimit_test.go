@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/auth"
 )
 
 // failHandler returns 401 Unauthorized — simulates a failed login attempt.

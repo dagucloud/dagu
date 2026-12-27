@@ -9,7 +9,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/wire"
 )
 
 const (

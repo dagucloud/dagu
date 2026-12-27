@@ -16,7 +16,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 const getWorkersMethod = coordinatorv1.CoordinatorService_GetWorkers_FullMethodName

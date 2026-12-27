@@ -11,9 +11,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/ownerwire"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
 )
 
 // ErrInUse is the error of a stop or a deletion of a sandbox that a step or

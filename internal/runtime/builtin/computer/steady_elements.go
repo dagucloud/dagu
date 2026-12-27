@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/desktop"
+	"github.com/dagucloud/dagu/v3/internal/desktop"
 )
 
 const (

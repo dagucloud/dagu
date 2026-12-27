@@ -14,7 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
 )
 
 // contractFixture is the DAG of a contract case: the step review runs the

@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/hostpattern"
+	"github.com/dagucloud/dagu/v3/internal/cmn/hostpattern"
 )
 
 // localhostAddrs are the addresses Chrome gives a localhost name, in its

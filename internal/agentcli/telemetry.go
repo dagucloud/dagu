@@ -6,7 +6,7 @@ package agentcli
 import (
 	"strconv"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // Telemetry has a CLI on its own sign-in export a log event for each of its

@@ -8,7 +8,7 @@ import (
 
 	"github.com/browserbase/stagehand/packages/sdk-go/v4"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
 )
 
 // sharedConnections keeps, for the next step, the connections to the shared

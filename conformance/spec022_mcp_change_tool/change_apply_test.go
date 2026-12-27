@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/mcptest"
+	"github.com/dagucloud/dagu/v3/conformance/mcptest"
 	"github.com/stretchr/testify/require"
 )
 

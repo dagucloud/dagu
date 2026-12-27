@@ -11,15 +11,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agentloop"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agentloop"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	// Registers the executors the child DAG in the round-trip test needs.
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin"
 )
 
 func testDAG() *ir.DAG {

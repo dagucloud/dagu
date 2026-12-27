@@ -15,8 +15,8 @@ import (
 
 	"github.com/hashicorp/vault/api"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
 )
 
 // maxMessageBytes bounds the server's message in an error. A proxy in front of

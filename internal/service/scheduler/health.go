@@ -3,7 +3,7 @@
 
 package scheduler
 
-import "github.com/dagucloud/dagu/v2/internal/service/healthcheck"
+import "github.com/dagucloud/dagu/v3/internal/service/healthcheck"
 
 // Roles a scheduler reports on /health.
 const (

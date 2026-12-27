@@ -6,8 +6,8 @@ package api
 import (
 	"net/http"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/intake"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/intake"
 )
 
 // WithAdmission makes the API refuse every request that would admit a run

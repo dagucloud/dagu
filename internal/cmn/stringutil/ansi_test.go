@@ -6,7 +6,7 @@ package stringutil_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
 	"github.com/stretchr/testify/assert"
 )
 

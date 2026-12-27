@@ -6,7 +6,7 @@ package spec036_mcp_execute_tool_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/test"
 )
 
 func TestMain(m *testing.M) {

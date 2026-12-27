@@ -12,7 +12,7 @@ import (
 	"net/http"
 	"sync/atomic"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 )
 
 // localWorkerID is the worker ID of the audit line of a local run.

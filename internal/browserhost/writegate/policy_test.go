@@ -7,7 +7,7 @@ import (
 	"encoding/base64"
 	"testing"
 
-	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
+	cmnconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/text/encoding"

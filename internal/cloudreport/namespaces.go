@@ -4,8 +4,8 @@
 package cloudreport
 
 import (
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
 )
 
 // Namespace is a namespace as reports read it.

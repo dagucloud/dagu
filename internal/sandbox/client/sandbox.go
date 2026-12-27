@@ -20,13 +20,13 @@ import (
 
 	"github.com/opencontainers/go-digest"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/platform"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/image"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/ownerwire"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/platform"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
 )
 
 // maxAttempts bounds how often Open starts an owner, or asks again after an

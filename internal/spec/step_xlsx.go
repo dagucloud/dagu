@@ -8,7 +8,7 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // xlsxAction maps an xlsx.<operation> action to the xlsx executor. The

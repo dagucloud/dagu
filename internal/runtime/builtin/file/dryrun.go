@@ -14,8 +14,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 )
 
 // dryRunCheck reports a file the step reads that is not on this host.

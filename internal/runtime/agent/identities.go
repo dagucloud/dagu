@@ -6,8 +6,8 @@ package agent
 import (
 	"context"
 
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
 )
 
 // identitySourceOf returns the source of the run's identity tokens. A workflow

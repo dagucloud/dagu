@@ -26,7 +26,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/hostpattern"
+	"github.com/dagucloud/dagu/v3/internal/cmn/hostpattern"
 )
 
 // Modes, from the most permissive. A browser runs in the stricter of the

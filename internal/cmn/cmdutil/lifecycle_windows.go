@@ -12,7 +12,7 @@ import (
 	"os/exec"
 	"unsafe"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
 	"golang.org/x/sys/windows"
 )
 

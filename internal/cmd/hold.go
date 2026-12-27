@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/chatstep"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/chatstep"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/spf13/cobra"
 )
 

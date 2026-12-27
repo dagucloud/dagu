@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
-	"github.com/dagucloud/dagu/v2/internal/runtime/runstate/memstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v3/internal/runtime/runstate/memstore"
 	"github.com/stretchr/testify/require"
 )
 

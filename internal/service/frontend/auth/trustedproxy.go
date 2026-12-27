@@ -11,12 +11,12 @@ import (
 	"net/url"
 	"strings"
 
-	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/trustedproxyprovision"
+	authmodel "github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	authservice "github.com/dagucloud/dagu/v3/internal/service/auth"
+	"github.com/dagucloud/dagu/v3/internal/service/trustedproxyprovision"
 )
 
 // TrustedProxyProvisioner resolves proxy identities into Dagu users.

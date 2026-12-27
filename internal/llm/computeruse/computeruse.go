@@ -27,7 +27,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/llm"
 )
 
 // Kind names a desktop action.

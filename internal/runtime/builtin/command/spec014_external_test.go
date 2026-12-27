@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/command"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/command"
 	"github.com/stretchr/testify/require"
 )
 

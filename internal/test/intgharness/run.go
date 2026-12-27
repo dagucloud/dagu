@@ -8,8 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	testutil "github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	testutil "github.com/dagucloud/dagu/v3/internal/test"
 )
 
 // RunProbe observes a DAG-run through the same stores used by production code.

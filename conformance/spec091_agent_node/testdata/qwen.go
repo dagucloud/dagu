@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 )
 
 // cli is the fake of Qwen Code. It plays the contract scenarios only. Its

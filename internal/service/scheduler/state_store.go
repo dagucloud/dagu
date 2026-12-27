@@ -7,7 +7,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
 )
 
 type noopStateStore struct{}

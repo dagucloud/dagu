@@ -10,17 +10,17 @@ import (
 	"log/slog"
 	"path/filepath"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
-	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
-	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	fileeventstore "github.com/dagucloud/dagu/v3/internal/persis/file/eventstore"
+	filemonitor "github.com/dagucloud/dagu/v3/internal/persis/file/monitor"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/service/chatbridge"
+	"github.com/dagucloud/dagu/v3/internal/service/scheduler"
 )
 
 // NewDependencies creates the file-backed stores used by the scheduler

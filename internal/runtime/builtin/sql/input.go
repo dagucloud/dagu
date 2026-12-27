@@ -15,7 +15,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/textenc"
+	"github.com/dagucloud/dagu/v3/internal/cmn/textenc"
 )
 
 // Scanner buffer sizes for JSONL reading

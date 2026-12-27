@@ -18,8 +18,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity/setup"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // update rewrites the golden files: go test -run '^TestDocuments$' . -update

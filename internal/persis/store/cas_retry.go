@@ -9,7 +9,7 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 func createOrSwap(ctx context.Context, col persis.Collection, current, next *persis.Record) error {

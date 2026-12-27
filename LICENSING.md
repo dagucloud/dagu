@@ -8,7 +8,7 @@ Anyone may run, study, modify, and distribute Dagu under those terms, including 
 
 ## Embedded Go API
 
-The Go package `github.com/dagucloud/dagu/v2` exposes an experimental embedded API. A program that imports it forms a combined work with Dagu, and distributing that program means licensing the whole work under the GPL (GPLv3 section 5). Running the `dagu` CLI or server as a separate program does not extend the GPL to your workflows or to the programs Dagu starts.
+The Go package `github.com/dagucloud/dagu/v3` exposes an experimental embedded API. A program that imports it forms a combined work with Dagu, and distributing that program means licensing the whole work under the GPL (GPLv3 section 5). Running the `dagu` CLI or server as a separate program does not extend the GPL to your workflows or to the programs Dagu starts.
 
 ## MIT-licensed files
 

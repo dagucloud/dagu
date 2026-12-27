@@ -17,16 +17,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cloudconn"
-	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/command" // Lets a step have a command.
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cloudconn"
+	"github.com/dagucloud/dagu/v3/internal/cloudidentity"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity/identitytest"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	filemonitor "github.com/dagucloud/dagu/v3/internal/persis/file/monitor"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/command" // Lets a step have a command.
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // oidcStep is a DAG with one step that has an inline identity.

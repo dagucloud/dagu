@@ -9,7 +9,7 @@ import (
 	"image/png"
 	"math/bits"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/imagefit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/imagefit"
 )
 
 // Crop returns the part of an image inside a rectangle, clipped to the

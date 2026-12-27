@@ -6,9 +6,9 @@ package scheduler
 import (
 	"context"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 func isSchedulerManagedTriggerType(triggerType ir.TriggerType) bool {

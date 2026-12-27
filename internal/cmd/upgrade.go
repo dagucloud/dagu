@@ -11,7 +11,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/upgrade"
+	"github.com/dagucloud/dagu/v3/internal/upgrade"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )

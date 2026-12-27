@@ -7,9 +7,9 @@ import (
 	"context"
 	"io"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/aigateway"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/client"
 )
 
 // cliAttempt is one attempt of a CLI, in harness.run and in agent.run: the

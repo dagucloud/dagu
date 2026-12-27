@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 )
 
 // StaticRegistry is a simple service registry that returns a fixed list of coordinator addresses.

@@ -6,7 +6,7 @@ package runtime
 import (
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // This file decides what follows from the steps of a run: which steps can

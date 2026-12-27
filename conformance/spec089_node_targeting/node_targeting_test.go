@@ -6,7 +6,7 @@ package spec089_node_targeting_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 // Validation reads no inventory, so every case runs offline.

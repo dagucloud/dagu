@@ -3,7 +3,7 @@
 
 package persis
 
-import "github.com/dagucloud/dagu/v2/internal/ir"
+import "github.com/dagucloud/dagu/v3/internal/ir"
 
 // DAGChangeType identifies the kind of DAG lifecycle event.
 type DAGChangeType int

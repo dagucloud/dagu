@@ -4,7 +4,7 @@
 package proc
 
 import (
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 )
 
 // WriteProcFileAtomicWithCreateTempForTest exposes the proc writer retry path to external tests.

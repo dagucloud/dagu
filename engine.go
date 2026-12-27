@@ -13,15 +13,15 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	iengine "github.com/dagucloud/dagu/v2/internal/engine"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	filematerialization "github.com/dagucloud/dagu/v2/internal/persis/file/materialization"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	iengine "github.com/dagucloud/dagu/v3/internal/engine"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	filematerialization "github.com/dagucloud/dagu/v3/internal/persis/file/materialization"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
 
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin" // Register built-in executors for embedded use.
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin" // Register built-in executors for embedded use.
 )
 
 // ExecutionMode controls how a DAG run is dispatched.

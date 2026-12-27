@@ -10,9 +10,9 @@ import (
 	"io"
 
 	acp "github.com/coder/acp-go-sdk"
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agenttools"
 )
 
 // Spec 095 "CLIs": a local ACP agent of harness.run or agent.run reaches the

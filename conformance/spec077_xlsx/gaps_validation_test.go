@@ -6,7 +6,7 @@ package spec077_xlsx_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 // Every message the spec's Validation list gives is what dagu validate

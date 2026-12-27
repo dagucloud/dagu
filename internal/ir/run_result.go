@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
 )
 
 // RuntimeProfileEntry is non-secret metadata about a profile key injected into a run.

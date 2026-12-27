@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	daguapi "github.com/dagucloud/dagu/v2/api/v1"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	daguapi "github.com/dagucloud/dagu/v3/api/v1"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 )
 
 var errWikiPagePathNotFound = errors.New("wiki page path not found")

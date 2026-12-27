@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	daguapi "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
+	daguapi "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

@@ -1,4 +1,4 @@
-module github.com/dagucloud/dagu/v2
+module github.com/dagucloud/dagu/v3
 
 go 1.27.5
 

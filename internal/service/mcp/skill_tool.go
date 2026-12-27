@@ -12,9 +12,9 @@ import (
 	"slices"
 	"unicode/utf8"
 
-	daguapi "github.com/dagucloud/dagu/v2/api/v1"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/skill"
+	daguapi "github.com/dagucloud/dagu/v3/api/v1"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/skill"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // SignInUse is an agent CLI that attempts of a harness.run step run on a

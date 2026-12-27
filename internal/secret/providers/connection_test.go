@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 )
 
 // testConnections serves the connections it holds by name, and answers

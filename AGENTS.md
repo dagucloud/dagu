@@ -7,7 +7,7 @@ Go module builds one binary containing the CLI, server, scheduler, coordinator,
 and worker. Runtime state is file-backed; no control-plane database or broker is
 required.
 
-The root package, `github.com/dagucloud/dagu/v2`, also exposes an experimental
+The root package, `github.com/dagucloud/dagu/v3`, also exposes an experimental
 embedded engine API.
 
 ## Repository map

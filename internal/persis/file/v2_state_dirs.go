@@ -11,9 +11,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	filebackfill "github.com/dagucloud/dagu/v3/internal/persis/file/backfill"
 )
 
 // V2StateDir is a directory where v2 keeps state that a store now keeps in

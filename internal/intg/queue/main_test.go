@@ -6,7 +6,7 @@ package queue_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/test"
 )
 
 // The tests mostly wait on step processes, schedulers, and timers.

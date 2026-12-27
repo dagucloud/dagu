@@ -9,7 +9,7 @@ import (
 	"net"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/netutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
