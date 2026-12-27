@@ -58,8 +58,8 @@ When the run has succeeded, its results are:
 { "total": 12, "title": "Orders in asia" }
 ```
 
-An agent that calls this DAG over A2A gets exactly this object. A parent DAG, the API, the web UI and an MCP client
-get only `title`. [What each caller gets](#what-each-caller-gets) explains why.
+Every caller gets both: an agent that calls this DAG over A2A, a parent DAG, the API, the web UI and an MCP client.
+[What each caller gets](#what-each-caller-gets) says where.
 
 ## Terms
 
@@ -157,25 +157,26 @@ An empty text and `null` are values. A step that publishes them has a result.
 
 ## What each caller gets
 
-Only an A2A client gets the results. The other callers get the **collected outputs** of the run, or a part of them. These
-are values that the steps publish, under the names that they have in the steps. The key `outputs` of the DAG does not
-choose or rename them.
+For a successful run of the [example](#example), every caller gets `total` and `title`:
 
-For a run of the [example](#example), the callers get:
+| Caller | Where |
+| --- | --- |
+| A2A client | In the [result of the task](111-a2a-agents.md#result) |
+| Parent DAG with `dag.run` | `${steps.<id>.outputs.total}`, with the `id` of the step that starts the child run |
+| Parent DAG with `parallel` | In a list with an entry for each child run ([Spec 018](018-parallel-and-foreach.md#results-of-parallel)) |
+| DAG with a step that calls an action package | `${steps.<id>.outputs.total}`. The values must fit the schema `outputs` in the `dagu-action.yaml` of the package. |
+| REST API | `GET /api/v1/dag-runs/{name}/{dagRunId}/outputs` |
+| Web UI | On the tab **Outputs** of the run |
+| MCP client | In the field `outputs` of the run ([Spec 021](021-mcp-read-tool.md#outputs-of-a-run)) |
+| Model that has the DAG as a [tool](090-agent-tools.md#the-key-dags) | As JSON, in the result of the tool call |
 
-| Caller | What it gets | Where |
-| --- | --- | --- |
-| A2A client | `total` and `title` | In the [result of the task](111-a2a-agents.md#result) |
-| Parent DAG with `dag.run` | `title` | `${steps.<id>.outputs.title}`, with the `id` of the step that starts the child run |
-| Parent DAG with `parallel` | `title` of each child run | In a list ([Spec 018](018-parallel-and-foreach.md#results-of-parallel)) |
-| REST API | `title` | `GET /api/v1/dag-runs/{name}/{dagRunId}/outputs` |
-| Web UI | `title` | On the tab **Outputs** of the run |
-| MCP client | `title` | In the field `outputs` of the run ([Spec 021](021-mcp-read-tool.md#outputs-of-a-run)) |
-| Model that has the DAG as a [tool](090-agent-tools.md#the-key-dags) | `title` | As JSON, in the result of the tool call |
+An A2A client gets the results and nothing else. The other callers get the **outputs of the run**: the results, and the
+values that steps publish for callers.
 
-### Collected outputs
+### Outputs of a run
 
-How a step publishes a value decides whether it is a collected output. These are:
+How a step publishes a value decides whether it is an output of the run, also when the DAG does not name it as a result.
+These are:
 
 - values from `outputs.write` and `stdout.outputs`
 - values from `output`, as a map or as `output: <NAME>`
@@ -188,23 +189,23 @@ These are not:
 - the values that a person enters in a `human.task`
 - the output file of a build step
 
-The REST API and the web UI still show these values, but only as the outputs of their step.
+The REST API and the web UI still show these values, but only as the outputs of their step. To give one of them to the
+callers of the DAG, name it in `outputs` of the DAG, as the example does with `orders`.
 
-So publish a value with `outputs.write` when both an A2A client and the others need it, and name it in `outputs` of the
-DAG.
+These rules apply to the outputs of a run:
 
-These rules apply to collected outputs:
-
+- **Names of results.** A name in `outputs` of the DAG holds only its result, never a value that a step publishes under
+  the same name. When the result is [left out](#missing-and-wrong-values), the name is absent.
+- **Other equal names.** When several steps publish the same name, the step that is last in the DAG file wins, in
+  whatever order they ran. A handler wins over the steps.
 - **Types.** A parent DAG gets each value with its JSON type. The API, the web UI and an MCP client get a text, such as
-  `{"n":1}` for an object.
+  `{"n":1}` for an object, and an empty text for `null`.
 - **Variables.** The API, the web UI and an MCP client show a variable `ORDER_COUNT` as `orderCount`. A parent DAG
   reads it as `${CHILD.outputs.ORDER_COUNT}` when the step that starts the child run has `output: CHILD`.
-- **Equal names.** When several steps publish the same name, the step that is last in the DAG file wins, in whatever
-  order they ran. A handler wins over the steps.
-- **Secrets.** Dagu masks a secret in a value. It does not leave the value out.
-- **Failed runs.** A run that failed has collected outputs too. But a parent DAG cannot read them with
-  `${steps.<id>.outputs.<name>}`.
-- **Child runs.** What a step with `dag.run` gets from its child run is also a collected output of the parent run.
+- **Secrets.** A result that contains a secret is left out. In any other value, Dagu masks the secret.
+- **Failed runs.** A run that failed has no results, but it has the values that its steps published, also under the name
+  of a result. A parent DAG cannot read them with `${steps.<id>.outputs.<name>}`.
+- **Child runs.** What a step with `dag.run` gets from its child run is also an output of the parent run.
 
 This parent DAG uses the title in a step, and makes it a result of its own:
 

@@ -312,7 +312,7 @@ holds:
 | `summary.succeeded` | Those that succeeded or partially succeeded |
 | `summary.failed` | Those that started and did not succeed. A child run that could not start counts only in `total`. |
 | `results` | Each child run that started, in the order of the items. Equal items have one entry, at the place of the first. The entry of a failed child run has the variables that it set before it failed. |
-| `results[].outputValues` | The values that the child run published in other ways, such as with [`outputs.write`](050-outputs.md). It is absent when there are none. |
+| `results[].outputValues` | The [results of the child DAG](106-dag-outputs.md), and the values that the child run published in other ways, such as with [`outputs.write`](050-outputs.md). It is absent when there are none. |
 | `outputs` | The variables that the steps of each succeeded child run set with `output: <NAME>` |
 
 `outputs` has no entry for a failed child run. In the example, `outputs[1]` belongs to `asia`, not to `eu`. To know
@@ -322,9 +322,9 @@ which item an entry belongs to, let the child run put the item into its output.
 `${reports.outputs[0].PAGES}` reads one of them.
 
 - The list has one entry for each succeeded child run, as `outputs` above has.
-- An entry also holds the values that the child run publishes in other ways, such as with
-  [`outputs.write`](050-outputs.md). It does not hold the values that a step declares under
-  [`outputs`](012-step-outputs.md).
+- An entry also holds the [results of the child DAG](106-dag-outputs.md), and the values that the child run publishes
+  in other ways, such as with [`outputs.write`](050-outputs.md). It does not hold a value that a step declares under
+  [`outputs`](012-step-outputs.md), unless the child DAG names it as a result.
 - When no child run succeeds, there is no list, and the reference stays as text.
 - Only steps of the same DAG can read the list. It does not become a part of the outputs of the run.
 

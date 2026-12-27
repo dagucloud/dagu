@@ -132,7 +132,7 @@ Here, Dagu does not yet do what a spec says. The list is not complete.
 | [020](020-mcp-server.md) | A failed `resources/read` returns a JSON-RPC error in place of the error object. While namespaces are on, it ignores some wrong parameters. While they are off, it takes parameters only for the lists of DAGs and runs and for the log of a child run. `dagu_read` has none of these gaps. |
 | [023](023-preconditions.md) | With `action: exec`, a command condition is never met. An error in a condition of a step ends the run as `aborted`, and stops independent steps. |
 | [040](040-router-route.md) | When a router with `continue_on` has a `num:` route and its value is no number, the steps of other routes that match still run. The run ends as `aborted`, not `failed`. |
-| [059](059-chat-completion.md), [090](090-agent-tools.md), [091](091-agent-node.md), [106](106-dag-outputs.md) | A DAG as a tool does not return the values of `outputs.write` to the model. |
+| [059](059-chat-completion.md), [090](090-agent-tools.md), [091](091-agent-node.md), [106](106-dag-outputs.md) | A DAG as a tool does not return its results or the values of `outputs.write` to the model. |
 | [064](064-dry-run-step-checks.md) | `dagu dry` calls the model of a DAG with `type: agent`, and repeats a step with `repeat_policy`. |
 | [077](077-xlsx.md) | A whole number without quotes, such as `1000` in `where`, does not match a text such as `1,000`. The text `"1000"` does. |
 | [083](083-continuous-runs.md) | A step on a worker has no history, and its log has no limit. The log API takes no time parameters. When the timeout of the DAG ends the step, the log lacks the output of the last execution. |
