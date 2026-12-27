@@ -246,3 +246,45 @@ func TestBlockedCandidate(t *testing.T) {
 		})
 	}
 }
+
+func TestChatSkipsThoughtParts(t *testing.T) {
+	t.Parallel()
+
+	const rawParts = `[{"text":"internal reasoning","thought":true},{"text":"final answer"}]`
+	const response = `{"candidates":[{"content":{"role":"model","parts":` + rawParts + `},"finishReason":"STOP"}]}`
+
+	server := generateServer(response)
+	provider, err := llm.NewProvider(llm.ProviderGemini, llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
+	require.NoError(t, err)
+
+	resp, err := provider.Chat(context.Background(), &llm.ChatRequest{
+		Model:    "gemini-3.8-flash",
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "hello"}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "final answer", resp.Content)
+	require.NotNil(t, resp.ProviderState)
+	assert.JSONEq(t, rawParts, string(resp.ProviderState.Data))
+
+	streamServer := &llmtest.Server{
+		Path: "/models/gemini-3.8-flash:streamGenerateContent",
+		Responses: []string{
+			"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"internal reasoning\",\"thought\":true}]}}]}\n\n" +
+				"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"final \"},{\"text\":\"answer\"}]},\"finishReason\":\"STOP\"}]}\n\n",
+		},
+	}
+	streaming, err := llm.NewProvider(llm.ProviderGemini, llm.Config{APIKey: "test-key", BaseURL: streamServer.Start(t)})
+	require.NoError(t, err)
+
+	events, err := streaming.ChatStream(context.Background(), &llm.ChatRequest{
+		Model:    "gemini-3.8-flash",
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "hello"}},
+	})
+	require.NoError(t, err)
+	var text string
+	for event := range events {
+		require.NoError(t, event.Error)
+		text += event.Delta
+	}
+	assert.Equal(t, "final answer", text)
+}

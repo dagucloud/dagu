@@ -116,7 +116,7 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 		candidate := resp.Candidates[0]
 		finishReason = candidate.FinishReason
 		for _, p := range candidate.Content.Parts {
-			if p.Text != "" {
+			if p.Text != "" && !p.Thought {
 				content.WriteString(p.Text)
 			}
 			if p.FunctionCall != nil {
@@ -599,7 +599,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			candidate := chunk.Candidates[0]
 			answered = answered || len(candidate.Content.Parts) > 0
 			for _, part := range candidate.Content.Parts {
-				if part.Text != "" {
+				if part.Text != "" && !part.Thought {
 					events <- llm.StreamEvent{Delta: part.Text}
 				}
 			}
@@ -724,6 +724,7 @@ type geminiTool struct {
 
 type responsePart struct {
 	Text         string            `json:"text,omitempty"`
+	Thought      bool              `json:"thought,omitempty"`
 	FunctionCall *functionCallPart `json:"functionCall,omitempty"`
 }
 
