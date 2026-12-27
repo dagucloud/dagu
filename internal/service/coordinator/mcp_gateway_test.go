@@ -449,6 +449,8 @@ func TestMCPGatewayNamespaceRun(t *testing.T) {
 		}}},
 		Namespaces: oneNamespace{scope: scope, stores: &coordinator.NamespaceStores{Name: "weather", DAGRunRepository: repo}},
 	})
+	// The handler keeps open the attempts it opens, and Windows removes no open file.
+	t.Cleanup(func() { handler.Close(context.Background()) })
 
 	listed, err := handler.ListMCPTools(ctx, &coordinatorv1.ListMCPToolsRequest{
 		Caller: &coordinatorv1.MCPCaller{
