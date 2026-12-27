@@ -29,17 +29,22 @@ import (
 //	<data_dir>/projects-removing/         -> namespaces-removing/
 //	<root>/.projects/                     -> namespaces/, for each path set apart
 //
+// v2.32 already gave them these names, except the folder of a path set apart:
+//
+//	<root>/.namespaces/                   -> namespaces/
+//
 // The registry is renamed last: while it keeps its old name, the layout is
 // the old one, and a migration killed partway renames the rest. The locks of
 // that release are removed. State that a link keeps on another disk stays in
-// the .projects folder there, where the link leads. The DAGs of namespaces
-// stay where they are, which the configuration reads.
+// the hidden folder there, where the link leads. The DAGs of namespaces stay
+// where they are, which the configuration reads.
 const (
 	legacyRegistryFile  = "projects.json"
 	legacyStatesDir     = "projects"
 	legacyRecordFile    = "project.json"
 	legacyRemovalDir    = "projects-removing"
 	legacySetApartDir   = ".projects"
+	hiddenSetApartDir   = ".namespaces"
 	legacyRegistryLock  = "projects.lock"
 	legacyLifecycleLock = "projects-lifecycle.lock"
 
@@ -49,36 +54,54 @@ const (
 	removalDir   = "namespaces-removing"
 )
 
-// legacyLayout reports whether dataDir keeps the names of a release with
-// projects.
-func legacyLayout(dataDir string) (bool, error) {
+// legacyLayout reports whether the state of cfg keeps a name that an earlier
+// release with projects or namespaces gave it.
+func legacyLayout(cfg *config.Config) (bool, error) {
+	dataDir := cfg.Paths.DataDir
 	for _, name := range []string{legacyRegistryFile, legacyStatesDir} {
-		_, err := os.Lstat(filepath.Join(dataDir, name))
-		if err == nil {
+		found, err := exists(filepath.Join(dataDir, name))
+		if err != nil {
+			return false, fmt.Errorf("check the layout of %s: %w", dataDir, err)
+		}
+		if found {
 			return true, nil
 		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return false, fmt.Errorf("check the layout of %s: %w", dataDir, err)
+	}
+	return hiddenLayout(cfg)
+}
+
+// hiddenLayout reports whether a path set apart keeps the state of namespaces
+// in the hidden folder of v2.32.
+func hiddenLayout(cfg *config.Config) (bool, error) {
+	for _, root := range legacySetApartRoots(cfg) {
+		found, err := exists(filepath.Join(root, hiddenSetApartDir))
+		if err != nil {
+			return false, fmt.Errorf("check the layout of %s: %w", root, err)
+		}
+		if found {
+			return true, nil
 		}
 	}
 	return false, nil
 }
 
-// renameLegacyLayout gives the state that a release with projects left the
-// names of namespaces. Each step is skipped once made. held reports whether
+// renameLegacyLayout gives the state that an earlier release left the names
+// that this one uses. Each step is skipped once made. held reports whether
 // this process still holds the migration lock.
 func renameLegacyLayout(ctx context.Context, cfg *config.Config, held func() error) error {
 	dataDir := cfg.Paths.DataDir
-	legacy, err := legacyLayout(dataDir)
+	legacy, err := legacyLayout(cfg)
 	if err != nil || !legacy {
 		return err
 	}
-	logger.Info(ctx, "Renaming the state of projects to namespaces", slog.String("dir", dataDir))
+	logger.Info(ctx, "Renaming the state of an earlier release to namespaces", slog.String("dir", dataDir))
 
 	setApartRoots := legacySetApartRoots(cfg)
 	for _, root := range setApartRoots {
-		if err := renameIfPresent(held, filepath.Join(root, legacySetApartDir), filepath.Join(root, setApartDirName)); err != nil {
-			return err
+		for _, name := range []string{legacySetApartDir, hiddenSetApartDir} {
+			if err := renameIfPresent(held, filepath.Join(root, name), filepath.Join(root, setApartDirName)); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -118,13 +141,25 @@ func renameLegacyLayout(ctx context.Context, cfg *config.Config, held func() err
 }
 
 // legacyLiveRuns returns each run, as <DAG name>:<run ID> of its root, whose
-// process is live in the state that a release with projects left: in the
-// process directory of a project or of the library DAGs it runs. That
-// layout is fixed, so its paths are spelled out here.
+// process is live in the state that an earlier release left under a name to
+// replace: in the process directory of a project or namespace, or of the
+// library DAGs it runs. That layout is fixed, so its paths are spelled out
+// here.
 func legacyLiveRuns(ctx context.Context, cfg *config.Config) ([]string, error) {
 	stateDirs, err := subdirsOf(filepath.Join(cfg.Paths.DataDir, legacyStatesDir))
 	if err != nil {
 		return nil, err
+	}
+	hidden, err := hiddenLayout(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if hidden {
+		namespaceDirs, err := subdirsOf(filepath.Join(cfg.Paths.DataDir, statesDir))
+		if err != nil {
+			return nil, err
+		}
+		stateDirs = append(stateDirs, namespaceDirs...)
 	}
 	var live []string
 	for _, stateDir := range stateDirs {

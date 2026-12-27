@@ -136,3 +136,36 @@ func TestRunWaitsForLegacyRuns(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, finished, "the finished status survives the wait")
 }
+
+// v2.32 finished the moves with the state of a path set apart in
+// .namespaces/, where a live run still writes. The migration renames the
+// folder once the run ends.
+func TestRunRenamesHiddenFolder(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dataDir, logDir := t.TempDir(), t.TempDir()
+	cfg := dataDirConfig(dataDir)
+	cfg.Paths.LogDir = logDir
+	cfg.Paths.Explicit.LogDir = true
+	m := New(cfg, &fakeServices{}, noLiveRuns)
+	ticks := make(chan time.Time)
+	m.pollTicks = func() (<-chan time.Time, func()) { return ticks, func() {} }
+	require.NoError(t, m.journal.writeStatus(statusFile{Progress: Progress{Phase: phaseDone}, Version: planVersion}))
+	log := filepath.Join("ops", "etl", "run.log")
+	require.NoError(t, os.MkdirAll(filepath.Join(logDir, ".namespaces", "ops", "etl"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(logDir, ".namespaces", log), []byte("x"), 0o600))
+	handle, err := procstore.New(filepath.Join(dataDir, "namespaces", "ops", "state", "proc")).Acquire(ctx, "etl", proc.ProcMeta{
+		StartedAt: time.Now().Unix(), Name: "etl", DAGRunID: "r1", AttemptID: "a1", RootName: "etl", RootDAGRunID: "r1",
+	})
+	require.NoError(t, err)
+
+	done := runAsync(m)
+	tickWaiting(t, ticks, done)
+	assert.Equal(t, Progress{Phase: phaseWaitingForRuns, WaitingFor: []string{"etl:r1"}}, m.Progress())
+	assert.FileExists(t, filepath.Join(logDir, ".namespaces", log))
+
+	require.NoError(t, handle.Stop(ctx))
+	require.NoError(t, tickUntilDone(ticks, done))
+	assert.FileExists(t, filepath.Join(logDir, "namespaces", log))
+	assert.NoDirExists(t, filepath.Join(logDir, ".namespaces"))
+}
