@@ -5462,7 +5462,11 @@ func TestRerunSlowCallCheck(t *testing.T) {
 		return r.runner.AnswerCommand(ctx, p.Plan, cmd)
 	}
 	require.Error(t, look())
-	require.Eventually(t, func() bool { return fileutil.FileExists(filepath.Join(p.workDir, "checks")) }, 5*time.Second, 10*time.Millisecond)
+	// The shell creates the file before it writes to it, and the stop below may come in between.
+	require.Eventually(t, func() bool {
+		checks, err := os.ReadFile(filepath.Join(p.workDir, "checks"))
+		return err == nil && len(checks) > 0
+	}, 5*time.Second, 10*time.Millisecond)
 	require.Error(t, look())
 	require.Empty(t, r.rerun(ctx, p.Plan, "other", failureOf(p.Plan, "other")).Reason)
 	require.Equal(t, failed, p.GetNodeByName("call").NodeData())
