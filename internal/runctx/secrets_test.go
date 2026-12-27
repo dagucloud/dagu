@@ -114,7 +114,7 @@ func TestStepContextNoFallback(t *testing.T) {
 		EnvScope: cmnvalue.NewEnvScope(nil, false).
 			WithEntry("REG", "from-dag-env", cmnvalue.EnvSourceDAGEnv).
 			WithEntry("REG", "from-host", cmnvalue.EnvSourceOS),
-		RunSecrets: runctx.NewRunSecrets([]secretref.Ref{{Name: "REG", Ref: "prod/reg"}}, &fakeStepResolver{}),
+		RunSecrets: runctx.NewRunSecrets([]secretref.Ref{{Name: "REG", Ref: "prod/reg"}}, &fakeStepResolver{}, nil),
 	}
 	for _, scoped := range []runctx.Context{rCtx.StepContext(dag.Steps[1]), rCtx.SharedContext()} {
 		_, ok = scoped.EnvScope.Get("REG")
@@ -220,7 +220,7 @@ func deferredSecretDAG() *ir.DAG {
 
 func newDeferredContext(t *testing.T, dag *ir.DAG, resolver runctx.StepSecretResolver) runctx.Context {
 	t.Helper()
-	runSecrets := runctx.NewRunSecrets([]secretref.Ref{{Name: "REG", Ref: "prod/reg"}}, resolver)
+	runSecrets := runctx.NewRunSecrets([]secretref.Ref{{Name: "REG", Ref: "prod/reg"}}, resolver, nil)
 	ctx := runctx.NewContext(context.Background(), dag, "run-1", "",
 		runctx.WithSecrets([]string{"GIT_TOKEN=git-value", "API_KEY=api-value"}),
 		runctx.WithRunSecrets(runSecrets),
