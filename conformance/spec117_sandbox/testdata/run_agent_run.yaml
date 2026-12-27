@@ -1,0 +1,101 @@
+# The step install puts the CLIs in the sandbox, with a system setting of
+# claude, and a file in the work folder of the run, which RUN_WORK names.
+# The secret TOKEN and the variable of Dagu DAGU_SPEC117_MARKER are
+# variables of every step.
+type: graph
+working_dir: .
+sandbox: { image: mirror.gcr.io/library/alpine:3.22, name: agent-run, network: [] }
+llm:
+  connection: anthropic-main
+  model: claude-sonnet-4-6
+params:
+  - STUBS: ""
+  - PROJECT: ""
+  - MCP_URL: ""
+env:
+  - DAGU_SPEC117_MARKER: "1"
+secrets:
+  - name: TOKEN
+    provider: env
+    key: SPEC117_TOKEN
+steps:
+  - id: install
+    run: |
+      cp "$STUBS/claude" "$STUBS/droid" /usr/local/bin/
+      mkdir -p /etc/claude-code
+      echo '{"env":{"SETTING":"system"}}' > /etc/claude-code/managed-settings.json
+      touch "$DAG_RUN_WORK_DIR/marker"
+      echo "$DAG_RUN_WORK_DIR"
+    output: RUN_WORK
+  - id: plain
+    depends: install
+    action: agent.run
+    with: { provider: claude, prompt: Report. }
+  # The project has a CLI of claude of its own in bin.
+  - id: read
+    depends: install
+    env:
+      - PATH: ${PROJECT}/bin:/usr/local/bin:/usr/bin:/bin
+    action: agent.run
+    with:
+      provider: claude
+      prompt: Report.
+      tools:
+        builtin: { read: true }
+  - id: bridge
+    depends: install
+    action: agent.run
+    with:
+      provider: claude
+      prompt: Report.
+      dags:
+        - name: lookup
+          params:
+            TICKET: t-42
+  - id: gateway
+    depends: install
+    action: agent.run
+    with:
+      provider: claude
+      prompt: Report.
+      mcp_servers:
+        - { name: docs, url: "${MCP_URL}", unattended: [search] }
+  # TMPDIR holds the value of the secret TOKEN.
+  - id: secret_tmpdir
+    depends: install
+    env:
+      - TMPDIR: /tmp/spec117-token-value
+    action: agent.run
+    with: { provider: claude, prompt: Report. }
+  - id: typed
+    depends: install
+    action: agent.run
+    output_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        verdict: { type: string }
+        dir: { type: string }
+      required: [verdict, dir]
+    with: { provider: droid, prompt: Give the verdict. }
+  - id: timeout
+    depends: install
+    timeout_sec: 5
+    action: agent.run
+    with: { provider: claude, prompt: SLEEP }
+  - id: project_cli
+    env:
+      - PATH: ${STUBS}:/usr/local/bin:/usr/bin:/bin
+    action: agent.run
+    with: { provider: pi, prompt: Report. }
+  - id: settings
+    depends: [plain, read, bridge, gateway, typed]
+    run: |
+      cat /etc/claude-code/managed-settings.json
+      echo "marker $DAGU_SPEC117_MARKER"
+---
+name: lookup
+params: [TICKET]
+steps:
+  - run: echo "ticket $TICKET"
+    output: ANSWER

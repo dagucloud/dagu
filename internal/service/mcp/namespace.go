@@ -344,7 +344,7 @@ var readNamespaceFields = map[string]any{
 	fieldNamespace: map[string]any{
 		"type": "string",
 		"description": namespaceFieldDescription + " dag_search and wiki_search without namespace search every namespace you can see, and each result names its namespace. " +
-			"Not taken by references, reference, workbook, and upgrade.",
+			"Not taken by references, reference, workbook, sandboxes, and upgrade.",
 	},
 	fieldLibrary: map[string]any{
 		"type":        "boolean",
@@ -384,7 +384,7 @@ var syncNamespaceFields = map[string]any{
 var executeNamespaceFields = map[string]any{
 	fieldNamespace: map[string]any{
 		"type":        "string",
-		"description": namespaceFieldDescription + " Runs that start, queue, or are retried belong to it. Not taken by add_worker or upgrade.",
+		"description": namespaceFieldDescription + " Runs that start, queue, or are retried belong to it. For stop_sandbox and delete_sandbox, it also takes the deletedNamespaceId or hostNamespaceId of the sandbox. Not taken by add_worker or upgrade.",
 	},
 	fieldLibrary: map[string]any{
 		"type":        "boolean",
@@ -443,11 +443,10 @@ Namespaces:
 
 DAGs, runs, Wiki pages, and skills belong to a namespace.
 
-- namespace: a namespace name, matched without regard to case. Defaults to default. A namespace you cannot see is not found, as one that does not exist. dagu_read takes it for every target except references, reference, workbook, and upgrade; dagu_change for every change type; dagu_execute for every action except add_worker and upgrade; dagu_sync for every action.
+- namespace: a namespace name, matched without regard to case. Defaults to default. A namespace you cannot see is not found, as one that does not exist. dagu_read takes it for every target except references, reference, workbook, sandboxes, and upgrade; dagu_change for every change type; dagu_execute for every action except add_worker and upgrade, where stop_sandbox and delete_sandbox also take the deletedNamespaceId or hostNamespaceId of a sandbox; dagu_sync for every action.
 - library: true addresses the library DAGs that run in namespace, and their runs there, apart from the namespace's own DAGs of the same names. dagu_read takes it for dags, dag, dag_spec, dag_search, runs, run, diagnose, run_logs, step_log, foreach_items, and foreach_item; dagu_execute for start with targetType dag, retry, and stop. A library run runs on this server and is not queued.
 - dag_search and wiki_search without namespace search every namespace you can see, a few at a time, in namespace name order; each result names its namespace. With namespace, they search that namespace alone. A cursor continues only the search that made it.
-- No target takes workspace: name the namespace instead. A namespace owns its connections. A page of a v2 workspace in the default namespace is addressed by its path, such as ops/runbook.
-
+- No target takes workspace: name the namespace instead. A namespace owns its connections. The pages of a v2 workspace belong to the namespace that migration made of it.
 - Wiki URIs are dagu://wiki/{namespace} and dagu://wiki/{namespace}/{path}; dagu://wiki lists the default namespace's Wiki. DAG and run URIs name their namespace with ?namespace=<name>, and library=true for library DAGs. Every URI a result returns carries them, so it reads back the same namespace.
 - A DAG the namespace lacks is not found, and the error names the namespaces you can see that have a DAG of that name.
 `

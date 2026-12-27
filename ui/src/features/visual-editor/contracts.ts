@@ -3,6 +3,7 @@
 
 import type { KeyboardEvent, ReactNode, Ref } from 'react';
 import type { components, Status } from '@/api/v1/schema';
+import type { StepHoldAction } from '@/features/dags/lib/stepStatusGate';
 import type { CliProvider } from '@/lib/cliProviders';
 import type { RepeatPolicyView } from '@/components/ui/repeat-summary';
 import type { JSONSchema } from '@/lib/schema-utils';
@@ -21,6 +22,8 @@ export type ApiStep = components['schemas']['Step'];
 export type ApiDAGRunDetails = components['schemas']['DAGRunDetails'];
 export type ValidationIssue = components['schemas']['ValidationIssue'];
 export type ReferenceScope = components['schemas']['ReferenceScope'];
+/** The value of the key `sandbox` that the server gives a new step (Spec 117). */
+export type NewStepSandbox = components['schemas']['NewStepSandbox'];
 export type StepOutputs = components['schemas']['StepOutputs'];
 export type NodeStatus = components['schemas']['NodeStatus'];
 export type {
@@ -146,6 +149,7 @@ export interface NewStep {
   run?: string;
   action?: string;
   with?: Record<string, unknown>;
+  sandbox?: NewStepSandbox;
 }
 
 export type DagEditOp =
@@ -230,7 +234,23 @@ export type DagEditOp =
       policy?: 'no' | 'always' | 'unless-stopped';
       waitSec?: number | null;
       histRetentionRuns?: number | null;
-    };
+    }
+  /**
+   * Adds `entry` to the key `network` of the sandbox at each place, in one
+   * edit (Spec 117, "Network"). A sandbox without the key, also `true`,
+   * reaches every public address, so it gets `["*", entry]`. A list that
+   * has an equal entry stays as it is.
+   */
+  | { kind: 'addSandboxNetworkEntry'; places: SandboxPlace[]; entry: string };
+
+/**
+ * A place of document 0 that holds the key `sandbox`: the DAG, or the
+ * entry of a step or handler, or an entry of its foreach body at path from
+ * there.
+ */
+export type SandboxPlace =
+  | { kind: 'dag' }
+  | { kind: 'step'; key: StepKey; path: (string | number)[] };
 
 export interface StepNameMap {
   byKey: Record<StepKey, string>;
@@ -293,6 +313,8 @@ export interface StepRunState {
    * the run skipped without carrying outputs.
    */
   reuseFailed?: { runId: string };
+  /** A person keeps the step from starting. */
+  hold?: components['schemas']['StepHold'];
   /** The node runs of a step with nodes, by status. */
   nodeRuns?: components['schemas']['NodeRunCounts'];
 }
@@ -591,6 +613,7 @@ export type StepCommand =
   | { kind: 'openSubRun'; step: string; newTab?: boolean }
   | { kind: 'setStatus'; step: string }
   | { kind: 'retryStep'; step: string }
+  | { kind: 'changeHold'; step: string }
   | { kind: 'viewLogs'; step: string; stream?: 'stdout' | 'stderr' }
   /** 'Run step' of a node and of the step view: asks the host to run the step; the host confirms. */
   | { kind: 'runStep'; step: string }
@@ -673,6 +696,8 @@ export interface StepCommandGates {
   canRetry(step: string): boolean;
   retryDisabledReason?(step: string): string | undefined;
   canSetStatus(step: string): boolean;
+  /** Whether the step can be held or released now. */
+  holdAction?(step: string): StepHoldAction | undefined;
   hasSubRuns(step: string): boolean;
 }
 
@@ -721,11 +746,18 @@ export interface VisualEditorHandle {
   /** Closes the panel of a launcher, through the guard of its draft. */
   closeLauncher?(): void;
   toggleYaml(open?: boolean): void;
-  openForm(serverStepName: string): boolean;
+  /**
+   * Selects the step and shows its form, on the field `field`, a path
+   * relative to the step (`with.connection`), when given. False when no
+   * node has this server name.
+   */
+  openForm(serverStepName: string, field?: string): boolean;
   /** Selects the step and shows its own YAML in the node view. False when no node has this server name. */
   openYaml(serverStepName: string): boolean;
   copySelection(): string | null; // copyStepsYaml of the selected steps
   paste(text: string): EditResult; // pasteStepsOp after the selection, through the edit session (undoable)
+  /** Applies op as the form does, through the edit session (undoable). Refused when !editable or frozen. */
+  edit(op: DagEditOp): EditResult;
   duplicateSelection(): EditResult;
   undo(): void;
   redo(): void;

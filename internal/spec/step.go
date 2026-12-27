@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -728,6 +729,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 		result.RepeatPolicyOff = policy.Repeat.IsOff()
 		result.RepeatPolicyIgnored = result.RepeatPolicy.RepeatMode == "" && !reflect.ValueOf(*policy).IsZero()
 	}
+	result.NegativePolicyValues = negativePolicyValues(s, result)
 
 	if len(errs) > 0 {
 		return nil, appendAgentRunNeeds(ctx, errs, agentRun)
@@ -1063,13 +1065,60 @@ func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 
 	// Parse maxIntervalSec
 	if s.RetryPolicy.MaxIntervalSec > 0 {
-		result.MaxInterval = time.Second * time.Duration(s.RetryPolicy.MaxIntervalSec)
+		result.MaxInterval, err = ir.DurationFromSeconds(int64(s.RetryPolicy.MaxIntervalSec))
+		if err != nil {
+			return ir.RetryPolicy{}, ir.NewValidationError("retry_policy.max_interval_sec", s.RetryPolicy.MaxIntervalSec, err)
+		}
 	}
 
 	return result, nil
 }
 
+// negativePolicyValues describes each negative number in the retry and repeat
+// policies of s, which builds result. The build reads such a number as 0. A
+// repeat policy that never repeats the step is left out.
+func negativePolicyValues(s *step, result *ir.Step) []string {
+	var found []string
+	add := func(field string, value any, effect string) {
+		if isNegative(value) {
+			found = append(found, fmt.Sprintf("%s: %v is negative and counts as 0%s", field, value, effect))
+		}
+	}
+	if policy := s.RetryPolicy; policy != nil {
+		add("retry_policy.limit", policy.Limit, ", which means no retries")
+		add("retry_policy.interval_sec", policy.IntervalSec, "")
+		add("retry_policy.max_interval_sec", policy.MaxIntervalSec, "")
+	}
+	if policy := s.RepeatPolicy; policy != nil && result.RepeatPolicy.RepeatMode != "" {
+		add("repeat_policy.limit", policy.Limit.Int(), ", which means no limit")
+		add("repeat_policy.interval_sec", policy.IntervalSec.Int(), "")
+		add("repeat_policy.max_interval_sec", policy.MaxIntervalSec.Int(), "")
+	}
+	return found
+}
+
+// isNegative reports whether value is a negative integer or a string that is
+// written as one, even past the range of int. A reference such as ${N} is not.
+func isNegative(value any) bool {
+	switch v := value.(type) {
+	case int:
+		return v < 0
+	case int64:
+		return v < 0
+	case string:
+		// Atoi returns the nearest int for a number out of range, and 0 for
+		// text that is not a number.
+		n, _ := strconv.Atoi(v)
+		return n < 0
+	default:
+		return false
+	}
+}
+
 func parseStepRetryLimit(val any) (int, string, error) {
+	if isNegative(val) {
+		return 0, "", nil
+	}
 	switch v := val.(type) {
 	case int:
 		return v, "", nil
@@ -1090,16 +1139,19 @@ func parseStepRetryLimit(val any) (int, string, error) {
 }
 
 func parseStepRetryInterval(val any) (time.Duration, string, error) {
+	if isNegative(val) {
+		return 0, "", nil
+	}
+	var seconds int64
 	switch v := val.(type) {
 	case int:
-		return time.Second * time.Duration(v), "", nil
+		seconds = int64(v)
 	case int64:
-		return time.Second * time.Duration(v), "", nil
+		seconds = v
 	case uint64:
-		if v > math.MaxInt64 {
-			return 0, "", ir.NewValidationError("retry_policy.interval_sec", v, fmt.Errorf("value %d exceeds maximum int64", v))
-		}
-		return time.Second * time.Duration(v), "", nil
+		// A value past int64 is past a duration's range too, so saturating
+		// lets the range check below reject it.
+		seconds = int64(min(v, math.MaxInt64))
 	case string:
 		return 0, v, nil
 	case nil:
@@ -1107,6 +1159,12 @@ func parseStepRetryInterval(val any) (time.Duration, string, error) {
 	default:
 		return 0, "", ir.NewValidationError("retry_policy.interval_sec", v, fmt.Errorf("invalid type: %T", v))
 	}
+
+	interval, err := ir.DurationFromSeconds(seconds)
+	if err != nil {
+		return 0, "", ir.NewValidationError("retry_policy.interval_sec", val, err)
+	}
+	return interval, "", nil
 }
 
 // parseBackoffValue parses a backoff value from various types (bool, int, float64).
@@ -1197,7 +1255,7 @@ func buildStepRepeatPolicy(_ stepBuildContext, s *step) (ir.RepeatPolicy, error)
 	result.IntervalStr = rp.IntervalSec.Str()
 
 	// Read limit from typed field
-	result.Limit = rp.Limit.Int()
+	result.Limit = max(rp.Limit.Int(), 0)
 	result.LimitStr = rp.Limit.Str()
 
 	if rp.Condition != "" {

@@ -75,12 +75,22 @@ export type Config = {
   oidcButtonLabel: string;
   proxyEnabled: boolean;
   proxyButtonLabel: string;
+  /** Whether the web terminal opens a shell on the host of the server. */
   terminalEnabled: boolean;
+  /**
+   * Whether that shell, on at the server, is closed to this page because the
+   * page came through the tunnel without tunnel.allow_terminal.
+   */
+  tunnelBlocksTerminal?: boolean;
   gitSyncEnabled: boolean;
   /** Whether the server's experimental_connections switch is on. */
   connectionsEnabled?: boolean;
-  /** Whether the server serves the sandboxes of its host (experimental_sandbox). */
-  sandboxEnabled?: boolean;
+  /**
+   * Whether Dagu can start a sandbox on the host of this server, where the
+   * terminal of a sandbox opens. False where nothing that the host adds
+   * helps, as on Windows.
+   */
+  sandboxSupported?: boolean;
   updateAvailable: boolean;
   latestVersion: string;
   upgradeCommand: string;

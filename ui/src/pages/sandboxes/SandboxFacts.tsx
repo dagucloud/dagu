@@ -11,33 +11,50 @@ import { namespaceLink } from '@/lib/namespace';
 
 type Sandbox = components['schemas']['Sandbox'];
 
-/** Whether the sandbox runs or is stopped. */
+/** Whether the sandbox runs, stops, or is stopped. */
 export function StateBadge({
   sandbox,
 }: {
   sandbox: Sandbox;
 }): React.ReactElement {
   const { ts } = useI18n();
-  const running = sandbox.state === SandboxState.running;
-  return (
-    <Badge variant={running ? 'success' : 'default'}>
-      {running ? ts('Running') : ts('Stopped')}
-    </Badge>
-  );
+  switch (sandbox.state) {
+    case SandboxState.running:
+      return <Badge variant="success">{ts('Running')}</Badge>;
+    case SandboxState.stopping:
+      return (
+        <Badge
+          variant="info"
+          title={ts('It saves its files and stops, which can take minutes.')}
+        >
+          {ts('Stopping')}
+        </Badge>
+      );
+    case SandboxState.stopped:
+      return <Badge>{ts('Stopped')}</Badge>;
+  }
 }
 
-/** Marks a sandbox that Dagu never deletes by itself. */
-export function KeptBadge(): React.ReactElement {
+/**
+ * Marks a stopped sandbox whose kept files may lack changes that steps
+ * made, as after a save that failed, with why.
+ */
+export function UnsavedBadge({
+  sandbox,
+}: {
+  sandbox: Sandbox;
+}): React.ReactElement | null {
   const { ts } = useI18n();
+  if (!sandbox.unsaved) return null;
   return (
     <Badge
-      variant="outline"
+      variant="warning"
       size="sm"
-      title={ts(
-        'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.'
-      )}
+      title={ts('Its kept files may lack changes that steps made: {reason}', {
+        reason: sandbox.unsaved,
+      })}
     >
-      {ts('Kept')}
+      {ts('May lack changes')}
     </Badge>
   );
 }
@@ -56,6 +73,36 @@ export function DeletedNamespaceBadge(): React.ReactElement {
       {ts('Deleted')}
     </Badge>
   );
+}
+
+/**
+ * Marks the namespace of a sandbox of the host of a worker that only the
+ * namespace registry of that host holds.
+ */
+export function HostNamespaceBadge(): React.ReactElement {
+  const { ts } = useI18n();
+  return (
+    <Badge
+      variant="outline"
+      size="sm"
+      title={ts(
+        'Only the host of the worker has this namespace, not this server. A run that the host started itself made the sandbox.'
+      )}
+    >
+      {ts('Host only')}
+    </Badge>
+  );
+}
+
+/** The badge of the namespace of sandbox, if it is not of the server. */
+export function NamespaceBadge({
+  sandbox,
+}: {
+  sandbox: Sandbox;
+}): React.ReactElement | null {
+  if (sandbox.deletedNamespaceId) return <DeletedNamespaceBadge />;
+  if (sandbox.hostNamespaceId) return <HostNamespaceBadge />;
+  return null;
 }
 
 /** The steps that use the sandbox now, each linked to its run. */

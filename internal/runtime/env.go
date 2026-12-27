@@ -17,7 +17,6 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
@@ -61,6 +60,10 @@ type Env struct {
 	// item by its own, so that a retry finds the item's child runs even when
 	// the item's position has changed. It is empty outside a body.
 	ForeachItemKey string
+	// subRunIteration is the push-back iteration that the child runs of the step
+	// belong to, or 0 when no push-back made them start over. A step of a foreach
+	// body has that of its foreach step.
+	subRunIteration int
 	// ForeachLane tells the item apart from the items that run beside it:
 	// a foreach step runs at most max_concurrent items at a time, each in a
 	// lane, and a lane runs its items one after another. It names the step
@@ -220,11 +223,13 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	scope := rCtx.EnvScope
 	var foreach cmnvalue.Values
 	var foreachItem, foreachItemKey, foreachLane string
+	var subRunIteration int
 	var foreachParentEntries []cmnvalue.EnvEntry
 	if inherited, ok := lookupRunEnv(ctx, rCtx); ok {
 		foreach = inherited.Foreach
 		foreachItem = inherited.ForeachItem
 		foreachItemKey = inherited.ForeachItemKey
+		subRunIteration = inherited.subRunIteration
 		foreachLane = inherited.ForeachLane
 		foreachParentEntries = inherited.ForeachParentEntries
 	}
@@ -236,7 +241,14 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	if len(rCtx.HarnessSkillToolEnvs) > 0 && step.ExecutorConfig.Type == "harness" &&
 		step.Container == nil && step.Nodes == nil {
 		raw := step.ExecutorConfig.Config["skills"]
-		if skills, err := ir.ParseHarnessSkills(raw); ir.IsHarnessSkillsRef(raw) || err == nil && len(skills) > 0 {
+		skills, err := ir.ParseHarnessSkills(raw)
+		switch {
+		case !ir.IsHarnessSkillsRef(raw) && (err != nil || len(skills) == 0):
+		case step.Sandboxed():
+			// The installer of the skills runs on this host, and the CLI in
+			// the sandbox gets none of the host's tools.
+			scope = scope.WithEntries(rCtx.HarnessSkillToolEnvs, cmnvalue.EnvSourceTools)
+		default:
 			scope = withInferredSkillToolEnvs(scope, rCtx.HarnessSkillToolEnvs)
 		}
 	}
@@ -251,6 +263,7 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 		Foreach:              foreach,
 		ForeachItem:          foreachItem,
 		ForeachItemKey:       foreachItemKey,
+		subRunIteration:      subRunIteration,
 		ForeachLane:          foreachLane,
 		ForeachParentEntries: foreachParentEntries,
 		WorkingDir:           workingDir,
@@ -258,6 +271,13 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	}
 	maps.Copy(env.StepMap, steps)
 	return env
+}
+
+// setSubRunIteration makes the child runs of node those of its latest push-back.
+func (e *Env) setSubRunIteration(node *Node) {
+	if replaced := node.State().ReplacedSubRuns; replaced != nil {
+		e.subRunIteration = replaced.Iteration
+	}
 }
 
 func resolveWorkingDir(ctx context.Context, step ir.Step, rCtx Context, steps map[string]cmnvalue.StepInfo) string {
@@ -388,7 +408,7 @@ func expandStepDirEnvOnly(dir string, dag *ir.DAG) string {
 // resolveExpandedDir resolves an expanded directory path to an absolute path.
 func resolveExpandedDir(ctx context.Context, expandedDir, stepName string, dag *ir.DAG, rCtx Context) string {
 	if filepath.IsAbs(expandedDir) || strings.HasPrefix(expandedDir, "~") {
-		dir, err := fileutil.ResolvePath(expandedDir)
+		dir, err := cmnvalue.ResolvePath(expandedDir)
 		if err != nil {
 			logger.Warn(ctx, "Failed to resolve working directory for step",
 				tag.Step(stepName),
@@ -413,7 +433,7 @@ func resolveExpandedDir(ctx context.Context, expandedDir, stepName string, dag *
 
 func resolveExpandedDirStrict(ctx context.Context, expandedDir, stepName string, dag *ir.DAG, rCtx Context) (string, error) {
 	if filepath.IsAbs(expandedDir) || strings.HasPrefix(expandedDir, "~") {
-		dir, err := fileutil.ResolvePath(expandedDir)
+		dir, err := cmnvalue.ResolvePath(expandedDir)
 		if err != nil {
 			return "", fmt.Errorf("failed to resolve working directory for step %q: %w", stepName, err)
 		}
@@ -479,7 +499,7 @@ func expandDAGWorkingDir(ctx context.Context, workingDir string, rCtx Context) s
 	}
 	wd = expandDAGWorkingDirEnvOnly(wd, rCtx.EnvScope)
 	if strings.HasPrefix(wd, "~") {
-		resolved, err := fileutil.ResolvePath(wd)
+		resolved, err := cmnvalue.ResolvePath(wd)
 		if err != nil {
 			logger.Warn(ctx, "Failed to resolve working directory",
 				tag.Dir(wd),
@@ -499,7 +519,7 @@ func expandDAGWorkingDirStrict(ctx context.Context, workingDir string, rCtx Cont
 	}
 	wd = expandDAGWorkingDirEnvOnly(wd, rCtx.EnvScope)
 	if strings.HasPrefix(wd, "~") {
-		resolved, err := fileutil.ResolvePath(wd)
+		resolved, err := cmnvalue.ResolvePath(wd)
 		if err != nil {
 			return "", fmt.Errorf("failed to resolve working directory %q: %w", wd, err)
 		}

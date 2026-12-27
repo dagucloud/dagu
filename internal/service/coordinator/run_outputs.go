@@ -45,7 +45,7 @@ func runOutputs(status *ir.DAGRunStatus) *ir.DAGRunOutputs {
 			data = append(data, transform.ToNode(node).NodeData())
 		}
 	}
-	outputs := runtime.RunOutputs(data)
+	outputs := runtime.RunOutputs(data, status)
 	if len(outputs) == 0 {
 		return nil
 	}

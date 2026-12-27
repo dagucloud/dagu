@@ -21,19 +21,22 @@ import (
 	api "github.com/dagucloud/dagu/v2/api/v1"
 )
 
-// The routes of the skills (Spec 096), and the create and change of a
-// connection or an OAuth app and the share of a shared key (Spec 093),
-// check each body against the OpenAPI document, also when
+// The routes of the skills (Spec 096), the create and change of a
+// connection or an OAuth app and the share of a shared key (Spec 093), and
+// the change of the settings of the sandboxes of a host (Spec 117), check
+// each body against the OpenAPI document, also when
 // server.strict_validation is off: a body is bounded, and a field that the
 // schema does not have is refused. A typo then gives a 400, not a
-// request that silently does less. The check does not depend on the
-// Content-Type: the generated handlers decode JSON whatever the header says, so
-// a body with another type, or with none, is refused instead.
+// request that silently does less, or returns a setting to its default.
+// The check does not depend on the Content-Type: the generated handlers
+// decode JSON whatever the header says, so a body with another type, or
+// with none, is refused instead.
 const (
 	maxSkillsRequestBodyBytes = 8 << 20
 	// 16 MiB of skill files plus base64 and the JSON envelope.
 	maxSkillImportBodyBytes       = 24 << 20
 	maxConnectionRequestBodyBytes = 1 << 20
+	maxSandboxSettingsBodyBytes   = 64 << 10
 )
 
 // closedBodyMiddleware applies the rule above. The error has the shape of each
@@ -156,6 +159,9 @@ func closedBodyLimit(r *http.Request, mountedAPIPath string) (int64, bool) {
 	}
 	if isConnectionWrite(r.Method, relative) || isOAuthAppWrite(r.Method, relative) {
 		return maxConnectionRequestBodyBytes, true
+	}
+	if r.Method == http.MethodPut && relative == "sandboxes/settings" {
+		return maxSandboxSettingsBodyBytes, true
 	}
 	return 0, false
 }

@@ -8,10 +8,15 @@ package spec117_sandbox_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -39,10 +44,18 @@ const (
 	// thisHost begins the reason for a connection to the host, which says
 	// how to reach it.
 	thisHost = "it leads to this host, which a sandbox reaches only as host.internal on a port that network lists with it"
+	// linkAddress is the reason for a connection to an address that no entry
+	// of network allows, such as a cloud metadata address.
+	linkAddress = "it leads to this host, or to a loopback, link-local, multicast, or cloud metadata address"
 	// ownerWait bounds the wait for the processes of sandboxes to end.
 	ownerWait = 30 * time.Second
 	// alpine is the image of the sandboxes of these tests.
 	alpine = "mirror.gcr.io/library/alpine:3.22"
+	// smallSandboxes is the environment of a test whose sandboxes run at
+	// once: they get 512MiB unless they say otherwise, so that they fit
+	// together also where half the memory of the host, the default of
+	// sandbox.max_memory, holds a single one of the default memory.
+	smallSandboxes = "DAGU_SANDBOX_DEFAULT_MEMORY=512MiB"
 )
 
 // sandboxHost runs DAGs on this host with one data directory.
@@ -66,7 +79,7 @@ func newSandboxHost(t *testing.T, env ...string) sandboxHost {
 	t.Cleanup(func() { stopOwners(t, home) })
 	return sandboxHost{
 		dagu: harness.NewRunner(t).WithCommandTimeout(sandboxCommandTimeout),
-		env:  append([]string{switchOn, "DAGU_HOME=" + home}, env...),
+		env:  append([]string{"DAGU_HOME=" + home}, env...),
 	}
 }
 
@@ -81,6 +94,12 @@ func (h sandboxHost) run(t *testing.T, code int, file string, params ...string) 
 	}
 	result := h.dagu.RunWithEnv(h.env, args...)
 	require.Equal(t, code, result.ExitCode(), "stdout:\n%s\nstderr:\n%s", result.Stdout(), result.Stderr())
+	return h.steps(t, file)
+}
+
+// steps returns the steps of the latest run of file by name.
+func (h sandboxHost) steps(t *testing.T, file string) map[string]step {
+	t.Helper()
 
 	status := h.dagu.RunWithEnv(h.env, "status", "--format", "json", file)
 	status.ExpectExitCode(0)
@@ -173,7 +192,7 @@ func TestSandboxCommands(t *testing.T) {
 	table.ExpectExitCode(0)
 	rows := tableRows(t, table.Stdout())
 	require.Len(t, rows, 2, table.Stdout())
-	require.Equal(t, []string{"NAMESPACE", "NAME", "STATE", "IMAGE", "SIZE", "LAST", "USED"}, rows[0])
+	require.Equal(t, []string{"NAMESPACE", "NAME", "STATE", "IMAGE", "CPUS", "MEMORY", "DISK", "SIZE", "LAST", "USED"}, rows[0])
 	require.Equal(t, []string{"default", "conformance-tool", "running", alpine}, rows[1][:4])
 
 	ls := h.dagu.RunWithEnv(h.env, "sandbox", "ls", "--json")
@@ -324,7 +343,7 @@ func TestSandboxNamespaces(t *testing.T) {
 	t.Parallel()
 
 	namespaces := t.TempDir()
-	h := newSandboxHost(t, "DAGU_NAMESPACES_DIR="+namespaces)
+	h := newSandboxHost(t, "DAGU_NAMESPACES_DIR="+namespaces, smallSandboxes)
 	h.dagu.RunWithEnv(h.env, "namespace", "create", "team").ExpectExitCode(0)
 	for _, ns := range []string{"default", "team"} {
 		shell := h.dagu.RunWithEnv(h.env, "sandbox", "shell", "--namespace", ns, "--image", alpine, "dev", "--",
@@ -336,7 +355,7 @@ func TestSandboxNamespaces(t *testing.T) {
 	ls.ExpectExitCode(0)
 	rows := tableRows(t, ls.Stdout())
 	require.Len(t, rows, 3, ls.Stdout())
-	require.Equal(t, []string{"NAMESPACE", "NAME", "STATE", "IMAGE", "SIZE", "LAST", "USED"}, rows[0])
+	require.Equal(t, []string{"NAMESPACE", "NAME", "STATE", "IMAGE", "CPUS", "MEMORY", "DISK", "SIZE", "LAST", "USED"}, rows[0])
 	require.Equal(t, []string{"default", "dev", "running", alpine}, rows[1][:4])
 	require.Equal(t, []string{"team", "dev", "running", alpine}, rows[2][:4])
 
@@ -392,44 +411,263 @@ func TestSandboxOfRun(t *testing.T) {
 	}
 }
 
+// withDependencies is a package.json that declares dependencies, beside
+// which an install makes node_modules.
+const withDependencies = `{"dependencies": {"esbuild": "^0.25.0"}}`
+
 // An excluded folder of the working directory is the sandbox's own: the host
 // keeps its files, which the step finds nowhere in the sandbox, and the next
-// step sees what the sandbox wrote.
+// step sees what the sandbox wrote. node_modules names such a folder at any
+// depth, also beside a package.json that declares dependencies and has none
+// on the host yet, where Dagu makes an empty one. A step in web sees the
+// same web/node_modules.
 func TestSandboxExclude(t *testing.T) {
 	t.Parallel()
 
 	h := newSandboxHost(t)
 	h.dagu.Mkdir("node_modules/a")
+	h.dagu.Mkdir("web/node_modules/a")
+	h.dagu.WriteFile("web/package.json", withDependencies)
+	h.dagu.WriteFile("api/package.json", withDependencies)
 
 	steps := h.run(t, 0, "run_exclude.yaml")
 	require.Empty(t, steps["write"].Stdout)
-	require.Equal(t, "b\n", steps["next"].Stdout)
-	entries, err := os.ReadDir(h.dagu.ProjectPath("node_modules"))
+	require.Equal(t, "node_modules: b\nweb/node_modules: b\napi/node_modules: b\n", steps["next"].Stdout)
+	require.Equal(t, "b\n", steps["inner"].Stdout)
+	for folder, names := range map[string][]string{"node_modules": {"a"}, "web/node_modules": {"a"}, "api/node_modules": nil} {
+		require.Equal(t, names, folderNames(t, h.dagu.ProjectPath(folder)), folder)
+	}
+}
+
+// An entry with a slash names one folder: ./node_modules is the one at the
+// top only, and the host shares the others.
+func TestSandboxExcludeTopOnly(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	h.dagu.Mkdir("web/node_modules")
+
+	h.run(t, 0, "run_exclude_top.yaml")
+	require.Nil(t, folderNames(t, h.dagu.ProjectPath("node_modules")))
+	require.Equal(t, []string{"b"}, folderNames(t, h.dagu.ProjectPath("web/node_modules")))
+}
+
+// A workspace of hundreds of packages below the working directory gets an
+// excluded folder at its root, whose package.json declares only the
+// workspace, and beside the package.json of each package.
+func TestSandboxExcludePackages(t *testing.T) {
+	t.Parallel()
+
+	const packages = 300
+	h := newSandboxHost(t)
+	h.dagu.WriteFile("web/package.json", `{"private": true, "workspaces": ["packages/*"]}`)
+	for i := range packages {
+		pkg := fmt.Sprintf("web/packages/p%03d", i)
+		h.dagu.WriteFile(pkg+"/package.json", withDependencies)
+		h.dagu.WriteFile(pkg+"/src/index.js", "")
+	}
+
+	steps := h.run(t, 0, "run_exclude_packages.yaml")
+	require.Equal(t, strconv.Itoa(packages), strings.TrimSpace(steps["install"].Stdout))
+	require.Nil(t, folderNames(t, h.dagu.ProjectPath("web/node_modules")))
+	for i := range packages {
+		require.Nil(t, folderNames(t, h.dagu.ProjectPath(fmt.Sprintf("web/packages/p%03d/node_modules", i))))
+	}
+}
+
+// A symbolic link where an excluded folder must be, here beside a
+// package.json, fails the step before its command runs, and nothing is
+// made where the link leads.
+func TestSandboxExcludeLink(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	h.dagu.WriteFile("web/package.json", withDependencies)
+	target := t.TempDir()
+	require.NoError(t, os.Symlink(target, h.dagu.ProjectPath("web/node_modules")))
+
+	steps := h.run(t, 1, "run_exclude_link.yaml")
+	require.Equal(t, "failed", steps["install"].Status)
+	require.Contains(t, steps["install"].Error, h.dagu.ProjectPath("web/node_modules")+" is a symbolic link, not a folder")
+	require.Nil(t, folderNames(t, target))
+}
+
+// A package.json that declares no dependencies, as a build writes into its
+// output to set the module type, gets no excluded folder, so that a later
+// step can remove the output.
+func TestSandboxExcludeClean(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	steps := h.run(t, 0, "run_exclude_clean.yaml")
+	require.Equal(t, "cleaned\n", steps["rebuild"].Stdout)
+	require.NoDirExists(t, h.dagu.ProjectPath("dist"))
+}
+
+// Without exclude, the sandbox keeps node_modules apart from the host's on
+// macOS, whose packages do not run in it, and shares it on Linux, where
+// Dagu makes no folder for the default.
+func TestSandboxExcludeDefault(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	h.dagu.Mkdir("node_modules/a")
+
+	h.run(t, 0, "run_exclude_default.yaml")
+	if runtime.GOOS == "darwin" {
+		require.Equal(t, []string{"a"}, folderNames(t, h.dagu.ProjectPath("node_modules")))
+		return
+	}
+	require.Equal(t, []string{"a", "b"}, folderNames(t, h.dagu.ProjectPath("node_modules")))
+	require.NoDirExists(t, h.dagu.ProjectPath(".venv"))
+}
+
+// On macOS, a command removes an excluded folder, which stays the
+// sandbox's, and a folder that holds nothing but empty ones, the host's
+// with it, but not one where the host keeps packages. On Linux, it can only
+// empty them. The host's packages stay either way.
+func TestSandboxExcludeRemove(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	for _, dir := range []string{"node_modules/a", "wt/node_modules", "pkgs/node_modules/a"} {
+		h.dagu.Mkdir(dir)
+	}
+
+	steps := h.run(t, 0, "run_exclude_remove.yaml")
+	if runtime.GOOS == "darwin" {
+		require.Equal(t, "node_modules: removed\nwt: removed\npkgs: Directory not empty\nnode_modules: []\n", steps["remove"].Stdout)
+		require.NoDirExists(t, h.dagu.ProjectPath("wt"))
+	} else {
+		require.Equal(t, "node_modules: Resource busy\nwt: Resource busy\npkgs: Resource busy\nnode_modules: []\n", steps["remove"].Stdout)
+		require.DirExists(t, h.dagu.ProjectPath("wt/node_modules"))
+	}
+	require.Equal(t, []string{"a"}, folderNames(t, h.dagu.ProjectPath("node_modules")))
+	require.Equal(t, []string{"a"}, folderNames(t, h.dagu.ProjectPath("pkgs/node_modules")))
+}
+
+// A named sandbox deletes what it kept in the excluded folders of a folder
+// that the host removed as it starts next, so that a step in a folder made
+// again at that place finds them empty. On Linux, it keeps them for a
+// removed folder whose nearest folder above on the host is empty, as the
+// mount point of a volume that is not mounted is.
+func TestSandboxExcludeGone(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	folders := []string{"wt", "mnt/wt"}
+	for _, dir := range folders {
+		h.dagu.Mkdir(dir)
+	}
+	steps := h.run(t, 0, "run_exclude_gone.yaml")
+	require.Empty(t, steps["wt"].Stdout)
+	require.Empty(t, steps["mnt"].Stdout)
+
+	for _, dir := range folders {
+		require.NoError(t, os.RemoveAll(h.dagu.ProjectPath(dir)))
+	}
+	h.dagu.RunWithEnv(h.env, "sandbox", "stop", "conformance-gone").ExpectExitCode(0)
+	h.run(t, 0, "run_exclude_gone_start.yaml")
+	for _, dir := range folders {
+		h.dagu.Mkdir(dir)
+	}
+
+	steps = h.run(t, 0, "run_exclude_gone.yaml")
+	require.Empty(t, steps["wt"].Stdout)
+	if runtime.GOOS == "darwin" {
+		require.Empty(t, steps["mnt"].Stdout)
+	} else {
+		require.Equal(t, "a\n", steps["mnt"].Stdout)
+	}
+}
+
+// folderNames returns the names in the folder dir, or nil when it is empty.
+func folderNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
-	require.Len(t, entries, 1)
-	require.Equal(t, "a", entries[0].Name())
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
 }
 
 // A sandbox refuses the metadata address, private addresses and the host,
 // and with network: [] every destination. The step's log names each refused
-// destination once.
+// destination once, with a reason that an entry of network removes only
+// where one does. The REST API gives that entry for each such destination,
+// and none that holds a secret.
 func TestSandboxNetwork(t *testing.T) {
 	t.Parallel()
 
-	h := newSandboxHost(t)
+	h := newSandboxHost(t, "SPEC117_SECRET_LABEL=Hidden-Label")
 	hostIP := hostAddress(t)
+	hostDest := net.JoinHostPort(hostIP, "8080")
 	steps := h.run(t, 0, "run_network.yaml", "HOST_IP="+hostIP)
 
 	refused := steps["refused"]
 	require.Equal(t, "metadata refused\nmetadata refused again\nprivate refused\nhost refused\n", refused.Stdout)
 	require.Equal(t, 1, strings.Count(refused.Stderr, refusedLine+"169.254.169.254:80: "))
 	require.Contains(t, refused.Stderr, refusedLine+"10.255.255.1:8080: ")
-	require.Contains(t, refused.Stderr, refusedLine+net.JoinHostPort(hostIP, "8080")+": "+thisHost)
+	require.Contains(t, refused.Stderr, refusedLine+hostDest+": "+thisHost)
 
 	none := steps["none"]
-	require.Equal(t, "name refused\naddress refused\n", none.Stdout)
+	require.Equal(t, "name refused\naddress refused\nmetadata refused\nhost refused\nsecret refused\n", none.Stdout)
 	require.Contains(t, none.Stderr, refusedLine+"example.com:443: ")
 	require.Contains(t, none.Stderr, refusedLine+"1.1.1.1:443: ")
+	require.Contains(t, none.Stderr, refusedLine+"169.254.169.254:80: "+linkAddress)
+	require.Contains(t, none.Stderr, refusedLine+hostDest+": "+thisHost)
+	require.Contains(t, none.Stderr, refusedLine+"*******.example.com:443: ")
+	require.NotContains(t, none.Stderr, "hidden-label")
+
+	allowedBy := h.allowedBy(t, "run_network")
+	require.Equal(t, map[string]string{
+		"10.255.255.1:8080": "10.255.255.1:8080",
+		hostDest:            "host.internal:8080",
+	}, allowedBy["refused"])
+	require.Equal(t, map[string]string{
+		"example.com:443": "example.com",
+		"1.1.1.1:443":     "1.1.1.1",
+		hostDest:          "host.internal:8080",
+	}, allowedBy["none"])
+}
+
+// allowedBy returns what the REST API of a server of h gives, for each step
+// of the latest run of the DAG name, of the entries that allow the
+// destinations that its sandbox refused.
+func (h sandboxHost) allowedBy(t *testing.T, name string) map[string]map[string]string {
+	t.Helper()
+	port := strconv.Itoa(harness.FreePort(t))
+	address := net.JoinHostPort("127.0.0.1", port)
+	server := h.dagu.StartWithEnv(append(slices.Clone(h.env), "DAGU_AUTH_MODE=none"),
+		"server", "--host=127.0.0.1", "--port="+port)
+	defer server.Stop()
+	waitForService(t, server, address)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+		"http://"+address+"/api/v1/dag-runs/"+name+"/latest", nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	var details struct {
+		DagRunDetails struct {
+			Nodes []struct {
+				Step    struct{ Name string }
+				Sandbox struct{ AllowedBy map[string]string }
+			}
+		}
+	}
+	require.NoError(t, json.Unmarshal(body, &details))
+	allowed := map[string]map[string]string{}
+	for _, node := range details.DagRunDetails.Nodes {
+		allowed[node.Step.Name] = node.Sandbox.AllowedBy
+	}
+	return allowed
 }
 
 // host.internal leads to the port of the loopback interface of the host that
@@ -480,7 +718,9 @@ func listenLoopback(t *testing.T) string {
 }
 
 // A script with a shebang, a list of commands, stdin and timeouts work as on
-// the host. The shell is looked up in the sandbox.
+// the host. A command without stdin reads a device, /dev/null, and not a pipe,
+// by which a program such as rg tells that it has no input to search. The
+// shell is looked up in the sandbox.
 func TestSandboxRunForms(t *testing.T) {
 	t.Parallel()
 
@@ -490,6 +730,7 @@ func TestSandboxRunForms(t *testing.T) {
 	require.Equal(t, "shebang ran\n", steps["shebang"].Stdout)
 	require.Equal(t, "one\ntwo\n", steps["list"].Stdout)
 	require.Equal(t, "from the stdin file\n", steps["stdin"].Stdout)
+	require.Equal(t, "no input\n", steps["no_stdin"].Stdout)
 	require.Equal(t, "failed", steps["timeout"].Status)
 	require.Contains(t, steps["timeout"].Error, "timed out")
 	require.Equal(t, "failed", steps["bash"].Status)

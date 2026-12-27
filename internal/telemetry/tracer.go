@@ -189,7 +189,8 @@ func createResource(dag *ir.DAG) (*resource.Resource, error) {
 					if val, ok := dagVars[name]; ok {
 						return val
 					}
-					return os.Getenv(name)
+					value, _ := cmnvalue.LookupProcessEnv(name)
+					return value
 				})
 				attrs = append(attrs, attribute.String(key, expanded))
 			case int:

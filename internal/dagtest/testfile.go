@@ -62,7 +62,7 @@ type Case struct {
 	// the DAG's last entry. Values are literal.
 	Env []string
 	// Secrets holds the test value of each DAG secret by name and of each
-	// SSH credential ref by ref.
+	// credential ref by ref.
 	Secrets map[string]string
 	// ScheduledAt is the schedule slot as written, in a form dagu dry
 	// --scheduled-at takes, or empty.

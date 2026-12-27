@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -72,7 +73,10 @@ func resolveConfigPaths(cfg *sshconn.Config, workDir string) {
 // The result keeps its variable references, which sshconn expands.
 func resolveSSHPath(workDir, path string) string {
 	trimmed := strings.TrimSpace(path)
-	expanded := os.ExpandEnv(trimmed)
+	expanded := os.Expand(trimmed, func(name string) string {
+		value, _ := cmnvalue.LookupProcessEnv(name)
+		return value
+	})
 	// workpath.Resolve returns absolute and rooted paths unchanged.
 	if expanded == "" || strings.HasPrefix(expanded, "~") ||
 		workpath.Resolve(workDir, expanded) == expanded {

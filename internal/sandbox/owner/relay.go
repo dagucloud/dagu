@@ -5,7 +5,9 @@ package owner
 
 import (
 	"bufio"
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -13,6 +15,8 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/egress"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/platform"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
 
@@ -33,6 +37,10 @@ const (
 	maxStreams = 2048
 )
 
+// errLeaseEnded is the error of a command of a sandbox whose owner ended
+// since the step opened it.
+var errLeaseEnded = errors.New("the sandbox stopped since the step began to use it")
+
 // session is a command that runs in the sandbox, for a client.
 type session struct {
 	// lease is the lease of the step whose command it is.
@@ -46,44 +54,76 @@ type session struct {
 	limits []wire.Limit
 	// early are the kills at the memory limit while the command started,
 	// one of which may be of its own process group.
-	early []limit
+	early []platform.Limit
 	// memory and disk are the limits of the sandbox, which the limits that
 	// init reports name.
 	memory, disk int64
 	// releases end the shares of the command.
 	releases []func()
+	// services are the ports of this host at which Dagu serves the command,
+	// from its start on, which starting tells. The mu of the owner guards
+	// starting.
+	services []int
+	starting bool
+	// ctx is done once the session ended, which end does.
+	ctx context.Context
+	end context.CancelFunc
 }
 
 // startSession shares what the command of req needs, and relays its
-// session. Its replies go out within requestTimeout, so that a client that
-// does not read holds the loop no longer.
-func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
-	_ = conn.SetWriteDeadline(time.Now().Add(requestTimeout))
+// session. Its replies go out within ownerwire.RequestTimeout, so that a
+// client that does not read holds the loop no longer. A command waits while
+// the sandbox starts or ends, and starts it again once it ended.
+func (o *owner) startSession(conn net.Conn, req *ownerwire.SessionRequest) {
+	_ = conn.SetWriteDeadline(time.Now().Add(ownerwire.RequestTimeout))
 	fail := func(err error) {
-		_ = writeFrame(conn, reply{Error: err.Error()})
+		_ = ownerwire.WriteFrame(conn, ownerwire.Reply{Error: err.Error()})
 		_ = conn.Close()
 	}
 	l, ok := o.leases[req.Lease]
-	if !ok {
+	if !ok || o.exit != nil {
 		fail(errLeaseEnded)
 		return
 	}
-	if o.ending() {
-		// The command waits for the end of the sandbox, and starts it again.
-		m := o.machine
-		go func() {
-			<-m.Done()
-			o.do(func() { o.startSession(conn, req) })
-		}()
+	switch {
+	case o.ending():
+		o.retrySession(conn, req, o.machine.Done())
+		return
+	case o.task != nil && (o.task.what != saving || !o.running()):
+		// A save of a sandbox that ended tells first what it kept.
+		o.retrySession(conn, req, o.task.done)
+		return
+	case !o.running():
+		// The sandbox ended since the lease began. It keeps its share while
+		// a step uses it.
+		note := func(text string) {
+			_ = conn.SetWriteDeadline(time.Now().Add(ownerwire.RequestTimeout))
+			_ = ownerwire.WriteFrame(conn, ownerwire.Reply{Note: text})
+		}
+		err := o.beginStart(*o.record.Settings, note, func(err error) {
+			if err != nil {
+				fail(err)
+				return
+			}
+			o.startSession(conn, req)
+		})
+		if err != nil {
+			fail(err)
+		}
+		return
+	case o.forgetting != nil:
+		o.retrySession(conn, req, o.forgetting)
 		return
 	}
-	// The sandbox may have ended since the lease began. It keeps its place
-	// while a step uses it.
-	if err := o.run(func(text string) { _ = writeFrame(conn, reply{Note: text}) }); err != nil {
+	if err := o.recordExcluded(req.Excluded); err != nil {
 		fail(err)
 		return
 	}
-	s := &session{lease: l.id, conn: conn, client: wire.NewWriter(conn), memory: o.record.Settings.Memory, disk: o.record.Settings.Disk}
+	s := &session{
+		lease: l.id, conn: conn, client: wire.NewWriter(conn), services: req.Services,
+		memory: o.record.Settings.Memory, disk: o.record.Settings.Disk,
+	}
+	s.ctx, s.end = context.WithCancel(context.Background())
 	shares := make([]wire.Share, 0, len(req.Shares))
 	for _, sh := range req.Shares {
 		share, release, err := o.share(sh)
@@ -95,7 +135,7 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 		shares = append(shares, share)
 		s.releases = append(s.releases, release)
 	}
-	if err := writeFrame(conn, reply{Shares: &shares}); err != nil {
+	if err := ownerwire.WriteFrame(conn, ownerwire.Reply{Shares: &shares}); err != nil {
 		s.release()
 		_ = conn.Close()
 		return
@@ -105,22 +145,33 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 	o.sessions[s] = struct{}{}
 	o.mu.Unlock()
 	var saving <-chan struct{}
-	if o.saving != nil {
-		saving = o.saving.done
+	if o.task != nil {
+		saving = o.task.done
 	}
 	go o.relay(s, o.machine, o.streams, saving, o.atLimit)
+}
+
+// retrySession starts the session of req again once after is closed, or
+// closes conn if the owner ended.
+func (o *owner) retrySession(conn net.Conn, req *ownerwire.SessionRequest, after <-chan struct{}) {
+	go func() {
+		<-after
+		if !o.do(func() { o.startSession(conn, req) }) {
+			_ = conn.Close()
+		}
+	}()
 }
 
 // share shares the folder or file of s with the sandbox, until the returned
 // release is called. It opens the path under the rule of sandbox.Folders,
 // which the list of the host gets a folder into first, and the sandbox
 // shares what was opened.
-func (o *owner) share(s Share) (wire.Share, func(), error) {
+func (o *owner) share(s ownerwire.Share) (wire.Share, func(), error) {
 	// A path that init would refuse lists nothing.
 	if err := wire.CheckSharePath(s.Path); err != nil {
 		return wire.Share{}, nil, fmt.Errorf("share %q: %w", s.Path, err)
 	}
-	file, err := sandbox.NewFolders(o.cfg.Host).Share(s.Path)
+	file, err := sandbox.NewFolders(o.cfg.Host).Share(cmp.Or(s.Source, s.Path))
 	if err != nil {
 		return wire.Share{}, nil, err
 	}
@@ -138,12 +189,15 @@ func (o *owner) share(s Share) (wire.Share, func(), error) {
 // read as hostile before it reaches the client, with the limits that the
 // sandbox reached. The session ends with the command, or when either side
 // closes.
-func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving, atLimit <-chan struct{}) {
+func (o *owner) relay(s *session, m platform.Machine, streams <-chan net.Conn, saving, atLimit <-chan struct{}) {
 	defer o.endSession(s)
 	in := bufio.NewReader(s.conn)
 	if _, err := in.Peek(1); err != nil {
 		return
 	}
+	o.mu.Lock()
+	s.starting = true
+	o.mu.Unlock()
 	var stream net.Conn
 	var timeout <-chan time.Time
 	if saving == nil {
@@ -226,7 +280,7 @@ func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving, at
 		switch msg := msg.(type) {
 		case wire.Started:
 			o.started(s, msg.Pid)
-		case wire.StartFailed, wire.Exit, wire.Found:
+		case wire.StartFailed, wire.SetupDone, wire.Exit, wire.Found:
 			return
 		}
 	}
@@ -277,9 +331,10 @@ func (o *owner) started(s *session, group int) {
 	s.early = nil
 }
 
-// endSession forgets s, ends its shares, and closes its client. Init took
-// the shares of the command from their paths before it told how the
-// command ended; a process that still holds one does not delay its end.
+// endSession forgets s, ends its shares and the connections to its services,
+// and closes its client. Init took the shares of the command from their paths
+// before it told how the command ended; a process that still holds one does
+// not delay its end.
 func (o *owner) endSession(s *session) {
 	o.mu.Lock()
 	delete(o.sessions, s)
@@ -288,8 +343,10 @@ func (o *owner) endSession(s *session) {
 	_ = s.conn.Close()
 }
 
-// release ends the shares of the command of s.
+// release ends the shares of the command of s, and the connections to its
+// services.
 func (s *session) release() {
+	s.end()
 	for _, release := range s.releases {
 		release()
 	}
@@ -313,7 +370,7 @@ func (o *owner) flush(s *session) {
 // killed. The commands hear it before what init sends next, which, after a
 // kill, is how the command ended. A command that starts hears only of the
 // kill of its own group.
-func (o *owner) onLimit(l limit) {
+func (o *owner) onLimit(l platform.Limit) {
 	o.log.Print(l.Text)
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -335,19 +392,20 @@ func (o *owner) onLimit(l limit) {
 }
 
 // acceptStreams takes the streams that init opens until the sandbox ends:
-// idle session streams for the commands to come, and network streams,
-// which egress serves. It handles at most maxStreams at once, and takes
-// the next once one is done: a network stream when egress ends it, and a
-// session stream once it waits for a command or is closed. Init does not
-// decide how many session streams the owner keeps: at most cap(streams)
-// wait, and each other one carries a command of a client.
-func (o *owner) acceptStreams(m machine, streams chan<- net.Conn, network *egress.Server) {
+// idle session streams for the commands to come, network streams, which
+// egress serves, and service streams. It handles at most maxStreams at once,
+// and takes the next once one is done: a network or service stream when its
+// connection ends, and a session stream once it waits for a command or is
+// closed. Init does not decide how many session streams the owner keeps: at
+// most cap(streams) wait, and each other one carries a command of a client.
+func (o *owner) acceptStreams(m platform.Machine, streams chan<- net.Conn, network *egress.Server) {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		<-m.Done()
 		cancel()
 	}()
 	slots := make(chan struct{}, maxStreams)
+	serviceSlots := make(chan struct{}, maxServiceConns)
 	for {
 		select {
 		case slots <- struct{}{}:
@@ -375,6 +433,10 @@ func (o *owner) acceptStreams(m machine, streams chan<- net.Conn, network *egres
 				// package net can splice it with a TCP connection.
 				if err := network.Serve(ctx, conn); err != nil {
 					o.log.Printf("a network stream of init: %v", err)
+				}
+			case wire.KindService:
+				if err := o.serveService(conn, serviceSlots); err != nil {
+					o.log.Printf("a service stream of init: %v", err)
 				}
 			case wire.KindSession:
 				select {

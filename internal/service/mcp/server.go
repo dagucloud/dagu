@@ -68,7 +68,8 @@ type topicWatcher func(api *frontendapi.API, topic string) (*sse.TopicWatch, err
 
 // remoteCalls is what the server that takes calls from Dagu Cloud checks.
 type remoteCalls struct {
-	// approvals reports whether calls may decide steps waiting for a person.
+	// approvals reports whether calls may decide steps waiting for a person,
+	// release held steps, and set the status of a step.
 	approvals func(context.Context) bool
 }
 
@@ -82,8 +83,9 @@ type resourceWatcher struct {
 
 // NewHTTPHandler returns a Streamable HTTP MCP handler backed by the Dagu API.
 // Clients on protocol revision 2026-07-28 or later are served without a
-// session; clients on earlier revisions initialize one. A session ends after
-// an hour with no request in flight; an open event stream counts as one. Open
+// session; clients on earlier revisions initialize one, which serves only the
+// caller that initialized it. A session ends after an hour with no request in
+// flight; an open event stream counts as one. Open
 // event streams carry periodic SSE comments so proxies keep them open.
 // watchTopic opens the live-update topics that dagu_watch waits on.
 func NewHTTPHandler(api *frontendapi.API, watchTopic func(*frontendapi.API, string) (*sse.TopicWatch, error)) http.Handler {
@@ -94,7 +96,7 @@ func NewHTTPHandler(api *frontendapi.API, watchTopic func(*frontendapi.API, stri
 // an SSE comment on open event streams every heartbeat, and ends a session
 // once none of its requests has been in flight for idle.
 func newHTTPHandler(server *mcpsdk.Server, heartbeat, idle time.Duration) http.Handler {
-	sessions := withSessionIdleTimeout(newSessionHandler(server), server, idle)
+	sessions := withSessions(newSessionHandler(server), server, idle)
 	sessionless := newSessionlessHandler(server)
 	return withSSEHeartbeat(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Every request of a sessionless revision names it in this header. A
@@ -130,7 +132,8 @@ func newSessionlessHandler(server *mcpsdk.Server) http.Handler {
 // NewCloudHandler returns the stateless MCP handler for the calls Dagu Cloud
 // carries to this server. It offers no resource subscriptions. It decides a
 // step waiting for a person only while approvals reports true, and only for
-// the attempt the call names. watchTopic opens the live-update topics that
+// the attempt the call names. Releasing a held step and setting the status of
+// a step need approvals too. watchTopic opens the live-update topics that
 // dagu_watch waits on.
 func NewCloudHandler(api *frontendapi.API, approvals func(context.Context) bool, watchTopic func(*frontendapi.API, string) (*sse.TopicWatch, error)) http.Handler {
 	return newCloudHandler(newServer(api, &remoteCalls{approvals: approvals}, watchTopic))
@@ -268,7 +271,7 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 		Meta:        runInspectorToolMeta(),
 		Name:        toolExecute,
 		Title:       "Execute DAG-runs and decide waiting steps",
-		Description: "Run control entry point. action=start or enqueue launches a DAG or inline spec; action=retry retries a finished run, or a failed step with stepName, also while the run is running; add subDAGRunId for a step of a child run, and failureId from dagu_read so that a repeated call runs the step once; dryRun=true previews a step retry of a finished run. A retry that the run accepts has not succeeded yet. action=stop terminates a DAG-run. action=add_worker, admin only, walks through Add worker: it reports what to change until the coordinators accept workers from other hosts, and with address creates a worker invite and the commands that join a worker. action=upgrade, admin only, upgrades Dagu to the latest release and restarts it; dagu_read target=upgrade first shows the versions, and why this install cannot upgrade itself when it cannot. When dagu_read target=run shows a step waiting for a person (approval or humanTask), action=approve, reject, or push_back decides that step; pass the run's attemptId from that read so a decision based on a stale read is refused. While its chat.waitingFor is message or answer, a step takes action=send_message with message, or end_chat, and refuses a decision. Set wait=true to wait for the run result." + namespacesToolDescription(toolExecute),
+		Description: "Run control entry point. action=start or enqueue launches a DAG or inline spec; action=retry retries a finished run, or a failed step with stepName, also while the run is running; add subDAGRunId for a step of a child run, and failureId from dagu_read so that a repeated call runs the step once; dryRun=true previews a step retry of a finished run. A retry that the run accepts has not succeeded yet. action=stop terminates a DAG-run. action=add_worker, admin only, walks through Add worker: it reports what to change until the coordinators accept workers from other hosts, and with address creates a worker invite and the commands that join a worker. action=upgrade, admin only, upgrades Dagu to the latest release and restarts it; dagu_read target=upgrade first shows the versions, and why this install cannot upgrade itself when it cannot. action=stop_sandbox and delete_sandbox act on a named sandbox that dagu_read target=sandboxes lists. When dagu_read target=run shows a step waiting for a person (approval or humanTask), action=approve, reject, or push_back decides that step; pass the run's attemptId from that read so a decision based on a stale read is refused. While its chat.waitingFor is message or answer, a step takes action=send_message with message, or end_chat, and refuses a decision. action=hold keeps a step that has not started from starting until action=release, while other steps go on. action=set_status with status and, for succeeded, outputs records the result of a step whose work was done by hand, or that is not needed; the steps that its failure blocked then go on in a running run. Call release and set_status only when the user asks for it. Set wait=true to wait for the run result." + namespacesToolDescription(toolExecute),
 		InputSchema: withNamespaceFields(executeToolInputSchema(), executeNamespaceFields),
 		Annotations: &mcpsdk.ToolAnnotations{
 			DestructiveHint: truePtr,
@@ -315,9 +318,9 @@ func changeToolDescription() string {
 // while they are on.
 func readToolDescription(connections bool) string {
 	if connections {
-		return "Read DAG specs and default profiles, Wiki pages, DAG-run details, including what a waiting chat step said and asks, failure diagnosis (target=diagnose), logs, list views, node inventories, the state of a Dagu upgrade, connections, and Dagu MCP reference resources."
+		return "Read DAG specs and default profiles, Wiki pages, DAG-run details, including what a waiting chat step said and asks, failure diagnosis (target=diagnose), logs, list views, node inventories, named sandboxes, the state of a Dagu upgrade, connections, and Dagu MCP reference resources."
 	}
-	return "Read DAG specs and default profiles, Wiki pages, DAG-run details, including what a waiting chat step said and asks, failure diagnosis (target=diagnose), logs, list views, node inventories, the state of a Dagu upgrade, and Dagu MCP reference resources."
+	return "Read DAG specs and default profiles, Wiki pages, DAG-run details, including what a waiting chat step said and asks, failure diagnosis (target=diagnose), logs, list views, node inventories, named sandboxes, the state of a Dagu upgrade, and Dagu MCP reference resources."
 }
 
 func registerResources(server *mcpsdk.Server, svc *Service) {
@@ -1272,8 +1275,11 @@ func (svc *Service) subscribe(ctx context.Context, req *mcpsdk.SubscribeRequest)
 	ctx = withMCPSubscriptionSourceContext(ctx, req, "subscribe_resource")
 	details := resourceAuditDetails(req.Params.URI)
 	// One watcher notifies every session subscribed to a URI, so each
-	// subscriber must see the run's namespace itself.
+	// subscriber must be able to read the run itself.
 	ctx, err := svc.checkResourceNamespace(ctx, req.Params.URI)
+	if err == nil {
+		err = svc.checkRunReadable(ctx, req.Params.URI)
+	}
 	if err != nil {
 		logMCPAudit(ctx, svc.api, "mcp.resource.subscribe.denied", withAuditResult(details, "denied"))
 		return err
@@ -1296,6 +1302,16 @@ func (svc *Service) subscribe(ctx context.Context, req *mcpsdk.SubscribeRequest)
 	go svc.watchRunResource(watchCtx, req.Params.URI, id)
 	logMCPAudit(ctx, svc.api, "mcp.resource.subscribe.succeeded", withAuditResult(details, "succeeded"))
 	return nil
+}
+
+// checkRunReadable returns an error when the caller cannot read the run of uri.
+// A run that the caller may not see gets the error of one that does not exist.
+func (svc *Service) checkRunReadable(ctx context.Context, uri string) error {
+	_, err := svc.runStatus(ctx, uri)
+	if apiErr, ok := errors.AsType[*frontendapi.Error](err); ok && apiErr.Code == daguapi.ErrorCodeNotFound {
+		return mcpsdk.ResourceNotFoundError(uri)
+	}
+	return err
 }
 
 func (svc *Service) unsubscribe(ctx context.Context, req *mcpsdk.UnsubscribeRequest) error {

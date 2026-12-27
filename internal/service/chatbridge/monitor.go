@@ -548,7 +548,7 @@ func (m *NotificationMonitor) pollSource(ctx context.Context) {
 		eventType := event.Type
 		if eventType == eventstore.TypeDAGRunUpdated && status.Status == ir.Waiting &&
 			slices.ContainsFunc(status.Nodes, func(node *ir.Node) bool {
-				return node != nil && node.Status == ir.NodeWaiting
+				return node != nil && node.Status.IsWaiting()
 			}) {
 			eventType = eventstore.TypeDAGRunWaiting
 		}

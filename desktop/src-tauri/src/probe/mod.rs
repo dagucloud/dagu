@@ -35,7 +35,7 @@ use serde_json::{Map, Value, json};
 use tauri::ipc::CapabilityBuilder;
 use tauri::{AppHandle, Manager, RunEvent, Window};
 
-use crate::window;
+use crate::{update, window};
 use fixture::{Fixture, Service};
 
 /// The argument that runs the probe.
@@ -97,6 +97,9 @@ enum Action {
     Restart,
     /// The files that saves completed, with their bytes.
     Saves,
+    /// Shows the pages an update of the app to version, which downloads or
+    /// is ready. No step installs one.
+    Update { version: String, ready: bool },
     /// Prints message.
     Log { message: String },
 }
@@ -126,6 +129,7 @@ pub(crate) fn run() -> i32 {
                 .window("dagu-*")
                 .permission("allow-probe"),
         )?;
+        update::setup(app.handle());
         let handle = app.handle().clone();
         thread::spawn(move || {
             thread::sleep(TIMEOUT);
@@ -231,6 +235,10 @@ fn answer(app: &AppHandle, action: Action) -> Result<Value, String> {
                 })
                 .collect();
             Ok(Value::Array(files))
+        }
+        Action::Update { version, ready } => {
+            update::stand_in(app, version, ready);
+            Ok(Value::Null)
         }
         Action::Log { message } => {
             println!("probe: {message}");

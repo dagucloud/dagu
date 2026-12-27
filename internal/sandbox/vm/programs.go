@@ -7,6 +7,9 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"io"
+	"math"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -71,22 +74,81 @@ func (p Programs) Paths() ([]string, error) {
 // Verify checks that each program is in the folder and is the one of this
 // release. It reads every program.
 func (p Programs) Verify() error {
-	files, err := p.pinned()
+	o, err := p.Open()
 	if err != nil {
 		return err
 	}
+	defer o.Close()
+	return o.Verify()
+}
+
+// Open opens the helper, the guest kernel, and the initial RAM disk. It
+// fails when one is missing.
+func (p Programs) Open() (*Opened, error) {
+	files, err := p.pinned()
+	if err != nil {
+		return nil, err
+	}
+	o := &Opened{dir: p.Dir}
 	var errs []error
 	for _, f := range files {
-		if err := sandbox.VerifyFile(f.path, f.digest); err != nil {
+		file, err := sandbox.OpenProgram(f.path)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		o.files = append(o.files, openedFile{File: file, digest: f.digest})
+	}
+	if len(errs) > 0 {
+		o.Close()
+		return nil, programsError(p.Dir, errs)
+	}
+	return o, nil
+}
+
+// Opened are the helper, the guest kernel, and the initial RAM disk of a
+// folder of programs, open, which Start runs as they were when they were
+// opened.
+type Opened struct {
+	dir string
+	// files are the helper, the kernel, and the RAM disk, in that order.
+	files []openedFile
+}
+
+// openedFile is an opened program, with the digest that this build pins
+// for it.
+type openedFile struct {
+	*os.File
+	digest string
+}
+
+// Verify checks that each opened program is the one of this release. It
+// reads every program.
+func (o *Opened) Verify() error {
+	var errs []error
+	for _, f := range o.files {
+		if err := sandbox.CheckDigest(io.NewSectionReader(f, 0, math.MaxInt64), f.Name(), f.digest); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	if len(errs) > 0 {
-		return fmt.Errorf("dagu runs sandboxes only with the programs of its own release, in %s: %s. "+
-			"A dagu binary that was installed alone lacks them; make sandbox builds them beside a dagu built from source",
-			p.Dir, strings.ReplaceAll(errors.Join(errs...).Error(), "\n", "; "))
+		return programsError(o.dir, errs)
 	}
 	return nil
+}
+
+// Close closes the programs.
+func (o *Opened) Close() {
+	for _, f := range o.files {
+		_ = f.Close()
+	}
+}
+
+// programsError is the error of programs in dir that are missing, or of
+// another release.
+func programsError(dir string, errs []error) error {
+	return fmt.Errorf("dagu runs sandboxes only with the programs of its own release, in %s: %s",
+		dir, strings.ReplaceAll(errors.Join(errs...).Error(), "\n", "; "))
 }
 
 // pinnedFile is a program, with the digest that this build pins for it.

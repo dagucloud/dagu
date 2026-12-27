@@ -133,8 +133,7 @@ func TestConnectAnswers(t *testing.T) {
 		"refused":       {answer: wire.Answer{Err: sandbox.ErrDenied}, refusal: sandbox.ErrDenied},
 		"not an answer": {answer: wire.Stdin("x"), want: wire.ErrProtocol},
 	} {
-		n := &network{dial: answering(t, tc.answer)}
-		stream, err := n.connect("example.com", 443)
+		stream, err := openStream(answering(t, tc.answer), wire.KindNetwork, wire.Dial{Host: "example.com", Port: 443})
 		refusal, refused := errors.AsType[refusalError](err)
 		switch {
 		case tc.refusal != nil:

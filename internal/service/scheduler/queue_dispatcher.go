@@ -1668,7 +1668,7 @@ func (d *queueDispatcher) queueItemHasEligibleWorker(
 	records, err := workerSnapshot.load(ctx, d.workerHeartbeatStore)
 	shortfall := queuedomain.NoShortfall
 	if err == nil {
-		need := queuedomain.NewWorkerNeed(run.dag, ir.RetryAgentOwnerWorkerID(run.status, "", false),
+		need := queuedomain.NewWorkerNeed(run.dag, run.status, ir.RetryAgentOwnerWorkerID(run.status, "", false),
 			d.dispatchScope != (dispatch.NamespaceScope{}))
 		shortfall = need.Shortfall(records, workerSnapshot.observedAt, d.workerStaleAfter)
 		if shortfall == queuedomain.NoShortfall {
@@ -1802,7 +1802,7 @@ func (d *queueDispatcher) boundWorkerLacks(ctx context.Context, dag *ir.DAG, sta
 	// coordinator's clock sets the time of a heartbeat, so one that is far in
 	// the future does not tell that the worker is up.
 	now := time.Now()
-	need := queuedomain.NewWorkerNeed(dag, worker, d.dispatchScope != (dispatch.NamespaceScope{}))
+	need := queuedomain.NewWorkerNeed(dag, status, worker, d.dispatchScope != (dispatch.NamespaceScope{}))
 	return record.LastHeartbeatTime().Before(now.Add(boundWorkerSilentAfter)) &&
 		need.Shortfall([]dispatch.WorkerHeartbeatRecord{*record}, now, boundWorkerSilentAfter) > queuedomain.NoMatchingWorker
 }

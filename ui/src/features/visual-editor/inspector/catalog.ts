@@ -5,6 +5,7 @@ import type {
   ActionCatalogEntry,
   EditorCustomActionHint,
   JSONSchema,
+  NewStepSandbox,
 } from '../contracts';
 import { builtinActionNames, readActionRules } from './actionRules';
 import { actionTemplate } from './actionTemplate';
@@ -46,12 +47,19 @@ function builtinNames(schema: JSONSchema): string[] {
  * builtin action of the schema (sorted by name), then the custom actions
  * (sorted by name). A custom action with a builtin name is left out. With
  * `dagHasLLM`, the builtin templates inherit the DAG-level `llm` block.
+ * `sandboxes` gives, by action, the key `sandbox` of the template.
  */
 export function buildActionCatalog(
   schema: JSONSchema,
   customActions: EditorCustomActionHint[],
-  dagHasLLM = false
+  options: {
+    dagHasLLM?: boolean;
+    sandboxes?: Record<string, NewStepSandbox>;
+  } = {}
 ): ActionCatalogEntry[] {
+  const { dagHasLLM = false } = options;
+  // A Map reads only the keys of the answer, none of Object.prototype.
+  const sandboxOf = new Map(Object.entries(options.sandboxes ?? {}));
   const entries: ActionCatalogEntry[] = [RUN_ENTRY];
   const taken = new Set<string>([RUN_ENTRY.name]);
 
@@ -90,5 +98,10 @@ export function buildActionCatalog(
       ),
     });
   }
-  return entries;
+  return entries.map((entry) => {
+    const sandbox = sandboxOf.get(entry.name);
+    return sandbox === undefined
+      ? entry
+      : { ...entry, template: { ...entry.template, sandbox } };
+  });
 }

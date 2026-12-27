@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,21 +42,41 @@ var (
 	// streams are the session streams that the server opened, at the end of
 	// the host.
 	streams = make(chan net.Conn)
+	// serviceStreams are its service streams.
+	serviceStreams = make(chan net.Conn)
 )
 
 func TestMain(m *testing.M) {
+	// The test binary makes the stage of shares, as init does.
+	if slices.Equal(os.Args[1:], []string{stageArg}) {
+		holdStage()
+		return
+	}
 	// The process adopts the processes that a command leaves, as init does.
 	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	testServer = newServer(func(wire.Kind) (net.Conn, error) {
+	testServer = newServer(func(kind wire.Kind) (net.Conn, error) {
 		initEnd, hostEnd := net.Pipe()
-		streams <- hostEnd
+		if kind == wire.KindService {
+			serviceStreams <- hostEnd
+		} else {
+			streams <- hostEnd
+		}
 		return initEnd, nil
 	})
+	// The records of setups lie in a folder of the test.
+	setupDir, err := os.MkdirTemp("", "setups")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	testServer.setups = newSetups(setupDir)
 	go func() { _ = testServer.serve() }()
-	os.Exit(m.Run())
+	code := m.Run()
+	_ = os.RemoveAll(setupDir)
+	os.Exit(code)
 }
 
 // command returns a command of the server, with the PATH of the test.
@@ -112,6 +133,50 @@ func TestRun(t *testing.T) {
 	assert.Equal(t, "err\n", stderr.String())
 }
 
+// TestServices checks that a program reaches a service of its command at the
+// port of the host on 127.0.0.1, only while the command runs, and that a port
+// that is taken in the sandbox fails the start.
+func TestServices(t *testing.T) {
+	taken, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := taken.Addr().(*net.TCPAddr).Port
+
+	cmd := command(t, context.Background(), "true")
+	cmd.Services = []int{port}
+	require.ErrorContains(t, cmd.Run(), fmt.Sprintf("needs port %d of the sandbox", port))
+	require.NoError(t, taken.Close())
+
+	cmd = command(t, context.Background(), "cat")
+	cmd.Services = []int{port}
+	input, stdin := io.Pipe()
+	cmd.Stdin = input
+	require.NoError(t, cmd.Start())
+	address := taken.Addr().String()
+	conn, err := net.Dial("tcp4", address)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	stream := <-serviceStreams
+	m, err := wire.NewHostReader(stream).Read()
+	require.NoError(t, err)
+	assert.Equal(t, wire.DialService{Port: port}, m)
+	require.NoError(t, wire.NewWriter(stream).Write(wire.Answer{}))
+	_, err = stream.Write([]byte("hello"))
+	require.NoError(t, err)
+	got := make([]byte, 5)
+	_, err = io.ReadFull(conn, got)
+	require.NoError(t, err)
+	assert.Equal(t, "hello", string(got))
+
+	require.NoError(t, stdin.Close())
+	require.NoError(t, cmd.Wait())
+	_, err = net.Dial("tcp4", address)
+	require.ErrorIs(t, err, syscall.ECONNREFUSED)
+	// The host has not ended the stream yet.
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+	_, err = conn.Read(got)
+	require.ErrorIs(t, err, io.EOF)
+}
+
 // TestInput sends more input than the window of input, to a command that
 // takes it slowly.
 func TestInput(t *testing.T) {
@@ -125,6 +190,14 @@ func TestInput(t *testing.T) {
 	assert.True(t, bytes.Equal(input, stdout.Bytes()), "the output differs from the input")
 }
 
+// A command without input reads /dev/null, as on the host: some programs, such
+// as rg, search their input instead of the working directory when it is a
+// pipe.
+func TestNoInput(t *testing.T) {
+	cmd := command(t, context.Background(), "sh", "-c", "test -c /dev/stdin && cat")
+	require.NoError(t, cmd.Run())
+}
+
 func TestStartFails(t *testing.T) {
 	err := command(t, context.Background(), "no-such-program").Run()
 	assert.ErrorContains(t, err, `"no-such-program" is not in the PATH`)
@@ -132,6 +205,27 @@ func TestStartFails(t *testing.T) {
 	cmd := command(t, context.Background(), "true")
 	cmd.Exclude = []string{"../outside"}
 	assert.ErrorContains(t, cmd.Run(), "not a path below the working directory")
+}
+
+// A command whose configuration of git init cannot keep, as through a
+// symbolic link at /etc/gitconfig, runs, and its client hears why. So does
+// a setup that runs.
+func TestGitConfigNotKept(t *testing.T) {
+	g, system, _ := gitRoot(t)
+	require.NoError(t, os.Symlink(filepath.Join(t.TempDir(), "gitconfig"), system))
+	kept := testServer.git
+	testServer.git = g
+	t.Cleanup(func() { testServer.git = kept })
+
+	for kind, setupName := range map[string]string{"command": "", "setup": newSetupName()} {
+		cmd := command(t, context.Background(), "true")
+		cmd.Setup = setupName
+		cmd.GitConfig = "[user]\n\tname = Ann\n"
+		var reasons []string
+		cmd.GitConfigFailed = func(reason string) { reasons = append(reasons, reason) }
+		require.NoError(t, cmd.Run(), kind)
+		assert.Equal(t, []string{"/etc/gitconfig is a symbolic link"}, reasons, kind)
+	}
 }
 
 // TestLookUp checks that init finds a name in the PATH, and a path, absolute

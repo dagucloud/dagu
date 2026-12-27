@@ -50,12 +50,24 @@ func openDisplay() (*x11Display, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open the X display: %w", err)
 	}
+	go discardEvents(conn)
 	setup := xproto.Setup(conn)
 	screen := setup.DefaultScreen(conn)
 	d := &x11Display{conn: conn, setup: setup, screen: screen, root: screen.Root, atoms: map[string]xproto.Atom{}}
 	// The caller learns from Check that the extension is missing.
 	_ = xtest.Init(conn)
 	return d, nil
+}
+
+// discardEvents reads the events of conn until it closes. The server sends
+// some that no client asked for, as when the keyboard layout changes, and the
+// library reads no more replies while its queue of events is full.
+func discardEvents(conn *xgb.Conn) {
+	for {
+		if event, err := conn.WaitForEvent(); event == nil && err == nil {
+			return
+		}
+	}
 }
 
 func (d *x11Display) hasExtension(name string) bool {

@@ -3,8 +3,13 @@
 
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TerminalPage from '../index';
+
+const configMock = vi.hoisted(() => ({
+  terminalEnabled: true,
+  tunnelBlocksTerminal: false,
+}));
 
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
@@ -35,7 +40,7 @@ vi.mock('@/contexts/AuthContext', () => ({
   useIsAdmin: () => true,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
-  useConfig: () => ({ basePath: '', terminalEnabled: true }),
+  useConfig: () => ({ basePath: '', ...configMock }),
 }));
 vi.mock('@/contexts/UserPreference', () => ({
   useResolvedTheme: () => 'light',
@@ -71,6 +76,11 @@ function recordSockets(): Socket[] {
 }
 
 describe('TerminalPage', () => {
+  beforeEach(() => {
+    configMock.terminalEnabled = true;
+    configMock.tunnelBlocksTerminal = false;
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -85,5 +95,22 @@ describe('TerminalPage', () => {
     act(() => sockets[0]!.onclose?.({ code: 1006 }));
     await userEvent.click(screen.getByRole('button', { name: 'Open again' }));
     expect(sockets).toHaveLength(2);
+  });
+
+  it('names the setting that turns the shell on', () => {
+    configMock.terminalEnabled = false;
+    render(<TerminalPage />);
+
+    expect(screen.getByText('DAGU_TERMINAL_ENABLED=true')).toBeTruthy();
+  });
+
+  // A page that came through the tunnel names the setting of the tunnel,
+  // since the shell is already on at the server.
+  it('names the setting of the tunnel when the tunnel keeps the shell closed', () => {
+    configMock.terminalEnabled = false;
+    configMock.tunnelBlocksTerminal = true;
+    render(<TerminalPage />);
+
+    expect(screen.getByText('DAGU_TUNNEL_ALLOW_TERMINAL=true')).toBeTruthy();
   });
 });

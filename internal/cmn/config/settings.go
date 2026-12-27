@@ -158,9 +158,10 @@ func (l *ConfigLoader) settingSource(key string) string {
 }
 
 // valueSourceKeys returns the keys that Config.Sources reports: each key of
-// PeerDef, coordinator.enabled, coordinator.host, and worker.coordinators.
+// PeerDef, coordinator.enabled, coordinator.host, worker.coordinators, and
+// the settings of sandboxes.
 func valueSourceKeys() []string {
-	keys := []string{"coordinator.enabled", "coordinator.host", "worker.coordinators"}
+	keys := append([]string{"coordinator.enabled", "coordinator.host", "worker.coordinators"}, sandboxSettingKeys...)
 	peer := reflect.TypeFor[PeerDef]()
 	for field := range peer.Fields() {
 		name, _, _ := strings.Cut(field.Tag.Get("mapstructure"), ",")

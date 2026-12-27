@@ -423,18 +423,25 @@ func (a *API) setUpIdentity(ctx context.Context, id namedIdentity, resp *api.Get
 }
 
 // cannotSign logs cause, why the server cannot sign a token, and returns it for
-// an admin. It can name files of the server, so another caller gets
-// errCannotSign, as does everyone while an external policy, which knows no
-// admin, decides. Every caller learns that the server is not connected.
+// a caller who may read it, and errCannotSign for another one. Every caller
+// learns that the server is not connected.
 func (a *API) cannotSign(ctx context.Context, cause error) error {
 	if errors.Is(cause, identity.ErrNotConnected) {
 		return identity.ErrNotConnected
 	}
 	logger.Warn(ctx, "The server cannot sign identity tokens", tag.Error(cause))
-	if _, external := a.externalSubject(ctx); external || a.requireAdmin(ctx) != nil {
+	if !a.readsServerErrors(ctx) {
 		return errCannotSign
 	}
 	return cause
+}
+
+// readsServerErrors reports whether the caller may read an error that can name
+// files of the server. That is an admin, and nobody while an external policy,
+// which knows no admin, decides.
+func (a *API) readsServerErrors(ctx context.Context) bool {
+	_, external := a.externalSubject(ctx)
+	return !external && a.requireAdmin(ctx) == nil
 }
 
 // createIdentityKey creates the server's first key for a caller who may create
@@ -499,4 +506,29 @@ func toDAGIdentities(dag *ir.DAG) *[]api.DAGIdentity {
 		}
 	}
 	return &identities
+}
+
+// setIdentityErrorCode sets in dags, the details of the DAGs of one file, that
+// their identities get no token while the server is not connected to Dagu Cloud.
+// It reads the license once, only for a DAG with an identity, and creates nothing
+// on a server without an activation.
+func (a *API) setIdentityErrorCode(ctx context.Context, dags ...*api.DAGDetails) {
+	hasIdentity := func(dag *api.DAGDetails) bool { return dag != nil && dag.Identities != nil }
+	if !slices.ContainsFunc(dags, hasIdentity) {
+		return
+	}
+	if _, external := a.externalSubject(ctx); external {
+		// The policy allowed the DAG alone. The setup, which tells this too, also
+		// needs the right to read connections.
+		return
+	}
+	// The setup tells why the server cannot know whether it is connected.
+	if connected, err := a.identityProber.Server.Licensed(ctx); err != nil || connected {
+		return
+	}
+	for _, dag := range dags {
+		if hasIdentity(dag) {
+			dag.IdentityErrorCode = new(api.IdentitySetupErrorCodeNotConnected)
+		}
+	}
 }

@@ -90,9 +90,8 @@ func ReportValueReferenceNotices(dag *ir.DAG, sink cmnvalue.ValueReferenceNotice
 				suppressStepOutputReferences: true,
 				suppressForeachReferences:    foreachItemScopeField,
 			}),
-			cmnvalue.WithoutCommandSubstitution(),
 		)
-		_, _ = resolver.String(context.Background(), field.Value, field.Field)
+		resolver.ReportNotices(context.Background(), field.Value, field.Field)
 	}
 	reportStepPropertyReferences(dag, stepOutputNotices, stepEnvScopes, sink)
 }
@@ -239,15 +238,14 @@ func reportEnvValueReferenceNotices(
 			staticScope,
 			runtimeScope,
 			cmnvalue.WithValueReferenceNotices(fieldSink),
-			cmnvalue.WithoutCommandSubstitution(),
 		)
-		resolved, err := resolver.String(context.Background(), value, field)
-		if err != nil {
-			resolved = value
-		}
+		resolver.ReportNotices(context.Background(), value, field)
 		cmnvalue.ReportUnresolvedEnvExpansionNotices(value, field, scope, fieldSink)
 		if cmnvalue.ValidEnvName(key) {
-			scope = scope.WithEntry(key, resolved, source)
+			// Notices depend only on which names are bound, so the entry keeps
+			// its raw value. Resolved values grow exponentially along a chain
+			// of references.
+			scope = scope.WithEntry(key, value, source)
 		}
 	}
 	return scope

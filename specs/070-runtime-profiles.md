@@ -1,14 +1,4 @@
-# Spec: Runtime Profiles
-
-## Status
-
-Partially implemented.
-
-Conformance covers CRUD, enable/disable, and basic variable application at
-the CLI level (`conformance/cli/profile_test.go`). This spec adds the layered
-defaults precedence (namespace defaults and selected profile), webhook-header
-profile selection, webhook profile tokens, and how a selected profile's
-entries interact with a DAG's own `env:` and `secrets:` fields.
+# Spec 070: Runtime Profiles
 
 ## Scope
 
@@ -18,8 +8,8 @@ into a DAG-run's environment, across two layers:
 - Namespace defaults, set once per namespace and applied to every run in that
   namespace ([Spec 102](102-namespaces.md#settings)).
 - The explicitly selected profile, one of the profiles of the run's
-  namespace, named by `--profile`, the `profile` field on `POST /dag-runs`, or
-  (for a webhook-triggered run) the `X-Dagu-Profile` header or the profile
+  namespace, named by `--profile`, the `profile` field on `POST /dag-runs`,
+  or (for a webhook-triggered run) the `X-Dagu-Profile` header or the profile
   bound to the webhook token. A run of an unsaved edit that names its DAG
   file in `draftOf` on `POST /dag-runs` takes that DAG's default profile
   when it names none.
@@ -53,8 +43,8 @@ earlier ones with the same name):
 A DAG's own `secrets:` field is therefore the final, highest-precedence
 layer: it overrides a same-named entry from any profile layer. The selected
 profile overrides the DAG's own `env:` field. Namespace defaults are managed
-only through the HTTP API, with the `namespace` parameter
-([Spec 102](102-namespaces.md#api)); no CLI command reaches them.
+only through the HTTP API (`/profiles/_defaults/...`, with the `namespace`
+parameter); no CLI command reaches them.
 
 A DAG `secrets:` entry with the `env` provider resolves its `key` against
 layers 1 through 5 in the same order, so it can read any profile variable or
@@ -96,7 +86,8 @@ disabled) fails the run before any step starts.
 
 ## Examples
 
-A DAG of namespace `acme` reads `SHARED_VAR` from the namespace's defaults:
+A DAG of the namespace `acme` reads `SHARED_VAR` from the namespace's
+defaults:
 
 ```yaml
 steps:

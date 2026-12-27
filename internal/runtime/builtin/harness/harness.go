@@ -37,8 +37,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
 	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 	"github.com/goccy/go-yaml"
 	dockerclient "github.com/moby/moby/client"
 )
@@ -96,6 +96,7 @@ type harnessExecutor struct {
 	process                stepprocess.Process
 	skillCancel            context.CancelFunc
 	gatewayCancel          context.CancelFunc
+	turnCancel             context.CancelFunc
 	acpCancel              context.CancelFunc
 	acpClient              *acpHarnessClient
 	acpStopCode            int
@@ -147,11 +148,17 @@ type harnessExecutor struct {
 	// holds of a 429 the next attempt keeps.
 	mcpSession *agenttools.MCPSession
 	// projectSkills are the skills of the skills directory that each attempt
-	// gets in the working directory.
+	// gets.
 	projectSkills []ir.SkillEntry
 	// skillPrompt ends the prompt of the current attempt: it names the
 	// skills of the step and where the attempt's provider finds them.
 	skillPrompt string
+	// skillFiles holds the skills of each attempt in a sandbox, in a folder
+	// of its own, and skillDir is that of the current attempt. Both are
+	// unset for a step without a sandbox, whose working directory holds
+	// the skills.
+	skillFiles *attemptFiles
+	skillDir   string
 
 	// container-run state (SDK path); set under mu while a containerized step runs
 	containerClient *dockerexec.Client
@@ -245,7 +252,7 @@ func (e *harnessExecutor) stop(req cmdutil.StopRequest) error {
 	acpCancel, acpClient := e.acpCancel, e.acpClient
 	managedCancel := e.managedCancel
 	skillCancel := e.skillCancel
-	gatewayCancel := e.gatewayCancel
+	gatewayCancel, turnCancel := e.gatewayCancel, e.turnCancel
 	process := e.process
 	cli := e.containerClient
 	containerCancel := e.containerCancel
@@ -262,6 +269,9 @@ func (e *harnessExecutor) stop(req cmdutil.StopRequest) error {
 	}
 	if gatewayCancel != nil && req.Intent.IsTermination() {
 		gatewayCancel()
+	}
+	if turnCancel != nil && req.Intent.IsTermination() {
+		turnCancel()
 	}
 	if acpCancel != nil && req.Intent.IsTermination() {
 		// A graceful stop lets the agent end its turn; the run escalates to a
@@ -412,22 +422,12 @@ func (e *harnessExecutor) withPushBack(prompt string) string {
 func (e *harnessExecutor) Run(ctx context.Context) error {
 	var lastErr error
 
-	if e.step.Sandboxed() {
-		// The path follows the rule of runtime.SandboxFolders, as for a
-		// sandboxed run step.
-		if err := runtime.SandboxFolders(ctx).MkdirAll(e.workDir, workingDirMode); err != nil {
-			e.exitCode = 1
-			return fmt.Errorf("harness: failed to create working directory: %w", err)
-		}
-		// The attempts of the step, its fallbacks included, share the sandbox.
-		box, err := e.gate.Open(ctx, e.stderrWriter())
-		if err != nil {
-			e.setupFailed(ctx)
-			return err
-		}
-		defer stepprocess.Close(ctx, box)
-		e.sandbox = box
+	closeSandbox, err := e.openSandbox(ctx)
+	if err != nil {
+		e.setupFailed(ctx)
+		return err
 	}
+	defer closeSandbox()
 
 	for i, cfg := range e.configs {
 		if cfg.skillRoot != "" {
@@ -508,6 +508,39 @@ func (e *harnessExecutor) Run(ctx context.Context) error {
 		return lastErr
 	}
 	return nil
+}
+
+// openSandbox opens the sandbox of a sandboxed step, which its attempts
+// share, its fallbacks included, and returns the func that ends its use. A
+// step on the host has none.
+func (e *harnessExecutor) openSandbox(ctx context.Context) (func(), error) {
+	if !e.step.Sandboxed() {
+		return func() {}, nil
+	}
+	// The path follows the rule of runtime.SandboxFolders, as for a
+	// sandboxed run step.
+	if err := runtime.SandboxFolders(ctx).MkdirAll(e.workDir, workingDirMode); err != nil {
+		return nil, fmt.Errorf("%s: failed to create working directory: %w", e.errorPrefix(), err)
+	}
+	box, err := e.gate.Open(ctx, e.stderrWriter(), e.configs[0].binaryName())
+	if err != nil {
+		return nil, err
+	}
+	e.sandbox = box
+	e.skillFiles = &attemptFiles{prefix: "dagu-skills-"}
+	return func() {
+		e.skillFiles.close(e.stderrWriter())
+		stepprocess.Close(ctx, box)
+	}, nil
+}
+
+// errorPrefix starts an error of the code that harness.run and agent.run
+// share: agent.run for an agent.run step, and harness otherwise.
+func (e *harnessExecutor) errorPrefix() string {
+	if e.step.AgentRun != nil {
+		return "agent.run"
+	}
+	return "harness"
 }
 
 // setupFailed sets the exit code of a step whose setup failed before an
@@ -622,14 +655,13 @@ func rootContainerConfigured(ctx context.Context) bool {
 // runSubprocessOnce runs the agent CLI as a subprocess of the host or, for a
 // sandboxed step, of its sandbox (the non-container path). An attempt on a
 // model connection runs it through the relay of the attempt, which reads
-// the usage of its models from the answers; one on the CLI's own sign-in on
-// the host has the CLI export that usage to a receiver of the attempt, when
-// the CLI can. Dagu reads no usage of a CLI in a sandbox.
+// the usage of its models from the answers; one on the CLI's own sign-in has
+// the CLI export that usage to a receiver of the attempt, when the CLI can.
 func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerConfig) (*os.File, error) {
 	program := cfg.binaryName()
 	if e.sandbox != nil {
 		var err error
-		if program, err = e.sandboxProgram(ctx, cfg); err != nil {
+		if program, err = e.sandboxProgram(ctx, cfg, e.workDir); err != nil {
 			e.exitCode = 1
 			return nil, err
 		}
@@ -647,20 +679,18 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 	}
 	defer turn.close(ctx)
 	cfg, stderr, conn := at.cfg, at.stepLog, at.conn
-	var usage *usageReceiver
-	if conn == nil && e.sandbox == nil {
-		if usage = startUsageReceiver(ctx, cfg, stderr); usage != nil {
-			defer usage.close()
-			cfg.args = append(slices.Clone(cfg.args), usage.args()...)
+	if conn == nil {
+		if at.usage = startUsageReceiver(ctx, cfg, stderr); at.usage != nil {
+			defer at.usage.close()
+			cfg.args = append(slices.Clone(cfg.args), at.usage.args()...)
 		}
 	}
-	var gateway *attemptGateway
 	if e.correction == "" && (e.step.HarnessMCPServers != nil || e.questions != nil) {
-		if gateway, err = e.startAttemptGateway(ctx, cfg, stderr, at.files); err != nil {
+		if at.gateway, err = e.startAttemptGateway(ctx, cfg, stderr, at.files); err != nil {
 			e.exitCode = 1
 			return nil, err
 		}
-		defer gateway.close()
+		defer at.gateway.close()
 	}
 
 	// A stopped step reports the stop, not a failure of the command that it
@@ -674,15 +704,37 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 		e.exitCode = 1
 		return nil, err
 	}
-	args = append(args, turn.args()...)
-	if gateway != nil {
-		args = slices.Concat(gateway.args, args)
+	view := newLiveView(ctx, cfg, stderr, at.secrets())
+	args = slices.Concat(view.args(), args, turn.args())
+	if at.gateway != nil {
+		args = slices.Concat(at.gateway.args, args)
+	}
+	if e.skillDir != "" && cfg.skillAgent != nil && cfg.skillAgent.DirOption != "" {
+		args = slices.Concat([]string{cfg.skillAgent.DirOption, sandboxSkillsDir}, args)
 	}
 	// The owner of the sandbox can take long to answer, and a stop takes
 	// the lock, so the command in the sandbox is made before it.
 	var boxed *guest.Cmd
+	var signIn sandboxstep.SignIn
 	if e.sandbox != nil {
-		if boxed, err = e.sandboxCommand(ctx, program, args, stdin, tw); err != nil {
+		access := at.access()
+		for _, path := range e.promptFiles() {
+			access.Shares = append(access.Shares, client.Share{Path: path, ReadOnly: true})
+		}
+		env := at.environ(e.sandbox.Env())
+		if at.conn == nil {
+			if signIn, err = e.sandbox.SignIn(at.cfg.cli); err != nil {
+				e.exitCode = 1
+				return nil, fmt.Errorf("harness: %w", err)
+			}
+			env = append(env, signIn.Env...)
+			access.Shares = append(access.Shares, signIn.Shares...)
+		}
+		cli := sandboxCLI{
+			args: append([]string{program}, args...), env: env, stdin: stdin,
+			dir: e.workDir, access: access, links: signIn.Links, stderr: tw,
+		}
+		if boxed, err = e.sandboxCommand(ctx, at.files, cli, turn); err != nil {
 			e.exitCode = 1
 			return nil, err
 		}
@@ -708,14 +760,14 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 	if boxed != nil {
 		boxed.Stdout = stdout
 		start = func() (stepprocess.Process, error) { return stepprocess.StartSandboxed(ctx, boxed), nil }
-	} else if start, err = e.hostStart(ctx, cfg, args, stdin, stdout, tw, at, usage, gateway, turn); err != nil {
+	} else if start, err = e.hostStart(ctx, cfg, at, args, stdin, stdout, tw, turn); err != nil {
 		e.exitCode = 1
 		_ = cleanupStdoutSpool(stdout)
 		e.mu.Unlock()
 		return nil, err
 	}
 
-	out, err := e.startAndWaitLocked(ctx, start, stdout, tw, turn)
+	out, err := e.startAndWaitLocked(ctx, start, stdout, tw, turn, view)
 	// The CLI has exited, so the relay settles the reason that the gateway
 	// gave the latest request, and the relay or the receiver the usage of
 	// every model request, whatever the outcome of the attempt.
@@ -723,12 +775,12 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 	if conn != nil {
 		reason = conn.settle()
 	}
-	if !conn.meteredUsage() && !usage.settle(ctx) {
+	if !conn.meteredUsage() && !at.usage.settle(ctx) {
 		modelusage.FromContext(ctx).MarkNotReported(cfg.name)
 	}
 	var missed error
-	if err == nil && gateway != nil {
-		missed = gateway.missed()
+	if err == nil && at.gateway != nil {
+		missed = at.gateway.missed()
 	}
 	if turn != nil {
 		masker := newStepMasker(ctx, runSecrets(ctx))
@@ -747,46 +799,36 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 		return out, conn.failed(err, reason)
 	}
 	if err != nil && e.sandbox != nil {
-		return out, e.signInHint(cfg, err)
+		return out, e.signInHint(cfg, signIn, err)
 	}
 	return out, err
 }
 
 // signInHint adds to err, the failure of an attempt in the sandbox of the
-// step, how to sign its CLI in, when the CLI said that it has no sign-in
-// and no key.
-func (e *harnessExecutor) signInHint(cfg providerConfig, err error) error {
+// step, how to give its CLI a sign-in or a key, when the CLI said that it
+// has neither. signIn is what the attempt got of the sign-in that Dagu
+// keeps.
+func (e *harnessExecutor) signInHint(cfg providerConfig, signIn sandboxstep.SignIn, err error) error {
 	if cfg.cli == nil || cfg.cli.Sandbox == nil || cfg.cli.Sandbox.NotSignedIn == "" || !strings.Contains(err.Error(), cfg.cli.Sandbox.NotSignedIn) {
 		return err
 	}
-	name, key := cfg.binaryName(), cfg.cli.Sandbox.KeyEnv
-	if shell := e.sandbox.SignInCommand(name); shell != "" {
-		return fmt.Errorf("%w\n%s has no sign-in and no key in the sandbox: sign it in with %q, or give the step its API key in %s, in env or secrets",
-			err, name, shell, key)
+	if hint := e.sandbox.NotSignedIn(cfg.cli, cfg.binaryName(), signIn); hint != "" {
+		return fmt.Errorf("%w\n%s", err, hint)
 	}
-	return fmt.Errorf("%w\n%s has no sign-in and no key in the sandbox: give the step its API key in %s, in env or secrets, or name the sandbox and sign %s in with \"dagu sandbox shell NAME -- %s\"",
-		err, name, key, name, name)
+	return err
 }
 
 // hostStart returns the start of the CLI of attempt at on the host, with
 // the variables and the files of its connection, usage receiver, gateway,
 // and chat turn, any of which can be nil.
-func (e *harnessExecutor) hostStart(ctx context.Context, cfg providerConfig, args []string, stdin []byte, stdout *os.File, stderr io.Writer,
-	at *cliAttempt, usage *usageReceiver, gateway *attemptGateway, turn *chatTurn,
+func (e *harnessExecutor) hostStart(ctx context.Context, cfg providerConfig, at *cliAttempt, args []string, stdin []byte,
+	stdout *os.File, stderr io.Writer, turn *chatTurn,
 ) (func() (stepprocess.Process, error), error) {
 	cmd, err := e.invocationCommand(ctx, cfg, args, stdin, stdout, stderr)
 	if err != nil {
 		return nil, err
 	}
-	if at.conn != nil {
-		cmd.Env = at.conn.environ(cmd.Env)
-	}
-	if usage != nil {
-		cmd.Env = usage.environ(cmd.Env)
-	}
-	if gateway != nil {
-		cmd.Env = agentcli.LoopbackNoProxy(append(cmd.Env, gateway.env...))
-	}
+	cmd.Env = at.environ(cmd.Env)
 	if cmd.Dir != "" {
 		if err := os.MkdirAll(cmd.Dir, workingDirMode); err != nil {
 			return nil, fmt.Errorf("harness: failed to create working directory: %w", err)
@@ -812,49 +854,74 @@ func startHost(ctx context.Context, cmd *exec.Cmd, turn *chatTurn) func() (stepp
 }
 
 // sandboxProgram returns the program by which the sandbox of the step runs
-// the CLI of an attempt (Spec 117, "Agents"). A stop ends the download of a
-// build of the CLI.
-func (e *harnessExecutor) sandboxProgram(ctx context.Context, cfg providerConfig) (string, error) {
-	var release *agentcli.Release
-	if cfg.cli != nil && cfg.cli.Sandbox != nil {
-		release = cfg.cli.Sandbox.Release
-	}
+// the CLI of an attempt in dir, as Sandbox.AgentCLI takes it (Spec 117,
+// "Agents"). A stop ends the download of a build of the CLI.
+func (e *harnessExecutor) sandboxProgram(ctx context.Context, cfg providerConfig, dir string) (string, error) {
 	var program string
 	err := e.gate.Do(ctx, func(ctx context.Context) (err error) {
-		program, err = e.sandbox.AgentCLI(ctx, cfg.binaryName(), release)
+		program, err = e.sandbox.AgentCLI(ctx, dir, cfg.binaryName())
 		return err
 	})
 	switch {
 	case errors.Is(err, stepprocess.ErrStoppedBeforeStart):
 		return "", err
 	case err != nil:
-		return "", fmt.Errorf("harness: %w", err)
+		return "", fmt.Errorf("%s: %w", e.errorPrefix(), err)
 	}
 	return program, nil
 }
 
-// sandboxCommand returns the command that runs program with args in the
-// sandbox of the step, in its working directory and with its variables. It
-// also sees, read-only, the files of the host that the prompt names. The
-// caller sets its standard output.
-func (e *harnessExecutor) sandboxCommand(ctx context.Context, program string, args []string, stdin []byte, stderr io.Writer) (*guest.Cmd, error) {
-	var files []owner.Share
-	for _, path := range e.promptFiles() {
-		files = append(files, owner.Share{Path: path, ReadOnly: true})
-	}
-	cmd, err := e.sandbox.Command(ctx, files, append([]string{program}, args...))
+// sandboxCLI is the command of the CLI of an attempt in the sandbox of the
+// step.
+type sandboxCLI struct {
+	// args are the program of the CLI in the sandbox and its arguments.
+	args []string
+	// env holds the variables of the command, and stdin its input, or nil.
+	env   []string
+	stdin []byte
+	// dir is the working directory of the command. Only a command in the
+	// working directory of the step sees the folders of the step.
+	dir string
+	// access is what the command reaches of the host, besides the
+	// conversation of its turn and the skills of the step. It holds the
+	// folders of the attempt from before the command is made, so not the
+	// private one of the conversation.
+	access client.Access
+	// links are the symbolic links that the command sees in the sandbox.
+	links  []guest.Link
+	stderr io.Writer
+}
+
+// sandboxCommand returns the command of cli, the CLI of an attempt with
+// files, for turn, which can be nil. The command gets the variables of cli
+// but those that turn refuses, and sees the conversation of turn and the
+// skills of the step. The caller sets its standard output.
+func (e *harnessExecutor) sandboxCommand(ctx context.Context, files *attemptFiles, cli sandboxCLI, turn *chatTurn) (*guest.Cmd, error) {
+	env := turn.environ(cli.env)
+	conversation, err := turn.placeInSandbox(ctx, env, cli.dir, files)
 	if err != nil {
-		return nil, fmt.Errorf("harness: %w", err)
+		return nil, err
 	}
-	cmd.Stderr = stderr
-	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
+	access := cli.access
+	access.Shares = append(access.Shares, conversation...)
+	if e.skillDir != "" {
+		access.Shares = append(access.Shares, client.Share{Path: sandboxSkillsDir, Source: e.skillDir})
+	}
+	cmd, err := e.sandbox.CommandIn(ctx, cli.dir, access, cli.args)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", e.errorPrefix(), err)
+	}
+	cmd.Env = env
+	cmd.Links = cli.links
+	cmd.Stderr = cli.stderr
+	if cli.stdin != nil {
+		cmd.Stdin = bytes.NewReader(cli.stdin)
 	}
 	return cmd, nil
 }
 
-// promptFiles returns the files of the host that the prompt of the step
-// names for the CLI to read: the output of the repeat check that failed,
+// promptFiles returns the files of the host that the prompt of a harness.run
+// step names for the CLI to read: the output of the repeat check that failed,
 // and the stdout log of the run that a person pushed back.
 func (e *harnessExecutor) promptFiles() []string {
 	var files []string
@@ -1276,7 +1343,12 @@ func sharedContainerHarnessEnv(userEnv map[string]string) []string {
 	return envs
 }
 
-func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, start func() (stepprocess.Process, error), stdout *os.File, tw *executor.TailWriter, turn *chatTurn) (*os.File, error) {
+// startAndWaitLocked starts the process of a CLI, waits for it to end, and
+// returns stdout, the spool that the process writes to, in the form of the
+// stdout of the step. turn is the turn of a conversation and view the live
+// view of the attempt, either of which can be nil. The caller holds e.mu,
+// which it releases.
+func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, start func() (stepprocess.Process, error), stdout *os.File, tw *executor.TailWriter, turn *chatTurn, view *liveView) (*os.File, error) {
 	process, err := start()
 	if err != nil {
 		e.exitCode = exitCodeFromError(err)
@@ -1287,6 +1359,7 @@ func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, start func() (
 	e.process = process
 	provisioning := e.skillCancel != nil
 	e.mu.Unlock()
+	view.follow(stdout)
 
 	waitDone := make(chan error, 1)
 	go func() {
@@ -1303,11 +1376,19 @@ func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, start func() (
 			_ = e.stop(req)
 		}
 		<-waitDone
+		view.end()
 		e.exitCode = 124
 		_ = cleanupStdoutSpool(stdout)
 		return nil, ctx.Err()
 	case err := <-waitDone:
+		view.end()
 		turn.exit(err, e.isStopRequested())
+		stdout, viewErr := view.reply(stdout)
+		if viewErr != nil {
+			e.exitCode = 1
+			_ = cleanupStdoutSpool(stdout)
+			return nil, errors.Join(err, viewErr)
+		}
 		if replyErr := turn.readReply(stdout, outputLimit(ctx)); replyErr != nil {
 			e.exitCode = 1
 			_ = cleanupStdoutSpool(stdout)
@@ -1441,17 +1522,11 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 }
 
 // sandboxAttempts readies the attempts of a sandboxed step, configs, to run
-// in its sandbox (Spec 117, "Agents"): each CLI gets the options with which
-// it works without asking. It fails for what runs on the host, which the
-// load of the DAG refuses.
+// in its sandbox (Spec 117, "Agents"): each CLI of harness.run gets the
+// options with which it works without asking. One of agent.run gets none,
+// since a sandbox does not change what the step grants it. It fails for
+// what runs on the host, which the load of the DAG refuses.
 func sandboxAttempts(step ir.Step, configs []providerConfig) error {
-	_, skills := step.ExecutorConfig.Config["skills"]
-	switch {
-	case step.AgentRun != nil:
-		return fmt.Errorf("step %q: %w", step.Name, executor.ErrNoSandbox)
-	case skills || len(step.HarnessSkills) > 0:
-		return errors.New("harness: skills cannot reach a sandbox")
-	}
 	for i := range configs {
 		cfg := &configs[i]
 		switch {
@@ -1459,7 +1534,7 @@ func sandboxAttempts(step ir.Step, configs []providerConfig) error {
 			return fmt.Errorf("harness: the ACP agent %q cannot run in a sandbox", cfg.name)
 		case cfg.mode.Required:
 			return errors.New("harness: managed OpenCode cannot run in a sandbox")
-		case cfg.cli != nil:
+		case cfg.cli != nil && step.AgentRun == nil:
 			cfg.flags = cfg.cli.Sandbox.UnattendedOptions(cfg.flags)
 		}
 	}
@@ -2037,6 +2112,14 @@ func formatProcessFailure(err error, stderrTail, stdoutTail string) error {
 	default:
 		return err
 	}
+}
+
+// isExitStatus reports whether err, the error of the end of a process on
+// the host or in a sandbox, tells how the process exited.
+func isExitStatus(err error) bool {
+	_, onHost := errors.AsType[*exec.ExitError](err)
+	_, inSandbox := errors.AsType[*guest.ExitError](err)
+	return onHost || inSandbox
 }
 
 func exitCodeFromError(err error) int {

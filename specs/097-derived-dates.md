@@ -1,14 +1,5 @@
 # Spec 097: Derived Dates
 
-## Status
-
-Implemented. Loading, validation, resolution for runs,
-`${dates.NAME}`, `params[].eval` that reads dates, and the default slot are
-implemented; conformance covers them through `dagu validate`, `dagu start`,
-sub-DAG runs, `parallel`, and `dagu retry`, and the previews through
-`dagu dry`, `dagu calendar fires`, and `dagu start`; the API previews and the
-UI's previews are covered by API and UI tests.
-
 ## Scope
 
 This spec defines the top-level `dates` key: dates a run derives from its
@@ -212,9 +203,13 @@ A slot's dates can be read before a run exists, and after it records them:
 
 `${dates.NAME}` is a Dagu-owned reference in the `dates` namespace of
 [Spec 003](003-value-resolution.md). It resolves wherever `${params.NAME}`
-does, except in the fields that resolve while the DAG loads, before a run's
-dates exist: `consts` and the map form of `worker_selector`. There the
-reference is preserved.
+does, except in fields that resolve before a run's dates exist:
+
+- In `consts` and the map form of `worker_selector`, the reference stays as
+  written.
+- In `queue`, it is an error, and the run does not start.
+
+What the reference inserts depends on the entry:
 
 - A single entry inserts its formatted text.
 - A list inserts a JSON array of its values, such as

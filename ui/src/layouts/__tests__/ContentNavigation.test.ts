@@ -143,10 +143,7 @@ describe('getBreadcrumbItems', () => {
       getBreadcrumbItems(
         '/sandboxes/dev',
         undefined,
-        '?remoteNode=edge&namespace=team',
-        false,
-        true,
-        true
+        '?remoteNode=edge&namespace=team'
       )
     ).toEqual([
       { label: 'Home', to: '/home' },

@@ -20,6 +20,10 @@ type options struct {
 	// in variable values from being interpreted when the script executes.
 	DeferShellVars bool
 
+	// TrackDeferredReads records a masked read for a variable that
+	// DeferShellVars leaves to the shell.
+	TrackDeferredReads bool
+
 	// QuotedRefStyle selects the escape used to re-quote a resolved "${ref}"
 	// value inside a double-quoted span so embedded quotes stay literal for
 	// the command interpreter that parses the result.
@@ -102,12 +106,6 @@ func withoutSubstitute() option {
 	}
 }
 
-func withoutShellCommandSubstitution() option {
-	return func(opts *options) {
-		opts.SubstituteShellCommand = false
-	}
-}
-
 func withShellCommandSubstitution() option {
 	return func(opts *options) {
 		opts.SubstituteShellCommand = true
@@ -168,5 +166,13 @@ func onlyReplaceVars() option {
 		opts.ExpandEnv = false
 		opts.Substitute = false
 		opts.DeferShellVars = true
+	}
+}
+
+// withDeferredReadTracking makes a masked variable that is left to the shell
+// count as a masked read.
+func withDeferredReadTracking() option {
+	return func(opts *options) {
+		opts.TrackDeferredReads = true
 	}
 }

@@ -85,8 +85,8 @@ func NewPlan(steps ...ir.Step) (*Plan, error) {
 
 // RetryPlanOptions configures a default retry plan.
 type RetryPlanOptions struct {
-	// Resume preserves partially succeeded nodes for a checkpoint resume.
-	// Explicit retries leave this false and rerun partial work.
+	// Resume continues a run that waited. It keeps every step that has ended,
+	// however it ended. A retry leaves this false.
 	Resume bool
 }
 
@@ -162,9 +162,15 @@ type StepRetryPlanOptions struct {
 	// IncludeDownstream resets the selected step and every reachable descendant.
 	// Unrelated branches keep their existing status.
 	IncludeDownstream bool
-	// BypassPreconditions marks reset nodes to skip step precondition
-	// evaluation when they execute.
+	// IncludeBlocked resets the same descendants, for a step whose result none of
+	// them used.
+	IncludeBlocked bool
+	// BypassPreconditions skips the step preconditions of the selected step, and
+	// with IncludeDownstream those of the descendants.
 	BypassPreconditions bool
+	// ContinuesCall goes on with the execution of the selected step that waits on
+	// a child run. A step that repeats stays at that execution.
+	ContinuesCall bool
 }
 
 // CreateStepRetryPlan creates a new execution plan for retrying a specific step.
@@ -207,17 +213,25 @@ func CreateStepRetryPlanWithOptions(dag *ir.DAG, nodes []*Node, stepName string,
 	if err != nil {
 		return nil, err
 	}
-	resetStepRetryNode(targetNode, template, targetNode.State().Status == ir.NodeRetrying)
+	waited := targetNode.State()
+	resetStepRetryNode(targetNode, template, waited.Status == ir.NodeRetrying)
+	if opts.ContinuesCall {
+		// The execution was counted when it began to wait.
+		targetNode.setDoneCount(max(waited.DoneCount-1, 0))
+		targetNode.SetRepeated(waited.Repeated)
+	}
+	// Whoever retries this very step wants it to run.
+	targetNode.setHold(nil)
 	if opts.BypassPreconditions {
 		targetNode.SetBypassPreconditions(true)
 	}
 	p.retrySelection = map[int]struct{}{targetNode.id: {}}
 
-	if opts.IncludeDownstream {
+	if opts.IncludeDownstream || opts.IncludeBlocked {
 		p.stepRetry = &stepRetrySelection{
 			targetID:            targetNode.id,
 			resetIDs:            p.retrySelection,
-			bypassPreconditions: opts.BypassPreconditions,
+			bypassPreconditions: opts.BypassPreconditions && opts.IncludeDownstream,
 			steps:               steps,
 		}
 		p.expandStepRetrySelection()
@@ -330,6 +344,14 @@ func (p *Plan) markSkippedSidePrerequisites(resetIDs map[int]struct{}) {
 func (p *Plan) IsAgent() bool {
 	_, ok := p.nodeByName[ir.AgentStepName]
 	return ok
+}
+
+// CanStart reports whether a step of a stopped run can start.
+func (p *Plan) CanStart(ctx context.Context) bool {
+	return !p.IsAgent() && slices.ContainsFunc(p.nodes, func(node *Node) bool {
+		// The stored run does not tell which steps build the inputs of a step.
+		return p.runGraph(ctx).state[node.id].ready && len(node.Step().Inputs) == 0
+	})
 }
 
 // addNode adds a node to the plan structures.
@@ -494,13 +516,9 @@ func (p *Plan) isCyclic() bool {
 	return processedCount != len(p.nodes)
 }
 
-// setupRetry resets retryable nodes and their dependents. Checkpoint resumes
-// preserve partially succeeded nodes so completed manual gates stay complete.
+// setupRetry resets the nodes to run again, which reruns tells, and their
+// dependents.
 func (p *Plan) setupRetry(ctx context.Context, steps map[string]ir.Step, opts RetryPlanOptions) error {
-	// Identify nodes that need to be retried, including partial nodes for an
-	// explicit retry but excluding them for a checkpoint resume. A run is
-	// retried only after it stopped, so a node it records as running did not
-	// finish: its process died before the run's status was repaired.
 	toRetry := make(map[int]bool)
 	nodeStatus := make(map[int]ir.NodeStatus)
 
@@ -519,15 +537,7 @@ func (p *Plan) setupRetry(ctx context.Context, steps map[string]ir.Step, opts Re
 	for len(frontier) > 0 {
 		var next []int
 		for _, u := range frontier {
-			shouldRetry := toRetry[u] ||
-				nodeStatus[u] == ir.NodeFailed ||
-				(nodeStatus[u] == ir.NodePartiallySucceeded && !opts.Resume) ||
-				nodeStatus[u] == ir.NodeRetrying ||
-				nodeStatus[u] == ir.NodeRunning ||
-				nodeStatus[u] == ir.NodeAborted ||
-				nodeStatus[u] == ir.NodeRejected
-
-			if shouldRetry {
+			if toRetry[u] || opts.reruns(nodeStatus[u]) {
 				node := p.nodeByID[u]
 				logger.Debug(ctx, "Clearing node state",
 					tag.Step(node.Name()),
@@ -551,6 +561,19 @@ func (p *Plan) setupRetry(ctx context.Context, steps map[string]ir.Step, opts Re
 	}
 
 	return nil
+}
+
+// reruns reports whether a step that the stopped run left with status runs again.
+func (o RetryPlanOptions) reruns(status ir.NodeStatus) bool {
+	switch status {
+	case ir.NodeRunning, ir.NodeRetrying:
+		// It did not finish: its process died before the run's status was repaired.
+		return true
+	case ir.NodeFailed, ir.NodePartiallySucceeded, ir.NodeAborted, ir.NodeRejected:
+		return !o.Resume
+	case ir.NodeNotStarted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodeWaiting, ir.NodeOnHold:
+	}
+	return false
 }
 
 func clearNodeForRetry(node *Node, step ir.Step) {
@@ -641,6 +664,7 @@ func (p *Plan) runGraph(ctx context.Context) *runGraph {
 	}
 	steps := make(map[int]graphStep, len(p.nodes))
 	state := make(map[int]stepState, len(p.nodes))
+	var held []int
 	for _, node := range p.nodes {
 		steps[node.id] = graphStep{
 			name:              node.Name(),
@@ -649,17 +673,35 @@ func (p *Plan) runGraph(ctx context.Context) *runGraph {
 			router:            node.Step().Router,
 			continueOnSkipped: node.ContinueOn().Skipped,
 		}
-		if s := node.State(); s.Status != ir.NodeNotStarted {
+		s := node.State()
+		if s.Hold != nil {
+			held = append(held, node.id)
+		}
+		// A step on hold has not started.
+		if s.Status != ir.NodeNotStarted && s.Status != ir.NodeOnHold {
 			kept := s.StartedAt.IsZero() && (s.Status == ir.NodeAborted || s.Status == ir.NodeSkipped)
 			state[node.id] = stepState{started: !kept, kept: kept, outcome: nodeOutcome(ctx, node), notRoutedBy: s.NotRoutedBy}
 		}
 	}
 	p.graph = newRunGraph(steps, state)
+	for _, id := range held {
+		p.graph.hold(id, true)
+	}
 	return p.graph
 }
 
+// hold puts a step that has not started on hold, or releases it when hold is nil.
+func (p *Plan) hold(ctx context.Context, node *Node, hold *ir.StepHold) {
+	graph := p.runGraph(ctx)
+	graph.hold(node.id, hold != nil)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	node.setHold(hold)
+	node.showBlocked(graph.state[node.id])
+}
+
 // showBlocked shows the given steps that the graph blocks as aborted or skipped,
-// all at once to a reader of the plan.
+// and those that it holds as on hold, all at once to a reader of the plan.
 func (p *Plan) showBlocked(ids []int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -735,7 +777,7 @@ func (p *Plan) isCancelRequested() bool {
 type PlanNodeStates struct {
 	HasRunning    bool
 	HasRetrying   bool
-	HasWaiting    bool
+	HasWaiting    bool // a step waits for a person or is on hold
 	HasNotStarted bool
 	HasRejected   bool
 	HasFailed     bool
@@ -759,7 +801,7 @@ func (p *Plan) NodeStates() PlanNodeStates {
 			states.HasRunning = true
 		case ir.NodeRetrying:
 			states.HasRetrying = true
-		case ir.NodeWaiting:
+		case ir.NodeWaiting, ir.NodeOnHold:
 			states.HasWaiting = true
 		case ir.NodeNotStarted:
 			states.HasNotStarted = true
@@ -776,13 +818,13 @@ func (p *Plan) NodeStates() PlanNodeStates {
 	return states
 }
 
-// StepNames returns the names of the steps with the given status.
-func (p *Plan) StepNames(status ir.NodeStatus) []string {
+// StepNames returns the names of the steps with one of the given statuses.
+func (p *Plan) StepNames(statuses ...ir.NodeStatus) []string {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	var names []string
 	for _, node := range p.nodes {
-		if node.State().Status == status {
+		if slices.Contains(statuses, node.State().Status) {
 			names = append(names, node.Name())
 		}
 	}
@@ -848,10 +890,10 @@ func (p *Plan) NodeData() []NodeData {
 	var ret []NodeData
 	for i, node := range p.nodes {
 		ret = append(ret, node.NodeData())
-		if node.retryPending {
+		if node.retryOf != ir.NodeNotStarted {
 			// Queueing and reserving a slot are in-memory scheduling
 			// decisions. Crash repair must see the last execution.
-			ret[i].State.Status = ir.NodeFailed
+			ret[i].State.Status = node.retryOf
 			ret[i].State.RetryQueued = true
 		}
 	}

@@ -6,11 +6,9 @@ package coordinator
 import (
 	"bytes"
 	"context"
-	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
@@ -55,7 +54,8 @@ type Client interface {
 
 	// GetWorkers retrieves the list of workers from the coordinator. When
 	// some coordinators answer and others fail, it returns their workers
-	// with an error that wraps ErrPartialWorkers.
+	// with an error that wraps ErrPartialWorkers. It fails with
+	// ErrNoCoordinators while no coordinator runs.
 	GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerInfo, error)
 
 	// Heartbeat sends a heartbeat to the coordinator and returns the response
@@ -81,6 +81,14 @@ type Client interface {
 	// WatchScreens calls show with the screens of workers, one call at a
 	// time, until ctx ends or no coordinator is left to send them.
 	WatchScreens(ctx context.Context, req *coordinatorv1.WatchScreensRequest, show func(*coordinatorv1.ScreenFrame) error) error
+
+	// CallSandbox makes a call of the server to the named sandboxes of the
+	// host of a worker, and returns its stream once the worker took it.
+	CallSandbox(ctx context.Context, call *coordinatorv1.SandboxCall) (coordinatorv1.CoordinatorService_CallSandboxClient, error)
+
+	// AnswerSandboxTo opens the stream of the worker to the coordinator
+	// that holds the call of ticket.
+	AnswerSandboxTo(ctx context.Context, ticket *coordinatorv1.SandboxTicket) (coordinatorv1.CoordinatorService_AnswerSandboxClient, error)
 
 	// StreamLogs returns a log streaming client for sending logs to the coordinator
 	StreamLogs(ctx context.Context) (coordinatorv1.CoordinatorService_StreamLogsClient, error)
@@ -280,7 +288,9 @@ func (cli *clientImpl) Dispatch(ctx context.Context, req dispatch.DispatchReques
 	if protoTask.AttemptId == "" {
 		// The coordinator recognizes a retry of this call by its attempt ID,
 		// so a retry after a lost reply does not admit the run twice.
-		protoTask.AttemptId = newDispatchAttemptID()
+		if protoTask.AttemptId, err = dagrun.NewAttemptID(); err != nil {
+			return err
+		}
 	}
 
 	logger.Info(ctx, "Client dispatching task",
@@ -419,14 +429,6 @@ func contextUntilAttemptStop(ctx context.Context) (context.Context, context.Canc
 		}()
 	}
 	return child, cancel
-}
-
-// newDispatchAttemptID returns a random 48-bit attempt ID, so a new attempt
-// does not take the ID of an earlier attempt of the run.
-func newDispatchAttemptID() string {
-	b := make([]byte, 6)
-	_, _ = cryptorand.Read(b) // Read never returns an error.
-	return hex.EncodeToString(b)
 }
 
 func (cli *clientImpl) prepareTaskWorkspace(ctx context.Context, task *dispatch.DispatchTask) error {
@@ -593,8 +595,9 @@ func (cli *clientImpl) attemptCall(ctx context.Context, members []serviceregistr
 		cancelProbe()
 		if err != nil {
 			lastErr = err
-			// A check the stop cut off says nothing about the coordinator.
-			if attemptsStopped(ctx) {
+			// A check that its caller canceled, or that the stop cut off,
+			// says nothing about the coordinator.
+			if errors.Is(ctx.Err(), context.Canceled) || attemptsStopped(ctx) {
 				continue
 			}
 			logger.Warn(ctx, "Failed to check coordinator health",
@@ -615,6 +618,11 @@ func (cli *clientImpl) attemptCall(ctx context.Context, members []serviceregistr
 
 		// Create request
 		if err := callback(ctx, member, client); err != nil {
+			// A call that its caller canceled says nothing about the
+			// coordinator.
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return err
+			}
 			logger.Debug(ctx, "Failed to dispatch to coordinator",
 				slog.String("coordinator-id", member.ID),
 				tag.Host(member.Host),
@@ -1247,15 +1255,20 @@ func (cli *clientImpl) recordSuccess(ctx context.Context) {
 	}
 }
 
+// ErrNoCoordinators is the error of a call while the service registry
+// holds no coordinator, as when none runs.
+var ErrNoCoordinators = errors.New("no coordinators available")
+
 // getCoordinatorMembers discovers available coordinators from the service registry.
-// Returns an error if discovery fails or no coordinators are available.
+// Returns an error if discovery fails, and ErrNoCoordinators if no coordinators
+// are available.
 func (cli *clientImpl) getCoordinatorMembers(ctx context.Context) ([]serviceregistry.HostInfo, error) {
 	members, err := cli.registry.GetServiceMembers(ctx, serviceregistry.ServiceNameCoordinator)
 	if err != nil {
 		return nil, fmt.Errorf("failed to discover coordinators: %w", err)
 	}
 	if len(members) == 0 {
-		return nil, fmt.Errorf("no coordinators available")
+		return nil, ErrNoCoordinators
 	}
 	return sortCoordinatorMembers(members), nil
 }
@@ -1441,6 +1454,9 @@ func fillWorkerMetadata(worker, other *coordinatorv1.WorkerInfo) {
 	}
 	if worker.Environment == coordinatorv1.HostEnvironment_HOST_ENVIRONMENT_UNSPECIFIED {
 		worker.Environment = other.Environment
+	}
+	if worker.SandboxHost == nil {
+		worker.SandboxHost = other.SandboxHost
 	}
 	// Only a coordinator that serves namespaces reports it.
 	worker.DefaultNamespaceOnly = worker.DefaultNamespaceOnly || other.DefaultNamespaceOnly
@@ -1818,6 +1834,75 @@ func (cli *clientImpl) readDAGRunStatus(ctx context.Context, scope dispatch.Name
 		result.Status = status
 	}
 	return result, nil
+}
+
+// ringTimeout is how long one coordinator has to answer a ring, so that one that is
+// down does not hold up the sender of a command.
+const ringTimeout = 2 * time.Second
+
+// RingRun tells the coordinators of c that the control log of run, a DAG-run on a
+// worker, holds a command with the operation op. The worker gets it with its next run
+// heartbeat. The error is dagrun.ErrCommandUnsupported when the worker or its
+// coordinator takes no such command.
+func RingRun(ctx context.Context, c Client, run *ir.DAGRunStatus, op string) error {
+	var scope dispatch.NamespaceScope
+	if scoped, ok := c.(*namespaceClient); ok {
+		c, scope = scoped.Client, scoped.scope
+	}
+	cli, ok := c.(*clientImpl)
+	if !ok {
+		return dagrun.ErrCommandUnsupported
+	}
+	return cli.ringRun(ctx, scope, run, op)
+}
+
+func (cli *clientImpl) ringRun(ctx context.Context, scope dispatch.NamespaceScope, run *ir.DAGRunStatus, op string) error {
+	members, err := cli.getCoordinatorMembers(ctx)
+	if err != nil {
+		return err
+	}
+	if members, err = cli.namespaceMembers(members, scope); err != nil {
+		return err
+	}
+	req := &coordinatorv1.GetDAGRunStatusRequest{
+		DagName: run.Name, DagRunId: run.DAGRunID, Namespace: convert.NamespaceScopeToProto(scope), CommandOp: op,
+	}
+	if isSubDAGStatus(run) {
+		req.RootDagRunName, req.RootDagRunId = run.Root.Name, run.Root.ID
+	}
+	// Each coordinator can be the one that gets the heartbeats of the run.
+	var failure error
+	var taken, refused bool
+	for _, member := range members {
+		callCtx, cancel := context.WithTimeout(ctx, ringTimeout)
+		var resp *coordinatorv1.GetDAGRunStatusResponse
+		err := cli.callMember(callCtx, member, func(ctx context.Context, client *client) (err error) {
+			resp, err = client.client.GetDAGRunStatus(ctx, req)
+			return err
+		})
+		cancel()
+		if err != nil {
+			failure = moreTelling(failure, err)
+			continue
+		}
+		switch resp.GetCommandSupport() {
+		case coordinatorv1.CommandSupport_COMMAND_SUPPORT_TAKEN:
+			taken = true
+		case coordinatorv1.CommandSupport_COMMAND_SUPPORT_UNKNOWN:
+		case coordinatorv1.CommandSupport_COMMAND_SUPPORT_UNSPECIFIED, coordinatorv1.CommandSupport_COMMAND_SUPPORT_NOT_TAKEN:
+			refused = true
+		}
+	}
+	switch {
+	case taken:
+		return nil
+	case failure != nil:
+		// The one that did not answer may have passed the command on already.
+		return fmt.Errorf("ring the DAG-run: %w", failure)
+	case refused:
+		return dagrun.ErrCommandUnsupported
+	}
+	return nil
 }
 
 // GetDAG retrieves a DAG definition (raw YAML spec) from the coordinator's DAG store.

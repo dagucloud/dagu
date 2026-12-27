@@ -83,15 +83,16 @@ func (s *heldStream) serve(w http.ResponseWriter, _ *http.Request) {
 	}
 }
 
-// expectAnswer fails unless answer.txt, the stdout of the fake claude, is
-// want, the whole answer of the provider as the CLI read it, once.
+// expectAnswer fails unless answer.txt, the stdout of the step, is want, the
+// whole answer of the provider as the CLI read it, once. want ends with a line
+// end, so the reply gets none more.
 func expectAnswer(t *testing.T, dagu *harness.Runner, want string) {
 	t.Helper()
 	data, err := fileutil.ReadFile(dagu.ProjectPath("answer.txt"))
 	require.NoError(t, err)
 	// A plain comparison keeps a failure from printing megabytes of diff.
-	require.True(t, string(data) == want+"\n",
-		"answer.txt holds %d bytes, not the %d bytes of the answer in order", len(data), len(want)+1)
+	require.True(t, string(data) == want,
+		"answer.txt holds %d bytes, not the %d bytes of the answer in order", len(data), len(want))
 }
 
 // With allowed_models, a body that repeats the top-level key model, or has a

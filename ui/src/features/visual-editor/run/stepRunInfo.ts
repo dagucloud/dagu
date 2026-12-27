@@ -4,6 +4,7 @@
 import type { components } from '@/api/v1/schema';
 import { NodeStatus, Status } from '@/api/v1/schema';
 import { isUnsetTime } from '@/lib/dagRunTiming';
+import { isUnstartedNodeStatus } from '@/lib/status-utils';
 
 type Node = components['schemas']['Node'];
 type DAGRunDetails = components['schemas']['DAGRunDetails'];
@@ -64,7 +65,7 @@ export function stepParticipation(
   if (!node) return 'absent';
   if (reused && node.status === NodeStatus.Skipped) return 'reused';
   if (
-    node.status === NodeStatus.NotStarted ||
+    isUnstartedNodeStatus(node.status) ||
     node.status === NodeStatus.Skipped
   ) {
     return 'notRun';

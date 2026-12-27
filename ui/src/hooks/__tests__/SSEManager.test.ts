@@ -99,6 +99,10 @@ describe('endpointToTopic', () => {
         '/events/dag-runs/mydag/run-1/logs/steps/build',
         'steplog:mydag/run-1/build',
       ],
+      [
+        '/events/dag-runs/mydag/run-1/logs/steps/build?stream=stderr',
+        'steperrorlog:mydag/run-1/build',
+      ],
       ['/events/queues?status=active&page=3', 'queues:page=3&status=active'],
       ['/events/queues/default/items', 'queueitems:default'],
       ['/events/backfills/bf123456', 'backfill:bf123456'],

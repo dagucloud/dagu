@@ -25,6 +25,7 @@ const runExecutingNotice =
   'This DAG-run is queued or running. Open tasks become editable once it is waiting.';
 const postMock = vi.hoisted(() => vi.fn());
 const artifactPreviewMock = vi.hoisted(() => vi.fn());
+const showErrorMock = vi.hoisted(() => vi.fn());
 
 vi.mock('@/hooks/api', () => ({
   useClient: vi.fn(),
@@ -32,6 +33,10 @@ vi.mock('@/hooks/api', () => ({
 
 vi.mock('@/contexts/AuthContext', () => ({
   useCanExecute: vi.fn(),
+}));
+
+vi.mock('@/components/ui/error-modal', () => ({
+  useErrorModal: () => ({ showError: showErrorMock }),
 }));
 
 vi.mock('@/contexts/RemoteNodeContext', () => ({
@@ -268,7 +273,7 @@ describe('HumanTasksTab', () => {
               dagRunId: 'run-1',
               stepId: 'review',
             },
-            query: { remoteNode: 'worker-a' },
+            query: { remoteNode: 'worker-a', expectedIteration: 0 },
           },
           body: {},
         }
@@ -412,11 +417,8 @@ describe('HumanTasksTab', () => {
   });
 
   // Completing another task can resume the run while this one stays open. The
-  // draft stays on screen, read-only, until the run is waiting again.
-  it.each([
-    { name: 'queued', status: Status.Queued },
-    { name: 'running', status: Status.Running },
-  ])('keeps a read-only draft while the run is $name', async ({ status }) => {
+  // draft stays on screen, read-only, until the run takes a completion again.
+  it('keeps a read-only draft while the run is queued', async () => {
     const waitingRun = humanTaskRun({
       type: 'object',
       properties: {
@@ -433,7 +435,10 @@ describe('HumanTasksTab', () => {
     });
 
     rerender(
-      <HumanTasksTab dagRun={{ ...waitingRun, status }} onChanged={vi.fn()} />
+      <HumanTasksTab
+        dagRun={{ ...waitingRun, status: Status.Queued }}
+        onChanged={vi.fn()}
+      />
     );
     expect(screen.getByLabelText(/Replica count/)).toBeDisabled();
     expect(
@@ -453,7 +458,7 @@ describe('HumanTasksTab', () => {
     );
   });
 
-  it('disables completing a task without a form while the run is running', () => {
+  it('completes a task while the run is running', () => {
     render(
       <HumanTasksTab
         dagRun={{ ...humanTaskRun(), status: Status.Running }}
@@ -461,33 +466,31 @@ describe('HumanTasksTab', () => {
       />
     );
 
-    expect(
-      screen.getByRole('button', { name: 'Complete task' })
-    ).toBeDisabled();
+    expect(screen.queryByText(runExecutingNotice)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Complete task' })).toBeEnabled();
   });
 
-  // A completion that raced another task's resume is rejected; the stale
-  // error must not linger once the task is editable again.
-  it('clears a rejected completion once the run is waiting again', async () => {
+  // Someone pushed the task back: the refresh replaces the card with that of the
+  // next review, and the person still learns why the completion failed.
+  it('reports a refused completion of a task that has moved on', async () => {
+    const message =
+      'human task step "review" is at push-back iteration 1, not 0';
     postMock.mockResolvedValueOnce({
-      error: { message: 'DAG-run deploy is not waiting (status: queued)' },
+      error: { message },
+      response: { status: 409 },
     });
-    const waitingRun = humanTaskRun();
-    const { rerender } = render(
-      <HumanTasksTab dagRun={waitingRun} onChanged={vi.fn()} />
-    );
+    const onChanged = vi.fn();
+    render(<HumanTasksTab dagRun={humanTaskRun()} onChanged={onChanged} />);
+
     fireEvent.click(screen.getByRole('button', { name: 'Complete task' }));
-    expect(await screen.findByText(/is not waiting/)).toBeVisible();
 
-    rerender(
-      <HumanTasksTab
-        dagRun={{ ...waitingRun, status: Status.Running }}
-        onChanged={vi.fn()}
-      />
+    await waitFor(() =>
+      expect(showErrorMock).toHaveBeenCalledExactlyOnceWith(
+        'Failed to complete the human task.',
+        message
+      )
     );
-    rerender(<HumanTasksTab dagRun={waitingRun} onChanged={vi.fn()} />);
-
-    expect(screen.queryByText(/is not waiting/)).not.toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalledOnce();
   });
 
   it('disables mutations without namespace execute permission', () => {
@@ -732,9 +735,8 @@ describe('HumanTasksTab push-back', () => {
 
   it('shows a rejected push-back and keeps the feedback', async () => {
     postMock.mockResolvedValueOnce({
-      error: {
-        message: 'human task step "review" is at push-back iteration 1, not 0',
-      },
+      error: { message: 'feedback exceeds the maximum size' },
+      response: { status: 400 },
     });
     render(<HumanTasksTab dagRun={pushBackRun()} onChanged={vi.fn()} />);
 
@@ -744,9 +746,7 @@ describe('HumanTasksTab push-back', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Request changes' }));
 
-    expect(
-      await screen.findByText(/is at push-back iteration 1, not 0/)
-    ).toBeVisible();
+    expect(await screen.findByText(/exceeds the maximum size/)).toBeVisible();
     expect(screen.getByLabelText(/Feedback/)).toHaveValue('Add tests');
   });
 
@@ -798,9 +798,9 @@ describe('HumanTasksTab push-back', () => {
       status: Status.Waiting,
     },
     {
-      name: 'while the run is running',
+      name: 'while the run is queued',
       canExecute: true,
-      status: Status.Running,
+      status: Status.Queued,
     },
   ])('disables push-back $name', ({ canExecute, status }) => {
     vi.mocked(useCanExecute).mockReturnValue(canExecute);
@@ -855,10 +855,10 @@ describe('HumanTasksTab output without a step filter', () => {
     ).toHaveLength(2);
   });
 
-  it('renders the running notice', () => {
+  it('renders the notice of a queued run', () => {
     render(
       <HumanTasksTab
-        dagRun={{ ...humanTaskRun(), status: Status.Running }}
+        dagRun={{ ...humanTaskRun(), status: Status.Queued }}
         onChanged={vi.fn()}
       />
     );
@@ -918,7 +918,7 @@ describe('HumanTasksTab step filter', () => {
         {
           params: {
             path: { name: 'deploy', dagRunId: 'run-1', stepId: 'signoff' },
-            query: { remoteNode: 'worker-a' },
+            query: { remoteNode: 'worker-a', expectedIteration: 0 },
           },
           body: {},
         }

@@ -1,376 +1,205 @@
-# Spec: Step Run Command
+# Spec 014: Step Run Command
 
-## Status
+A step runs a command when its `run` has one line of text, and several commands when `run` is a list. Dagu gives each
+command to a shell, such as `bash`. This spec defines how that works, and when a failure inside a command fails the
+step.
 
-Implemented. This spec defines command-form `run` behavior.
+```yaml
+working_dir: /srv/shop
+steps:
+  - id: collect
+    run: ls orders/*.csv | sort > orders.txt
+  - id: check
+    depends: collect
+    run:
+      - ./check-orders.sh orders.txt
+      - ./count-orders.sh orders.txt
+```
+
+- `collect` runs one command. The shell finds the files, connects `ls` with `sort`, and writes `orders.txt`.
+- `check` runs two commands, one after the other. When the first one fails, the second one does not start, and the step
+  fails.
 
 ## Scope
 
-This spec defines command-form `run`.
-
-Command form is:
-
-- A single-line string `run`.
-- Each non-empty entry in array-form `run`.
-
-Shared `run` behavior is defined by [Spec 013: Step Run](013-step-run.md).
-Script-form `run` is defined by [Spec 015: Step Run Script](015-step-run-script.md).
-
-This spec does not define:
-
-- Multi-line string `run`.
-- Direct argv execution through `action: exec`.
-- Non-local executor behavior.
-
-## Goal
-
-Workflow authors can run shell command text with predictable shell handoff,
-shell-specific behavior, and sequential behavior for array-form `run`.
-
-## Behavior
-
-### Command Text
-
-- Command-form `run` is shell command text.
-
-- Command-form `run` must not contain line breaks.
-
-- Dagu resolves Dagu-owned references before the command starts.
-
-- Value resolution must not reclassify command form as script form.
-
-- If resolved command-form text contains a line break, the step fails before the selected shell starts.
-
-- Dagu treats the resolved command text as the command payload for the selected
-  shell.
-
-- Shell-specific rules below define how Dagu gives that payload to the selected
-  shell's command-string carrier.
-
-- Dagu must not split command-form `run` into a user-authored argv list.
-
-- Any command parsing, normalization, or display metadata produced by Dagu must not change the resolved command text payload.
-
-- Shell syntax in the command text is owned by the selected shell.
-
-- Dagu starts the selected shell with the step process working directory.
-
-- Relative paths in command text are interpreted by the selected shell or operating system from that working directory.
-
-- Bare command-name lookup is owned by the selected shell or operating system.
-
-- Dagu must not add the step process working directory to command lookup rules.
-
-### Shell Operators
-
-- Command-form `run` is passed to the selected shell as one command string, so shell operators inside the command text remain inside that shell invocation.
-
-- Dagu accepts shell operator text in command-form `run`, including pipes (`|`), redirects (`>`, `>>`, `<`, `2>`), command chaining (`&&`, `||`, `;`), background execution (`&`), grouping syntax, and shell-specific control syntax.
-
-- The selected shell defines which operator forms are valid. For example, `sh`, Bash, PowerShell, and `cmd` do not share one operator grammar.
-
-- Dagu must not split command-form `run` at shell operators.
-
-- Dagu must not convert shell command chaining inside one command-form entry into array-form `run` entries.
-
-- Array-form sequencing is Dagu-owned; shell operators inside an array-form entry are shell-owned for that entry.
-
-- Dagu determines command-form success or failure from the selected shell
-  process result, not from individual shell operators inside the command text.
-
-- Pipeline, list, conditional, grouping, and subshell exit behavior is owned by
-  the selected shell and its configured options.
-
-- Background execution syntax is owned by the selected shell.
-
-- Dagu determines the command-form result from the selected shell process, not
-  from detached background work that outlives that shell process.
-
-- A command that starts background work must wait for that work itself when the
-  step result should include that work.
-
-- A command must also wait for background work when stdout, stderr,
-  `DAGU_OUTPUT_FILE` records, artifacts, or filesystem side effects from that
-  work must be included deterministically in the step attempt.
-
-- A workflow must not rely on detached background work that outlives the selected
-  shell process to contribute deterministic stdout, stderr, `DAGU_OUTPUT_FILE`
-  records, artifacts, or side effects.
-
-### Array Form
-
-- Array-form `run` is an ordered list of command-form entries.
-
-- Each non-empty array entry runs as one command-form invocation.
-
-- Array-form entries must not contain line breaks.
-
-- If a resolved array-form entry contains a line break, the step fails before the selected shell starts.
-
-- Entries run sequentially.
-
-- Each started entry uses its own selected-shell invocation.
-
-- Shell process state does not carry from one array entry to the next.
-
-- State created outside the shell process, such as files written in the working
-  directory, may be observed by later entries according to the operating system
-  and selected shell behavior.
-
-- Each entry starts with the same step process working directory selected for
-  the step, unless external state changes make that directory unusable before a
-  later entry starts.
-
-- Each entry receives the step attempt environment assembled before command
-  execution starts.
-
-- Environment changes made inside one entry do not change the environment Dagu
-  supplies to later entries.
-
-- A workflow that needs shared shell state across multiple lines must use
-  script-form `run`.
-
-- Dagu captures stdout and stderr from started entries as the step attempt's
-  stdout and stderr streams in entry order.
-
-- A runtime feature that consumes captured stdout or stderr for the step attempt
-  observes the aggregate captured stream from all started entries.
-
-- The aggregate captured stream is deterministic only for work completed before
-  each entry's selected shell process exits.
-
-- All entries in one step attempt share the same `DAGU_OUTPUT_FILE` for that
-  attempt.
-
-- Dagu parses `DAGU_OUTPUT_FILE` only after all array entries complete
-  successfully.
-
-- `DAGU_OUTPUT_FILE` records are deterministic only for records written before
-  the selected shell process for the final successful entry exits.
-
-- If any array entry fails, aborts, or times out, the step attempt publishes no
-  outputs from `DAGU_OUTPUT_FILE`.
-
-- Execution stops at the first failed entry.
-
-- Later entries must not start after an earlier entry fails.
-
-- The step attempt result is the first failed entry result, or success when every
-  non-empty entry succeeds.
-
-### Diagnostics And Secrecy
-
-- Dagu-generated diagnostics in normal step errors, run logs, status records,
-  history records, workflow events, and DAG-run detail responses must not expose
-  secret-backed values inserted into resolved command text by Dagu value
-  resolution.
-
-- Dagu-generated diagnostics may include authored command text, command text
-  with secret-backed values masked, or a summarized command description.
-
-- An explicit inspection or debug surface may show resolved command text only
-  when workflow authors opt in to that surface.
-
-- Any explicit inspection or debug surface that shows resolved command text must
-  apply secret masking owned by the environment and secret specs.
-
-- User command stdout and stderr are user-controlled output. Dagu captures them
-  as defined by the shared `run` spec.
-
-### Shell Construction
-
-#### Common Rules
-
-- Dagu constructs the shell invocation from the selected shell, configured shell
-  arguments, command payload, and configured shell packages.
-
-- Dagu supplies one command-string payload to the selected shell's command-string carrier.
-
-- Unless a shell-specific rule below defines generated shell-owned wrapping, the
-  command-string payload is the resolved command text.
-
-- Generated shell-owned wrapping must preserve the resolved command text as the
-  user-authored command payload and must not split it into a user-authored argv
-  list.
-
-- Configured shell arguments may provide shell options.
-
-- Configured shell arguments must not provide a separate command-string operand.
-
-- If configured shell arguments include the selected shell's command-string flag, that flag must be the final configured shell argument.
-
-- If a configured command-string flag is followed by another configured shell argument, the step fails before the selected shell starts.
-
-- Command-form shell invocation order is:
-
-  1. Selected shell.
-  2. Configured shell arguments before any configured command-string flag.
-  3. Dagu-added shell options and shell package arguments.
-  4. Command-string flag.
-  5. One command-string payload.
-
-- If configured shell arguments include the command-string flag, Dagu must insert Dagu-added shell options and shell package arguments before that configured flag.
-
-- Configured shell packages are valid only when the selected shell family
-  defines package behavior.
-
-- If configured shell packages are present and the selected shell family does not
-  define package behavior, the step fails before the selected shell starts.
-
-- Shell-specific defaults are part of the command-form contract and must be covered by black-box tests before being changed.
-
-- Shell family matching uses the normalized name of the selected shell.
-
-- The normalized shell name is the selected shell executable basename after path components and an optional `.exe` suffix are removed.
-
-- Shell family matching is ASCII case-insensitive.
-
-#### Unix-Like Shells
-
-- For this spec, Unix-like shells have normalized names `sh`, `bash`, `zsh`, `ksh`, `ash`, or `dash`.
-
-- Unix-like shell execution includes `-c`; if configured shell arguments already include `-c`, that existing flag identifies where Dagu supplies the command-string operand.
-
-- The only valid Unix-like command-string carrier token is exactly `-c`.
-
-- A Unix-like configured shell argument that embeds a command string in the
-  carrier token, such as `-cecho hello`, is invalid.
-
-- A Unix-like configured shell argument that combines `c` with other options,
-  such as `-lc`, is invalid and the step fails before the selected shell starts.
-
-- Use separate shell arguments for other shell options. For example, use `[-l]`
-  when login-shell behavior is needed; Dagu adds or uses `-c` separately.
-
-- Unix-like shell execution includes `-e` when the selected shell is Unix-like, no step-level shell is explicitly specified, and configured shell arguments do not already include `-e`.
-
-#### PowerShell
-
-- PowerShell rules apply to normalized shell names `powershell` and `pwsh`.
-
-- PowerShell execution includes `-NoProfile` and `-NonInteractive` unless configured shell arguments already include them.
-
-- PowerShell execution includes `-Command` unless configured shell arguments already include `-Command` or `-C`; an existing command-string flag identifies where Dagu supplies the command-string operand.
-
-- PowerShell command-string carrier tokens are `-Command` and `-C`.
-
-- PowerShell command-string flags are matched ASCII case-insensitively.
-
-- A configured PowerShell command-string carrier with an inline value, such as
-  `-Command:Write-Host ok`, is invalid.
-
-- PowerShell `-EncodedCommand` is invalid for command-form `run`.
-
-- PowerShell command execution normalizes PowerShell error handling and UTF-8
-  text encoding before user command text runs.
-
-- Under PowerShell normalization, a PowerShell error written by `Write-Error`
-  fails the step unless the command handles the error.
-
-- Dagu determines PowerShell command success from the PowerShell process exit
-  code.
-
-- Native executable error semantics inside the command remain PowerShell-owned
-  unless Dagu's PowerShell normalization explicitly changes them.
-
-#### Windows cmd
-
-- Windows `cmd` rules apply to normalized shell name `cmd`.
-
-- `cmd` execution includes `/c` unless configured shell arguments already include `/c` or `/C`; an existing command flag identifies where Dagu supplies the command-string operand.
-
-- `cmd` command-string carrier tokens are `/c` and `/C`.
-
-- A configured `cmd` command-string carrier with an inline command body, such as
-  `/cecho hello`, is invalid.
-
-- `cmd` resolves the configured `COMSPEC` path when the selected shell is `cmd` or `cmd.exe` and `COMSPEC` points to an existing path.
-
-#### Nix Shell
-
-- Nix shell rules apply to normalized shell name `nix-shell`.
-
-- Nix shell execution adds `-p <package>` for each configured shell package.
-
-- Nix shell execution includes `--pure` unless configured shell arguments already include `--pure` or `--impure`.
-
-- Nix shell execution includes `--run` unless configured shell arguments already include it; an existing `--run` identifies where Dagu supplies the command-string operand.
-
-- The only valid Nix shell command-string carrier token is exactly `--run`.
-
-- A configured Nix shell command-string carrier with an inline command body, such
-  as `--run=echo hello`, is invalid.
-
-- Nix shell command execution includes fail-fast behavior when no step-level
-  `with.shell` is explicitly specified.
-
-- Under Nix shell fail-fast behavior, `echo before; false; echo after` must not
-  execute `echo after` unless the command handles the failing command.
-
-#### Other Shells
-
-- Shells not covered by Unix-like, PowerShell, Windows `cmd`, or Nix shell rules use `-c` as the command-string flag.
-
-- For other shells, the only valid command-string carrier token is exactly `-c`.
-
-- For other shells, a configured command-string carrier with an inline command
-  body, such as `-cecho hello`, is invalid.
-
-- Dagu does not add shell-specific default options for other shells.
-
-- If another shell does not support `-c` command-string execution, the step fails according to the normal runtime error rules.
-
-## Errors
-
-Runtime must fail when:
-
-- The selected shell cannot be started.
-
-- The command cannot be started by the selected shell.
-
-- The selected shell cannot find the command path.
-
-- The resolved command text contains a line break.
-
-- The command exits with a non-zero code.
-
-- An array-form entry fails.
-
-- Configured shell arguments provide a separate command-string operand or use an
-  invalid command-string carrier.
-
-- Configured shell packages are present for a shell family that does not define
-  package behavior.
-
-## Examples
-
-Single command:
+This spec defines:
+
+- what the shell gets, and how to write quotes, pipes and redirects
+- how a list of commands runs
+- which failures inside a command fail the step
+- what happens to programs that a command starts in the background
+- which options Dagu adds for each shell, and which shell arguments a step can add
+- what is different with PowerShell, `cmd` and `nix-shell`
+
+Other specs define these neighbouring topics:
+
+| Topic | Spec |
+| --- | --- |
+| The forms of `run`, the choice of the shell and of the working directory, and all reasons for which a step fails | [Spec 013](013-step-run.md) |
+| Scripts, which are a `run` with several lines | [Spec 015](015-step-run-script.md) |
+| References such as `${params.name}` | [Spec 003](003-value-resolution.md) |
+| Environment variables, and who replaces `$NAME` | [Spec 006](006-value-resolution-env.md) |
+| The `PATH` that Dagu takes from the login shell of the user | [Spec 109](109-login-shell-path.md) |
+| Outputs of a step | [Spec 012](012-step-outputs.md) |
+| Masking of secrets in commands, logs and errors | [Spec 069](069-secrets-providers.md#masking) |
+| Commands in preconditions | [Spec 023](023-preconditions.md#command-check-conditions) |
+| Checking before a run whether a command exists | [Spec 064](064-dry-run-step-checks.md) |
+| Commands in a container, over SSH and in a sandbox | [Spec 037](037-docker-run.md), [Spec 042](042-ssh-run.md), [Spec 117](117-sandbox.md) |
+
+## Terms
+
+- **DAG**: a workflow, written in a YAML file. Its **root** is the top level of the file.
+- **Command**: the text of a `run` with one line, or one entry of a `run` with a list.
+- **Shell**: the program that reads a command and starts the programs in it.
+- **Unix-like shell**: `sh`, `bash`, `zsh`, `ksh`, `ash` or `dash`.
+- **Exit code**: the number that a program gives back when it ends. 0 means success.
+
+## Running one command
+
+Dagu [replaces the references](013-step-run.md#references-and-shell-syntax-in-run) in the text, and then gives the whole
+text to one shell. It never splits the text. So `cd ui && make` runs `make` in the folder `ui`.
+
+- **Shell.** It is the one that the step, the DAG or the host [chooses](013-step-run.md#shell-selection). To start a
+  program without a shell, use [`action: exec`](013-step-run.md#forms-of-run) instead of `run`.
+- **Directory.** The shell starts in the [working directory](013-step-run.md#working-directory) of the step. Relative
+  paths in the command start there.
+- **Variables.** The command gets the [environment variables of the step](006-value-resolution-env.md).
+- **Programs.** The shell looks for a program such as `make` by its own rules, usually in `PATH`. Dagu does not add the
+  working directory to this search. Write `./build.sh` for a program that is there.
+- **Startup files.** Dagu does not start a login shell. So `bash` does not read files such as `~/.bash_profile`. When a
+  command needs them, add the [shell argument](#shell-arguments) `-l`.
+
+The same text can have different results in two shells. For example, when no file matches, `echo *.tmp` prints `*.tmp`
+in `bash` but fails in `zsh`. Set `shell` in the DAG when its commands need a certain shell.
+
+### Line breaks in a value
+
+A command cannot contain a line break. When a reference inserts a value with a line break, the step fails before any
+command starts, also in a list:
+
+```text
+resolved command text for run contains a line break
+```
+
+Pass such a value through an environment variable:
+
+```yaml
+params:
+  - name: notes
+    type: string
+steps:
+  - id: publish
+    env:
+      NOTES: ${params.notes}
+    run: ./publish.sh --notes "$NOTES"
+```
+
+## Quotes and spaces
+
+The shell splits the command into arguments, so its rules for quotes apply. In a Unix-like shell:
+
+| Argument to pass | How to write it |
+| --- | --- |
+| `two words` | `"two words"` |
+| `say "hi"` | `'say "hi"'` |
+| `it's` | `"it's"` |
+| `*.csv` as text, not as a list of files | `'*.csv'` |
+| The value of the variable `NAME`, also when it has spaces or quotes | `"$NAME"` |
+
+Without the quotes around `$NAME`, `sh` and `bash` split the value at its spaces.
+
+**Quotes in YAML.** YAML reads the line before the shell does. Without quotes around the whole text, a colon with a
+space after it is a YAML error, and a `#` with a space before it starts a comment. To avoid both, write the command
+after `>-`:
 
 ```yaml
 steps:
-  - id: hello
-    run: echo hello
+  - id: notify
+    run: >-
+      ./notify.sh --title "Status: ready"
+      --channel "#orders"
 ```
 
-Shell command syntax remains shell-owned:
+YAML joins these lines with spaces. The result has no line break, so it is one command. After `>` without the `-`, the
+text ends with a line break and is a script.
+
+**No quoting at all.** With [`action: exec`](013-step-run.md#forms-of-run), each entry of `args` reaches the program as
+one argument. Spaces, quotes, `*` and `|` have no special meaning there.
+
+## Pipes, redirects and other shell syntax
+
+Every syntax of the shell that fits in one line works in a command:
+
+| Syntax | Meaning in a Unix-like shell |
+| --- | --- |
+| `a \| b` | Sends the output of `a` to `b` |
+| `a > file`, `a >> file` | Writes the output to a file, or adds it to the file |
+| `a < file` | Reads the input from a file |
+| `a && b` | Runs `b` only when `a` succeeds |
+| `a \|\| b` | Runs `b` only when `a` fails |
+| `a; b` | Runs `b` after `a`. [What happens when `a` fails](#failures-inside-a-command) depends on the shell. |
+| `a &` | Runs `a` [in the background](#programs-in-the-background) |
+
+Output that goes to a file is not in the log of the step.
+
+## Failures inside a command
+
+A step fails when the exit code of its shell is not 0. The shell decides which exit code it has when a command
+contains several programs.
+
+For a Unix-like shell, this depends on where the shell was chosen:
+
+- **Without `with.shell`**, Dagu starts the shell with the option `-e`. The shell then stops at the first program that
+  fails.
+- **With `with.shell`**, Dagu does not add `-e`. The shell goes on after a failure, and the last program decides.
+
+In these examples, `false` is a program that always fails:
+
+| Command | Step without `with.shell` | Step with `shell: bash` in `with` |
+| --- | --- | --- |
+| `false; echo done` | Fails, and does not print `done` | Succeeds |
+| `no-such-program; echo done` | Fails, and does not print `done` | Succeeds |
+| `false && echo done` | Fails | Fails |
+| `false \|\| echo done` | Succeeds | Succeeds |
+| `false \| cat` | Succeeds | Succeeds |
+
+To stop at the first failure in a step with `with.shell`, set `shell_args: [-e]`.
+
+Even with `-e`, the shell does not stop when a program before `&&` or `||` fails. So `false && echo a; echo b` prints
+`b`, and the step succeeds.
+
+### Failures in a pipe
+
+In a pipe, only the last program counts, also with `-e`. The option `pipefail` of `bash`, `zsh` and `ksh` changes this:
 
 ```yaml
 steps:
-  - id: list
-    run: find . -name "*.go" | sort
+  - id: export
+    run: ./export.sh | gzip > orders.csv.gz
+    with:
+      shell: bash
+      shell_args: [-e, -o, pipefail]
 ```
 
-Array form:
+This step fails when `export.sh` fails. Without `pipefail`, it would succeed with an incomplete file.
 
-```yaml
-steps:
-  - id: checks
-    run:
-      - go test ./internal/spec/...
-      - go test ./internal/runtime/...
-```
+## Array form
 
-Array entries do not share shell state:
+A list in `run` holds several commands. Dagu runs them in order, and each one gets a shell of its own.
+
+- **First failure.** When a command fails, the later ones do not start, and the step fails with the exit code of this
+  command. The error gives its position, as in `command 2 failed: exit status 7`.
+- **Nothing carries over in the shell.** Each command starts in the working directory of the step, with the environment
+  variables of the step. A `cd` or an `export` in one command has no effect on the next one. Files that a command
+  writes stay.
+- **Output.** The two log files of the step have the output of all commands, in their order. `output: NAME` stores the
+  standard output of all commands.
+- **Published outputs.** All commands write to the same file, `DAGU_OUTPUT_FILE`. Dagu reads it after the last command.
+  When one of the commands fails, the step publishes nothing from this file.
+- **Time limit and retries.** `timeout_sec` is the limit for all commands together. A retry of the step starts again
+  with the first command.
+
+Because of the second rule, each command here needs its own `cd`:
 
 ```yaml
 steps:
@@ -380,32 +209,114 @@ steps:
       - cd ui && pnpm build
 ```
 
-Use script form when shell state must carry across lines:
+When commands share a folder, set `working_dir: ui` on the step instead. When they share variables or other shell
+settings, write a [script](015-step-run-script.md).
+
+## Programs in the background
+
+In a Unix-like shell, `&` starts a program in the background, and the shell goes on without waiting for it. Two things
+then decide about the step:
+
+- **The result** comes from the shell alone. A failure of the background program does not fail the step.
+- **The end** comes later when the background program can still write to the log of the step. Dagu then waits for this
+  program too, before it runs the next command of a list or ends the step.
+
+So a server that starts with `./server &` keeps the step running until the server ends. When its output goes elsewhere,
+as in `./server > server.log 2>&1 &`, the step ends without it. The server then goes on after the step. Later steps
+cannot rely on what it has written so far.
+
+When the work belongs to the step, let the shell wait for it:
 
 ```yaml
 steps:
-  - id: build_ui
-    run: |
-      cd ui
-      pnpm install
-      pnpm build
+  - id: convert
+    run: './convert.sh & pid=$!; ./report.sh; wait "$pid"'
 ```
 
-Wait for background work that belongs to the command result:
+`wait "$pid"` ends with the exit code of `convert.sh`, so the step fails when `convert.sh` fails.
+
+## Shell arguments
+
+`shell_args` adds arguments for the shell, on a [step](013-step-run.md#shell-of-one-step) or in the root of the DAG.
+Dagu puts them before its own options, and the command comes last:
+
+| Shell | Options that Dagu adds | Option before the command |
+| --- | --- | --- |
+| A Unix-like shell | `-e`, but only without `with.shell` | `-c` |
+| `powershell`, `pwsh` | `-NoProfile` and `-NonInteractive` | `-Command` |
+| `cmd` | None | `/c` |
+| `nix-shell` | `-p` for each package, and `--pure` | `--run` |
+| Any other program | None | `-c` |
+
+- **Name of the shell.** Only the file name counts, in upper or lower case. `/usr/local/bin/bash` and `bash.exe` both
+  count as `bash`.
+- **Options that are already there.** Dagu does not add an option that `shell_args` has.
+- **Any other program** can be the shell when it accepts a command after `-c`. With `shell: python3`, the command is a
+  line of Python. For a program without `-c`, such as `perl`, write a [script](015-step-run-script.md).
+
+`shell_args` cannot contain a command, because the command comes from `run`. The last column is only needed to
+understand these errors, which fail the step before the shell starts:
+
+- an argument after `-c`, `-Command`, `/c` or `--run`. One of these can be in `shell_args`, but only as the last
+  argument.
+- one of these options joined with other text, such as `-cls`, `-Command:ls`, `/cdir` or `--run=ls`
+- in a Unix-like shell, `-c` joined with other options, such as `-lc`. Write only `-l`.
+- in PowerShell, `-EncodedCommand` or `-File`
+
+## Nix Shell
+
+`nix-shell` runs a command with packages from Nix, which do not need to be installed on the host. `shell_packages` names
+them:
 
 ```yaml
 steps:
-  - id: background
-    run: './long-task.sh & task_pid=$!; wait "$task_pid"'
-```
-
-Custom shell:
-
-```yaml
-steps:
-  - id: bash_example
-    run: printf "%s\n" "$BASH_VERSION"
+  - id: total
+    env:
+      REPORT: june.json
+    run: jq .total "$REPORT"
     with:
-      shell: bash
-      shell_args: [-e, -o, pipefail]
+      shell: nix-shell
+      shell_args: [--keep, REPORT]
+      shell_packages: [jq]
 ```
+
+- **Variables.** With the option `--pure`, Nix removes almost all environment variables, also those of the workflow. The
+  option `--keep` of `nix-shell` keeps one, as `REPORT` here.
+- **Using the environment of the host.** With `--impure` in `shell_args`, Dagu does not add `--pure`.
+- **Failures.** The [rule for Unix-like shells](#failures-inside-a-command) applies: without `with.shell`, the command
+  stops at the first program that fails.
+- **Other shells** have no packages. A command with `shell_packages` and another shell fails the step before the shell
+  starts.
+
+## Commands on Windows
+
+Without a chosen shell, Dagu uses PowerShell on Windows, or `cmd` when there is no PowerShell
+([Spec 013](013-step-run.md#shell-selection)). Their syntax differs from the examples above. Three differences matter
+most:
+
+| Task | PowerShell | `cmd` |
+| --- | --- | --- |
+| Reading the variable `NAME` | `$env:NAME` | `%NAME%` |
+| Running `b` after the program `a`, also when `a` fails | `a; b` | `a & b` |
+| Running `b` only when `a` succeeds | `a && b`, from PowerShell 7 on | `a && b` |
+
+In both shells, Dagu itself [replaces `$NAME`](006-value-resolution-env.md#plain-variables-in-run) when the workflow
+sets this variable.
+
+### PowerShell
+
+These rules hold for `powershell` and `pwsh`, on every system, with and without `with.shell`:
+
+- **Errors of PowerShell** end the command and fail the step, unless the command handles them. This includes an error
+  from `Write-Error`.
+- **Programs that fail**, such as `git`, do not end the command. PowerShell goes on, and only the last program or
+  statement decides about the step. In a [script](015-step-run-script.md#powershell), not even the last program does.
+- **Exit codes.** When the last program of a command fails, the exit code of the step is 1, whatever the code of the
+  program was. To keep its code, end the command with `; exit $LASTEXITCODE`.
+- **Text** that the command reads and writes is UTF-8.
+- **Profile and questions.** PowerShell does not load the profile of the user, and cannot ask questions.
+
+### `cmd`
+
+Dagu adds nothing that stops `cmd` at the first failure. In `a & b`, a failure of `a` can go unnoticed. Write `a && b`
+when it must fail the step.

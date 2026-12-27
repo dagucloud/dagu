@@ -1844,14 +1844,18 @@ func TestManager_OnChangeAfterFailedSave(t *testing.T) {
 	m.OnChange(func() { changes.Add(1) })
 	_, err := m.ActivateWithKey(t.Context(), "KEY")
 	require.NoError(t, err)
-	require.EqualValues(t, 1, changes.Load())
+	// The activation starts a heartbeat in the background, which counts as a
+	// change too when it ends before the stop.
+	m.Stop()
+	before := changes.Load()
+	require.Positive(t, before)
 
 	store.mu.Lock()
 	store.saveErr = nil
 	store.mu.Unlock()
 	m.doHeartbeat(t.Context(), m.currentActivation())
 	m.doHeartbeat(t.Context(), m.currentActivation())
-	assert.EqualValues(t, 2, changes.Load())
+	assert.Equal(t, before+1, changes.Load())
 }
 
 func TestStoredCloudCredentials(t *testing.T) {
@@ -1901,6 +1905,7 @@ func TestConnectedToCloud(t *testing.T) {
 	online := ActivationData{
 		Token: signToken(t, priv, validClaims()), HeartbeatSecret: "hb-secret", ServerID: "srv-1", LicenseKey: "KEY-1",
 	}
+	serverID := func() (string, error) { return "srv-1", nil }
 	offlineDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(offlineDir, "license.jwt"), []byte(online.Token), 0o600))
 
@@ -1933,7 +1938,7 @@ func TestConnectedToCloud(t *testing.T) {
 				}
 				store.data = &ad
 			}
-			connected, err := ConnectedToCloud(test.cfg, pub, store, "srv-1")
+			connected, err := ConnectedToCloud(test.cfg, pub, store, serverID)
 			if test.wantErr != "" {
 				require.ErrorContains(t, err, test.wantErr)
 				return
@@ -1945,7 +1950,7 @@ func TestConnectedToCloud(t *testing.T) {
 
 	// An inline license wins over an earlier activation, and never checks in.
 	t.Setenv("DAGU_LICENSE", online.Token)
-	connected, err := ConnectedToCloud(ManagerConfig{}, pub, &mockActivationStore{data: &online}, "srv-1")
+	connected, err := ConnectedToCloud(ManagerConfig{}, pub, &mockActivationStore{data: &online}, serverID)
 	require.NoError(t, err)
 	assert.False(t, connected)
 }

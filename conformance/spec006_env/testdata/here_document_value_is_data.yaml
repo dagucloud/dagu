@@ -1,0 +1,11 @@
+working_dir: .
+shell: sh
+params:
+  - '"first $(echo ran)"'
+  - NOTE: 'a "b" \c $(echo ran) $1'
+steps:
+  - id: write
+    run: |
+      cat > here-document.txt <<END
+      {"note":"${NOTE}"}
+      END

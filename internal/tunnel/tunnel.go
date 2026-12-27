@@ -5,6 +5,7 @@ package tunnel
 
 import (
 	"context"
+	"net"
 	"time"
 )
 
@@ -42,12 +43,15 @@ type Provider interface {
 	// Name returns the provider name (e.g., "tailscale").
 	Name() ProviderType
 
-	// Start initiates the tunnel connection.
-	// The localAddr is the local address to tunnel (e.g., "127.0.0.1:8080").
-	Start(ctx context.Context, localAddr string) error
+	// Start connects the tunnel and opens its listener.
+	Start(ctx context.Context) error
 
 	// Stop gracefully shuts down the tunnel.
 	Stop(ctx context.Context) error
+
+	// Listener returns the listener of the requests that come through the
+	// tunnel while it is connected, or nil.
+	Listener() net.Listener
 
 	// Info returns current tunnel information.
 	Info() Info
