@@ -83,7 +83,7 @@ func TestSandboxSignIn(t *testing.T) {
 
 	signOut := h.dagu.RunWithEnv(h.env, "sandbox", "sign-out", "claude")
 	signOut.ExpectExitCode(0)
-	signOut.ExpectStdout("Signed claude out.\n")
+	signOut.ExpectStdout("Signed claude out for namespace default.\n")
 	require.NoDirExists(t, dir)
 }
 
