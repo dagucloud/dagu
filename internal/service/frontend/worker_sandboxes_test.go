@@ -319,6 +319,16 @@ type testCoordinator struct {
 	members []serviceregistry.HostInfo
 }
 
+// noOtherNamespaces is the namespace source of a coordinator whose registry
+// holds only the default namespace.
+type noOtherNamespaces struct{}
+
+func (noOtherNamespaces) Stores(context.Context, dispatch.NamespaceScope) (*coordinator.NamespaceStores, error) {
+	return nil, errors.New("no namespace other than the default one is registered")
+}
+
+func (noOtherNamespaces) Namespaces() []dispatch.NamespaceScope { return nil }
+
 func startCoordinator(t *testing.T) *testCoordinator {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -326,7 +336,9 @@ func startCoordinator(t *testing.T) *testCoordinator {
 	addr := listener.Addr().(*net.TCPAddr)
 	owner := dispatch.CoordinatorEndpoint{ID: "coord-1", Host: addr.IP.String(), Port: addr.Port}
 	server := grpc.NewServer()
-	coordinatorv1.RegisterCoordinatorServiceServer(server, coordinator.NewHandler(coordinator.HandlerConfig{Owner: owner}))
+	coordinatorv1.RegisterCoordinatorServiceServer(server, coordinator.NewHandler(coordinator.HandlerConfig{
+		Owner: owner, Namespaces: noOtherNamespaces{},
+	}))
 	grpc_health_v1.RegisterHealthServer(server, health.NewServer())
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
