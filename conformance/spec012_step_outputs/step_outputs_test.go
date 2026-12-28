@@ -93,6 +93,12 @@ func TestRuntimeStepOutputs(t *testing.T) {
 			output:  "resolved-report.txt",
 			content: "{\"passed\":3,\"failed\":0}\n",
 		},
+		{
+			name:    "step without outputs publishes what it writes",
+			file:    "outputs_without_declaration.yaml",
+			output:  "resolved-undeclared.txt",
+			content: "v1.2.3 3 stable\n",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -122,9 +128,9 @@ func TestRuntimeStepOutputFailures(t *testing.T) {
 			absentFile:  "should-not-run.txt",
 		},
 		{
-			name:        "undeclared output write fails",
+			name:        "step with outputs fails on another name",
 			file:        "undeclared_output_write.yaml",
-			stderrParts: []string{"undeclared"},
+			stderrParts: []string{`undeclared step output "unexpected"`},
 			absentFile:  "unexpected-success.txt",
 		},
 		{

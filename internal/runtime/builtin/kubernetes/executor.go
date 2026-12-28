@@ -355,9 +355,10 @@ func buildCommand(step ir.Step) []string {
 
 func init() {
 	caps := registry.ExecutorCapabilities{
-		Command:        true,
-		PathInputs:     []string{"kubeconfig"},
-		OutputFilePath: func(context.Context, ir.Step) string { return outputFilePath },
+		Command:          true,
+		PathInputs:       []string{"kubeconfig"},
+		OutputFilePath:   func(context.Context, ir.Step) string { return outputFilePath },
+		WritesOutputFile: true,
 	}
 	executor.RegisterExecutor("kubernetes", newKubernetes, validateStep, caps)
 	executor.RegisterExecutor("k8s", newKubernetes, validateStep, caps)

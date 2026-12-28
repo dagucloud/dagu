@@ -295,6 +295,15 @@ func (s Step) ValueOutputs() []StepOutputDeclaration {
 	return outputs
 }
 
+// DeclaresOutputs reports whether the step lists its outputs under the key
+// outputs. A step that does not publishes every name that it writes to
+// DAGU_OUTPUT_FILE.
+func (s Step) DeclaresOutputs() bool {
+	return slices.ContainsFunc(s.Outputs, func(output StepOutputDeclaration) bool {
+		return output.Source == ""
+	})
+}
+
 // InferredDependency records a producer step and, when known, the field
 // that introduced the dependency.
 type InferredDependency struct {

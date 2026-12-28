@@ -2158,12 +2158,13 @@ func exitCodeFromError(err error) int {
 
 func init() {
 	caps := registry.ExecutorCapabilities{
-		Command:        true,
-		Script:         true,
-		Container:      true,
-		Identity:       true,
-		Sandbox:        true,
-		OutputFilePath: containerOutputFilePath,
+		Command:          true,
+		Script:           true,
+		Container:        true,
+		Identity:         true,
+		Sandbox:          true,
+		WritesOutputFile: true,
+		OutputFilePath:   containerOutputFilePath,
 	}
 	executor.RegisterExecutor("harness", newHarness, validateHarnessStep, caps)
 }

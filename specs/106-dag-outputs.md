@@ -107,6 +107,7 @@ The key has no types. How the step publishes the output decides the type of the 
 | --- | --- |
 | `outputs` of the step, with `type: string` or no type | A text. `12` becomes `"12"`. |
 | `outputs` of the step, with `type: json` | The JSON value. `12` stays the number `12`. |
+| `$DAGU_OUTPUT_FILE` of a step without `outputs` | A text for a record. The JSON value for a member of a JSON object. |
 | `outputs.write`, `output_schema`, `stdout.outputs`, or `output` as a map | The value, with the JSON type that it has there |
 | An action with outputs of its own, such as `human.task` | The same |
 | The output file of a [build step](033-build-workflows.md#declarations) | The path of the file, as a text |
@@ -127,6 +128,8 @@ steps before the run:
 - a step with an action that comes from outside the DAG file
 - a step whose `output_schema` allows properties that it does not list, except for `chat.completion`
 - a step whose `stdout.outputs` publishes a whole object, without naming its fields
+- a step that runs a program and has no `outputs`, such as `run`, `docker.run`, `kubernetes.run`, `harness.run` and
+  `agent.run`. `ssh.run` is not one of them, since it publishes only outputs that it declares.
 
 For such a step, `dagu validate` accepts any name. When the run does not publish the output, the result is
 [left out](#missing-and-wrong-values).
@@ -184,7 +187,7 @@ These are:
 
 These are not:
 
-- outputs that a step declares under `outputs`, such as `orders` in the example
+- outputs that a step writes to `$DAGU_OUTPUT_FILE`, such as `orders` in the example
 - the properties of an `output_schema`
 - the values that a person enters in a `human.task`
 - the output file of a build step

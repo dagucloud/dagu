@@ -20,6 +20,7 @@ func TestValidateStepOutputReferenceNotices(t *testing.T) {
 		"output_schema_publishes_step_outputs.yaml",
 		"object_output_publishes_step_outputs.yaml",
 		"outputs_write_publishes_step_outputs.yaml",
+		"output_file_publishes_undeclared_outputs.yaml",
 	}
 	for _, file := range validCases {
 		t.Run(file, func(t *testing.T) {
@@ -133,6 +134,12 @@ func TestRuntimeStepOutputReferenceResolution(t *testing.T) {
 			file:    "outputs_write_publishes_step_outputs.yaml",
 			output:  "outputs-write.txt",
 			content: "write-v1\n",
+		},
+		{
+			name:    "output file publishes undeclared outputs",
+			file:    "output_file_publishes_undeclared_outputs.yaml",
+			output:  "output-file.txt",
+			content: "file-v1\n",
 		},
 		{
 			name:    "number outputs insert as base-10 decimal text",

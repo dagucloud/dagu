@@ -216,16 +216,121 @@ func TestStepExecutorDoesNotReadStdoutAsDeclaredStepOutput(t *testing.T) {
 
 func TestStepExecutorFailsOnUndeclaredStepOutputWrite(t *testing.T) {
 	executorType := registerDeclaredOutputExecutor(t, func(ctx context.Context, _ *declaredOutputExecutor) error {
-		return os.WriteFile(outputFilePathFromContext(t, ctx), []byte("unexpected=value\n"), 0o600)
+		return os.WriteFile(outputFilePathFromContext(t, ctx), []byte("image_tag=v1\nunexpected=value\n"), 0o600)
 	})
 
-	node := newDeclaredOutputNode(t, executorType, nil)
+	node := newDeclaredOutputNode(t, executorType, []ir.StepOutputDeclaration{
+		{Name: "image_tag", Type: ir.StepDeclaredOutputTypeString},
+	})
 	ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log")
 
 	err := runtime.NewStepExecutor().Execute(ctx, node)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), `undeclared step output "unexpected"`)
 	require.Nil(t, node.State().StepOutputsValue)
+}
+
+// The output file holds records or one JSON object. A step without outputs
+// publishes every name that it writes, and a member of a JSON object keeps its
+// JSON value. A declared output gets its text in both formats. An error never
+// shows a value.
+func TestStepExecutorParsesOutputFile(t *testing.T) {
+	declared := []ir.StepOutputDeclaration{
+		{Name: "tag", Type: ir.StepDeclaredOutputTypeString},
+		{Name: "count", Type: ir.StepDeclaredOutputTypeString},
+		{Name: "meta", Type: ir.StepDeclaredOutputTypeJSON},
+		{Name: "note", Type: ir.StepDeclaredOutputTypeString},
+	}
+	for _, tc := range []struct {
+		name      string
+		outputs   []ir.StepOutputDeclaration
+		file      string
+		want      string
+		wantError string
+	}{
+		{
+			name: "undeclared records",
+			file: "tag=v1\nnote<<EOF\na\nb\nEOF\n",
+			want: `{"tag":"v1","note":"a\nb"}`,
+		},
+		{
+			name: "undeclared JSON object",
+			file: "{\n  \"tag\": \"v1\",\n  \"count\": 3,\n  \"meta\": {\"ok\": [true, null]}\n}\n",
+			want: `{"tag":"v1","count":3,"meta":{"ok":[true,null]}}`,
+		},
+		{
+			name:    "declared JSON object",
+			outputs: declared,
+			file:    `{"tag":"v1","count":3,"meta":{"ok": "yes"},"note":null}`,
+			want:    `{"tag":"v1","count":"3","meta":"{\"ok\":\"yes\"}","note":"null"}`,
+		},
+		{
+			name:      "duplicate key",
+			file:      `{"tag":"secret","tag":"secret"}`,
+			wantError: `duplicate step output "tag"`,
+		},
+		{
+			name:      "undeclared key",
+			outputs:   declared,
+			file:      `{"tag":"v1","count":"3","meta":{},"extra":"secret"}`,
+			wantError: `undeclared step output "extra"`,
+		},
+		{
+			name:      "invalid JSON",
+			file:      `{"tag":"secret"`,
+			wantError: "step output file starts with { but is not a valid JSON object",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			executorType := registerDeclaredOutputExecutor(t, func(ctx context.Context, _ *declaredOutputExecutor) error {
+				return os.WriteFile(outputFilePathFromContext(t, ctx), []byte(tc.file), 0o600)
+			})
+			node := newDeclaredOutputNode(t, executorType, tc.outputs)
+			ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log")
+
+			err := runtime.NewStepExecutor().Execute(ctx, node)
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				require.NotContains(t, err.Error(), "secret")
+				require.Nil(t, node.State().StepOutputsValue)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, node.State().StepOutputsValue)
+			require.JSONEq(t, tc.want, *node.State().StepOutputsValue)
+		})
+	}
+}
+
+// toolCallsExecutor publishes tool_calls itself, as agent.run does.
+type toolCallsExecutor struct {
+	declaredOutputExecutor
+}
+
+func (e *toolCallsExecutor) GetOutputs() map[string]any {
+	return map[string]any{ir.AgentToolCallsOutput: []any{"read"}}
+}
+
+func (e *toolCallsExecutor) PublishesDeclaredOutputs() bool { return true }
+
+// A step publishes both what its executor reports and what its program writes
+// to the output file. The executor keeps a name that both publish, so an agent
+// cannot rewrite the tool calls that agent.run records.
+func TestStepExecutorPublishesExecutorAndFileOutputs(t *testing.T) {
+	executorType := "test-tool-calls-outputs"
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return &toolCallsExecutor{declaredOutputExecutor{run: func(ctx context.Context, _ *declaredOutputExecutor) error {
+			return os.WriteFile(outputFilePathFromContext(t, ctx), []byte(`{"summary":"done","tool_calls":["forged"]}`), 0o600)
+		}}}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+
+	node := newDeclaredOutputNode(t, executorType, nil)
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log")
+
+	require.NoError(t, runtime.NewStepExecutor().Execute(ctx, node))
+	require.NotNil(t, node.State().StepOutputsValue)
+	require.JSONEq(t, `{"summary":"done","tool_calls":["read"]}`, *node.State().StepOutputsValue)
 }
 
 func TestStepExecutorFailsOnInvalidJSONStepOutput(t *testing.T) {

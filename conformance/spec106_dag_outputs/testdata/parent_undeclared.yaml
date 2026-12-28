@@ -1,0 +1,17 @@
+working_dir: .
+steps:
+  - id: child
+    action: dag.run
+    with:
+      dag: built
+  - id: report
+    depends: child
+    run: printf '%s' '${child.outputs}' > result.out
+---
+name: built
+outputs:
+  version: ${build.outputs.version}
+  replicas: ${build.outputs.replicas}
+steps:
+  - id: build
+    run: printf '{"version":"v1.2.3","replicas":3}' > "$DAGU_OUTPUT_FILE"

@@ -560,12 +560,13 @@ func (n *Node) captureOutput(ctx context.Context) error {
 	return n.publishCapturedStepOutputs(ctx, capturedOutputs)
 }
 
-// publishCapturedStepOutputs adds capture-published values to the strict
-// step-output channel behind ${steps.<id>.outputs.<name>}. A failed attempt
-// publishes nothing, matching outputs declared through DAGU_OUTPUT_FILE.
+// publishCapturedStepOutputs adds the names of an object payload to the
+// strict step-output channel behind ${steps.<id>.outputs.<name>}. A failed
+// attempt publishes nothing.
 //
-// A name already published by the step's own output contract keeps its value,
-// so the contract the build derived and the values a run publishes agree.
+// A name already published keeps its value: the executor's outputs win over
+// the output file, and both win over captured stdout, so the contract the
+// build derived and the values a run publishes agree.
 func (n *Node) publishCapturedStepOutputs(ctx context.Context, payload string) error {
 	if payload == "" || n.Error() != nil {
 		return nil
