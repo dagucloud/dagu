@@ -1769,8 +1769,12 @@ func (s *serviceImpl) scanLocalItems(state *State) error {
 		}
 
 		dagID := strings.TrimSuffix(entry.Name(), ext)
+		kind := SyncItemKindDAG
 		if isBaseConfigID(dagID) {
-			continue
+			if !s.baseConfig || ext != baseConfigFileExtension {
+				continue
+			}
+			kind = SyncItemKindBaseConfig
 		}
 
 		// Skip if already tracked
@@ -1792,7 +1796,7 @@ func (s *serviceImpl) scanLocalItems(state *State) error {
 		now := time.Now()
 		ds := &SyncItemState{
 			Status:        StatusUntracked,
-			Kind:          SyncItemKindDAG,
+			Kind:          kind,
 			FileExtension: normalizeDAGFileExtension(ext),
 			LocalHash:     ComputeContentHash(content),
 			ModifiedAt:    &now,
@@ -1807,9 +1811,6 @@ func (s *serviceImpl) scanLocalItems(state *State) error {
 	s.scanCalendarFiles(state)
 	s.scanSkillFiles(state)
 	s.scanKindFiles(state, s.a2aDir, a2aDir, SyncItemKindA2APublishing, a2aFileExtension, isA2AItemID)
-	if s.baseConfig {
-		s.scanKindFiles(state, s.dagsDir, "", SyncItemKindBaseConfig, baseConfigFileExtension, func(id string) bool { return id == baseConfigID })
-	}
 
 	// Local files under an excluded path belong to another sync.
 	for itemID, itemState := range state.Items {
