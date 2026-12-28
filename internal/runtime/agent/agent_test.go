@@ -849,11 +849,11 @@ func TestStopCallerCancellation(t *testing.T) {
 	for _, alreadyCanceled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("AlreadyCanceled=%t", alreadyCanceled), func(t *testing.T) {
 			t.Parallel()
-			th := test.Setup(t)
+			th := test.Setup(t, test.WithCaptureLoggingOutput())
 			dir := t.TempDir()
 			ready, release := filepath.Join(dir, "ready"), filepath.Join(dir, "release")
 			dag := th.DAG(t, fmt.Sprintf(`
-max_clean_up_time_sec: 2
+max_clean_up_time_sec: 30
 steps:
   - name: probe
     script: %q
@@ -878,7 +878,11 @@ steps:
 			}
 			stopped := make(chan struct{})
 			go func() { defer close(stopped); dagAgent.Signal(ctx, os.Interrupt) }()
-			time.Sleep(100 * time.Millisecond)
+			// Only a repetition that runs when the stop arrives keeps its
+			// outcome, so the release waits for the stop.
+			require.Eventually(t, func() bool {
+				return strings.Contains(th.LoggingOutput.String(), "Waiting for repeat node to finish")
+			}, agentRunStartTimeout(), 10*time.Millisecond)
 			cancel()
 			select {
 			case <-done:

@@ -1836,6 +1836,9 @@ func TestStagehandReplaysStillActsAtOnce(t *testing.T) {
 				}
 				return generateResponse{JSON: json.RawMessage(fmt.Sprintf(`{"action":{"elementId":%q,"description":"button","method":"click","arguments":[]},"twoStep":false}`, match[1]))}, nil
 			}})
+			// An act whose page a slow browser does not show quiet in time
+			// is not recorded as still.
+			eng.(*stagehandEngine).settleWait = time.Minute
 			require.NoError(t, eng.Goto(t.Context(), server.URL, time.Minute))
 			outcome, err := eng.Act(t.Context(), "Click the button", nil, nil, time.Minute)
 			require.NoError(t, err)

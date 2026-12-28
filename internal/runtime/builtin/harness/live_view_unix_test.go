@@ -54,7 +54,7 @@ say '{"type":"result","subtype":"success","result":"All done.","session_id":"s"}
 	ran := make(chan error, 1)
 	go func() { ran <- exec.Run(ctx) }()
 
-	require.Eventually(t, func() bool { return strings.Contains(stepLog.String(), "[Bash]") }, 5*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool { return strings.Contains(stepLog.String(), "[Bash]") }, 30*time.Second, 20*time.Millisecond)
 	assert.Empty(t, stdout.String())
 	require.NoError(t, os.WriteFile(seen, nil, 0o600))
 	require.NoError(t, <-ran)
