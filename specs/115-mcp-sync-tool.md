@@ -197,6 +197,7 @@ folder. Only the kinds `doc-asset`, `skill` and `file` keep the file extension i
 | File | `kind` | Example of an ID |
 | --- | --- | --- |
 | DAG | `dag` | `etl` |
+| Base config of a namespace other than the default one | `base-config` | `base` |
 | Wiki page | `doc` | `wiki/ops/runbook` |
 | Attachment of a Wiki page | `doc-asset` | `wiki/.attachments/ops/runbook/plan.png` |
 | File of a skill | `skill` | `skills/review/SKILL.md` |

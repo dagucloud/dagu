@@ -273,6 +273,9 @@ const (
 	// a2aFileExtension ends every publishing file name; the loader reads
 	// only <id>.yaml.
 	a2aFileExtension = a2apub.FileExtension
+	// baseConfigFileExtension ends the name of a base config, which is read
+	// only from base.yaml.
+	baseConfigFileExtension = dagYAMLExtension
 )
 
 func normalizeDAGFileExtension(extension string) string {
@@ -293,6 +296,8 @@ type serviceImpl struct {
 	repoWikiDir  string
 	calendarsDir string
 	a2aDir       string
+	// baseConfig makes base.yaml at the top of dagsDir a sync item.
+	baseConfig   bool
 	dataDir      string
 	stateManager *StateManager
 	gitClient    *GitClient
@@ -718,6 +723,16 @@ func WithA2ADir(dir string) ServiceOption {
 	}
 }
 
+// WithBaseConfig makes the service sync base.yaml at the top of the DAGs
+// directory, which is the base config of a namespace other than the default
+// one. Without it, a base.yaml is never synced: the default namespace reads
+// its base config from paths.base_config, outside its DAGs directory.
+func WithBaseConfig() ServiceOption {
+	return func(s *serviceImpl) {
+		s.baseConfig = true
+	}
+}
+
 // WithExcludedPaths makes the service leave out the paths that excluded
 // returns for the service's configuration: slash-separated paths relative
 // to the repository's root, matched without regard to case, "." for the
@@ -1073,7 +1088,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 			}
 			// A calendar listed only as untracked was made on the server, so Git
 			// Sync knows no more of it than of one without a record.
-			if itemState != nil && (item.kind == SyncItemKindCalendar || item.kind == SyncItemKindA2APublishing) && itemState.Status == StatusUntracked {
+			if itemState != nil && (item.kind == SyncItemKindCalendar || item.kind == SyncItemKindA2APublishing || item.kind == SyncItemKindBaseConfig) && itemState.Status == StatusUntracked {
 				itemState = nil
 			}
 			localExtension := item.extension
@@ -1356,6 +1371,9 @@ func (s *serviceImpl) repoFileItem(file TrackedFile) (repoSyncItem, bool) {
 	}
 	if extension == a2aFileExtension && isA2AItemID(baseID) {
 		return repoSyncItem{id: baseID, repoPath: repoPath, kind: SyncItemKindA2APublishing, extension: extension}, true
+	}
+	if s.baseConfig && relPath == baseConfigID+baseConfigFileExtension {
+		return repoSyncItem{id: baseID, repoPath: repoPath, kind: SyncItemKindBaseConfig, extension: extension}, true
 	}
 	if extension == dagYAMLExtension || extension == dagYMLExtension {
 		if isBaseConfigID(baseID) || s.inA2ADir(baseID) {
@@ -1783,6 +1801,9 @@ func (s *serviceImpl) scanLocalItems(state *State) error {
 	s.scanCalendarFiles(state)
 	s.scanSkillFiles(state)
 	s.scanKindFiles(state, s.a2aDir, a2aDir, SyncItemKindA2APublishing, a2aFileExtension, isA2AItemID)
+	if s.baseConfig {
+		s.scanKindFiles(state, s.dagsDir, "", SyncItemKindBaseConfig, baseConfigFileExtension, func(id string) bool { return id == baseConfigID })
+	}
 
 	// Local files under an excluded path belong to another sync.
 	for itemID, itemState := range state.Items {
@@ -4777,7 +4798,7 @@ func (s *serviceImpl) safeItemFilePath(itemID string, kind SyncItemKind, extensi
 		localID = strings.TrimPrefix(normalized, a2aDir+"/")
 	case SyncItemKindFile, SyncItemKindSkill:
 		extension = ""
-	case SyncItemKindDAG:
+	case SyncItemKindDAG, SyncItemKindBaseConfig:
 	default:
 		return "", &ValidationError{Field: itemID, Message: "unsupported sync item kind"}
 	}
@@ -4838,12 +4859,20 @@ func normalizeItemExtension(kind SyncItemKind, extension string) string {
 		return calendarFileExtension
 	case SyncItemKindA2APublishing:
 		return a2aFileExtension
+	case SyncItemKindBaseConfig:
+		return baseConfigFileExtension
 	default:
 		return ""
 	}
 }
 
 func normalizeItemID(itemID string, kind SyncItemKind) (string, error) {
+	if kind == SyncItemKindBaseConfig {
+		if itemID != baseConfigID {
+			return "", &InvalidDAGIDError{DAGID: itemID, Reason: "a base config is always " + baseConfigID}
+		}
+		return itemID, nil
+	}
 	if !isFileKind(kind) {
 		return normalizeDAGID(itemID)
 	}
@@ -4903,7 +4932,7 @@ func (s *serviceImpl) itemBaseDir(kind SyncItemKind) string {
 		return s.calendarsDir
 	case SyncItemKindA2APublishing:
 		return s.a2aDir
-	case SyncItemKindDAG, SyncItemKindFile, SyncItemKindSkill:
+	case SyncItemKindDAG, SyncItemKindFile, SyncItemKindSkill, SyncItemKindBaseConfig:
 	}
 	return s.dagsDir
 }
@@ -4996,6 +5025,13 @@ func (s *serviceImpl) syncItemFileExtension(dagID string, dagState *SyncItemStat
 			dagState.FileExtension = a2aFileExtension
 		}
 		return a2aFileExtension
+	}
+	if kind == SyncItemKindBaseConfig {
+		if dagState != nil {
+			dagState.Kind = SyncItemKindBaseConfig
+			dagState.FileExtension = baseConfigFileExtension
+		}
+		return baseConfigFileExtension
 	}
 	if kind == SyncItemKindWikiPage {
 		if dagState != nil {

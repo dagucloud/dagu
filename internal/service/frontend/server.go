@@ -1045,7 +1045,8 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		if err != nil {
 			return nil, err
 		}
-		opts = append(opts, settings.options(ctx, p, stores)...)
+		syncMode := namespaceGitSyncMode(ctx, p, stores)
+		opts = append(opts, settings.options(ctx, p, stores, syncMode)...)
 		opts = append(opts,
 			apiv1.WithRestartBackoffStore(namespaceBackoff(setup.RestartBackoffStore, p)),
 			apiv1.WithDAGMutationNotifier(srv.dagMutationWakes(p.ID)),
@@ -1058,7 +1059,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			pcfg = namespaceConfig(cfg, runs)
 			opts = append(opts, libraryAPIOptions(runs)...)
 		} else {
-			pcfg.GitSync = namespaceGitSyncMode(ctx, p, stores)
+			pcfg.GitSync = syncMode
 			opts = append(opts, apiv1.WithSyncService(namespaceSyncService{syncs: namespaceGitSyncs, namespace: p}))
 		}
 		return apiv1.New(dags, runs.DAGRunRepository, runs.QueueStore, runs.ProcRepository,
