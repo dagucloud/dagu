@@ -517,7 +517,7 @@ A short step reference reads the result of a step by the ID of the step:
 
 The words after the dot, such as `output`, are the properties of a step. A longer path reads one field, such as
 `${build.output.image}` or `${build.outputs.image}`, by the rules for [JSON variables](#fields-of-json-variables).
-The path reads the text of an output in `$DAGU_OUTPUT_FILE` as JSON
+When the text of an output holds a JSON object or list, as an output in `$DAGU_OUTPUT_FILE` can, the path reads into it
 ([Spec 007](007-value-resolution-steps.md#reading-a-part-of-a-value)).
 
 - A step can read only the steps that it depends on, directly or through other steps. A short reference does not add
@@ -599,7 +599,7 @@ the run has no such parameter, for example. The missing value itself is not an e
 DAG nor in a run.
 
 There is one exception. A reference to an output that a step did not publish, although the step succeeded, fails the
-step with the reference before it starts ([Spec 007](007-value-resolution-steps.md#outputs-without-a-value)).
+step with the reference ([Spec 007](007-value-resolution-steps.md#outputs-without-a-value)).
 
 The text that stays can still cause a failure:
 

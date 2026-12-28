@@ -243,8 +243,9 @@ func stepPropertyValue(ctx context.Context, stepName, path string, stepMap map[s
 }
 
 // resolveOutputsPath reads a jq-style path from outputs, the published
-// outputs of a step. A path below an output whose value is text, as each value
-// of the output file is, reads the text as JSON.
+// outputs of a step. A path below an output whose value is the text of a JSON
+// object or list, as a value of the output file can be, reads that object or
+// list. Other text stays text.
 func resolveOutputsPath(ctx context.Context, stepName, outputs, path string) (string, bool) {
 	raw, ok := parseJSONValue(ctx, stepName, outputs)
 	if !ok {
@@ -253,7 +254,8 @@ func resolveOutputsPath(ctx context.Context, stepName, outputs, path string) (st
 	object, _ := raw.(map[string]any)
 	if name, part, ok := splitOutputPath(strings.TrimPrefix(path, ".")); ok && part != "" {
 		if text, ok := object[name].(string); ok {
-			if decoded, err := DecodeJSON([]byte(text)); err == nil {
+			switch decoded, _ := DecodeJSON([]byte(text)); decoded.(type) {
+			case map[string]any, []any:
 				object[name] = decoded
 			}
 		}

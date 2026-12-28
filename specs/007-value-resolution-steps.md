@@ -179,12 +179,14 @@ What happens depends on the step that should publish the output:
 | The other step was skipped. | It is [skipped too](023-preconditions.md#steps-after-a-skipped-step). |
 | The other step failed. | It does not run ([Spec 013](013-step-run.md#failed-steps-and-run-status)). |
 | The other step was skipped or failed, and its `continue_on` lets the run go on. | It runs, and the reference stays as text. |
-| The other step succeeded, but published no output with this name, or the value has no such part. | It fails before it starts. |
+| The other step succeeded, but published no output with this name, or the value has no such part. | It fails. |
 | No step has the ID. | It runs without waiting, and the reference stays as text. |
 
 A failed step publishes no outputs, also when it wrote them before it failed.
 
-The error of the step names the outputs that the other step published, and never shows a value:
+The step fails before it starts. Dagu resolves `output` in the form of a map and the condition of `repeat_policy` only
+after the program has run, so a reference there fails the step after the program. The error names the outputs that the
+other step published, and never shows a value:
 
 ```text
 step "build" published no output "verison"; it published: count, version

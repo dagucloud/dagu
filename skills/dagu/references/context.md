@@ -180,7 +180,7 @@ Rules:
 Reading outputs:
 
 - A reference can read a part of a JSON value: `.field` for a field and `[n]` for a list entry, such as `${steps.build.outputs.metadata.commit}`. Text from the output file is read as JSON for this, also without `type: json`.
-- When the producer succeeded but published no such output or part, the reading step fails before it starts, with an error such as `step "build" published no output "verison"; it published: image_tag, metadata`.
+- When the producer succeeded but published no such output or part, the reading step fails with an error such as `step "build" published no output "verison"; it published: image_tag, metadata`. It fails before it starts, or after its command when the reference is in object-form `output` or in `repeat_policy`.
 - The reference stays as text when the producer was skipped or failed with `continue_on`, when it is escaped as `\${...}`, and in a handler.
 
 Declared step outputs are different from DAG or remote action outputs. To publish caller-visible DAG/action outputs, map them in root `outputs:`, or use `stdout.outputs` or `action: outputs.write`.

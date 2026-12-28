@@ -484,13 +484,14 @@ func TestResolverWorkflowFieldUsesNonOSEnvAndStepRefsOnly(t *testing.T) {
 }
 
 // A reference reads a part of an output, also of one that holds the text of a
-// JSON value, as each output in the output file does. Once the step has
+// JSON object or list, as an output in the output file can. The short form
+// reads other text as text, so an index picks a character. Once the step has
 // published its outputs, a missing output or part fails the field. Until then,
 // the reference stays as text.
 func TestResolverStepOutputPart(t *testing.T) {
 	t.Parallel()
 
-	outputs := `{"meta":"{\"image\":{\"tag\":\"v1\"},\"tags\":[\"a\",\"b\"]}","note":"plain","count":3}`
+	outputs := `{"meta":"{\"image\":{\"tag\":\"v1\"},\"tags\":[\"a\",\"b\"]}","note":"plain","code":"123","count":3}`
 	resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{
 		Steps: map[string]value.StepInfo{
 			"build":   {Outputs: &outputs, DeclaredOutputs: &outputs, Published: true},
@@ -506,9 +507,10 @@ func TestResolverStepOutputPart(t *testing.T) {
 		{raw: "${steps.build.outputs.meta.image.tag}", want: "v1"},
 		{raw: "${steps.build.outputs.meta.tags[1]}", want: "b"},
 		{raw: "${build.outputs.meta.tags[0]}", want: "a"},
+		{raw: "${build.outputs.code[0]}", want: "1"},
 		{raw: "${steps.pending.outputs.meta.tag}", want: "${steps.pending.outputs.meta.tag}"},
-		{raw: `\${steps.build.outputs.verison}`, want: "${steps.build.outputs.verison}"},
-		{raw: "${steps.build.outputs.verison}", wantErr: `step "build" published no output "verison"; it published: count, meta, note`},
+		{raw: `\${steps.build.outputs.digest}`, want: "${steps.build.outputs.digest}"},
+		{raw: "${steps.build.outputs.digest}", wantErr: `step "build" published no output "digest"; it published: code, count, meta, note`},
 		{raw: "${steps.build.outputs.meta.tags[2]}", wantErr: `output "meta" of step "build" has no part ".tags[2]"`},
 		{raw: "${steps.build.outputs.note.text}", wantErr: `output "note" of step "build" is not JSON, so it has no part ".text"`},
 	}
