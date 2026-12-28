@@ -18,6 +18,7 @@
       ],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "dagucloud/dagu",
+      "versioningTemplate": "semver",
       "extractVersionTemplate": "^v(?<version>.*)$"
     }
   ],
