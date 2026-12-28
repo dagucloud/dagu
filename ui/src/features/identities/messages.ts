@@ -90,6 +90,7 @@ export const identityMessages = defineMessages({
     'Required trust': 'Required trust',
     'No secret is stored. Set up trust on the next page.':
       'No secret is stored. Set up trust on the next page.',
+    'Set up trust for the new settings.': 'Set up trust for the new settings.',
     '{setting} (optional)': '{setting} (optional)',
     'An IAM role, without access keys.': 'An IAM role, without access keys.',
     'A workload identity pool, without a service account key.':
@@ -224,6 +225,7 @@ export const identityMessages = defineMessages({
     'Required trust': '所需的信任',
     'No secret is stored. Set up trust on the next page.':
       '不存储任何机密。请在下一页设置信任。',
+    'Set up trust for the new settings.': '请为修改后的配置重新设置信任。',
     '{setting} (optional)': '{setting}（可选）',
     'An IAM role, without access keys.': 'IAM 角色，无需访问密钥。',
     'A workload identity pool, without a service account key.':
@@ -356,6 +358,8 @@ export const identityMessages = defineMessages({
     'Required trust': '必要な信頼',
     'No secret is stored. Set up trust on the next page.':
       'シークレットは保存されません。次のページで信頼を設定します。',
+    'Set up trust for the new settings.':
+      '変更後の内容に合わせて、信頼を設定し直してください。',
     '{setting} (optional)': '{setting}（任意）',
     'An IAM role, without access keys.': 'アクセスキーなしで使う IAM ロール。',
     'A workload identity pool, without a service account key.':
@@ -496,6 +500,8 @@ export const identityMessages = defineMessages({
     'Required trust': 'Erforderliches Vertrauen',
     'No secret is stored. Set up trust on the next page.':
       'Es wird kein Geheimnis gespeichert. Das Vertrauen richten Sie auf der nächsten Seite ein.',
+    'Set up trust for the new settings.':
+      'Richten Sie das Vertrauen für die neuen Einstellungen ein.',
     '{setting} (optional)': '{setting} (optional)',
     'An IAM role, without access keys.':
       'Eine IAM-Rolle, ohne Zugriffsschlüssel.',
@@ -635,6 +641,8 @@ export const identityMessages = defineMessages({
     'Required trust': 'Confiance requise',
     'No secret is stored. Set up trust on the next page.':
       'Aucun secret n’est conservé. Configurez la confiance sur la page suivante.',
+    'Set up trust for the new settings.':
+      'Configurez la confiance pour les nouveaux paramètres.',
     '{setting} (optional)': '{setting} (facultatif)',
     'An IAM role, without access keys.': 'Un rôle IAM, sans clé d’accès.',
     'A workload identity pool, without a service account key.':

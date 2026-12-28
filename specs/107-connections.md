@@ -835,6 +835,7 @@ which server it is:
 | `import NAME` | Creates a connection from a refresh token. |
 | `list`, `show NAME` | Show the connections, or one of them. |
 | `test NAME` | Checks each service. |
+| `update NAME` | Changes the settings of an [identity connection](116-workload-identity.md#connection-commands). It refuses any other connection. |
 | `reconnect NAME` | Signs in again. |
 | `rotate NAME` | Replaces the key of a model connection. |
 | `remove NAME` | Removes a connection. |

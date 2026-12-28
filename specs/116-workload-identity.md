@@ -497,9 +497,40 @@ dagu connection add aws warehouse --role-arn arn:aws:iam::111122223333:role/dagu
   `--role-arn`. The exception is `project` of `gcp`, which is `--gcp-project`.
 - On a terminal, `add` asks for what is missing. At the end, it shows what to write in the DAG, and the
   `dagu identity setup` command to run next.
+- `update` [changes the settings](#changing-the-settings). It takes the options that `add` has for the
+  provider of the connection. A setting without its option keeps its value. An empty value, such as
+  `--region ""`, removes an optional setting.
+- `update` fails without an option. It also fails with an option of another provider, and names the
+  provider of the connection.
 - `reconnect`, `rotate` and `test` refuse an identity connection. Use `dagu identity test` in place of
   `test`.
 - `remove` deletes the connection in Dagu. The trust at the provider stays.
+
+### Changing the settings
+
+This command corrects the role, and keeps the region:
+
+```text
+dagu connection update warehouse --role-arn arn:aws:iam::111122223333:role/dagu-load
+```
+
+The name and the provider of a connection cannot change.
+
+Most changes, such as another role or another scope, need a new trust at the provider. The web UI and
+`update` then say that [the setup](#making-a-provider-trust-a-dag) must be applied again. A change of these
+settings needs no new trust:
+
+- `region`, `authority_host` and `ca_cert`
+- `project`, when the connection has a `service_account`
+
+The trust for the old settings stays at the provider until its admin removes it.
+
+A change also reaches runs that started before it:
+
+- Each step that starts after the change uses the new settings. The same holds for a retry.
+- A step that already runs keeps its target, such as the role. When Dagu [replaces its
+  token](#life-of-a-token), the new token has the new scope and audience. After a change of one of these,
+  the provider can refuse the step.
 
 ## Making a provider trust a DAG
 
@@ -1020,7 +1051,7 @@ In the details of a run, each step and handler lists in `identities` whom its la
 - **Page of a DAG.** It lists the identities of the DAG with their steps and secrets. Each one shows its
   setup, and has a button to test it. The page warns when the server is not connected to Dagu Cloud.
 - **Page of an identity connection.** It shows the setup and the test too. For the scope `dag`, it asks
-  for the DAG.
+  for the DAG. Edit [changes the settings](#changing-the-settings), for a person who may do so.
 - **Details of a step in a run.** They show the provider and the target of each identity that the step used.
   Each one opens to its subject and the ID of its first token, to copy. The subject is what providers log.
   The token ID helps with a service that logs it, such as one that takes `oidc` tokens.
