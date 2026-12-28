@@ -733,6 +733,29 @@ func TestExternalStreamRecheck(t *testing.T) {
 		"a stream the hook did not admit has nothing to ask again")
 }
 
+// The notices of every namespace need stream.read on the server, which a
+// grant on the stream's namespace does not give. The notices of the stream's
+// namespace ask nothing more.
+func TestExternalRunNoticesAuthorization(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t, "alice stream.read namespace:default",
+		"bob stream.read namespace:default", "bob stream.read server:dagu")
+	_, alice := env.openExternalStream(t, "", "alice")
+	_, bob := env.openExternalStream(t, "", "bob")
+
+	require.NoError(t, env.api.AuthorizeDAGRunNoticesTopic(alice, "all"))
+	require.ErrorContains(t, env.api.AuthorizeDAGRunNoticesTopic(alice, everyNamespaceNotices), "policy denies it")
+	require.NoError(t, env.api.AuthorizeDAGRunNoticesTopic(bob, everyNamespaceNotices))
+	require.NoError(t, env.api.AuthorizeDAGRunNoticesTopic(context.Background(), everyNamespaceNotices),
+		"a stream the hook did not admit has nothing to ask")
+	require.Equal(t, []string{
+		"alice stream.read namespace:default",
+		"bob stream.read namespace:default",
+		"alice stream.read server:dagu",
+		"bob stream.read server:dagu",
+	}, env.pdp.questions())
+}
+
 // A library workflow's definition is shared by every namespace, so changing
 // it needs a grant on the library workflow itself, not only on the
 // workflow in the namespace the request addresses.

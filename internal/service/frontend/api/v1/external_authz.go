@@ -490,16 +490,41 @@ func (a *API) RecheckExternalStream(ctx context.Context) error {
 	if !ok || a.externalAuthz == nil {
 		return nil
 	}
-	err := a.checkExternal(ctx, grant.subject, grant.question.action, grant.question.resource)
-	switch {
-	case err == nil:
+	if err := a.checkExternal(ctx, grant.subject, grant.question.action, grant.question.resource); err != nil {
+		return errors.New("access to the event stream ended: " + externalStreamDenial(err))
+	}
+	return nil
+}
+
+// AuthorizeDAGRunNoticesTopic asks the PDP whether the caller of the event
+// stream of ctx may read the notices of runs that identifier names: those
+// of every namespace need stream.read on the server. It passes the notices
+// of the stream's namespace, and a stream that ExternalStreamAuthorization
+// did not admit.
+func (a *API) AuthorizeDAGRunNoticesTopic(ctx context.Context, identifier string) error {
+	if identifier != everyNamespaceNotices {
 		return nil
+	}
+	grant, ok := ctx.Value(externalGrantKey{}).(externalGrant)
+	if !ok || a.externalAuthz == nil {
+		return nil
+	}
+	if err := a.checkExternal(ctx, grant.subject, extauthz.ActionStreamRead, extauthz.ServerResource()); err != nil {
+		return errors.New("the notices of every namespace need stream.read on the server: " + externalStreamDenial(err))
+	}
+	return nil
+}
+
+// externalStreamDenial tells the caller of an event stream why a failed
+// external check denies it.
+func externalStreamDenial(err error) string {
+	switch {
 	case errors.Is(err, extauthz.ErrDenied):
-		return errors.New("access to the event stream ended: the external authorization policy denies it")
+		return "the external authorization policy denies it"
 	case errors.Is(err, extauthz.ErrUnlicensed):
-		return errors.New("access to the event stream ended: external authorization requires an active Dagu license or trial")
+		return "external authorization requires an active Dagu license or trial"
 	default:
-		return errors.New("access to the event stream ended: the external authorization policy gave no decision; see the server log")
+		return "the external authorization policy gave no decision; see the server log"
 	}
 }
 
