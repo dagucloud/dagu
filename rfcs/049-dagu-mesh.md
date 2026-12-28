@@ -34,6 +34,9 @@ that runs it. The caller holds a link to it, follows it, talks to it, and gets
 its outputs. Every request carries a signed chain of authority back to a
 person, and each agent in the chain can only narrow what it was given.
 
+A mesh's root can be three or five servers, so it survives the loss of one or
+two. A machine can be in several meshes, and they stay apart.
+
 A person works on a Mac. A Windows machine at another site builds the
 installer:
 
@@ -100,13 +103,18 @@ where.
    stops only relay paths and certificate renewals.
 10. **Same tools.** MCP, REST, the CLI, the UI, and YAML gain a node to act on
     and keep their shape.
+11. **A root that survives failures.** A root of three or five servers keeps
+    its state correct and keeps working when one or two of them fail.
+12. **Several meshes.** One machine can be in several meshes. What one mesh
+    grants never reaches into another.
 
 ## Non-goals
 
 - **A VPN.** The mesh carries Dagu's traffic only. It gives no IP access to
   other ports of a member.
-- **Meshes of different organizations.** Federation between meshes comes
-  later.
+- **Trust between whole meshes.** A machine can be in several meshes; see
+  [Several meshes](#several-meshes). One mesh trusting the members of another
+  (federation) comes later.
 - **Moving a running run** from one machine to another.
 - **Hole punching in the first version.** Relay first; see
   [Rollout](#rollout).
@@ -132,7 +140,7 @@ where.
 | --- | --- |
 | Mesh | A set of Dagu installations that trust one root |
 | Member | One Dagu installation in a mesh. A server, a desktop, or a laptop |
-| Root | The member, or the Dagu Cloud workspace, that signs certificates and holds the policy |
+| Root | The root servers of a mesh (one, three, or five members), or its Dagu Cloud workspace. It signs certificates and holds the policy |
 | Node record | What a member publishes about itself: labels, facts, paths, published DAGs |
 | Directory | All node records of a mesh, kept by the root and cached by each member |
 | Token chain | The signed blocks that carry authority from a person to the request |
@@ -141,7 +149,7 @@ where.
 ## Join a mesh
 
 ```sh
-# On the first machine. It becomes the root.
+# On the first machine. It becomes a root of one server.
 dagu mesh init --name acme
 
 # Make an invite.
@@ -170,7 +178,7 @@ dagu mesh join dgm1_4Kq...
   coordinator CA of [RFC 029](029-built-in-peer-tls.md) is.
 - **Node ID.** A hash of the public key. Members dial node IDs, not addresses.
   The name, such as `win-build`, is unique in the mesh and is for people.
-- **Certificate.** The root signs the key with the node ID, the name, the
+- **Certificate.** A root server signs the key with the node ID, the name, the
   admin's labels, the person who joined it, and the mesh. It lasts 72 hours,
   and the member renews it every 24 hours.
 
@@ -400,9 +408,85 @@ A node record holds:
 - **Published DAGs and agents,** with their params and outputs.
 - **Presence.** Online, or last seen.
 
-The root keeps every record and the policy. Members sync changes since their
-cursor. A member that cannot reach the root works from its cached copy. The
-target's admission decides; a stale record only costs a refused request.
+The root keeps every record and the policy; see [The root](#the-root).
+Members sync changes since their cursor. A member that cannot reach the root
+works from its cached copy. The target's admission decides; a stale record
+only costs a refused request.
+
+## The root
+
+A root is one, three, or five servers of the mesh, or a Dagu Cloud workspace.
+Only root servers take part in consensus. Members never do: laptops sleep, and
+a quorum of thousands of machines across WANs would stall every write.
+
+Each kind of data gets the consistency it needs, and no more:
+
+| Data | Needs | Kept by |
+| --- | --- | --- |
+| Members, names, policy, revocations | One answer for the whole mesh. A revocation is never lost | The root servers, through Raft |
+| A member's facts, paths, and published DAGs | Only the member writes them | The member, signed and versioned. The root keeps a copy |
+| Presence | Changes often, and may be a little stale | Derived from syncs and relay connections. Never stored |
+| Runs | One owner ([RFC 046](046-run-control.md)) | The member that runs them |
+
+- **Failures.** Three root servers keep accepting writes with one down, and
+  five with two down. Without a majority, joins, removals, and policy changes
+  wait. Members keep working from their cached directory and their
+  certificates.
+- **Keys.** The mesh key signs the keys of root servers and nothing else. It
+  is needed only to add or remove a root server, and can be kept offline
+  between. Each root server signs certificates with its own key. Members trust
+  the mesh key, so any root server can renew any member. A compromised root
+  server is revoked like a member, and the others go on.
+- **Storage.** A root of one keeps the store as files in its data directory,
+  as Dagu keeps all its state. Three or five root servers embed Raft
+  (`hashicorp/raft`). Dagu Cloud keeps the store in its own database.
+- **Adding a root server.** `dagu mesh root add` on a member, with the mesh
+  key at hand, makes it a root server. `dagu mesh root remove` takes one out.
+
+### What else the store may hold
+
+The store holds keys and values with versions, and members can watch them.
+It takes data that needs one answer for the whole mesh:
+
+- **Leases.** A schedule has one member that runs it, and another takes over
+  when that member is gone.
+- **A catalog** of the DAGs and agents that members publish.
+
+Runs, logs, and queues never go there. Every write passes through the leader,
+and the root would become the central database that local-first rules out.
+
+## Several meshes
+
+A Dagu can be a member of several meshes, such as its company's, a
+supplier's, and its owner's own. Each membership stands alone.
+
+```sh
+dagu mesh join dgm1_4Kq... --namespace build
+dagu mesh join dgm1_9Xz... --namespace supplier-x
+dagu mesh list
+# MESH        NAME        NAMESPACES   ROOT
+# acme        win-build   build        3 servers
+# supplier-x  acme-osaka  supplier-x   Dagu Cloud
+```
+
+- **A key per mesh.** Each membership has its own node key, node ID, name,
+  and certificate. Two meshes cannot tell that their members are one machine.
+  A revocation or a leaked key in one mesh leaves the others alone.
+- **A mesh reaches only its namespaces.** A membership is attached to the
+  namespaces named at join ([Spec 102](../specs/102-namespaces.md)). Requests
+  that come through it see and run only the DAGs there. A machine in its
+  owner's mesh alone can attach every namespace with `--namespace '*'`.
+- **Policy per mesh.** The mesh's policy and the member's local policy for that
+  mesh apply. Nothing granted in one mesh counts in another.
+- **No passing through.** A run admitted through mesh A carries a chain rooted
+  in mesh A, and no chain of mesh B exists for it, so it cannot call into mesh
+  B. To link two meshes, the machine's admin publishes a DAG in mesh A that
+  acts in mesh B as the machine itself, under mesh B's policy. The link is one
+  DAG that a person chose, never a path that an agent finds.
+- **Choosing the mesh.** The object form of `node` names it:
+  `node: {mesh: acme, labels: "os=windows"}`. A Dagu in one mesh leaves it out.
+  One in several sets a default mesh in its config. MCP calls take `mesh`
+  beside `node`.
 
 ## Dagu Cloud
 
@@ -427,7 +511,7 @@ coordinator accepts the certificate of any member that the policy allows to
 | Question | Proposal | Reason |
 | --- | --- | --- |
 | **1.** Trust between pairs, or one root? | One root per mesh | Pairs cost N² and make removal touch every peer |
-| **2.** Who can be root? | Any Dagu server, or a Dagu Cloud workspace | Local-first needs a root without Dagu Cloud. Renewals need a root that stays up, which a laptop does not |
+| **2.** Who can be root? | One, three, or five Dagu servers, or a Dagu Cloud workspace | Local-first needs a root without Dagu Cloud. Renewals need a root that stays up, which a laptop does not |
 | **3.** Certificate lifetime? | 72 hours, renewed every 24 | Bounds a missed revocation. A root that is down for up to two days stops nothing |
 | **4.** Who keeps a remote run? | The target | One owner (RFC 046). The target's people see and control what runs on their machine |
 | **5.** What do members speak? | Dagu's own API | A2A has no commands, logs, or conversations. MCP is for models. Both stay at the edge |
@@ -436,6 +520,9 @@ coordinator accepts the certificate of any member that the policy allows to
 | **8.** Run the caller's YAML on another member? | Only with `run_spec`, off by default | It is remote code execution |
 | **9.** What may policy match? | Admin labels only | Facts are claims of the member itself |
 | **10.** YAML key for one member? | `node`, beside `nodes` | `nodes` runs on every match; `worker_selector` stays for worker pools |
+| **11.** Consensus among all members? | Among root servers only, with Raft | Laptops sleep, and a quorum of thousands of machines stalls. Data with one writer needs no consensus |
+| **12.** One key for all of a machine's meshes? | A key per mesh | Meshes cannot link the machine, and a revocation or a leak stays in its mesh |
+| **13.** May a run pass from one mesh into another? | Only through a DAG that an admin publishes for it | Otherwise an agent of one mesh acts in the other with the machine's authority |
 
 ## Rollout
 
@@ -443,12 +530,13 @@ Each step ships for the CLI, REST, MCP, and the UI together.
 
 | Step | Result |
 | --- | --- |
-| 1. Identity | `dagu mesh init`, `invite`, `join`, `leave`; certificates; the directory with labels, facts, and presence; members on the Nodes page |
+| 1. Identity | `dagu mesh init`, `invite`, `join`, `leave`, `list`; certificates; several meshes per Dagu, each with its namespaces; the directory with labels, facts, and presence; members on the Nodes page |
 | 2. Transport | Dial by node ID over LAN, direct, tailnet, and relay; `dagu relay`; workers that dial a coordinator behind NAT |
 | 3. Remote runs | Calling published DAGs; `node`; the token chain and policy; `node` in MCP; the run tree |
 | 4. Talk and control | Messages, approvals, stop, and retry across members; approvals that reach the person at the root |
-| 5. The caller's YAML | `run_spec` and `with.send`, with sandboxes; artifacts by hash |
-| 6. Later | Hole punching, a root on several machines, federation between meshes |
+| 5. Root servers | Raft among three or five root servers; their keys; `dagu mesh root add` and `remove` |
+| 6. The caller's YAML | `run_spec` and `with.send`, with sandboxes; artifacts by hash |
+| 7. Later | Hole punching, leases, federation between meshes |
 
 A mesh is off until `dagu mesh init` or `dagu mesh join`. Servers that never
 join behave as today.
@@ -467,6 +555,10 @@ join behave as today.
   20 MB on the root and a cached copy on each member, updated by changes only.
 - **Root load.** Enrollment and renewals only. 10,000 members renewing once a
   day is about one renewal every 9 seconds. No run passes through the root.
+- **Root writes.** Joins, removals, policy changes, and revocations: a few a
+  day. With three or five root servers, each write takes one Raft round trip.
+- **Several meshes.** Each mesh that a Dagu joins adds one relay connection,
+  one directory sync per minute, and one renewal per day.
 - **Relay traffic.** Only between members with no better path. Logs count;
   artifacts move only when opened.
 - **Upgrade.** None until a member joins a mesh. Then one key and one
@@ -492,11 +584,13 @@ join behave as today.
 
 - **Relay cost and latency until hole punching ships.** LAN, direct, and
   tailnet paths carry what they can. Relays can cap the bytes of a mesh.
-- **The root is down.** Renewals stop. Members keep working until their
-  certificates expire, at least 48 hours after the root went down. A root on
-  several machines comes in step 6.
-- **The root key leaks.** Anyone holding it can make members. The key lives in
-  the OS key store where there is one. Rotation re-signs every member at its
+- **A root without a majority.** Joins, removals, and policy changes wait,
+  and renewals stop. Members keep working until their certificates expire, at
+  least 48 hours later. A root of one has no majority to lose, but its machine
+  is a single point of failure until step 5.
+- **The mesh key leaks.** Anyone holding it can make root servers, and through
+  them members. It is used only to add or remove root servers, and can be kept
+  offline between. Rotation re-signs the root servers, and members at their
   next renewal.
 - **`run_spec` is remote code execution.** Off by default, sandboxes
   recommended, and approval possible through policy.
@@ -513,5 +607,5 @@ join behave as today.
   machine? Proposal: offered, off by default.
 - Should `worker_selector` also match members, so that existing DAGs move
   to the mesh unchanged?
-- How do two meshes, such as a company and a supplier, trust each other for a
-  narrow set of DAGs?
+- How does one mesh trust the members of another, such as a supplier's, for a
+  narrow set of DAGs, without each machine joining both?
