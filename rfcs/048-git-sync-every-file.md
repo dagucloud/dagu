@@ -9,7 +9,8 @@
   the branch moved, the REST API, and the page)
 - **Issues:** #2277, #3249
 - **Affected areas:** `gitsync`, `spec`, `cmd`, `service/frontend`,
-  `service/mcp`, `api/v1`, `ui`, `specs` (035, 102, 115), `conformance`, `docs`
+  `service/mcp`, `api/v1`, `ui`, `specs` (021, 022, 035, 102, 115), `conformance`,
+  `docs`
 
 Publish a DAG, and the scripts it runs go with it. If a script is missing, Git
 sync says so before anything leaves the server.
@@ -45,6 +46,9 @@ On another server, the step "extract" would fail.
                [Publish without it]   [Add 1 file and publish]
 ```
 
+An agent gets the same list, the same selection, and the same question [over
+MCP](#publish-from-an-agent).
+
 ## What changes
 
 | Situation | Today | With this RFC |
@@ -67,6 +71,67 @@ On another server, the step "extract" would fail.
 | **2.** Leave other people's edits unselected? | Yes | Reverses today's default. The price is one click |
 | **3.** Let a person publish a blocked file? | Yes, with a reason. Never an agent | Without it, people commit the file with another tool |
 | **4.** What does v3.0.0 wait for? | Steps 1 to 5 of the [rollout](#rollout) | Steps 6 and 7 add to them without a breaking change |
+| **5.** Let an agent write scripts through `dagu_change`? | Yes | Today it writes only DAGs, Wiki pages, and skills, so an agent on another machine cannot add the script that its DAG runs. A caller who may edit DAGs can already run any command |
+
+## Publish from an agent
+
+Every rule in this RFC runs on the server, so MCP, the page, REST, and the CLI cannot
+differ. An agent publishes a DAG with its script in two calls.
+
+**1. Change the DAG.** `dagu_change` already returns the files to publish. It now adds
+the files that the DAG needs and Git lacks:
+
+```json
+{
+  "git": {
+    "items": [
+      {"id": "etl.yaml", "status": "modified", "revision": "sha256:4062..."},
+      {
+        "id": "scripts/extract.sh",
+        "status": "untracked",
+        "revision": "sha256:9d1c...",
+        "neededBy": ["etl.yaml"]
+      }
+    ]
+  }
+}
+```
+
+**2. Publish.** The agent passes `items` to `dagu_sync` as they are. Both files go out
+in one commit.
+
+An agent that sends only `etl.yaml` gets an error that holds what the next call needs:
+
+```json
+{
+  "code": "needed_file_missing",
+  "message": "etl.yaml runs scripts/extract.sh, which is not in Git.",
+  "details": {
+    "items": [
+      {
+        "id": "scripts/extract.sh",
+        "revision": "sha256:9d1c...",
+        "neededBy": ["etl.yaml"]
+      }
+    ]
+  }
+}
+```
+
+| On the page | Over MCP |
+| --- | --- |
+| See the list | `dagu_read` with `target: sync`. Items gain `changedBy` and `neededBy`. A new folder is one item, and `path` lists its files |
+| **Publish without it** | `accept: ["scripts/extract.sh"]`. The commit message names the file |
+| See what a pull makes live | `dagu_sync` with `action: pull` and `mode: preview`. Items gain the schedule and whether the DAG runs now |
+| **Pull 3 changes** | The same call with `mode: apply` and the `commit` of the preview |
+| Settle a conflict | `discard`, or `publish` with `resolves`, as today |
+| Add a script or ignore a file | `dagu_change` with `type: upsert_file`, new, on `scripts/extract.sh` or `.gitignore`. `delete_file` removes one |
+
+`upsert_file` writes only inside the synced folder, needs the right to edit DAGs, and
+refuses the files that are [never listed](#what-the-list-shows), except ignored ones.
+
+Three things need a person: allowing a secret, confirming that most files are gone, and
+connecting a repository. An agent gets an error that says so.
 
 ## Select files to publish
 
@@ -152,8 +217,8 @@ absolute path:
 - A DAG with `working_dir` in its root gets only the warning. There,
   `dependencies` would change where its steps start.
 
-The same advice appears earlier in two places: in the error of a step whose
-script lies next to the DAG file, and in `dagu validate`.
+The same advice appears earlier in three places: in the result of `dagu_change`, in
+the error of a step whose script lies next to the DAG file, and in `dagu validate`.
 
 ## Keep secrets out
 
@@ -227,9 +292,7 @@ Dagu compares the branch with the DAG directory before it writes anything.
 Then choose what the server is for. **People edit here** allows publishing. **This
 server only follows Git** turns editing off and **Auto sync** on.
 
-## Publish from the CLI, the API, or an agent
-
-Every caller sends the same list of files through the same checks.
+## Publish from the CLI or REST
 
 ```sh
 dagu sync publish etl.yaml -m "Add retries"   # adds the files it needs
@@ -243,15 +306,11 @@ publishes a blocked file. `--all` ends with an error that names `--changed`.
 
 | REST call | Change |
 | --- | --- |
-| `POST /sync/publish` | New: `items` of `{path, revision, resolves}`, `message`, `accept`, `dryRun` |
-| `POST /sync/pull` | Takes `commit` and `dryRun` |
+| `POST /sync/publish` | New: the fields of `dagu_sync`, and `allowSecrets` of `{id, reason}` for a signed-in person |
+| `POST /sync/pull` | Takes `mode` and `commit` |
 | `POST /sync/publish-all` | `itemIds` becomes required |
 | `GET /sync/status` | Lists only files that are not in sync, by page |
 | Publish, delete, and move per item | Deprecated |
-
-An agent uses `dagu_sync` as in RFC 042. Its preview now returns the needed and the
-blocked files. The agent can leave a needed file out by naming it in `accept`, and
-the commit message then says so. It cannot allow a secret.
 
 RFC 042 refused a publish with `remote_ahead` when the branch had moved, because a
 pull changes live DAGs that the caller did not name. A publish still never pulls.
@@ -293,12 +352,14 @@ After any error, the branch, the files here, and the selection are as before.
 
 ## Rollout
 
+Each step ships for the page, MCP, REST, and the CLI together.
+
 | Step | Result | When |
 | --- | --- | --- |
 | 1. Missing is not deleted | An unmounted disk no longer deletes files in Git | Now, also on `release/v2.x` |
 | 2. New names and answers | The breaking changes below | Before the first v3 tag |
 | 3. One way to publish | Edits, deletions, and renames in one commit, from every caller | v3.0.0 |
-| 4. Every file | Every file listed, with the selection rules, `.gitignore`, and the secret check. These ship together | v3.0.0 |
+| 4. Every file | Every file listed, with the selection rules, `.gitignore`, the secret check, and `upsert_file`. These ship together | v3.0.0 |
 | 5. First connection | Empty repositories, missing branches, existing files | v3.0.0 |
 | 6. Files a DAG needs | Scripts selected with their DAG, the check, and the `dependencies` change | v3.0.0 if the trial goes well, otherwise later |
 | 7. Preview before a pull | Incoming changes shown first, publishing on top of newer commits | v3.0.0 or later |
@@ -332,7 +393,7 @@ file on disk about twice.
 - **Asking Git.** One request per minute for a namespace while its page is visible.
   With no page open, only **Auto sync** asks.
 - **Checking a publish.** Reads the selected files, and the DAGs and scripts among
-  them, cached by hash.
+  them, cached by hash. A `dagu_change` reads only the changed DAG and its scripts.
 - **Storage.** About 100 bytes per unpublished edit. The state file is rewritten
   once on upgrade.
 - **Runs and the scheduler** do no extra work.
@@ -401,6 +462,10 @@ being run it is 6%, so only those cause a warning.
 <details>
 <summary><b>Acceptance tests</b></summary>
 
+- An agent adds a script and a DAG that runs it, then publishes both by passing the
+  `git.items` of `dagu_change` on unchanged.
+- An agent that leaves the script out can publish with the item in the error's
+  `details`, without another read.
 - A new DAG and its new script are published in one commit from the page, the API,
   the CLI, and MCP.
 - Without the script, the publish asks and makes no commit. With the script named in
