@@ -377,7 +377,10 @@ REST calls take `namespace`, which is `default` when left out:
   `target: file` and `upsert_file` need the rights for base configs, and a write is checked
   as one. `default` keeps its base config elsewhere, so the name is
   refused there.
-- **`dagu sync`** works on `default` only, as today.
+- **`dagu sync` works on every namespace.** It takes the namespace from `--namespace`,
+  `DAGU_NAMESPACE`, or the current directory, as other commands do. Today it refuses all
+  but `default`. The CLI and a running server lock the sync state while they change it,
+  and read it again when the other one has.
 
 ## States and errors
 
@@ -420,7 +423,7 @@ Each step ships for the page, MCP, REST, and the CLI together.
 | --- | --- | --- |
 | 1. Missing is not deleted | An unmounted disk no longer deletes files in Git | Now, also on `release/v2.x` |
 | 2. New names and answers | The breaking changes below | Before the first v3 tag |
-| 3. One way to publish | Edits, deletions, and renames in one commit, from every caller | v3.0.0 |
+| 3. One way to publish | Edits, deletions, and renames in one commit, from every caller, and `dagu sync` for every namespace | v3.0.0 |
 | 4. Every file | Every file listed, with the selection rules, `.gitignore`, the secret check, `upsert_file`, and `target: file`. These ship together | v3.0.0 |
 | 5. First connection | Empty repositories, missing branches, existing files | v3.0.0 |
 | 6. Files a DAG needs | Scripts selected with their DAG, the check, and the `dependencies` change | v3.0.0 if the trial goes well, otherwise later |
@@ -529,6 +532,8 @@ being run it is 6%, so only those cause a warning.
 - An `upsert_file` with an invalid DAG writes no file, also not the script.
 - An `upsert_file` for `default` with a path into another namespace is refused. So is one
   on `base.yaml` without the right to change base configs.
+- `dagu sync publish --namespace intraday` publishes to the repository of `intraday`, and
+  the page of a running server shows the result.
 - `upsert_dag` and `delete_dag` work as before, and the result repeats the old name.
 - With Git sync off, an agent reads a script, changes it, and sends its `revision`. After
   another edit in between, the change is refused.
