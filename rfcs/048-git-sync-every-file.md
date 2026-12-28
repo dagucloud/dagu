@@ -96,8 +96,7 @@ An agent may write scripts too. Whoever may edit DAGs can already run any comman
 ## A workflow can be a folder
 
 A folder is a workflow when it holds a DAG file with its own name, such as
-`etl/etl.yaml`. Dagu looks for one at the top of the DAG directory, and at any depth with
-`dag_discovery.recursive`.
+`etl/etl.yaml`. Dagu looks for one at the top of the DAG directory.
 
 ```yaml
 # etl/etl.yaml
@@ -114,7 +113,7 @@ steps:
 - **Everything in the folder belongs to the workflow,** also in subfolders, except what
   [the list never shows](#from-the-git-sync-page).
 - **Other DAG files in the folder are its child DAGs.** They are not listed and have no
-  schedule. With `dag_discovery.recursive` they are listed, as today.
+  schedule.
 - **A call looks in its own folder first.** When `etl` calls `load`, Dagu takes
   `etl/load.yaml`, then `load.yaml` of the namespace, then the library. Today `load.yaml` at
   the top wins. Everywhere else the child is named `etl/load`, also for its `dag` state, so
@@ -127,6 +126,11 @@ steps:
 
 Nobody has to move anything. [Workflows in a single file](#workflows-in-a-single-file) keep
 working.
+
+**With `dag_discovery.recursive`, there are no workflow folders.** Each YAML file in a folder is
+a DAG of its own, as today, with the same name, runs, and work directory. Git sync treats it
+like a workflow in a single file. When a step of `etl/etl.yaml` does not find a script beside
+it, the error names this setting.
 
 ### What a run gets
 
@@ -613,15 +617,15 @@ warning.
 - **Runs of `etl/etl.yaml` get its files,** when it has neither `working_dir` nor
   `dependencies`. Steps start where they start today, but the directory is no longer empty. A
   `git.checkout` into `.` then fails, and so does a folder over the limits. This concerns
-  files that `dag_discovery.recursive` loads or that someone starts by path today.
+  only DAGs that someone starts by path today, as in `dagu start dags/etl/etl.yaml`.
 - **A call from `etl/etl.yaml` looks in `etl/` first.** Today a DAG of the same name at the
   top of the DAG directory wins.
 - **Item names carry the extension,** `publish-all` needs `itemIds`, and the status lists
   only what is not in sync. Calls still accept `etl` when one item fits.
 - **v2 cannot read the new state file,** so the upgrade keeps a copy of the old one.
 
-Apart from these, runs, retries, queues, and workers do not change. Neither do workflows
-in a single file.
+With `dag_discovery.recursive`, the first three do not apply. Apart from these, runs, retries,
+queues, and workers do not change. Neither do workflows in a single file.
 
 ## Performance
 
@@ -660,6 +664,8 @@ folder.
 - **Links instead of copies.** A step that writes to a link changes the original, a container
   cannot follow it, and Windows needs special rights for it.
 - **Pin a run to a version of its files.** A fixed script would not reach a retry.
+- **Workflow folders together with `dag_discovery.recursive`.** A folder there can hold several
+  DAGs with schedules of their own. Deleting or renaming one would take the others along.
 - **Ask for `dependencies` in a workflow folder.** Everything in the folder belongs to the
   workflow, so the list says nothing new, and a forgotten line makes the run fail.
 - **Sync single files and search for scripts everywhere.** An earlier version of this RFC
@@ -760,6 +766,8 @@ Workflow folders:
 - After `etl.yaml` moves to `etl/etl.yaml`, its runs, schedule, and webhook are still
   there, and an open backfill goes on.
 - With `etl/etl.yaml` in place, creating `etl.yaml` is refused.
+- With `dag_discovery.recursive`, `etl/etl.yaml` and `etl/daily.yaml` are listed, named, run, and
+  deleted as before, each by itself.
 - Deleting `etl/` keeps `etl/.env`.
 - After an upgrade, a workflow folder with a schedule does not run until someone turns it
   on.
