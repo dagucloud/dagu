@@ -12,13 +12,13 @@ import (
 	"sort"
 	"strings"
 
-	daguapi "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/skill"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/wiki"
+	daguapi "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/skill"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/wiki"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

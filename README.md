@@ -1239,7 +1239,7 @@ These tables cover the variables most deployments touch. The full reference list
 Go applications can import Dagu and start DAG runs from the host process:
 
 ```go
-import "github.com/dagucloud/dagu/v2"
+import "github.com/dagucloud/dagu/v3"
 ```
 
 ```go

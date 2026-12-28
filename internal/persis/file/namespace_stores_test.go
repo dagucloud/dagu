@@ -17,19 +17,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/gitsync"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logpath"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/gitsync"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/secret"
 )
 
 const sampleDAG = "etl"
@@ -138,14 +138,16 @@ func TestNamespaceStoresEncryptWithServerKey(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// A run record that holds an absolute path under the v2 log directory reads
-// it under the namespace's log directory for each migrated namespace. A new
-// namespace had no runs on v2, so it reads the path as stored.
+// A run record that holds an absolute path under the v2 log directory or the
+// v2 directory of work directories reads it under the namespace's directory
+// for each migrated namespace. A new namespace had no runs on v2, so it reads
+// the path as stored.
 func TestNamespaceStoresMapV2RunPaths(t *testing.T) {
 	ctx := context.Background()
 	cfg := namespaceStoresConfig(t)
 	server := persisfile.NewServerStores(cfg)
 	v2Log := filepath.Join(cfg.Paths.LogDir, sampleDAG, "run.log")
+	v2WorkDir := filepath.Join(cfg.Paths.DAGRunWorkDir, sampleDAG, "run", "root")
 
 	for _, tc := range []struct {
 		namespace namespace.Namespace
@@ -157,13 +159,16 @@ func TestNamespaceStoresMapV2RunPaths(t *testing.T) {
 		t.Run(tc.namespace.Name, func(t *testing.T) {
 			stores, err := persisfile.NewNamespaceStores(ctx, cfg, server, tc.namespace, persisfile.NamespaceStoreOptions{})
 			require.NoError(t, err)
-			writeRun(t, stores.DAGRunRepository, ir.DAGRunStatus{Log: v2Log})
+			writeRun(t, stores.DAGRunRepository, ir.DAGRunStatus{Log: v2Log, WorkingDir: v2WorkDir})
 
-			want := v2Log
+			wantLog, wantWorkDir := v2Log, v2WorkDir
 			if tc.mapped {
-				want = filepath.Join(stores.Paths.LogDir, sampleDAG, "run.log")
+				wantLog = filepath.Join(stores.Paths.LogDir, sampleDAG, "run.log")
+				wantWorkDir = filepath.Join(stores.Paths.DAGRunWorkDir, sampleDAG, "run", "root")
 			}
-			assert.Equal(t, want, readRun(t, stores.DAGRunRepository).Log)
+			run := readRun(t, stores.DAGRunRepository)
+			assert.Equal(t, wantLog, run.Log)
+			assert.Equal(t, wantWorkDir, run.WorkingDir)
 		})
 	}
 }

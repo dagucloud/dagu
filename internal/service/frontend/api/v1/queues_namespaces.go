@@ -8,14 +8,14 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/pagination"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/service/namespaceaccess"
 )
 
 // Every namespace shares the queues defined in config.yaml, whose limits

@@ -10,8 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // connectionAddIdentityCommand returns the command that adds an identity

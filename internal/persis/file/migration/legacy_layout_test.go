@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	procstore "github.com/dagucloud/dagu/v2/internal/persis/file/proc"
-	"github.com/dagucloud/dagu/v2/internal/proc"
+	procstore "github.com/dagucloud/dagu/v3/internal/persis/file/proc"
+	"github.com/dagucloud/dagu/v3/internal/proc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -135,4 +135,43 @@ func TestRunWaitsForLegacyRuns(t *testing.T) {
 	finished, err := New(dataDirConfig(dataDir), &fakeServices{}, noLiveRuns).Done()
 	require.NoError(t, err)
 	assert.True(t, finished, "the finished status survives the wait")
+}
+
+// v2.32 finished version 6 with the state of a path set apart in
+// .namespaces/, where a live run still writes. The migration renames the
+// folder once the run ends, and only once: a process of v2.32, or the retry
+// of a run that it started, may make the folder again.
+func TestRunRenamesHiddenFolder(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dataDir, logDir := t.TempDir(), t.TempDir()
+	cfg := dataDirConfig(dataDir)
+	cfg.Paths.LogDir = logDir
+	cfg.Paths.Explicit.LogDir = true
+	m := New(cfg, &fakeServices{}, noLiveRuns)
+	ticks := make(chan time.Time)
+	m.pollTicks = func() (<-chan time.Time, func()) { return ticks, func() {} }
+	require.NoError(t, m.journal.writeStatus(statusFile{Progress: Progress{Phase: phaseDone}, Version: 6}))
+	log := filepath.Join("ops", "etl", "run.log")
+	require.NoError(t, os.MkdirAll(filepath.Join(logDir, ".namespaces", "ops", "etl"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(logDir, ".namespaces", log), []byte("x"), 0o600))
+	handle, err := procstore.New(filepath.Join(dataDir, "namespaces", "ops", "state", "proc")).Acquire(ctx, "etl", proc.ProcMeta{
+		StartedAt: time.Now().Unix(), Name: "etl", DAGRunID: "r1", AttemptID: "a1", RootName: "etl", RootDAGRunID: "r1",
+	})
+	require.NoError(t, err)
+
+	done := runAsync(m)
+	tickWaiting(t, ticks, done)
+	assert.Equal(t, Progress{Phase: phaseWaitingForRuns, WaitingFor: []string{"etl:r1"}}, m.Progress())
+	assert.FileExists(t, filepath.Join(logDir, ".namespaces", log))
+
+	require.NoError(t, handle.Stop(ctx))
+	require.NoError(t, tickUntilDone(ticks, done))
+	assert.FileExists(t, filepath.Join(logDir, "namespaces", log))
+	assert.NoDirExists(t, filepath.Join(logDir, ".namespaces"))
+
+	require.NoError(t, os.MkdirAll(filepath.Join(logDir, ".namespaces", "ops", "etl"), 0o750))
+	finished, err := New(cfg, &fakeServices{}, noLiveRuns).Done()
+	require.NoError(t, err)
+	assert.True(t, finished, "a folder made later starts no migration")
 }

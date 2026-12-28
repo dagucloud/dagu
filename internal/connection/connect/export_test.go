@@ -7,7 +7,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 )
 
 // SetClock makes an engine built from cfg read the time from now.

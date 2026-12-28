@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/humantask"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/humantask"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
 	"github.com/spf13/cobra"
 )
 

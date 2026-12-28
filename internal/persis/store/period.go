@@ -10,8 +10,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
 )
 
 const (

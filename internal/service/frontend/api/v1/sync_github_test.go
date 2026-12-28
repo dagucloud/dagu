@@ -15,16 +15,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	apigen "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cloudconn"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	apigen "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cloudconn"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 )
 
 // An admin lists the GitHub accounts that Dagu Cloud holds, adds one as a

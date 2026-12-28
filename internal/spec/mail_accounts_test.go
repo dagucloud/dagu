@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer/oauthconfig"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -94,12 +94,12 @@ func TestMailAccountsErrors(t *testing.T) {
 		{
 			name:    "PasswordAndOAuth",
 			account: "{imap: {host: h}, password: p, oauth: {provider: microsoft_refresh, client_id: c, refresh_token: r}}",
-			wantErr: `mail account "ops@example.com": set exactly one of password or oauth`,
+			wantErr: `mail account "ops@example.com": set exactly one of password, oauth, or connection`,
 		},
 		{
 			name:    "NoCredentials",
 			account: "{imap: {host: h}}",
-			wantErr: `mail account "ops@example.com": set exactly one of password or oauth`,
+			wantErr: `mail account "ops@example.com": set exactly one of password, oauth, or connection`,
 		},
 		{
 			name:    "IMAPWithoutHost",

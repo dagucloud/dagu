@@ -23,8 +23,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/netutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 const (

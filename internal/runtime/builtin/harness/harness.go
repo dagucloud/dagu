@@ -21,24 +21,24 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/opencodehost"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	dockerexec "github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
-	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/opencodehost"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	dockerexec "github.com/dagucloud/dagu/v3/internal/runtime/builtin/docker"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agenttools"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/modelusage"
+	"github.com/dagucloud/dagu/v3/internal/runtime/sandboxstep"
+	"github.com/dagucloud/dagu/v3/internal/runtime/stepprocess"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/guest"
 	"github.com/goccy/go-yaml"
 	dockerclient "github.com/moby/moby/client"
 )
@@ -570,7 +570,7 @@ func (e *harnessExecutor) isStopRequested() bool {
 func (e *harnessExecutor) runOnce(ctx context.Context, cfg providerConfig) (*os.File, error) {
 	if e.sandbox != nil {
 		if cfg.mode.Managed {
-			_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using legacy OpenCode CLI because the step runs in a sandbox")
+			_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using the OpenCode CLI instead of a managed session because the step runs in a sandbox")
 		}
 		return e.runSubprocessOnce(ctx, cfg)
 	}
@@ -587,7 +587,7 @@ func (e *harnessExecutor) runOnce(ctx context.Context, cfg providerConfig) (*os.
 			e.exitCode = 1
 			return nil, errors.New("harness: managed OpenCode cannot use the identity of a step")
 		}
-		_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using legacy OpenCode CLI because the step has an identity")
+		_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using the OpenCode CLI instead of a managed session because the step has an identity")
 	} else if managed {
 		host, available, err := opencodehost.ConfigFromContext(ctx)
 		if err != nil && cfg.mode.Required {
@@ -609,25 +609,25 @@ func (e *harnessExecutor) runOnce(ctx context.Context, cfg providerConfig) (*os.
 			if sessionStarted {
 				return nil, managedErr
 			}
-			_, _ = fmt.Fprintf(e.stderrWriter(), "harness: managed OpenCode startup failed; using legacy CLI: %v\n", managedErr)
+			_, _ = fmt.Fprintf(e.stderrWriter(), "harness: managed OpenCode startup failed; using the CLI: %v\n", managedErr)
 			fallbackReported = true
 		} else if err != nil {
-			_, _ = fmt.Fprintf(e.stderrWriter(), "harness: managed OpenCode is unavailable; using legacy CLI: %v\n", err)
+			_, _ = fmt.Fprintf(e.stderrWriter(), "harness: managed OpenCode is unavailable; using the CLI: %v\n", err)
 			fallbackReported = true
 		}
 		if cfg.mode.Required {
 			return nil, errors.New("harness: managed OpenCode requires a Dagu server or worker execution host")
 		}
 		if !fallbackReported {
-			_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using legacy OpenCode CLI because no managed execution host is available")
+			_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using the OpenCode CLI instead of a managed session because no managed execution host is available")
 		}
 	} else if cfg.mode.Managed {
 		if cfg.mode.Required {
 			return nil, errors.New("harness: managed OpenCode is not supported inside containers")
 		}
-		_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using legacy OpenCode CLI because the step runs in a container")
+		_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using the OpenCode CLI instead of a managed session because the step runs in a container")
 	} else if cfg.mode.Reason != "" {
-		_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using legacy OpenCode CLI: "+cfg.mode.Reason)
+		_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using the OpenCode CLI instead of a managed session: "+cfg.mode.Reason)
 	}
 
 	// Dagu reads no usage of a CLI in a container, which runs on its own

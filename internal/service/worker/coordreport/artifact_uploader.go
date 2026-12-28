@@ -13,12 +13,12 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 var _ runtime.ArtifactFinalizer = (*ArtifactUploader)(nil)

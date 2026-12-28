@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // Spec 091 reads the stream of `claude --output-format stream-json`: one JSON

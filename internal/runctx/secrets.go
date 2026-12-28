@@ -11,9 +11,9 @@ import (
 	"strings"
 	"sync"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 )
 
 // withheldSecretPrefix starts the label of each secret value that a step does

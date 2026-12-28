@@ -7,9 +7,9 @@ import (
 	"encoding/json"
 	"testing"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/conformance/mcptest"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/conformance/mcptest"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/stretchr/testify/require"
 )
 

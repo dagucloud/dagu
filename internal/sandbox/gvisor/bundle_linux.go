@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/wire"
 )
 
 // initPath is where init is in the sandbox.

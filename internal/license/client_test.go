@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/test/nettest"
+	"github.com/dagucloud/dagu/v3/internal/test/nettest"
 )
 
 // newTestCloudClient creates a test HTTP server with the given handler and a CloudClient

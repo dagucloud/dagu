@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
-	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 )
 
 // statePurpose tells a state parameter apart from other text that the

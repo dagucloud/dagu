@@ -3,7 +3,7 @@
 
 package agentcli
 
-import "github.com/dagucloud/dagu/v2/internal/ir"
+import "github.com/dagucloud/dagu/v3/internal/ir"
 
 // The provider kiro runs the Kiro CLI, kiro-cli.
 func init() {

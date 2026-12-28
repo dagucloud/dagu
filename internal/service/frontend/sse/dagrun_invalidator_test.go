@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	fileeventstore "github.com/dagucloud/dagu/v3/internal/persis/file/eventstore"
 	"github.com/stretchr/testify/require"
 )
 

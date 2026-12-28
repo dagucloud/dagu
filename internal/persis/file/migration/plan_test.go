@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespacerecord"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespacerecord"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

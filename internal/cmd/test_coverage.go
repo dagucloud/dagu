@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/dagtest"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/dagtest"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // labelCover heads a coverage line of the text report.

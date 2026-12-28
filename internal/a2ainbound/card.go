@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
-	"github.com/dagucloud/dagu/v2/internal/a2apub"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/a2apub"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // ExtensionURI names the Dagu workflow extension of the Agent Card.

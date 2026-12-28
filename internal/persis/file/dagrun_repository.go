@@ -9,18 +9,18 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/backfill"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/slotindex"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/backfill"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filebackfill "github.com/dagucloud/dagu/v3/internal/persis/file/backfill"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/runpath"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/slotindex"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
 )
 
 // slotIndexDirName is the slot index directory under the data directory.
@@ -148,13 +148,19 @@ func NamespaceRunStores(cfg *config.Config, namespaces []namespace.Namespace) ([
 // runPaths returns how the run records of the namespace whose directories are
 // p store the paths of logs, step output, and artifacts: relative to p's log
 // and artifact directories. With v2Runs, an absolute path under a v2
-// directory reads as the same path under p's.
+// directory, a run's working directory included, reads as the same path under
+// p's.
 func runPaths(cfg *config.Config, p config.NamespacePaths, v2Runs bool) runpath.Mapper {
 	var v2 runpath.Dirs
 	if v2Runs {
-		v2 = runpath.Dirs{Log: cfg.Paths.LogDir, Artifact: cfg.Paths.ArtifactDir}
+		v2 = runpath.Dirs{
+			Log:      cfg.Paths.LogDir,
+			Artifact: cfg.Paths.ArtifactDir,
+			Runs:     cfg.Paths.DAGRunsDir,
+			Work:     cfg.Paths.DAGRunWorkDir,
+		}
 	}
-	return runpath.New(runpath.Dirs{Log: p.LogDir, Artifact: p.ArtifactDir}, v2, true)
+	return runpath.New(runpath.Dirs{Log: p.LogDir, Artifact: p.ArtifactDir, Runs: p.DAGRunsDir, Work: p.DAGRunWorkDir}, v2, true)
 }
 
 // v2RunPaths returns how run records in the v2 directories p store the paths

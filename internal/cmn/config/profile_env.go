@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 )
 
 // ProfileEnv sorts the DAGU_* variables of an environment by what Dagu

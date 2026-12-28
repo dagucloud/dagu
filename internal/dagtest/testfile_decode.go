@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"gopkg.in/yaml.v3"
 )
 

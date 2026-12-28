@@ -10,7 +10,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/filenotify"
+	"github.com/dagucloud/dagu/v3/internal/cmn/filenotify"
 	"github.com/fsnotify/fsnotify"
 )
 

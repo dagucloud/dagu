@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 )
 
 const defaultCloudURL = "https://console.dagu.sh"

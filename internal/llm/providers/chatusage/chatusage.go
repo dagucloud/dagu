@@ -5,7 +5,7 @@
 // Responses APIs, and of the APIs compatible with them.
 package chatusage
 
-import "github.com/dagucloud/dagu/v2/internal/llm"
+import "github.com/dagucloud/dagu/v3/internal/llm"
 
 // Usage is the usage object of a chat completion or of a stream's final
 // chunk. A provider reports the details it supports and leaves out the rest.

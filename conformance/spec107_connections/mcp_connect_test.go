@@ -19,7 +19,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
+	"github.com/dagucloud/dagu/v3/internal/test/oauth2test"
 )
 
 const trackerGreeting = "hello from tracker"

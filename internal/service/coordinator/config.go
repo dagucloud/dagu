@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	appconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	appconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 )
 
 // Config holds configuration for the coordinator client

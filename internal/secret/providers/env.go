@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 )
 
 // PresolvedEnvPrefix is the env var prefix used to transport pre-resolved

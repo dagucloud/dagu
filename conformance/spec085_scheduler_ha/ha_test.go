@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
-	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
 	"github.com/stretchr/testify/require"
 )
 

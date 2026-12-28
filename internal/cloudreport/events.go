@@ -17,14 +17,15 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 const (
@@ -333,10 +334,15 @@ func runErrors(status *ir.DAGRunStatus) []stepError {
 	return errs
 }
 
+// tokenMasker masks common token formats, which a program can print without
+// the token being a secret of the workflow.
+var tokenMasker = masking.NewValueMasker(nil, masking.CommonTokens)
+
 // errorMessage is an error as reports carry it: trimmed, without terminal
-// escapes, and cut to its last maxErrorBytes after an ellipsis.
+// escapes, with common token formats masked, and then cut to its last
+// maxErrorBytes after an ellipsis.
 func errorMessage(text string) string {
-	text = strings.TrimSpace(stringutil.StripANSI(text))
+	text = tokenMasker.MaskString(strings.TrimSpace(stringutil.StripANSI(text)))
 	if len(text) <= maxErrorBytes {
 		return text
 	}

@@ -14,9 +14,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/llm/providers/chatcontent"
-	"github.com/dagucloud/dagu/v2/internal/llm/providers/chatusage"
+	"github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/llm/providers/chatcontent"
+	"github.com/dagucloud/dagu/v3/internal/llm/providers/chatusage"
 )
 
 const (

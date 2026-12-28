@@ -11,8 +11,8 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	authservice "github.com/dagucloud/dagu/v3/internal/service/auth"
 )
 
 const (

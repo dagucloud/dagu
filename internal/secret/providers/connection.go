@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 )
 
 // serviceOption names the service whose resource the exported token is for.

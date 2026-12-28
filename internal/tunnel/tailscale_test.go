@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"tailscale.com/ipn"
 
-	"github.com/dagucloud/dagu/v2/internal/tunnel"
+	"github.com/dagucloud/dagu/v3/internal/tunnel"
 )
 
 // A connection that Funnel relays has the address of its visitor, not the

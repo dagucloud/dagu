@@ -8,8 +8,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/backfill"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/backfill"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // ComputeReplayFrom computes the earliest timestamp worth replaying for a DAG.

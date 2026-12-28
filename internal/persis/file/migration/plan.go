@@ -12,11 +12,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespacerecord"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespacerecord"
 )
 
 // setApartDefaultDir is where the default namespace keeps its state in a path
@@ -35,6 +35,8 @@ func versionPlanner(
 		4: workspaceSettingsPlanner(cfg, held),
 		5: serverQueuesPlanner(cfg, held),
 		6: connectionsPlanner(cfg),
+		// renameLegacyLayout does the work of version 7 before it is planned.
+		7: func(context.Context) ([]move, error) { return nil, nil },
 	}
 	return func(ctx context.Context, version int) ([]move, error) {
 		plan, ok := planners[version]

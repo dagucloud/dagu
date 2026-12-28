@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/runpath"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -72,6 +72,28 @@ func TestResolveLegacy(t *testing.T) {
 	assert.Equal(t,
 		filepath.Join(l.namespace.Artifact, "2026", "11", "25", "run"),
 		m.ResolveArtifact(filepath.Join(l.legacy.Artifact, "2026", "11", "25", "run")))
+}
+
+// A v2 run worked in the directory of work directories or, up to v2.13, in
+// its own directory of the run history. Migration moves both.
+func TestResolveWorkDir(t *testing.T) {
+	home := t.TempDir()
+	namespace := runpath.Dirs{Runs: filepath.Join(home, "runs", "namespaces", "default"), Work: filepath.Join(home, "state", "dag-run-work")}
+	legacy := runpath.Dirs{Runs: filepath.Join(home, "runs"), Work: filepath.Join(home, "runs", "dag-run-work")}
+	m := runpath.New(namespace, legacy, true)
+
+	for name, tc := range map[string]struct{ stored, want string }{
+		"WorkDirectory":   {filepath.Join(legacy.Work, "etl", "1", "root"), filepath.Join(namespace.Work, "etl", "1", "root")},
+		"RunHistory":      {filepath.Join(legacy.Runs, "etl", "dag-runs", "1", "work"), filepath.Join(namespace.Runs, "etl", "dag-runs", "1", "work")},
+		"Namespace":       {filepath.Join(namespace.Work, "etl", "1", "root"), filepath.Join(namespace.Work, "etl", "1", "root")},
+		"NamespaceRuns":   {filepath.Join(namespace.Runs, "etl", "dag-runs", "1", "work"), filepath.Join(namespace.Runs, "etl", "dag-runs", "1", "work")},
+		"SetByDAG":        {filepath.Join(home, "project"), filepath.Join(home, "project")},
+		"SetByDAGAsGiven": {"./project", "./project"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, m.ResolveWorkDir(tc.stored))
+		})
+	}
 }
 
 // A path a DAG set outside the namespace's directories is stored and read as

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/auth"
 )
 
 // Bound user errors.

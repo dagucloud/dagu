@@ -18,7 +18,7 @@ import (
 	"github.com/getkin/kin-openapi/routers/gorillamux"
 	oapimiddleware "github.com/oapi-codegen/nethttp-middleware"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
+	api "github.com/dagucloud/dagu/v3/api/v1"
 )
 
 // The routes of the skills (Spec 096), the create and change of a

@@ -9,10 +9,10 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	incidentmodel "github.com/dagucloud/dagu/v2/internal/incident"
-	incidentservice "github.com/dagucloud/dagu/v2/internal/service/incident"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	incidentmodel "github.com/dagucloud/dagu/v3/internal/incident"
+	incidentservice "github.com/dagucloud/dagu/v3/internal/service/incident"
 )
 
 var errIncidentManagementNotAvailable = &Error{

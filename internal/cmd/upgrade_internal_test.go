@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/upgrade"
+	"github.com/dagucloud/dagu/v3/internal/upgrade"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -116,6 +116,35 @@ func TestRestartAfterUpgrade(t *testing.T) {
 
 			assert.Equal(t, tt.wantPrompts, prompts)
 			assert.Equal(t, tt.wantRan, ran())
+		})
+	}
+}
+
+// A new major version needs a person, or --version beside --yes.
+func TestAnnounceMajorUpgrade(t *testing.T) {
+	major := upgrade.Result{TargetVersion: "v3.0.0", MajorUpgradeNotice: "v3.0.0 is a new major version.\n"}
+	named := major
+	named.SpecificVersionRequest = true
+	for name, tc := range map[string]struct {
+		result  upgrade.Result
+		yes     bool
+		refused bool
+		notice  bool
+	}{
+		"minor with yes":       {result: upgrade.Result{TargetVersion: "v2.33.0"}, yes: true},
+		"major asks":           {result: major, notice: true},
+		"major with yes":       {result: major, yes: true, refused: true, notice: true},
+		"named major with yes": {result: named, yes: true, notice: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out strings.Builder
+			err := announceMajorUpgrade(&out, &tc.result, tc.yes)
+			assert.Equal(t, tc.notice, strings.Contains(out.String(), "new major version"))
+			if tc.refused {
+				require.ErrorContains(t, err, "dagu upgrade --yes --version v3.0.0")
+				return
+			}
+			require.NoError(t, err)
 		})
 	}
 }

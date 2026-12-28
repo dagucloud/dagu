@@ -11,13 +11,13 @@ import (
 	"os"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
-	"github.com/dagucloud/dagu/v2/internal/cmn/desktop"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v3/internal/cmn/desktop"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
 	"github.com/spf13/cobra"
 )
 

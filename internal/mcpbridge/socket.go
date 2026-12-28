@@ -15,9 +15,9 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/desktop"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/discovery"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/desktop"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/discovery"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/api/pathutil"
 )
 
 const (

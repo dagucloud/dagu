@@ -6,7 +6,7 @@ package dagrun
 import (
 	"context"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // StaleTurn returns the StartTurnRequest.Stale of a turn of dagRun, a

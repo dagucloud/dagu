@@ -12,7 +12,7 @@ import (
 	"net/url"
 	"time"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
+	api "github.com/dagucloud/dagu/v3/api/v1"
 )
 
 // The connections REST API (Spec 107 §REST API). Every path that names a

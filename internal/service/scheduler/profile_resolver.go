@@ -6,8 +6,8 @@ package scheduler
 import (
 	"context"
 
-	"github.com/dagucloud/dagu/v2/internal/dagsettings"
-	"github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/dagsettings"
+	"github.com/dagucloud/dagu/v3/internal/profile"
 )
 
 type dagProfileResolver struct {

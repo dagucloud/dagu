@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
 )
 
 // An unknown with key must fail validation instead of being silently dropped

@@ -24,9 +24,9 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
 )
 
 // connectionTimeLayout prints the times that connections report.

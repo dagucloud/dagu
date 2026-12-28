@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
 )
 
 // InventoryStore is the part of a namespace's node inventories that a pull

@@ -9,10 +9,10 @@ import (
 	"io"
 	"os/user"
 
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
-	"github.com/dagucloud/dagu/v2/internal/secret"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	fileaudit "github.com/dagucloud/dagu/v3/internal/persis/file/audit"
+	"github.com/dagucloud/dagu/v3/internal/secret"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 	"github.com/spf13/cobra"
 )
 

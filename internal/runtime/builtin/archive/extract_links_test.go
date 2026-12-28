@@ -20,7 +20,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // archiveEntry is one entry of a test archive. A non-empty link makes the

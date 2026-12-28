@@ -20,9 +20,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/dagucloud/dagu/v2/internal/browserhost"
-	"github.com/dagucloud/dagu/v2/internal/browserhost/writegate"
-	"github.com/dagucloud/dagu/v2/internal/test/chrometest"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
+	"github.com/dagucloud/dagu/v3/internal/test/chrometest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

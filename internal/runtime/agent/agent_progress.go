@@ -6,7 +6,7 @@ package agent
 import (
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // createProgressReporter creates the progress reporter

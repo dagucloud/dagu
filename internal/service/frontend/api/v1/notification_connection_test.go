@@ -12,14 +12,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	apigen "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
-	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
+	apigen "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	notificationservice "github.com/dagucloud/dagu/v3/internal/service/notification"
+	"github.com/dagucloud/dagu/v3/internal/test/oauth2test"
 )
 
 // A client_credentials notification connection acts as the app itself, so

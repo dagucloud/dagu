@@ -12,7 +12,7 @@ import (
 	"net/http"
 	"strings"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
+	api "github.com/dagucloud/dagu/v3/api/v1"
 )
 
 // maxAccessWriteBodyBytes bounds the body of a create or change of a user,

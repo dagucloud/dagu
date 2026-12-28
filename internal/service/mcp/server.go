@@ -14,13 +14,13 @@ import (
 	"sync"
 	"time"
 
-	daguapi "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
+	daguapi "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/sse"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -88,6 +88,9 @@ type resourceWatcher struct {
 // flight; an open event stream counts as one. Open
 // event streams carry periodic SSE comments so proxies keep them open.
 // watchTopic opens the live-update topics that dagu_watch waits on.
+//
+// The handler takes any Host header, as a proxy on the same host passes on the
+// public name. The caller checks the header where DNS rebinding is a threat.
 func NewHTTPHandler(api *frontendapi.API, watchTopic func(*frontendapi.API, string) (*sse.TopicWatch, error)) http.Handler {
 	return newHTTPHandler(newServer(api, nil, watchTopic), sseHeartbeatInterval, sessionIdleTimeout)
 }
@@ -116,7 +119,7 @@ func newHTTPHandler(server *mcpsdk.Server, heartbeat, idle time.Duration) http.H
 func newSessionHandler(server *mcpsdk.Server) http.Handler {
 	return mcpsdk.NewStreamableHTTPHandler(
 		func(*http.Request) *mcpsdk.Server { return server },
-		&mcpsdk.StreamableHTTPOptions{JSONResponse: true},
+		&mcpsdk.StreamableHTTPOptions{JSONResponse: true, DisableLocalhostProtection: true},
 	)
 }
 
@@ -125,7 +128,7 @@ func newSessionHandler(server *mcpsdk.Server) http.Handler {
 func newSessionlessHandler(server *mcpsdk.Server) http.Handler {
 	return mcpsdk.NewStreamableHTTPHandler(
 		func(*http.Request) *mcpsdk.Server { return server },
-		&mcpsdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true, PropagateRequestCancellation: true},
+		&mcpsdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true, PropagateRequestCancellation: true, DisableLocalhostProtection: true},
 	)
 }
 

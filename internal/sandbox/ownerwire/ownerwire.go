@@ -15,9 +15,9 @@ import (
 
 	"github.com/opencontainers/go-digest"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/image"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/wire"
 )
 
 // Command is the hidden command of dagu that runs an owner. The owner reads

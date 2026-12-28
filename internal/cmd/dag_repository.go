@@ -4,8 +4,8 @@
 package cmd
 
 import (
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
 )
 
 // warnTestNamedDAGs logs each file in the DAGs directory that discovery skips

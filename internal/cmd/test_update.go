@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/dagucloud/dagu/v2/internal/dagtest"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/dagtest"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // What --update did with a case's expect, as the JSON report's update field

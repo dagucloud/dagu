@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
 )
 
 const queryCursorVersion = 1

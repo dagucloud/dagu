@@ -11,8 +11,8 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/build"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/build"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // MaxPushBackInputsSize is the largest JSON encoding of the inputs one

@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
 	"github.com/stretchr/testify/assert"
 )
 

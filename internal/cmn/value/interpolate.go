@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/datapath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/datapath"
 )
 
 // interpolatePattern matches ${...} and $NAME.

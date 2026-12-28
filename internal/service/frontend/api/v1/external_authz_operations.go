@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/extauthz"
 	"github.com/getkin/kin-openapi/openapi3"
 )
 

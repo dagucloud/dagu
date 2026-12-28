@@ -17,13 +17,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
 
 	// Registers the chat executor that the test workflow uses.
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin"
 )
 
 func TestDAGRepositoryPreservesLegacyFlags(t *testing.T) {

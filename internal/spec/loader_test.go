@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/harness"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer/oauthconfig"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/harness"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -698,6 +698,41 @@ params:
 			dag, err := spec.Load(context.Background(), dagFile, spec.WithBaseConfig(base))
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, dag.WorkerSelector)
+		})
+	}
+}
+
+// worker_selector is one setting, whether it names labels or is local, so
+// the one of a DAG replaces the other form in its base config.
+func TestWorkerSelectorReplacesBaseForm(t *testing.T) {
+	t.Parallel()
+
+	const (
+		local  = "worker_selector: local\n"
+		labels = "worker_selector:\n  gpu: \"true\"\n"
+		run    = "steps:\n  - run: \"true\"\n"
+		// A DAG with approval steps cannot have labels.
+		approval = "steps:\n  - run: \"true\"\n    approval:\n      prompt: Deploy?\n"
+	)
+	gpu := map[string]string{"gpu": "true"}
+	for _, tc := range []struct {
+		name, base, dag string
+		selector        map[string]string
+		forceLocal      bool
+	}{
+		{name: "LabelsOverLocal", base: local, dag: labels + run, selector: gpu},
+		{name: "LocalOverLabels", base: labels, dag: local + run, forceLocal: true},
+		{name: "LocalOverLabelsWithApproval", base: labels, dag: local + approval, forceLocal: true},
+		{name: "InheritLocal", base: local, dag: run, forceLocal: true},
+		{name: "InheritLabels", base: labels, dag: run, selector: gpu},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			base := createTempYAMLFile(t, tc.base)
+			dag, err := spec.Load(t.Context(), createTempYAMLFile(t, tc.dag), spec.WithBaseConfig(base))
+			require.NoError(t, err)
+			assert.Equal(t, tc.selector, dag.WorkerSelector)
+			assert.Equal(t, tc.forceLocal, dag.ForceLocal)
 		})
 	}
 }

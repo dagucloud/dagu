@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/log"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/log"
 	"github.com/stretchr/testify/require"
 )
 

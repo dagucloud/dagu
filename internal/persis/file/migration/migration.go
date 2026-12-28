@@ -28,17 +28,17 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 const (
@@ -63,8 +63,9 @@ const (
 	// moves the items of the queues defined in config.yaml from the default
 	// namespace's queues into the server-wide store; version 6 moves each
 	// workspace's connections into its namespace, and those of DAGs without
-	// a workspace label into the default namespace.
-	planVersion = 6
+	// a workspace label into the default namespace; version 7 renames the
+	// hidden folder in which v2.32 kept the state of a path set apart.
+	planVersion = 7
 	// firstPlanVersion is the first version that plans moves. Each version
 	// from it to planVersion is planned in turn, once the one before it is
 	// finished, since each moves state that the one before placed.
@@ -155,11 +156,11 @@ type Migrator struct {
 	runsDirs []string
 	// dataDir holds the namespace registry.
 	dataDir string
-	// renameLegacy gives the state that a release with projects left the
-	// names of namespaces.
+	// renameLegacy gives the state that an earlier release left the names
+	// that this one uses.
 	renameLegacy func(ctx context.Context, held func() error) error
-	// legacyRuns lists the runs whose process is live in the state that a
-	// release with projects left.
+	// legacyRuns lists the runs whose process is live in the state that an
+	// earlier release left under those names.
 	legacyRuns func(ctx context.Context) ([]string, error)
 	// report builds the report of the migration from the install as it is;
 	// runs lists the runs that the migration cancelled.
@@ -657,9 +658,9 @@ func (m *Migrator) waitForRuns(ctx context.Context, ticks <-chan time.Time, held
 	}
 }
 
-// waitForLegacyRuns returns once no run is live in the state that a release
-// with projects left, so no run writes under a name that the migration
-// replaces. It cancels none, since this release cannot address them.
+// waitForLegacyRuns returns once no run is live in the state that an earlier
+// release left, so no run writes under a name that the migration replaces.
+// It cancels none, since this release cannot address them.
 func (m *Migrator) waitForLegacyRuns(ctx context.Context, ticks <-chan time.Time, held func() error) error {
 	var reported []string
 	for {
@@ -674,7 +675,7 @@ func (m *Migrator) waitForLegacyRuns(ctx context.Context, ticks <-chan time.Time
 			return ctx.Err()
 		}
 		if !slices.Equal(live, reported) {
-			logger.Info(ctx, "Waiting for runs that a release with projects started to finish before "+
+			logger.Info(ctx, "Waiting for runs that an earlier release started to finish before "+
 				"renaming their state to namespaces; stopping a run's process lets migration go on",
 				slog.Any("runs", live))
 			if err := m.publishHeld(Progress{Phase: phaseWaitingForRuns, WaitingFor: live}, held); err != nil {

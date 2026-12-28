@@ -13,14 +13,14 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	frontendfile "github.com/dagucloud/dagu/v2/internal/service/frontend/file"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	fileaudit "github.com/dagucloud/dagu/v3/internal/persis/file/audit"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	frontendfile "github.com/dagucloud/dagu/v3/internal/service/frontend/file"
 	"github.com/spf13/cobra"
 )
 

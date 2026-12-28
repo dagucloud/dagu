@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
 )
 
 // The programs of the VM in the folder of programs.
@@ -33,7 +33,7 @@ var kernelSums string
 // initial RAM disk of this release in hex. The build that makes them sets
 // them:
 //
-//	-ldflags "-X github.com/dagucloud/dagu/v2/internal/sandbox/vm.helperSHA256=<digest>"
+//	-ldflags "-X github.com/dagucloud/dagu/v3/internal/sandbox/vm.helperSHA256=<digest>"
 var helperSHA256, initrdSHA256 string
 
 // Programs is the folder of the programs that run the VM: the helper, the

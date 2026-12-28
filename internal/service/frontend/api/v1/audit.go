@@ -7,8 +7,8 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
 )
 
 // ListAuditLogs returns audit log entries matching the filter criteria.

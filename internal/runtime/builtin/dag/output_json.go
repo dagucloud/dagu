@@ -7,7 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
 )
 
 // marshalOutput encodes a step's output as indented JSON that keeps &, < and >

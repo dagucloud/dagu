@@ -11,8 +11,8 @@ import (
 	"sync"
 	"text/template"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // commentWidth is the column at which comment wraps.

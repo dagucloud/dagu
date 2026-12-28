@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 

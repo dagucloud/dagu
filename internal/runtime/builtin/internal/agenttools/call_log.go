@@ -7,7 +7,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
 )
 
 // CallLog records the tool calls that the loopback MCP servers of one

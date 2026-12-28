@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
 )
 
 // Owners tells which namespace or library a DAG file belongs to. Each call

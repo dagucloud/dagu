@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/backfill"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
-	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
+	"github.com/dagucloud/dagu/v3/internal/backfill"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	filebackfill "github.com/dagucloud/dagu/v3/internal/persis/file/backfill"
+	notificationservice "github.com/dagucloud/dagu/v3/internal/service/notification"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

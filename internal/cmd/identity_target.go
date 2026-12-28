@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // identitySetting is a setting of an identity's target with what the CLI adds

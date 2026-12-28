@@ -8,7 +8,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/profile"
 )
 
 // ErrProfileStoreUnavailable means a selected runtime profile cannot be checked.

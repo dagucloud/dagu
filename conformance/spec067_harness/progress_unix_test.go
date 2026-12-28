@@ -8,7 +8,7 @@ package spec067_harness_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 // eventsStub is a CLI of the provider claude that writes the events of an

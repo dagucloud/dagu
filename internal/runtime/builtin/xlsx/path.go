@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
 )
 
 // resolvePath resolves a with.path the way the file actions do: absolute

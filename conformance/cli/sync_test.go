@@ -6,7 +6,7 @@ package cli_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 func TestSyncDisabled(t *testing.T) {

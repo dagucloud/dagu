@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
 	"github.com/stretchr/testify/require"
 )
 

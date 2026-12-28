@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
+	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

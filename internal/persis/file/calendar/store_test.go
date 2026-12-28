@@ -10,8 +10,8 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filecalendar "github.com/dagucloud/dagu/v2/internal/persis/file/calendar"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filecalendar "github.com/dagucloud/dagu/v3/internal/persis/file/calendar"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

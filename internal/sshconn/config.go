@@ -9,7 +9,7 @@ package sshconn
 import (
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // DefaultTimeout bounds connecting when a connection sets no timeout.

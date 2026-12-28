@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 // parseExitCodeFromError attempts to extract an exit code from an error string.

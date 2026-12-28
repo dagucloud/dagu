@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	cmdpkg "github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	cmdpkg "github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/stretchr/testify/require"
 )
 

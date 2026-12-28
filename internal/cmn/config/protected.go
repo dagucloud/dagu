@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
 )
 
 // CheckNamespaceDAGsDir returns an error wrapping namespace.ErrProtectedPath

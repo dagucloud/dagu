@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
+	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
 )
 
 func TestSyncMap_MarshalJSON(t *testing.T) {

@@ -10,8 +10,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 )
 
 func init() {
