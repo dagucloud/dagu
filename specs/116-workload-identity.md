@@ -1055,8 +1055,9 @@ An AI client uses two actions of `dagu_execute`. [Spec 036](036-mcp-execute-tool
 | `setup_identity` | `dagu identity setup` |
 | `test_identity` | `dagu identity test` |
 
-They return what the REST API returns, and need the same permissions. The result of `setup_identity` says that the
-setup changes the cloud account of the user, and that the client runs it only when the user asks for that.
+They return what the REST API returns, and need the same permissions. But a setup has only the document that the
+parameter `format` names. The result of `setup_identity` says that the setup changes the cloud account of the user, and
+that the client runs it only when the user asks for that.
 
 ## User interface
 

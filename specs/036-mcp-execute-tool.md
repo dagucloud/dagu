@@ -763,7 +763,8 @@ one.
 
 With a [workload identity](116-workload-identity.md), a step signs in to a cloud, to Vault or to another service without
 a stored key. This provider must trust the DAG first. `setup_identity` returns what makes it do so. `test_identity`
-sends it the token that a run of the DAG would get, and returns the answer. The DAG does not run.
+sends it the token that a run of the DAG would get, and returns the answer. The DAG does not run. For the provider
+`oidc`, `test_identity` sends the token nowhere, and returns what the service must check.
 
 ```json
 {
@@ -844,7 +845,8 @@ Dagu Cloud can pass on the calls of a client to a server. Such a call has strict
 | `approve`, `reject`, `push_back`, `send_message`, `end_chat` | `attemptId` is required. | `invalid_tool_input` |
 
 Such a call has at most the role `developer`. So `setup_identity` never creates the first key of the server. While
-there is none, a setup for Google Cloud or Vault has the `errorCode` `no_key`.
+there is none, a setup for Google Cloud or Vault has the `errorCode` `no_key`. Only `setup_identity` needs a `manager`
+to create this key. `test_identity` creates it without one, as any run that gets a token does.
 
 ## Errors
 

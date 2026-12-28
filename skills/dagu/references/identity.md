@@ -93,8 +93,8 @@ Write `identity` into the DAG first: the setup and the test read the provider, t
 With the Dagu MCP tools:
 
 1. `dagu_execute` `{"action": "setup_identity", "name": "etl"}` returns the script in `setup.cli`. It changes nothing itself. `identity` picks one when the DAG has several, and `format` is `terraform` or `keys` for another document.
-2. Show the script to the user. An admin of the provider runs it.
-3. `dagu_execute` `{"action": "test_identity", "name": "etl"}` sends the token that a run gets. `test.ok` tells whether the provider accepted it, and `test.error` why not.
+2. Show the script to the user. An admin of the provider runs it. An `oidc` identity has no script: show the issuer, the subject, and the audience in `setup`, which its service must check.
+3. `dagu_execute` `{"action": "test_identity", "name": "etl"}` sends the provider the token that a run gets. With `test.ok` false, `test.error` says why the test failed. With `test.principal`, the provider accepted the token. With `test.ok` true and no `test.principal`, the test cannot tell whether a run gets access, as for `oidc`, whose token is sent nowhere: read `test.trust` and `test.notes`.
 
 With a shell, signed in to the provider as an admin:
 
@@ -107,7 +107,7 @@ dagu identity test etl               # sends the token that a run gets
 - Give the role the permissions that the DAG needs. The script grants none.
 - The script is for a Unix shell. On Windows, that is WSL. It needs `jq` to edit what exists: a role in AWS, and an auth mount or a role in Vault. `--format keys` always needs it for Vault.
 - `--format terraform` prints a Terraform configuration instead. `references/cli.md` lists the flags and the roles that the commands need. The actions of `dagu_execute` need the same roles.
-- After `dagu identity rotate add`, send the new key to Google Cloud and Vault with `dagu identity setup etl --format keys > keys.sh`, or `setup_identity` with `format: keys`, which you read and then run with `sh keys.sh`. Only then run `dagu identity rotate activate`. The other providers fetch the keys from Dagu Cloud.
+- After `dagu identity rotate add`, send the new key to Google Cloud and Vault: run `dagu identity setup etl --format keys > keys.sh`, or save `setup.keys` of `setup_identity` with `format: keys` as `keys.sh`. Read it, then run `sh keys.sh`. Only then run `dagu identity rotate activate`. The other providers fetch the keys from Dagu Cloud.
 - Do not run a setup script or a rotation for the user without being asked: the script changes their cloud account.
 
 ## Errors
