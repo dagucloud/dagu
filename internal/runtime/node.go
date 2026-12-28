@@ -5,6 +5,7 @@ package runtime
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1191,9 +1192,15 @@ func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error)
 	}
 
 	env := GetEnv(ctx)
-	env.Scope = env.Scope.WithEntry(runenv.EnvKeyDAGUOutputFile, path, cmnvalue.EnvSourceStepEnv)
 	env.OutputFile = path
-	return WithEnv(ctx, env), nil
+	env.ProgramOutputFile = registry.OutputFilePath(ctx, n.Step())
+	return withOutputFileVariable(ctx, env, cmp.Or(env.ProgramOutputFile, path)), nil
+}
+
+// withOutputFileVariable returns ctx with env, in which DAGU_OUTPUT_FILE is path.
+func withOutputFileVariable(ctx context.Context, env Env, path string) context.Context {
+	env.Scope = env.Scope.WithEntry(runenv.EnvKeyDAGUOutputFile, path, cmnvalue.EnvSourceStepEnv)
+	return WithEnv(ctx, env)
 }
 
 // sandboxOutputFile is the name of the output file of a sandboxed step in
