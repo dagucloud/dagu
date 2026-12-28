@@ -624,7 +624,7 @@ export const identityMessages = defineMessages({
     'Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key.':
       'Google Cloud et Vault acceptent les anciennes clés, même une clé compromise, tant que vous ne leur envoyez pas la nouvelle.',
     'AWS, Azure, and other services trust the old keys until Dagu Cloud has the new key and their copy of the keys expires.':
-      'AWS, Azure et les autres services acceptent les anciennes clés tant que Dagu Cloud n’a pas reçu la nouvelle et que leur copie des clés n’a pas expiré.',
+      'AWS, Azure et les autres services acceptent les anciennes clés jusqu’à ce que Dagu Cloud ait reçu la nouvelle et que leur copie des clés ait expiré.',
     'Each provider refuses new tokens until it has the new key. A running step can fail until it gets a new token.':
       'Chaque fournisseur refuse les nouveaux jetons tant qu’il n’a pas la nouvelle clé. Une étape en cours peut échouer tant qu’elle n’a pas reçu de nouveau jeton.',
     'Accepted as {principal}': 'Accepté en tant que {principal}',
