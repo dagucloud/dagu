@@ -2608,10 +2608,17 @@ func TestExitCodeFromError(t *testing.T) {
 	assert.Equal(t, 1, exitCodeFromError(assert.AnError))
 }
 
+// writeHarnessTestBinary writes an executable file and returns its path. A
+// child that a parallel test forks while the file is open for writing keeps
+// that descriptor until its exec, and running the file then fails with "text
+// file busy". Holding syscall.ForkLock for reading keeps every fork out
+// while the file is open.
 func writeHarnessTestBinary(t *testing.T, name, content string) string {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), name)
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o755))
 	return path
 }
