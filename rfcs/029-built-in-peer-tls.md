@@ -401,7 +401,9 @@ transport in this order:
   start which file it ignores and why, and `dagu worker --check` says the
   same. From v3.0, a TLS file selects TLS for each coordinator without a
   built-in TLS source, and a file that does not load or does not fit the
-  coordinator fails the call (open question 1).
+  coordinator fails the call (open question 1). For a client that also has
+  a published certificate, the files cover each address that the registry
+  does not list.
 - Each coordinator adds `tls: builtin` to the entry it registers, and
   writes the certificate of the CA it uses, generated or from
   `peer.ca_cert_file`, to its data directory, without touching a generated

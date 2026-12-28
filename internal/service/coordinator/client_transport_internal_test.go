@@ -301,7 +301,7 @@ func TestClientTransportTLSFilesFail(t *testing.T) {
 		config Config
 		want   string
 	}{
-		{name: "OtherCA", config: Config{CAFile: publishedCA(t, newTestCA(t))}, want: "TLS with the peer TLS files: "},
+		{name: "BuiltinCoordinator", config: Config{CAFile: publishedCA(t, newTestCA(t))}, want: "TLS with the peer TLS files: "},
 		{name: "MissingFile", config: Config{CAFile: filepath.Join(t.TempDir(), "ca.crt")}, want: "failed to read CA certificate"},
 		{name: "CertFileWithoutKey", config: Config{CAFile: fitting, CertFile: "client.crt"}, want: "peer.cert_file and peer.key_file must be set together"},
 	} {
