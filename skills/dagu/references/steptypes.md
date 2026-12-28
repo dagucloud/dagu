@@ -97,6 +97,8 @@ steps:
 
 `with` fields: `image`, `container_name`, `pull`, `auto_remove`, `working_dir`, `volumes`, `network`, `platform`, `command`.
 
+Declared `outputs` work in a container. `$DAGU_OUTPUT_FILE` names a file in the container that any user can write. Dagu copies it to the host after the command succeeds, through the Docker API, so the image needs no shell or tools for this. The same holds for a step-level `container:` and for steps in the DAG-level container. In an existing container with a read-only root filesystem, Dagu cannot create the file: a step that declares `outputs` fails there.
+
 Dagu can drive Docker or Podman through a Docker-compatible API. Runtime selection is service-level, not a DAG YAML field. Set `DAGU_CONTAINER_RUNTIME=podman` for Podman. Set `DAGU_PODMAN_HOST` only when the Podman socket is not the default.
 
 ## git.worktree.add / git.worktree.remove

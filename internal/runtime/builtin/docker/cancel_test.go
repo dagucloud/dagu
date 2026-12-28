@@ -295,7 +295,7 @@ func TestClientRun_StopsContainer_WhenContextCanceled(t *testing.T) {
 	defer cancel()
 
 	start := time.Now()
-	_, runErr := cli.Run(runCtx, []string{"sleep", "60"}, nil, io.Discard, io.Discard)
+	_, runErr := cli.Run(runCtx, []string{"sleep", "60"}, nil, io.Discard, io.Discard, nil)
 	elapsed := time.Since(start)
 
 	require.Less(t, elapsed, 15*time.Second,
@@ -338,7 +338,7 @@ func TestClientRun_LeavesStoppedContainer_WhenKeepContainerAndCanceled(t *testin
 	defer cancel()
 
 	start := time.Now()
-	_, runErr := cli.Run(runCtx, []string{"sleep", "60"}, nil, io.Discard, io.Discard)
+	_, runErr := cli.Run(runCtx, []string{"sleep", "60"}, nil, io.Discard, io.Discard, nil)
 	elapsed := time.Since(start)
 
 	require.Less(t, elapsed, 15*time.Second, "keep_container timeout must still stop sleep 60 (took %s, err=%v)", elapsed, runErr)
@@ -455,6 +455,7 @@ func TestClientExec_StopsNonRootStepWithCopiedHelper(t *testing.T) {
 		name,
 		cli.cli,
 		[]string{keepAliveTargetPath},
+		nil,
 		true,
 		false,
 		func(ctx context.Context, containerID string) error {
@@ -494,6 +495,7 @@ func TestStartNewContainer_RemovesReadOnlyContainerWhenHelperCopyFails(t *testin
 		name,
 		cli.cli,
 		[]string{keepAliveTargetPath},
+		nil,
 		true,
 		false,
 		func(ctx context.Context, containerID string) error {
