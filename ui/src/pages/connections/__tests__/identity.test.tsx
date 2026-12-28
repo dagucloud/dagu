@@ -22,6 +22,7 @@ import { NamespaceContext } from '@/contexts/NamespaceContext';
 import { IdentitySetup } from '@/features/identities/IdentitySetup';
 import ConnectionsPage from '..';
 import ConnectionPage from '../ConnectionPage';
+import { needsNewTrust } from '../identity';
 
 type Connection = components['schemas']['Connection'];
 type SetupRequest = components['schemas']['IdentityRequest'];
@@ -416,6 +417,82 @@ describe('identity connection edit', () => {
     renderAt('/connections/warehouse');
     expect(await screen.findByText('us-east-1')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+  });
+});
+
+describe('a change that needs a new trust', () => {
+  const POOL =
+    'projects/123/locations/global/workloadIdentityPools/dagu/providers/osaka';
+  const DEFAULT_AUDIENCE = `https://iam.googleapis.com/${POOL}`;
+  const ACCOUNT = 'loader@example-plant.iam.gserviceaccount.com';
+  // As the server lists them.
+  const GCP = [
+    { name: 'poolProvider', required: true },
+    { name: 'serviceAccount', required: false },
+    { name: 'project', required: false },
+    {
+      name: 'audience',
+      required: false,
+      default: 'https://iam.googleapis.com/<poolProvider>',
+    },
+    { name: 'scope', required: false, default: 'dag' },
+  ];
+  const AWS = [
+    { name: 'roleArn', required: true },
+    { name: 'region', required: false },
+  ];
+  type Target = components['schemas']['ConnectionIdentity'];
+
+  it.each<[string, boolean, typeof AWS, Target, Target]>([
+    [
+      'a default written out',
+      false,
+      GCP,
+      { poolProvider: POOL },
+      {
+        poolProvider: POOL,
+        audience: DEFAULT_AUDIENCE,
+        scope: ConnectionIdentityScope.dag,
+      },
+    ],
+    [
+      'a written-out default removed',
+      false,
+      GCP,
+      { poolProvider: POOL, audience: DEFAULT_AUDIENCE },
+      { poolProvider: POOL },
+    ],
+    [
+      'another audience',
+      true,
+      GCP,
+      { poolProvider: POOL },
+      { poolProvider: POOL, audience: 'dagu' },
+    ],
+    [
+      'a project beside a service account',
+      false,
+      GCP,
+      { poolProvider: POOL, serviceAccount: ACCOUNT },
+      { poolProvider: POOL, serviceAccount: ACCOUNT, project: 'plant' },
+    ],
+    [
+      'a project without a service account',
+      true,
+      GCP,
+      { poolProvider: POOL },
+      { poolProvider: POOL, project: 'plant' },
+    ],
+    [
+      'a region',
+      false,
+      AWS,
+      { roleArn: ROLE },
+      { roleArn: ROLE, region: 'us-east-1' },
+    ],
+    ['a role', true, AWS, { roleArn: ROLE }, { roleArn: `${ROLE}-2` }],
+  ])('%s: %s', (_, needed, fields, before, after) => {
+    expect(needsNewTrust(before, after, fields)).toBe(needed);
   });
 });
 

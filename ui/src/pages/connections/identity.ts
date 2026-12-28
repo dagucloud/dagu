@@ -63,6 +63,21 @@ const STEP_SETTINGS: ReadonlySet<string> = new Set<keyof IdentityTarget>([
 ]);
 
 /**
+ * The value of field that is in force with target: its own, or the default, in
+ * which a name in angle brackets stands for the value of that setting.
+ */
+function valueInForce(
+  target: IdentityTarget,
+  field: IdentityField
+): string | undefined {
+  const own = (name: string) => target[name as keyof IdentityTarget];
+  return (
+    own(field.name) ??
+    field.default?.replace(/<(\w+)>/g, (_, name: string) => own(name) ?? '')
+  );
+}
+
+/**
  * Whether a provider that trusts before must be set up again for after. fields
  * are the provider's settings, whose defaults stand for those that are absent.
  */
@@ -71,12 +86,11 @@ export function needsNewTrust(
   after: IdentityTarget,
   fields: IdentityField[]
 ): boolean {
-  return fields.some(({ name, default: unset }) => {
-    if (STEP_SETTINGS.has(name)) return false;
+  return fields.some((field) => {
+    if (STEP_SETTINGS.has(field.name)) return false;
     // The setup grants a role on the project only without a service account.
-    if (name === 'project' && after.serviceAccount) return false;
-    const key = name as keyof IdentityTarget;
-    return (before[key] ?? unset) !== (after[key] ?? unset);
+    if (field.name === 'project' && after.serviceAccount) return false;
+    return valueInForce(before, field) !== valueInForce(after, field);
   });
 }
 
