@@ -54,14 +54,17 @@ Other specs define these neighbouring topics:
 
 ## Writing the reference
 
-The reference has exactly four parts: `${steps.<id>.outputs.<name>}`.
+The reference names a step and one of its outputs: `${steps.<id>.outputs.<name>}`.
 
 - `<id>` is the `id` of a step in the same DAG. The `name` of a step does not work here.
 - `<name>` is the name of an output of this step.
 - Both start with a letter and contain only letters, digits and `_`. Upper and lower case matter.
 
-Text with other parts, such as `${steps.build.exit_code}` or `${steps.build.outputs.image.tag}`, is not a reference. It
-stays as it is, and Dagu does not warn about it.
+After `<name>`, the reference can [read a part of the value](#reading-a-part-of-a-value), such as
+`${steps.build.outputs.meta.tags[0]}`.
+
+Text with other parts, such as `${steps.build.exit_code}`, is not a reference. It stays as it is, and Dagu does not warn
+about it.
 
 [Spec 003](003-value-resolution.md#escaped-dagu-references) defines how to write text that only looks like a reference.
 
@@ -108,7 +111,8 @@ into `env`, as `deploy` does in the first example ([Spec 003](003-value-resoluti
 
 ### Reading a part of a value
 
-To read one field of an object, or one entry of a list in it, put the output into a variable first:
+After the name of the output, `.<field>` reads a field of an object, and `[<n>]` reads an entry of a list. The
+entries of a list count from 0. The parts can follow each other:
 
 ```yaml
 steps:
@@ -120,15 +124,15 @@ steps:
         type: json
   - id: deploy
     env:
-      - META: ${steps.inspect.outputs.meta}
-    run: ./deploy.sh ${META.image} ${META.tags[0]}
+      - IMAGE: ${steps.inspect.outputs.meta.image}
+      - TAG: ${steps.inspect.outputs.meta.tags[0]}
+    run: ./deploy.sh "$IMAGE" "$TAG"
 ```
 
-The script gets `api` and `v1`. The entries of a list count from 0. A field that the object does not have gives `<nil>`
-([Spec 003](003-value-resolution.md#fields-of-json-variables)).
+The script gets `api` and `v1`. The part becomes text as the table above shows.
 
-When the output itself is a list, `${META[0]}` does not read its first entry. Let the step publish an object that
-contains the list, as with `tags` here.
+To find the part, Dagu reads the text of an output in `$DAGU_OUTPUT_FILE` as JSON, also without `type: json`. When the
+value has no such part, the step [fails](#outputs-without-a-value).
 
 ## Inferred dependencies
 
@@ -175,10 +179,16 @@ What happens depends on the step that should publish the output:
 | The other step was skipped. | It is [skipped too](023-preconditions.md#steps-after-a-skipped-step). |
 | The other step failed. | It does not run ([Spec 013](013-step-run.md#failed-steps-and-run-status)). |
 | The other step was skipped or failed, and its `continue_on` lets the run go on. | It runs, and the reference stays as text. |
-| The other step succeeded, but published no output with this name. | It runs, and the reference stays as text. |
+| The other step succeeded, but published no output with this name, or the value has no such part. | It fails before it starts. |
 | No step has the ID. | It runs without waiting, and the reference stays as text. |
 
 A failed step publishes no outputs, also when it wrote them before it failed.
+
+The error of the step names the outputs that the other step published, and never shows a value:
+
+```text
+step "build" published no output "verison"; it published: count, version
+```
 
 The text that stays can make the step fail. In `run`, most shells refuse it with `bad substitution`
 ([Spec 003](003-value-resolution.md#unresolved-references)). There is no way to write a default into the reference.
@@ -223,14 +233,10 @@ An output also has a short form without `steps.`, such as `${build.outputs.image
 | --- | --- | --- |
 | Makes the step wait for `build` | Yes | No. Name `build` in `depends`. |
 | Works in a handler | No | Yes, except in `init` |
-| Can read a part of a value | No | Yes, such as `${build.outputs.meta.tags[0]}` |
 | Can read a name with other characters | No | Yes, such as `${build.outputs["image-tag"]}` |
-| `build` published other outputs, but not this one | The text stays | `<nil>` |
+| `build` published other outputs, but not this one or not this part | The step fails | `<nil>` |
 
 In a step, prefer the form with `steps.`, because it also takes care of the order.
-
-There is one limit. The short form cannot read a part of an output that the step writes to `$DAGU_OUTPUT_FILE`, also not
-with `type: json`. The reference then stays as text. [Use a variable](#reading-a-part-of-a-value) instead.
 
 ### Other values of a step
 

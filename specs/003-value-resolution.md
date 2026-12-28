@@ -31,7 +31,7 @@ When `deploy` starts, its command is `./deploy.sh staging` and the text that `bu
 | `${env.<NAME>}` | An environment variable | Everywhere except in `consts` | [006](006-value-resolution-env.md) |
 | `$NAME`, `${NAME}` | An environment variable, in the form that shells use | Most fields. In `run`, the shell replaces it. | [006](006-value-resolution-env.md) |
 | `${NAME.<field>}` | A field of a variable that holds JSON | Where `${NAME}` works, and in `run` | [Below](#fields-of-json-variables) |
-| `${steps.<id>.outputs.<name>}` | An output that an earlier step published | Fields of steps, but not of handlers | [007](007-value-resolution-steps.md) |
+| `${steps.<id>.outputs.<name>}` | An output that an earlier step published, or a part of it | Fields of steps, but not of handlers | [007](007-value-resolution-steps.md) |
 | `${<id>.output}`, `${<id>.exit_code}` and similar | The captured output, the exit code or a log path of an earlier step | Fields of steps, and of handlers except `init` | [Below](#short-step-references) |
 | `${context.<group>.<field>}` | A fact about the run, such as `${context.run.id}` | Fields that Dagu uses after the run has started | [017](017-built-in-run-context.md) |
 | `${dates.<name>}` | A date computed from the scheduled time of the run | Fields that Dagu uses after the run has started | [097](097-derived-dates.md) |
@@ -517,7 +517,8 @@ A short step reference reads the result of a step by the ID of the step:
 
 The words after the dot, such as `output`, are the properties of a step. A longer path reads one field, such as
 `${build.output.image}` or `${build.outputs.image}`, by the rules for [JSON variables](#fields-of-json-variables).
-[Spec 007](007-value-resolution-steps.md#the-short-form) names one limit for outputs in `$DAGU_OUTPUT_FILE`.
+The path reads the text of an output in `$DAGU_OUTPUT_FILE` as JSON
+([Spec 007](007-value-resolution-steps.md#reading-a-part-of-a-value)).
 
 - A step can read only the steps that it depends on, directly or through other steps. A short reference does not add
   the dependency, while `${steps.<id>.outputs.<name>}` does ([Spec 007](007-value-resolution-steps.md)).
@@ -596,6 +597,9 @@ a `foreach`, or when a parameter, a secret, an environment variable or an output
 A reference without a value stays in the text as it is, and the run goes on. This happens to `${params.name}` when
 the run has no such parameter, for example. The missing value itself is not an error, neither when Dagu validates the
 DAG nor in a run.
+
+There is one exception. A reference to an output that a step did not publish, although the step succeeded, fails the
+step with the reference before it starts ([Spec 007](007-value-resolution-steps.md#outputs-without-a-value)).
 
 The text that stays can still cause a failure:
 
