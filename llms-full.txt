@@ -598,6 +598,7 @@ Rules:
 - Each output requires `name`.
 - `type` can be `string` or `json`. The default is `string`.
 - The step writes output records to `$DAGU_OUTPUT_FILE`.
+- In `kubernetes.run`, `$DAGU_OUTPUT_FILE` names a file in the Pod, and it must stay under 4,096 bytes, or under 12,288 bytes divided by the number of containers in a Pod with more than three.
 - Output records use `name=value` or heredoc form: `name<<DELIMITER`, value lines, matching `DELIMITER`.
 - The output file must be valid UTF-8.
 - Every declared output must be written exactly once.
@@ -3285,7 +3286,7 @@ Path metadata:
 | `${context.paths.artifacts_dir}` | Artifact directory when artifacts are enabled |
 | `${context.paths.step_stdout_file}` | Current step stdout log file |
 | `${context.paths.step_stderr_file}` | Current step stderr log file |
-| `${context.paths.step_output_file}` | Current step output file path |
+| `${context.paths.step_output_file}` | Current step output file path; the path where the program runs, when it cannot open a file on the host |
 
 Other scoped metadata:
 

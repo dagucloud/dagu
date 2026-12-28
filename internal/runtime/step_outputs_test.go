@@ -69,6 +69,36 @@ func TestStepExecutorPublishesDeclaredStepOutputs(t *testing.T) {
 	require.JSONEq(t, *state.StepOutputsValue, *info.Outputs)
 }
 
+// The program of the step gets the executor's path for the output file. The
+// fields of output still read the file on the host.
+func TestStepExecutorProgramOutputFile(t *testing.T) {
+	const programPath = "/in-container/output"
+	executorType := registerOutputExecutor(t, registry.ExecutorCapabilities{
+		OutputFilePath: func(context.Context, ir.Step) string { return programPath },
+	}, func(ctx context.Context, _ *declaredOutputExecutor) error {
+		env := runtime.GetEnv(ctx)
+		assert.Equal(t, programPath, outputFilePathFromContext(t, ctx))
+		assert.Equal(t, programPath, env.ProgramOutputFile)
+		return os.WriteFile(env.OutputFile, []byte("image_tag=v1.2.3\n"), 0o600)
+	})
+
+	node := runtime.NewNode(ir.Step{
+		Name:           "publish",
+		ID:             "publish",
+		ExecutorConfig: ir.ExecutorConfig{Type: executorType},
+		Outputs:        []ir.StepOutputDeclaration{{Name: "image_tag", Type: ir.StepDeclaredOutputTypeString}},
+		StructuredOutput: map[string]ir.StepOutputEntry{
+			"records": {From: ir.StepOutputSourceFile, Path: "${context.paths.step_output_file}"},
+		},
+	}, runtime.NodeState{Stdout: filepath.Join(t.TempDir(), "publish.out")})
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log")
+
+	require.NoError(t, runtime.NewStepExecutor().Execute(ctx, node))
+	info := node.StepInfo()
+	require.NotNil(t, info.Outputs)
+	require.JSONEq(t, `{"image_tag":"v1.2.3","records":"image_tag=v1.2.3"}`, *info.Outputs)
+}
+
 func TestStepExecutorAllowsStringOutputValueContainingHeredocMarker(t *testing.T) {
 	executorType := registerDeclaredOutputExecutor(t, func(ctx context.Context, _ *declaredOutputExecutor) error {
 		return os.WriteFile(outputFilePathFromContext(t, ctx), []byte("token=prefix<<suffix\n"), 0o600)

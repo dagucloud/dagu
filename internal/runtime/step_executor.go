@@ -234,6 +234,11 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 // returned, and returns the error that fails the attempt while doing so.
 // executorSucceeded reports that the executor returned no error.
 func captureStepOutputs(ctx context.Context, cmd executor.Executor, node *Node, executorSucceeded bool) error {
+	// Dagu resolves the output fields on the host, after the program has ended.
+	if env := GetEnv(ctx); env.ProgramOutputFile != "" {
+		ctx = withOutputFileVariable(ctx, env, env.OutputFile)
+	}
+
 	declaredOutputsValue, hasDeclaredOutputs, err := captureExecutorOutputs(ctx, cmd, node)
 	if err != nil {
 		if executorSucceeded {

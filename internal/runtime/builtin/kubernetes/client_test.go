@@ -17,6 +17,8 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -389,6 +391,57 @@ func TestBuildJobAppliesExtendedKubernetesConfig(t *testing.T) {
 	assert.Equal(t, []int32{42}, job.Spec.PodFailurePolicy.Rules[0].OnExitCodes.Values)
 	require.Len(t, job.Spec.PodFailurePolicy.Rules[1].OnPodConditions, 1)
 	assert.Equal(t, corev1.ConditionTrue, job.Spec.PodFailurePolicy.Rules[1].OnPodConditions[0].Status)
+}
+
+// The program finds its output file at DAGU_OUTPUT_FILE, the path that its
+// command gets, and the kubelet reports the file as the termination message.
+func TestBuildJobOutputFile(t *testing.T) {
+	path := registry.OutputFilePath(context.Background(), ir.Step{ExecutorConfig: ir.ExecutorConfig{Type: "kubernetes"}})
+	require.NotEmpty(t, path)
+
+	client := &Client{cfg: &Config{Image: "alpine:3"}, namespace: "default"}
+	job, err := client.buildJob("build", nil)
+	require.NoError(t, err)
+
+	container := job.Spec.Template.Spec.Containers[0]
+	assert.Equal(t, path, container.TerminationMessagePath)
+	assert.Contains(t, container.Env, corev1.EnvVar{Name: "DAGU_OUTPUT_FILE", Value: path})
+}
+
+// After a retry, the output file comes from the Pod that succeeded, and from
+// its step container among those of sidecars. The kubelet shares 12,288 bytes
+// of termination messages among the four containers of that Pod.
+func TestGetSucceededStepResult(t *testing.T) {
+	pod := func(name string, phase corev1.PodPhase, statuses ...corev1.ContainerStatus) *corev1.Pod {
+		p := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", Labels: map[string]string{"job-name": "job-1"}},
+			Status:     corev1.PodStatus{Phase: phase, ContainerStatuses: statuses},
+		}
+		for _, status := range statuses {
+			p.Spec.Containers = append(p.Spec.Containers, corev1.Container{Name: status.Name})
+		}
+		return p
+	}
+	terminated := func(container, message string, exitCode int32) corev1.ContainerStatus {
+		return corev1.ContainerStatus{
+			Name:  container,
+			State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: exitCode, Message: message}},
+		}
+	}
+
+	succeeded := pod("job-1-b", corev1.PodSucceeded, terminated("istio-proxy", "proxy done", 0), terminated("step", "version=1.2.3\n", 0))
+	succeeded.Spec.InitContainers = []corev1.Container{{Name: "istio-init"}}
+	succeeded.Spec.EphemeralContainers = []corev1.EphemeralContainer{{EphemeralContainerCommon: corev1.EphemeralContainerCommon{Name: "debugger"}}}
+
+	client := &Client{
+		clientset: fake.NewSimpleClientset(pod("job-1-a", corev1.PodFailed, terminated("step", "version=0\n", 1)), succeeded),
+		namespace: "default",
+	}
+	client.setJobName("job-1")
+
+	result, err := client.GetSucceededStepResult(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, stepResult{podSucceeded: true, output: "version=1.2.3\n", outputLimit: 3072}, result)
 }
 
 // Truncating to 50 characters leaves the hyphen at index 49 at the end.

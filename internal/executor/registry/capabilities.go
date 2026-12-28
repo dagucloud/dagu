@@ -60,6 +60,12 @@ type ExecutorCapabilities struct {
 	// DAG shows each message as a warning. It also receives steps that fail
 	// validation and need not report what validation already does.
 	ConfigWarnings func(step ir.Step) []string
+	// OutputFilePath returns the path where the program of the step finds its
+	// output file (DAGU_OUTPUT_FILE), for an executor whose program cannot open
+	// the file on the host, such as one that runs in a container. It is called
+	// once per attempt. The executor copies what the program wrote to the file
+	// on the host. Nil, or an empty path, means the file on the host.
+	OutputFilePath func(ctx context.Context, step ir.Step) string
 	// PathInputs lists the with keys whose values name filesystem paths. A
 	// backslash in those values is path text, never a Dagu escape marker.
 	PathInputs []string
@@ -177,6 +183,16 @@ func ConfigField(s ir.Step, path string) cmnvalue.Field {
 // filesystem paths.
 func PathInputs(s ir.Step) []string {
 	return executorCapabilities.Get(s.ExecutorConfig.Type).PathInputs
+}
+
+// OutputFilePath returns the path where the program of the step finds its output
+// file, or an empty path when it opens the file on the host.
+func OutputFilePath(ctx context.Context, s ir.Step) string {
+	caps := executorCapabilities.Get(s.ExecutorConfig.Type)
+	if caps.OutputFilePath == nil {
+		return ""
+	}
+	return caps.OutputFilePath(ctx, s)
 }
 
 // StepConfigWarnings returns the configuration warnings the step's executor

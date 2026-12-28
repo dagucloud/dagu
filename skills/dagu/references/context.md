@@ -115,7 +115,7 @@ Path metadata:
 | `${context.paths.artifacts_dir}` | Artifact directory when artifacts are enabled |
 | `${context.paths.step_stdout_file}` | Current step stdout log file |
 | `${context.paths.step_stderr_file}` | Current step stderr log file |
-| `${context.paths.step_output_file}` | Current step output file path |
+| `${context.paths.step_output_file}` | Current step output file path; the path where the program runs, when it cannot open a file on the host |
 
 Other scoped metadata:
 

@@ -85,9 +85,12 @@ type Env struct {
 	// It is nil for a step without one.
 	Identity *StepIdentity
 
-	// OutputFile is the output file of the step (DAGU_OUTPUT_FILE). Unlike
-	// the variable, the step cannot change it.
+	// OutputFile is the output file of the step on the host. Unlike the
+	// variable DAGU_OUTPUT_FILE, the step cannot change it.
 	OutputFile string
+	// ProgramOutputFile is the path of the output file where the program of
+	// the step runs. It is empty when the program opens OutputFile itself.
+	ProgramOutputFile string
 
 	// logMasker masks the logs of the step, or is nil when they hold nothing
 	// to mask.
