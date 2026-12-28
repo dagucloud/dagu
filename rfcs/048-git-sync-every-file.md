@@ -71,15 +71,29 @@ MCP](#publish-from-an-agent).
 | **2.** Leave other people's edits unselected? | Yes | Reverses today's default. The price is one click |
 | **3.** Let a person publish a blocked file? | Yes, with a reason. Never an agent | Without it, people commit the file with another tool |
 | **4.** What does v3.0.0 wait for? | Steps 1 to 5 of the [rollout](#rollout) | Steps 6 and 7 add to them without a breaking change |
-| **5.** Let an agent write scripts through `dagu_change`? | Yes | Today it writes only DAGs, Wiki pages, and skills, so an agent on another machine cannot add the script that its DAG runs. A caller who may edit DAGs can already run any command |
+| **5.** Let an agent write scripts through `dagu_change`? | Yes. `upsert_dag` becomes `upsert_file`, and the old name keeps working | Today it writes only DAGs, Wiki pages, and skills, so an agent on another machine cannot add the script that its DAG runs. A caller who may edit DAGs can already run any command |
 
 ## Publish from an agent
 
 Every rule in this RFC runs on the server, so MCP, the page, REST, and the CLI cannot
 differ. An agent publishes a DAG with its script in two calls.
 
-**1. Change the DAG.** `dagu_change` already returns the files to publish. It now adds
-the files that the DAG needs and Git lacks:
+**1. Write the files.** The type `upsert_dag` of `dagu_change` becomes `upsert_file`, which
+writes any file of the DAG directory. `files` takes a DAG and its scripts together:
+
+```json
+{
+  "type": "upsert_file",
+  "mode": "apply",
+  "files": [
+    {"path": "etl.yaml", "content": "steps:\n  - id: extract\n ..."},
+    {"path": "scripts/extract.sh", "content": "#!/bin/sh\n ..."}
+  ]
+}
+```
+
+The result holds the files to publish, as today. It now also has each file that a changed
+DAG needs and Git lacks, even when this call did not write it:
 
 ```json
 {
@@ -125,10 +139,36 @@ An agent that sends only `etl.yaml` gets an error that holds what the next call 
 | See what a pull makes live | `dagu_sync` with `action: pull` and `mode: preview`. Items gain the schedule and whether the DAG runs now |
 | **Pull 3 changes** | The same call with `mode: apply` and the `commit` of the preview |
 | Settle a conflict | `discard`, or `publish` with `resolves`, as today |
-| Add a script or ignore a file | `dagu_change` with `type: upsert_file`, new, on `scripts/extract.sh` or `.gitignore`. `delete_file` removes one |
+| Ignore a file | `upsert_file` on `.gitignore` |
 
-`upsert_file` writes only inside the synced folder, needs the right to edit DAGs, and
-refuses the files that are [never listed](#what-the-list-shows), except ignored ones.
+### One way to write a file
+
+| Type | Fields | Old name, still works |
+| --- | --- | --- |
+| `upsert_file` | `path` and `content`, or `files` for several | `upsert_dag` with `name` and `spec` |
+| `delete_file` | `path` | `delete_dag` with `name` |
+
+The old names work as `upsert_doc` does for `upsert_wiki_page`. The tool description lists
+only the new ones, so agents learn one way. `rename_dag` stays, since it moves more than
+the file.
+
+- **A DAG is still checked as a DAG.** `upsert_file` on `etl.yaml` makes the checks of
+  `upsert_dag`, and `delete_file` does what `delete_dag` does.
+- **All files or none.** A preview shows one diff for all files. When one is refused or
+  cannot be written, nothing changes. Scripts are written before DAGs, so a crash never
+  leaves a new DAG without its script.
+- **Safe edits.** `dagu_read` gets `target: file`, which returns the text and the revision
+  of a file, also while Git sync is off. An `upsert_file` with that `revision` is refused
+  when someone else has edited the file.
+- **Executable files.** A new file that starts with `#!` becomes executable. `executable`
+  sets it explicitly.
+- **Limits.** Reading and writing need the right to edit DAGs, and reach only the DAG
+  directory, without the files that are [never listed](#what-the-list-shows). Ignored files
+  are allowed. Wiki pages and skills keep their own types.
+
+A short script needs no file. The authoring guide for agents says to write it in `run: |`,
+which works on every server and worker, and to use a file for a script that is long or
+shared by several DAGs.
 
 Three things need a person: allowing a secret, confirming that most files are gone, and
 connecting a repository. An agent gets an error that says so.
@@ -359,7 +399,7 @@ Each step ships for the page, MCP, REST, and the CLI together.
 | 1. Missing is not deleted | An unmounted disk no longer deletes files in Git | Now, also on `release/v2.x` |
 | 2. New names and answers | The breaking changes below | Before the first v3 tag |
 | 3. One way to publish | Edits, deletions, and renames in one commit, from every caller | v3.0.0 |
-| 4. Every file | Every file listed, with the selection rules, `.gitignore`, the secret check, and `upsert_file`. These ship together | v3.0.0 |
+| 4. Every file | Every file listed, with the selection rules, `.gitignore`, the secret check, `upsert_file`, and `target: file`. These ship together | v3.0.0 |
 | 5. First connection | Empty repositories, missing branches, existing files | v3.0.0 |
 | 6. Files a DAG needs | Scripts selected with their DAG, the check, and the `dependencies` change | v3.0.0 if the trial goes well, otherwise later |
 | 7. Preview before a pull | Incoming changes shown first, publishing on top of newer commits | v3.0.0 or later |
@@ -462,8 +502,12 @@ being run it is 6%, so only those cause a warning.
 <details>
 <summary><b>Acceptance tests</b></summary>
 
-- An agent adds a script and a DAG that runs it, then publishes both by passing the
-  `git.items` of `dagu_change` on unchanged.
+- An agent adds a script and a DAG that runs it with one `upsert_file`, then publishes
+  both by passing its `git.items` on unchanged.
+- An `upsert_file` with an invalid DAG writes no file, also not the script.
+- `upsert_dag` and `delete_dag` work as before, and the result repeats the old name.
+- With Git sync off, an agent reads a script, changes it, and sends its `revision`. After
+  another edit in between, the change is refused.
 - An agent that leaves the script out can publish with the item in the error's
   `details`, without another read.
 - A new DAG and its new script are published in one commit from the page, the API,
