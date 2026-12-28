@@ -70,12 +70,13 @@ func TestMigrationCopiesBaseConfig(t *testing.T) {
 	}
 }
 
-// A namespace that has a base.yaml when the migration runs keeps it, and
-// without a base config on v2 no namespace gets one.
+// A namespace that has a base.yaml when the migration runs keeps it, and one
+// whose base configs on v2 set nothing gets none. The report lists neither.
 func TestMigrationKeepsBaseConfig(t *testing.T) {
 	t.Parallel()
 	in := newWorkspaceInstall(t)
 	in.cfg.Paths.BaseConfig = filepath.Join(in.root, "base.yaml")
+	in.writeFile(t, "base.yaml", "# queue: batch\n")
 	in.writeFile(t, "dags/workspaces/billing/base.yaml", "queue: v2\n")
 	in.writeFile(t, "namespaces/billing/base.yaml", "queue: own\n")
 
@@ -85,6 +86,11 @@ func TestMigrationKeepsBaseConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "queue: own\n", string(data))
 	assert.NoFileExists(t, filepath.Join(in.cfg.Paths.NamespacesDir, "con-2", "base.yaml"))
+	report, _, err := ReadReport(in.cfg)
+	require.NoError(t, err)
+	for _, p := range report.Namespaces {
+		assert.False(t, p.BaseConfigCopied, p.Name)
+	}
 }
 
 // A workspace's base config that is not valid stops only its own namespace:

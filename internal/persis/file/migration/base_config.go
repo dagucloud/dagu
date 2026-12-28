@@ -78,7 +78,7 @@ func baseConfigPlanner(cfg *config.Config, held func() error) func(context.Conte
 }
 
 // copyBaseConfig writes the base.yaml of p from v2's base configs that exist,
-// files, unless they set nothing.
+// files.
 func copyBaseConfig(ctx context.Context, cfg *config.Config, p namespace.Namespace, files []string, held func() error) error {
 	header := baseConfigHeader(p.MigratedFrom, files)
 	content, err := spec.MergeBaseConfigFiles(v2BaseConfigFiles(cfg, p.MigratedFrom))
@@ -92,7 +92,7 @@ func copyBaseConfig(ctx context.Context, cfg *config.Config, p namespace.Namespa
 		header = invalidBaseConfigHeader(p.MigratedFrom, invalid.Path, files)
 		content, err = fileutil.ReadFile(invalid.Path)
 	}
-	if err != nil || content == nil {
+	if err != nil {
 		return err
 	}
 	path, err := cfg.NamespaceBaseConfig(p.Name)

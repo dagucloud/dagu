@@ -540,7 +540,7 @@ func reportNamespaces(cfg *config.Config, plan workspacePlan) ([]ReportNamespace
 // namespaceBaseConfig returns the base.yaml of the namespace called name when
 // it exists, or else v2's base configs of workspace ws that exist, in the
 // order v2 applied them, and whether the migration makes the namespace's
-// base.yaml from them.
+// base.yaml from them. It returns no file when those set nothing.
 func namespaceBaseConfig(cfg *config.Config, name, ws string) ([]string, bool, error) {
 	own, err := cfg.NamespaceBaseConfig(name)
 	if err != nil {
@@ -564,7 +564,12 @@ func namespaceBaseConfig(cfg *config.Config, name, ws string) ([]string, bool, e
 			files = append(files, file)
 		}
 	}
-	return files, len(files) > 0, nil
+	// Files that set nothing make no base.yaml. An error is left to the
+	// migration, which reports it.
+	if content, err := spec.MergeBaseConfigFiles(global, workspaceOwn); err == nil && content == nil {
+		return []string{}, false, nil
+	}
+	return files, true, nil
 }
 
 const (
@@ -597,7 +602,7 @@ func reportBaseConfigs(ctx context.Context, cfg *config.Config, sources map[stri
 		logger.Warn(ctx, "Failed to read the report of the migration to namespaces", tag.Error(err))
 		return nil
 	}
-	if !found || len(sources) == 0 {
+	if !found {
 		return nil
 	}
 	for i := range report.Namespaces {
