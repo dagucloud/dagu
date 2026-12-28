@@ -101,7 +101,7 @@ Rules:
 
 - Dagu exposes the output file path to the executor as `DAGU_OUTPUT_FILE`.
 - Executor specs define how each executor receives `DAGU_OUTPUT_FILE`.
-- A program that cannot open this file, such as one in a container, in a Pod, or on another host, gets a file of its own where it runs. `DAGU_OUTPUT_FILE` names that file to the program. After the program succeeds, Dagu copies it to the output file.
+- A program that cannot open this file, such as one in a container, in a Pod, or on another host, gets a file of its own where it runs; over SSH, only in a step that declares `outputs` ([Spec 042](042-ssh-run.md#output-file)). `DAGU_OUTPUT_FILE` names that file to the program. After the program succeeds, Dagu copies it to the output file.
 - When Dagu cannot create or read the file where the program runs, a step that declares `outputs` fails with the reason. Any other step goes on, with a warning in the log of the run.
 - Dagu must not read stdout, stderr, or logs as step outputs.
 - Dagu parses the output file only after the executor exits successfully.
