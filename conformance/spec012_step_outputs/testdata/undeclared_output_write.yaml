@@ -2,7 +2,10 @@ working_dir: .
 steps:
   - id: write
     run: |
+      printf 'image_tag=v1.2.3\n' >> "$DAGU_OUTPUT_FILE"
       printf 'unexpected=value\n' >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: image_tag
 
   - id: should_not_run
     depends: write

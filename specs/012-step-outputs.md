@@ -25,7 +25,7 @@ Value-resolution references to published outputs are defined by [Spec 007](007-v
 
 Define a file-based way for a step to publish named values for later steps.
 
-The producing step writes records to `DAGU_OUTPUT_FILE`. Dagu parses that file after the step succeeds. Later steps read the values through value resolution.
+The producing step writes records, or one JSON object, to `DAGU_OUTPUT_FILE`. Dagu parses that file after the step succeeds. Later steps read the values through value resolution.
 
 ## Input
 
@@ -61,7 +61,7 @@ steps:
 
 ## Output declarations
 
-`outputs` is an optional step field.
+`outputs` is an optional step field. It lists the outputs that the step publishes, and Dagu checks the output file against it. A step without `outputs` publishes every name that it writes.
 
 Rules:
 
@@ -116,7 +116,28 @@ Rules:
 
 ## Output file format
 
-Dagu parses the output file as UTF-8 text. Invalid UTF-8 fails output parsing. Line endings are normalized to `\n` before parsing.
+Dagu parses the output file as UTF-8 text. Invalid UTF-8 fails output parsing.
+
+A file that starts with `{` holds one JSON object. Any other file holds records.
+
+### JSON object
+
+Rules:
+
+- The file holds one JSON object ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259)). Whitespace may follow it.
+- Each member is an output. Its name is the output name.
+- A name must appear only once. A duplicate name fails output parsing.
+- Text that is not one valid JSON object fails output parsing.
+
+Example:
+
+```json
+{"version": "v1.2.3", "replicas": 3, "tags": ["v1", "latest"]}
+```
+
+### Records
+
+Line endings are normalized to `\n` before parsing.
 
 Record formats:
 
@@ -142,9 +163,14 @@ Multi-line rules:
 Record validation rules:
 
 - An empty line outside a multi-line value is invalid.
-- Each emitted output name must be declared by the step.
-- Each declared output must be emitted exactly once.
-- An undeclared emitted output fails output parsing.
+
+### Output names
+
+Rules for both formats:
+
+- A step with `outputs` must emit each declared output exactly once.
+- A step with `outputs` must not emit any other name. An undeclared emitted output fails output parsing.
+- A step without `outputs` publishes each name that it emits.
 - A duplicate emitted output fails output parsing.
 
 ## Output values
@@ -156,6 +182,18 @@ Type behavior:
 | `string` | Stored as emitted text after line ending normalization. |
 | `json` | Must parse as JSON. Any JSON value is valid: object, array, string, number, boolean, or null. |
 
+A declared output from a JSON object gets text:
+
+| Type | Text |
+| --- | --- |
+| `string` | The content of a JSON string. Any other value gives its JSON text. `3` gives `3`. |
+| `json` | The JSON text of the value, without whitespace between its tokens. `"api"` keeps its quotes. |
+
+An output of a step without `outputs` has no type:
+
+- A record publishes its text.
+- A member of a JSON object publishes its JSON value. A number stays a number, and an object stays an object.
+
 Rules:
 
 - Invalid JSON fails output parsing.
@@ -165,7 +203,8 @@ Rules:
 
 ## Outputs
 
-After successful parsing, Dagu publishes declared step outputs for later value resolution.
+After successful parsing, Dagu publishes the step outputs for later value resolution.
+If the output file and a capture of stdout, such as `stdout.outputs`, publish the same name, the value from the output file wins.
 
 Published reference form:
 
@@ -197,11 +236,14 @@ Runtime output parsing must fail when:
 
 - The output file is not valid UTF-8.
 - The output file syntax is invalid.
+- The output file starts with `{` but is not one valid JSON object.
 - A declared output is missing.
-- The output file emits an undeclared output.
+- A step with `outputs` emits an undeclared output.
 - The output file emits the same output more than once.
 - A `json` output emits invalid JSON.
 - An output value does not match its `schema`.
+
+An error never shows the value of an output.
 
 ## Examples
 
@@ -243,6 +285,21 @@ steps:
     run: printf '%s\n' "$METADATA"
 ```
 
+Valid JSON object from a step without `outputs`:
+
+```yaml
+steps:
+  - id: build
+    run: ./build --json > "$DAGU_OUTPUT_FILE"
+
+  - id: deploy
+    run: ./deploy.sh "${steps.build.outputs.version}"
+```
+
+`build` can log anything. `deploy` waits for `build` and gets the value of `version`.
+Only a run knows the names of `build`, so `dagu validate` does not warn about the reference. When `build` does not
+write `version`, `deploy` fails before it starts ([Spec 007](007-value-resolution-steps.md#outputs-without-a-value)).
+
 Runtime failure because stdout is not a step output:
 
 ```yaml
@@ -262,7 +319,9 @@ In a run, `build` succeeds without the output, so `deploy` fails before it start
 ```yaml
 steps:
   - id: build
-    run: echo ok
+    run: printf 'image=v1.2.3\n' >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: image
   - id: deploy
     depends: build
     run: ./deploy.sh '${steps.build.outputs.image_tag}'

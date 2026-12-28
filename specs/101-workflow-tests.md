@@ -386,7 +386,7 @@ The values are placeholders that let the case run. Replace them when the case de
 
 | Missing | Value in the fix |
 | --- | --- |
-| A mock | `{}`. For a step with declared outputs, each output is empty: `""`, or `null` for JSON. |
+| A mock | `{}`. Each output of the step that Dagu knows before the run is empty: `""`, or `null` for JSON. |
 | `precondition` | `met` |
 | `condition` | The value that ends the repetition |
 | `review` | `approve`, with the first allowed value of each required field, or an empty one. A required input of `approval` gets `TODO`. |
@@ -486,8 +486,8 @@ Which names a successful result sets depends on the step:
 
 | Step | Names under `outputs` |
 | --- | --- |
-| Declares its outputs, for example with `outputs` or `output_schema` | Every declared name, and no other |
-| Has outputs that are known only in the run: a step that starts child runs, or an action from a manifest | Any name of letters, digits and `_` that starts with a letter |
+| Declares its outputs, for example with `outputs`, or with `output_schema` on a `chat.completion` step | Every declared name, and no other |
+| Has outputs that are known only in the run: a step that starts child runs, an action from a manifest, or a step that runs a program and has no `outputs` | Any name of letters, digits and `_` that starts with a letter |
 | Has no outputs, or no `id` | None |
 
 Anything else makes the case invalid. An execution that fails publishes no outputs.
@@ -507,7 +507,8 @@ The kind of the output decides which values it takes:
 the test.
 
 - It never runs anything real. With `-v`, the report lists the steps that it replaced.
-- It cannot set `outputs`. Each declared output of a step is empty: `""`, or `null` for `type: json`.
+- It cannot set `outputs`. Each output that Dagu knows before the run is empty: `""`, or `null` for `type: json`.
+  A step whose run can publish more names gets only these.
 - It answers for steps only. It does not decide about params, secrets, preconditions of the DAG or child DAGs.
 - `{}` does not decide about preconditions and repeat conditions that run a command, or about waits that need
   values. For these, give `default_mock` the keys `precondition`, `condition` or `review`, or mock the step.
