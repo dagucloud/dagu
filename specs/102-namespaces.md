@@ -657,6 +657,8 @@ DAG directory, and publishes edits back. [Spec 115](115-mcp-sync-tool.md) define
 - The file `base.yaml` at the top of the folder is the [base config](#base-config) of the namespace. It syncs
   like a DAG file. The default namespace has its base config outside its DAG directory, so its git sync
   leaves out a `base.yaml` in the repository.
+- A base config can hold credentials, so its text on the Git sync page needs the role `developer`, as on the
+  Base config page.
 
 Several namespaces can use one repository, each with a folder of its own.
 

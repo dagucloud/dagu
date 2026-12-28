@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/audit"
 	"github.com/dagucloud/dagu/v3/internal/auth"
 	"github.com/dagucloud/dagu/v3/internal/gitsync"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/extauthz"
 )
 
 // SyncService is the interface for Git sync operations.
@@ -328,7 +329,7 @@ func (a *API) GetSyncItemDiff(ctx context.Context, req api.GetSyncItemDiffReques
 		return nil, err
 	}
 
-	diff, err := a.syncService.GetSyncItemDiff(ctx, req.ItemId)
+	diff, err := a.syncItemDiff(ctx, req.ItemId)
 	if err != nil {
 		if gitsync.IsDAGNotFound(err) {
 			return api.GetSyncItemDiff404JSONResponse{
@@ -361,6 +362,22 @@ func (a *API) GetSyncItemDiff(ctx context.Context, req api.GetSyncItemDiffReques
 	resp.LocalContent = ptrOf(diff.LocalContent)
 	resp.RemoteContent = ptrOf(diff.RemoteContent)
 	return resp, nil
+}
+
+// syncItemDiff returns the local and remote versions of a sync item to a
+// caller who may read git sync. A base config can hold credentials, so its
+// content takes the access that the base config itself takes.
+func (a *API) syncItemDiff(ctx context.Context, itemID string) (*gitsync.SyncItemDiff, error) {
+	diff, err := a.syncService.GetSyncItemDiff(ctx, itemID)
+	if err != nil {
+		return nil, err
+	}
+	if diff.Kind == gitsync.SyncItemKindBaseConfig {
+		if err := a.requireSyncAccess(ctx, a.requireDeveloperInScope, extauthz.ActionBaseConfigRead); err != nil {
+			return nil, err
+		}
+	}
+	return diff, nil
 }
 
 // syncConfigUpdates makes each settings update read, change, and save the

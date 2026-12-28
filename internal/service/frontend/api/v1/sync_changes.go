@@ -112,7 +112,7 @@ func (a *API) SyncItemDiffData(ctx context.Context, itemID string) (*gitsync.Syn
 	if err := a.requireSyncEnabled(); err != nil {
 		return nil, err
 	}
-	return a.syncService.GetSyncItemDiff(ctx, itemID)
+	return a.syncItemDiff(ctx, itemID)
 }
 
 // PlanSyncChanges returns what PublishSyncChanges would commit, with the
