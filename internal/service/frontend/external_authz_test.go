@@ -638,3 +638,47 @@ func tellsOfRun(t *testing.T, topic, runID string) func(streamFrame) bool {
 		}))
 	}
 }
+
+// With external authorization, a 404 for a DAG that the addressed namespace
+// lacks names no other namespace that has a DAG of that name when the PDP
+// allows the caller nothing there.
+func TestServerExternalAuthzMissingDAGHidesUnreadableNamespaces(t *testing.T) {
+	t.Parallel()
+	s := startExternalAuthzServer(t, func(setup *ServerConfig) {
+		setup.DAGRepository = setup.NamespaceStores.Default().DAGRepository
+		defaultPaths, err := setup.Config.NamespacePaths(namespace.DefaultName)
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(defaultPaths.DAGsDir, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(defaultPaths.DAGsDir, "cleanup.yaml"), []byte("steps:\n  - run: echo ok\n"), 0o600))
+		_, err = setup.Stores.Namespaces.Create(t.Context(), namespace.CreateInput{Name: "billing"})
+		require.NoError(t, err)
+		paths, err := setup.Config.NamespacePaths("billing")
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(paths.DAGsDir, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(paths.DAGsDir, "etl.yaml"), []byte("steps:\n  - run: echo ok\n"), 0o600))
+		require.NoError(t, setup.NamespaceStores.Refresh(t.Context()))
+	}, "alice workflows.read workflow:default/etl", "alice workflows.read workflow:billing/cleanup")
+
+	resp := s.send(t, http.MethodGet, "/api/v1/dags/etl", s.token(t, "alice"), nil)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusNotFound, resp.StatusCode)
+
+	var body openapiv1.Error
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	assert.Equal(t, "DAG etl not found in namespace default", body.Message)
+	assert.Nil(t, body.Details)
+
+	billingResp := s.send(t, http.MethodGet, "/api/v1/dags/cleanup?namespace=billing", s.token(t, "alice"), nil)
+	defer func() { _ = billingResp.Body.Close() }()
+	require.Equal(t, http.StatusNotFound, billingResp.StatusCode)
+
+	var billingBody openapiv1.Error
+	require.NoError(t, json.NewDecoder(billingResp.Body).Decode(&billingBody))
+	assert.Equal(t, "DAG cleanup not found in namespace billing", billingBody.Message)
+	assert.Nil(t, billingBody.Details)
+
+	assert.Equal(t, []string{
+		"alice workflows.read workflow:default/etl",
+		"alice workflows.read workflow:billing/cleanup",
+	}, s.questions())
+}
