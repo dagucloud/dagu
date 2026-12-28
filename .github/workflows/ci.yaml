@@ -540,10 +540,10 @@ jobs:
       needs.changes.outputs.windows_specific == 'true' ||
       contains(github.event.pull_request.labels.*.name, 'full-ci'))))
     runs-on: windows-latest
-    # The slower Windows runners take about 30 minutes with the Go cache, and
+    # The slower Windows runners take about 35 minutes with the Go cache, and
     # a few minutes more without it. The limit leaves the conformance step
     # time to reach its own limit first.
-    timeout-minutes: 45
+    timeout-minutes: 50
     steps:
       # Defender scans each file the job writes and each program it starts,
       # which slows the cache restore, the builds, and the processes that the
@@ -672,9 +672,9 @@ jobs:
       # once starve the slow process starts there.
       - name: Conformance (Windows)
         # A job stopped at its time limit can lose its log, so a step that
-        # hangs fails here first. The step takes about 10 minutes and starts
-        # up to 24 minutes into the job.
-        timeout-minutes: 15
+        # hangs fails here first. The step takes 8 to 16 minutes, depending on
+        # the runner, and starts up to 25 minutes into the job.
+        timeout-minutes: 20
         if: ${{ !cancelled() && (needs.changes.outputs.heavy == 'true' || contains(github.event.pull_request.labels.*.name, 'windows-ci')) }}
         shell: bash
         env:
