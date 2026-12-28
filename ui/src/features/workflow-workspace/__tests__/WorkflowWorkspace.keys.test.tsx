@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -50,7 +50,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ basePath: '' }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => true,
+  useCanWrite: () => true,
 }));
 // The command palette reads the permissions of the workspace.
 vi.mock('../data/useWorkspacePermissions', () => ({
@@ -58,7 +58,6 @@ vi.mock('../data/useWorkspacePermissions', () => ({
     canWrite: true,
     canRunDags: true,
     canExecute: true,
-    canExecuteForWorkspace: true,
     isAdmin: false,
     canManageProfiles: false,
     canManageWebhooks: false,
@@ -122,7 +121,6 @@ function Page() {
         tab={tab}
         dagData={dagData}
         refreshDag={async () => undefined}
-        workspaceName={null}
         legacyHistoryIdx={null}
       />
     </>

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package value
@@ -211,6 +211,9 @@ const (
 	CommandTargetLocal CommandTarget = iota
 	CommandTargetSSH
 	CommandTargetDocker
+	// CommandTargetSandbox is the sandbox of the step (Spec 117), whose
+	// commands get the variables of the DAG but none of the host.
+	CommandTargetSandbox
 )
 
 // CommandContext contains command execution facts used by semantic policies.

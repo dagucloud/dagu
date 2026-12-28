@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package queue_test
@@ -11,11 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -129,6 +132,190 @@ func TestAbortQueuedDAGRun_KeepsRetryDisabledRun(t *testing.T) {
 	stopped, err := attempt.IsAborting(ctx)
 	require.NoError(t, err)
 	assert.False(t, stopped)
+}
+
+// A dequeue tells the coordinator about the run while the run can still be
+// found, aborted and not yet hidden, so the coordinator can drop its hold on
+// a run that waits for a worker. When that fails, the run stays aborted.
+func TestAbortQueuedDAGRun_RunsAbortedBeforeHiding(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	repository := testutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+	dag := testQueueAbortDAG()
+
+	held := ir.NewDAGRunRef(dag.Name, "run-held")
+	writeAttemptStatus(t, ctx, repository, dag, held.ID, ir.Queued, persis.DAGRunCreateAttemptOptions{}, time.Now())
+	var seen ir.Status
+	require.NoError(t, queue.AbortQueuedDAGRun(ctx, repository, held, func(ctx context.Context) error {
+		seen = readRunStatus(t, ctx, repository, held).Status
+		return nil
+	}))
+	assert.Equal(t, ir.Aborted, seen)
+	_, err := repository.FindAttempt(ctx, held)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData))
+
+	failed := ir.NewDAGRunRef(dag.Name, "run-failed")
+	writeAttemptStatus(t, ctx, repository, dag, failed.ID, ir.Queued, persis.DAGRunCreateAttemptOptions{}, time.Now())
+	errCoordinator := errors.New("coordinator unavailable")
+	require.ErrorIs(t, queue.AbortQueuedDAGRun(ctx, repository, failed, func(context.Context) error {
+		return errCoordinator
+	}), errCoordinator)
+	assert.Equal(t, ir.Aborted, readRunStatus(t, ctx, repository, failed).Status)
+}
+
+// Dequeuing a retry undoes only the retry: the attempt it was queued on ran,
+// and stays with its result.
+func TestAbortQueuedDAGRun_UndoesQueuedRetry(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		outcome ir.Status
+		mutate  func(*ir.DAGRunStatus)
+		opts    queue.EnqueueRetryOptions
+		want    ir.Status
+		events  []eventstore.EventType
+	}{
+		"failed": {
+			outcome: ir.Failed, want: ir.Failed,
+			events: []eventstore.EventType{eventstore.TypeDAGRunUpdated},
+		},
+		"succeeded": {
+			outcome: ir.Succeeded, want: ir.Succeeded,
+			events: []eventstore.EventType{eventstore.TypeDAGRunUpdated},
+		},
+		// Left failed, the scheduler would queue the retry again.
+		"automatic retry": {
+			outcome: ir.Failed, want: ir.Aborted,
+			mutate: func(status *ir.DAGRunStatus) { status.AutoRetryLimit = 2 },
+			opts:   queue.EnqueueRetryOptions{AutoRetry: true},
+			events: []eventstore.EventType{eventstore.TypeDAGRunAborted},
+		},
+		"resume": {
+			outcome: ir.Waiting, want: ir.Aborted,
+			opts:   queue.EnqueueRetryOptions{Resume: true},
+			events: []eventstore.EventType{eventstore.TypeDAGRunAborted},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			events := &eventLog{}
+			ctx := eventstore.WithContext(context.Background(), eventstore.New(events), eventstore.Source{Service: "test"})
+			repository := testutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+			queueStore := store.NewQueueStore(file.NewCollection(t.TempDir()))
+			dag := testQueueAbortDAG()
+			runRef := ir.NewDAGRunRef(dag.Name, "run-retry")
+
+			// The first attempt was retried from the queue before, so it still
+			// reads as queued. It must not come back.
+			writeAttemptStatus(t, ctx, repository, dag, runRef.ID, ir.Failed, persis.DAGRunCreateAttemptOptions{}, time.Now().Add(-time.Minute))
+			_, err := queue.EnqueueRetry(ctx, repository, queueStore, dag, readRunStatus(t, ctx, repository, runRef), queue.EnqueueRetryOptions{})
+			require.NoError(t, err)
+			writeAttemptStatus(t, ctx, repository, dag, runRef.ID, tc.outcome, persis.DAGRunCreateAttemptOptions{Retry: true}, time.Now(), func(status *ir.DAGRunStatus) {
+				status.TriggerType = ir.TriggerTypeManual
+				status.WorkerID = "worker-1"
+				status.Error = "step failed"
+				if tc.mutate != nil {
+					tc.mutate(status)
+				}
+			})
+			before := readRunStatus(t, ctx, repository, runRef)
+
+			actor := "someone-else"
+			tc.opts.TriggerActor = &actor
+			queued, err := queue.EnqueueRetry(ctx, repository, queueStore, dag, before, tc.opts)
+			require.NoError(t, err)
+			require.True(t, queued)
+			require.Equal(t, ir.Queued, readRunStatus(t, ctx, repository, runRef).Status)
+
+			events.types = nil
+			require.NoError(t, queue.AbortQueuedDAGRun(ctx, repository, runRef))
+
+			after := readRunStatus(t, ctx, repository, runRef)
+			assert.Equal(t, tc.want, after.Status)
+			assert.Equal(t, tc.events, events.types)
+			if tc.outcome == ir.Waiting {
+				assert.NotEmpty(t, after.FinishedAt)
+				after.FinishedAt = before.FinishedAt
+			}
+			after.Status = before.Status
+			assert.Equal(t, before, after)
+		})
+	}
+}
+
+// Dequeuing the resume of a root that waits on a sub-DAG-run ends both, as a
+// stop of the wait does: the sub-DAG-run cannot resume without its root.
+func TestAbortQueuedDAGRun_EndsWaitingSubRunOfResume(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	repository := testutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+	queueStore := store.NewQueueStore(file.NewCollection(t.TempDir()))
+	dag := testQueueAbortDAG()
+	runRef := ir.NewDAGRunRef(dag.Name, "run-resume")
+
+	callStep := ir.Step{Name: "call-child", SubDAG: &ir.SubDAG{Name: "child"}}
+	writeAttemptStatus(t, ctx, repository, dag, runRef.ID, ir.Waiting, persis.DAGRunCreateAttemptOptions{}, time.Now(), func(status *ir.DAGRunStatus) {
+		status.Nodes = []*ir.Node{{
+			Step:    callStep,
+			Status:  ir.NodeWaiting,
+			SubRuns: []ir.SubDAGRun{{DAGRunID: "child-run", DAGName: "child"}},
+		}}
+	})
+	approveStep := ir.Step{Name: "approve", Approval: &ir.ApprovalConfig{}}
+	child := &ir.DAG{Name: "child", Steps: []ir.Step{approveStep}}
+	attempt, err := repository.CreateAttempt(ctx, child, time.Now(), "child-run", persis.DAGRunCreateAttemptOptions{RootDAGRun: runRef})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
+		Root:      runRef,
+		Parent:    runRef,
+		Name:      child.Name,
+		DAGRunID:  "child-run",
+		AttemptID: attempt.ID(),
+		Status:    ir.Waiting,
+		Nodes:     []*ir.Node{{Step: approveStep, Status: ir.NodeWaiting}},
+	}))
+	require.NoError(t, attempt.Close(ctx))
+
+	queued, err := queue.EnqueueRetry(ctx, repository, queueStore, dag, readRunStatus(t, ctx, repository, runRef), queue.EnqueueRetryOptions{Resume: true})
+	require.NoError(t, err)
+	require.True(t, queued)
+
+	require.NoError(t, queue.AbortQueuedDAGRun(ctx, repository, runRef))
+
+	assert.Equal(t, ir.Aborted, readRunStatus(t, ctx, repository, runRef).Status)
+	subAttempt, err := repository.FindSubAttempt(ctx, runRef, "child-run")
+	require.NoError(t, err)
+	subStatus, err := subAttempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, ir.Aborted, subStatus.Status)
+}
+
+// eventLog collects the types of emitted events.
+type eventLog struct {
+	types []eventstore.EventType
+}
+
+func (l *eventLog) Emit(_ context.Context, event *eventstore.Event) error {
+	l.types = append(l.types, event.Type)
+	return nil
+}
+
+func (l *eventLog) Query(context.Context, eventstore.QueryFilter) (*eventstore.QueryResult, error) {
+	return &eventstore.QueryResult{}, nil
+}
+
+func readRunStatus(t *testing.T, ctx context.Context, repository *persis.DAGRunRepository, ref ir.DAGRunRef) *ir.DAGRunStatus {
+	t.Helper()
+	attempt, err := repository.FindAttempt(ctx, ref)
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	return status
 }
 
 func testQueueAbortDAG() *ir.DAG {

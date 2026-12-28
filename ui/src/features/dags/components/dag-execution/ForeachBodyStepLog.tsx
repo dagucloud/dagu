@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import React from 'react';
@@ -14,7 +14,8 @@ type Props = {
   dagRun?: components['schemas']['DAGRunDetails'];
   bodyStepName: string;
   foreach: ForeachLogTarget;
-  stream: Stream;
+  /** The stream to show; see StepLog. */
+  stream?: Stream;
   /** Status of the body step when the viewer opened. */
   initialStatus?: NodeStatus;
   /** Offers the Page View switch (default true). */

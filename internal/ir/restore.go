@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -13,6 +13,7 @@ var buildOutcomeFields = map[string]bool{
 	"EnvEvaluated":  true,
 	"BuildErrors":   true,
 	"BuildWarnings": true,
+	"Unplaced":      true,
 }
 
 // RestoreUnpersistedFrom copies into d every field that JSON serialization omits,

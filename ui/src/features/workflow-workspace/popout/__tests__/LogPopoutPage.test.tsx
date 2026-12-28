@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -9,6 +9,7 @@ import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
 import { buildDAGRunPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import ExecutionLog from '@/features/dags/components/dag-execution/ExecutionLog';
 import StepLog from '@/features/dags/components/dag-execution/StepLog';
+import { WithNamespacesOn } from '@/test/namespaces';
 import type { ApiDAGRunDetails, DAGPageData } from '../../contracts';
 import { LogPopoutPage, type LogPopoutPageProps } from '../LogPopoutPage';
 
@@ -30,6 +31,10 @@ vi.mock('@/features/dag-runs/components/common/RunMetaLine', () => ({
 
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ permissions: { runDags: h.runDags }, basePath: '' }),
+}));
+vi.mock('@/contexts/AuthContext', () => ({
+  // It checks runDags as the app's hook does.
+  useCanExecute: () => h.runDags,
 }));
 
 vi.mock('@/hooks/api', () => ({ useClient: () => ({}) }));
@@ -87,7 +92,8 @@ const dagData = {
 
 function renderPopout(
   url: string,
-  props: Partial<LogPopoutPageProps> = {}
+  props: Partial<LogPopoutPageProps> = {},
+  wrapper?: typeof WithNamespacesOn
 ): { refresh: ReturnType<typeof vi.fn> } {
   const refresh = vi.fn(() => Promise.resolve());
   const tab = new URL(url, 'http://x').pathname.split('/')[3];
@@ -109,7 +115,8 @@ function renderPopout(
           />
         </Routes>
       </RemoteNodeProvider>
-    </MemoryRouter>
+    </MemoryRouter>,
+    { wrapper }
   );
   return { refresh };
 }
@@ -147,21 +154,23 @@ describe('LogPopoutPage', () => {
   });
 
   it.each([
-    ['another value', '&stream=both'],
-    ['stdout', '&stream=stdout'],
-    ['no value', ''],
-  ])('shows stdout for %s', (_, stream) => {
-    renderPopout(`/dags/release.yaml/log?dagRunId=run-7&step=build${stream}`, {
+    ['stdout', '&stream=stdout', Stream.stdout],
+    ['its default for another value', '&stream=both', undefined],
+    ['its default for no value', '', undefined],
+  ])('lets the log show %s', (_, query, stream) => {
+    renderPopout(`/dags/release.yaml/log?dagRunId=run-7&step=build${query}`, {
       dagRun: pinnedRun,
     });
 
-    expect(lastStepLogProps()?.stream).toBe(Stream.stdout);
+    expect(lastStepLogProps()?.stream).toBe(stream);
   });
 
   it('explains a link without a step and links to the workflow', () => {
-    renderPopout('/dags/release.yaml/log?dagRunId=run-7&workspace=ops', {
-      dagRun: pinnedRun,
-    });
+    renderPopout(
+      '/dags/release.yaml/log?dagRunId=run-7',
+      { dagRun: pinnedRun },
+      WithNamespacesOn
+    );
 
     expect(stepLog).not.toHaveBeenCalled();
     expect(
@@ -173,7 +182,7 @@ describe('LogPopoutPage', () => {
       screen.getByRole('link', { name: 'Open the workflow' })
     ).toHaveAttribute(
       'href',
-      '/dags/release.yaml?remoteNode=local&run=run-7&workspace=ops'
+      '/dags/release.yaml?remoteNode=local&run=run-7&namespace=payments'
     );
   });
 

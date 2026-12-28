@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -7,13 +7,13 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 // seededRun describes a new DAG-run whose node states are fixed before it
@@ -59,6 +59,9 @@ func (a *API) launchSeededDAGRun(ctx context.Context, run seededRun) (queued boo
 		return false, err
 	}
 	shouldDispatch := !queueConfigured && (worker != "" || dispatch.ShouldDispatchToCoordinator(run.dag, a.coordinatorCli != nil, a.defaultExecMode))
+	if err := a.checkLibraryRetry(ctx, run.dag.Name, queueConfigured, shouldDispatch); err != nil {
+		return false, err
+	}
 	if shouldDispatch && run.dag.Type == ir.TypeBuild {
 		return false, buildRequiresLocalAPIError()
 	}
@@ -123,6 +126,9 @@ func (a *API) launchSeededDAGRun(ctx context.Context, run seededRun) (queued boo
 		TriggerActor:  seedStatus.TriggerActor,
 		QueueDispatch: true,
 	})
+	if err := a.libraryRetryTarget(ctx, &retrySpec, prepared); err != nil {
+		return false, err
+	}
 	retrySpec.Env = append(retrySpec.Env, a.managedOpenCodeEnv(ctx, prepared)...)
 	if err := launcher.Start(ctx, retrySpec); err != nil {
 		return false, fmt.Errorf("error starting seeded DAG: %w", err)
@@ -134,17 +140,18 @@ func (a *API) launchSeededDAGRun(ctx context.Context, run seededRun) (queued boo
 // dispatchSeededRun sends a seeded run to the coordinator as a retry of its
 // queued attempt, to worker when the run is bound to a worker node.
 func (a *API) dispatchSeededRun(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, labels, worker string) error {
-	dag, err := a.refreshBaseSMTP(ctx, dag, status)
+	dag, err := a.refreshBaseSMTP(dag)
 	if err != nil {
 		return err
 	}
 	opts := []executor.TaskOption{
 		executor.WithWorkerSelector(dag.WorkerSelector),
 		executor.WithPreviousStatus(status),
-		executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig), dag.BaseConfigWorkspace),
+		executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig)),
+		executor.WithSkills(ir.SkillEntries(dag)),
 	}
 	if dag.SourceFile != "" {
-		opts = append(opts, executor.WithSourceFile(dag.SourceFile))
+		opts = append(opts, executor.WithSourceFile(dag.SourceFile, dag.IdentityFile))
 	}
 	if labels != "" {
 		opts = append(opts, executor.WithLabels(labels))

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cloudaccess
@@ -15,11 +15,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cloudrelay"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/cloudrelay"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/license"
 )
 
 // requestTimeout bounds a ticket request and the relay handshake.
@@ -40,7 +40,7 @@ type Config struct {
 	// Key verifies the assertions Dagu Cloud signs for calls.
 	Key ed25519.PublicKey
 	// HTTPClient reaches Dagu Cloud; nil means a client with a 30-second
-	// timeout.
+	// timeout that follows no redirect.
 	HTTPClient *http.Client
 	// Hello introduces the server to the relay; the service names its
 	// process.
@@ -97,7 +97,7 @@ type Service struct {
 // New creates a Service.
 func New(cfg Config) *Service {
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{Timeout: requestTimeout}
+		cfg.HTTPClient = license.NewHTTPClient(requestTimeout)
 	}
 	// The relay keeps one connection per process, by this name.
 	cfg.Hello.Instance = newInstance()

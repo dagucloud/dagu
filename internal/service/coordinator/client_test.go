@@ -1,10 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,17 +18,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/test"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/chat"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/test"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -440,6 +442,28 @@ actions:
 		var defErr *dispatch.DefinitionError
 		assert.NotErrorAs(t, err, &defErr)
 	})
+
+	// The queue a run was admitted to replaces the queue field, so a template
+	// that would resolve to an invalid name does not fail the run.
+	t.Run("AdmittedQueueReplacesQueueTemplate", func(t *testing.T) {
+		t.Parallel()
+
+		client := coordinator.New(&mockServiceMonitor{}, coordinator.DefaultConfig())
+		err := client.Dispatch(context.Background(), dispatch.DispatchRequest{
+			Task: &dispatch.DispatchTask{
+				DAGRunID:   "run-123",
+				Target:     "test-dag",
+				Operation:  dispatch.DispatchOperationRetry,
+				QueueName:  "manual",
+				Params:     "DEVICE_ID=rack1/dev3",
+				Definition: "name: test-dag\nparams:\n  DEVICE_ID: d1\nqueue: \"bench-${params.DEVICE_ID}\"\nsteps:\n  - name: s1\n    command: echo hello\n",
+			},
+		})
+
+		require.Error(t, err)
+		var defErr *dispatch.DefinitionError
+		assert.NotErrorAs(t, err, &defErr)
+	})
 }
 
 // Worker registration can complete after the first availability snapshot.
@@ -581,6 +605,66 @@ func TestClientDispatchRejectsFileDependenciesWithoutWorkspaceBundleDir(t *testi
 	assert.NoDirExists(t, filepath.Join(root, "staging"))
 }
 
+// Each dispatch of a DAG whose steps use skills carries them. The client
+// refuses a task that lists a skill it does not carry before any coordinator
+// sees it: a start, a retry, and a DAG of the file that another one calls.
+func TestClientDispatchChecksTheSkillsOfTheTask(t *testing.T) {
+	t.Parallel()
+
+	errNoCoordinator := errors.New("no coordinator")
+
+	const chatStep = `steps:
+  - id: ask
+    action: chat.completion
+    with:
+      provider: local
+      model: m
+      prompt: hi
+      skills: [tone]
+`
+	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Hash: "h1"}}
+	tests := []struct {
+		name string
+		task dispatch.DispatchTask
+	}{
+		{name: "Start", task: dispatch.DispatchTask{Operation: dispatch.DispatchOperationStart, Definition: chatStep}},
+		{name: "Retry", task: dispatch.DispatchTask{
+			Operation:      dispatch.DispatchOperationRetry,
+			Definition:     chatStep,
+			PreviousStatus: &ir.DAGRunStatus{Name: "flow"},
+		}},
+		{name: "LocalDAG", task: dispatch.DispatchTask{
+			Operation:  dispatch.DispatchOperationStart,
+			Definition: "steps:\n  - call: helper\n---\nname: helper\n" + chatStep,
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dispatchTask := func(skills []ir.SkillEntry) error {
+				task := tt.task
+				task.DAGRunID = "run-1"
+				task.Target = "flow"
+				task.Skills = skills
+				config := coordinator.DefaultConfig()
+				config.MaxRetries = 1
+				config.RetryInterval = time.Millisecond
+				client := coordinator.New(&mockServiceMonitor{err: errNoCoordinator}, config)
+				return client.Dispatch(context.Background(), dispatch.DispatchRequest{Task: &task})
+			}
+
+			var defErr *dispatch.DefinitionError
+			err := dispatchTask(nil)
+			require.ErrorAs(t, err, &defErr)
+			assert.Contains(t, err.Error(), `skill "tone" is not among the skills that the run received`)
+
+			// With its skills the task passes the check and looks for a
+			// coordinator, which the test has none of.
+			assert.ErrorIs(t, dispatchTask(skills), errNoCoordinator)
+		})
+	}
+}
+
 func TestClientPoll(t *testing.T) {
 	t.Parallel()
 
@@ -623,6 +707,194 @@ func TestClientPoll(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, task)
 	assert.Equal(t, expectedTask.DagRunId, task.DagRunId)
+}
+
+// A worker takes no task from a coordinator that answers without namespaces,
+// and polls it no more; a poll that does not ask for namespaces takes its task
+// as before.
+func TestClientPollSkipsOlderCoordinators(t *testing.T) {
+	t.Parallel()
+
+	var olderPolls atomic.Int32
+	older := &mockCoordinatorService{
+		pollFunc: func(context.Context, *coordinatorv1.PollRequest) (*coordinatorv1.PollResponse, error) {
+			olderPolls.Add(1)
+			return &coordinatorv1.PollResponse{Task: &coordinatorv1.Task{DagRunId: "from-older"}}, nil
+		},
+	}
+	current := &mockCoordinatorService{
+		pollFunc: func(context.Context, *coordinatorv1.PollRequest) (*coordinatorv1.PollResponse, error) {
+			return &coordinatorv1.PollResponse{Task: &coordinatorv1.Task{DagRunId: "from-current"}, Namespaces: true}, nil
+		},
+	}
+	var members []serviceregistry.HostInfo
+	for i, service := range []*mockCoordinatorService{older, current} {
+		server, addr := startMockServer(t, service)
+		t.Cleanup(server.Stop)
+		host, port := parseHostPort(addr)
+		members = append(members, serviceregistry.HostInfo{ID: fmt.Sprintf("coordinator-%d", i), Host: host, Port: port, Status: serviceregistry.ServiceStatusActive})
+	}
+	client := coordinator.New(&mockServiceMonitor{members: members}, coordinator.DefaultConfig())
+	policy := backoff.NewConstantBackoffPolicy(10 * time.Millisecond)
+	policy.MaxRetries = 3
+
+	for range 5 {
+		task, err := client.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker", Namespaces: true})
+		require.NoError(t, err)
+		assert.Equal(t, "from-current", task.GetDagRunId())
+	}
+	assert.LessOrEqual(t, olderPolls.Load(), int32(1))
+
+	olderOnly := coordinator.New(&mockServiceMonitor{members: members[:1]}, coordinator.DefaultConfig())
+	_, err := olderOnly.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker", Namespaces: true})
+	require.Error(t, err)
+	task, err := olderOnly.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker"})
+	require.NoError(t, err)
+	assert.Equal(t, "from-older", task.GetDagRunId())
+}
+
+// A heartbeat that finds a coordinator older ends a poll that waits on it,
+// so the poller does not idle there.
+func TestClientHeartbeatEndsPollOnOlderCoordinator(t *testing.T) {
+	t.Parallel()
+
+	polling := make(chan struct{})
+	older := &mockCoordinatorService{
+		pollFunc: func(ctx context.Context, _ *coordinatorv1.PollRequest) (*coordinatorv1.PollResponse, error) {
+			close(polling)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+		heartbeatFunc: func(context.Context, *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
+			return &coordinatorv1.HeartbeatResponse{}, nil
+		},
+	}
+	server, addr := startMockServer(t, older)
+	t.Cleanup(server.Stop)
+	registry, err := coordinator.NewStaticRegistry([]string{addr})
+	require.NoError(t, err)
+	client := coordinator.New(registry, coordinator.DefaultConfig())
+	policy := backoff.NewConstantBackoffPolicy(10 * time.Millisecond)
+	policy.MaxRetries = 1
+
+	polled := make(chan error, 1)
+	go func() {
+		_, err := client.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker", Namespaces: true})
+		polled <- err
+	}()
+	<-polling
+	_, err = client.Heartbeat(guardedContext(t), &coordinatorv1.HeartbeatRequest{WorkerId: "worker", Namespaces: true})
+	require.Error(t, err)
+	select {
+	case err := <-polled:
+		require.Error(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the poll still waits on the older coordinator")
+	}
+}
+
+// A worker claims no agent session cleanup from a coordinator it refused,
+// which could not take the cleanup's completion.
+func TestClientClaimsNoCleanupFromRefusedCoordinator(t *testing.T) {
+	t.Parallel()
+
+	older := &mockCoordinatorService{
+		heartbeatFunc: func(context.Context, *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
+			return &coordinatorv1.HeartbeatResponse{}, nil
+		},
+	}
+	server, addr := startMockServer(t, older)
+	t.Cleanup(server.Stop)
+	registry, err := coordinator.NewStaticRegistry([]string{addr})
+	require.NoError(t, err)
+	client := coordinator.New(registry, coordinator.DefaultConfig())
+	_, err = client.Heartbeat(guardedContext(t), &coordinatorv1.HeartbeatRequest{WorkerId: "worker", Namespaces: true})
+	require.Error(t, err)
+
+	cleanups, ok := client.(coordinator.AgentSessionCleanupClient)
+	require.True(t, ok)
+	_, err = cleanups.ClaimAgentSessionCleanup(guardedContext(t), &coordinatorv1.ClaimAgentSessionCleanupRequest{WorkerId: "worker"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no coordinator serves namespaces")
+}
+
+// A worker sends no call for another namespace's run to a coordinator it
+// refused, which would look the run up among the default namespace's runs.
+func TestClientSendsNoNamespaceCallToRefusedCoordinator(t *testing.T) {
+	t.Parallel()
+
+	var olderHeartbeats, olderStatusCalls atomic.Int32
+	older := &mockCoordinatorService{
+		heartbeatFunc: func(context.Context, *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
+			olderHeartbeats.Add(1)
+			return &coordinatorv1.HeartbeatResponse{}, nil
+		},
+		getRunStatusFunc: func(context.Context, *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
+			olderStatusCalls.Add(1)
+			return &coordinatorv1.GetDAGRunStatusResponse{}, nil
+		},
+	}
+	current := &mockCoordinatorService{
+		heartbeatFunc: func(context.Context, *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
+			return &coordinatorv1.HeartbeatResponse{Namespaces: true}, nil
+		},
+		getRunStatusFunc: func(context.Context, *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
+			return &coordinatorv1.GetDAGRunStatusResponse{}, nil
+		},
+	}
+	registry, err := coordinator.NewStaticRegistry(startMockServers(t, older, current))
+	require.NoError(t, err)
+	client := coordinator.New(registry, coordinator.DefaultConfig())
+	for olderHeartbeats.Load() == 0 {
+		_, _ = client.Heartbeat(guardedContext(t), &coordinatorv1.HeartbeatRequest{WorkerId: "worker", Namespaces: true})
+	}
+
+	weather := coordinator.InNamespace(client, dispatch.NamespaceScope{ID: "weather"})
+	for range 5 {
+		_, err := weather.GetDAGRunStatus(guardedContext(t), "forecast", "run-1", nil)
+		require.NoError(t, err)
+	}
+	assert.Zero(t, olderStatusCalls.Load())
+}
+
+// A client for a worker's attempt of another namespace names that attempt in
+// its run status reads, so the coordinator can check the caller's lease.
+func TestClientInAttemptSendsCallerWithStatusRead(t *testing.T) {
+	t.Parallel()
+
+	callers := make(chan *coordinatorv1.CallerAttempt, 1)
+	service := &mockCoordinatorService{
+		getRunStatusFunc: func(_ context.Context, req *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
+			callers <- req.GetCaller()
+			return &coordinatorv1.GetDAGRunStatusResponse{}, nil
+		},
+	}
+	registry, err := coordinator.NewStaticRegistry(startMockServers(t, service))
+	require.NoError(t, err)
+	run := coordinator.WorkerAttempt{
+		WorkerID: "worker-1", AttemptKey: "key-1", AttemptID: "attempt-1", Namespace: dispatch.NamespaceScope{ID: "weather"},
+	}
+	client := coordinator.InAttempt(coordinator.New(registry, coordinator.DefaultConfig()), run)
+
+	_, err = client.GetDAGRunStatus(guardedContext(t), "forecast", "run-1", nil)
+	require.NoError(t, err)
+	caller := <-callers
+	require.NotNil(t, caller)
+	assert.Equal(t, "worker-1", caller.GetWorkerId())
+	assert.Equal(t, "key-1", caller.GetAttemptKey())
+	assert.Equal(t, "attempt-1", caller.GetAttemptId())
+}
+
+// startMockServers serves each of services and returns their addresses.
+func startMockServers(t *testing.T, services ...*mockCoordinatorService) []string {
+	t.Helper()
+	addresses := make([]string, 0, len(services))
+	for _, service := range services {
+		server, addr := startMockServer(t, service)
+		t.Cleanup(server.Stop)
+		addresses = append(addresses, addr)
+	}
+	return addresses
 }
 
 func TestClientGetWorkers(t *testing.T) {
@@ -860,8 +1132,44 @@ func TestClientGetWorkers_PartialFailureStillReturnsWorkers(t *testing.T) {
 	require.Error(t, err)
 	require.Len(t, workers, 1)
 	assert.Equal(t, "worker-1", workers[0].WorkerId)
-	assert.ErrorContains(t, err, "partial failure getting workers")
+	assert.ErrorIs(t, err, coordinator.ErrPartialWorkers)
 	assert.ErrorContains(t, err, "coordinator unavailable")
+}
+
+// A coordinator that refuses the server says what to change, so one that
+// cannot be reached, read after it, does not hide the refusal.
+func TestClientGetWorkers_KeepsRefusalOverUnreachable(t *testing.T) {
+	t.Parallel()
+
+	answers := make([]error, 2)
+	services := make([]*mockCoordinatorService, len(answers))
+	for i := range services {
+		services[i] = &mockCoordinatorService{
+			getWorkersFunc: func(context.Context, *coordinatorv1.GetWorkersRequest) (*coordinatorv1.GetWorkersResponse, error) {
+				return nil, answers[i]
+			},
+		}
+	}
+	addresses := startMockServers(t, services...)
+	// The client reads coordinators in address order: the refusal first.
+	first := 0
+	if addresses[1] < addresses[0] {
+		first = 1
+	}
+	answers[first] = status.Error(codes.Unauthenticated, "peer token required")
+	answers[1-first] = status.Error(codes.Unavailable, "coordinator unavailable")
+
+	monitor := &mockServiceMonitor{}
+	for i, address := range addresses {
+		host, port := parseHostPort(address)
+		monitor.members = append(monitor.members, serviceregistry.HostInfo{
+			ID: fmt.Sprintf("coord-%d", i), Host: host, Port: port, Status: serviceregistry.ServiceStatusActive,
+		})
+	}
+
+	_, err := coordinator.New(monitor, coordinator.DefaultConfig()).GetWorkers(guardedContext(t))
+	require.Error(t, err)
+	assert.Equal(t, codes.Unauthenticated, status.Code(err))
 }
 
 // stateMutationTestTimeout bounds the one call of a state mutation. The mock
@@ -914,7 +1222,7 @@ func TestClientStateMutationDoesNotRetryAfterRPCError(t *testing.T) {
 		defer cancel()
 
 		_, err := stateClient.PutState(ctx, &coordinatorv1.PutStateRequest{
-			Ref:   &coordinatorv1.StateRef{Scope: "dag", Namespace: "daily-agent", Key: "cursor"},
+			Ref:   &coordinatorv1.StateRef{Scope: "dag", Store: "daily-agent", Key: "cursor"},
 			Value: []byte(`1`),
 		})
 		require.Error(t, err)
@@ -963,7 +1271,7 @@ func TestClientStateMutationDoesNotRetryAfterRPCError(t *testing.T) {
 		defer cancel()
 
 		_, err := stateClient.DeleteState(ctx, &coordinatorv1.DeleteStateRequest{
-			Ref: &coordinatorv1.StateRef{Scope: "dag", Namespace: "daily-agent", Key: "cursor"},
+			Ref: &coordinatorv1.StateRef{Scope: "dag", Store: "daily-agent", Key: "cursor"},
 		})
 		require.Error(t, err)
 		assert.Equal(t, int32(1), firstCalls.Load()+secondCalls.Load())
@@ -975,7 +1283,7 @@ func TestClientStateOperationsUsePinnedCoordinator(t *testing.T) {
 
 	config := coordinator.DefaultConfig()
 
-	ref := &coordinatorv1.StateRef{Scope: "dag", Namespace: "daily-agent", Key: "cursor"}
+	ref := &coordinatorv1.StateRef{Scope: "dag", Store: "daily-agent", Key: "cursor"}
 	entry := &coordinatorv1.StateEntry{Ref: ref, Value: []byte(`1`), Version: 1}
 
 	var firstGets atomic.Int32
@@ -1043,7 +1351,7 @@ func TestClientStateOperationsUsePinnedCoordinator(t *testing.T) {
 	require.NoError(t, err)
 	_, err = stateClient.GetState(ctx, &coordinatorv1.GetStateRequest{Ref: ref})
 	require.NoError(t, err)
-	_, err = stateClient.ListState(ctx, &coordinatorv1.ListStateRequest{Scope: "dag", Namespace: "daily-agent"})
+	_, err = stateClient.ListState(ctx, &coordinatorv1.ListStateRequest{Scope: "dag", Store: "daily-agent"})
 	require.NoError(t, err)
 	_, err = stateClient.DeleteState(ctx, &coordinatorv1.DeleteStateRequest{Ref: ref})
 	require.NoError(t, err)
@@ -1054,12 +1362,12 @@ func TestClientStateOperationsUsePinnedCoordinator(t *testing.T) {
 	assert.True(t, firstCalls == 0 || secondCallCount == 0)
 }
 
-func TestClientStateCoordinatorPinIsDeterministicByNamespaceAcrossClients(t *testing.T) {
+func TestClientStateCoordinatorPinIsDeterministicByStoreAcrossClients(t *testing.T) {
 	t.Parallel()
 
 	config := coordinator.DefaultConfig()
 
-	ref := &coordinatorv1.StateRef{Scope: "dag", Namespace: "daily-agent", Key: "cursor"}
+	ref := &coordinatorv1.StateRef{Scope: "dag", Store: "daily-agent", Key: "cursor"}
 	entry := &coordinatorv1.StateEntry{Ref: ref, Value: []byte(`1`), Version: 1}
 
 	var firstPuts atomic.Int32
@@ -1114,7 +1422,7 @@ func TestClientStatePinnedCoordinatorDoesNotFailOverAfterUnavailable(t *testing.
 
 	config := coordinator.DefaultConfig()
 
-	ref := &coordinatorv1.StateRef{Scope: "dag", Namespace: "daily-agent", Key: "cursor"}
+	ref := &coordinatorv1.StateRef{Scope: "dag", Store: "daily-agent", Key: "cursor"}
 	entry := &coordinatorv1.StateEntry{Ref: ref, Value: []byte(`1`), Version: 1}
 
 	var firstPuts atomic.Int32
@@ -1172,7 +1480,7 @@ func TestClientStatePinnedCoordinatorRefreshesSameCoordinatorEndpoint(t *testing
 
 	config := coordinator.DefaultConfig()
 
-	ref := &coordinatorv1.StateRef{Scope: "dag", Namespace: "daily-agent", Key: "cursor"}
+	ref := &coordinatorv1.StateRef{Scope: "dag", Store: "daily-agent", Key: "cursor"}
 	entry := &coordinatorv1.StateEntry{Ref: ref, Value: []byte(`1`), Version: 1}
 
 	oldCoord := &mockCoordinatorService{
@@ -1233,7 +1541,7 @@ func TestClientStatePinnedCoordinatorRefreshesSameCoordinatorEndpointAfterDeadli
 
 	config := coordinator.DefaultConfig()
 
-	ref := &coordinatorv1.StateRef{Scope: "dag", Namespace: "daily-agent", Key: "cursor"}
+	ref := &coordinatorv1.StateRef{Scope: "dag", Store: "daily-agent", Key: "cursor"}
 	entry := &coordinatorv1.StateEntry{Ref: ref, Value: []byte(`1`), Version: 1}
 
 	var oldPuts atomic.Int32
@@ -1292,7 +1600,7 @@ func TestClientStatePinnedCoordinatorReselectsWhenCoordinatorIDDisappears(t *tes
 
 	config := coordinator.DefaultConfig()
 
-	ref := &coordinatorv1.StateRef{Scope: "dag", Namespace: "daily-agent", Key: "cursor"}
+	ref := &coordinatorv1.StateRef{Scope: "dag", Store: "daily-agent", Key: "cursor"}
 	entry := &coordinatorv1.StateEntry{Ref: ref, Value: []byte(`1`), Version: 1}
 
 	var oldPuts atomic.Int32
@@ -1481,13 +1789,13 @@ func TestClientTreatsDiscoveredEndpointsAsDistinctOwners(t *testing.T) {
 	stateClient, ok := client.(coordinator.StateClient)
 	require.True(t, ok)
 	_, err = stateClient.PutState(context.Background(), &coordinatorv1.PutStateRequest{
-		Ref: &coordinatorv1.StateRef{Scope: "dag", Namespace: "test", Key: "state"},
+		Ref: &coordinatorv1.StateRef{Scope: "dag", Store: "test", Key: "state"},
 	})
 	require.NoError(t, err)
 
 	monitor.members = []serviceregistry.HostInfo{newMember}
 	_, err = stateClient.PutState(context.Background(), &coordinatorv1.PutStateRequest{
-		Ref: &coordinatorv1.StateRef{Scope: "dag", Namespace: "new", Key: "state"},
+		Ref: &coordinatorv1.StateRef{Scope: "dag", Store: "new", Key: "state"},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), oldPuts.Load())
@@ -1498,7 +1806,7 @@ func TestClientTreatsDiscoveredEndpointsAsDistinctOwners(t *testing.T) {
 	assert.Equal(t, int32(1), newHeartbeats.Load())
 
 	_, err = stateClient.PutState(context.Background(), &coordinatorv1.PutStateRequest{
-		Ref: &coordinatorv1.StateRef{Scope: "dag", Namespace: "test", Key: "state"},
+		Ref: &coordinatorv1.StateRef{Scope: "dag", Store: "test", Key: "state"},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, int32(2), oldPuts.Load())
@@ -1842,6 +2150,41 @@ func TestClientHeartbeatFailsOverAfterHealthCheckStalls(t *testing.T) {
 	require.NotNil(t, resp)
 	assert.Equal(t, int32(2), healthServer.calls.Load())
 	assert.Equal(t, int32(1), heartbeatCalls.Load())
+}
+
+// A stalled health check of one coordinator takes only its share of the
+// call's deadline, so the call still reaches the next one.
+func TestClientStatusFailsOverAfterHealthCheckStalls(t *testing.T) {
+	t.Parallel()
+
+	healthServer := &stallFirstHealthCheckServer{}
+	mockCoord := &mockCoordinatorService{
+		getRunStatusFunc: func(context.Context, *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
+			return &coordinatorv1.GetDAGRunStatusResponse{Found: true}, nil
+		},
+	}
+	firstServer, firstAddr := startMockServerWithHealth(t, mockCoord, healthServer)
+	defer firstServer.Stop()
+	secondServer, secondAddr := startMockServerWithHealth(t, mockCoord, healthServer)
+	defer secondServer.Stop()
+
+	firstHost, firstPort := parseHostPort(firstAddr)
+	secondHost, secondPort := parseHostPort(secondAddr)
+	monitor := &mockServiceMonitor{
+		members: []serviceregistry.HostInfo{
+			{ID: "coord-a", Host: firstHost, Port: firstPort, Status: serviceregistry.ServiceStatusActive},
+			{ID: "coord-b", Host: secondHost, Port: secondPort, Status: serviceregistry.ServiceStatusActive},
+		},
+	}
+	client := coordinator.New(monitor, coordinator.DefaultConfig())
+	connectMembers(t, client, monitor.members)
+
+	ctx, cancel := context.WithTimeout(t.Context(), failoverHeartbeatTimeout)
+	defer cancel()
+	result, err := client.GetDAGRunStatus(ctx, "dag", "run-1", nil)
+	require.NoError(t, err)
+	assert.True(t, result.Found)
+	assert.Equal(t, int32(2), healthServer.calls.Load())
 }
 
 func TestClientRPCFailuresPreserveActiveLogStream(t *testing.T) {
@@ -2237,6 +2580,145 @@ func TestClientGetDAGRunStatusReturnsResponseError(t *testing.T) {
 
 	_, err := client.GetDAGRunStatus(guardedContext(t), "test-dag", "run-123", nil)
 	require.ErrorContains(t, err, "failed to read status: storage unavailable")
+	assert.NotErrorIs(t, err, dispatch.ErrCoordinatorUnavailable)
+}
+
+// An error a coordinator answers with, other than Unavailable, is not an
+// unavailable coordinator, and it stands when another coordinator, tried
+// before or after it, does not answer. Members are tried in random order, so
+// the lookup repeats until both orders are almost surely covered.
+func TestClientGetDAGRunStatusKeepsAnsweredError(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		answer func() (*coordinatorv1.GetDAGRunStatusResponse, error)
+	}{
+		{
+			name: "response error",
+			answer: func() (*coordinatorv1.GetDAGRunStatusResponse, error) {
+				return &coordinatorv1.GetDAGRunStatusResponse{Error: "failed to read status"}, nil
+			},
+		},
+		{
+			name: "internal error",
+			answer: func() (*coordinatorv1.GetDAGRunStatusResponse, error) {
+				return nil, status.Error(codes.Internal, "failed to read status: disk error")
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			mockCoord := &mockCoordinatorService{
+				getRunStatusFunc: func(context.Context, *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
+					return tt.answer()
+				},
+			}
+			server, addr := startMockServer(t, mockCoord)
+			t.Cleanup(server.Stop)
+			host, port := parseHostPort(addr)
+			monitor := &mockServiceMonitor{members: []serviceregistry.HostInfo{
+				{ID: "answering", Host: host, Port: port, Status: serviceregistry.ServiceStatusActive},
+				{ID: "refusing", Host: "127.0.0.1", Port: 1, Status: serviceregistry.ServiceStatusActive},
+			}}
+			client := coordinator.New(monitor, coordinator.DefaultConfig())
+
+			for range 16 {
+				_, err := client.GetDAGRunStatus(guardedContext(t), "test-dag", "run-123", nil)
+				require.ErrorContains(t, err, "failed to read status")
+				require.NotErrorIs(t, err, dispatch.ErrCoordinatorUnavailable)
+			}
+		})
+	}
+}
+
+// A lookup that no coordinator can serve now reports the coordinator
+// unavailable, so a caller can tell an unknown status from one the
+// coordinator refused. A restarted coordinator answers Unavailable for a
+// namespace until the namespace's stores open. A caller's deadline that passes
+// before any coordinator answers also reports it unavailable, whether it
+// ends a call or stops the client from trying the next coordinator.
+func TestClientGetDAGRunStatusReportsUnavailableCoordinator(t *testing.T) {
+	t.Parallel()
+
+	notServing := health.NewServer()
+	notServing.SetServingStatus("", grpc_health_v1.HealthCheckResponse_NOT_SERVING)
+	server, addr := startMockServerWithHealth(t, &mockCoordinatorService{}, notServing)
+	t.Cleanup(server.Stop)
+	host, port := parseHostPort(addr)
+
+	storesNotOpen := &mockCoordinatorService{
+		getRunStatusFunc: func(context.Context, *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
+			return nil, status.Error(codes.Unavailable, "namespace p1 is not registered, or its stores are not open yet")
+		},
+	}
+	opening, openingAddr := startMockServer(t, storesNotOpen)
+	t.Cleanup(opening.Stop)
+	openingHost, openingPort := parseHostPort(openingAddr)
+
+	neverAnswers := &mockCoordinatorService{
+		getRunStatusFunc: func(ctx context.Context, _ *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	}
+	var stalledMembers []serviceregistry.HostInfo
+	for _, id := range []string{"a", "b"} {
+		stalled, stalledAddr := startMockServer(t, neverAnswers)
+		t.Cleanup(stalled.Stop)
+		stalledHost, stalledPort := parseHostPort(stalledAddr)
+		stalledMembers = append(stalledMembers, serviceregistry.HostInfo{ID: id, Host: stalledHost, Port: stalledPort, Status: serviceregistry.ServiceStatusActive})
+	}
+
+	tests := []struct {
+		name    string
+		members []serviceregistry.HostInfo
+		scope   dispatch.NamespaceScope
+		// deadline, when set, bounds the lookup.
+		deadline time.Duration
+	}{
+		{
+			name:    "refused connection",
+			members: []serviceregistry.HostInfo{{Host: "127.0.0.1", Port: 1, Status: serviceregistry.ServiceStatusActive}},
+		},
+		{
+			name:    "not serving",
+			members: []serviceregistry.HostInfo{{Host: host, Port: port, Status: serviceregistry.ServiceStatusActive}},
+		},
+		{
+			name:    "namespace stores not open",
+			members: []serviceregistry.HostInfo{{Host: openingHost, Port: openingPort, Status: serviceregistry.ServiceStatusActive}},
+			scope:   dispatch.NamespaceScope{ID: "p1"},
+		},
+		{
+			name: "no coordinator registered",
+		},
+		{
+			name:     "deadline before any answer",
+			members:  stalledMembers,
+			deadline: 100 * time.Millisecond,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			client := coordinator.InNamespace(coordinator.New(&mockServiceMonitor{members: tt.members}, coordinator.DefaultConfig()), tt.scope)
+			ctx := guardedContext(t)
+			callCtx := ctx
+			if tt.deadline > 0 {
+				var cancel context.CancelFunc
+				callCtx, cancel = context.WithTimeout(ctx, tt.deadline)
+				defer cancel()
+			}
+			_, err := client.GetDAGRunStatus(callCtx, "test-dag", "run-123", nil)
+			// The guard's deadline would also read as unavailable.
+			require.NoError(t, ctx.Err(), "the lookup must end before the hang guard")
+			require.ErrorIs(t, err, dispatch.ErrCoordinatorUnavailable)
+		})
+	}
 }
 
 func TestClientMetrics(t *testing.T) {
@@ -2280,6 +2762,65 @@ func TestClientMetrics(t *testing.T) {
 	assert.False(t, metrics.IsConnected)
 	assert.Greater(t, metrics.ConsecutiveFails, 0)
 	assert.Greater(t, metrics.FailCount, 0)
+}
+
+// A poll that its caller cancels, as a worker renews its polls, counts as no
+// failure of the coordinator, both while it waits for a task and while the
+// health check before it runs.
+func TestClientCanceledPoll(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// serve starts a coordinator that closes waiting once the call it
+		// stalls waits for the cancel.
+		serve func(t *testing.T, waiting chan<- struct{}) (*grpc.Server, string)
+	}{
+		{
+			name: "WaitingForTask",
+			serve: func(t *testing.T, waiting chan<- struct{}) (*grpc.Server, string) {
+				return startMockServer(t, &mockCoordinatorService{
+					pollFunc: func(ctx context.Context, _ *coordinatorv1.PollRequest) (*coordinatorv1.PollResponse, error) {
+						close(waiting)
+						<-ctx.Done()
+						return nil, ctx.Err()
+					},
+				})
+			},
+		},
+		{
+			name: "CheckingHealth",
+			serve: func(t *testing.T, waiting chan<- struct{}) (*grpc.Server, string) {
+				return startMockServerWithHealth(t, &mockCoordinatorService{}, &stallFirstHealthCheckServer{stalled: waiting})
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			waiting := make(chan struct{})
+			server, addr := tt.serve(t, waiting)
+			defer server.Stop()
+			host, port := parseHostPort(addr)
+			monitor := &mockServiceMonitor{
+				members: []serviceregistry.HostInfo{{Host: host, Port: port, Status: serviceregistry.ServiceStatusActive}},
+			}
+			client := coordinator.New(monitor, coordinator.DefaultConfig())
+
+			ctx, cancel := context.WithCancel(guardedContext(t))
+			go func() {
+				<-waiting
+				cancel()
+			}()
+			_, err := client.Poll(ctx, backoff.NewConstantBackoffPolicy(time.Millisecond), &coordinatorv1.PollRequest{WorkerId: "worker-1", PollerId: "poller-1"})
+			require.ErrorIs(t, err, context.Canceled)
+
+			metrics := client.Metrics()
+			assert.True(t, metrics.IsConnected)
+			assert.Zero(t, metrics.FailCount)
+		})
+	}
 }
 
 func TestClientCleanup(t *testing.T) {
@@ -2399,13 +2940,20 @@ type mockCoordinatorService struct {
 	putWorkspaceBundleFunc func(coordinatorv1.CoordinatorService_PutWorkspaceBundleServer) error
 }
 
+// stallFirstHealthCheckServer answers its first health check only when that
+// check ends, and the others at once. It closes stalled, when set, as the
+// first check starts to wait.
 type stallFirstHealthCheckServer struct {
 	grpc_health_v1.UnimplementedHealthServer
-	calls atomic.Int32
+	calls   atomic.Int32
+	stalled chan<- struct{}
 }
 
 func (s *stallFirstHealthCheckServer) Check(ctx context.Context, _ *grpc_health_v1.HealthCheckRequest) (*grpc_health_v1.HealthCheckResponse, error) {
 	if s.calls.Add(1) == 1 {
+		if s.stalled != nil {
+			close(s.stalled)
+		}
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}

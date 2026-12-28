@@ -3,15 +3,17 @@
 - **Status:** Proposed
 - **Date:** 2026-11-06
 - **Affected areas:** `service/worker`, `service/launcher` (new), `cmd`,
-  `cmn/config`, `specs`, and `docs`
+  `cmn/config`, `specs`, `charts/dagu`, and `docs`
 
 ## Summary
 
 Let a deployment run each distributed task in a container that exists only for
-that task, without giving Dagu access to the container daemon.
+that task, without giving Dagu access to the container daemon or the right to
+create Pods.
 
 A new process, `dagu launcher`, holds the daemon socket and nothing else
-privileged. It registers one ordinary worker for each entry in its
+privileged. On Kubernetes, it holds a role that creates Pods in one namespace
+instead. It registers one ordinary worker for each entry in its
 configuration. When one of those workers claims a task, the launcher starts a
 container from that entry's fixed settings and hands it the task. The container
 runs the task with the code `dagu worker` already uses, reports to the
@@ -27,38 +29,43 @@ and secrets, has these options today:
 
 | Option | Cost |
 | --- | --- |
-| One always-on `dagu worker` container per kind of job | Holds RAM while idle, and grows with each application |
+| One always-on `dagu worker` container or Deployment per kind of job | Holds RAM while idle, and grows with each application |
 | `container:` or Docker steps | The Dagu process needs the daemon socket, which amounts to root on the host |
 | A socket proxy in front of the daemon | Anything allowed to create containers can usually start a privileged one |
 | Rootless Podman behind `DAGU_CONTAINER_RUNTIME=podman` | Limits the damage to one user, but Dagu still chooses every image and mount |
-| `kubernetes` steps | Creates a Job per step, but needs a cluster that is itself always on |
+| `kubernetes` steps | Creates a Job per step, but the DAG chooses the image, privileges, and host paths, and Dagu needs the right to create Jobs. A step runs one command, not a DAG run |
 
 A self-hosted user reported this choice directly. They run one worker container
 per application because they will not give Dagu the socket, and they would
 rather have only Dagu running while idle.
+
+A second user runs one Compose service per AI agent. Each has its own image,
+tokens, egress rules, and memory limit. DAG steps start them through the
+socket, which the user wants to take away from Dagu.
 
 ## Goals
 
 1. Idle cost does not grow with the number of worker definitions. One launcher
    serves all of them.
 2. The Dagu server, scheduler, coordinator, and task containers never hold the
-   daemon socket.
+   daemon socket or the right to create Pods.
 3. Nothing in a task can choose an image, mount, network, or privilege.
 4. DAGs do not change.
 5. Status, logs, artifacts, retries, and cancellation behave as they do on
    `dagu worker`.
-6. It works with any Docker-compatible daemon, including rootless Podman.
+6. It works with any Docker-compatible daemon, including rootless Podman, and
+   with Kubernetes.
 
 ## Non-goals
 
-- Starting containers on other hosts, or autoscaling machines.
-- A Kubernetes backend. `kubernetes` steps already cover that case.
+- Autoscaling machines. A Docker launcher starts containers only on its
+  daemon's host.
 - Protecting a worker's secrets from a compromised coordinator. See
   [Security](#security).
 - Keeping running tasks alive when the launcher crashes.
 - Resuming agent sessions held on a worker. See
   [Agent sessions](#agent-sessions).
-- Running more than one launcher against one daemon.
+- Running more than one launcher against one daemon or in one namespace.
 - Dagu Cloud. Managed pods have no container daemon.
 
 ## Design
@@ -66,19 +73,23 @@ rather have only Dagu running while idle.
 ### Overview
 
 ```text
-  Dagu server, scheduler, coordinator          (no daemon access)
+  Dagu server, scheduler, coordinator     (no daemon or Pod access)
         ^                         ^
         | poll, claim,            | status, logs, artifacts,
         | heartbeats, cancel      | secret references
         |                         |
-  +-----+---------+  stdin  +-----+------------+
+  +-----+---------+  task   +-----+------------+
   | dagu launcher +-------->| task container   |
   | one process   |         | dagu worker-task |
   +-----+---------+         +-----^------------+
-        | daemon socket           |
+        | socket or API           |
         v                         | create, start, stop, remove
-  Docker or Podman ---------------+
+  Docker, Podman, or Kubernetes --+
 ```
+
+On Kubernetes, a task container is a Pod with one container. Where the backends
+differ, the design describes Docker, and [Kubernetes](#kubernetes) gives the
+differences.
 
 A task moves through these steps:
 
@@ -119,25 +130,31 @@ worker:
   coordinators: ["dagu:50055"]
 
 launcher:
+  backend: docker
   health_port: 8093
   workers:
     - id: backup
       labels: { role: backup }
       image: registry.example/dagu-worker-backup:2.26.0
-      env_files: [/etc/dagu-launcher/backup.env]
-      volumes:
-        - dagu-backup-cache:/var/lib/dagu
-        - /mnt/nas/backups:/backups
-      network: dagu
-      memory: 512m
+      memory: 512Mi
       cpus: 1
       max_active_runs: 2
+      docker:
+        env_files: [/etc/dagu-launcher/backup.env]
+        volumes:
+          - dagu-backup-cache:/var/lib/dagu
+          - /mnt/nas/backups:/backups
+        network: dagu
 ```
 
 ```yaml
 # A DAG, unchanged from an always-on worker.
 worker_selector: { role: backup }
 ```
+
+`backend` is `docker` or `kubernetes`, and defaults to `docker`. Fields that
+every backend reads sit on the entry. Fields of one backend sit in a block
+named after it.
 
 | Field | Required | Default | Meaning |
 | --- | --- | --- | --- |
@@ -146,18 +163,22 @@ worker_selector: { role: backup }
 | `image` | Yes | | Image containing a `dagu` binary of a compatible version |
 | `pull` | No | `missing` | `always`, `missing`, or `never` |
 | `env` | No | None | Environment variables |
-| `env_files` | No | None | Files of environment variables, read at each launch so a change needs no restart |
-| `volumes` | No | None | `source:target[:ro]` |
-| `network` | Yes | | Network from which the coordinator is reachable |
 | `memory` | No | None | Memory limit |
 | `cpus` | No | None | CPU limit |
 | `max_active_runs` | No | `4` | Concurrent containers for this entry |
 | `stop_timeout` | No | `75s` | Time between SIGTERM and SIGKILL. Keep it 15s above `worker.shutdown_timeout`, which defaults to 60s |
+| `docker.env_files` | No | None | Files of environment variables, read at each launch so a change needs no restart |
+| `docker.volumes` | No | None | `source:target[:ro]` |
+| `docker.network` | Yes, on Docker | | Network from which the coordinator is reachable |
+
+`memory` and `cpus` take the syntax of a DAG's `resources.limits`, such as
+`512Mi`, `0.5`, or `500m`. Both backends read them the same way.
 
 The launcher refuses to start when an entry:
 
 - sets a field outside this table, such as `privileged`, `cap_add`, or
   `devices`;
+- has a block for a backend other than `backend`;
 - mounts `/`, `/run`, `/var/run`, or a path ending in `docker.sock` or
   `podman.sock`;
 - uses `network: host` or `network: container:*`;
@@ -166,7 +187,7 @@ The launcher refuses to start when an entry:
 The mount check catches common mistakes. It is not a complete defense, because
 whoever writes this file already controls the host's containers.
 
-The launcher picks its daemon the way Docker steps do, through
+A Docker launcher picks its daemon the way Docker steps do, through
 `docker.ResolveDaemonHost`, so `DOCKER_HOST`, `DAGU_CONTAINER_RUNTIME`, and
 `DAGU_PODMAN_HOST` all apply. Pulls use the existing `RegistryAuthManager`, so
 private registries work through `DOCKER_AUTH_CONFIG` in the launcher's
@@ -215,7 +236,8 @@ runs.
 ### Task handoff
 
 `dagu worker-task` is a hidden command. It reads one frame from stdin: a 4-byte
-big-endian length followed by a marshaled `coordinatorv1.Task`.
+big-endian length followed by a marshaled `coordinatorv1.Task`. On Kubernetes,
+it reads the same frame from a file. See [Kubernetes](#kubernetes).
 
 Stdin is used for these reasons:
 
@@ -247,6 +269,108 @@ The process exits 0 once the handler returns, even if the DAG failed. It exits
 non-zero only when setup fails. The launcher does not read a run's result from
 the exit code.
 
+### Kubernetes
+
+With `backend: kubernetes`, the launcher runs as a Pod. It creates one Pod per
+task in its own namespace, and that Pod runs the same `dagu worker-task`.
+
+```yaml
+launcher:
+  backend: kubernetes
+  workers:
+    - id: backup
+      labels: { role: backup }
+      image: registry.example/dagu-worker-backup:2.26.0
+      memory: 512Mi
+      cpus: 1
+      max_active_runs: 2
+      kubernetes:
+        env_from_secrets: [backup-env]
+        volumes:
+          - persistent_volume_claim: dagu-backup-cache
+            mount_path: /var/lib/dagu
+          - persistent_volume_claim: backups
+            mount_path: /backups
+```
+
+| Field | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `kubernetes.env_from_secrets` | No | None | Secrets whose keys become environment variables |
+| `kubernetes.volumes` | No | None | Each names one `persistent_volume_claim`, `secret`, or `config_map`, with `mount_path` and optional `read_only` |
+| `kubernetes.service_account` | No | None | Service account of the Pod. Without it, the Pod mounts no service account token |
+| `kubernetes.user` | No | `1000:1000` | `uid:gid` the container runs as. The default matches the official image |
+| `kubernetes.node_selector` | No | None | Node labels the Pod must match |
+| `kubernetes.image_pull_secrets` | No | None | Secrets used to pull `image` |
+| `kubernetes.start_timeout` | No | `5m` | How long the Pod may take to start before the run fails |
+
+Every name refers to an object in the launcher's namespace. `pull` becomes the
+container's `imagePullPolicy`: `Always`, `IfNotPresent`, or `Never`. `memory`
+and `cpus` become the container's limits.
+
+The launcher also refuses to start when an entry:
+
+- sets `kubernetes.user` to uid 0;
+- has an `id` that is not a DNS label, as `backup-1` is and `Backup_1` is not.
+
+**Pod specification.** Every value comes from the entry or from a constant, as
+on Docker.
+
+| Setting | Value |
+| --- | --- |
+| Image, pull policy, limits, volumes | From the entry |
+| Environment | As on Docker, with `env_from_secrets` in place of `env_files` |
+| Command | `tini -g -- dagu worker-task --task-file /run/dagu-task/frame`. It replaces the image's `ENTRYPOINT`, so the image must contain `tini`, as the official image does |
+| Task | A Secret named like the Pod, mounted read-only at `/run/dagu-task` |
+| Security | Runs as `kubernetes.user` with `runAsNonRoot`, `fsGroup` set to its group, `allowPrivilegeEscalation: false`, all capabilities dropped, and the `RuntimeDefault` seccomp profile |
+| Service account | `kubernetes.service_account`. Without it, `automountServiceAccountToken: false` |
+| Restart | `restartPolicy: Never` |
+| Owner | The launcher's Pod, for both the task Pod and its Secret |
+| Name | `dagu-<id>-<hash of attempt key>` |
+| Labels | `dagu.launcher=true`, `dagu.launcher.worker=<id>` |
+
+These settings meet the `restricted` Pod Security level. The task is a bare Pod,
+not a Job. A Job retries failed Pods on its own, up to `backoffLimit`, which is
+6 by default, and Dagu already owns retries.
+
+**Why the entrypoint is replaced.** The official image's `entrypoint.sh` starts
+as root, can change the IDs of the `dagu` user, and switches to it with `sudo`.
+The `restricted` level forbids running as root and blocks `sudo`. So on
+Kubernetes, `PUID`, `PGID`, `DOCKER_GID`, and `/etc/custom-init.d` have no
+effect, and `kubernetes.user` chooses the user. The official image's
+`DAGU_HOME`, `/var/lib/dagu`, already belongs to `1000:1000`.
+
+**Task handoff.** The launcher writes the frame to the task's Secret, then
+creates the Pod. A Secret holds at most 1 MiB, so a larger frame fails the run
+before any Pod exists. The Pod spec holds only the Secret's name, so task values
+stay out of it. The launcher deletes the Secret along with the Pod.
+
+**Liveness.** There is no stdin link. Instead:
+
+- The launcher's Pod owns each task Pod and its Secret. When the launcher's Pod
+  is removed, Kubernetes deletes them, and each task container receives SIGTERM.
+- A launcher that restarts inside the same Pod removes labeled Pods and Secrets
+  before its first poll, as on Docker.
+- The API cannot send a signal, so `Signal` deletes the Pod with a grace period
+  of `stop_timeout`. Kubernetes sends SIGTERM, then SIGKILL when the period
+  ends.
+
+**Permissions.** A Role in the launcher's namespace grants:
+
+- `pods`: `create`, `get`, `list`, `watch`, and `delete`
+- `pods/log`: `get`
+- `secrets`: `create`, `list`, and `delete`
+
+The right to create Pods already exposes every Secret in the namespace, so
+`list` adds nothing. The launcher needs no ClusterRole. It learns its Pod's
+name, UID, and namespace through the downward API.
+
+**Images and volumes.**
+
+- Each node pulls images itself. The launcher does not pre-pull them.
+- A `ReadWriteOnce` volume is mounted read-write by one node at a time. A Pod
+  on another node may wait for it until `start_timeout`. Use `ReadWriteMany`,
+  or `max_active_runs: 1`, for a shared cache.
+
 ### Launcher
 
 The launcher lives in `internal/service/launcher`. It runs one `worker.Worker`
@@ -273,6 +397,9 @@ type runningContainer interface {
     Remove(ctx context.Context) error
 }
 ```
+
+The Kubernetes backend implements the same interface. [Kubernetes](#kubernetes)
+describes where it differs.
 
 The handler is the whole of the launcher's task logic:
 
@@ -315,7 +442,7 @@ differs from the recorded one, but accepts one that matches, so a blind `Failed`
 push could overwrite a real failure and its details.
 
 If the check or the push fails, the existing lease expiry fails the run within
-90 seconds (`DefaultStaleLeaseThreshold`).
+5 minutes (`DefaultStaleLeaseThreshold`).
 
 ### Agent sessions
 
@@ -332,24 +459,40 @@ session waiting for a person's answer.
   Otherwise the launcher would try to start OpenCode, fail, and release the job
   forever.
 
+`agent.run` steps keep no session on the worker. They run the `claude` or
+`codex` CLI inside the task container, so they work on an on-demand worker.
+
 ## Security
 
 | Attacker holds | With the socket in Dagu today | With the launcher |
 | --- | --- | --- |
 | Dagu server or coordinator | Root on the host | Can send any DAG to any entry, so can read that entry's secrets and volumes. Cannot start another image, add a mount or privilege, or reach the daemon |
 | Code in a job | Depends on the worker's mounts | That container's environment, volumes, and peer credentials. No socket |
-| The launcher | Not applicable | Full daemon access. Rootless Podman limits this to one user |
-| Write access to the launcher's config | Not applicable | Full daemon access. Keep the file away from the server |
+| The launcher | Not applicable | Full daemon access. Rootless Podman limits this to one user. On Kubernetes: Pods in its namespace, within that namespace's Pod Security level, using that namespace's Secrets and service accounts |
+| Write access to the launcher's config | Not applicable | Whatever the launcher can do. Keep the file away from the server |
 
-What this protects is the host. It does not separate a worker's secrets from
-Dagu, because anyone controlling the coordinator can dispatch a DAG that prints
-them. Always-on workers have the same limit today.
+What this protects is the host, or on Kubernetes the cluster. It does not
+separate a worker's secrets from Dagu, because anyone controlling the
+coordinator can dispatch a DAG that prints them. Always-on workers have the
+same limit today.
 
 Other properties:
 
 - **Secrets.** `env_files` are readable only by the launcher and are passed to
   the daemon as container environment. They never go to the coordinator.
-  Dagu-managed secrets still resolve through secret references, as on any worker.
+  On Kubernetes, the Pod spec refers to `env_from_secrets` by name, and the
+  launcher never reads them. Dagu-managed secrets still resolve through secret
+  references, as on any worker.
+- **Kubernetes namespace.** The right to create Pods in a namespace grants use
+  of its Secrets, ConfigMaps, volumes, and service accounts. Give the launcher a
+  namespace of its own that holds only its entries' Secrets. Enforce the
+  `restricted` Pod Security level there. Then even a compromised launcher cannot
+  create a privileged Pod or mount a host path.
+- **Task Secret.** On Kubernetes, the task's Secret holds the task, including
+  `params` and `passed_envs`, while the run lasts. Anyone allowed to read
+  Secrets in the namespace can read it.
+- **Network.** On Kubernetes, a NetworkPolicy can select an entry's Pods by the
+  label `dagu.launcher.worker=<id>`, for example to limit egress.
 - **Unlabeled DAGs.** An empty `worker_selector` matches every worker, including
   entries with secrets. This is also true today. Deployments should give every
   entry a label and every DAG a selector.
@@ -363,15 +506,19 @@ Other properties:
 
 | Event | Launcher action | Run result |
 | --- | --- | --- |
-| Image pull, create, or start fails | Pushes `Failed` at once with the reason | `Failed` |
+| Image pull, create, or start fails, including `ErrImagePull`, `ImagePullBackOff`, and `InvalidImageName` on Kubernetes | Pushes `Failed` at once with the reason | `Failed` |
+| Pod is not running after `start_timeout` (Kubernetes) | Deletes the Pod and pushes `Failed` with the Pod's last status message | `Failed` |
 | Run reaches a terminal state | Removes the container | As reported by the container |
 | Run reaches `Waiting` | Removes the container | `Waiting`. Approval dispatches a new attempt, which starts a new container |
-| Container dies early, including OOM | Pushes `Failed` with the exit code | `Failed` |
+| Container dies early, including OOM | Pushes `Failed` with the exit code, or the `OOMKilled` reason on Kubernetes | `Failed` |
+| Node fails or evicts the Pod (Kubernetes) | Treated as an early exit. Kubernetes does not recreate a bare Pod | `Failed` |
 | Coordinator cancels the run | Stops the pull, or stops the container with `stop_timeout` | `Aborted` as reported, or `Failed` if the container is killed first |
 | Launcher receives SIGTERM | `Worker.Stop` forwards SIGTERM to containers, then cancels after `worker.shutdown_timeout` | Same as stopping `dagu worker` |
-| Launcher crashes | None. Stdin closes, and the container stops and reports | `Aborted` or `Failed` as reported, otherwise lease expiry |
-| Launcher restarts | Stops and removes containers labeled `dagu.launcher=true` before its first poll | No effect on finished runs |
-| Coordinator unreachable for 90s | Existing owner timeout cancels the handler, which stops the container | Lease expiry on the coordinator |
+| Launcher crashes (Docker) | None. Stdin closes, and the container stops and reports | `Aborted` or `Failed` as reported, otherwise lease expiry |
+| Launcher restarts | Stops and removes containers labeled `dagu.launcher=true` before its first poll. On Kubernetes, also their Secrets | No effect on finished runs |
+| Launcher's Pod is removed (Kubernetes) | None. Kubernetes deletes the task Pods and Secrets it owns, which sends SIGTERM | `Aborted` or `Failed` as reported, otherwise lease expiry |
+| Launcher's node fails (Kubernetes) | None until a new launcher Pod removes the labeled Pods | `Aborted` or `Failed` as reported, otherwise lease expiry |
+| Coordinator unreachable for 5 minutes | Existing owner timeout cancels the handler, which stops the container | Lease expiry on the coordinator |
 | Daemon stops during a run | Treated as an early exit | `Failed` |
 | Parent dispatches a sub-DAG to its own entry with no free slot | None. The parent waits while holding a slot | Can wait indefinitely. Set `max_active_runs` above the nesting depth |
 
@@ -391,13 +538,20 @@ Other properties:
 
 The change is additive: no DAG, proto, or API changes, and `dagu worker` keeps
 working. Migrating a worker means adding an entry with the same labels and image,
-removing the old container, and removing the socket from the Dagu service.
+removing the old container, and removing the socket from the Dagu service. On
+Kubernetes, it means adding an entry and removing the worker Deployment.
 
 1. **`dagu worker-task` and `RunTask`.** Testable by piping a frame by hand.
 2. **`dagu launcher`.** Released as experimental, with `specs/` and `conformance/`
    covering config acceptance and rejection without a daemon, as spec 037 does.
-3. **Documentation.** A tested Compose file using rootless Podman, and a note on
-   the agent session limit.
+3. **Kubernetes backend.** A second `containerRuntime`, and a Helm chart option.
+   The chart adds a launcher Deployment with one replica and the `Recreate`
+   strategy, with its ServiceAccount, Role, and RoleBinding. `Recreate` matters:
+   a rolling update would run two launchers at once, and the new one's startup
+   cleanup would remove the old one's running Pods.
+4. **Documentation.** A tested Compose file using rootless Podman, a Helm example
+   with a namespace that enforces `restricted`, and a note on the agent session
+   limit.
 
 ## Verification and acceptance criteria
 
@@ -429,6 +583,14 @@ removing the old container, and removing the socket from the Dagu service.
     `tini`, `entrypoint.sh`, and `sudo`.
 14. An idle launcher with five entries uses less RAM than two idle `dagu worker`
     processes. This is a target to measure, since the proposal's value rests on it.
+15. On Kubernetes, criteria 1, 4, 5, 6, 7, and 8 pass with the official image, in
+    a namespace that enforces the `restricted` Pod Security level.
+16. Removing the launcher's Pod deletes its task Pods and Secrets, and their runs
+    end.
+17. A Pod that cannot be scheduled fails its run after `start_timeout`, with the
+    scheduler's message.
+18. Task values appear in no Pod spec, and no task Secret remains after its run.
+19. A frame over 1 MiB fails its run before any Pod exists.
 
 ## Alternatives considered
 
@@ -448,6 +610,15 @@ removing the old container, and removing the socket from the Dagu service.
   cost.
 - **Build the launcher into `start-all`.** Puts the socket back in the Dagu
   process, which defeats goal 2.
+- **Use `kubernetes` steps.** Each step already gets its own Pod. But the DAG
+  chooses the image, privileges, and host paths, which defeats goal 3. Dagu
+  holds the right to create Jobs, which defeats goal 2. A step also runs one
+  command, not a DAG run.
+- **On Kubernetes, scale worker Deployments to zero with an autoscaler.** Dagu
+  would hold no right to create anything. But Dagu must publish a queue length
+  per worker selector, and the cluster needs an event-driven autoscaler. A
+  scaled-up worker also serves many runs, not one fresh container per run. It
+  could complement the launcher later.
 - **Run each job on Dagu Cloud.** Managed pods have no container daemon, and these
   jobs often need the local network. It would also require new billing and abuse
   controls.
@@ -456,23 +627,31 @@ removing the old container, and removing the socket from the Dagu service.
 
 - Idle memory stops growing with the number of worker definitions, and the host
   is protected from a compromised Dagu process.
-- The socket moves rather than disappears. The launcher is a new privileged
-  process to operate and upgrade.
+- The socket, or the right to create Pods, moves rather than disappears. The
+  launcher is a new privileged process to operate and upgrade.
 - A launcher crash or restart stops running tasks for every entry, where
   separate workers would fail independently.
 - Each run pays for container startup and cold caches, unless a volume is mounted
-  at `DAGU_HOME`. A per-minute schedule creates a container per minute.
-- Agent sessions that wait or resume need an always-on worker, so some
-  deployments will run both kinds.
+  at `DAGU_HOME`. A per-minute schedule creates a container per minute. On
+  Kubernetes, startup also waits for scheduling, and for an image pull on a node
+  that lacks the image.
+- Sessions of managed OpenCode, `browser`, and `computer` steps that wait or
+  resume need an always-on worker, so some deployments will run both kinds.
 
 ## Open questions
 
-1. Is the demand real? So far there is one report. Measure the idle RAM of a few
-   workers against the launcher before building past step 1.
+1. Is the demand real? So far there are two reports, both on Docker. Measure the
+   idle RAM of a few workers against the launcher before building past step 1.
 2. Should this be free? Worker features are not license-gated today, and the
    proposal is to keep it free.
 3. Should the launcher refuse plaintext peer transport instead of warning?
-4. Do frames and end of file pass reliably through `sudo` in the official image's
-   entrypoint? If not, add an optional per-entry `entrypoint`.
+4. On Docker, do frames and end of file pass reliably through `sudo` in the
+   official image's entrypoint? If not, add an optional per-entry `entrypoint`.
 5. Is tool installation safe when concurrent containers share one cache volume at
    `DAGU_HOME`?
+6. Should a task container stop when the coordinator rejects its status after
+   its lease expires? On Kubernetes, that would end a run whose launcher is gone
+   without waiting for a new launcher.
+7. Does every Kubernetes container runtime set `HOME` for `kubernetes.user`
+   without the image's entrypoint? If not, the launcher must set it.
+8. Should Kubernetes entries also take tolerations and affinity?

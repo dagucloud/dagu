@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -23,6 +23,7 @@ func TestActionNameRoundTrip(t *testing.T) {
 	withFields := map[string]string{
 		"a2a.get_task":        "{agent_url: https://agents.example.com/a, task_id: t}",
 		"a2a.send":            "{agent_url: https://agents.example.com/a, message: m}",
+		"agent.run":           "{provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: review}",
 		"artifact.list":       "",
 		"artifact.read":       "{path: a.txt}",
 		"artifact.write":      "{path: a.txt, content: x}",
@@ -71,7 +72,7 @@ func TestActionNameRoundTrip(t *testing.T) {
 		"outputs.write":       "{values: {a: 1}}",
 		"postgres.import":     "{dsn: postgres://localhost/db, import: {input_file: a.csv, table: t}}",
 		"postgres.query":      "{dsn: postgres://localhost/db, query: SELECT 1}",
-		"router.route":        "{value: x, routes: {x: [step]}}",
+		"router.route":        "{value: x, routes: {x: [next]}}",
 		"s3.delete":           "{bucket: b, key: k}",
 		"s3.download":         "{bucket: b, key: k, destination: f}",
 		"s3.list":             "{bucket: b}",
@@ -119,6 +120,10 @@ func TestActionNameRoundTrip(t *testing.T) {
 			yaml := "steps:\n  - id: step\n    action: " + action + "\n"
 			if with != "" {
 				yaml += "    with: " + with + "\n"
+			}
+			// A route names another step: one that routed to itself could never run.
+			if action == "router.route" {
+				yaml += "  - id: next\n    run: echo\n"
 			}
 			want, ok := loadsAs[action]
 			if !ok {
@@ -183,11 +188,11 @@ func TestActionNameOutsideBuiltinTable(t *testing.T) {
 	}
 }
 
-// loadedActionName loads a DAG of one step and returns the step's action name.
+// loadedActionName loads a DAG and returns the action name of its first step.
 func loadedActionName(t *testing.T, yaml string) string {
 	t.Helper()
 	dag, err := LoadYAML(context.Background(), []byte(yaml))
 	require.NoError(t, err)
-	require.Len(t, dag.Steps, 1)
+	require.NotEmpty(t, dag.Steps)
 	return ActionName(&dag.Steps[0])
 }

@@ -1,0 +1,9 @@
+working_dir: .
+steps:
+  - name: summarize
+    action: chat.completion
+    stdout: answer.txt
+    with:
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Summarize the release notes.

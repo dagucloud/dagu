@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package openrouter provides an LLM provider implementation for OpenRouter's API.
@@ -14,16 +14,15 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/llm/claudemodel"
-	"github.com/dagucloud/dagu/v2/internal/llm/providers/chatcontent"
-	"github.com/dagucloud/dagu/v2/internal/llm/providers/chatusage"
+	"github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/llm/claudemodel"
+	"github.com/dagucloud/dagu/v3/internal/llm/providers/chatcontent"
+	"github.com/dagucloud/dagu/v3/internal/llm/providers/chatusage"
 )
 
 const (
 	providerName        = "openrouter"
 	defaultChatEndpoint = "/chat/completions"
-	streamPrefix        = "data: "
 	streamDoneMarker    = "[DONE]"
 )
 
@@ -44,7 +43,7 @@ type Provider struct {
 
 // New creates a new OpenRouter provider.
 func New(cfg llm.Config) (llm.Provider, error) {
-	if cfg.APIKey == "" {
+	if cfg.APIKey == "" && cfg.MissingKey == nil {
 		return nil, llm.ErrNoAPIKey
 	}
 
@@ -84,6 +83,11 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 	}
 
 	choice := resp.Choices[0]
+	if choice.Message.Content == "" && choice.Message.Refusal != "" {
+		// The call is billed even though its answer cannot be used.
+		llm.RecordUsage(ctx, llm.UsageRecord{Provider: providerName, Model: req.Model, Usage: resp.Usage.LLM()})
+		return nil, declined(choice.Message.Refusal)
+	}
 	result := &llm.ChatResponse{
 		Content:          choice.Message.Content,
 		ReasoningContent: choice.Message.Reasoning,
@@ -170,10 +174,8 @@ func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, 
 		Stream:   stream,
 	}
 
-	if req.Temperature != nil {
+	if samplingSupported(req) {
 		chatReq.Temperature = req.Temperature
-	}
-	if req.TopP != nil {
 		chatReq.TopP = req.TopP
 	}
 	if len(req.Stop) > 0 {
@@ -278,6 +280,16 @@ func reasoningEffort(effort llm.ThinkingEffort) llm.ThinkingEffort {
 	}
 }
 
+// samplingSupported reports whether a request may customize sampling.
+// Claude models that reject custom sampling, and Claude models while
+// reasoning, drop temperature and top_p; other models keep them.
+func samplingSupported(req *llm.ChatRequest) bool {
+	if _, ok := claudemodel.Parse(req.Model); ok && req.Thinking != nil && req.Thinking.Enabled {
+		return false
+	}
+	return claudemodel.SamplingSupported(req.Model)
+}
+
 // claudeRejectsForcedChoice reports whether a request forces tool use on a
 // Claude model that refuses it: every Claude model while reasoning, and
 // models from Claude 5 on.
@@ -297,8 +309,9 @@ func (p *Provider) doRequest(ctx context.Context, body []byte) (io.ReadCloser, e
 }
 
 func (p *Provider) authHeaders() map[string]string {
-	headers := map[string]string{
-		"Authorization": "Bearer " + p.config.APIKey,
+	headers := map[string]string{}
+	if p.config.APIKey != "" {
+		headers["Authorization"] = "Bearer " + p.config.APIKey
 	}
 	// OpenRouter-specific headers
 	if p.SiteURL != "" {
@@ -318,6 +331,16 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	var usage *llm.Usage
 	var finishReason string
+	// A stream that sends only refusal text ends with that refusal as its
+	// error.
+	var refusal strings.Builder
+	answered := false
+	end := func() llm.StreamEvent {
+		if !answered && refusal.Len() > 0 {
+			return llm.StreamEvent{Error: declined(refusal.String()), Done: true, Usage: usage, FinishReason: finishReason}
+		}
+		return llm.StreamEvent{Done: true, Usage: usage, FinishReason: finishReason}
+	}
 
 	for scanner.Scan() {
 		select {
@@ -332,13 +355,12 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			continue
 		}
 
-		if !strings.HasPrefix(line, streamPrefix) {
+		data, ok := llm.ParseSSEDataLine(line)
+		if !ok {
 			continue
 		}
-
-		data := strings.TrimPrefix(line, streamPrefix)
 		if data == streamDoneMarker {
-			events <- llm.StreamEvent{Done: true, Usage: usage, FinishReason: finishReason}
+			events <- end()
 			return
 		}
 
@@ -364,8 +386,11 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			if chunk.Choices[0].FinishReason != "" {
 				finishReason = chunk.Choices[0].FinishReason
 			}
-			if chunk.Choices[0].Delta.Content != "" {
-				events <- llm.StreamEvent{Delta: chunk.Choices[0].Delta.Content}
+			if delta := chunk.Choices[0].Delta; delta.Content != "" {
+				answered = true
+				events <- llm.StreamEvent{Delta: delta.Content}
+			} else {
+				refusal.WriteString(delta.Refusal)
 			}
 		}
 	}
@@ -375,8 +400,17 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 		return
 	}
 
-	// If we get here without [DONE], still signal completion
-	events <- llm.StreamEvent{Done: true, Usage: usage, FinishReason: finishReason}
+	if finishReason == "" {
+		events <- llm.StreamEvent{Error: llm.WrapError(providerName, llm.ErrStreamClosed), Done: true, Usage: usage}
+		return
+	}
+
+	events <- end()
+}
+
+// declined is the error for a request the model refused to answer.
+func declined(refusal string) error {
+	return fmt.Errorf("%s: the model declined the request: %s", providerName, refusal)
 }
 
 // API request/response types (OpenAI-compatible)
@@ -461,6 +495,7 @@ type toolCallFunction struct {
 type responseMessage struct {
 	Role      string     `json:"role"`
 	Content   string     `json:"content"`
+	Refusal   string     `json:"refusal,omitempty"`
 	ToolCalls []toolCall `json:"tool_calls,omitempty"`
 	// Reasoning is the turn's reasoning text; ReasoningDetails is the
 	// provider's record of it, kept unchanged to go back on the next turn.
@@ -548,6 +583,7 @@ type streamChunk struct {
 		Delta struct {
 			Role    string `json:"role,omitempty"`
 			Content string `json:"content,omitempty"`
+			Refusal string `json:"refusal,omitempty"`
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason,omitempty"`
 	} `json:"choices"`

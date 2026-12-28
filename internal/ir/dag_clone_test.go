@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -44,6 +44,17 @@ func TestDAGCloneDeepCopiesKubernetesConfig(t *testing.T) {
 	assert.Equal(t, "batch", original.Kubernetes["namespace"])
 	assert.Equal(t, "100m", original.Kubernetes["resources"].(map[string]any)["requests"].(map[string]any)["cpu"])
 	assert.Equal(t, "/shared", original.Kubernetes["volume_mounts"].([]any)[0].(map[string]any)["mount_path"])
+}
+
+func TestDAGCloneDeepCopiesRegistryAuths(t *testing.T) {
+	t.Parallel()
+
+	original := &DAG{RegistryAuths: map[string]*AuthConfig{"ghcr.io": {Username: "puller"}}}
+	cloned := original.Clone()
+	cloned.RegistryAuths["ghcr.io"].Username = "other"
+	cloned.RegistryAuths["docker.io"] = &AuthConfig{}
+
+	assert.Equal(t, map[string]*AuthConfig{"ghcr.io": {Username: "puller"}}, original.RegistryAuths)
 }
 
 func TestDAGCloneDeepCopiesSSH(t *testing.T) {

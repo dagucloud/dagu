@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package gitsync
@@ -8,8 +8,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"testing/iotest"
@@ -37,6 +39,75 @@ func newTestService(t *testing.T, cfg *Config) (*serviceImpl, string) {
 	require.NoError(t, os.MkdirAll(dataDir, 0755))
 	svc := NewService(cfg, dagsDir, filepath.Join(dagsDir, wikiDir), "", dataDir)
 	return svc.(*serviceImpl), dagsDir
+}
+
+// An auto-sync interval too long for a duration, as a setting saved before
+// the API bounded it may hold, must not crash the server when the sync
+// starts: Start creates the ticker in the loop that Stop waits for.
+func TestService_StartWithOverlongInterval(t *testing.T) {
+	t.Parallel()
+	cfg := &Config{Enabled: true, Repository: "r", Branch: "main",
+		AutoSync: AutoSyncConfig{Enabled: true, Interval: math.MaxInt}}
+	impl, _ := newTestService(t, cfg)
+
+	require.NoError(t, impl.Start(t.Context()))
+	require.NoError(t, impl.Stop())
+}
+
+// UpdateConfig ends the auto sync of the settings it replaces, also one
+// that a start in flight began after the caller's Stop, so the next Start
+// runs the new settings instead of finding the old loop running.
+func TestService_UpdateConfigEndsAutoSync(t *testing.T) {
+	t.Parallel()
+	cfg := &Config{Enabled: true, Repository: "r", Branch: "main",
+		AutoSync: AutoSyncConfig{Enabled: true, Interval: 3600}}
+	impl, _ := newTestService(t, cfg)
+	require.NoError(t, impl.Start(t.Context()))
+
+	next := *cfg
+	next.AutoSync.Interval = 60
+	require.NoError(t, impl.UpdateConfig(t.Context(), &next))
+	ended := make(chan struct{})
+	go func() {
+		impl.loops.Wait()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the auto sync of the replaced settings still runs")
+	}
+	require.NoError(t, impl.Start(t.Context()))
+	require.NoError(t, impl.Stop())
+}
+
+// A change of repository replaces the clone whole: a clone that cannot be
+// moved aside stays as it is, and the change is refused.
+func TestService_UpdateConfigKeepsCloneOnFailure(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory the process cannot write")
+	}
+	t.Parallel()
+	impl, _ := newTestService(t, testCfgReadOnly)
+	clone := impl.gitClient.repoPath
+	head := filepath.Join(clone, ".git", "HEAD")
+	require.NoError(t, os.MkdirAll(filepath.Dir(head), 0o750))
+	require.NoError(t, os.WriteFile(head, []byte("ref: refs/heads/main\n"), 0o600))
+	require.NoError(t, os.Chmod(filepath.Dir(clone), 0o500))
+	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(clone), 0o750) })
+
+	next := *testCfgReadOnly
+	next.Repository = "other"
+	require.Error(t, impl.UpdateConfig(t.Context(), &next))
+	assert.FileExists(t, head)
+	current, err := impl.GetConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "r", current.Repository)
+
+	require.NoError(t, os.Chmod(filepath.Dir(clone), 0o750))
+	require.NoError(t, impl.UpdateConfig(t.Context(), &next))
+	assert.NoDirExists(t, clone)
+	assert.NoDirExists(t, clone+".previous")
 }
 
 func TestSelectRepoWikiDirCompatibility(t *testing.T) {
@@ -561,7 +632,7 @@ func TestReconcile_SyncedFileDeleted(t *testing.T) {
 	}}
 
 	// File does NOT exist on disk — should transition to missing
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -588,7 +659,7 @@ func TestReconcile_ModifiedFileDeleted(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -615,7 +686,7 @@ func TestReconcile_ConflictFileDeleted(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -648,7 +719,7 @@ func TestReconcile_MissingFileReappears_Synced(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -681,7 +752,7 @@ func TestReconcile_MissingFileReappears_Modified(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -708,7 +779,7 @@ func TestReconcile_UntrackedFileDeleted(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	// Entry should be removed entirely
@@ -736,7 +807,7 @@ func TestReconcile_SyncedFileStillExists(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.False(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -1122,6 +1193,102 @@ func TestResolvePublishTargets_RejectsMissing(t *testing.T) {
 
 // --- Phase 3: Forget + Cleanup tests ---
 
+// A read of git sync stops waiting for an operation that holds the
+// service, such as a pull from a slow remote, when its context ends.
+func TestReadsStopWaitingWhenContextEnds(t *testing.T) {
+	t.Parallel()
+	reads := map[string]func(context.Context, *serviceImpl) error{
+		"Items": func(ctx context.Context, impl *serviceImpl) error {
+			_, err := impl.Items(ctx, []ItemSelector{{Path: "etl"}})
+			return err
+		},
+		"Diff": func(ctx context.Context, impl *serviceImpl) error {
+			_, err := impl.GetSyncItemDiff(ctx, "etl")
+			return err
+		},
+		"Status": func(ctx context.Context, impl *serviceImpl) error {
+			_, err := impl.GetStatus(ctx)
+			return err
+		},
+	}
+	for name, read := range reads {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			impl, _ := newTestService(t, testCfgReadWrite)
+			impl.mu.Lock()
+			defer impl.mu.Unlock()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+			defer cancel()
+
+			require.ErrorIs(t, read(ctx, impl), context.DeadlineExceeded)
+		})
+	}
+}
+
+// A text read keeps a text file's content, and reads a binary file, which
+// has no size limit, without holding it in memory: by the hash a status
+// scan recorded while the file is as that scan saw it, as the git sync
+// page polls the diff.
+func TestReadTextKeepsOnlyText(t *testing.T) {
+	t.Parallel()
+	impl, dagsDir := newTestService(t, testCfgReadWrite)
+	binary := []byte{0x00, 0xff, 0x00, 0x01}
+	cachedPath := filepath.Join(dagsDir, "cached.yaml")
+	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "text.yaml"), []byte("steps: []\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "binary.yaml"), binary, 0o600))
+	require.NoError(t, os.WriteFile(cachedPath, binary, 0o600))
+	scanned := time.Now().Add(-time.Minute)
+	require.NoError(t, os.Chtimes(cachedPath, scanned, scanned))
+	info, err := os.Stat(cachedPath)
+	require.NoError(t, err)
+	recorded := &SyncItemState{Status: StatusModified, Kind: SyncItemKindDAG, LocalHash: "sha256:scanned"}
+	updateStatCache(recorded, info, time.Now())
+	state := &State{Items: map[string]*SyncItemState{"cached": recorded}}
+
+	text, err := impl.readLocalItem(state, "text", readText)
+	require.NoError(t, err)
+	got, err := impl.readLocalItem(state, "binary", readText)
+	require.NoError(t, err)
+	cached, err := impl.readLocalItem(state, "cached", readText)
+	require.NoError(t, err)
+
+	assert.Equal(t, "steps: []\n", string(text.content))
+	assert.False(t, text.binary)
+	assert.Nil(t, got.content)
+	assert.True(t, got.binary)
+	assert.Equal(t, ComputeContentHash(binary), got.hash)
+	assert.Equal(t, "sha256:scanned", cached.hash)
+}
+
+// A publish stages each item only while its file still has the revision
+// the publish checked: a file saved since, or written again after its
+// deletion was checked, is refused before the clone changes.
+func TestStageChangeRefusesStaleItems(t *testing.T) {
+	t.Parallel()
+	saved := []byte("steps: [saved since]\n")
+	tests := map[string]ItemOperation{"Write": ItemOperationWrite, "Delete": ItemOperationDelete}
+	for name, operation := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			impl, dagsDir := newTestService(t, testCfgReadWrite)
+			state := &State{Items: map[string]*SyncItemState{"etl": {Status: StatusModified, Kind: SyncItemKindDAG}}}
+			checked := &localItem{id: "etl", kind: SyncItemKindDAG, status: StatusModified,
+				revision: ComputeContentHash([]byte("steps: [checked]\n"))}
+			if operation == ItemOperationDelete {
+				state.Items["etl"].Status = StatusMissing
+				checked.status, checked.revision = StatusMissing, RevisionDeleted
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "etl.yaml"), saved, 0o600))
+
+			err := impl.stageChange(state, plannedChange{operation: operation, item: checked, repoPath: "etl.yaml"})
+
+			stale, ok := errors.AsType[*StaleRevisionError](err)
+			require.True(t, ok, "error = %v", err)
+			assert.Equal(t, ComputeContentHash(saved), stale.Items[0].Revision)
+		})
+	}
+}
+
 func TestForget_MissingItem(t *testing.T) {
 	t.Parallel()
 	impl, _ := newTestService(t, testCfgReadOnly)
@@ -1200,6 +1367,8 @@ func TestForget_NotFound(t *testing.T) {
 	assert.ErrorIs(t, err, ErrDAGNotFound)
 }
 
+// A deletion in conflict waits for a decision, so forgetting every missing
+// item leaves it, which a pull would otherwise undo.
 func TestCleanup_RemovesAllMissing(t *testing.T) {
 	t.Parallel()
 	impl, dagsDir := newTestService(t, testCfgReadOnly)
@@ -1209,20 +1378,20 @@ func TestCleanup_RemovesAllMissing(t *testing.T) {
 
 	now := time.Now()
 	require.NoError(t, impl.stateManager.Save(&State{Version: 1, Items: map[string]*SyncItemState{
-		"missing-a":  {Status: StatusMissing, PreviousStatus: "synced", MissingAt: &now},
-		"missing-b":  {Status: StatusMissing, PreviousStatus: "modified", MissingAt: &now},
-		"synced-dag": {Status: StatusSynced, LastSyncedAt: &now},
+		"missing-a":        {Status: StatusMissing, PreviousStatus: "synced", MissingAt: &now},
+		"missing-b":        {Status: StatusMissing, PreviousStatus: "modified", MissingAt: &now},
+		"deleted-conflict": {Status: StatusMissing, PreviousStatus: string(StatusConflict), MissingAt: &now},
+		"synced-dag":       {Status: StatusSynced, LastSyncedAt: &now},
 	}}))
 
 	forgotten, err := impl.Cleanup(context.Background())
 	require.NoError(t, err)
-	assert.Len(t, forgotten, 2)
-	assert.Contains(t, forgotten, "missing-a")
-	assert.Contains(t, forgotten, "missing-b")
+	assert.Equal(t, []string{"missing-a", "missing-b"}, forgotten)
 
 	state, _ := impl.stateManager.GetState()
 	assert.NotContains(t, state.Items, "missing-a")
 	assert.NotContains(t, state.Items, "missing-b")
+	assert.Contains(t, state.Items, "deleted-conflict")
 	assert.Contains(t, state.Items, "synced-dag")
 }
 
@@ -1465,7 +1634,7 @@ func TestMove_PushDisabled_Rejected(t *testing.T) {
 	t.Parallel()
 	impl, _ := newTestService(t, testCfgPushOff)
 
-	err := impl.Move(context.Background(), "old", "new", "", false)
+	_, err := impl.Move(context.Background(), "old", "new", "", false)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrPushDisabled)
 }
@@ -1478,7 +1647,7 @@ func TestMove_UntrackedSource_Rejected(t *testing.T) {
 		"my-dag": {Status: StatusUntracked, ModifiedAt: &now},
 	}}))
 
-	err := impl.Move(context.Background(), "my-dag", "new-dag", "", false)
+	_, err := impl.Move(context.Background(), "my-dag", "new-dag", "", false)
 	require.Error(t, err)
 	var validationErr *ValidationError
 	assert.ErrorAs(t, err, &validationErr)
@@ -1490,7 +1659,7 @@ func TestMove_NotFound(t *testing.T) {
 	impl, _ := newTestService(t, testCfgReadWrite)
 	require.NoError(t, impl.stateManager.Save(&State{Version: 1, Items: map[string]*SyncItemState{}}))
 
-	err := impl.Move(context.Background(), "nonexistent", "new-dag", "", false)
+	_, err := impl.Move(context.Background(), "nonexistent", "new-dag", "", false)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrDAGNotFound)
 }
@@ -1499,11 +1668,11 @@ func TestMove_NonCanonicalID_Rejected(t *testing.T) {
 	t.Parallel()
 	impl, _ := newTestService(t, testCfgReadWrite)
 
-	err := impl.Move(context.Background(), "a/./b", "new-dag", "", false)
+	_, err := impl.Move(context.Background(), "a/./b", "new-dag", "", false)
 	require.Error(t, err)
 	assert.True(t, IsInvalidDAGID(err))
 
-	err = impl.Move(context.Background(), "my-dag", "a/../b", "", false)
+	_, err = impl.Move(context.Background(), "my-dag", "a/../b", "", false)
 	require.Error(t, err)
 	assert.True(t, IsInvalidDAGID(err))
 }
@@ -1512,7 +1681,7 @@ func TestMove_RequiresMatchingItemKinds(t *testing.T) {
 	t.Parallel()
 	impl, _ := newTestService(t, testCfgReadWrite)
 
-	err := impl.Move(context.Background(), "workflow", "wiki/workflow", "", false)
+	_, err := impl.Move(context.Background(), "workflow", "wiki/workflow", "", false)
 	require.Error(t, err)
 	var validationErr *ValidationError
 	require.ErrorAs(t, err, &validationErr)
@@ -1521,7 +1690,7 @@ func TestMove_RequiresMatchingItemKinds(t *testing.T) {
 	require.NoError(t, impl.stateManager.Save(&State{Version: 1, Items: map[string]*SyncItemState{
 		"task": {Kind: SyncItemKindDAG, Status: StatusSynced},
 	}}))
-	err = impl.Move(context.Background(), "task", "wiki/.attachments/page/task", "", false)
+	_, err = impl.Move(context.Background(), "task", "wiki/.attachments/page/task", "", false)
 	require.ErrorAs(t, err, &validationErr)
 	assert.Equal(t, "newItemId", validationErr.Field)
 
@@ -1529,11 +1698,11 @@ func TestMove_RequiresMatchingItemKinds(t *testing.T) {
 		"calendars/jp": {Kind: SyncItemKindCalendar, Status: StatusSynced},
 	}}))
 	for _, newID := range []string{"jp", "calendars/nested/jp"} {
-		err = impl.Move(context.Background(), "calendars/jp", newID, "", false)
+		_, err = impl.Move(context.Background(), "calendars/jp", newID, "", false)
 		require.ErrorAs(t, err, &validationErr, newID)
 		assert.Equal(t, "newItemId", validationErr.Field)
 	}
-	err = impl.Move(context.Background(), "task", "calendars/task", "", false)
+	_, err = impl.Move(context.Background(), "task", "calendars/task", "", false)
 	require.ErrorAs(t, err, &validationErr)
 }
 
@@ -1551,7 +1720,7 @@ func TestMove_ConflictSource_WithoutForce_Rejected(t *testing.T) {
 		},
 	}}))
 
-	err := impl.Move(context.Background(), "my-dag", "new-dag", "", false)
+	_, err := impl.Move(context.Background(), "my-dag", "new-dag", "", false)
 	require.Error(t, err)
 	var conflictErr *ConflictError
 	assert.ErrorAs(t, err, &conflictErr)
@@ -1566,7 +1735,7 @@ func TestMove_DestinationAlreadyTracked_Rejected(t *testing.T) {
 		"new-dag": {Status: StatusSynced, ModifiedAt: &now},
 	}}))
 
-	err := impl.Move(context.Background(), "old-dag", "new-dag", "", false)
+	_, err := impl.Move(context.Background(), "old-dag", "new-dag", "", false)
 	require.Error(t, err)
 	var validationErr *ValidationError
 	assert.ErrorAs(t, err, &validationErr)
@@ -1582,7 +1751,7 @@ func TestMove_SourceNoFileAndNoDestFile_Rejected(t *testing.T) {
 	}}))
 
 	// Neither old file nor new file exists on disk
-	err := impl.Move(context.Background(), "my-dag", "new-dag", "", false)
+	_, err := impl.Move(context.Background(), "my-dag", "new-dag", "", false)
 	require.Error(t, err)
 	var validationErr *ValidationError
 	assert.ErrorAs(t, err, &validationErr)
@@ -1602,7 +1771,7 @@ func TestMove_DestinationUntracked_Allowed(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "new-dag.yaml"), []byte("content"), 0600))
 
 	// This will fail at gitClient.Open() because there's no real repo, but it should pass all validations
-	err := impl.Move(context.Background(), "old-dag", "new-dag", "", false)
+	_, err := impl.Move(context.Background(), "old-dag", "new-dag", "", false)
 	// We expect an error from git operations (no actual repo), not from validation
 	require.Error(t, err)
 	// Should NOT be a validation error or DAGNotFound — those are pre-git checks
@@ -1615,11 +1784,49 @@ func TestMove_InvalidDAGID_Rejected(t *testing.T) {
 	t.Parallel()
 	impl, _ := newTestService(t, testCfgReadWrite)
 
-	err := impl.Move(context.Background(), "../etc/passwd", "new-dag", "", false)
+	_, err := impl.Move(context.Background(), "../etc/passwd", "new-dag", "", false)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrInvalidDAGID)
 
-	err = impl.Move(context.Background(), "old-dag", "../etc/shadow", "", false)
+	_, err = impl.Move(context.Background(), "old-dag", "../etc/shadow", "", false)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrInvalidDAGID)
+}
+
+func TestSyncItemKindForIDA2APublishing(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, SyncItemKindA2APublishing, SyncItemKindForID("a2a/incident-diagnostics"))
+	assert.Equal(t, SyncItemKindDAG, SyncItemKindForID("a2a/nested/x"))
+	assert.Equal(t, SyncItemKindDAG, SyncItemKindForID("a2a/not.valid"))
+	assert.Equal(t, SyncItemKindDAG, SyncItemKindForID("a2a"))
+}
+
+func TestScanLocalA2APublishing(t *testing.T) {
+	t.Parallel()
+
+	tempDir := t.TempDir()
+	a2aPath := filepath.Join(tempDir, "agents")
+	require.NoError(t, os.MkdirAll(filepath.Join(a2aPath, "nested"), 0755))
+	for _, name := range []string{"ops.yaml", "ops.yml", "bad.id.yaml", filepath.Join("nested", "x.yaml")} {
+		require.NoError(t, os.WriteFile(filepath.Join(a2aPath, name), []byte("dag: ops\n"), 0600))
+	}
+
+	s := &serviceImpl{
+		dagsDir:      tempDir,
+		wikiDir:      filepath.Join(tempDir, "wiki"),
+		repoWikiDir:  wikiDir,
+		calendarsDir: filepath.Join(tempDir, "calendars"),
+		a2aDir:       a2aPath,
+		cfg:          &Config{},
+	}
+	state := &State{Items: make(map[string]*SyncItemState)}
+	require.NoError(t, s.scanLocalItems(state))
+
+	require.Len(t, state.Items, 1)
+	item := state.Items["a2a/ops"]
+	require.NotNil(t, item)
+	assert.Equal(t, SyncItemKindA2APublishing, item.Kind)
+	assert.Equal(t, StatusUntracked, item.Status)
+	assert.Equal(t, ".yaml", item.FileExtension)
 }

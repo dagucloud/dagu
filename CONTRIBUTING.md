@@ -7,7 +7,7 @@ You do not need to understand the whole repository before making a useful first 
 ## First 15 Minutes
 
 1. Fork the repository and clone it locally.
-2. Pick a small issue, then comment on it to claim the work. Use the [Discord server](https://discord.gg/gpahPUjGRk) if you have questions or get stuck for 20 minutes; that is expected.
+2. Pick a small issue, then comment on it to claim the work. Ask in [Discussions](https://github.com/dagucloud/dagu/discussions) if you have questions or get stuck for 20 minutes; that is expected.
 3. Choose the track closest to your change:
 
 | Track | Start with | First check |
@@ -30,6 +30,10 @@ We welcome contributions of all kinds, including:
 - Fix bugs or add missing tests
 - Add new features based on issue discussions
 - Review and provide feedback on PRs
+
+Examples in `examples/` show how to use a Dagu feature. A pull request that
+adds an example to promote a product, website, or service, or that only
+repeats what an existing example already shows, will be closed.
 
 ## Development
 
@@ -133,6 +137,13 @@ Before submitting:
 - [ ] Documentation updated if applicable
 - [ ] Commit messages following the [Go Commit Message Guidelines](https://go.dev/wiki/CommitMessage)
 
+### Credit
+
+When a maintainer builds on your pull request, patch, or idea, the commit
+names you in a `Co-authored-by` line, and the release notes credit you.
+People who shipped a feature or helped over time are listed on the
+[Credits](https://docs.dagu.sh/overview/credits) page.
+
 ### Review Process
 
 - All PRs are reviewed by [maintainers](https://github.com/dagucloud/dagu/graphs/contributors).
@@ -166,4 +177,4 @@ When requesting features, please describe:
 
 ## License
 
-By contributing to Dagu, you agree that your contributions will be licensed under the **GNU General Public License v3.0**.
+By contributing to Dagu, you agree that your contributions will be licensed under the **Apache License 2.0**, or under the **MIT License** for the files that [LICENSING.md](./LICENSING.md) lists as MIT-licensed. Dagu moves from the GNU General Public License v3.0 or later to Apache-2.0 in v3.0.

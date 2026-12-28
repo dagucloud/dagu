@@ -1,0 +1,17 @@
+type: chain
+working_dir: .
+sandbox: { image: mirror.gcr.io/library/alpine:3.22 }
+params:
+  - HOST_FILE: ""
+steps:
+  - id: plant
+    run: |
+      ln -s "$HOST_FILE" input.txt
+      ln -s "$HOST_FILE" build.log
+  - id: stdin
+    stdin: input.txt
+    run: cat
+    continue_on: { failure: true }
+  - id: redirect
+    stdout: build.log
+    run: echo planted

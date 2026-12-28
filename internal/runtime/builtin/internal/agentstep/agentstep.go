@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package agentstep holds what the built-in steps that drive a model
@@ -16,9 +16,10 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -106,6 +107,11 @@ func ToolParameters(schema map[string]any) map[string]any {
 	return parameters
 }
 
+// thinkClosePattern matches one closing think tag. FindStringIndex reports
+// byte offsets of the original text, so the cut stays aligned when a
+// character's lowercase form has a different length.
+var thinkClosePattern = regexp.MustCompile(`(?i)</think>`)
+
 // StructuredAnswer returns the JSON the model produced, preferring the
 // respond tool call and falling back to JSON in the text content.
 func StructuredAnswer(resp *llmpkg.ChatResponse) (json.RawMessage, error) {
@@ -114,15 +120,85 @@ func StructuredAnswer(resp *llmpkg.ChatResponse) (json.RawMessage, error) {
 			return json.RawMessage(call.Function.Arguments), nil
 		}
 	}
-	text := strings.TrimSpace(resp.Content)
-	text = strings.TrimPrefix(text, "```json")
-	text = strings.TrimPrefix(text, "```")
+	if answer, ok := JSONAnswer(resp.Content); ok {
+		return answer, nil
+	}
+	return nil, errors.New("model did not return structured output")
+}
+
+// JSONAnswer returns the JSON value that content holds and nothing else but
+// one markdown fence or a think block around it.
+func JSONAnswer(content string) (json.RawMessage, bool) {
+	if answer, ok := jsonAnswer(content); ok {
+		return answer, true
+	}
+	return jsonAnswer(withoutThink(content))
+}
+
+// ResolveSchema prepares an output_schema to check answers.
+func ResolveSchema(schema map[string]any) (*jsonschema.Resolved, error) {
+	data, err := json.Marshal(schema)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal output_schema: %w", err)
+	}
+	var parsed jsonschema.Schema
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return nil, fmt.Errorf("failed to parse output_schema: %w", err)
+	}
+	resolved, err := parsed.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve output_schema: %w", err)
+	}
+	return resolved, nil
+}
+
+// jsonAnswer returns text when it is JSON, after one markdown fence is removed.
+// The fence's json tag is matched whole and in any case, as models also
+// write JSON.
+func jsonAnswer(content string) (json.RawMessage, bool) {
+	text := strings.TrimSpace(content)
+	if rest, ok := strings.CutPrefix(text, "```"); ok {
+		if tag, after, ok := cutFenceTag(rest); ok && strings.EqualFold(tag, "json") {
+			rest = after
+		}
+		text = rest
+	}
 	text = strings.TrimSuffix(text, "```")
 	text = strings.TrimSpace(text)
 	if text != "" && json.Valid([]byte(text)) {
-		return json.RawMessage(text), nil
+		return json.RawMessage(text), true
 	}
-	return nil, errors.New("model did not return structured output")
+	return nil, false
+}
+
+// cutFenceTag splits the language tag, a run of letters and digits, off the
+// text that follows an opening fence.
+func cutFenceTag(text string) (tag, rest string, ok bool) {
+	end := strings.IndexFunc(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	if end < 0 {
+		end = len(text)
+	}
+	return text[:end], text[end:], end > 0
+}
+
+// withoutThink drops reasoning that precedes a JSON answer. While the
+// remainder is not JSON, the prefix through the next closing think tag is
+// cut. A closed block and a lone closing tag are both covered, and cutting
+// stops once the remainder is JSON, so a quoted tag inside the answer stays.
+func withoutThink(content string) string {
+	text := content
+	for {
+		if _, ok := jsonAnswer(text); ok {
+			return text
+		}
+		loc := thinkClosePattern.FindStringIndex(text)
+		if loc == nil {
+			return text
+		}
+		text = text[loc[1]:]
+	}
 }
 
 const (

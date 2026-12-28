@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec_test
@@ -13,11 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/harness"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer/oauthconfig"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/harness"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -255,9 +254,29 @@ steps:
 		// Non-metadata fields from YAML should NOT be populated in metadata-only mode
 		assert.Empty(t, dag.LogDir, "LogDir should be empty in metadata-only mode")
 		assert.Nil(t, dag.MailOn, "MailOn should be nil in metadata-only mode")
+		// The scheduler reads the retention to remove the runs past it.
+		assert.Equal(t, 90, dag.HistRetentionDays)
 		// Defaults are still applied by InitializeDefaults (not from YAML)
-		assert.Equal(t, 30, dag.HistRetentionDays, "HistRetentionDays should be default (30), not YAML value (90)")
 		assert.Equal(t, 5*time.Second, dag.MaxCleanUpTime, "MaxCleanUpTime should be default (5s), not YAML value (60s)")
+	})
+	t.Run("MetadataOnlyRetentionOverBase", func(t *testing.T) {
+		t.Parallel()
+
+		base := createTempYAMLFile(t, "hist_retention_days: 30\n")
+		opts := []spec.LoadOption{spec.WithBaseConfig(base), spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation()}
+
+		inherited, err := spec.Load(context.Background(), createTempYAMLFile(t, "steps:\n  - run: \"true\"\n"), opts...)
+		require.NoError(t, err)
+		assert.Equal(t, 30, inherited.HistRetentionDays)
+
+		days, err := spec.Load(context.Background(), createTempYAMLFile(t, "hist_retention_days: 365\nsteps:\n  - run: \"true\"\n"), opts...)
+		require.NoError(t, err)
+		assert.Equal(t, 365, days.HistRetentionDays)
+
+		runs, err := spec.Load(context.Background(), createTempYAMLFile(t, "hist_retention_runs: 3\nsteps:\n  - run: \"true\"\n"), opts...)
+		require.NoError(t, err)
+		assert.Zero(t, runs.HistRetentionDays)
+		assert.Equal(t, 3, runs.HistRetentionRuns)
 	})
 	t.Run("MetadataOnlySkipsExecutionValidation", func(t *testing.T) {
 		t.Parallel()
@@ -683,6 +702,41 @@ params:
 	}
 }
 
+// worker_selector is one setting, whether it names labels or is local, so
+// the one of a DAG replaces the other form in its base config.
+func TestWorkerSelectorReplacesBaseForm(t *testing.T) {
+	t.Parallel()
+
+	const (
+		local  = "worker_selector: local\n"
+		labels = "worker_selector:\n  gpu: \"true\"\n"
+		run    = "steps:\n  - run: \"true\"\n"
+		// A DAG with approval steps cannot have labels.
+		approval = "steps:\n  - run: \"true\"\n    approval:\n      prompt: Deploy?\n"
+	)
+	gpu := map[string]string{"gpu": "true"}
+	for _, tc := range []struct {
+		name, base, dag string
+		selector        map[string]string
+		forceLocal      bool
+	}{
+		{name: "LabelsOverLocal", base: local, dag: labels + run, selector: gpu},
+		{name: "LocalOverLabels", base: labels, dag: local + run, forceLocal: true},
+		{name: "LocalOverLabelsWithApproval", base: labels, dag: local + approval, forceLocal: true},
+		{name: "InheritLocal", base: local, dag: run, forceLocal: true},
+		{name: "InheritLabels", base: labels, dag: run, selector: gpu},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			base := createTempYAMLFile(t, tc.base)
+			dag, err := spec.Load(t.Context(), createTempYAMLFile(t, tc.dag), spec.WithBaseConfig(base))
+			require.NoError(t, err)
+			assert.Equal(t, tc.selector, dag.WorkerSelector)
+			assert.Equal(t, tc.forceLocal, dag.ForceLocal)
+		})
+	}
+}
+
 func TestLoad_HarnessDefinitionsBaseConfigMerge(t *testing.T) {
 	t.Parallel()
 
@@ -844,7 +898,7 @@ func TestSchedulingInheritance(t *testing.T) {
 	t.Parallel()
 
 	base := "overlap_policy: all\ncatchup_window: 24h\nskip_if_successful: true\nmax_active_runs: 3\nqueue: pool\n"
-	for _, source := range []string{"file", "workspace", "embedded"} {
+	for _, source := range []string{"file", "embedded"} {
 		t.Run(source, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
@@ -854,12 +908,6 @@ func TestSchedulingInheritance(t *testing.T) {
 			switch source {
 			case "file":
 				opts = append(opts, spec.WithBaseConfig(basePath))
-			case "workspace":
-				workspaceDir := filepath.Join(root, "workspaces")
-				require.NoError(t, os.MkdirAll(filepath.Join(workspaceDir, "ops"), 0750))
-				require.NoError(t, os.WriteFile(filepath.Join(workspaceDir, "ops", "base.yaml"), []byte(base), 0600))
-				require.NoError(t, os.WriteFile(basePath, []byte("overlap_policy: latest\ncatchup_window: 1h\nqueue: global\nmax_active_runs: 2\n"), 0600))
-				opts = append(opts, spec.WithBaseConfig(basePath), spec.WithWorkspaceBaseConfigDir(workspaceDir))
 			case "embedded":
 				// Transported content must take precedence over local base files.
 				require.NoError(t, os.WriteFile(basePath, []byte("overlap_policy: invalid\n"), 0600))
@@ -880,7 +928,7 @@ func TestSchedulingInheritance(t *testing.T) {
 				{name: "EmptyPolicy", authored: "overlap_policy: \"\"\n", policy: ir.OverlapPolicySkip, window: 24 * time.Hour, skip: true, runs: 3, queue: "pool"},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					path := createTempYAMLFile(t, "name: inherited\nlabels: [workspace=ops]\n"+tc.authored+"steps:\n  - run: echo tick\n")
+					path := createTempYAMLFile(t, "name: inherited\n"+tc.authored+"steps:\n  - run: echo tick\n")
 					for _, metadata := range []bool{false, true} {
 						t.Run(fmt.Sprintf("Metadata=%t", metadata), func(t *testing.T) {
 							loadOpts := append([]spec.LoadOption{}, opts...)
@@ -905,6 +953,70 @@ func TestSchedulingInheritance(t *testing.T) {
 			}
 		})
 	}
+}
+
+// disabled: true disables a DAG, also when it comes from the base config,
+// and a DAG file can enable itself again. A later document of the file runs
+// only within a run of the first, so it is never disabled by itself.
+// Metadata loads, which the scheduler uses, read it too.
+func TestDisabled(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, base, authored string
+		disabled             bool
+	}{
+		{name: "Default"},
+		{name: "True", authored: "disabled: true\n", disabled: true},
+		{name: "False", authored: "disabled: false\n"},
+		{name: "Inherit", base: "disabled: true\n", disabled: true},
+		{name: "Override", base: "disabled: true\n", authored: "disabled: false\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			basePath := filepath.Join(t.TempDir(), "base.yaml")
+			require.NoError(t, os.WriteFile(basePath, []byte(tc.base), 0600))
+			path := createTempYAMLFile(t, tc.authored+"steps:\n  - call: child\n---\nname: child\nsteps:\n  - run: echo tick\n")
+			for _, metadata := range []bool{false, true} {
+				opts := []spec.LoadOption{spec.WithoutEval(), spec.WithBaseConfig(basePath)}
+				if metadata {
+					opts = append(opts, spec.OnlyMetadata())
+				}
+				dag, err := spec.Load(t.Context(), path, opts...)
+				require.NoError(t, err)
+				assert.Equal(t, tc.disabled, dag.Disabled, "metadata=%t", metadata)
+				require.Contains(t, dag.LocalDAGs, "child")
+				assert.False(t, dag.LocalDAGs["child"].Disabled, "local DAG, metadata=%t", metadata)
+			}
+		})
+	}
+}
+
+// A run's DAG reads from the file the run came from, with the base configs,
+// whatever name the file gives it. A run of a local DAG reads its own
+// document, and a run that records no file reads none.
+func TestLoadRunMetadata(t *testing.T) {
+	t.Parallel()
+
+	basePath := filepath.Join(t.TempDir(), "base.yaml")
+	require.NoError(t, os.WriteFile(basePath, []byte("disabled: true\n"), 0600))
+	path := createTempYAMLFile(t, "name: release\nsteps:\n  - run: echo tick\n---\nname: cleanup\nsteps:\n  - run: echo local\n")
+	load := func(snapshot *ir.DAG) (*ir.DAG, error) {
+		return spec.LoadRunMetadata(t.Context(), snapshot, spec.WithBaseConfig(basePath))
+	}
+
+	main, err := load(&ir.DAG{Name: "release", SourceFile: path})
+	require.NoError(t, err)
+	assert.Equal(t, "release", main.Name)
+	assert.True(t, main.Disabled, "the base config applies")
+
+	local, err := load(&ir.DAG{Name: "cleanup", SourceFile: path})
+	require.NoError(t, err)
+	assert.Equal(t, "cleanup", local.Name)
+	assert.False(t, local.Disabled)
+
+	_, err = load(&ir.DAG{Name: "inline"})
+	require.ErrorIs(t, err, spec.ErrNameOrPathRequired)
 }
 
 func TestSchedulingDefaults(t *testing.T) {
@@ -1176,7 +1288,7 @@ steps:
 		assert.Contains(t, dag.Env, "SOURCE=embedded")
 	})
 
-	t.Run("WithWorkspaceBaseConfigDir_MergesNamedWorkspaceConfig", func(t *testing.T) {
+	t.Run("WithBaseConfigFallback_MergesEachFileOverThePrevious", func(t *testing.T) {
 		t.Parallel()
 
 		root := t.TempDir()
@@ -1200,8 +1312,6 @@ max_active_steps: 7
 `), 0600))
 
 		childDAG := createTempYAMLFile(t, `
-labels:
-  - workspace=ops
 env:
   DAG_ONLY: "dag"
 steps:
@@ -1210,8 +1320,7 @@ steps:
 `)
 
 		dag, err := spec.Load(context.Background(), childDAG,
-			spec.WithBaseConfig(globalBase),
-			spec.WithWorkspaceBaseConfigDir(workspaceConfigDir),
+			spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
 		)
 		require.NoError(t, err)
 
@@ -1225,7 +1334,7 @@ steps:
 		assert.Contains(t, string(dag.BaseConfigData), "WORKSPACE_ONLY")
 	})
 
-	t.Run("WithWorkspaceBaseConfigDir_MergesListSyntaxEnv", func(t *testing.T) {
+	t.Run("WithBaseConfigFallback_MergesListSyntaxEnv", func(t *testing.T) {
 		t.Parallel()
 
 		root := t.TempDir()
@@ -1245,16 +1354,13 @@ env:
 `), 0600))
 
 		childDAG := createTempYAMLFile(t, `
-labels:
-  - workspace=ops
 steps:
   - name: "step1"
     run: echo "step1"
 `)
 
 		dag, err := spec.Load(context.Background(), childDAG,
-			spec.WithBaseConfig(globalBase),
-			spec.WithWorkspaceBaseConfigDir(workspaceConfigDir),
+			spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
 		)
 		require.NoError(t, err)
 
@@ -1263,7 +1369,7 @@ steps:
 		assert.Contains(t, dag.Env, "SHARED=workspace")
 	})
 
-	t.Run("WithWorkspaceBaseConfigDir_ReplacesOAuthSMTPAtomically", func(t *testing.T) {
+	t.Run("WithBaseConfigFallback_ReplacesOAuthSMTPAtomically", func(t *testing.T) {
 		t.Parallel()
 
 		root := t.TempDir()
@@ -1289,15 +1395,12 @@ smtp:
 `), 0600))
 
 		childDAG := createTempYAMLFile(t, `
-labels:
-  - workspace=ops
 steps:
   - name: step1
     run: "true"
 `)
 		dag, err := spec.Load(context.Background(), childDAG,
-			spec.WithBaseConfig(globalBase),
-			spec.WithWorkspaceBaseConfigDir(workspaceConfigDir),
+			spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
 		)
 		require.NoError(t, err)
 		require.NotNil(t, dag.SMTP)
@@ -1306,9 +1409,9 @@ steps:
 		assert.Equal(t, "workspace", dag.SMTP.Username)
 	})
 
-	// A workspace base's smtp replaces a global smtp that names a
+	// A later base's smtp replaces an earlier smtp that names a
 	// connection whole, so its password never sits beside the connection.
-	t.Run("WithWorkspaceBaseConfigDir_ReplacesConnectionSMTPAtomically", func(t *testing.T) {
+	t.Run("WithBaseConfigFallback_ReplacesConnectionSMTPAtomically", func(t *testing.T) {
 		t.Parallel()
 
 		root := t.TempDir()
@@ -1331,55 +1434,16 @@ smtp:
 `), 0600))
 
 		childDAG := createTempYAMLFile(t, `
-labels:
-  - workspace=ops
 steps:
   - name: step1
     run: "true"
 `)
 		dag, err := spec.Load(context.Background(), childDAG,
-			spec.WithBaseConfig(globalBase),
-			spec.WithWorkspaceBaseConfigDir(workspaceConfigDir),
+			spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceConfigDir, "ops", "base.yaml")),
 		)
 		require.NoError(t, err)
 		assert.Equal(t, &ir.SMTPConfig{Host: "smtp.example.com", Port: "587", Username: "workspace", Password: "password"}, dag.SMTP)
 		assert.Empty(t, dag.Connections)
-	})
-
-	t.Run("WithWorkspaceBaseConfigDir_IgnoresDefaultWorkspace", func(t *testing.T) {
-		t.Parallel()
-
-		root := t.TempDir()
-		globalBase := filepath.Join(root, "base.yaml")
-		require.NoError(t, os.WriteFile(globalBase, []byte(`
-env:
-  GLOBAL_ONLY: "global"
-log_dir: "/global/logs"
-`), 0600))
-
-		workspaceConfigDir := filepath.Join(root, "workspaces")
-		require.NoError(t, os.MkdirAll(filepath.Join(workspaceConfigDir, "default"), 0750))
-		require.NoError(t, os.WriteFile(filepath.Join(workspaceConfigDir, "default", "base.yaml"), []byte(`
-env:
-  SHOULD_NOT_APPLY: "default"
-log_dir: "/default/logs"
-`), 0600))
-
-		childDAG := createTempYAMLFile(t, `
-steps:
-  - name: "step1"
-    run: echo "step1"
-`)
-
-		dag, err := spec.Load(context.Background(), childDAG,
-			spec.WithBaseConfig(globalBase),
-			spec.WithWorkspaceBaseConfigDir(workspaceConfigDir),
-		)
-		require.NoError(t, err)
-
-		assert.Contains(t, dag.Env, "GLOBAL_ONLY=global")
-		assert.NotContains(t, dag.Env, "SHOULD_NOT_APPLY=default")
-		assert.Equal(t, "/global/logs", dag.LogDir)
 	})
 
 	t.Run("OverrideBaseConfig", func(t *testing.T) {
@@ -1964,6 +2028,55 @@ steps:
 	})
 }
 
+// A DAG that chooses no shell takes the shell of the base config, not the
+// default shell of the host. A DAG that chooses a shell does not get the
+// arguments that the base config gives its own.
+func TestBaseConfigShell(t *testing.T) {
+	const hostShell = "/usr/local/bin/zsh"
+	t.Setenv("DAGU_DEFAULT_SHELL", hostShell)
+
+	for _, tc := range []struct {
+		name, base, dag string
+		noHostShell     bool
+		shell           string
+		args            []string
+		defaulted       bool
+	}{
+		{name: "Inherited", base: "shell: bash", shell: "bash"},
+		{name: "InheritedWithArgs", base: "shell: bash -eo pipefail", shell: "bash", args: []string{"-eo", "pipefail"}},
+		{name: "InheritedArray", base: "shell: [bash, -e]", shell: "bash", args: []string{"-e"}},
+		{name: "InheritedWithShellArgs", base: "shell: bash\nshell_args: [-e]", shell: "bash", args: []string{"-e"}},
+		{name: "OwnArgsExtendInheritedShell", base: "shell: bash -e", dag: "shell_args: [-x]", shell: "bash", args: []string{"-e", "-x"}},
+		{name: "OwnShell", base: "shell: bash -eo pipefail", dag: "shell: sh", shell: "sh"},
+		{name: "OwnShellWithArgs", base: "shell: bash -eo pipefail", dag: "shell: sh -u", shell: "sh", args: []string{"-u"}},
+		{name: "OwnShellEmpty", base: "shell: bash -e", dag: `shell: ""`, shell: hostShell, defaulted: true},
+		// The default shell of a host without one is none, so the DAG has no
+		// shell rather than the one of the base config.
+		{name: "OwnShellEmptyWithoutHostShell", base: "shell: bash -e", dag: `shell: ""`, noHostShell: true, defaulted: true},
+		{name: "BaseHasOnlyArgs", base: "shell_args: [-e]", shell: hostShell, args: []string{"-e"}, defaulted: true},
+		{name: "OwnShellAndBaseHasOnlyArgs", base: "shell_args: [-e]", dag: "shell: bash", shell: "bash", args: []string{"-e"}},
+		{name: "NoShell", base: "env: [{A: b}]", shell: hostShell, defaulted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.noHostShell {
+				t.Setenv("DAGU_DEFAULT_SHELL", "")
+				t.Setenv("SHELL", "")
+				t.Setenv("PATH", t.TempDir())
+			}
+			dag, err := spec.LoadYAML(t.Context(), []byte(tc.dag+"\nsteps:\n  - run: echo ok\n"),
+				spec.WithBaseConfigContent([]byte(tc.base+"\n")))
+			require.NoError(t, err)
+			assert.Equal(t, tc.shell, dag.Shell)
+			if tc.args == nil {
+				assert.Empty(t, dag.ShellArgs)
+			} else {
+				assert.Equal(t, tc.args, dag.ShellArgs)
+			}
+			assert.Equal(t, tc.defaulted, dag.ShellDefaulted)
+		})
+	}
+}
+
 func TestLoadYAMLWithNameOption(t *testing.T) {
 	t.Parallel()
 	const testDAG = `
@@ -2113,70 +2226,6 @@ steps:
 	assert.Equal(t, dagFile, childDAG.SourceFile)
 	assert.Contains(t, string(childDAG.YamlData), "name: child-task")
 	assert.NotContains(t, string(childDAG.YamlData), "action: dag.run")
-}
-
-func TestLoad_MultiDocumentFilePropagatesWorkspaceBaseConfig(t *testing.T) {
-	t.Parallel()
-
-	root := t.TempDir()
-	globalBase := filepath.Join(root, "base.yaml")
-	require.NoError(t, os.WriteFile(globalBase, []byte(`
-env:
-  GLOBAL_ONLY: "global"
-  SHARED: "global"
-`), 0600))
-
-	workspaceConfigDir := workspace.BaseConfigDir(root)
-	require.NoError(t, os.MkdirAll(filepath.Join(workspaceConfigDir, "ops"), 0750))
-	require.NoError(t, os.WriteFile(workspace.BaseConfigPath(root, "ops"), []byte(`
-env:
-  WORKSPACE_ONLY: "ops"
-  SHARED: "workspace"
-`), 0600))
-
-	dagFile := filepath.Join(root, "parent.yaml")
-	require.NoError(t, os.WriteFile(dagFile, []byte(`
-labels:
-  - workspace=ops
-steps:
-  - name: call-child
-    action: dag.run
-    with:
-      dag: child-task
-
----
-name: child-task
-steps:
-  - name: work
-    run: echo "child"
-`), 0600))
-
-	for _, metadata := range []bool{false, true} {
-		t.Run(fmt.Sprintf("Metadata=%t", metadata), func(t *testing.T) {
-			loadMode := spec.WithoutEval()
-			if metadata {
-				loadMode = spec.OnlyMetadata()
-			}
-			dag, err := spec.Load(context.Background(), dagFile,
-				spec.WithBaseConfig(globalBase),
-				spec.WithWorkspaceBaseConfigDir(workspaceConfigDir),
-				loadMode,
-			)
-			require.NoError(t, err)
-
-			childDAG, ok := dag.LocalDAGs["child-task"]
-			require.True(t, ok)
-
-			assert.Contains(t, dag.Env, "WORKSPACE_ONLY=ops")
-			assert.Contains(t, dag.Env, "SHARED=workspace")
-			assert.Contains(t, childDAG.Env, "GLOBAL_ONLY=global")
-			assert.Contains(t, childDAG.Env, "WORKSPACE_ONLY=ops")
-			assert.Contains(t, childDAG.Env, "SHARED=workspace")
-			assert.Contains(t, string(childDAG.BaseConfigData), "WORKSPACE_ONLY")
-			require.NotNil(t, childDAG.BaseConfigWorkspace)
-			assert.Equal(t, "ops", *childDAG.BaseConfigWorkspace)
-		})
-	}
 }
 
 func TestLoadYAMLWithOpts_TypeInheritanceInMultiDocumentYAML(t *testing.T) {
@@ -3544,6 +3593,18 @@ steps:
 				errContains: "retry_policy.interval_sec",
 			},
 			{
+				name: "RejectsIntervalPastMaxDuration",
+				spec: `
+name: retryable
+retry_policy:
+  limit: 1
+  interval_sec: 10000000000
+steps:
+  - run: echo hi
+`,
+				errContains: "field 'retry_policy.interval_sec': exceeds the maximum of 9223372036 seconds",
+			},
+			{
 				name: "RejectsBackoffOnePointZero",
 				spec: `
 name: retryable
@@ -3579,6 +3640,18 @@ steps:
   - run: echo hi
 `,
 				errContains: "retry_policy.max_interval_sec",
+			},
+			{
+				name: "RejectsMaxIntervalPastMaxDuration",
+				spec: `
+name: retryable
+retry_policy:
+  limit: 1
+  max_interval_sec: 10000000000
+steps:
+  - run: echo hi
+`,
+				errContains: "field 'retry_policy.max_interval_sec': exceeds the maximum of 9223372036 seconds",
 			},
 		}
 
@@ -3818,11 +3891,10 @@ steps:
 			workspaceDir := filepath.Join(root, "workspaces")
 			require.NoError(t, os.MkdirAll(filepath.Join(workspaceDir, "ops"), 0750))
 			require.NoError(t, os.WriteFile(filepath.Join(workspaceDir, "ops", "base.yaml"), []byte(tt.workspaceBase), 0600))
-			path := createTempYAMLFile(t, "labels: [workspace=ops]\n"+tt.dagDefaults+steps)
+			path := createTempYAMLFile(t, tt.dagDefaults+steps)
 
 			dag, err := spec.Load(context.Background(), path,
-				spec.WithBaseConfig(globalBase),
-				spec.WithWorkspaceBaseConfigDir(workspaceDir),
+				spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceDir, "ops", "base.yaml")),
 			)
 			require.NoError(t, err)
 
@@ -3935,4 +4007,43 @@ func TestMetadataBaseValidation(t *testing.T) {
 			require.NotEmpty(t, dag.BuildErrors)
 		})
 	}
+}
+
+func TestLoadYAML_ExponentFloatsInDecimalForm(t *testing.T) {
+	t.Parallel()
+
+	const definition = `
+env:
+  - RATE: 0.00001
+  - BUDGET: 1000000.0
+labels:
+  rate: 0.00001
+  budget: 1000000.0
+params:
+  - LIMIT: 0.00001
+steps:
+  - name: step
+    env:
+      RATE: 0.00001
+    run: echo
+`
+	assertDecimal := func(t *testing.T, dag *ir.DAG) {
+		t.Helper()
+		assert.Contains(t, dag.Env, "RATE=0.00001")
+		assert.Contains(t, dag.Env, "BUDGET=1000000")
+		assert.ElementsMatch(t, []string{"rate=0.00001", "budget=1000000"}, dag.Labels.Strings())
+		assert.Equal(t, []string{"LIMIT=0.00001"}, dag.Params)
+		require.Len(t, dag.Steps, 1)
+		assert.Contains(t, dag.Steps[0].Env, "RATE=0.00001")
+	}
+
+	dag, err := spec.LoadYAML(t.Context(), []byte("name: main"+definition+"---\nname: child"+definition))
+	require.NoError(t, err)
+	assertDecimal(t, dag)
+
+	// The stored YAML of a later document is loaded again when it runs.
+	require.Contains(t, dag.LocalDAGs, "child")
+	child, err := spec.LoadYAML(t.Context(), dag.LocalDAGs["child"].YamlData)
+	require.NoError(t, err)
+	assertDecimal(t, child)
 }

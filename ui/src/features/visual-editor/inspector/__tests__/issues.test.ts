@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
@@ -35,6 +35,14 @@ describe('plainIssueMessage', () => {
     [
       "field 'steps': field 'with': with.filter is required (value: map[a:b])",
       'with.filter is required',
+    ],
+    [
+      `Step "a": field 'with': with.url must be a non-empty string`,
+      'Step "a": with.url must be a non-empty string',
+    ],
+    [
+      `handler_on.failure foreach: Step "a \\"b\\"": field 'with': with.url is required`,
+      'handler_on.failure foreach: Step "a \\"b\\"": with.url is required',
     ],
     ['step command is empty (value: )', 'step command is empty'],
     ['an ordinary message', 'an ordinary message'],

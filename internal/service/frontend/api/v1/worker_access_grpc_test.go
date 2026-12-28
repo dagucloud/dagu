@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -16,10 +16,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	openapiv1 "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 // rewordingCoordinator refuses with messages this server does not know,

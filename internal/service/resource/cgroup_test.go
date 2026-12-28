@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package resource
@@ -94,6 +94,38 @@ func TestCgroupReadsLimitsAndUsage(t *testing.T) {
 				"sys/fs/cgroup/memory.max":         "536870912\n",
 			},
 			want: cgroupUsage{MemoryLimit: 536870912, MemoryUnread: true},
+		},
+		{
+			name: "v2 with inactive_file equal to current clamps to zero",
+			files: map[string]string{
+				"proc/self/cgroup":                 "0::/\n",
+				"sys/fs/cgroup/cgroup.controllers": "memory\n",
+				"sys/fs/cgroup/memory.max":         "536870912\n",
+				"sys/fs/cgroup/memory.current":     "100000000\n",
+				"sys/fs/cgroup/memory.stat":        "inactive_file 100000000\n",
+			},
+			want: cgroupUsage{MemoryLimit: 536870912, MemoryUsed: 0},
+		},
+		{
+			name: "v2 with inactive_file exceeding current clamps to zero",
+			files: map[string]string{
+				"proc/self/cgroup":                 "0::/\n",
+				"sys/fs/cgroup/cgroup.controllers": "memory\n",
+				"sys/fs/cgroup/memory.max":         "536870912\n",
+				"sys/fs/cgroup/memory.current":     "100000000\n",
+				"sys/fs/cgroup/memory.stat":        "inactive_file 100004096\n",
+			},
+			want: cgroupUsage{MemoryLimit: 536870912, MemoryUsed: 0},
+		},
+		{
+			name: "v1 with total_inactive_file exceeding usage clamps to zero",
+			files: map[string]string{
+				"proc/self/cgroup": "5:memory:/docker/abc\n",
+				"sys/fs/cgroup/memory/docker/abc/memory.limit_in_bytes": "268435456\n",
+				"sys/fs/cgroup/memory/docker/abc/memory.usage_in_bytes": "150000000\n",
+				"sys/fs/cgroup/memory/docker/abc/memory.stat":           "total_inactive_file 150004096\n",
+			},
+			want: cgroupUsage{MemoryLimit: 268435456, MemoryUsed: 0},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

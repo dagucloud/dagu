@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
 	"github.com/stretchr/testify/assert"
 )
 

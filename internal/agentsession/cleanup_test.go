@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agentsession
@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persistestutil "github.com/dagucloud/dagu/v3/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

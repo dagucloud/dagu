@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package backfill
@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // Service submits backfills.
@@ -49,8 +49,12 @@ type SubmitResult struct {
 var ErrStalePlan = errors.New("the plan changed since it was shown")
 
 // Submit plans a backfill and records it. Planning and recording happen
-// under the DAG's lock, so two submits never select the same slot.
+// under the DAG's lock, so two submits never select the same slot. A DAG
+// that sets disabled: true is refused with ErrInvalidRequest.
 func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResult, error) {
+	if err := refuseDisabled(req.Plan.DAG); err != nil {
+		return SubmitResult{}, err
+	}
 	if req.Plan.Now.IsZero() {
 		req.Plan.Now = s.now()
 	}
@@ -107,6 +111,7 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResult, 
 		DAGName:    req.Plan.DAG.Name,
 		DAGFile:    req.DAGFile,
 		Definition: req.Plan.DAG.YamlData,
+		SourceFile: req.Plan.DAG.SubjectFile(),
 		Labels:     req.Plan.DAG.Labels,
 		Options:    req.Options,
 		Actor:      req.Actor,

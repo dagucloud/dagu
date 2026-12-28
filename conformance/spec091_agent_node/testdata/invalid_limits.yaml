@@ -1,0 +1,10 @@
+steps:
+  - id: review
+    action: agent.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: hi
+      max_tool_calls: 0
+      max_tool_iterations: 0

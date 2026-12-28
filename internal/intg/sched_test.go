@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package intg_test
@@ -13,15 +13,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
-	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/test"
-	"github.com/dagucloud/dagu/v2/internal/test/intgharness"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/service/scheduler"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/test/intgharness"
 	"github.com/stretchr/testify/require"
 )
 
@@ -130,10 +130,7 @@ func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
 	dag, err := th.DAGRepository.GetDetails(th.Context, dagName, persis.DAGLoadOptions{})
 	require.NoError(t, err)
 
-	// Seed the legacy location to exercise migration before scheduling starts.
-	require.NoError(t, os.MkdirAll(th.Config.Paths.SuspendFlagsDirLegacy, 0o755))
-	suspendFlag := filepath.Join(th.Config.Paths.SuspendFlagsDirLegacy, dag.SuspendFlagName()+".suspend")
-	require.NoError(t, os.WriteFile(suspendFlag, []byte{}, 0o644))
+	require.NoError(t, th.DAGRepository.SetSuspended(th.Context, dag.FileName(), true))
 	suspended, err := th.DAGRepository.IsSuspended(th.Context, dag.FileName())
 	require.NoError(t, err)
 	require.True(t, suspended)

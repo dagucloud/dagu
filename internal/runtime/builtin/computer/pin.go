@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package computer
@@ -12,16 +12,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/workbook"
-	"github.com/dagucloud/dagu/v2/internal/desktop"
-	"github.com/dagucloud/dagu/v2/internal/llm/computeruse"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v3/internal/cmn/workbook"
+	"github.com/dagucloud/dagu/v3/internal/desktop"
+	"github.com/dagucloud/dagu/v3/internal/llm/computeruse"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 )
 
 // Systems a pin can be keyed by.
 const (
 	systemWindows = "windows"
 	systemMacOS   = "macos"
+	systemLinux   = "linux"
 )
 
 // hostSystem is the system whose pinned steps and fields this device runs,
@@ -32,6 +33,8 @@ func hostSystem() string {
 		return systemWindows
 	case "darwin":
 		return systemMacOS
+	case "linux":
+		return systemLinux
 	default:
 		return ""
 	}
@@ -201,7 +204,7 @@ func (f pinnedField) validate() error {
 
 // validSystem reports whether a pin's system key is one the engine knows.
 func validSystem(system string) bool {
-	return system == systemWindows || system == systemMacOS
+	return system == systemWindows || system == systemMacOS || system == systemLinux
 }
 
 // validateRecorded checks an act's pinned steps: a known system, at least
@@ -209,7 +212,7 @@ func validSystem(system string) bool {
 func validateRecorded(recorded map[string][]pinnedStep) error {
 	for system, steps := range recorded {
 		if !validSystem(system) {
-			return fmt.Errorf("recorded has an unknown system %q; use windows or macos", system)
+			return fmt.Errorf("recorded has an unknown system %q; use windows, macos, or linux", system)
 		}
 		if len(steps) == 0 {
 			return fmt.Errorf("recorded.%s has no steps", system)
@@ -230,7 +233,7 @@ func validateFields(fields map[string]map[string]pinnedField, schema map[string]
 	properties := schemaProperties(schema)
 	for system, byName := range fields {
 		if !validSystem(system) {
-			return fmt.Errorf("fields has an unknown system %q; use windows or macos", system)
+			return fmt.Errorf("fields has an unknown system %q; use windows, macos, or linux", system)
 		}
 		for name, field := range byName {
 			if err := field.validate(); err != nil {
@@ -316,7 +319,10 @@ type pinnedOutcome struct {
 	// carried lists the steps that acted, element or not, for the model
 	// that takes over when one misses.
 	carried []recordedAction
-	reason  string
+	// unsure is the step the application did not say it ran, when the
+	// steps stopped on one; see replayOutcome.
+	unsure *recordedAction
+	reason string
 }
 
 // replayPinned runs an act's pinned steps in order through the same element
@@ -360,7 +366,7 @@ func (r *run) replayPinned(ctx context.Context, index int, steps []pinnedStep, d
 			return result, err
 		}
 		if reason != "" {
-			result.reason, result.carried = reason, outcome.carried
+			result.reason, result.carried, result.unsure = reason, outcome.carried, outcome.unsure
 			keepRan()
 			return result, nil
 		}

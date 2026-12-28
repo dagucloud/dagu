@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -54,6 +54,12 @@ func NewDAGRunID() (string, error) {
 		return "", err
 	}
 	return encodeBase62UUID(id), nil
+}
+
+// DAGRunIDFromUUID returns the DAG-run ID form of a UUID: its 22-character
+// base62 encoding.
+func DAGRunIDFromUUID(id uuid.UUID) string {
+	return encodeBase62UUID(id)
 }
 
 // ValidateDAGRunID validates a DAG-run identifier.

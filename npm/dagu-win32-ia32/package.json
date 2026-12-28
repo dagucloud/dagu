@@ -6,5 +6,5 @@
   "license": "GPL-3.0",
   "os": ["win32"],
   "cpu": ["ia32"],
-  "files": ["bin/dagu.exe"]
+  "files": ["bin/dagu.exe", "THIRD-PARTY-NOTICES.txt"]
 }

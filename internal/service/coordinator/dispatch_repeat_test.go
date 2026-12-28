@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -23,11 +23,11 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/status"
 
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 )
 
 const (
@@ -252,6 +252,31 @@ func TestDispatchRepeatConflictIsRefused(t *testing.T) {
 	assert.Equal(t, 1, f.claimAll(t))
 }
 
+// A retry task whose previous status cannot be read is refused before its
+// attempt is created, so the attempt ID stays free for a corrected dispatch.
+func TestDispatchRefusesUnreadablePreviousStatus(t *testing.T) {
+	t.Parallel()
+
+	for name, jsonData := range map[string]string{"malformed": "{", "empty": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newHoldFixture(t, 0)
+			task := repeatTask("child")
+			task.Operation = coordinatorv1.Operation_OPERATION_RETRY
+			task.RootDagRunName, task.RootDagRunId = "root", "root-1"
+			task.ParentDagRunName, task.ParentDagRunId = "root", "root-1"
+			task.Definition = "params:\n  - REGION: us\n" + repeatDefinition
+			task.Params = "REGION=eu"
+			task.PreviousStatus = &coordinatorv1.DAGRunStatusProto{JsonData: jsonData}
+
+			_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+			assert.ErrorContains(t, err, "previous status")
+			assert.Nil(t, f.subAttempt("root-1", "child"))
+		})
+	}
+}
+
 // A coordinator that stopped after it created the attempt but before it
 // queued the task leaves the admission to the repeat.
 func TestDispatchRepeatFinishesInterruptedAdmission(t *testing.T) {
@@ -316,7 +341,7 @@ func TestDispatchRetryAfterRollbackAdmits(t *testing.T) {
 		Operation:  dispatch.DispatchOperationStart,
 		DAGRunID:   "run-flaky",
 		Target:     "routed",
-		Definition: repeatDefinition,
+		Definition: "retry_policy: {limit: 3, interval_sec: 1}\n" + repeatDefinition,
 	}})
 	require.NoError(t, err)
 
@@ -325,6 +350,7 @@ func TestDispatchRetryAfterRollbackAdmits(t *testing.T) {
 	runStatus := f.status(t, "run-flaky")
 	assert.Equal(t, ir.NotStarted, runStatus.Status)
 	assert.Empty(t, runStatus.Error)
+	assert.Equal(t, 3, runStatus.AutoRetryLimit)
 	assert.Equal(t, 1, f.claimAll(t))
 }
 
@@ -465,7 +491,7 @@ func TestDispatchQueuedRepeatSurvivesOfflineBoundWorker(t *testing.T) {
 
 	_, err = f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task()})
 	require.NoError(t, err)
-	queuedTasks, err := f.dispatches.CountOutstandingByQueue(t.Context(), "routed", 0)
+	queuedTasks, err := f.dispatches.CountOutstandingByQueue(t.Context(), dispatch.NamespaceScope{}, "routed", 0)
 	require.NoError(t, err)
 	assert.Equal(t, 1, queuedTasks)
 }
@@ -516,7 +542,7 @@ func TestDispatchRepeatAfterConcurrentHoldExpiry(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, ir.Failed, f.status(t, "run-expired").Status)
-	queuedTasks, err := f.dispatches.CountOutstandingByQueue(t.Context(), "routed", 0)
+	queuedTasks, err := f.dispatches.CountOutstandingByQueue(t.Context(), dispatch.NamespaceScope{}, "routed", 0)
 	require.NoError(t, err)
 	assert.Zero(t, queuedTasks)
 }
@@ -700,7 +726,8 @@ func TestAckRefusesDuplicateOfFinishedAttempt(t *testing.T) {
 }
 
 // A rollback whose check for another admission fails marks the attempt
-// failed, so the run does not wait forever with no task.
+// failed, so the run does not wait forever with no task. Its caller may repeat
+// the dispatch, which retry_policy must not run into.
 func TestDispatchRollbackWhenCheckFails(t *testing.T) {
 	t.Parallel()
 
@@ -716,12 +743,15 @@ func TestDispatchRollbackWhenCheckFails(t *testing.T) {
 	})
 	t.Cleanup(func() { h.Close(context.Background()) })
 
-	_, err := h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: repeatTask("run-check")})
+	task := repeatTask("run-check")
+	task.Definition = "retry_policy: {limit: 3, interval_sec: 1}\n" + task.Definition
+	_, err := h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	require.Error(t, err)
 
 	runStatus := f.status(t, "run-check")
 	assert.Equal(t, ir.Failed, runStatus.Status)
 	assert.Contains(t, runStatus.Error, handoffFailedPrefix)
+	assert.False(t, runStatus.AwaitsAutoRetry())
 }
 
 // The rollback reset of a repeat changes nothing when the attempt moved on,

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -6,19 +6,21 @@ package coordinator
 import (
 	"fmt"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 )
 
 // NewRuntimeDispatcher creates a coordinator-backed dispatcher for runtime DAG execution.
 // workspaceBundleDir must be set (typically workspacebundle.StoreDir(dataDir)) so child
 // DAGs with file dependencies can pack workspace bundles the same way as top-level
-// NewCoordinatorClient / Engine.coordinatorClient.
+// NewCoordinatorClient / Engine.coordinatorClient. localAddress is
+// Config.LocalAddress, and may be nil.
 func NewRuntimeDispatcher(
 	registry serviceregistry.ServiceRegistry,
 	peerConfig config.Peer,
 	workspaceBundleDir string,
+	localAddress func(advertised string) string,
 ) (dispatch.Dispatcher, error) {
 	if registry == nil {
 		return nil, nil
@@ -27,6 +29,7 @@ func NewRuntimeDispatcher(
 	cfg := ConfigFromPeer(peerConfig)
 	cfg.WorkspaceBundleDir = workspaceBundleDir
 	cfg.LocalRegistry = registry
+	cfg.LocalAddress = localAddress
 	if peerConfig.MaxRetries <= 0 {
 		cfg.MaxRetries = 50
 	}

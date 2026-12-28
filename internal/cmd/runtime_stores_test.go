@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -10,36 +10,43 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/project"
-	"github.com/dagucloud/dagu/v2/internal/secret"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	notificationmodel "github.com/dagucloud/dagu/v3/internal/notification"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	fileeventstore "github.com/dagucloud/dagu/v3/internal/persis/file/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/secret"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/service/chatbridge"
+	notificationservice "github.com/dagucloud/dagu/v3/internal/service/notification"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// With projects on, the runs of two projects that hold a secret, profile
-// defaults, and a profile of the same names each resolve their own
-// project's values, whatever workspace a run names.
-func TestRuntimeStoresResolveInProject(t *testing.T) {
+// The runs of two namespaces that hold a secret, profile defaults, and a
+// profile of the same names each resolve their own namespace's values,
+// whatever workspace a run names.
+func TestRuntimeStoresResolveInNamespace(t *testing.T) {
 	t.Parallel()
 
 	cfg := runtimeStoresConfig(t)
 	server := file.NewServerStores(cfg)
-	projects := []string{"alpha", "beta"}
-	contexts := make(map[string]*Context, len(projects))
-	for _, name := range projects {
-		settings, err := file.NewProjectSettings(cfg, server, name)
+	namespaces := []string{"alpha", "beta"}
+	contexts := make(map[string]*Context, len(namespaces))
+	for _, name := range namespaces {
+		settings, err := file.NewNamespaceSettings(cfg, server, name)
 		require.NoError(t, err)
-		contexts[name] = &Context{Context: context.Background(), Config: cfg, serverStores: server, settings: settings, projectStores: &file.ProjectStores{ProjectSettings: settings}}
+		contexts[name] = &Context{Context: context.Background(), Config: cfg, serverStores: server, settings: settings, namespaceStores: &file.NamespaceStores{NamespaceSettings: settings}}
 		seedRuntimeSettings(t, contexts[name].runtimeStores(), name)
 	}
 
-	for _, name := range projects {
+	for _, name := range namespaces {
 		ctx := contexts[name]
 		stores := ctx.runtimeStores()
 		value, err := stores.SecretResolver.ResolveReference(ctx, secretref.Ref{Name: "TOKEN", Ref: "api/token"})
@@ -53,21 +60,95 @@ func TestRuntimeStoresResolveInProject(t *testing.T) {
 	}
 }
 
-// runtimeStoresConfig returns a config with projects on and its paths in a
-// temporary directory.
+// The status change of a connection of namespace ops is recorded in ops's
+// event store, so ops's notification monitor sends it through ops's routes
+// and the default namespace's routes never see it. The notification
+// connection's change stays in the default namespace's store and goes
+// through its routes.
+func TestConnectionEventsInNamespace(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	cfg := runtimeStoresConfig(t)
+	cfg.EventStore.Enabled = true
+	server := file.NewServerStores(cfg)
+	eventDir := func(name string) string {
+		paths, err := file.NamespaceStorePaths(cfg, name)
+		require.NoError(t, err)
+		return paths.EventStoreDir
+	}
+	c := &Context{Context: ctx, Config: cfg, serverStores: server, namespace: namespace.Namespace{Name: namespace.DefaultName},
+		connectionEvents: newEventService(ctx, cfg, eventDir(namespace.DefaultName))}
+	recorder := c.connectionStatusRecorder(eventstore.SourceServiceCoordinator)
+	for _, key := range []connection.Key{{Namespace: "ops", Name: "mail"}, {Name: "notify"}} {
+		recorder.Record(ctx, broker.StatusChange{Connection: key, ConnectionID: key.Name,
+			ConnectionFrom: connection.TokenStatusConnected, ConnectionTo: connection.TokenStatusNeedsReconnect})
+	}
+
+	// Each namespace routes connection events to a webhook of its own.
+	routed := map[string][]string{}
+	for _, name := range []string{namespace.DefaultName, "ops"} {
+		settings, err := file.NewNamespaceSettings(cfg, server, name)
+		require.NoError(t, err)
+		store, err := settings.NotificationStore()
+		require.NoError(t, err)
+		channel, err := notificationmodel.NormalizeChannel(&notificationmodel.Channel{
+			ID: name + "-hook", Name: name + " hook", Type: notificationmodel.ProviderWebhook, Enabled: true,
+			Webhook: &notificationmodel.WebhookTarget{URL: "https://93.184.216.34/" + name},
+		}, "tester")
+		require.NoError(t, err)
+		require.NoError(t, store.SaveChannel(ctx, channel))
+		svc := notificationservice.New(store, nil, notificationservice.WithNamespace(name))
+		_, err = svc.SaveRouteSet(ctx, &notificationmodel.RouteSet{Scope: notificationmodel.RouteScopeGlobal, Enabled: true,
+			Routes: []notificationmodel.Route{{ID: name + "-route", ChannelID: name + "-hook", Enabled: true,
+				Events: []eventstore.EventType{eventstore.TypeConnectionNeedsAttention}}}}, "tester")
+		require.NoError(t, err)
+		for _, change := range recordedConnectionChanges(t, eventDir(name)) {
+			event := chatbridge.NotificationEvent{Key: change.Connections[0].Key(), Type: eventstore.TypeConnectionNeedsAttention, Connection: change}
+			if len(svc.NotificationDestinationsForEvent(event)) > 0 {
+				routed[name] = append(routed[name], event.Key)
+			}
+		}
+	}
+	assert.Equal(t, map[string][]string{namespace.DefaultName: {".notification/notify"}, "ops": {"ops/mail"}}, routed)
+}
+
+// recordedConnectionChanges commits the events in the event store at dir
+// and returns the connection changes it holds.
+func recordedConnectionChanges(t *testing.T, dir string) []*eventstore.ConnectionChange {
+	t.Helper()
+	ctx := context.Background()
+	collector, err := fileeventstore.NewCollector(dir, 0)
+	require.NoError(t, err)
+	require.NoError(t, collector.DrainOnce(ctx))
+	store, err := fileeventstore.New(dir)
+	require.NoError(t, err)
+	result, err := store.Query(ctx, eventstore.QueryFilter{Kind: eventstore.KindConnection})
+	require.NoError(t, err)
+	changes := make([]*eventstore.ConnectionChange, 0, len(result.Entries))
+	for _, event := range result.Entries {
+		change, err := eventstore.ConnectionChangeFromEvent(event)
+		require.NoError(t, err)
+		changes = append(changes, change)
+	}
+	return changes
+}
+
+// runtimeStoresConfig returns a config with its paths in a temporary
+// directory.
 func runtimeStoresConfig(t *testing.T) *config.Config {
 	t.Helper()
 	root := t.TempDir()
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
-	cfg.Paths.ProjectsDir = filepath.Join(root, "projects")
+	cfg.Paths.NamespacesDir = filepath.Join(root, "namespaces")
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	return cfg
 }
 
-// seedRuntimeSettings gives a project the secret api/token, the profile
+// seedRuntimeSettings gives a namespace the secret api/token, the profile
 // default TIER, and the profile prod with the secret PROFILE_TOKEN, each
-// with a value that names the project.
+// with a value that names the namespace.
 func seedRuntimeSettings(t *testing.T, stores executionStores, name string) {
 	t.Helper()
 	ctx := context.Background()
@@ -90,9 +171,9 @@ func seedRuntimeSettings(t *testing.T, stores executionStores, name string) {
 	require.NoError(t, err)
 }
 
-// Every run matches the server-wide worker nodes beside its project's
-// inventory nodes: the default project's, a library DAG's, and another
-// project's, since each can go to a worker.
+// Every run matches the server-wide worker nodes beside its namespace's
+// inventory nodes: the default namespace's, a library DAG's, and another
+// namespace's, since each can go to a worker.
 func TestRuntimeStoresWorkerNodes(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -107,29 +188,29 @@ func TestRuntimeStoresWorkerNodes(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, workers.Record(ctx, inventory.WorkerNode{Name: "gw-1", Host: "gw.tokyo", Labels: ir.NewLabels([]string{"web"}), Online: true}))
 
-	defaults, err := file.NewProjectStores(ctx, cfg, server, project.Project{Name: project.DefaultName}, file.ProjectStoreOptions{})
+	defaults, err := file.NewNamespaceStores(ctx, cfg, server, namespace.Namespace{Name: namespace.DefaultName}, file.NamespaceStoreOptions{})
 	require.NoError(t, err)
 	library, err := defaults.RunStores(ctx, libraryDAG)
 	require.NoError(t, err)
 	require.True(t, library.InLibrary())
-	weather, err := file.NewProjectSettings(cfg, server, "weather")
+	weather, err := file.NewNamespaceSettings(cfg, server, "weather")
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
-		name    string
-		project string
-		stores  *file.ProjectStores
-		want    []string
+		name      string
+		namespace string
+		stores    *file.NamespaceStores
+		want      []string
 	}{
-		{name: "default", project: project.DefaultName, stores: defaults, want: []string{"gw-1", "web01"}},
-		{name: "library", project: project.DefaultName, stores: library, want: []string{"gw-1", "web01"}},
-		{name: "other project", project: "weather", stores: &file.ProjectStores{ProjectSettings: weather}, want: []string{"gw-1", "web01"}},
+		{name: "default", namespace: namespace.DefaultName, stores: defaults, want: []string{"gw-1", "web01"}},
+		{name: "library", namespace: namespace.DefaultName, stores: library, want: []string{"gw-1", "web01"}},
+		{name: "other namespace", namespace: "weather", stores: &file.NamespaceStores{NamespaceSettings: weather}, want: []string{"gw-1", "web01"}},
 	} {
-		c := &Context{Context: ctx, Config: cfg, serverStores: server, settings: tc.stores.ProjectSettings,
-			projectStores: tc.stores, project: project.Project{Name: tc.project}}
+		c := &Context{Context: ctx, Config: cfg, serverStores: server, settings: tc.stores.NamespaceSettings,
+			namespaceStores: tc.stores, namespace: namespace.Namespace{Name: tc.namespace}}
 		stores := c.runtimeStores()
-		// A library DAG runs with its project's settings, so it reads the
-		// default project's inventory.
+		// A library DAG runs with its namespace's settings, so it reads the
+		// default namespace's inventory.
 		if tc.name != "library" {
 			_, err := stores.Inventory.Create(ctx, inventory.Inventory{Name: "fleet", Nodes: []inventory.Node{
 				{Name: "web01", Host: "10.0.1.11", Labels: []string{"web"}},

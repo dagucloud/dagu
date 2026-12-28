@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
@@ -147,6 +147,18 @@ describe('contextMenuItems', () => {
     expect(
       ids(contextMenuItems('node', step, gates({ stepCommandGates: run })))
     ).not.toContain(id);
+  });
+
+  it('keeps a temporarily disabled retry with its reason', () => {
+    const stepCommandGates = {
+      ...allowNone,
+      retryDisabledReason: () => 'Running',
+    };
+    const rows = contextMenuItems('node', step, gates({ stepCommandGates }));
+    expect(rows.find((row) => row.id === 'retryStep')).toMatchObject({
+      disabled: true,
+      reason: 'Running',
+    });
   });
 
   it('asks the gates with the server name of the step', () => {

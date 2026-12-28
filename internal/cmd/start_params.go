@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -10,9 +10,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // stdinHasParamsInput reports whether stdin parameters were requested and stdin

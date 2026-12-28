@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec108_peer_transport_test
@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -22,8 +23,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 const (
@@ -39,7 +40,8 @@ type startAll struct {
 	server      string
 	coordinator string
 	// home is the Dagu home, and so the data directory, it shares with the
-	// processes that get it.
+	// processes that get it. It lies outside the namespace directory, which
+	// is the DAG directory and must not contain state.
 	home string
 }
 
@@ -50,17 +52,17 @@ func startStartAll(t *testing.T, dagu *harness.Runner, env ...string) startAll {
 	s := startAll{
 		server:      fmt.Sprintf("127.0.0.1:%d", harness.FreePort(t)),
 		coordinator: fmt.Sprintf("127.0.0.1:%d", harness.FreePort(t)),
-		home:        dagu.ProjectPath("home"),
+		home:        filepath.Join(t.TempDir(), "home"),
 	}
 	_, serverPort, _ := net.SplitHostPort(s.server)
 	_, coordinatorPort, _ := net.SplitHostPort(s.coordinator)
+	env = append([]string{"DAGU_COORDINATOR_ADVERTISE=127.0.0.1"}, env...)
 	s.process = dagu.StartWithEnv(append(env, "DAGU_HOME="+s.home),
 		"start-all",
 		"--host=127.0.0.1",
 		"--port="+serverPort,
 		"--dags="+dagu.ProjectPath("."),
 		"--coordinator.host=127.0.0.1",
-		"--coordinator.advertise=127.0.0.1",
 		"--coordinator.port="+coordinatorPort,
 	)
 	waitForOutput(t, s.process, "Starting to serve on coordinator service", "Server is starting")
@@ -204,12 +206,33 @@ func TestStartAllBuiltinTLS(t *testing.T) {
 	assert.Equal(t, []string{"127.0.0.1 older version"}, services.h2cCallers(t))
 }
 
+// The server and scheduler of start-all, and the runs they launch, reach its
+// coordinator when this host does not resolve the address it advertises to
+// workers. The local run's child goes to the worker (Spec 108 §Local
+// Coordinator).
+func TestStartAllUnresolvableAdvertise(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	dagu.WriteFile("remote.yaml", "worker_selector:\n  role: remote\nsteps:\n  - run: echo done\n")
+	dagu.WriteFile("parent.yaml", "steps:\n  - action: dag.run\n    with:\n      dag: remote\n")
+	services := startStartAll(t, dagu, "DAGU_COORDINATOR_ADVERTISE=coordinator.invalid")
+	services.startSharedWorker(t, dagu, "remote-worker", services.coordinator, "--worker.labels=role=remote")
+	services.waitForWorker(t, "remote-worker")
+
+	home := []string{"DAGU_HOME=" + services.home}
+	for _, name := range []string{"remote", "parent"} {
+		dagu.RunWithEnv(home, "enqueue", "--run-id="+name+"-run", name+".yaml").ExpectExitCode(0)
+		dagu.WaitForStatus(home, name+"-run", name+".yaml", "Succeeded")
+	}
+}
+
 // Peers on h2c are still served, and the Workers list says why each uses
 // it: a worker on peer.insecure, as every worker before Spec 108 is; a
-// worker whose path passes a proxy that expects plaintext gRPC, which falls
-// back to h2c; and a process that predates Spec 108 and sends no reason,
-// which reads as an older version. Workers' calls are on the Workers page
-// only, and the older process's other calls are listed as h2c callers
+// worker without a TLS setting whose path passes a proxy that expects
+// plaintext gRPC, at an address the registry does not list; and a process
+// that predates Spec 108 and sends no reason, which reads as an older
+// version. Workers' calls are on the Workers page only, and the older
+// process's other calls are listed as h2c callers
 // (Spec 108 §Versions, §Workers List, §Plaintext Proxy, §Two Transports on
 // One Port, §h2c Callers).
 func TestH2CPeers(t *testing.T) {
@@ -226,9 +249,8 @@ func TestH2CPeers(t *testing.T) {
 	proxy := plaintextProxy(t, services.coordinator)
 	proxied := services.startSharedWorker(t, dagu, "proxied-worker", proxy)
 	waitForOutput(t, proxied, builtinFromDataDir,
-		"Built-in TLS failed on the network path; using h2c for 10 minutes",
-		"Peer transport to "+proxy+": h2c (from tls failed on the network path)")
-	assert.Equal(t, listedWorker{ID: "proxied-worker", Connection: "plaintext", PlaintextReason: "tls failed on the network path"},
+		"Peer transport to "+proxy+": h2c (from no TLS source)")
+	assert.Equal(t, listedWorker{ID: "proxied-worker", Connection: "plaintext", PlaintextReason: "no TLS source"},
 		services.waitForWorker(t, "proxied-worker"))
 	assert.Empty(t, services.h2cCallers(t), "workers' calls are on the Workers page only")
 

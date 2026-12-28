@@ -1,10 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package distr_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/test/intgharness"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/test/intgharness"
 	"github.com/stretchr/testify/require"
 )
 
@@ -424,4 +425,60 @@ steps:
 			}
 		}
 	})
+}
+
+// A retried step of a parallel child runs once however long the retry waits
+// for a worker: here the only worker runs another child meanwhile.
+func TestParallel_StepRetryWaitsForBusyWorker(t *testing.T) {
+	parallelUnlessWindows(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("the steps are POSIX shell scripts")
+	}
+
+	runs := filepath.Join(t.TempDir(), "runs")
+	f := newTestFixture(t, fmt.Sprintf(`
+type: graph
+steps:
+  - id: flaky
+    action: dag.run
+    with:
+      dag: flaky-child
+    parallel:
+      items: [one]
+  - id: first_run
+    run: until [ -s %[1]q ]; do sleep 0.1; done
+  - id: occupy
+    depends: first_run
+    action: dag.run
+    with:
+      dag: slow-child
+
+---
+name: flaky-child
+worker_selector:
+  type: test-worker
+steps:
+  - id: deploy
+    run: |
+      echo run >> %[1]q
+      [ "$(grep -c run %[1]q)" -gt 1 ]
+    retry_policy:
+      limit: 1
+      interval_sec: 2
+
+---
+name: slow-child
+worker_selector:
+  type: test-worker
+steps:
+  - id: slow
+    run: sleep 4
+`, runs), withWorkerMaxActiveRuns(1), withLabels(map[string]string{"type": "test-worker"}))
+	defer f.cleanup()
+
+	f.dagWrapper.Agent().RunSuccess(t)
+
+	content, err := os.ReadFile(runs)
+	require.NoError(t, err)
+	require.Equal(t, "run\nrun\n", string(content))
 }

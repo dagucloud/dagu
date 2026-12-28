@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -24,14 +24,14 @@ import (
 	"google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/status"
 
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 // A call that reached the coordinator is never sent again. Here its TLS
 // connection drains while the coordinator restarts behind a proxy, and a
 // health check meanwhile opens a connection that the proxy accepts and
-// closes, which falls back to h2c (Spec 108 §Fallback to h2c).
+// closes, which leads to h2c on an address that the registry does not list.
 func TestClientTransportNoResendAfterTransport(t *testing.T) {
 	t.Parallel()
 
@@ -51,10 +51,10 @@ func TestClientTransportNoResendAfterTransport(t *testing.T) {
 			h2cConns <- conn
 		}
 	})
-	member := hostInfo(addr, serviceregistry.TLSBuiltin)
+	member := hostInfo(addr, "")
 	config := unset(*DefaultConfig())
 	config.PublishedCAFile = publishedCA(t, ca)
-	cli := newTestClient(t, &config, member)
+	cli := newTestClient(t, &config, otherCoordinator)
 	client, err := cli.getOrCreateDiscoveredClient(member)
 	require.NoError(t, err)
 
@@ -93,10 +93,10 @@ func TestClientTransportRefusalRedials(t *testing.T) {
 		}
 		conns <- conn
 	})
-	member := hostInfo(addr, serviceregistry.TLSBuiltin)
+	member := hostInfo(addr, "")
 	config := unset(*DefaultConfig())
 	config.PublishedCAFile = publishedCA(t, ca)
-	cli := newTestClient(t, &config, member)
+	cli := newTestClient(t, &config, otherCoordinator)
 
 	healthCheck(t, cli, member)
 	assert.Error(t, getWorkers(t.Context(), t, cli, member), "refused over h2c")
@@ -231,32 +231,31 @@ func TestClientTransportInsecureFalse(t *testing.T) {
 }
 
 // The clients of a process, and later processes on the host, share an h2c
-// window: only the first pays the failed handshake and logs the warning.
+// window: only the first pays the failed handshake.
 func TestClientTransportSharedWindow(t *testing.T) {
 	t.Parallel()
 
 	coord := serveTestCoordinator(t, insecure.NewCredentials())
-	member := coord.member(serviceregistry.TLSBuiltin)
+	member := coord.member("")
 	record := filepath.Join(t.TempDir(), "peer-h2c.json")
 	newClient := func() *clientImpl {
 		config := unset(*DefaultConfig())
 		config.PublishedCAFile = publishedCA(t, newTestCA(t))
 		config.FallbackFile = record
-		return newTestClient(t, &config, member)
+		return newTestClient(t, &config, otherCoordinator)
 	}
 
-	first := healthCheck(t, newClient(), member)
-	assert.Equal(t, "WARN", first[0].Level)
-	second := healthCheck(t, newClient(), member)
-	assert.Equal(t, []string{"Peer transport to " + coord.addr + ": h2c (from tls failed on the network path)"}, transportLines(second))
-	assert.Len(t, second, 1, "no warning")
+	for range 2 {
+		lines := healthCheck(t, newClient(), member)
+		assert.Equal(t, []string{"Peer transport to " + coord.addr + ": h2c (from no TLS source)"}, transportLines(lines))
+	}
 	assert.Equal(t, int32(1), coord.tlsHellos.Load())
 
 	host, _ := os.Hostname()
 	later := newH2CWindows(record, host)
 	window, open := later.active(coord.addr, time.Now())
 	assert.True(t, open, "a later process reads the window")
-	assert.Equal(t, sourceNetworkPath, window.Source)
+	assert.Equal(t, sourceNoTLS, window.Source)
 }
 
 // serveCountingCoordinator serves the connections sent on conns, counting in

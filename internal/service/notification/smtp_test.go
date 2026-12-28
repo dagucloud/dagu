@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package notification
@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	notificationmodel "github.com/dagucloud/dagu/v3/internal/notification"
 )
 
 // notificationSource hands out the notification connection, when set, and

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package calendar_test
@@ -10,8 +10,8 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filecalendar "github.com/dagucloud/dagu/v2/internal/persis/file/calendar"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filecalendar "github.com/dagucloud/dagu/v3/internal/persis/file/calendar"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

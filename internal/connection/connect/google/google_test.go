@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package google_test
@@ -20,13 +20,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
-	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect/google"
+	"github.com/dagucloud/dagu/v3/internal/connection/toolcatalog"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 )
 
 const (
@@ -349,7 +351,7 @@ func TestRemoveKeepsProjectGrant(t *testing.T) {
 			})
 			require.NoError(t, err)
 			other, err := f.store.Create(ctx, &connection.Connection{
-				Workspace: "ops",
+				Namespace: "ops",
 				Name:      "work-agent",
 				Provider:  connection.ProviderGoogle,
 				App:       app.ID,
@@ -397,13 +399,16 @@ func (f *fixture) revoked() []connect.Revocation {
 	return slices.Clone(f.revocations)
 }
 
-// newFixture returns a connection of services through a web client, with
-// the agent flag when agent is set, and an engine whose Google provider
-// calls a fake Google.
+// newFixture returns a connection of namespace ops of services through a web
+// client, with the agent flag when agent is set, and an engine whose
+// Google provider calls a fake Google.
 func newFixture(t *testing.T, agent bool, services ...connection.Service) *fixture {
 	t.Helper()
 	ctx := context.Background()
-	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	dataDir := t.TempDir()
+	_, err := namespaceregistry.New(dataDir).Create(ctx, namespace.CreateInput{Name: "ops"})
+	require.NoError(t, err)
+	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}})
 	s, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	enc, err := stores.Encryptor()
@@ -419,7 +424,7 @@ func newFixture(t *testing.T, agent bool, services ...connection.Service) *fixtu
 	})
 	require.NoError(t, err)
 	conn, err := s.Create(ctx, &connection.Connection{
-		Workspace: "ops",
+		Namespace: "ops",
 		Name:      "work",
 		Provider:  connection.ProviderGoogle,
 		App:       app.ID,

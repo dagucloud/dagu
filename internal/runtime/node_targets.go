@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime
@@ -11,13 +11,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/noderuns"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/noderuns"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 // maxStepNodes is the most nodes one step runs on, as Spec 018 limits the
@@ -59,10 +59,11 @@ func (n *Node) setupNodesExecutor(ctx context.Context, override ExecutorOverride
 	}
 	GetDAGContext(ctx).NodeList.MarkRan()
 
-	child, err := n.resolveNodeChild(ctx)
+	child, identity, err := n.resolveNodeChild(ctx)
 	if err != nil {
 		return ctx, nil, err
 	}
+	child.Retried = n.retriedByPolicy()
 
 	for i, node := range runs {
 		// A disabled or removed node keeps the child run an earlier attempt
@@ -78,7 +79,7 @@ func (n *Node) setupNodesExecutor(ctx context.Context, override ExecutorOverride
 		}
 		run.RunID = node.Run.RunID
 		if run.RunID == "" {
-			run.RunID = GenerateSubDAGRunIDForTarget(ctx, child.DAGName, child.Params+"\x00node="+node.Node, false)
+			run.RunID = GenerateSubDAGRunIDForTarget(ctx, child.DAGName, identity+"\x00node="+node.Node, false)
 		}
 		runs[i].Run = run
 	}
@@ -138,7 +139,7 @@ func (n *Node) stepNodes(ctx context.Context) ([]executor.NodeRun, error) {
 }
 
 // recordedNodes returns the nodes an earlier attempt of a step recorded, each
-// with its child run, as the project holds them now. A node whose child run
+// with its child run, as the namespace holds them now. A node whose child run
 // succeeded keeps its result. Any other node is removed when it has left the
 // inventory, and disabled when it is disabled now. A node added since is not
 // added. The step fails when no node can run or keep its result.
@@ -203,8 +204,9 @@ func nodeRunsToRetry(step ir.Step, state NodeState) string {
 
 // resolveNodeChild returns what every node's child run shares: for dag.run,
 // the child DAG and its params; for a command step, this DAG, which the child
-// narrows to the step.
-func (n *Node) resolveNodeChild(ctx context.Context) (executor.RunParams, error) {
+// narrows to the step. It also returns the text of the params that the child's
+// run ID derives from.
+func (n *Node) resolveNodeChild(ctx context.Context) (executor.RunParams, string, error) {
 	subDAG := n.Step().SubDAG
 	if subDAG == nil {
 		// The command reads what it would read without nodes, the outputs of
@@ -212,25 +214,25 @@ func (n *Node) resolveNodeChild(ctx context.Context) (executor.RunParams, error)
 		return executor.RunParams{
 			DAGName:   GetDAGContext(ctx).DAG.Name,
 			PassedEnv: stepOutputEnvs(GetEnv(ctx).Scope),
-		}, nil
+		}, "", nil
 	}
 	name, err := resolveRuntimeString(ctx, subDAG.Name, cmnvalue.SubDAGNameField("sub_dag.name"))
 	if err != nil {
-		return executor.RunParams{}, fmt.Errorf("failed to eval sub DAG name: %w", err)
+		return executor.RunParams{}, "", fmt.Errorf("failed to eval sub DAG name: %w", err)
 	}
 	resolved := *subDAG
 	resolved.Name = name
 	n.SetSubDAG(resolved)
 
-	params, err := resolveRuntimeString(ctx, subDAG.Params, cmnvalue.SubDAGParamsField("sub_dag.params"))
+	params, identity, err := resolveSubDAGParams(ctx, GetEnv(ctx).Scope, subDAG.Params, cmnvalue.SubDAGParamsField("sub_dag.params"))
 	if err != nil {
-		return executor.RunParams{}, fmt.Errorf("failed to eval sub dag params: %w", err)
+		return executor.RunParams{}, "", fmt.Errorf("failed to eval sub dag params: %w", err)
 	}
 	passedEnv, err := resolveSubDAGPassEnv(ctx, subDAG.PassEnv)
 	if err != nil {
-		return executor.RunParams{}, err
+		return executor.RunParams{}, "", err
 	}
-	return executor.RunParams{DAGName: name, Params: params, PassedEnv: passedEnv}, nil
+	return executor.RunParams{DAGName: name, Params: params, PassedEnv: passedEnv}, identity, nil
 }
 
 // stepOutputEnvs returns the output variables of earlier steps in scope, as

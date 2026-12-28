@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package llm
@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 )
 
 // Provider is the interface that all LLM providers must implement.
@@ -41,6 +42,14 @@ const (
 	// ProviderOpenCode is the OpenCode provider (Kimi, DeepSeek, GLM, etc. via opencode.ai).
 	ProviderOpenCode ProviderType = "opencode"
 )
+
+// ProviderTypes returns every provider type.
+func ProviderTypes() []ProviderType {
+	return []ProviderType{
+		ProviderOpenAI, ProviderAnthropic, ProviderGemini, ProviderOpenRouter,
+		ProviderLocal, ProviderZAI, ProviderOpenCode,
+	}
+}
 
 // ParseProviderType converts a string to a ProviderType.
 func ParseProviderType(s string) (ProviderType, error) {
@@ -158,7 +167,7 @@ func NewProvider(providerType ProviderType, cfg Config) (Provider, error) {
 	}
 
 	// Try to get API key from environment if not provided
-	if cfg.APIKey == "" {
+	if cfg.APIKey == "" && cfg.MissingKey == nil {
 		cfg.APIKey = GetAPIKeyFromEnv(providerType)
 	}
 
@@ -166,6 +175,7 @@ func NewProvider(providerType ProviderType, cfg Config) (Provider, error) {
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = DefaultBaseURL(providerType)
 	}
+	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
 
 	provider, err := factory(cfg)
 	if err != nil {

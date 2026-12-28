@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
@@ -12,11 +12,11 @@ import (
 	"sort"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/incident"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/incident"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 const incidentGlobalPolicySetID = "policies/global"
@@ -26,7 +26,7 @@ var (
 	_ incident.ProviderStore = (*IncidentProviderStore)(nil)
 )
 
-// IncidentStore persists a project's incident policies and incident states in
+// IncidentStore persists a namespace's incident policies and incident states in
 // a collection, and reaches the server-wide providers through an
 // incident.ProviderStore.
 type IncidentStore struct {
@@ -65,7 +65,7 @@ func (s *IncidentStore) DeleteProvider(ctx context.Context, providerID string) e
 	return s.providers.DeleteProvider(ctx, providerID)
 }
 
-// IncidentProviderStore persists the incident providers that every project
+// IncidentProviderStore persists the incident providers that every namespace
 // shares in a collection.
 type IncidentProviderStore struct {
 	recordHelper
@@ -162,12 +162,16 @@ func (s *IncidentStore) ListPolicySets(ctx context.Context) ([]*incident.PolicyS
 	if rec, err := s.col.Get(ctx, incidentGlobalPolicySetID); err == nil {
 		policySet, decodeErr := policySetFromRecord(rec)
 		if decodeErr != nil {
-			logger.Warn(ctx, "incident store: failed to load global policy set", tag.Error(decodeErr))
+			if err := s.tolerate(ctx, "policy set", incidentGlobalPolicySetID, decodeErr); err != nil {
+				return nil, err
+			}
 		} else {
 			result = append(result, policySet)
 		}
 	} else if !errors.Is(err, persis.ErrNotFound) {
-		logger.Warn(ctx, "incident store: failed to load global policy set", tag.Error(err))
+		if err := s.tolerate(ctx, "policy set", incidentGlobalPolicySetID, err); err != nil {
+			return nil, err
+		}
 	}
 
 	for _, prefix := range []string{"policies/workspaces/", "policies/dags/"} {
@@ -178,7 +182,9 @@ func (s *IncidentStore) ListPolicySets(ctx context.Context) ([]*incident.PolicyS
 		for _, rec := range recs {
 			policySet, err := policySetFromRecord(rec)
 			if err != nil {
-				logger.Warn(ctx, "incident store: failed to load policy set", slog.String("record", rec.ID), tag.Error(err))
+				if err := s.tolerate(ctx, "policy set", rec.ID, err); err != nil {
+					return nil, err
+				}
 				continue
 			}
 			result = append(result, policySet)
@@ -253,10 +259,14 @@ func incidentPolicySetID(scope incident.PolicyScope, workspaceName, dagName stri
 	case incident.PolicyScopeWorkspace:
 		return "policies/workspaces/" + hashRecordID(workspaceName), nil
 	case incident.PolicyScopeDAG:
-		return "policies/dags/" + hashRecordID(dagName), nil
+		return incidentDAGPolicySetID(dagName), nil
 	default:
 		return "", fmt.Errorf("%w: invalid incident policy scope %q", incident.ErrInvalidPolicySet, scope)
 	}
+}
+
+func incidentDAGPolicySetID(dagName string) string {
+	return "policies/dags/" + hashRecordID(dagName)
 }
 
 func incidentStateID(providerID, dedupKey string) string {

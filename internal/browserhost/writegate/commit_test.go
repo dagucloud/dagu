@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package writegate_test
@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/browserhost/writegate"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -132,4 +132,24 @@ func TestCommitPointsListLongSteps(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{step}, steps)
 	assert.Len(t, mustLoad(t, store, "billing", steps[0]), 1)
+}
+
+func TestCommitStoreNotePreservesIncomingApprovedAt(t *testing.T) {
+	t.Parallel()
+
+	store := writegate.NewCommitStore(t.TempDir())
+	initial := writegate.CommitPoint{Key: "k1", Signature: "POST https://x/deals? {amount}"}
+	require.NoError(t, store.Note(t.Context(), "books", "enter", initial))
+
+	approvedAt := time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC)
+	updated := initial
+	updated.Approved = true
+	updated.ApprovedAt = &approvedAt
+	require.NoError(t, store.Note(t.Context(), "books", "enter", updated))
+
+	points := mustLoad(t, store, "books", "enter")
+	require.Len(t, points, 1)
+	assert.True(t, points[0].Approved)
+	require.NotNil(t, points[0].ApprovedAt)
+	assert.True(t, approvedAt.Equal(*points[0].ApprovedAt))
 }

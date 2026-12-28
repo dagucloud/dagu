@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd_test
@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
@@ -75,6 +75,37 @@ func TestStopCommand(t *testing.T) {
 			ExpectedOut: []string{"stop/cancel completed"}})
 
 		// Check the dag-run is stopped.
+		dag.AssertLatestStatus(t, ir.Aborted)
+		require.NoError(t, <-done)
+	})
+	// The run's queue comes from its params, not the default the definition
+	// would resolve, so the stop finds the run in that queue.
+	t.Run("StopDAGRunInQueueFromParams", func(t *testing.T) {
+		t.Parallel()
+		th := test.SetupCommand(t)
+
+		release := newHoldFile(t)
+		dag := th.DAG(t, fmt.Sprintf(`params:
+  - name: DEVICE_ID
+    default: dev-1
+queue: "bench-${params.DEVICE_ID}"
+steps:
+  - name: "1"
+    run: %q
+`, holdUntilFileExistsCommand(release)))
+
+		done := make(chan error, 1)
+		go func() {
+			args := []string{"start", dag.Location, "--", "DEVICE_ID=a"}
+			done <- th.ExecuteCommand(cmd.Start(), test.CmdTest{Args: args})
+		}()
+
+		dag.AssertLatestStatus(t, ir.Running)
+
+		th.RunCommand(t, cmd.Stop(), test.CmdTest{
+			Args:        []string{"stop", dag.Location},
+			ExpectedOut: []string{"stop/cancel completed"}})
+
 		dag.AssertLatestStatus(t, ir.Aborted)
 		require.NoError(t, <-done)
 	})

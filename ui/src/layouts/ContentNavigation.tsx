@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -8,7 +8,9 @@ import {
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
+import { useIsAdmin } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
+import { linkedNamespace, namespaceLink } from '@/lib/namespace';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { translate, type TranslationKey } from '@/i18n/messages';
@@ -35,6 +37,9 @@ const STATIC_ROUTE_LABELS: Record<string, TranslationKey> = {
   '/incident-providers': 'navigation.incidentConnections',
   '/incident-policies': 'navigation.incidentRouting',
   '/dags': 'navigation.workflows',
+  '/library': 'navigation.library',
+  '/skills': 'navigation.skills',
+  '/sandboxes': 'navigation.sandboxes',
   '/search': 'navigation.search',
   '/base-config': 'navigation.baseConfig',
   '/calendars': 'navigation.calendars',
@@ -45,10 +50,13 @@ const STATIC_ROUTE_LABELS: Record<string, TranslationKey> = {
   '/dag-runs': 'navigation.executions',
   '/artifacts': 'navigation.artifacts',
   '/system-status': 'navigation.systemStatus',
+  '/screens': 'navigation.screens',
   '/users': 'navigation.users',
+  '/namespaces': 'navigation.namespaces',
   '/administration': 'navigation.administration',
   '/remote-nodes': 'navigation.remoteNodes',
   '/api-keys': 'navigation.apiKeys',
+  '/service-accounts': 'navigation.serviceAccounts',
   '/webhooks': 'navigation.webhooks',
   '/terminal': 'navigation.terminal',
   '/event-logs': 'navigation.events',
@@ -84,6 +92,12 @@ function decodePathSegment(segment: string): string {
   }
 }
 
+// The query that keeps the remote node that a page's link names, or none.
+function remoteNodeQuery(search: string): string {
+  const remoteNode = new URLSearchParams(search).get('remoteNode');
+  return remoteNode ? `?remoteNode=${encodeURIComponent(remoteNode)}` : '';
+}
+
 function humanizePathSegment(segment: string): string {
   return decodePathSegment(segment)
     .replace(/[-_]+/g, ' ')
@@ -104,7 +118,8 @@ export function getBreadcrumbItems(
   pathname: string,
   t: Translate = (key) => translate('en', key),
   search = '',
-  connectionsEnabled = false
+  connectionsEnabled = false,
+  isAdmin = true
 ): BreadcrumbItemData[] {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   const segments = normalized.split('/').filter(Boolean);
@@ -140,10 +155,7 @@ export function getBreadcrumbItems(
 
   if (segments[0] === 'calendars') {
     // A calendar page on another node keeps that node in its crumbs.
-    const remoteNode = new URLSearchParams(search).get('remoteNode');
-    const query = remoteNode
-      ? `?remoteNode=${encodeURIComponent(remoteNode)}`
-      : '';
+    const query = remoteNodeQuery(search);
     items.push({ label: t('navigation.calendars'), to: `/calendars${query}` });
     if (segments[1]) {
       items.push({
@@ -160,20 +172,64 @@ export function getBreadcrumbItems(
     return items;
   }
 
-  if (segments[0] === 'connections') {
-    // A connection's name is unique only in its workspace.
-    const workspace = new URLSearchParams(search).get('workspace');
-    const query = workspace
-      ? `?workspace=${encodeURIComponent(workspace)}`
-      : '';
+  if (normalized === '/namespaces/migration-report') {
+    items.push(
+      { label: t('navigation.administration'), to: '/administration' },
+      { label: t('navigation.namespaces'), to: '/namespaces' },
+      { label: t('navigation.migrationReport'), to: normalized }
+    );
+    return items;
+  }
+
+  if (segments[0] === 'library') {
+    items.push({ label: t('navigation.library'), to: '/library' });
+    if (segments[1]) {
+      items.push({
+        label: decodePathSegment(segments[1]),
+        to: `/library/${segments[1]}`,
+      });
+    }
+    return items;
+  }
+
+  if (segments[0] === 'skills') {
+    // A skill's name is unique only in its namespace.
+    const namespace = linkedNamespace(new URLSearchParams(search)) ?? '';
     items.push({
-      label: t('navigation.connections'),
-      to: `/connections${query}`,
+      label: t('navigation.skills'),
+      to: namespaceLink('/skills', namespace),
     });
     if (segments[1]) {
       items.push({
         label: decodePathSegment(segments[1]),
-        to: `/connections/${segments[1]}${query}`,
+        to: namespaceLink(`/skills/${segments[1]}`, namespace),
+      });
+    }
+    return items;
+  }
+
+  if (segments[0] === 'sandboxes') {
+    // The list holds the sandboxes of every namespace of a node. The query
+    // of a sandbox's page names its node and namespace.
+    items.push({
+      label: t('navigation.sandboxes'),
+      to: `/sandboxes${remoteNodeQuery(search)}`,
+    });
+    if (segments[1]) {
+      items.push({
+        label: decodePathSegment(segments[1]),
+        to: `/sandboxes/${segments[1]}${search}`,
+      });
+    }
+    return items;
+  }
+
+  if (segments[0] === 'connections') {
+    items.push({ label: t('navigation.connections'), to: '/connections' });
+    if (segments[1]) {
+      items.push({
+        label: decodePathSegment(segments[1]),
+        to: `/connections/${segments[1]}`,
       });
     }
     return items;
@@ -226,33 +282,39 @@ export function getBreadcrumbItems(
   if (
     [
       'users',
+      'namespaces',
       'administration',
       'remote-nodes',
       'api-keys',
+      'service-accounts',
       'terminal',
       'license',
       'settings',
-      'git-sync',
     ].includes(segments[0] ?? '')
   ) {
-    if (normalized !== '/administration') {
+    // Administration is an admin page; others reach these pages directly.
+    if (normalized !== '/administration' && isAdmin) {
       items.push({
         label: t('navigation.administration'),
         to: '/administration',
       });
     }
+    // A service account's page sits under the list, which names it.
+    const root = `/${segments[0] ?? ''}`;
     items.push({
       label:
-        (STATIC_ROUTE_LABELS[normalized]
-          ? t(STATIC_ROUTE_LABELS[normalized])
+        (STATIC_ROUTE_LABELS[root]
+          ? t(STATIC_ROUTE_LABELS[root])
           : undefined) ?? humanizePathSegment(segments[0] ?? ''),
-      to: normalized,
+      to: root,
     });
     return items;
   }
 
   if (
-    ['system-status', 'event-logs', 'audit-logs'].includes(segments[0] ?? '')
+    ['system-status', 'screens', 'event-logs', 'audit-logs'].includes(
+      segments[0] ?? ''
+    )
   ) {
     items.push({ label: t('navigation.monitor'), to: '/system-status' });
     items.push({
@@ -365,7 +427,14 @@ export function ContentNavigation({
   const { t } = useI18n();
   const { search } = useLocation();
   const connectionsEnabled = useConfig().connectionsEnabled === true;
-  const items = getBreadcrumbItems(pathname, t, search, connectionsEnabled);
+  const isAdmin = useIsAdmin();
+  const items = getBreadcrumbItems(
+    pathname,
+    t,
+    search,
+    connectionsEnabled,
+    isAdmin
+  );
 
   return (
     <div className="hidden min-h-12 items-center gap-3 border-b border-border bg-background/95 px-4 md:flex">

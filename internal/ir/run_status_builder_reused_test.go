@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir_test
@@ -8,9 +8,25 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/stretchr/testify/require"
 )
+
+// A retry that ends before its first step has copies of the steps, and a
+// creation time also when the run that it retries lacks one. The coordinator
+// tells the report of an agent by that time.
+func TestStatusRetriedRun(t *testing.T) {
+	t.Parallel()
+
+	retried := &ir.DAGRunStatus{Nodes: []*ir.Node{{Step: ir.Step{Name: "build"}, Error: "token"}}}
+	status := ir.NewStatusBuilder(&ir.DAG{Name: "retried"}).
+		Create("run-1", ir.Failed, 0, time.Time{}, ir.WithRetriedRun(retried), ir.WithRetriedSteps(retried))
+	require.NotZero(t, status.CreatedAt)
+	require.Equal(t, retried.Nodes, status.Nodes)
+
+	status.Nodes[0].Error = "masked"
+	require.Equal(t, "token", retried.Nodes[0].Error)
+}
 
 // The provenance of reused inputs is set by the builder, copied (not shared)
 // and survives the persisted JSON form.

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	apigen "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	apigen "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

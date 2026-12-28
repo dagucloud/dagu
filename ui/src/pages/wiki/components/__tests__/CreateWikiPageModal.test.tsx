@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
@@ -25,14 +25,7 @@ Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
 });
 
 function renderModal(onSubmit = vi.fn().mockResolvedValue(undefined)) {
-  render(
-    <CreateWikiPageModal
-      isOpen
-      onClose={() => {}}
-      onSubmit={onSubmit}
-      workspace={null}
-    />
-  );
+  render(<CreateWikiPageModal isOpen onClose={() => {}} onSubmit={onSubmit} />);
   return onSubmit;
 }
 

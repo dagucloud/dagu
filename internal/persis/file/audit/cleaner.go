@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package audit
@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 )
 
 // cleanupAction is the action of the entry each cleanup writes.

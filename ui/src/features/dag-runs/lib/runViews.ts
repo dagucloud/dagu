@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -9,7 +9,6 @@ import {
   ViewSpecType,
 } from '@/api/v1/schema';
 import type { View, ViewSpec } from '@/hooks/useViews';
-import type { ViewScope } from '@/features/views/viewScope';
 
 export type DAGRunsDateRangeMode = 'preset' | 'specific' | 'custom';
 export type DAGRunsSpecificPeriod = 'date' | 'month' | 'year';
@@ -86,14 +85,11 @@ export function buildRunViewSpec(
   name: string,
   filters: DAGRunsFilterSet,
   isDefault: boolean,
-  pinned: boolean,
-  scope: ViewScope
+  pinned: boolean
 ): ViewSpec {
   return {
     name,
     type: ViewSpecType.run,
-    workspace: scope.workspace,
-    workspaceScope: scope.workspaceScope,
     labels: [...filters.labels],
     dagName: filters.searchText,
     dagRunId: filters.dagRunId,

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec106_dag_outputs_test
@@ -6,7 +6,7 @@ package spec106_dag_outputs_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 func TestValidateDAGOutputs(t *testing.T) {
@@ -57,4 +57,14 @@ func TestRunWithDAGOutputs(t *testing.T) {
 	result := dagu.Run("start", "run.yaml")
 	result.ExpectExitCode(0)
 	dagu.ExpectFileContent("result.out", "done")
+}
+
+// A parent reads the results of a child by name.
+func TestParentReadsResults(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("start", "parent.yaml")
+	result.ExpectExitCode(0)
+	dagu.ExpectFileContent("result.out", `12 {"ok":true}`)
 }

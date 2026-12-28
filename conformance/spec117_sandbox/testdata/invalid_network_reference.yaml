@@ -1,0 +1,6 @@
+params:
+  - host: example.com
+steps:
+  - id: a
+    sandbox: { image: node:22, network: ["${params.host}"] }
+    run: ls

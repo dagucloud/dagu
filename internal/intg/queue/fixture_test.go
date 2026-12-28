@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package queue_test
@@ -14,19 +14,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	persiststore "github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
-	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/test"
-	"github.com/dagucloud/dagu/v2/internal/test/intgharness"
+	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	persiststore "github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/service/scheduler"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/test/intgharness"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
@@ -220,7 +220,7 @@ func (f *fixture) enqueueWithPriority(priority queue.QueuePriority) string {
 	id := uuid.New().String()
 	att, err := f.th.DAGRunRepository.CreateAttempt(f.th.Context, f.dag, time.Now(), id, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(f.t, err)
-	logFile := filepath.Join(f.th.Config.Paths.LogDir, f.dag.Name, id+".log")
+	logFile := filepath.Join(f.th.NamespacePaths.LogDir, f.dag.Name, id+".log")
 	require.NoError(f.t, os.MkdirAll(filepath.Dir(logFile), 0755))
 	st := ir.NewStatusBuilder(f.dag).Create(id, ir.Queued, 0, time.Time{},
 		ir.WithLogFilePath(logFile),
@@ -246,10 +246,10 @@ func (f *fixture) enqueueByScheduler(triggerType ir.TriggerType, scheduleTime ti
 		f.th.Context,
 		f.th.DAGRunRepository,
 		f.th.QueueStore,
-		f.th.Config.Paths.LogDir,
-		f.th.Config.Paths.ArtifactDir,
+		f.th.NamespacePaths.LogDir,
+		f.th.NamespacePaths.ArtifactDir,
 		f.th.Config.Paths.BaseConfig,
-		"",
+		f.th.Config.Paths.DAGsDir,
 		f.dag.FileName(),
 		f.dag,
 		runID,
@@ -417,8 +417,7 @@ func (f *fixture) Status(runID string) (*ir.DAGRunStatus, error) {
 	defer cancel()
 
 	ref := ir.NewDAGRunRef(f.dag.Name, runID)
-	repository := file.NewDAGRunRepository(f.th.Config)
-	attempt, err := repository.FindAttempt(ctx, ref)
+	attempt, err := f.th.DAGRunRepository.FindAttempt(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -509,7 +508,7 @@ func (f *fixture) writeRunStatus(status ir.Status, opts runStatusOptions) string
 
 	att, err := f.th.DAGRunRepository.CreateAttempt(f.th.Context, f.dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(f.t, err)
-	logFile := filepath.Join(f.th.Config.Paths.LogDir, f.dag.Name, runID+".log")
+	logFile := filepath.Join(f.th.NamespacePaths.LogDir, f.dag.Name, runID+".log")
 	require.NoError(f.t, os.MkdirAll(filepath.Dir(logFile), 0755))
 
 	startedAt := opts.StartedAt
@@ -591,7 +590,7 @@ func (f *fixture) seedWatermark(lastTick, lastScheduledTime time.Time) {
 	f.t.Helper()
 
 	stateStore := persiststore.NewSchedulerStateStore(
-		file.NewCollection(filepath.Join(f.th.Config.Paths.DataDir, "scheduler")),
+		file.NewNamespaceBackend(f.th.NamespacePaths).Collection(persis.CollectionSchedulerState),
 	)
 	state := &schedulerstate.State{
 		LastTick: lastTick,

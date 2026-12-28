@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // humanTaskAction is the action that waits for a person to complete a task.
@@ -16,7 +16,9 @@ const humanTaskAction = "human.task"
 var humanTaskIncompatibleStepFields = []string{
 	"approval",
 	"container",
+	"fail_on",
 	"foreach",
+	"identity",
 	"log_output",
 	"mail_on_error",
 	"output",
@@ -28,7 +30,6 @@ var humanTaskIncompatibleStepFields = []string{
 	"stderr",
 	"stdout",
 	"timeout_sec",
-	"untrusted",
 	"worker_selector",
 }
 
@@ -50,7 +51,7 @@ func normalizeHumanTaskAction(normalized map[string]any, with map[string]any) er
 	}
 	for name := range with {
 		if name != "prompt" && name != "form" && name != "artifacts" && name != "push_back" {
-			return ir.NewValidationError("with", with, fmt.Errorf("human.task does not support with.%s", name))
+			return unsupportedWithKey(with, fmt.Sprintf("human.task does not support with.%s", name), name, "prompt", "form", "artifacts", "push_back")
 		}
 	}
 	if form, exists := with["form"]; exists && form == nil {

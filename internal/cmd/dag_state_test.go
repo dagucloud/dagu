@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -11,18 +11,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestNewContext_InitializesConfiguredDAGStateStore(t *testing.T) {
+// paths.dag_state_dir only names where v2 kept DAG state, so the store
+// opens in the default namespace's directory.
+func TestNewContext_InitializesNamespaceDAGStateStore(t *testing.T) {
 	t.Parallel()
 
 	home := t.TempDir()
-	stateDir := filepath.Join(home, "custom-state")
-	configPath := writeStateTestConfig(t, home, stateDir)
+	configPath := writeStateTestConfig(t, home, filepath.Join(home, "custom-state"))
 
 	command := &cobra.Command{Use: "status"}
 	initFlags(command)
@@ -34,14 +35,14 @@ func TestNewContext_InitializesConfiguredDAGStateStore(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, ctx.Persistence.StateStore)
 
-	ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: "daily-agent", Key: "cursor"}
+	ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: "daily-agent", Key: "cursor"}
 	value, err := dagrun.NormalizeStateValue([]byte(`{"last_id":123}`))
 	require.NoError(t, err)
 	_, err = ctx.Persistence.StateStore.Put(ctx.Context, ref, value, dagrun.StatePutOptions{})
 	require.NoError(t, err)
 
 	var stateFiles []string
-	require.NoError(t, filepath.Walk(stateDir, func(path string, info os.FileInfo, err error) error {
+	require.NoError(t, filepath.Walk(ctx.namespacePaths().DAGStateDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
@@ -91,9 +92,9 @@ steps:
 	require.NoError(t, runStart(ctx, []string{dagFile}))
 
 	got, err := ctx.Persistence.StateStore.Get(ctx.Context, dagrun.StateRef{
-		Scope:     dagrun.StateScopeDAG,
-		Namespace: "state-action-start-test",
-		Key:       "cursor",
+		Scope: dagrun.StateScopeDAG,
+		Store: "state-action-start-test",
+		Key:   "cursor",
 	})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"last_id":123}`, string(got.Value))

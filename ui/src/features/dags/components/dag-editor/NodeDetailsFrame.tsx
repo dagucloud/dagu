@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
@@ -50,6 +50,7 @@ import type { QuickFix } from '@/features/visual-editor/doc/quickFixes';
 import { buildRunOverlay } from '@/features/visual-editor/run/runOverlay';
 import { stepNeighbours } from './stepOrder';
 import { useI18n } from '@/i18n/I18nProvider';
+import { nodeStateText } from '@/lib/status-utils';
 import { cn } from '@/lib/utils';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 
@@ -607,7 +608,11 @@ export function NodeDetailsFrame({
         )}
         style={
           inColumn
-            ? (columnBox ?? { width: 0, height: 0 })
+            ? // Another tab of the column leaves no box for the frame. Without
+              // one, its content would spill out of it and take the focus.
+              columnBox?.width
+              ? columnBox
+              : { width: 0, height: 0, visibility: 'hidden' }
             : fillsZone
               ? { width: '100%' }
               : docked
@@ -672,7 +677,7 @@ export function NodeDetailsFrame({
               {headerNote}
               {run && (
                 <NodeStatusChip status={run.status} size="sm">
-                  {run.statusLabel}
+                  {run.hold ? nodeStateText(run, ts) : run.statusLabel}
                 </NodeStatusChip>
               )}
             </div>

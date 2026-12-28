@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -15,10 +15,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logpath"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // Foreach items are read from the records the executor keeps beside the
@@ -279,6 +279,9 @@ func (a *API) foreachNodeByRef(ctx context.Context, ref ir.DAGRunRef, subRunID, 
 func (a *API) rootForeachNode(ctx context.Context, name, dagRunID, stepName string) (foreachStep, *api.Error, error) {
 	dagStatus, err := a.dagRunMgr.GetSavedStatus(ctx, ir.NewDAGRunRef(name, dagRunID))
 	if err != nil {
+		if !isDAGRunLookupNotFound(err) {
+			return foreachStep{}, nil, err
+		}
 		return foreachStep{}, &api.Error{
 			Code:    api.ErrorCodeNotFound,
 			Message: fmt.Sprintf("dag-run ID %s not found for DAG %s", dagRunID, name),
@@ -435,7 +438,7 @@ func foreachItemBucket(status ir.NodeStatus) api.ForeachItemStatusFilter {
 		return api.ForeachItemStatusFilterAborted
 	case ir.NodeRunning, ir.NodeRetrying:
 		return api.ForeachItemStatusFilterRunning
-	case ir.NodeNotStarted, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeWaiting, ir.NodeRejected:
+	case ir.NodeNotStarted, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeWaiting, ir.NodeOnHold, ir.NodeRejected:
 		return api.ForeachItemStatusFilterNotStarted
 	}
 	return api.ForeachItemStatusFilterNotStarted
@@ -463,7 +466,7 @@ func foreachItemRank(status api.NodeStatus) int {
 		return 0
 	case ir.NodeRunning, ir.NodeRetrying:
 		return 1
-	case ir.NodeNotStarted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeWaiting, ir.NodeRejected:
+	case ir.NodeNotStarted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeWaiting, ir.NodeOnHold, ir.NodeRejected:
 		return 2
 	}
 	return 2

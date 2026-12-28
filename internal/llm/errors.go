@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package llm
@@ -186,7 +186,7 @@ func IsRetryable(err error) bool {
 	}
 
 	// Check for known retryable sentinel errors
-	if errors.Is(err, ErrRateLimited) || errors.Is(err, ErrServerError) || errors.Is(err, ErrTimeout) {
+	if errors.Is(err, ErrRateLimited) || errors.Is(err, ErrServerError) || errors.Is(err, ErrTimeout) || errors.Is(err, ErrStreamClosed) {
 		return true
 	}
 

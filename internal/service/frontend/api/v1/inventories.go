@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -14,11 +14,11 @@ import (
 	"slices"
 	"strings"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/pagination"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
 )
 
 func inventoryStoreUnavailable() *Error {
@@ -198,7 +198,7 @@ func (a *API) ImportInventories(ctx context.Context, request api.ImportInventori
 	if a.inventoryStore == nil {
 		return nil, inventoryStoreUnavailable()
 	}
-	if err := a.requireDeveloperOrAbove(ctx); err != nil {
+	if err := a.requireDeveloperInScope(ctx); err != nil {
 		return nil, err
 	}
 	if request.Body == nil {

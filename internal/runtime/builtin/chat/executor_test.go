@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package chat
@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agenttools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -158,6 +158,62 @@ func TestExecutor_PushBackExecutionMessagesUsePreviousConversationAndFeedback(t 
 	assert.Contains(t, messages[3].Content, "iteration 2")
 	assert.Contains(t, messages[3].Content, "FEEDBACK: revise with more detail")
 	assert.NotContains(t, messages[3].Content, "original YAML prompt should not repeat")
+}
+
+// A turn of a chat step answers a person's message, as written, after the
+// step's earlier messages, even after a push-back.
+func TestExecutor_ChatMessage(t *testing.T) {
+	t.Parallel()
+
+	executor := &Executor{
+		step: ir.Step{Chat: true},
+		messages: []ir.LLMMessage{
+			{Role: ir.LLMRoleSystem, Content: "Be brief."},
+			{Role: ir.LLMRoleUser, Content: "Propose a plan."},
+		},
+		contextMessages: []ir.LLMMessage{
+			{Role: ir.LLMRoleSystem, Content: "Be brief."},
+			{Role: ir.LLMRoleUser, Content: "Propose a plan."},
+			{Role: ir.LLMRoleAssistant, Content: "Plan A or plan B."},
+		},
+	}
+	executor.SetPushBackContext(map[string]string{"FEEDBACK": "shorter"}, 1)
+	executor.SetChatMessage(ir.ChatMessage{Content: "Take plan B, not ${HOME}.", By: "alice"})
+
+	messages, err := executor.executionMessages(context.Background())
+	require.NoError(t, err)
+	require.Len(t, messages, 4)
+	assert.Equal(t, "Plan A or plan B.", messages[2].Content)
+	assert.Equal(t, ir.LLMMessage{
+		Role:     ir.LLMRoleUser,
+		Content:  "Take plan B, not ${HOME}.",
+		Metadata: &ir.LLMMessageMetadata{SentBy: "alice"},
+	}, messages[3])
+}
+
+// A push-back of a chat step's approval gate sends its prompt again with the
+// feedback, after its earlier messages.
+func TestExecutor_ChatPushBack(t *testing.T) {
+	t.Parallel()
+
+	executor := &Executor{
+		step: ir.Step{Chat: true},
+		messages: []ir.LLMMessage{
+			{Role: ir.LLMRoleUser, Content: "Propose a plan."},
+		},
+		contextMessages: []ir.LLMMessage{
+			{Role: ir.LLMRoleUser, Content: "Propose a plan."},
+			{Role: ir.LLMRoleAssistant, Content: "Plan A."},
+		},
+	}
+	executor.SetPushBackContext(map[string]string{"FEEDBACK": "cheaper"}, 1)
+
+	messages, err := executor.executionMessages(context.Background())
+	require.NoError(t, err)
+	require.Len(t, messages, 4)
+	assert.Equal(t, "Plan A.", messages[1].Content)
+	assert.Equal(t, "Propose a plan.", messages[2].Content)
+	assert.Contains(t, messages[3].Content, "FEEDBACK: cheaper")
 }
 
 func TestExecutor_GetMessages(t *testing.T) {
@@ -1042,6 +1098,27 @@ func TestEmptyToolAnswer(t *testing.T) {
 	assert.Equal(t, "tool loop done\n", stdout.String())
 	require.Len(t, conv.messages, 2)
 	assert.Equal(t, "tool loop done", conv.messages[1].Content)
+}
+
+// The tool message that an attempt adds to the conversation fits the result
+// limit of the step, the "Error: " prefix of a failed call included.
+func TestToolExecutorTakesTheStepResultLimit(t *testing.T) {
+	t.Parallel()
+
+	limit := 40
+	executor := &Executor{toolRegistry: agenttools.NewRegistryOfNames(nil)}
+	executor.toolExecutor = executor.newToolExecutor(context.Background(), "", &ir.LLMConfig{ToolResultMaxBytes: &limit})
+	conv := newConversation(nil)
+	executor.processToolCalls(context.Background(), conv, &llmpkg.ChatResponse{
+		ToolCalls: []llmpkg.ToolCall{
+			{ID: "call-1", Type: "function", Function: llmpkg.ToolCallFunction{Name: strings.Repeat("x", 200)}},
+		},
+	})
+	require.Len(t, conv.messages, 2)
+	content := conv.messages[1].Content
+	assert.LessOrEqual(t, len(content), limit)
+	assert.True(t, strings.HasPrefix(content, "Error: "), content)
+	assert.Contains(t, content, "[truncated")
 }
 
 func TestEmptyToolCallIsValid(t *testing.T) {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -7,6 +7,11 @@ import (
 	"fmt"
 	"strings"
 )
+
+// RestartRecentRuns is how many of the newest runs of a DAG with a restart
+// policy are searched for the run that ended last, which its next run
+// follows.
+const RestartRecentRuns = 10
 
 // RestartPolicy controls whether the scheduler keeps a run of a DAG alive by
 // starting a new run when the previous one ends. The zero value is

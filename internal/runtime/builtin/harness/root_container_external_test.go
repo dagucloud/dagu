@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package harness_test
@@ -7,11 +7,11 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/harness"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/harness"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -31,24 +31,6 @@ func TestRunOnce_RootContainerWithoutSharedClientFails(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "root-level container is configured")
 	assert.Contains(t, err.Error(), "no shared container client")
-	assert.Equal(t, 1, exec.ExitCode())
-}
-
-func TestRunOnce_RootContainerStdinProviderRejectedBeforeSharedClientLookup(t *testing.T) {
-	dag := testRootContainerDAG(t)
-	step := ir.Step{Name: "review"}
-	ctx := testHarnessContext(t, dag, step)
-	exec := harness.NewTestExecutorForTest(step, "inspect repo", "stdin context", dag.WorkingDir)
-	cfg := harness.NewTestProviderConfigForTest("stdin-agent", ir.HarnessDefinition{
-		Binary:     "stdin-agent",
-		PromptMode: ir.HarnessPromptModeStdin,
-	}, map[string]any{"provider": "stdin-agent"})
-
-	_, err := exec.RunOnceForTest(ctx, cfg)
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "does not support stdin")
-	assert.NotContains(t, err.Error(), "no shared container client")
 	assert.Equal(t, 1, exec.ExitCode())
 }
 

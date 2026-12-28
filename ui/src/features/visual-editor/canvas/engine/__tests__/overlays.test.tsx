@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -295,6 +295,9 @@ describe('MiniMap', () => {
     return element;
   }
 
+  // A pen or a touch: the overview follows the pointer of the press.
+  const POINTER_ID = 1;
+
   function pointer(
     target: Element,
     type: 'pointerdown' | 'pointermove' | 'pointerup',
@@ -303,12 +306,13 @@ describe('MiniMap', () => {
   ) {
     act(() => {
       target.dispatchEvent(
-        new MouseEvent(type, {
+        new PointerEvent(type, {
           bubbles: true,
           cancelable: true,
           clientX: x,
           clientY: y,
           button: 0,
+          pointerId: POINTER_ID,
         })
       );
     });
@@ -661,6 +665,33 @@ describe('MiniMap', () => {
       expect(viewport).toEqual(dragged);
     });
 
+    // Chrome on Linux can give the moves of a mouse drag another pointer ID
+    // than its press: the overview follows the mouse events across the page.
+    it('follows a mouse drag outside the overview', () => {
+      renderOverlays();
+      moveView({ x: -200, y: 0, zoom: 1 });
+      act(() => {
+        fireEvent.pointerDown(minimap(), {
+          pointerType: 'mouse',
+          pointerId: 1,
+          button: 0,
+          clientX: 100,
+          clientY: 75,
+        });
+      });
+      const start = viewport;
+      act(() => {
+        fireEvent.mouseMove(document.body, { clientX: 20, clientY: 75 });
+      });
+      expect(viewport.x).toBeGreaterThan(start.x);
+      const dragged = viewport;
+      act(() => {
+        fireEvent.mouseUp(document.body, { button: 0, clientX: 20 });
+        fireEvent.mouseMove(document.body, { clientX: 180, clientY: 75 });
+      });
+      expect(viewport).toEqual(dragged);
+    });
+
     // The overview keeps its scale and place while a drag moves the view: a
     // point of the overview is one point of the graph for the whole drag, so
     // that the view follows the pointer and comes back with it.
@@ -683,7 +714,7 @@ describe('MiniMap', () => {
         renderOverlays();
         moveView({ x: -200, y: 0, zoom: 1 });
         pointer(minimap(), 'pointerdown', 100, 75);
-        fireEvent[type](minimap());
+        fireEvent[type](minimap(), { pointerId: POINTER_ID });
         const stopped = viewport;
         pointer(minimap(), 'pointermove', 180, 75);
         expect(viewport).toEqual(stopped);

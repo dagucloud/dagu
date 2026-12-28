@@ -1,10 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import React from 'react';
 import { components, DAGRunConditionStatus, Status } from '@/api/v1/schema';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import {
   humanizeIdentifier,
   runtimeConditionLabel,
@@ -17,12 +18,18 @@ import { RunStatusChip } from '@/features/dag-runs/components/common/RunStatusCh
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
+import { getQueueSelectionKey } from '../hooks/useQueueSelection';
+import { otherNamespace } from '../lib/otherNamespace';
+import RunNamespaceLabel from './RunNamespaceLabel';
 
 type QueueDAGRun = components['schemas']['DAGRunSummary'];
 
 interface QueueRunsTableProps {
   items: QueueDAGRun[];
-  /** Gets the event, whose Ctrl or Cmd key asks for a new tab. */
+  /**
+   * Gets the event, whose Ctrl or Cmd key asks for a new tab. A run of
+   * another namespace does not open here.
+   */
   onDAGRunClick: (
     dagRun: QueueDAGRun,
     event?: { ctrlKey?: boolean; metaKey?: boolean }
@@ -93,6 +100,7 @@ function QueueRunsTable({
   const { ts } = useI18n();
   const config = useConfig();
   const isShown = usePeekShown();
+  const pageNamespace = useRequestNamespace();
 
   const formatDateTime = React.useCallback(
     (datetime: string | undefined): string => {
@@ -147,7 +155,11 @@ function QueueRunsTable({
         <tbody className="divide-y divide-border/50">
           {items.map((dagRun) => {
             const selected = selectable && Boolean(isSelected?.(dagRun));
-            const shown = isShown({ dag: dagRun.name, run: dagRun.dagRunId });
+            // The run pages read the page's namespace only, so a run of
+            // another namespace does not open, and its row says why.
+            const namespace = otherNamespace(dagRun, pageNamespace);
+            const shown =
+              !namespace && isShown({ dag: dagRun.name, run: dagRun.dagRunId });
             const queuedConditionSummary =
               dagRun.status === Status.Queued
                 ? getQueuedConditionSummary(dagRun.conditions)
@@ -155,19 +167,37 @@ function QueueRunsTable({
 
             return (
               <tr
-                key={dagRun.dagRunId}
-                onClick={(event) => onDAGRunClick(dagRun, event)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    onDAGRunClick(dagRun, event);
-                  }
-                }}
-                role="button"
-                tabIndex={0}
+                key={getQueueSelectionKey(dagRun)}
+                onClick={
+                  namespace
+                    ? undefined
+                    : (event) => onDAGRunClick(dagRun, event)
+                }
+                onKeyDown={
+                  namespace
+                    ? undefined
+                    : (event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          onDAGRunClick(dagRun, event);
+                        }
+                      }
+                }
+                role={namespace ? undefined : 'button'}
+                tabIndex={namespace ? undefined : 0}
+                title={
+                  namespace
+                    ? ts('This run belongs to namespace {namespace}', {
+                        namespace,
+                      })
+                    : undefined
+                }
                 data-peek-shown={shown || undefined}
                 className={cn(
-                  'cursor-pointer transition-colors focus:bg-muted/50 focus:outline-none hover:bg-muted/30',
+                  'transition-colors focus:bg-muted/50 focus:outline-none',
+                  namespace
+                    ? 'cursor-not-allowed'
+                    : 'cursor-pointer hover:bg-muted/30',
                   selected && 'bg-muted/20',
                   shown && PEEK_SHOWN_ROW
                 )}
@@ -193,6 +223,7 @@ function QueueRunsTable({
                 )}
                 <td className="py-1.5 px-2 text-xs font-medium">
                   {dagRun.name}
+                  <RunNamespaceLabel dagRun={dagRun} />
                   {dagRun.backfillId && (
                     <span
                       className="ml-1.5 rounded border px-1 py-px text-[10px] font-normal text-muted-foreground"
@@ -205,7 +236,7 @@ function QueueRunsTable({
                 <td className="py-1.5 px-2">
                   <RunStatusChip
                     name={dagRun.name}
-                    dagRunId={dagRun.dagRunId}
+                    dagRunId={namespace ? undefined : dagRun.dagRunId}
                     status={dagRun.status}
                     size="xs"
                   >

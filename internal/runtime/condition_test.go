@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime_test
@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/stretchr/testify/require"
 )
 
@@ -654,6 +655,41 @@ func TestEvalConditions_CommandFormExpandsHomeRelativeScopeVars(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// The shell reads a plain variable of a command check from its environment, so
+// shell syntax in the value is data and never runs.
+func TestEvalConditions_CommandDoesNotExecuteVariableValues(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("uses POSIX command snippets")
+	}
+
+	marker := filepath.Join(t.TempDir(), "ran")
+	payload := fmt.Sprintf("a\" b; touch %[1]s; $(touch %[1]s) `touch %[1]s`", marker)
+
+	for _, source := range []cmnvalue.EnvSource{
+		cmnvalue.EnvSourceParam,
+		cmnvalue.EnvSourceStepEnv,
+		cmnvalue.EnvSourceOutput,
+		cmnvalue.EnvSourceSecret,
+	} {
+		t.Run(string(source), func(t *testing.T) {
+			ctx := newTestContext()
+			env := runtime.GetEnv(ctx)
+			env.Scope = env.Scope.WithEntry("PAYLOAD", payload, source)
+			ctx = runtime.WithEnv(ctx, env)
+
+			for _, command := range []string{
+				`test "$PAYLOAD" = '` + payload + `'`,
+				`test "${PAYLOAD}" = '` + payload + `'`,
+				"echo $PAYLOAD",
+				"echo ${PAYLOAD}",
+			} {
+				require.NoError(t, evalConditions(ctx, []string{"sh"}, []*ir.Condition{{Condition: command}}), command)
+				require.NoFileExists(t, marker, command)
+			}
+		})
+	}
+}
+
 // A command check interrupted by workflow abort or timeout is an evaluation
 // error, not a not-met condition, so the owning DAG or step follows the abort
 // or timeout outcome instead of skipping.
@@ -685,7 +721,7 @@ func TestEvalConditions_CommandCheckInterrupted(t *testing.T) {
 
 	t.Run("DirectCanceledMidCommand", func(t *testing.T) {
 		script := filepath.Join(t.TempDir(), "sleep.sh")
-		require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nsleep 30\n"), 0o755))
+		writeExecutable(t, script, "#!/bin/sh\nsleep 30\n")
 
 		ctx, cancel := context.WithCancel(newTestContext())
 		go func() {
@@ -771,4 +807,38 @@ func TestEvalConditionsExpectedAnyNotMetMessage(t *testing.T) {
 	require.Contains(t, err.Error(), `"num:>=${env.SECRET_THRESHOLD}"`)
 	require.Contains(t, err.Error(), `"done"`)
 	require.NotContains(t, err.Error(), "0.8")
+}
+
+func TestEvalConditions_ValueMatchEvalDoesNotExecuteVariableCommands(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("uses POSIX command snippets")
+	}
+
+	dir := t.TempDir()
+	backtickMarker := filepath.Join(dir, "dagu-eval-backtick")
+	subshellMarker := filepath.Join(dir, "dagu-eval-subshell")
+
+	ctx := newTestContext()
+	env := runtime.GetEnv(ctx)
+	env.Scope = env.Scope.
+		WithEntry("WEBHOOK_PAYLOAD", fmt.Sprintf("`touch %q`", backtickMarker), cmnvalue.EnvSourceDAGEnv).
+		WithEntry("SUBSHELL_PAYLOAD", fmt.Sprintf("$(touch %q)", subshellMarker), cmnvalue.EnvSourceDAGEnv)
+	ctx = runtime.WithEnv(ctx, env)
+
+	rawCases := []string{
+		"$WEBHOOK_PAYLOAD",
+		"${SUBSHELL_PAYLOAD}",
+		"`printf '%s' \"$WEBHOOK_PAYLOAD\"`",
+		`$(printf '%s' "$SUBSHELL_PAYLOAD")`,
+		"`printf '%s' \"${SUBSHELL_PAYLOAD}\"`",
+	}
+	for _, raw := range rawCases {
+		err := evalConditions(ctx, []string{"sh"}, []*ir.Condition{{
+			Eval:     raw,
+			Expected: "ok",
+		}})
+		require.ErrorIs(t, err, runtime.ErrConditionNotMet)
+	}
+	require.NoFileExists(t, backtickMarker)
+	require.NoFileExists(t, subshellMarker)
 }

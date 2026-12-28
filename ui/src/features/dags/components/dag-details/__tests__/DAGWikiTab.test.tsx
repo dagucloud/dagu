@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
@@ -14,7 +14,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => false,
+  useCanWrite: () => false,
 }));
 
 vi.mock('@/hooks/api', () => ({

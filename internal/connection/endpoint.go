@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connection
@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -78,15 +79,44 @@ func validateEndpointURL(raw string) error {
 	return errors.New("it must be HTTPS, or plain HTTP to a loopback address")
 }
 
+// validateCallbackURI reports whether raw is a localhost callback that the
+// server can listen at: plain HTTP to a loopback address, without
+// credentials, a query, or a fragment.
+func validateCallbackURI(raw string) error {
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil:
+		return errors.New("it is not a URL")
+	case u.Scheme == "https":
+		return errors.New("HTTPS callbacks are not supported")
+	case u.Scheme != "http" || !isLoopback(u.Hostname()):
+		return errors.New("it must be plain HTTP to a loopback address")
+	case u.User != nil || u.RawQuery != "" || u.Fragment != "":
+		return errors.New("it must have no credentials, query, or fragment")
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return errors.New("its port is not valid")
+		}
+	}
+	return nil
+}
+
 func holdsSecretParam(query url.Values) bool {
 	for name := range query {
-		key := paramKey(name)
-		if slices.Contains(secretParams, key) ||
-			slices.ContainsFunc(secretSuffixes, func(s string) bool { return strings.HasSuffix(key, s) }) {
+		if secretParamName(name) {
 			return true
 		}
 	}
 	return false
+}
+
+// secretParamName reports whether a parameter called name holds a
+// credential.
+func secretParamName(name string) bool {
+	key := paramKey(name)
+	return slices.Contains(secretParams, key) ||
+		slices.ContainsFunc(secretSuffixes, func(s string) bool { return strings.HasSuffix(key, s) })
 }
 
 // paramKey returns name lowercased and without separators, so spellings
@@ -114,6 +144,14 @@ func CanonicalResource(raw string) (string, error) {
 	if !strings.EqualFold(u.Scheme, "https") {
 		return "", invalidf("MCP server URL: it must be HTTPS, since a token is sent only over HTTPS")
 	}
+	canonicalizeHTTPS(u)
+	return u.String(), nil
+}
+
+// canonicalizeHTTPS puts u, an HTTPS URL, in the canonical form of an MCP
+// server's URL: its scheme and host in lower case, without the default
+// port or a path of only "/".
+func canonicalizeHTTPS(u *url.URL) {
 	u.Scheme = "https"
 	host := strings.ToLower(u.Hostname())
 	if strings.Contains(host, ":") {
@@ -126,7 +164,6 @@ func CanonicalResource(raw string) (string, error) {
 	if u.Path == "/" {
 		u.Path, u.RawPath = "", ""
 	}
-	return u.String(), nil
 }
 
 // isLoopback reports whether host is localhost or a loopback IP literal.

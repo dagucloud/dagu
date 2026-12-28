@@ -1,0 +1,11 @@
+secrets:
+  - name: MY_SECRET
+    provider: env
+    key: SOURCE_SECRET_VALUE
+steps:
+  - id: selected
+    run: echo "value is ${MY_SECRET.password}"
+    output: SELECTED
+  - id: passed_on
+    depends: selected
+    run: echo "got ${SELECTED} for ${MY_SECRET.name}"

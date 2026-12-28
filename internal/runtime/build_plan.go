@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime
@@ -7,13 +7,14 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 
-	"github.com/dagucloud/dagu/v2/internal/build"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/build"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 func prepareBuildPlan(ctx context.Context, plan *Plan) error {
@@ -32,6 +33,11 @@ func prepareBuildPlan(ctx context.Context, plan *Plan) error {
 
 	for _, node := range plan.Nodes() {
 		step := node.Step()
+		// Step copies share their declaration slices with the node and with
+		// status snapshots read concurrently, so resolve paths into new slices
+		// and publish them through SetStep.
+		step.Inputs = slices.Clone(step.Inputs)
+		step.Outputs = slices.Clone(step.Outputs)
 		env, err := NewPlanEnvForNodeWithError(ctx, node, plan)
 		if err != nil {
 			return err

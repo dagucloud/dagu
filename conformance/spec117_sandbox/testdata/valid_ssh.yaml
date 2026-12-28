@@ -1,0 +1,8 @@
+ssh: { user: deploy, host: example.com, password: secret }
+sandbox: { image: node:22 }
+steps:
+  - id: remote
+    run: ls
+  - id: fix
+    action: harness.run
+    with: { provider: codex, prompt: Fix the failing tests. }

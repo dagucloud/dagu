@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package backoff
@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -97,7 +97,7 @@ func TestRetry(t *testing.T) {
 
 		assert.Equal(t, context.Canceled, err)
 		assert.Equal(t, 1, attempts)
-		assert.Less(t, elapsed, 200*time.Millisecond)
+		assert.Less(t, elapsed, policy.interval/2)
 	})
 
 	t.Run("RetriesExhausted", func(t *testing.T) {

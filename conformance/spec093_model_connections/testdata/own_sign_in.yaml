@@ -1,0 +1,20 @@
+# The run's working directory is the project, where the test looks for the marker.
+working_dir: .
+env:
+  - MODEL_KEY: sk-ant-dummy
+steps:
+  - name: first
+    run: echo executed > executed.txt
+  - name: summarize
+    action: chat.completion
+    with:
+      provider: anthropic
+      base_url: ${PROVIDER_URL}
+      api_key_name: MODEL_KEY
+      model: claude-sonnet-4-6
+      prompt: Summarize the release notes.
+  - name: review
+    action: harness.run
+    with:
+      provider: claude
+      prompt: Review the change.

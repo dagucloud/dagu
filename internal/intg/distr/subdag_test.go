@@ -1,21 +1,24 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package distr_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/test"
-	"github.com/dagucloud/dagu/v2/internal/test/intgharness"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/test/intgharness"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -661,7 +664,16 @@ func TestSubDAG_DispatchedParentDefersSourceLessNamedChildDependencies(t *testin
 		childContent    = "dependency packaged by the coordinator"
 	)
 
-	f := newTestFixture(t, `
+	for name, childHeader := range map[string]string{
+		"NameOfFile": "name: nested-dependency-child\n",
+		// The run keeps the text of the call as its name, by which the
+		// coordinator finds the file.
+		"OwnName": "name: own-name\nworker_selector:\n  layer: parent\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			parallelUnlessWindows(t)
+
+			f := newTestFixture(t, `
 name: nested-dependency-root
 worker_selector:
   layer: root
@@ -671,9 +683,9 @@ steps:
     with:
       dag: nested-dependency-parent
 `, withWorkerCount(0), withLogPersistence())
-	defer f.cleanup()
+			defer f.cleanup()
 
-	f.coord.CreateDAGFile(t, f.coord.Config.Paths.DAGsDir, "nested-dependency-parent", []byte(`
+			f.coord.CreateDAGFile(t, f.coord.Config.Paths.DAGsDir, "nested-dependency-parent", []byte(`
 name: nested-dependency-parent
 worker_selector:
   layer: parent
@@ -683,8 +695,7 @@ steps:
     with:
       dag: nested-dependency-child
 `))
-	f.coord.CreateDAGFile(t, f.coord.Config.Paths.DAGsDir, "nested-dependency-child", []byte(`
-name: nested-dependency-child
+			f.coord.CreateDAGFile(t, f.coord.Config.Paths.DAGsDir, "nested-dependency-child", []byte(childHeader+`
 steps:
   - id: read_dependency
     dependencies:
@@ -694,30 +705,33 @@ steps:
       path: `+childDependency+`
     output: CONTENT
 `))
-	require.NoError(t, os.WriteFile(filepath.Join(f.coord.Config.Paths.DAGsDir, childDependency), []byte(childContent), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(f.coord.Config.Paths.DAGsDir, childDependency), []byte(childContent), 0o600))
 
-	f.workers = append(f.workers,
-		f.setupWorkerMode("root-worker", map[string]string{"layer": "root"}, "", true, nil),
-		f.setupWorkerMode("parent-worker", map[string]string{"layer": "parent"}, "", true, nil),
-	)
+			f.workers = append(f.workers,
+				f.setupWorkerMode("root-worker", map[string]string{"layer": "root"}, "", true, nil),
+				f.setupWorkerMode("parent-worker", map[string]string{"layer": "parent"}, "", true, nil),
+			)
 
-	require.NoError(t, f.enqueue())
-	f.waitForQueued()
-	f.startScheduler(30 * time.Second)
+			require.NoError(t, f.enqueue())
+			f.waitForQueued()
+			f.startScheduler(30 * time.Second)
 
-	rootStatus := f.waitForStatus(ir.Succeeded, executionStatusTimeout())
-	rootCall := requireNodeByID(t, rootStatus, "call_parent")
-	require.Len(t, rootCall.SubRuns, 1)
+			rootStatus := f.waitForStatus(ir.Succeeded, executionStatusTimeout())
+			rootCall := requireNodeByID(t, rootStatus, "call_parent")
+			require.Len(t, rootCall.SubRuns, 1)
 
-	rootRef := ir.NewDAGRunRef(rootStatus.Name, rootStatus.DAGRunID)
-	parentStatus := readDistributedSubAttemptStatus(t, f, rootRef, rootCall.SubRuns[0].DAGRunID)
-	parentCall := requireNodeByID(t, *parentStatus, "call_child")
-	require.Len(t, parentCall.SubRuns, 1)
+			rootRef := ir.NewDAGRunRef(rootStatus.Name, rootStatus.DAGRunID)
+			parentStatus := readDistributedSubAttemptStatus(t, f, rootRef, rootCall.SubRuns[0].DAGRunID)
+			parentCall := requireNodeByID(t, *parentStatus, "call_child")
+			require.Len(t, parentCall.SubRuns, 1)
 
-	childStatus := readDistributedSubAttemptStatus(t, f, rootRef, parentCall.SubRuns[0].DAGRunID)
-	require.Equal(t, ir.Succeeded, childStatus.Status)
-	require.Equal(t, ir.NewDAGRunRef(parentStatus.Name, parentStatus.DAGRunID), childStatus.Parent)
-	require.Equal(t, childContent, nodeOutputValue(t, requireNodeByID(t, *childStatus, "read_dependency"), "CONTENT"))
+			childStatus := readDistributedSubAttemptStatus(t, f, rootRef, parentCall.SubRuns[0].DAGRunID)
+			require.Equal(t, ir.Succeeded, childStatus.Status)
+			require.Equal(t, "nested-dependency-child", childStatus.Name)
+			require.Equal(t, ir.NewDAGRunRef(parentStatus.Name, parentStatus.DAGRunID), childStatus.Parent)
+			require.Equal(t, childContent, nodeOutputValue(t, requireNodeByID(t, *childStatus, "read_dependency"), "CONTENT"))
+		})
+	}
 }
 
 func TestSubDAG_InSameFile(t *testing.T) {
@@ -791,6 +805,63 @@ steps:
 		require.Equal(t, ir.Succeeded, status.Status)
 		f.assertAllNodesSucceeded(status)
 	})
+}
+
+// The results that a child's DAG declares reach the parent and the outputs that
+// the coordinator records of the child, whether the child runs in the process of
+// its parent on a worker, which leaves the coordinator no definition of its DAG, or
+// is dispatched to a worker of its own.
+func TestSubDAG_ResultsOnWorker(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	for name, childSelector := range map[string]string{
+		"InParentProcess": "",
+		"Dispatched":      "worker_selector:\n  type: test-worker\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestFixture(t, `
+worker_selector:
+  type: test-worker
+steps:
+  - id: child
+    action: dag.run
+    with:
+      dag: counted
+  - id: use
+    depends: child
+    run: echo '${child.outputs.total}'
+    output: SEEN
+
+---
+name: counted
+`+childSelector+`outputs:
+  total: ${count.outputs.orders}
+steps:
+  - id: count
+    run: printf 'orders=12\n' >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: orders
+`, withLabels(map[string]string{"type": "test-worker"}), withWorkerCount(2))
+			defer f.cleanup()
+
+			require.NoError(t, f.start())
+			f.startScheduler(30 * time.Second)
+			status := f.waitForStatus(ir.Succeeded, 30*time.Second)
+
+			use := requireNodeByID(t, status, "use")
+			require.NotNil(t, use.OutputValue)
+			require.Equal(t, "12", *use.OutputValue)
+
+			child := requireNodeByID(t, status, "child")
+			require.Len(t, child.SubRuns, 1)
+			attempt, err := f.coord.DAGRunRepository.FindSubAttempt(f.coord.Context, status.DAGRun(), child.SubRuns[0].DAGRunID)
+			require.NoError(t, err)
+			outputs, err := attempt.ReadOutputs(f.coord.Context)
+			require.NoError(t, err)
+			require.NotNil(t, outputs)
+			require.Equal(t, map[string]string{"total": "12"}, outputs.Outputs)
+		})
+	}
 }
 
 func TestSubDAG_PassEnvDistributed(t *testing.T) {
@@ -1049,6 +1120,240 @@ steps:
 				require.Equal(t, ir.Succeeded, current.Status)
 			}
 			require.Equal(t, "ref-leaf-prod", current.Name)
+		})
+	}
+}
+
+// A child file runs in its parent's process on a worker without the DAG files,
+// however the parent spells it. The run goes by the text of the call.
+func TestSubDAG_ChildNameOnIsolatedWorker(t *testing.T) {
+	t.Parallel()
+
+	const steps = "steps:\n  - id: note\n    action: log.write\n    with: {message: child ran}\n"
+	for name, tt := range map[string]struct {
+		dag  string
+		file string
+		yaml string
+		want string
+	}{
+		"OwnName":   {dag: "child-file", file: "child-file", yaml: "name: own-name\n" + steps, want: "child-file"},
+		"Extension": {dag: "child-file.yaml", file: "child-file", yaml: steps, want: "child-file.yaml"},
+		// A path is no DAG name, so the file names the run.
+		"Directory":        {dag: "team/child-file", file: "team/child-file", yaml: steps, want: "child-file"},
+		"DirectoryOwnName": {dag: "team/child-file", file: "team/child-file", yaml: "name: own-name\n" + steps, want: "own-name"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newTestFixture(t, fmt.Sprintf(`
+worker_selector:
+  test: "true"
+steps:
+  - id: call_child
+    action: dag.run
+    with:
+      dag: %s
+`, tt.dag), withIsolatedWorker())
+			dagsDir := f.coord.Config.Paths.DAGsDir
+			require.NoError(t, os.MkdirAll(filepath.Join(dagsDir, filepath.Dir(tt.file)), 0o750))
+			f.coord.CreateDAGFile(t, dagsDir, tt.file, []byte(tt.yaml))
+
+			_, err := f.dispatchDirect()
+			require.NoError(t, err)
+			status := f.waitForStatusIn([]ir.Status{ir.Succeeded, ir.Failed}, executionStatusTimeout())
+			require.Equal(t, ir.Succeeded, status.Status, status.Error)
+
+			call := requireNodeByID(t, status, "call_child")
+			require.Len(t, call.SubRuns, 1)
+			child := readDistributedSubAttemptStatus(t, f, ir.NewDAGRunRef(status.Name, status.DAGRunID), call.SubRuns[0].DAGRunID)
+			require.Equal(t, ir.Succeeded, child.Status)
+			require.Equal(t, tt.want, child.Name)
+		})
+	}
+}
+
+// A call step that retries runs its child again while the parent goes on in the
+// same attempt. Each execution of the child, and of a child of that child, is
+// an attempt of its own on the coordinator, which goes on from the failed step
+// and leaves the logs of the one before it.
+func TestSubDAG_RetriedInRunningParent(t *testing.T) {
+	parallelUnlessWindows(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("the steps are POSIX shell scripts")
+	}
+
+	dir := t.TempDir()
+	f := newTestFixture(t, fmt.Sprintf(`
+worker_selector:
+  test: "true"
+steps:
+  - id: call
+    action: dag.run
+    with:
+      dag: child
+    retry_policy:
+      limit: 1
+      interval_sec: 1
+---
+name: child
+steps:
+  - id: build
+    run: echo run >> %[2]q; echo "build $(grep -c run %[2]q)"
+  - id: nested
+    depends: build
+    action: dag.run
+    with:
+      dag: grandchild
+---
+name: grandchild
+steps:
+  - id: deploy
+    run: |
+      echo run >> %[1]q
+      echo "deploy $(grep -c run %[1]q)"
+      [ "$(grep -c run %[1]q)" -gt 1 ]
+`, filepath.Join(dir, "deploys"), filepath.Join(dir, "builds")), withIsolatedWorker(), withLogPersistence())
+
+	_, err := f.dispatchDirect()
+	require.NoError(t, err)
+	status := f.waitForStatusIn([]ir.Status{ir.Succeeded, ir.Failed}, executionStatusTimeout())
+	require.Equal(t, ir.Succeeded, status.Status, status.Error)
+
+	root := ir.NewDAGRunRef(status.Name, status.DAGRunID)
+	child := readDistributedSubAttemptStatus(t, f, root, requireNodeByID(t, status, "call").SubRuns[0].DAGRunID)
+	require.Equal(t, ir.Succeeded, child.Status)
+	require.Equal(t, "build 1\n", getLogContent(t, requireNodeByID(t, *child, "build").Stdout))
+	nested := readDistributedSubAttemptStatus(t, f, root, requireNodeByID(t, *child, "nested").SubRuns[0].DAGRunID)
+	require.Equal(t, ir.Succeeded, nested.Status)
+	require.Equal(t, "deploy 2\n", getLogContent(t, requireNodeByID(t, *nested, "deploy").Stdout))
+
+	var logs []string
+	for _, path := range findLogFiles(t, f.logDir(), status.Name, status.DAGRunID, "deploy", "stdout") {
+		logs = append(logs, getLogContent(t, path))
+	}
+	require.ElementsMatch(t, []string{"deploy 1\n", "deploy 2\n"}, logs)
+}
+
+// Two items of a foreach step that call one DAG with the same params each get
+// a child run of their own.
+func TestSubDAG_ForeachItemsCallSameDAG(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	f := newTestFixture(t, `
+steps:
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - id: call
+          action: dag.run
+          with:
+            dag: child
+      collect:
+        run: ${call.outputs.run}
+---
+name: child
+worker_selector:
+  type: test-worker
+steps:
+  - id: report
+    action: outputs.write
+    with:
+      values:
+        run: ${context.run.id}
+`, withLabels(map[string]string{"type": "test-worker"}))
+
+	f.dagWrapper.Agent().RunSuccess(t)
+	status, err := f.latestStatus()
+	require.NoError(t, err)
+
+	raw, err := os.ReadFile(requireNodeByID(t, status, "each").Stdout)
+	require.NoError(t, err)
+	var aggregate struct {
+		Outputs []struct {
+			Run string `json:"run"`
+		} `json:"outputs"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &aggregate))
+	require.Len(t, aggregate.Outputs, 2)
+	require.NotEmpty(t, aggregate.Outputs[0].Run)
+	require.NotEqual(t, aggregate.Outputs[0].Run, aggregate.Outputs[1].Run)
+}
+
+// A child run sees nothing of the foreach step that calls it but what pass_env
+// names, in the parent's process as on a worker.
+func TestSubDAG_ForeachScopeStaysOutOfChild(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	for name, tc := range map[string]struct{ selector, workerID string }{
+		"inProcess": {workerID: "local"},
+		"onWorker":  {selector: "worker_selector:\n  type: test-worker\n", workerID: "worker-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			parallelUnlessWindows(t)
+
+			f := newTestFixture(t, `
+steps:
+  - id: plan
+    run: echo hello
+    output: GREETING
+  - id: each
+    depends: [plan]
+    env:
+      - REGION: eu
+    foreach:
+      items: [a]
+      steps:
+        - id: call
+          action: dag.run
+          with:
+            dag: child
+        - id: call_with_region
+          action: dag.run
+          with:
+            dag: child
+          pass_env: [REGION]
+      collect:
+        call: ${call.outputs.run}
+        call_with_region: ${call_with_region.outputs.run}
+---
+name: child
+`+tc.selector+`
+steps:
+  - id: report
+    action: outputs.write
+    with:
+      values:
+        run: ${context.run.id}
+        region: ${REGION}
+        greeting: ${GREETING}
+        item: ${foreach.item}
+`, withLabels(map[string]string{"type": "test-worker"}))
+
+			f.dagWrapper.Agent().RunSuccess(t)
+			status, err := f.latestStatus()
+			require.NoError(t, err)
+			raw, err := os.ReadFile(requireNodeByID(t, status, "each").Stdout)
+			require.NoError(t, err)
+			var aggregate struct {
+				Outputs []map[string]string `json:"outputs"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &aggregate))
+			require.Len(t, aggregate.Outputs, 1)
+
+			for step, region := range map[string]string{"call": "${REGION}", "call_with_region": "eu"} {
+				runID := aggregate.Outputs[0][step]
+				attempt, err := f.coord.DAGRunRepository.FindSubAttempt(f.coord.Context, status.DAGRun(), runID)
+				require.NoError(t, err)
+				child, err := attempt.ReadStatus(f.coord.Context)
+				require.NoError(t, err)
+				assert.Equal(t, tc.workerID, child.WorkerID, step)
+				seen := requireNodeByID(t, *child, "report").OutputsValue
+				require.NotNil(t, seen)
+				assert.JSONEq(t, fmt.Sprintf(
+					`{"run": %q, "region": %q, "greeting": "${GREETING}", "item": "${foreach.item}"}`, runID, region,
+				), *seen, step)
+			}
 		})
 	}
 }

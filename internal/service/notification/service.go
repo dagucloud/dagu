@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package notification
@@ -19,7 +19,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/textproto"
 	"net/url"
 	"regexp"
 	"slices"
@@ -29,16 +28,17 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
-	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer"
+	"github.com/dagucloud/dagu/v3/internal/cmn/netutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	notificationmodel "github.com/dagucloud/dagu/v3/internal/notification"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/service/chatbridge"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 type Service struct {
@@ -54,9 +54,11 @@ type Service struct {
 	commandChannelsEnabled     bool
 	commandBaseEnv             []string
 	commandLogs                LogOpener
-	// projectsEnabled keeps a DAG's workspace label from choosing its
-	// route set.
-	projectsEnabled bool
+	// namespace names the namespace whose runs the service reports.
+	namespace string
+	// namespaceDisplayName returns the display name of namespace as it is
+	// now, or is nil.
+	namespaceDisplayName func() string
 	// connections hands out the notification connection, or nil.
 	connections broker.Connections
 }
@@ -125,12 +127,23 @@ func WithPublicURLResolver(resolver func() string) Option {
 	}
 }
 
-// WithProjectsEnabled resolves a run's notification routes in its project
-// alone while enabled: the workspace its DAG's label names adds no route
-// set.
-func WithProjectsEnabled(enabled bool) Option {
+// WithNamespace names the namespace whose runs the service reports. Links to a
+// run's page name it, so that they open there.
+func WithNamespace(name string) Option {
 	return func(s *Service) {
-		s.projectsEnabled = enabled
+		s.namespace = name
+	}
+}
+
+// WithNamespaceDisplayName sets how the service reads the display name of
+// the namespace that WithNamespace names, when it renders a notification. A
+// notification of a namespace other than the default one names that display
+// name in its title and its default text; the namespace.displayName template
+// value is it for every namespace. Without it, the display name is the
+// namespace's name.
+func WithNamespaceDisplayName(displayName func() string) Option {
+	return func(s *Service) {
+		s.namespaceDisplayName = displayName
 	}
 }
 
@@ -167,7 +180,7 @@ func New(store notificationmodel.Store, dagRepository *persis.DAGRepository, opt
 	svc := &Service{
 		store:                   store,
 		dagRepository:           dagRepository,
-		http:                    &http.Client{Timeout: 30 * time.Second},
+		http:                    &http.Client{Timeout: 30 * time.Second, Transport: newDeliveryTransport()},
 		logger:                  slog.Default(),
 		reusableChannelsEnabled: func() bool { return true },
 		publicURL:               func() string { return "" },
@@ -181,6 +194,17 @@ func New(store notificationmodel.Store, dagRepository *persis.DAGRepository, opt
 		opt(svc)
 	}
 	return svc
+}
+
+// newDeliveryTransport keeps deliveries off http.DefaultTransport, whose idle
+// connections other code in the process may close. Closing one can fail a
+// request whose response already arrived, and the retry then delivers the
+// event twice.
+func newDeliveryTransport() http.RoundTripper {
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		return base.Clone()
+	}
+	return http.DefaultTransport
 }
 
 func (s *Service) reusableChannelsAllowed() bool {
@@ -356,6 +380,19 @@ func (s *Service) DeleteChannel(ctx context.Context, channelID string) error {
 	if s.store == nil {
 		return notificationmodel.ErrChannelNotFound
 	}
+	if err := s.CheckChannelUnused(ctx, channelID); err != nil {
+		return err
+	}
+	return s.store.DeleteChannel(ctx, channelID)
+}
+
+// CheckChannelUnused returns an error wrapping ErrChannelInUse when a DAG's
+// notification settings or a route set of the service's store names the
+// channel.
+func (s *Service) CheckChannelUnused(ctx context.Context, channelID string) error {
+	if s.store == nil {
+		return nil
+	}
 	settings, err := s.listSettings(ctx)
 	if err != nil {
 		return err
@@ -378,7 +415,7 @@ func (s *Service) DeleteChannel(ctx context.Context, channelID string) error {
 			}
 		}
 	}
-	return s.store.DeleteChannel(ctx, channelID)
+	return nil
 }
 
 func (s *Service) Save(ctx context.Context, settings *notificationmodel.Settings, updatedBy string) (*notificationmodel.Settings, error) {
@@ -526,11 +563,6 @@ func (s *Service) NotificationDestinationsForEvent(event chatbridge.Notification
 	// A backfill run sends no notice, so a backfill does not notify once
 	// per slot; a run waiting for a person is still announced.
 	if event.Status.BackfillID != "" && event.Type != eventstore.TypeDAGRunWaiting {
-		return nil
-	}
-	// While projects are on, a workspace label is an ordinary label, so a
-	// malformed one stops nothing.
-	if _, state := eventWorkspace(event); state == workspace.WorkspaceLabelInvalid && !s.projectsEnabled {
 		return nil
 	}
 	ctx := context.Background()
@@ -801,8 +833,8 @@ func DenyCommandChannels() TestOption {
 
 // HideChannelErrors logs the error of each failed delivery, which can name
 // the destination's URL or the SMTP host, and reports the delivery by the
-// channel's or target's type and name instead. The report keeps the parts
-// of the cause that hold no secret, except while projects are on.
+// channel's or target's type and name instead, with no part of the cause,
+// since users see no channel's URL or the SMTP host.
 func HideChannelErrors() TestOption {
 	return func(o *testOptions) { o.hideChannelErrors = true }
 }
@@ -863,53 +895,7 @@ func (s *Service) hiddenTestError(dagName string, target resolvedTarget, provide
 	if name == "" {
 		name = target.ResultID
 	}
-	cause := ""
-	// While projects are on, users see no channel's URL or the SMTP host,
-	// so no part of the cause is kept.
-	if !s.projectsEnabled {
-		if c := safeDeliveryCause(err); c != "" {
-			cause = ": " + c
-		}
-	}
-	return fmt.Sprintf("delivery to %s %s %q failed%s; see the server log", provider, kind, name, cause)
-}
-
-// safeDeliveryCause describes err by its parts that hold no secret of the
-// destination: the status of a failed response; the operation, a URL
-// preview, and the cause of a failed request; the code of an SMTP reply; or
-// the whole of a safeError. It returns "" for other errors.
-func safeDeliveryCause(err error) string {
-	if status, ok := errors.AsType[httpStatusError](err); ok {
-		return fmt.Sprintf("notification endpoint returned HTTP %d", status.code)
-	}
-	if urlErr, ok := errors.AsType[*url.Error](err); ok {
-		return fmt.Sprintf("%s %q: %v", urlErr.Op, notificationmodel.PreviewSecret(urlErr.URL), urlErr.Err)
-	}
-	if safe, ok := errors.AsType[safeError](err); ok {
-		return safe.Error()
-	}
-	// The text of an SMTP reply is the server's own and can echo the AUTH
-	// payload, so only its code is kept.
-	if reply, ok := errors.AsType[*textproto.Error](err); ok {
-		return fmt.Sprintf("SMTP server replied %d", reply.Code)
-	}
-	return ""
-}
-
-// safeError marks an error whose message holds no secret of the
-// destination, so a hidden test error can keep it.
-type safeError struct {
-	err error
-}
-
-func (e safeError) Error() string { return e.err.Error() }
-
-func (e safeError) Unwrap() error { return e.err }
-
-// safeErrorf formats an error as fmt.Errorf does and marks it safeError.
-// Arguments must hold no secret.
-func safeErrorf(format string, args ...any) error {
-	return safeError{err: fmt.Errorf(format, args...)}
+	return fmt.Sprintf("delivery to %s %s %q failed; see the server log", provider, kind, name)
 }
 
 func (s *Service) testTargetsForDAGSettings(ctx context.Context, dagName, targetID string, eventType eventstore.EventType) ([]resolvedTarget, error) {
@@ -1376,32 +1362,15 @@ func (s *Service) routeSetDestinationsForEvent(
 	return destinations
 }
 
-func (s *Service) effectiveRouteSetForEvent(ctx context.Context, event chatbridge.NotificationEvent) *notificationmodel.RouteSet {
-	workspaceName, state := eventWorkspace(event)
-	if state == workspace.WorkspaceLabelInvalid && !s.projectsEnabled {
-		return nil
-	}
-	return s.effectiveRouteSet(ctx, workspaceName)
+// effectiveRouteSetForEvent returns the route set that serves the run of
+// event: its namespace's.
+func (s *Service) effectiveRouteSetForEvent(ctx context.Context, _ chatbridge.NotificationEvent) *notificationmodel.RouteSet {
+	return s.effectiveRouteSet(ctx)
 }
 
-// effectiveRouteSet returns the route set that serves workspaceName: its
-// own unless it inherits the global one. An empty name, or projects being
-// on, selects the global route set.
-func (s *Service) effectiveRouteSet(ctx context.Context, workspaceName string) *notificationmodel.RouteSet {
-	if workspaceName != "" && !s.projectsEnabled {
-		workspaceRouteSet, err := s.loadRouteSet(ctx, notificationmodel.RouteScopeWorkspace, workspaceName)
-		if err == nil {
-			if !workspaceRouteSet.InheritGlobal {
-				return workspaceRouteSet
-			}
-		} else if !errors.Is(err, notificationmodel.ErrRouteSetNotFound) {
-			s.logger.Warn("Failed to load workspace notification route set",
-				slog.String("workspace", workspaceName),
-				slog.String("error", err.Error()),
-			)
-			return nil
-		}
-	}
+// effectiveRouteSet returns the namespace's route set, which serves every run
+// of the namespace.
+func (s *Service) effectiveRouteSet(ctx context.Context) *notificationmodel.RouteSet {
 	globalRouteSet, err := s.loadRouteSet(ctx, notificationmodel.RouteScopeGlobal, "")
 	if err == nil {
 		return globalRouteSet
@@ -1504,21 +1473,22 @@ func (s *Service) sendEmail(ctx context.Context, target notificationmodel.Target
 		return err
 	}
 	if workspaceSettings == nil || workspaceSettings.SMTP == nil {
-		return safeErrorf("SMTP is not configured for notification email")
+		return errors.New("SMTP is not configured for notification email")
 	}
 	from := target.Email.From
 	if from == "" {
 		from = workspaceSettings.SMTP.From
 	}
 	if from == "" {
-		return safeErrorf("email sender is not configured")
+		return errors.New("email sender is not configured")
 	}
-	subject := emailSubjectForEvents(target.Email, events, s.publicURL())
+	links := s.runLinks()
+	subject := emailSubjectForEvents(target.Email, events, links)
 	attachments := []string{}
 	if target.Email.AttachLogs {
 		attachments = logAttachments(events)
 	}
-	body := emailBodyForEvents(target.Email.BodyTemplate, events, s.publicURL())
+	body := emailBodyForEvents(target.Email.BodyTemplate, events, links)
 	return s.sendSMTP(ctx, workspaceSettings.SMTP, func(client *mailer.Client) error {
 		return client.SendWithRecipients(ctx, from, target.Email.To, target.Email.Cc, target.Email.Bcc, subject, body, attachments)
 	})
@@ -1563,15 +1533,15 @@ func (s *Service) sendWebhook(ctx context.Context, target notificationmodel.Targ
 	if notificationmodel.IsSlackIncomingWebhookURL(target.Webhook.URL) {
 		return errors.New("slack incoming webhook URL is configured as generic webhook; use the slack provider")
 	}
-	if err := validateOutboundURL(ctx, target.Webhook.URL, target.Webhook.AllowInsecureHTTP, target.Webhook.AllowPrivateNetwork); err != nil {
+	if err := validateWebhookDestination(ctx, target.Webhook); err != nil {
 		return err
 	}
-	publicURL := s.publicURL()
+	links := s.runLinks()
 	if target.Webhook.BodyTemplate != "" {
-		return s.sendWebhookBodyTemplate(ctx, target, events, publicURL)
+		return s.sendWebhookBodyTemplate(ctx, target, events, links)
 	}
-	payload := webhookPayloadForEvents(events, publicURL)
-	payload["message"] = messageForEvents(target.Webhook.MessageTemplate, events, publicURL, nil)
+	payload := webhookPayloadForEvents(events, links)
+	payload["message"] = messageForEvents(target.Webhook.MessageTemplate, events, links, nil)
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -1587,7 +1557,7 @@ func (s *Service) sendWebhookBodyTemplate(
 	ctx context.Context,
 	target notificationmodel.Target,
 	events []chatbridge.NotificationEvent,
-	publicURL string,
+	links runLinks,
 ) error {
 	bodies := make([][]byte, 0, len(events))
 	for _, event := range events {
@@ -1595,10 +1565,10 @@ func (s *Service) sendWebhookBodyTemplate(
 			continue
 		}
 		single := []chatbridge.NotificationEvent{event}
-		message := messageForEvents(target.Webhook.MessageTemplate, single, publicURL, nil)
-		body := []byte(renderWebhookBodyTemplate(target.Webhook.BodyTemplate, event, message, publicURL))
+		message := messageForEvents(target.Webhook.MessageTemplate, single, links, nil)
+		body := []byte(renderWebhookBodyTemplate(target.Webhook.BodyTemplate, event, message, links))
 		if !json.Valid(body) {
-			return safeErrorf("webhook body template did not render valid JSON")
+			return errors.New("webhook body template did not render valid JSON")
 		}
 		bodies = append(bodies, body)
 	}
@@ -1618,9 +1588,7 @@ func (s *Service) postWebhookBody(ctx context.Context, target notificationmodel.
 			return err
 		}
 		req.Header.Set("Content-Type", "application/json")
-		for key, value := range target.Webhook.Headers {
-			req.Header.Set(key, value)
-		}
+		netutil.SetRequestHeaders(req, target.Webhook.Headers)
 		if target.Webhook.HMACSecret != "" {
 			req.Header.Set("X-Dagu-Signature", "sha256="+signWebhookBody(body, target.Webhook.HMACSecret))
 		}
@@ -1636,7 +1604,7 @@ func (s *Service) sendSlack(ctx context.Context, target notificationmodel.Target
 		return err
 	}
 	body, err := json.Marshal(map[string]string{
-		"text": slackTextForEvents(target.Slack.MessageTemplate, events, s.publicURL()),
+		"text": slackTextForEvents(target.Slack.MessageTemplate, events, s.runLinks()),
 	})
 	if err != nil {
 		return err
@@ -1656,7 +1624,7 @@ func (s *Service) sendTeams(ctx context.Context, target notificationmodel.Target
 	if err := validateOutboundURL(ctx, target.Teams.WebhookURL, false, false); err != nil {
 		return err
 	}
-	body, err := marshalTeamsPayload(teamsPayloadForEvents(target.Teams.MessageTemplate, events, s.publicURL()))
+	body, err := marshalTeamsPayload(teamsPayloadForEvents(target.Teams.MessageTemplate, events, s.runLinks()))
 	if err != nil {
 		return err
 	}
@@ -1680,11 +1648,11 @@ func teamsThrottleError(body string) error {
 
 func (s *Service) sendTelegram(ctx context.Context, target notificationmodel.Target, events []chatbridge.NotificationEvent) error {
 	if target.Telegram == nil || target.Telegram.BotToken == "" || target.Telegram.ChatID == "" {
-		return safeErrorf("telegram bot token or chat id is not configured")
+		return errors.New("telegram bot token or chat id is not configured")
 	}
 	payload := map[string]any{
 		"chat_id": target.Telegram.ChatID,
-		"text":    truncateTelegramText(messageForEvents(target.Telegram.MessageTemplate, events, s.publicURL(), nil)),
+		"text":    truncateTelegramText(messageForEvents(target.Telegram.MessageTemplate, events, s.runLinks(), nil)),
 	}
 	if target.Telegram.TopicID != "" {
 		if topicID, err := strconv.Atoi(target.Telegram.TopicID); err == nil {
@@ -1838,31 +1806,56 @@ func validateOutboundURL(ctx context.Context, rawURL string, allowInsecureHTTP, 
 		return err
 	}
 	if req.URL.Scheme == "http" && !allowInsecureHTTP {
-		return safeErrorf("webhook url must use https unless allowInsecureHttp is enabled")
+		return errors.New("webhook url must use https unless allowInsecureHttp is enabled")
 	}
 	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-		return safeErrorf("webhook url must use http or https")
+		return errors.New("webhook url must use http or https")
 	}
 	host := req.URL.Hostname()
 	if host == "" {
-		return safeErrorf("webhook url host is required")
+		return errors.New("webhook url host is required")
 	}
 	if allowPrivateNetwork {
 		return nil
 	}
+	return validatePublicHost(ctx, host, "webhook url")
+}
+
+// validateWebhookDestination applies the webhook's network policy to its URL
+// and, over plain HTTP, to the host that its Host header names. An HTTP proxy
+// forwards a plain HTTP request to that host in place of the URL's, but it
+// tunnels HTTPS to the URL's host.
+func validateWebhookDestination(ctx context.Context, webhook *notificationmodel.WebhookTarget) error {
+	if err := validateOutboundURL(ctx, webhook.URL, webhook.AllowInsecureHTTP, webhook.AllowPrivateNetwork); err != nil {
+		return err
+	}
+	target, err := url.Parse(webhook.URL)
+	if err != nil {
+		return err
+	}
+	host := netutil.HostHeader(webhook.Headers)
+	if host == "" || target.Scheme != "http" || webhook.AllowPrivateNetwork {
+		return nil
+	}
+	return validatePublicHost(ctx, (&url.URL{Host: host}).Hostname(), "webhook Host header")
+}
+
+// validatePublicHost fails when host is, or resolves to, a loopback or
+// private address. subject names host in the error.
+func validatePublicHost(ctx context.Context, host, subject string) error {
 	if isPrivateHostLiteral(host) {
-		return safeErrorf("webhook url targets loopback or private network")
+		return fmt.Errorf("%s targets loopback or private network", subject)
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
-		return rejectPrivateAddress(addr)
+		return rejectPrivateAddress(addr, subject)
 	}
 	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil {
-		return safeErrorf("resolve webhook host: %w", err)
+		return fmt.Errorf("resolve webhook host: %w", err)
 	}
 	for _, addr := range addrs {
 		if parsed, ok := netip.AddrFromSlice(addr.IP); ok {
-			if err := rejectPrivateAddress(parsed); err != nil {
+			if err := rejectPrivateAddress(parsed, subject); err != nil {
 				return err
 			}
 		}
@@ -1875,9 +1868,9 @@ func isPrivateHostLiteral(host string) bool {
 	return host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost")
 }
 
-func rejectPrivateAddress(addr netip.Addr) error {
+func rejectPrivateAddress(addr netip.Addr, subject string) error {
 	if netutil.IsPrivateAddr(addr) {
-		return safeErrorf("webhook url resolves to loopback or private network")
+		return fmt.Errorf("%s resolves to loopback or private network", subject)
 	}
 	return nil
 }
@@ -1888,7 +1881,7 @@ func signWebhookBody(body []byte, secret string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func titleForEvents(events []chatbridge.NotificationEvent) string {
+func titleForEvents(events []chatbridge.NotificationEvent, links runLinks) string {
 	if len(events) == 1 && events[0].Connection != nil {
 		return connectionTitle(events[0])
 	}
@@ -1896,23 +1889,26 @@ func titleForEvents(events []chatbridge.NotificationEvent) string {
 		return "DAG notification"
 	}
 	if len(events) == 1 {
-		return fmt.Sprintf("%s %s", events[0].Status.Name, events[0].Status.Status.String())
+		return links.withNamespace(fmt.Sprintf("%s %s", events[0].Status.Name, events[0].Status.Status.String()))
 	}
-	return fmt.Sprintf("%s: %d notifications", events[0].Status.Name, len(events))
+	return links.withNamespace(fmt.Sprintf("%s: %d notifications", events[0].Status.Name, len(events)))
 }
 
-func emailSubjectForEvents(email *notificationmodel.EmailTarget, events []chatbridge.NotificationEvent, publicURL string) string {
+func emailSubjectForEvents(email *notificationmodel.EmailTarget, events []chatbridge.NotificationEvent, links runLinks) string {
 	if email != nil && strings.TrimSpace(email.SubjectTemplate) != "" {
 		for _, event := range events {
 			if event.Status == nil {
 				continue
 			}
-			subject := strings.TrimSpace(renderNotificationTemplate(email.SubjectTemplate, event, publicURL))
+			subject := strings.TrimSpace(renderNotificationTemplate(email.SubjectTemplate, event, links))
 			if subject != "" {
-				return subject
+				if namesNamespace(email.SubjectTemplate) {
+					return subject
+				}
+				return links.withNamespace(subject)
 			}
 		}
-		return titleForEvents(events)
+		return titleForEvents(events, links)
 	}
 	subject := ""
 	if email != nil {
@@ -1921,17 +1917,17 @@ func emailSubjectForEvents(email *notificationmodel.EmailTarget, events []chatbr
 	if subject == "" {
 		subject = "[DAGU]"
 	}
-	return strings.TrimSpace(fmt.Sprintf("%s %s", subject, titleForEvents(events)))
+	return strings.TrimSpace(fmt.Sprintf("%s %s", subject, titleForEvents(events, links)))
 }
 
-func bodyForEvents(events []chatbridge.NotificationEvent, publicURL string) string {
+func bodyForEvents(events []chatbridge.NotificationEvent, links runLinks) string {
 	var b strings.Builder
 	for i, event := range events {
 		if event.Connection != nil {
 			if i > 0 {
 				b.WriteString("\n\n")
 			}
-			b.WriteString(connectionText(event, publicURL))
+			b.WriteString(connectionText(event, links))
 			b.WriteString("\n")
 			continue
 		}
@@ -1942,6 +1938,9 @@ func bodyForEvents(events []chatbridge.NotificationEvent, publicURL string) stri
 			b.WriteString("\n\n")
 		}
 		status := event.Status
+		if shown := links.shownNamespace(); shown != "" {
+			fmt.Fprintf(&b, "Namespace: %s\n", shown)
+		}
 		fmt.Fprintf(&b, "DAG: %s\n", status.Name)
 		fmt.Fprintf(&b, "Run ID: %s\n", status.DAGRunID)
 		fmt.Fprintf(&b, "Status: %s\n", status.Status.String())
@@ -1954,7 +1953,7 @@ func bodyForEvents(events []chatbridge.NotificationEvent, publicURL string) stri
 		if runError := status.ErrorText(); runError != "" {
 			fmt.Fprintf(&b, "Error: %s\n", runError)
 		}
-		if runLink := notificationRunLink(status, publicURL); runLink != "" {
+		if runLink := notificationRunLink(status, links); runLink != "" {
 			fmt.Fprintf(&b, "%s\n", runLink)
 		}
 	}
@@ -1967,11 +1966,11 @@ func bodyForEvents(events []chatbridge.NotificationEvent, publicURL string) stri
 func messageForEvents(
 	template string,
 	events []chatbridge.NotificationEvent,
-	publicURL string,
+	links runLinks,
 	escape func(string) string,
 ) string {
 	if strings.TrimSpace(template) == "" {
-		body := bodyForEvents(events, publicURL)
+		body := bodyForEvents(events, links)
 		if escape != nil {
 			// The default body has only fixed plain-text labels around the
 			// values, so escaping it whole equals escaping each value.
@@ -1979,23 +1978,50 @@ func messageForEvents(
 		}
 		return body
 	}
+	// A template that places no namespace token is led by the namespace's
+	// line, as the default body is. An HTML document must start with its
+	// doctype, so it is left as written.
+	namespaceLine := ""
+	if shown := links.shownNamespace(); shown != "" && !namesNamespace(template) && !isHTMLDocument(template) {
+		if escape != nil {
+			shown = escape(shown)
+		}
+		namespaceLine = "Namespace: " + shown + "\n"
+	}
 	parts := make([]string, 0, len(events))
 	for _, event := range events {
 		if event.Status == nil {
 			continue
 		}
-		rendered := strings.TrimSpace(renderTemplateTokens(template, notificationTemplateValues(event, publicURL), escape))
+		rendered := strings.TrimSpace(renderTemplateTokens(template, notificationTemplateValues(event, links), escape))
 		if rendered != "" {
-			parts = append(parts, rendered)
+			parts = append(parts, namespaceLine+rendered)
 		}
 	}
 	return strings.Join(parts, "\n\n")
 }
 
+// namesNamespace reports whether template places a token of the namespace.
+func namesNamespace(template string) bool {
+	for _, match := range notificationTemplateTokenRE.FindAllStringSubmatch(template, -1) {
+		switch match[1] {
+		case "namespace.name", "namespace.displayName", legacyNamespaceToken + ".name", legacyNamespaceToken + ".displayName":
+			return true
+		}
+	}
+	return false
+}
+
+// isHTMLDocument reports whether template is an HTML document, as an email
+// body is sent as HTML when it starts with its doctype.
+func isHTMLDocument(template string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(template)), "<!doctype html")
+}
+
 var notificationTemplateTokenRE = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}`)
 
-func renderNotificationTemplate(template string, event chatbridge.NotificationEvent, publicURL string) string {
-	return renderTemplateTokens(template, notificationTemplateValues(event, publicURL), nil)
+func renderNotificationTemplate(template string, event chatbridge.NotificationEvent, links runLinks) string {
+	return renderTemplateTokens(template, notificationTemplateValues(event, links), nil)
 }
 
 // renderWebhookBodyTemplate renders a user-supplied JSON request body. Token
@@ -2005,9 +2031,9 @@ func renderWebhookBodyTemplate(
 	template string,
 	event chatbridge.NotificationEvent,
 	message string,
-	publicURL string,
+	links runLinks,
 ) string {
-	values := notificationTemplateValues(event, publicURL)
+	values := notificationTemplateValues(event, links)
 	values["message"] = message
 	return renderTemplateTokens(template, values, escapeJSONStringContent)
 }
@@ -2034,9 +2060,15 @@ func escapeJSONStringContent(value string) string {
 	return string(encoded[1 : len(encoded)-1])
 }
 
-func notificationTemplateValues(event chatbridge.NotificationEvent, publicURL string) map[string]string {
+func notificationTemplateValues(event chatbridge.NotificationEvent, links runLinks) map[string]string {
 	values := map[string]string{
 		"event.type": string(event.Type),
+	}
+	if links.namespace != "" {
+		values["namespace.name"] = links.namespace
+		values["namespace.displayName"] = links.displayName
+		values[legacyNamespaceToken+".name"] = links.namespace
+		values[legacyNamespaceToken+".displayName"] = links.displayName
 	}
 	if !event.ObservedAt.IsZero() {
 		values["event.observedAt"] = event.ObservedAt.Format(time.RFC3339)
@@ -2068,8 +2100,8 @@ func notificationTemplateValues(event chatbridge.NotificationEvent, publicURL st
 	values["workspace"] = workspaceName
 	values["worker.id"] = status.WorkerID
 	values["eventType"] = string(event.Type)
-	runPath := notificationRunPath(status)
-	runURL := notificationRunURL(publicURL, runPath)
+	runPath := links.run(status)
+	runURL := links.url(runPath)
 	runLink := ""
 	if runURL != "" {
 		runLink = "Run: " + runURL
@@ -2168,6 +2200,82 @@ func notificationRunPath(status *ir.DAGRunStatus) string {
 	return base + "?" + query.Encode()
 }
 
+// runLinks builds the links that a message gives to the pages of runs.
+type runLinks struct {
+	publicURL string
+	// namespace names the namespace of the runs, or is empty to name none.
+	namespace string
+	// displayName is the display name of namespace.
+	displayName string
+}
+
+// runLinks returns the links of the service's runs, which name their
+// namespace.
+func (s *Service) runLinks() runLinks {
+	links := runLinks{publicURL: s.publicURL()}
+	if s.namespace != "" {
+		links.namespace = s.namespace
+		links.displayName = s.namespace
+		if s.namespaceDisplayName != nil {
+			if name := s.namespaceDisplayName(); name != "" {
+				links.displayName = name
+			}
+		}
+	}
+	return links
+}
+
+// shownNamespace returns the display name a notification names its namespace
+// by: that of a namespace other than the default one, and "" for the
+// default namespace, whose notifications read as they did before namespaces.
+func (l runLinks) shownNamespace() string {
+	if l.namespace == "" || strings.EqualFold(l.namespace, namespace.DefaultName) {
+		return ""
+	}
+	return l.displayName
+}
+
+// withNamespace returns title led by the namespace that shownNamespace names.
+func (l runLinks) withNamespace(title string) string {
+	if shown := l.shownNamespace(); shown != "" {
+		return shown + " / " + title
+	}
+	return title
+}
+
+// run returns the path of the page of the run status reports, or "" when
+// status names no run.
+func (l runLinks) run(status *ir.DAGRunStatus) string {
+	return l.page(notificationRunPath(status))
+}
+
+// namespacePageParam is the query parameter that names the namespace of a
+// page of the UI.
+const namespacePageParam = "namespace"
+
+// legacyNamespaceToken is the old name of the namespace in templates and in
+// the events of the webhook payload, which both still carry it so templates
+// and receivers made for releases with projects keep working.
+const legacyNamespaceToken = "project"
+
+// page returns path with the query parameter that names the namespace of the
+// runs.
+func (l runLinks) page(path string) string {
+	if path == "" || l.namespace == "" {
+		return path
+	}
+	separator := "?"
+	if strings.Contains(path, "?") {
+		separator = "&"
+	}
+	return path + separator + namespacePageParam + "=" + url.QueryEscape(l.namespace)
+}
+
+// url returns the link to path, or "" without a public URL.
+func (l runLinks) url(path string) string {
+	return notificationRunURL(l.publicURL, path)
+}
+
 func notificationRunURL(publicURL, runPath string) string {
 	if runPath == "" {
 		return ""
@@ -2179,8 +2287,8 @@ func notificationRunURL(publicURL, runPath string) string {
 	return strings.TrimRight(publicURL, "/") + "/" + strings.TrimLeft(runPath, "/")
 }
 
-func notificationRunLink(status *ir.DAGRunStatus, publicURL string) string {
-	if runURL := notificationRunURL(publicURL, notificationRunPath(status)); runURL != "" {
+func notificationRunLink(status *ir.DAGRunStatus, links runLinks) string {
+	if runURL := links.url(links.run(status)); runURL != "" {
 		return "Run: " + runURL
 	}
 	return ""
@@ -2203,14 +2311,14 @@ func normalizeNotificationPublicURL(rawURL string) string {
 
 // teamsPayloadForEvents builds a Message Card accepted by Teams Workflows and
 // legacy connectors. The summary provides concise notification preview text.
-func teamsPayloadForEvents(template string, events []chatbridge.NotificationEvent, publicURL string) map[string]any {
-	title := titleForEvents(events)
+func teamsPayloadForEvents(template string, events []chatbridge.NotificationEvent, links runLinks) map[string]any {
+	title := titleForEvents(events, links)
 	return map[string]any{
 		"@type":    "MessageCard",
 		"@context": "http://schema.org/extensions",
 		"summary":  title,
 		"title":    title,
-		"text":     messageForEvents(template, events, publicURL, nil),
+		"text":     messageForEvents(template, events, links, nil),
 	}
 }
 
@@ -2240,8 +2348,8 @@ func marshalTeamsPayload(payload map[string]any) ([]byte, error) {
 
 // emailBodyForEvents renders an email body. The body is sent as HTML, so token
 // values are HTML-escaped to show as written.
-func emailBodyForEvents(template string, events []chatbridge.NotificationEvent, publicURL string) string {
-	return messageForEvents(template, events, publicURL, html.EscapeString)
+func emailBodyForEvents(template string, events []chatbridge.NotificationEvent, links runLinks) string {
+	return messageForEvents(template, events, links, html.EscapeString)
 }
 
 // slackTextEscaper escapes the characters Slack reads as the start or end of
@@ -2250,21 +2358,21 @@ var slackTextEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;
 
 // slackTextForEvents renders Slack message text. Token values are escaped so
 // that they cannot form Slack mentions or links.
-func slackTextForEvents(template string, events []chatbridge.NotificationEvent, publicURL string) string {
-	return messageForEvents(template, events, publicURL, slackTextEscaper.Replace)
+func slackTextForEvents(template string, events []chatbridge.NotificationEvent, links runLinks) string {
+	return messageForEvents(template, events, links, slackTextEscaper.Replace)
 }
 
-func webhookPayloadForEvents(events []chatbridge.NotificationEvent, publicURL string) map[string]any {
+func webhookPayloadForEvents(events []chatbridge.NotificationEvent, links runLinks) map[string]any {
 	items := make([]map[string]any, 0, len(events))
 	for _, event := range events {
 		if event.Connection != nil {
-			items = append(items, connectionWebhookItem(event, publicURL))
+			items = append(items, connectionWebhookItem(event, links))
 			continue
 		}
 		if event.Status == nil {
 			continue
 		}
-		runPath := notificationRunPath(event.Status)
+		runPath := links.run(event.Status)
 		item := map[string]any{
 			"eventType":  string(event.Type),
 			"dagName":    event.Status.Name,
@@ -2274,8 +2382,12 @@ func webhookPayloadForEvents(events []chatbridge.NotificationEvent, publicURL st
 			"error":      event.Status.ErrorText(),
 			"observedAt": event.ObservedAt.Format(time.RFC3339Nano),
 		}
-		if runURL := notificationRunURL(publicURL, runPath); runURL != "" {
+		if runURL := links.url(runPath); runURL != "" {
 			item["runUrl"] = runURL
+		}
+		if links.shownNamespace() != "" {
+			item["namespace"] = links.namespace
+			item[legacyNamespaceToken] = links.namespace
 		}
 		items = append(items, item)
 	}

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -10,34 +10,39 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v3/api/v1"
 )
 
 func (a *API) GetOpenapiJson(ctx context.Context, _ api.GetOpenapiJsonRequestObject) (api.GetOpenapiJsonResponseObject, error) {
-	swagger, err := a.loadOpenAPISpec(ctx)
+	// The embedded JSON is decoded as it is: encoding the parsed openapi3.T
+	// again gives the same document at several times the cost.
+	data, err := api.GetSpecJSON()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to read openapi document: %w", err)
 	}
-
-	doc, err := toOpenAPIResponse(swagger)
-	if err != nil {
-		return nil, err
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal openapi document: %w", err)
 	}
+	doc["servers"] = []any{map[string]any{"url": a.evaluateMountedAPIPath(ctx)}}
 	if !a.config.ConnectionsEnabled {
-		removeConnectionEndpoints(doc)
+		removeEndpoints(doc, isConnectionPath)
+	}
+	if !a.sandboxesOn() {
+		removeEndpoints(doc, isSandboxPath)
 	}
 
 	return api.GetOpenapiJson200JSONResponse(doc), nil
 }
 
-// removeConnectionEndpoints removes from doc the endpoints that
-// hideConnectionRoutes hides, with the tags and components that only those
-// endpoints use.
-func removeConnectionEndpoints(doc map[string]any) {
+// removeEndpoints removes from doc the endpoints whose paths hidden matches,
+// as a middleware that hides them does, with the tags and components that
+// only those endpoints use.
+func removeEndpoints(doc map[string]any, hidden func(path, mountedAPIPath string) bool) {
 	paths, _ := doc["paths"].(map[string]any)
 	removed := map[string]any{}
 	for path, item := range paths {
-		if isConnectionPath(path, "") {
+		if hidden(path, "") {
 			removed[path] = item
 			delete(paths, path)
 		}
@@ -132,17 +137,4 @@ func operationTags(paths map[string]any) map[string]bool {
 		}
 	}
 	return tags
-}
-
-func toOpenAPIResponse(v any) (map[string]any, error) {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal openapi document: %w", err)
-	}
-
-	var doc map[string]any
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal openapi document: %w", err)
-	}
-	return doc, nil
 }

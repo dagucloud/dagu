@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/service/worker"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/worker"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 	"github.com/spf13/cobra"
 )
 
@@ -36,9 +36,9 @@ func runWorkerCheck(ctx *Context) error {
 		return err
 	}
 	out := ctx.Command.OutOrStdout()
-	line, ignored := peerTransport(ctx.Config, start.Config.StartTransport)
+	line, ignored := peerTransport(ctx.Config, start.Config)
 	for _, setting := range ignored {
-		_, _ = fmt.Fprintln(out, ignoredSettingWarning(setting))
+		_, _ = fmt.Fprintln(out, ignoredSettingWarning(setting, ctx.Config.Core.Peer.InsecureUnset))
 	}
 	_, _ = fmt.Fprintln(out, line)
 

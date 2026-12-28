@@ -1,0 +1,11 @@
+working_dir: .
+params:
+  - DIR: ""
+handler_on:
+  success:
+    run: echo "${node.name}" >> "${params.DIR}/handled.log"
+    stdout: nodes.json
+    nodes: web
+steps:
+  - id: build
+    run: "true"

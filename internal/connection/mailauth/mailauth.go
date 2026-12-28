@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package mailauth signs in to IMAP and SMTP servers with a connection's
@@ -16,10 +16,11 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailbox"
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailbox"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
 )
 
 // Protocols that a connection's token signs in to.
@@ -30,9 +31,6 @@ const (
 
 // smtpsPort is the SMTP port that takes TLS from the first byte.
 const smtpsPort = "465"
-
-// redacted takes the place of a token in an error.
-const redacted = "***"
 
 // Token is the token of a connection for the sign-ins of one step or
 // notification. It goes only to servers on the connection's bound hosts,
@@ -52,8 +50,9 @@ type Token struct {
 
 // Resolve returns the token of the connection named name among conns. It
 // fails when conns is nil, when the connection does not resolve, for a
-// Microsoft connection, whose service presets select its token, and for an
-// mcp connection, whose token is for its MCP server alone.
+// Microsoft connection, whose service presets select its token, for an
+// mcp connection, whose token is for its MCP server alone, and for a model
+// or identity connection, which has no token.
 func Resolve(ctx context.Context, conns broker.Connections, name string) (*Token, error) {
 	if conns == nil {
 		return nil, fmt.Errorf("connection %q: connections are not available to this run", name)
@@ -62,13 +61,28 @@ func Resolve(ctx context.Context, conns broker.Connections, name string) (*Token
 	if err != nil {
 		return nil, connectionError(name, err)
 	}
-	if conn.Provider == connection.ProviderMicrosoft {
-		return nil, fmt.Errorf("connection %q: mail cannot use a Microsoft connection yet", name)
-	}
-	if conn.Provider == connection.ProviderMCP {
-		return nil, fmt.Errorf("connection %q: mail cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", name, connection.ProviderMCP)
+	if err := refuseProvider(conn.Provider); err != nil {
+		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}
 	return &Token{source: conns, conn: conn}, nil
+}
+
+// Accepts reports whether mail takes a connection of provider, as Resolve
+// does.
+func Accepts(provider connection.Provider) bool {
+	return refuseProvider(provider) == nil
+}
+
+// refuseProvider returns why mail takes no connection of provider, or nil
+// when it takes one.
+func refuseProvider(provider connection.Provider) error {
+	if err := provider.NoToken(); err != nil {
+		return err
+	}
+	if provider.ResourceBound() {
+		return fmt.Errorf("mail cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", provider)
+	}
+	return nil
 }
 
 // CheckIMAP reports why server may not receive the token: its certificate
@@ -121,7 +135,7 @@ func (t *Token) Fetch(ctx context.Context) (*oauth2.Token, error) {
 	// A mail sign-in's token is for the connection's only resource.
 	token, _, err := t.source.Token(ctx, t.conn, "", broker.StepMinTTL)
 	if err != nil {
-		return nil, connectionError(t.conn.Name, err)
+		return nil, t.redact(connectionError(t.conn.Name, err))
 	}
 	t.keep(token)
 	return &oauth2.Token{AccessToken: token}, nil
@@ -156,7 +170,7 @@ func (t *Token) Do(ctx context.Context, signIn func() error) error {
 	t.mu.Unlock()
 	token, _, err := t.source.Rejected(ctx, t.conn, "", rejected, broker.StepMinTTL)
 	if err != nil {
-		return connectionError(t.conn.Name, err)
+		return t.redact(connectionError(t.conn.Name, err))
 	}
 	t.keep(token)
 	return t.redact(signIn())
@@ -169,12 +183,9 @@ func (t *Token) redact(err error) error {
 		return nil
 	}
 	t.mu.Lock()
-	tokens := slices.Clone(t.seen)
+	masker := masking.NewValueMasker(t.seen)
 	t.mu.Unlock()
-	message := err.Error()
-	for _, token := range tokens {
-		message = strings.ReplaceAll(message, token, redacted)
-	}
+	message := masker.MaskString(err.Error())
 	if message == err.Error() {
 		return err
 	}

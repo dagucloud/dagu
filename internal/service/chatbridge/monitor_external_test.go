@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package chatbridge_test
@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
-	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	filemonitor "github.com/dagucloud/dagu/v3/internal/persis/file/monitor"
+	"github.com/dagucloud/dagu/v3/internal/service/chatbridge"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 

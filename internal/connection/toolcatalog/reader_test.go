@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package toolcatalog_test
@@ -15,10 +15,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/toolcatalog"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 )
 
 const (
@@ -131,6 +133,50 @@ func TestCatalogListingFails(t *testing.T) {
 	assert.Len(t, lister.endpoints(), 2)
 }
 
+// The summary of an OAuth mcp connection's catalog counts its stored tools
+// without a listing. A held failure shows one fixed text, since the
+// server's own error could echo the connection's token.
+func TestSummarizeOAuthFailure(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testCtx(t)
+	app, err := f.store.CreateApp(ctx, &connection.App{
+		Name: "docs", Provider: connection.ProviderMCP, Kind: connection.AppKindBYO, ClientID: "client",
+		ClientType: connection.ClientTypeWeb,
+		Endpoints:  &connection.Endpoints{Authorize: "https://auth.example.com/authorize", Token: "https://auth.example.com/token"},
+	})
+	require.NoError(t, err)
+	conn, err := f.store.Create(ctx, &connection.Connection{
+		Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP, App: app.ID,
+		Grant: connection.GrantAuthorizationCode, Resource: "https://mcp.example.com/mcp",
+	})
+	require.NoError(t, err)
+	_, err = f.store.SaveCatalog(ctx, conn, &connection.Catalog{
+		Service:  "mcp",
+		ListedAt: f.clock.now().Add(-catalogMaxAge),
+		Tools:    []connection.Tool{{Name: "search", InputSchema: json.RawMessage(`{"type":"object"}`)}},
+	})
+	require.NoError(t, err)
+	lister := &fakeLister{err: errors.New("internal error: Bearer oauth-token-value")}
+	r := f.reader(t, lister)
+
+	summary, err := r.Summarize(ctx, conn, 0)
+	require.NoError(t, err)
+	assert.True(t, summary.Listed)
+	assert.Equal(t, 1, summary.Tools)
+	assert.Empty(t, summary.Error)
+	assert.Empty(t, lister.endpoints())
+
+	_, err = r.Catalog(ctx, conn, "")
+	require.Error(t, err)
+	summary, err = r.Summarize(ctx, conn, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Tools)
+	assert.NotEmpty(t, summary.Error)
+	assert.NotContains(t, summary.Error, "oauth-token-value")
+	assert.Len(t, lister.endpoints(), 1)
+}
+
 // A probe lists with its own lister even while the stored catalog is
 // fresh, and readers then receive the probed catalog, also after a failed
 // listing whose error the process holds.
@@ -201,8 +247,8 @@ type fixture struct {
 	clock *clock
 }
 
-// newFixture returns a Google connection that uses gmail, calendar, and
-// mailbox, without catalogs.
+// newFixture returns a Google connection of namespace ops that uses gmail,
+// calendar, and mailbox, without catalogs.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	ctx := context.Background()
@@ -210,6 +256,8 @@ func newFixture(t *testing.T) *fixture {
 		cfg:   &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}},
 		clock: &clock{t: time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)},
 	}
+	_, err := namespaceregistry.New(f.cfg.Paths.DataDir).Create(ctx, namespace.CreateInput{Name: "ops"})
+	require.NoError(t, err)
 	s, err := file.NewServerStores(f.cfg).ConnectionStore()
 	require.NoError(t, err)
 	f.store = s
@@ -224,7 +272,7 @@ func newFixture(t *testing.T) *fixture {
 	})
 	require.NoError(t, err)
 	f.conn, err = s.Create(ctx, &connection.Connection{
-		Workspace: "ops",
+		Namespace: "ops",
 		Name:      "work",
 		Provider:  connection.ProviderGoogle,
 		App:       app.ID,

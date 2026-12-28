@@ -1,10 +1,14 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { LicenseBadge } from '@/components/LicenseBadge';
 import { CommandPaletteProvider } from '@/components/command-palette/CommandPaletteProvider';
+import { DesktopSessionNotice } from '@/components/DesktopSessionNotice';
+import { DesktopUpdateCard } from '@/components/DesktopUpdateCard';
 import { LicenseBanner } from '@/components/LicenseBanner';
 import { MonitoringNotice } from '@/components/MonitoringNotice';
+import { MissingNamespaceBanner } from '@/components/namespace/MissingNamespaceBanner';
+import { NamespaceSelector } from '@/components/namespace/NamespaceSelector';
 import { SchedulerPauseBanner } from '@/components/SchedulerPauseBanner';
 import { TranslationLoadBanner } from '@/components/TranslationLoadBanner';
 import { UpdateBanner } from '@/components/UpdateBanner';
@@ -294,14 +298,19 @@ function Content({ navbarColor, children }: LayoutProps) {
           >
             <Menu className="h-5 w-5" />
           </button>
-          <span
-            className={cn(
-              'font-semibold tracking-tight whitespace-normal leading-tight text-center px-2',
-              getResponsiveTitleClass(config.title || 'Dagu', 'header-mobile')
-            )}
-          >
-            {config.title || 'Dagu'}
-          </span>
+          {/* The menu, and the namespace selector in it, is closed here, so the
+              bar names the namespace of the page under the title. */}
+          <div className="flex min-w-0 flex-col items-center">
+            <span
+              className={cn(
+                'font-semibold tracking-tight whitespace-normal leading-tight text-center px-2',
+                getResponsiveTitleClass(config.title || 'Dagu', 'header-mobile')
+              )}
+            >
+              {config.title || 'Dagu'}
+            </span>
+            <NamespaceSelector variant="header" />
+          </div>
           <div className="max-w-[45%] shrink-0">
             <LicenseBadge />
           </div>
@@ -310,8 +319,10 @@ function Content({ navbarColor, children }: LayoutProps) {
         {/* Scrollable Content - More Compact Padding */}
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {!noBreadcrumb && <ContentNavigation pathname={location.pathname} />}
+          <DesktopSessionNotice />
           <TranslationLoadBanner />
           <UpdateBanner />
+          <DesktopUpdateCard />
           {/* The Settings page states these itself, with their actions. */}
           {location.pathname !== '/settings' && (
             <>
@@ -320,6 +331,7 @@ function Content({ navbarColor, children }: LayoutProps) {
             </>
           )}
           <SchedulerPauseBanner />
+          <MissingNamespaceBanner />
           <div
             className={cn(
               'min-h-0 flex-1 w-full',

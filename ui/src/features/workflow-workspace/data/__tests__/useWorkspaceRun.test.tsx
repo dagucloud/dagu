@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, waitFor } from '@testing-library/react';
@@ -449,9 +449,10 @@ describe('useWorkspaceRun, pinned', () => {
   });
 
   // parity:shell-run-fallback-latest
+  // The focus of a notification link is about the missing run only.
   it('falls back to latest on a 404 and keeps notFound until select', async () => {
     const view = renderWorkspace(() => useWorkspaceRun(), {
-      url: '/dags/demo?run=gone&dock=steps',
+      url: '/dags/demo?run=gone&dock=steps&focus=attention',
     });
     server.runs['run-1'] = run('run-1', [node('a', NodeStatus.Running)]);
     await waitFor(() => expect(view.result.current?.value.notFound).toBe(true));
@@ -787,6 +788,7 @@ describe('useWorkspaceRun, waiting', () => {
     expect(view.result.current.value.waiting).toEqual({
       approvals: 1,
       humanTasks: 1,
+      chats: 0,
       agent: 1,
       firstWaitingStep: 'agent',
     });

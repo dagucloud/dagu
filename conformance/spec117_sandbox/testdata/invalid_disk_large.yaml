@@ -1,0 +1,4 @@
+steps:
+  - id: a
+    sandbox: { image: node:22, disk: 4294967297GiB }
+    run: ls

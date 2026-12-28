@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package filenotify
@@ -196,4 +196,22 @@ func (b *chanBackend) Close() error {
 	close(b.events)
 	close(b.errors)
 	return nil
+}
+
+// An overflow the backend reports is not lost behind a full error queue.
+func TestEventWatcherReportsBackendOverflowWithFullErrorQueue(t *testing.T) {
+	t.Parallel()
+
+	backend := &chanBackend{events: make(chan fsnotify.Event), errors: make(chan error)}
+	w := newFSNotifyWatcher(backend, backend.events, backend.errors)
+	t.Cleanup(func() { _ = w.Close() })
+	for range maxQueuedErrors {
+		backend.errors <- errBackend
+	}
+	backend.errors <- fsnotify.ErrEventOverflow
+
+	require.ErrorIs(t, <-w.Errors(), fsnotify.ErrEventOverflow)
+	for range maxQueuedErrors {
+		require.ErrorIs(t, <-w.Errors(), errBackend)
+	}
 }

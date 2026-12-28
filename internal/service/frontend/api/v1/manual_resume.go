@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -9,14 +9,14 @@ import (
 	"net/http"
 	"time"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/humantask"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/queue"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/rerun"
 )
 
 const manualResumeTimeout = 30 * time.Second
@@ -48,10 +48,24 @@ func (a *API) ResumeDAGRun(ctx context.Context, request api.ResumeDAGRunRequestO
 	if !hasRootApproval(status) {
 		return &api.ResumeDAGRun409JSONResponse{Code: api.ErrorCodeConflict, Message: "DAG-run has no saved root approval to resume"}, nil
 	}
-	if status.Status == ir.Queued || status.Status == ir.Running {
+	if status.Status == ir.Running {
 		return &api.ResumeDAGRun200JSONResponse{DagRunId: request.DagRunId, Resumed: true}, nil
 	}
-	if !approvalResumePending(status) {
+	queuedUnpublished := false
+	if status.Status == ir.Queued {
+		if !queue.ResumeAdmissionPending(status) {
+			return &api.ResumeDAGRun200JSONResponse{DagRunId: request.DagRunId, Resumed: true}, nil
+		}
+		var dag *ir.DAG
+		if status.ProcGroup == "" {
+			dag, _ = attempt.ReadDAG(ctx)
+		}
+		if unpublished, err := queue.ResumeAdmissionUnpublished(ctx, a.queueStore, dag, status); err == nil && !unpublished {
+			return &api.ResumeDAGRun200JSONResponse{DagRunId: request.DagRunId, Resumed: true}, nil
+		}
+		queuedUnpublished = true
+	}
+	if !queuedUnpublished && !approvalResumePending(status) {
 		return &api.ResumeDAGRun409JSONResponse{Code: api.ErrorCodeConflict, Message: "DAG-run has no approved work ready to resume"}, nil
 	}
 	if err := a.resumeWaitingDAGRun(ctx, ref, status); err != nil {
@@ -66,7 +80,7 @@ func (a *API) ResumeDAGRun(ctx context.Context, request api.ResumeDAGRunRequestO
 }
 
 func approvalResumePending(status *ir.DAGRunStatus) bool {
-	return hasRootApproval(status) && status.Status == ir.Waiting && humantask.ApprovalResumeReady(status)
+	return hasRootApproval(status) && status.Status == ir.Waiting && rerun.CanContinue(status)
 }
 
 func hasRootApproval(status *ir.DAGRunStatus) bool {

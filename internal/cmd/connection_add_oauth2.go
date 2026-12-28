@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -8,17 +8,20 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
+	api "github.com/dagucloud/dagu/v3/api/v1"
 )
 
 var (
 	connectionScopesFlag = commandLineFlag{
-		name:  "scopes",
-		usage: "Scopes to ask for, comma-separated (e.g., openid,offline_access,read)",
+		name:          "scopes",
+		usage:         "Scopes to ask for, separated by commas or spaces (e.g., \"openid offline_access\" or openid,offline_access); repeat for more",
+		isStringArray: true,
 	}
 	connectionBoundHostFlag = commandLineFlag{
 		name:          "bound-host",
@@ -73,6 +76,11 @@ var (
 		name:  "device-url",
 		usage: "For a new OAuth app: the server's device authorization endpoint, which --device-code needs",
 	}
+	connectionAuthParamFlag = commandLineFlag{
+		name:          "auth-param",
+		usage:         "For a new OAuth app: a parameter, as key=value, that its authorization URL carries, such as access_type=offline; repeat for more",
+		isStringArray: true,
+	}
 )
 
 // tokenAuthNames are the values --token-auth takes.
@@ -102,11 +110,16 @@ account when the connection asks for the openid scope; otherwise the
 connection has no account. With --device-code, a public client signs in
 with a code that the person enters on any device, and the server waits
 for that sign-in. With client_credentials, which needs admin, the server
-returns the client's own token at once.`,
+returns the client's own token at once.
+
+--auth-param adds a parameter that the new app's authorization URL
+carries, such as access_type=offline. An app whose authorization URL is
+on accounts.google.com sends access_type=offline and prompt=consent
+unless --auth-param sets them.`,
 		Example: `  dagu connection add oauth2 work-api --scopes read,offline_access \
       --bound-host api.example.com --authorize-url https://auth.example.com/authorize \
       --token-url https://auth.example.com/token --client-id dagu --client-secret-stdin
-  dagu connection add oauth2 lab-api --device-code --scopes read,offline_access \
+  dagu connection add oauth2 lab-api --device-code --scopes "read offline_access" \
       --bound-host api.example.com --device-url https://auth.example.com/device \
       --token-url https://auth.example.com/token --client-id dagu-cli
   dagu connection add oauth2 reports --grant client_credentials --app example \
@@ -116,7 +129,7 @@ returns the client's own token at once.`,
 		connectionScopesFlag, connectionBoundHostFlag, connectionGrantFlag, connectionDeviceCodeFlag, connectionAppFlag,
 		connectionAuthorizeURLFlag, connectionTokenURLFlag, connectionRevokeURLFlag, connectionDeviceURLFlag, connectionClientIDFlag,
 		connectionClientSecretStdinFlag, connectionClientTypeFlag, connectionNoPKCEFlag, connectionTokenAuthFlag,
-		connectionNoBrowserFlag, connectionWorkspaceFlag,
+		connectionAuthParamFlag, connectionNoBrowserFlag,
 	}, func(ctx *Context, c *connectionCLI, args []string) error {
 		req, err := oauth2AddRequestOf(ctx, args)
 		if err != nil {
@@ -141,8 +154,9 @@ type oauth2AddRequest struct {
 	clientType  api.OAuthClientType
 	noPKCE      bool
 	// tokenAuth is empty for the server's default.
-	tokenAuth api.OAuthTokenAuth
-	noBrowser bool
+	tokenAuth  api.OAuthTokenAuth
+	authParams map[string]string
+	noBrowser  bool
 }
 
 func oauth2AddRequestOf(ctx *Context, args []string) (oauth2AddRequest, error) {
@@ -151,9 +165,9 @@ func oauth2AddRequestOf(ctx *Context, args []string) (oauth2AddRequest, error) {
 		req.name = args[0]
 	}
 	flags := ctx.Command.Flags()
-	var scopes, grant, authorizeURL, tokenURL, revokeURL, deviceURL, clientType, tokenAuth string
+	var grant, authorizeURL, tokenURL, revokeURL, deviceURL, clientType, tokenAuth string
 	for name, dst := range map[string]*string{
-		connectionScopesFlag.name: &scopes, connectionGrantFlag.name: &grant, connectionAppFlag.name: &req.appRef,
+		connectionGrantFlag.name: &grant, connectionAppFlag.name: &req.appRef,
 		connectionAuthorizeURLFlag.name: &authorizeURL, connectionTokenURLFlag.name: &tokenURL,
 		connectionRevokeURLFlag.name: &revokeURL, connectionDeviceURLFlag.name: &deviceURL,
 		connectionClientIDFlag.name:   &req.clientID,
@@ -181,7 +195,12 @@ func oauth2AddRequestOf(ctx *Context, args []string) (oauth2AddRequest, error) {
 		return req, err
 	}
 	req.boundHosts = splitList(strings.Join(req.boundHosts, ","))
-	req.scopes = splitList(scopes)
+	if req.scopes, err = scopesOf(ctx.Command); err != nil {
+		return req, err
+	}
+	if req.authParams, err = authParamsOf(ctx.Command); err != nil {
+		return req, err
+	}
 
 	req.grant = api.CreateConnectionRequestGrant(grant)
 	if !req.grant.Valid() {
@@ -209,7 +228,7 @@ func oauth2AddRequestOf(ctx *Context, args []string) (oauth2AddRequest, error) {
 		req.tokenAuth = auth
 	}
 	registers := authorizeURL != "" || tokenURL != "" || revokeURL != "" || deviceURL != "" || req.clientID != "" ||
-		req.secretStdin || clientType != "" || req.noPKCE || tokenAuth != ""
+		req.secretStdin || clientType != "" || req.noPKCE || tokenAuth != "" || len(req.authParams) > 0
 	if req.appRef != "" && registers {
 		return req, errors.New("pass --app, or the flags that register a new app, not both")
 	}
@@ -245,7 +264,7 @@ func (c *connectionCLI) addOAuth2(ctx context.Context, req oauth2AddRequest) err
 	if prompts != nil {
 		c.term = prompts
 	}
-	conn, err := c.client.createConnection(ctx, c.workspace, api.CreateConnectionRequest{
+	conn, err := c.client.createConnection(ctx, c.owner, api.CreateConnectionRequest{
 		Name:       req.name,
 		App:        &app.Id,
 		Grant:      &req.grant,
@@ -302,7 +321,7 @@ func (c *connectionCLI) completeOAuth2Request(ctx context.Context, req *oauth2Ad
 		answer   func(string)
 	}{
 		{req.name == "", "a connection name", "Connection name", func(v string) { req.name = v }},
-		{len(req.scopes) == 0, "--scopes", "Scopes to ask for, comma-separated", func(v string) { req.scopes = splitList(v) }},
+		{len(req.scopes) == 0, "--scopes", "Scopes to ask for, separated by commas or spaces", func(v string) { req.scopes = splitScopes(v) }},
 		{len(req.boundHosts) == 0, "--bound-host", "Hosts that may receive the token, comma-separated", func(v string) { req.boundHosts = splitList(v) }},
 		{req.appRef == "" && codeGrant && req.endpoints.AuthorizeUrl == nil, "--authorize-url or --app", "Authorization endpoint URL", func(v string) { req.endpoints.AuthorizeUrl = nonEmpty(v) }},
 		{req.appRef == "" && deviceGrant && req.endpoints.DeviceUrl == nil, "--device-url or --app", "Device authorization endpoint URL", func(v string) { req.endpoints.DeviceUrl = nonEmpty(v) }},
@@ -367,15 +386,20 @@ func (c *connectionCLI) oauth2App(ctx context.Context, req *oauth2AddRequest) (*
 	if req.tokenAuth != "" {
 		tokenAuth = &req.tokenAuth
 	}
+	var authParams *api.OAuthAuthorizationParams
+	if len(req.authParams) > 0 {
+		authParams = new(api.OAuthAuthorizationParams(req.authParams))
+	}
 	app, err := c.client.createOAuthApp(ctx, api.CreateOAuthAppRequest{
-		Name:         req.name,
-		Provider:     api.CreateOAuthAppRequestProviderOauth2,
-		ClientId:     &req.clientID,
-		ClientSecret: nonEmpty(secret),
-		ClientType:   &clientType,
-		Endpoints:    &req.endpoints,
-		Pkce:         &pkce,
-		TokenAuth:    tokenAuth,
+		Name:                req.name,
+		Provider:            api.CreateOAuthAppRequestProviderOauth2,
+		ClientId:            &req.clientID,
+		ClientSecret:        nonEmpty(secret),
+		ClientType:          &clientType,
+		Endpoints:           &req.endpoints,
+		Pkce:                &pkce,
+		TokenAuth:           tokenAuth,
+		AuthorizationParams: authParams,
 	})
 	if isRemoteStatus(err, http.StatusForbidden) {
 		if req.grant == api.CreateConnectionRequestGrantClientCredentials {
@@ -429,6 +453,10 @@ func (c *connectionCLI) defaultClientType(ctx context.Context, grant api.CreateC
 	case api.CreateConnectionRequestGrantClientCredentials:
 		return api.OAuthClientTypeWeb
 	case api.CreateConnectionRequestGrantAuthorizationCode:
+	case api.CreateConnectionRequestGrantApiKey, api.CreateConnectionRequestGrantNone, api.CreateConnectionRequestGrantStatic,
+		api.CreateConnectionRequestGrantWorkloadIdentity:
+		// The grants of a model, static mcp, or identity connection, which
+		// add oauth2 never sends.
 	}
 	if resp, err := c.client.connectionProviders(ctx); err == nil {
 		for _, r := range resp.Redirects {
@@ -438,6 +466,56 @@ func (c *connectionCLI) defaultClientType(ctx context.Context, grant api.CreateC
 		}
 	}
 	return api.OAuthClientTypeDesktop
+}
+
+// scopesOf returns the scopes that every --scopes of cmd names.
+func scopesOf(cmd *cobra.Command) ([]string, error) {
+	raw, err := cmd.Flags().GetStringArray(connectionScopesFlag.name)
+	if err != nil {
+		return nil, err
+	}
+	return splitScopes(strings.Join(raw, " ")), nil
+}
+
+// authParamsOf returns the parameters that every --auth-param of cmd
+// names as key=value. The server checks the names and values.
+func authParamsOf(cmd *cobra.Command) (map[string]string, error) {
+	return flagPairs(cmd, connectionAuthParamFlag, "key=value")
+}
+
+// flagPairs returns the pairs that every value of the repeated flag of cmd
+// names as key=value, split at the first '='. form shows the expected
+// shape in errors. A pair without a key, or a key given twice, fails.
+func flagPairs(cmd *cobra.Command, flag commandLineFlag, form string) (map[string]string, error) {
+	raw, err := cmd.Flags().GetStringArray(flag.name)
+	if err != nil {
+		return nil, err
+	}
+	pairs := make(map[string]string, len(raw))
+	for _, pair := range raw {
+		key, value, ok := strings.Cut(pair, "=")
+		key = strings.TrimSpace(key)
+		if !ok || key == "" {
+			return nil, fmt.Errorf("--%s %q must be %s", flag.name, pair, form)
+		}
+		if _, dup := pairs[key]; dup {
+			return nil, fmt.Errorf("--%s %s is given more than once", flag.name, key)
+		}
+		pairs[key] = value
+	}
+	return pairs, nil
+}
+
+// splitScopes returns the scopes in raw, separated by commas or
+// whitespace, in order and without empty or repeated ones.
+func splitScopes(raw string) []string {
+	var out []string
+	for _, scope := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+		if !slices.Contains(out, scope) {
+			out = append(out, scope)
+		}
+	}
+	return out
 }
 
 // splitList returns the comma-separated items of raw, trimmed, without

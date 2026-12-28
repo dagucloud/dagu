@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
@@ -232,7 +232,10 @@ function DAGStatusOverview({
       <RunProgress status={status} onViewLog={onViewLog} />
 
       {/* Execution status message */}
-      <RunStatusMessage status={status.status} />
+      <RunStatusMessage
+        status={status.status}
+        conditions={status.conditions}
+      />
 
       <RunError error={status.error} />
       <RuntimeConditions conditions={status.conditions} />

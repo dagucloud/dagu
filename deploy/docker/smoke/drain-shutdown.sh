@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copyright (C) 2026 Yota Hamada
+# Copyright The Dagu Authors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # A container stopped with a drain timeout lets its running DAG run finish
@@ -69,7 +69,7 @@ import json
 import pathlib
 import sys
 
-statuses = list(pathlib.Path(sys.argv[1]).glob("data/dag-runs/**/status.jsonl"))
+statuses = list(pathlib.Path(sys.argv[1]).glob("data/**/status.jsonl"))
 assert len(statuses) == 1, f"expected one run status file, found {statuses}"
 status = json.loads(statuses[0].read_text().splitlines()[-1])
 assert status["status"] == 4, f"expected the drained run to succeed, got {status}"

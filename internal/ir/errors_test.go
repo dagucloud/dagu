@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -232,6 +232,20 @@ func TestValidationError_Error(t *testing.T) {
 			value:    []string{"a", "b"},
 			err:      errors.New("invalid labels"),
 			expected: "field 'labels': invalid labels (value: [a b])",
+		},
+		{
+			name:     "map value is left out",
+			field:    "with",
+			value:    map[string]any{"token": "secret"},
+			err:      errors.New("invalid with"),
+			expected: "field 'with': invalid with",
+		},
+		{
+			name:     "value that holds a map is left out",
+			field:    "parallel",
+			value:    &struct{ Items []any }{Items: []any{"a", map[string]any{"token": "secret"}}},
+			err:      errors.New("invalid parallel"),
+			expected: "field 'parallel': invalid parallel",
 		},
 		{
 			name:     "bool value",

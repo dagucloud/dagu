@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec020_mcp_server_test
@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/conformance/mcptest"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/conformance/mcptest"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 )
@@ -44,7 +44,7 @@ func TestStreamableHTTPExposesExpectedTools(t *testing.T) {
 	}
 	slices.Sort(names)
 
-	require.Equal(t, []string{"dagu_change", "dagu_execute", "dagu_read"}, names)
+	require.Equal(t, []string{"dagu_change", "dagu_execute", "dagu_read", "dagu_sync", "dagu_watch"}, names)
 }
 
 func TestStreamableHTTPReadsReferenceResource(t *testing.T) {
@@ -108,7 +108,7 @@ func TestSessionlessRevisionNeedsNoSession(t *testing.T) {
 	require.Empty(t, session.ID())
 	result, err := session.ListTools(ctx, nil)
 	require.NoError(t, err)
-	require.Len(t, result.Tools, 3)
+	require.Len(t, result.Tools, 5)
 }
 
 // Proxies such as Cloudflare hold the response headers until the first body

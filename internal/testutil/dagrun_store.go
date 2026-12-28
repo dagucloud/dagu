@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package testutil
@@ -7,9 +7,9 @@ import (
 	"context"
 	"io"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 var _ persis.DAGRunStore = DAGRunStoreStub{}
@@ -48,12 +48,24 @@ func (DAGRunStoreStub) FindAttempt(context.Context, ir.DAGRunRef) (dagrun.Attemp
 	panic("unexpected DAG-run store call: FindAttempt")
 }
 
+func (DAGRunStoreStub) ListAttempts(context.Context, ir.DAGRunRef) ([]dagrun.Attempt, error) {
+	panic("unexpected DAG-run store call: ListAttempts")
+}
+
 func (DAGRunStoreStub) FindSubAttempt(context.Context, ir.DAGRunRef, string) (dagrun.Attempt, error) {
 	panic("unexpected DAG-run store call: FindSubAttempt")
 }
 
 func (DAGRunStoreStub) RemoveOldDAGRuns(context.Context, persis.DAGRunRetentionRequest) ([]ir.DAGRunRef, error) {
 	panic("unexpected DAG-run store call: RemoveOldDAGRuns")
+}
+
+func (DAGRunStoreStub) RemoveExpiredDAGRuns(context.Context, persis.DAGRunExpiryRequest) (persis.DAGRunExpiryResult, error) {
+	panic("unexpected DAG-run store call: RemoveExpiredDAGRuns")
+}
+
+func (DAGRunStoreStub) SweepExpiredDAGRuns(context.Context, persis.DAGRunSweepRequest) (persis.DAGRunSweepResult, error) {
+	panic("unexpected DAG-run store call: SweepExpiredDAGRuns")
 }
 
 func (DAGRunStoreStub) RemoveDAGRun(context.Context, persis.DAGRunRemoveRequest) error {

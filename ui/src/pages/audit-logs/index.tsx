@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { components } from '@/api/v1/schema';
@@ -15,7 +15,8 @@ import {
 } from '@/components/ui/select';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { TOKEN_KEY, useCanViewAuditLogs } from '@/contexts/AuthContext';
+import { useCanViewAuditLogs } from '@/contexts/AuthContext';
+import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
 import dayjs from '@/lib/dayjs';
 import {
@@ -50,6 +51,7 @@ const CATEGORIES = [
   { value: 'mcp', label: 'MCP' },
   { value: 'secret', label: 'Secret' },
   { value: 'connection', label: 'Connection' },
+  { value: 'sandbox', label: 'Sandbox' },
   { value: 'workspace', label: 'Workspace' },
   { value: 'system', label: 'System' },
 ];
@@ -85,7 +87,6 @@ type StructuredFilterValues = {
   surface: string;
   result: string;
   action: string;
-  workspace: string;
   credentialId: string;
   correlationId: string;
   resourceId: string;
@@ -98,7 +99,6 @@ function getStructuredFilterSignature(filters: StructuredFilterValues) {
     filters.surface,
     filters.result,
     filters.action,
-    filters.workspace,
     filters.credentialId,
     filters.correlationId,
     filters.resourceId,
@@ -145,10 +145,9 @@ export default function AuditLogsPage() {
   const { ts } = useI18n();
   const config = useConfig();
   // While connections are off, the filter does not offer them.
-  const categories =
-    config.connectionsEnabled === true
-      ? CATEGORIES
-      : CATEGORIES.filter((item) => item.value !== 'connection');
+  const categories = CATEGORIES.filter(
+    (item) => item.value !== 'connection' || config.connectionsEnabled === true
+  );
   const canViewAuditLogs = useCanViewAuditLogs();
   const appBarContext = useContext(AppBarContext);
   const [entries, setEntries] = useState<AuditEntry[]>([]);
@@ -164,17 +163,12 @@ export default function AuditLogsPage() {
   const [surface, setSurface] = useState('all');
   const [result, setResult] = useState('all');
   const [action, setAction] = useState('');
-  const [workspace, setWorkspace] = useState('');
   const [credentialId, setCredentialId] = useState('');
   const [correlationId, setCorrelationId] = useState('');
   const [resourceId, setResourceId] = useState('');
   const [mcpTool, setMcpTool] = useState('');
   const [offset, setOffset] = useState(0);
   const debouncedAction = useDebouncedText(action, TEXT_FILTER_DEBOUNCE_MS);
-  const debouncedWorkspace = useDebouncedText(
-    workspace,
-    TEXT_FILTER_DEBOUNCE_MS
-  );
   const debouncedCredentialId = useDebouncedText(
     credentialId,
     TEXT_FILTER_DEBOUNCE_MS
@@ -220,7 +214,6 @@ export default function AuditLogsPage() {
     surface,
     result,
     action: debouncedAction,
-    workspace: debouncedWorkspace,
     credentialId: debouncedCredentialId,
     correlationId: debouncedCorrelationId,
     resourceId: debouncedResourceId,
@@ -363,7 +356,6 @@ export default function AuditLogsPage() {
         surface,
         result,
         action: debouncedAction,
-        workspace: debouncedWorkspace,
         credentialId: debouncedCredentialId,
         correlationId: debouncedCorrelationId,
         resourceId: debouncedResourceId,
@@ -393,8 +385,6 @@ export default function AuditLogsPage() {
 
       try {
         setIsLoading(true);
-        const token = localStorage.getItem(TOKEN_KEY);
-
         const params = new URLSearchParams();
         params.set('remoteNode', remoteNode);
         if (category && category !== 'all') params.set('category', category);
@@ -403,8 +393,6 @@ export default function AuditLogsPage() {
         if (result && result !== 'all') params.set('result', result);
         if (debouncedAction.trim())
           params.set('action', debouncedAction.trim());
-        if (debouncedWorkspace.trim())
-          params.set('workspace', debouncedWorkspace.trim());
         if (debouncedCredentialId.trim())
           params.set('credentialId', debouncedCredentialId.trim());
         if (debouncedCorrelationId.trim())
@@ -421,9 +409,7 @@ export default function AuditLogsPage() {
         const response = await fetch(
           `${config.apiURL}/audit?${params.toString()}`,
           {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
+            headers: getSessionHeaders(),
           }
         );
 
@@ -453,7 +439,6 @@ export default function AuditLogsPage() {
       surface,
       result,
       debouncedAction,
-      debouncedWorkspace,
       debouncedCredentialId,
       debouncedCorrelationId,
       debouncedResourceId,
@@ -540,7 +525,6 @@ export default function AuditLogsPage() {
       filter === 'failed' ? 'failed' : filter === 'denied' ? 'denied' : 'all'
     );
     setAction('');
-    setWorkspace('');
     setCredentialId('');
     setCorrelationId('');
     setResourceId('');
@@ -584,11 +568,6 @@ export default function AuditLogsPage() {
         return details.reason
           ? `${connection} (${details.reason})`
           : connection;
-      }
-      if (entry.action === 'command') {
-        return ts('Command: {command}', {
-          command: String(details.command || ts('N/A')),
-        });
       }
     }
     if (entry.category === 'mcp') {
@@ -639,7 +618,6 @@ export default function AuditLogsPage() {
       quickFilterValue !== 'failed' &&
       quickFilterValue !== 'denied',
     action.trim() !== '',
-    workspace.trim() !== '',
     credentialId.trim() !== '',
     correlationId.trim() !== '',
     resourceId.trim() !== '',
@@ -987,15 +965,6 @@ export default function AuditLogsPage() {
               </I18nProps>
               <I18nProps>
                 <Input
-                  value={workspace}
-                  onChange={(e) => setWorkspace(e.target.value)}
-                  placeholder="Workspace"
-                  aria-label="Workspace"
-                  className="h-8 w-full"
-                />
-              </I18nProps>
-              <I18nProps>
-                <Input
                   value={credentialId}
                   onChange={(e) => setCredentialId(e.target.value)}
                   placeholder="Credential ID"
@@ -1142,9 +1111,9 @@ export default function AuditLogsPage() {
                       <div className="break-all text-xs font-medium">
                         {entry.username || '—'}
                       </div>
-                      {entry.workspace ? (
+                      {entry.namespace || entry.workspace ? (
                         <div className="mt-0.5 break-all text-xs text-muted-foreground">
-                          {entry.workspace}
+                          {entry.namespace || entry.workspace}
                         </div>
                       ) : null}
                     </div>

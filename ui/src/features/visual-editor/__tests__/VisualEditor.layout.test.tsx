@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -38,7 +38,7 @@ vi.mock('@/hooks/useDAGRunSSE', () => ({
   }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanExecuteForWorkspace: () => true,
+  useCanExecute: () => true,
 }));
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'local',

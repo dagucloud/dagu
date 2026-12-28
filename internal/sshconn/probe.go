@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sshconn
@@ -91,6 +91,9 @@ var hostKeyAlgorithmSets = [][]string{
 // once the server presents its key. A bastion is reached as a connection
 // reaches it, with its host key checked and its credentials sent.
 func FindHostKey(ctx context.Context, cfg Config, fingerprint string) (ssh.PublicKey, error) {
+	if err := checkVsock(&cfg); err != nil {
+		return nil, err
+	}
 	timeout := defaultIfZero(cfg.Timeout, DefaultTimeout)
 	hostPort := net.JoinHostPort(cfg.Host, defaultIfEmpty(cfg.Port, "22"))
 	var bastion *ssh.Client
@@ -145,7 +148,7 @@ func dialBastion(ctx context.Context, cfg *Config, timeout time.Duration) (*ssh.
 	if err != nil {
 		return nil, fmt.Errorf("failed to setup bastion client: %w", err)
 	}
-	client, err := hostKey.handshake(ctx, bastionCfg.cfg, func(c *ssh.ClientConfig) (*ssh.Client, error) {
+	client, err := bastionCfg.handshake(ctx, func(c *ssh.ClientConfig) (*ssh.Client, error) {
 		return dialContext(ctx, bastionCfg.hostPort, c)
 	})
 	if err != nil {

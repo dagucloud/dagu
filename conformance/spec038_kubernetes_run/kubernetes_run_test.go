@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec038_kubernetes_run_test
@@ -6,7 +6,7 @@ package spec038_kubernetes_run_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 // Configuration checks run without cluster access.

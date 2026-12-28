@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator_test
@@ -13,9 +13,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 // sortedListeners returns n loopback listeners in the order the client
@@ -64,7 +64,7 @@ func TestClientGetWorkers_KeepsNewerFields(t *testing.T) {
 			t.Parallel()
 			members := make([]serviceregistry.HostInfo, len(kinds))
 			for i, listener := range sortedListeners(t, len(kinds)) {
-				members[i] = kinds[i](t, listener)
+				members[i] = kinds[i](t, listener, i == len(kinds)-1)
 			}
 			client := coordinator.New(&mockServiceMonitor{members: members}, coordinator.DefaultConfig())
 			t.Cleanup(func() { _ = client.Cleanup(context.Background()) })
@@ -95,7 +95,7 @@ func TestClientGetWorkers_RemovingFollowsCertificate(t *testing.T) {
 			t.Parallel()
 			members := make([]serviceregistry.HostInfo, len(kinds))
 			for i, listener := range sortedListeners(t, len(kinds)) {
-				members[i] = kinds[i](t, listener)
+				members[i] = kinds[i](t, listener, i == len(kinds)-1)
 			}
 			client := coordinator.New(&mockServiceMonitor{members: members}, coordinator.DefaultConfig())
 			t.Cleanup(func() { _ = client.Cleanup(context.Background()) })
@@ -125,7 +125,7 @@ func TestClientGetWorkers_CertificateFieldsStayWithCertificate(t *testing.T) {
 			t.Parallel()
 			members := make([]serviceregistry.HostInfo, len(kinds))
 			for i, listener := range sortedListeners(t, len(kinds)) {
-				members[i] = kinds[i](t, listener)
+				members[i] = kinds[i](t, listener, i == len(kinds)-1)
 			}
 			client := coordinator.New(&mockServiceMonitor{members: members}, coordinator.DefaultConfig())
 			t.Cleanup(func() { _ = client.Cleanup(context.Background()) })
@@ -159,7 +159,7 @@ func TestClientGetWorkers_KeepsInviteOfSameCertificate(t *testing.T) {
 			t.Parallel()
 			members := make([]serviceregistry.HostInfo, len(kinds))
 			for i, listener := range sortedListeners(t, len(kinds)) {
-				members[i] = kinds[i](t, listener)
+				members[i] = kinds[i](t, listener, i == len(kinds)-1)
 			}
 			client := coordinator.New(&mockServiceMonitor{members: members}, coordinator.DefaultConfig())
 			t.Cleanup(func() { _ = client.Cleanup(context.Background()) })

@@ -1,7 +1,15 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { CircleDot, GitBranch, Maximize2, RotateCcw, X } from 'lucide-react';
+import {
+  CircleDot,
+  GitBranch,
+  Maximize2,
+  Pause,
+  RotateCcw,
+  StepForward,
+  X,
+} from 'lucide-react';
 import {
   useEffect,
   useLayoutEffect,
@@ -21,6 +29,10 @@ import {
 } from '@/features/dags/components/step-details/PanelShell';
 import { StepDetails } from '@/features/dags/components/step-details/StepDetails';
 import { getStoredDrawerWidth } from '@/features/dags/components/step-details/StepSideDrawer';
+import {
+  STEP_HOLD_EFFECTS,
+  STEP_HOLD_LABELS,
+} from '@/features/dags/lib/stepStatusGate';
 import {
   PanelRowTitle,
   ROW_PANEL_HEADER_CLASS,
@@ -173,27 +185,13 @@ export function StepPanel({
           onClose={onClose}
         />
       )}
-      <header
-        className={cn(PANEL_HEADER_CLASS, inRow && ROW_PANEL_HEADER_CLASS)}
-      >
-        {statusDot}
-        <div className="min-w-0 flex-1 leading-tight">
-          <p className="truncate text-[11px] text-muted-foreground">
-            {dagData.dag?.name ?? fileName}
-          </p>
-          <h2 className="truncate text-sm font-semibold text-foreground">
-            {step}
-          </h2>
-        </div>
-        {!inColumn && (
-          <IconButton
-            icon={X}
-            size="sm"
-            label={ts('Close')}
-            onClick={onClose}
-          />
-        )}
-      </header>
+      <StepPanelHeader
+        dagName={dagData.dag?.name ?? fileName}
+        step={step}
+        statusDot={statusDot}
+        inRow={inRow}
+        onClose={inColumn ? undefined : onClose}
+      />
       <div className="min-h-0 flex-1">
         <StepRunTabs
           // The tab chosen for one step is not the tab of the next one.
@@ -216,7 +214,7 @@ export function StepPanel({
           toolbar={
             <StepPanelActions
               step={step}
-              run={run}
+              handlers={run.handlers}
               gates={gates}
               onStepCommand={onStepCommand}
               onOpenStep={onOpenStep}
@@ -225,6 +223,36 @@ export function StepPanel({
         />
       </div>
     </aside>
+  );
+}
+
+export function StepPanelHeader({
+  dagName,
+  step,
+  statusDot,
+  inRow,
+  onClose,
+}: {
+  dagName: string;
+  step: string;
+  statusDot: ReactNode;
+  inRow?: boolean;
+  onClose?(): void;
+}) {
+  const { ts } = useI18n();
+  return (
+    <header className={cn(PANEL_HEADER_CLASS, inRow && ROW_PANEL_HEADER_CLASS)}>
+      {statusDot}
+      <div className="min-w-0 flex-1 leading-tight">
+        <p className="truncate text-[11px] text-muted-foreground">{dagName}</p>
+        <h2 className="truncate text-sm font-semibold text-foreground">
+          {step}
+        </h2>
+      </div>
+      {onClose && (
+        <IconButton icon={X} size="sm" label={ts('Close')} onClick={onClose} />
+      )}
+    </header>
   );
 }
 
@@ -242,34 +270,54 @@ function contains(box: DOMRect, at: ClickPoint): boolean {
  * step and no Change status, a step with sub-runs opens them, and each
  * command meets its gate again in the host.
  */
-function StepPanelActions({
+export function StepPanelActions({
   step,
-  run,
+  handlers,
   gates,
   onStepCommand,
   onOpenStep,
 }: {
   step: string;
-  run: WorkspaceRunValue;
+  handlers: WorkspaceRunValue['handlers'];
   gates: StepCommandGates;
   onStepCommand(cmd: StepCommand): void;
   onOpenStep(): void;
 }) {
   const { ts } = useI18n();
-  const handler = run.handlers.some((h) => h.node.step.name === step);
+  const handler = handlers.some((h) => h.node.step.name === step);
   const retry = !handler && gates.canRetry(step);
+  const retryReason =
+    handler || retry ? undefined : gates.retryDisabledReason?.(step);
   const setStatus = !handler && gates.canSetStatus(step);
+  const hold = gates.holdAction?.(step);
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-2 py-1.5">
-      {retry && (
+      {(retry || retryReason) && (
         <Button
           type="button"
           variant="outline"
           size="xs"
+          disabled={!retry}
           onClick={() => onStepCommand({ kind: 'retryStep', step })}
         >
           <RotateCcw aria-hidden="true" />
           {ts('Retry step')}
+        </Button>
+      )}
+      {hold && (
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          title={ts(STEP_HOLD_EFFECTS[hold])}
+          onClick={() => onStepCommand({ kind: 'changeHold', step })}
+        >
+          {hold === 'hold' ? (
+            <Pause aria-hidden="true" />
+          ) : (
+            <StepForward aria-hidden="true" />
+          )}
+          {ts(STEP_HOLD_LABELS[hold])}
         </Button>
       )}
       {setStatus && (
@@ -304,6 +352,11 @@ function StepPanelActions({
         <Maximize2 aria-hidden="true" />
         {ts('Open step')}
       </Button>
+      {retryReason && (
+        <p className="basis-full text-xs text-muted-foreground">
+          {ts(retryReason)}
+        </p>
+      )}
     </div>
   );
 }
@@ -351,9 +404,20 @@ function StepPanelDetails({
       </PanelMessage>
     );
   }
+  return <StepDetailsBody definition={definition}>{facts}</StepDetailsBody>;
+}
+
+export function StepDetailsBody({
+  definition,
+  children,
+}: {
+  definition?: ApiStep;
+  children: ReactNode;
+}) {
+  const { ts } = useI18n();
   return (
     <div data-testid="ww-step-panel-details" className="space-y-3 p-3">
-      {facts}
+      {children}
       {definition && (
         <details open className="space-y-2">
           <summary className="cursor-pointer text-xs font-medium text-muted-foreground">

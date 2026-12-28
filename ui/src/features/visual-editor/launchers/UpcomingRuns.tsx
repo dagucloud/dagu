@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useState, type ReactElement } from 'react';
@@ -23,6 +23,18 @@ type Translate = ReturnType<typeof useI18n>['ts'];
 
 /** Upcoming runs shown before the list is expanded. */
 const COLLAPSED_UPCOMING_RUNS = 5;
+
+/** Why none of the upcoming runs will start, in English. */
+function holdMessage(hold: UpcomingRunsHold): string {
+  switch (hold) {
+    case UpcomingRunsHold.disabled:
+      return 'This DAG is disabled. None of these runs will start.';
+    case UpcomingRunsHold.suspended:
+      return 'This DAG is suspended. None of these runs will start until it is resumed.';
+    case UpcomingRunsHold.schedulerPaused:
+      return 'Scheduler is paused. No scheduled runs will start.';
+  }
+}
 
 /**
  * The next times the start schedules fire, as the server computes them. A
@@ -59,15 +71,7 @@ export function UpcomingRuns({
         )}
       </h3>
       <ScheduleCalendarLinks schedules={schedules} />
-      {hold && (
-        <p className="text-sm text-warning">
-          {ts(
-            hold === UpcomingRunsHold.suspended
-              ? 'This DAG is suspended. None of these runs will start until it is resumed.'
-              : 'Scheduler is paused. No scheduled runs will start.'
-          )}
-        </p>
-      )}
+      {hold && <p className="text-sm text-warning">{ts(holdMessage(hold))}</p>}
       {runs.length === 0 ? (
         <p className="text-sm italic text-muted-foreground">
           {ts('No upcoming run')}

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, render } from '@testing-library/react';
@@ -68,7 +68,6 @@ function renderAutoOpen(
         value={{
           fileName: 'demo',
           dagData: dagPage(current ?? run('')),
-          workspaceName: null,
           remoteNode: 'local',
           run: fakeRun(current),
           refresh: async () => {},

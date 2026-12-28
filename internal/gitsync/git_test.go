@@ -1,14 +1,15 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package gitsync
 
 import (
 	"context"
-	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,9 +42,44 @@ func TestGitClient_NormalizeRepoURL(t *testing.T) {
 			expected: "git@github.com:dagucloud/dagu.git",
 		},
 		{
+			name:     "ssh url with another user",
+			repo:     "deploy@git.example.com:dagucloud/dagu.git",
+			expected: "deploy@git.example.com:dagucloud/dagu.git",
+		},
+		{
+			name:     "ssh scheme url",
+			repo:     "ssh://deploy@git.example.com/dagucloud/dagu.git",
+			expected: "ssh://deploy@git.example.com/dagucloud/dagu.git",
+		},
+		{
+			name:     "file url",
+			repo:     "file:///srv/git/dagu.git",
+			expected: "file:///srv/git/dagu.git",
+		},
+		{
 			name:     "short format",
 			repo:     "github.com/dagucloud/dagu",
 			expected: "https://github.com/dagucloud/dagu.git",
+		},
+		{
+			name:     "short format with credentials",
+			repo:     "oauth2:s3cret@gitlab.com:dagucloud/dagu",
+			expected: "https://oauth2:s3cret@gitlab.com:dagucloud/dagu.git",
+		},
+		{
+			name:     "short format with a token and a port",
+			repo:     "s3cret@git.example.com:8443/dagucloud/dagu",
+			expected: "https://s3cret@git.example.com:8443/dagucloud/dagu.git",
+		},
+		{
+			name:     "short format with a token and an empty port",
+			repo:     "s3cret@git.example.com:/dagucloud/dagu",
+			expected: "https://s3cret@git.example.com:/dagucloud/dagu.git",
+		},
+		{
+			name:     "ssh url whose path starts with digits",
+			repo:     "git@git.example.com:1234/dagu.git",
+			expected: "git@git.example.com:1234/dagu.git",
 		},
 		{
 			name:     "empty",
@@ -60,6 +96,39 @@ func TestGitClient_NormalizeRepoURL(t *testing.T) {
 				t.Errorf("normalizeRepoURL() = %v, want %v", got, tt.expected)
 			}
 		})
+	}
+}
+
+// A repository on this machine, given by path or as a file URL, is cloned
+// as it is rather than taken for a host and path to reach over HTTPS.
+func TestGitClient_CloneLocalRepository(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initGitTestRepo(t, remotePath)
+	commitGitTestFile(t, remoteRepo, remotePath, "dag.yaml", "steps: []\n", "initial")
+
+	for name, repo := range map[string]string{
+		"path":     remotePath,
+		"file url": (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(remotePath), "/")}).String(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			clonePath := filepath.Join(t.TempDir(), "clone")
+			client := NewGitClient(&Config{Enabled: true, Repository: repo, Branch: "main"}, clonePath)
+			require.NoError(t, client.Clone(ctx))
+			require.FileExists(t, filepath.Join(clonePath, "dag.yaml"))
+		})
+	}
+}
+
+// A repository on this machine has one key however it is spelled, so the
+// checks that keep two namespaces off one path read it as one repository.
+func TestRepositoryKeyLocalSpellings(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "teams.git")
+	fileURL := (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(dir), "/")}).String()
+	for _, repo := range []string{fileURL, strings.Replace(fileURL, "/teams.git", "/./teams.git", 1)} {
+		require.Equal(t, repositoryKey(dir), repositoryKey(repo), repo)
+		require.Equal(t, repositoryHostKey(dir), repositoryHostKey(repo), repo)
 	}
 }
 
@@ -238,40 +307,6 @@ func TestGitClient_CommitStaged_NoChanges(t *testing.T) {
 	require.Equal(t, firstHash, hash)
 }
 
-func TestGitClientCommitAndPushPreservesDirtyClone(t *testing.T) {
-	repoPath := t.TempDir()
-	repo := initGitTestRepo(t, repoPath)
-	commitGitTestFile(t, repo, repoPath, "dag.yaml", "base\n", "initial")
-
-	client := NewGitClient(&Config{
-		Enabled:     true,
-		Repository:  repoPath,
-		Branch:      "main",
-		PushEnabled: true,
-		Commit: CommitConfig{
-			AuthorName:  "Test User",
-			AuthorEmail: "test@example.com",
-		},
-	}, repoPath)
-	client.repo = repo
-	require.NoError(t, os.Chmod(filepath.Join(repoPath, "dag.yaml"), 0755))
-	require.NoError(t, client.addFileMode("dag.yaml", true))
-	_, err := client.CommitStaged("make executable")
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(repoPath, "dag.yaml"), []byte("local edit\n"), 0644))
-
-	stageCalled := false
-	_, err = client.commitAndPush(context.Background(), "mutation", func() error {
-		stageCalled = true
-		return errors.New("stage failed")
-	})
-	require.Error(t, err)
-	require.False(t, stageCalled)
-	content, err := os.ReadFile(filepath.Join(repoPath, "dag.yaml"))
-	require.NoError(t, err)
-	require.Equal(t, "local edit\n", string(content))
-}
-
 func TestGitClient_PullShallowRepoMultipleCommitsAhead(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
@@ -299,7 +334,6 @@ func TestGitClient_PullShallowRepoMultipleCommitsAhead(t *testing.T) {
 	result, err := client.Pull(ctx)
 	require.NoError(t, err)
 	require.False(t, result.AlreadyUpToDate)
-	require.NotEqual(t, result.PreviousCommit, result.CurrentCommit)
 
 	content, err := os.ReadFile(filepath.Join(clonePath, "dag.yaml"))
 	require.NoError(t, err)
@@ -333,7 +367,7 @@ func TestGitClient_PullRecoversAfterShallowFetch(t *testing.T) {
 
 	result, err := client.Pull(ctx)
 	require.NoError(t, err)
-	require.NotEqual(t, result.PreviousCommit, result.CurrentCommit)
+	require.False(t, result.AlreadyUpToDate)
 
 	content, err := os.ReadFile(filepath.Join(clonePath, "dag.yaml"))
 	require.NoError(t, err)

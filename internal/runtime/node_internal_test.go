@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime
@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/log"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/log"
 	"github.com/stretchr/testify/require"
 )
 
@@ -597,7 +597,7 @@ func TestResolveSubDAGPassEnv(t *testing.T) {
 		got, err := resolveSubDAGPassEnv(ctx, &ir.SubDAGPassEnv{
 			Names: []string{
 				"DAG_RUN_WORK_DIR", "DAG_PARAMS_JSON", "PWD",
-				"DAGU_OUTPUT_FILE", "DAG_WAITING_STEPS",
+				"DAGU_OUTPUT_FILE", "DAG_WAITING_STEPS", "DAG_FAILED_STEPS",
 				"DAGU_DAG_DEFINITION_ID", "DAGU_PARALLEL_ITEM",
 			},
 		})
@@ -683,4 +683,33 @@ func TestData_ClampStartedAt(t *testing.T) {
 			require.True(t, tc.want.Equal(node.State().StartedAt))
 		})
 	}
+}
+
+func TestEvalExecutorConfig_HarnessSkillsParam(t *testing.T) {
+	t.Parallel()
+
+	const skills = `[{"source":"owner/repo","name":"tdd"}]`
+	ctx := runctx.NewContext(
+		context.Background(),
+		&ir.DAG{
+			Name:      "test-dag",
+			ParamDefs: []ir.ParamDef{{Name: "skills", Type: ir.ParamDefTypeString}},
+		},
+		"",
+		"",
+		runctx.WithParams([]string{"skills=" + skills}),
+	)
+	ctx = WithEnv(ctx, NewEnv(ctx, ir.Step{Name: "agent"}))
+
+	result, err := evalExecutorConfig(ctx, ir.Step{
+		ExecutorConfig: ir.ExecutorConfig{
+			Type:   "harness",
+			Config: map[string]any{"skills": "${skills}"},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, skills, result["skills"])
+	parsed, err := ir.ParseHarnessSkills(result["skills"])
+	require.NoError(t, err)
+	require.Equal(t, []ir.HarnessSkill{{Source: "owner/repo", Name: "tdd"}}, parsed)
 }

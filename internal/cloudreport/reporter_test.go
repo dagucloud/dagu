@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cloudreport
@@ -21,13 +21,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cloudaccess"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/service/resource"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/cloudaccess"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/service/resource"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/test/nettest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -66,7 +68,7 @@ func TestReportPayload(t *testing.T) {
 	assert.Equal(t, "Bearer hb-secret", report.header.Get("Authorization"))
 	assert.Equal(t, "dagu-oss/"+config.Version, report.header.Get("User-Agent"))
 	assert.JSONEq(t, fmt.Sprintf(`{
-		"protocol": 2,
+		"protocol": 4,
 		"license_id": "lic-1",
 		"server_id": "srv-1",
 		"level": "runs",
@@ -340,6 +342,7 @@ func TestReportCarriesQueuesAtRuns(t *testing.T) {
 			queues := &fakeQueueStore{queues: []queue.Summary{etlQueue}}
 			r := newReporter(console.credentials, nil, fixedLevel(tc.level))
 			r.queues = Queues{Store: queues}
+			r.namespaces = listedNamespaces()
 			clock := startReporter(t.Context(), t, r, noJitter)
 
 			clock.wait()
@@ -366,7 +369,8 @@ func TestReportLeavesQueuesOutWhenRunsInProgressAreUnread(t *testing.T) {
 	t.Parallel()
 	console := newFakeConsole(t)
 	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-	r.queues = Queues{Store: &fakeQueueStore{queues: []queue.Summary{etlQueue}}, Procs: failingProcs{}}
+	r.queues = Queues{Store: &fakeQueueStore{queues: []queue.Summary{etlQueue}}}
+	r.namespaces = listedNamespaces(Namespace{ID: "id-default", Name: namespace.DefaultName, Procs: failingProcs{}})
 	clock := startReporter(t.Context(), t, r, noJitter)
 
 	clock.wait()
@@ -387,6 +391,7 @@ func TestReportReadsQueuesAtMostEveryMinute(t *testing.T) {
 	queues := &fakeQueueStore{queues: []queue.Summary{etlQueue}}
 	r := newReporter(nil, nil, fixedLevel(config.ReportRuns))
 	r.queues = Queues{Store: queues}
+	r.namespaces = listedNamespaces()
 
 	_, first := r.readQueues(t.Context(), testClockStart)
 	r.readQueues(t.Context(), testClockStart.Add(queuesEvery/2))
@@ -655,7 +660,7 @@ func TestReportServerErrorsBackOff(t *testing.T) {
 		t.Parallel()
 
 		credentials := func() (license.CloudCredentials, bool) {
-			return license.CloudCredentials{CloudURL: "http://127.0.0.1:0", LicenseID: "lic-1", ServerID: "srv-1"}, true
+			return license.CloudCredentials{CloudURL: "http://" + nettest.RefusedAddr, LicenseID: "lic-1", ServerID: "srv-1"}, true
 		}
 		clock := startReporter(t.Context(), t, newReporter(credentials, nil, fixedLevel(config.ReportRuns)), noJitter)
 
@@ -763,6 +768,11 @@ func startReporterSpawning(
 	if r.events != nil {
 		r.events.now = clock.now
 		r.events.spawn = spawn
+		// As Start does, reports list the namespaces whose events the feed
+		// reads.
+		if r.namespaces == nil {
+			r.namespaces = r.events.namespaces
+		}
 	}
 	r.start(ctx)
 	t.Cleanup(r.Stop)

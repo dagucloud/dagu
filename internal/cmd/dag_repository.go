@@ -1,11 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
 
 import (
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
 )
 
 // warnTestNamedDAGs logs each file in the DAGs directory that discovery skips
@@ -23,7 +23,7 @@ func dagDiscoveryOptions(cfg *config.Config) filedag.DiscoveryOptions {
 		Symlinks:  cfg.DAGDiscovery.Symlinks,
 		SkipDirs:  cfg.DAGDiscovery.SkipDirs,
 		SkipRoots: cfg.DiscoverySkipRoots(),
-		// A project never follows a symbolic link out of its DAG directory.
-		ConfineSymlinks: cfg.ProjectsEnabled,
+		// A namespace never follows a symbolic link out of its DAG directory.
+		ConfineSymlinks: true,
 	}
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -128,5 +128,28 @@ func TestValidateDAGName(t *testing.T) {
 				t.Errorf("ValidateDAGName(%q) got error %v, want %v", tc.input, err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestValidateQueueName(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		input   string
+		wantErr error
+	}{
+		{"", nil},
+		{"default", nil},
+		{"orin-bench_VIN-01.prod:high", nil},
+		{".", ErrQueueNameInvalidChars},
+		{"..", ErrQueueNameInvalidChars},
+		{"foo..bar", nil},
+		{"../escape", ErrQueueNameInvalidChars},
+		{"foo/bar", ErrQueueNameInvalidChars},
+		{`foo\bar`, ErrQueueNameInvalidChars},
+		{"nightly batch", nil},
+		{"foo\nbar", ErrQueueNameInvalidChars},
+		{"bench-${params.VIN}", ErrQueueNameUnresolved},
+	} {
+		assert.ErrorIs(t, ValidateQueueName(tc.input), tc.wantErr, tc.input)
 	}
 }

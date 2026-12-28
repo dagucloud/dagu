@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { readRepeatPolicy } from '@/components/ui/repeat-summary';
@@ -15,13 +15,16 @@ import type {
   ValidationIssue,
 } from '../contracts';
 import { NodeStatus } from '@/api/v1/schema';
+import { isUnstartedNodeStatus } from '@/lib/status-utils';
 import { previousOfExecuted } from '../run/upstreamSteps';
 import { readAgentHeader } from './agentHeader';
+import { readAiFacts } from './aiFacts';
 import {
   carriesCondition,
   edgeCondition,
   readContinueOn,
   readPreconditions,
+  readStepFailOn,
 } from './conditions';
 import { readRetry } from './retryPolicy';
 import {
@@ -222,6 +225,10 @@ function buildNode(
   if (continueOn) {
     node.continueOn = continueOn;
   }
+  const failOn = readStepFailOn(step, input.model.text);
+  if (failOn) {
+    node.failOn = failOn;
+  }
   const preconditions = readPreconditions(step.value);
   if (preconditions.length > 0) {
     node.preconditions = preconditions.map((pre) => pre.text);
@@ -236,6 +243,16 @@ function buildNode(
   const retry = readRetry(step.value.retry_policy);
   if (retry) {
     node.retry = retry;
+  }
+  // The steps of an agent DAG draw as tool cards, with no slots.
+  if (lane === 'main' && input.model.dagType !== 'agent') {
+    const ai = readAiFacts(
+      step,
+      input.model.modelDefaults,
+      input.clis,
+      input.model.text
+    );
+    if (ai) node.ai = ai;
   }
   if (isRouter(step)) {
     const value = routeValue(step);
@@ -425,7 +442,7 @@ function routeEdges(
 }
 
 /**
- * Project the document model to the graph that the canvas draws. Nodes follow
+ * Namespace the document model to the graph that the canvas draws. Nodes follow
  * the YAML order: main steps first, then handlers.
  */
 /** The step that stands for the agent in the runs of an agent DAG. */
@@ -504,7 +521,7 @@ function markReuseOutlines(
       (node) =>
         !node.run?.reused &&
         node.run?.status !== NodeStatus.Skipped &&
-        node.run?.status !== NodeStatus.NotStarted
+        !isUnstartedNodeStatus(node.run?.status)
     )
     .map((node) => node.key);
   if (

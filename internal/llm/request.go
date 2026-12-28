@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package llm
@@ -113,21 +113,25 @@ func (p normalizedProvider) ChatStream(ctx context.Context, req *ChatRequest) (<
 	out := make(chan StreamEvent)
 	go func() {
 		defer close(out)
+		draining := false
 		for event := range events {
-			if event.Done && event.Error == nil {
+			// A stream that fails after the provider reported usage still
+			// spent it.
+			if event.Done && (event.Error == nil || event.Usage != nil) {
 				var usage Usage
 				if event.Usage != nil {
 					usage = *event.Usage
 				}
 				sink.RecordLLMUsage(UsageRecord{Provider: p.Name(), Model: req.Model, Usage: usage})
 			}
+			if draining {
+				continue
+			}
 			select {
 			case out <- event:
 			case <-ctx.Done():
-				// The reader is gone; drain so the provider can finish.
-				for range events {
-				}
-				return
+				// The reader is gone, but the provider may still report usage.
+				draining = true
 			}
 		}
 	}()

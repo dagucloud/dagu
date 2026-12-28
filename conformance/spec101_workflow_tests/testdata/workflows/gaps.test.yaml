@@ -1,0 +1,10 @@
+mocks:
+  build: {}
+  publish: {}
+  handler_on.failure: {}
+cases:
+  - name: builds and publishes
+    expect:
+      status: succeeded
+      steps:
+        build: succeeded

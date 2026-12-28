@@ -1,0 +1,17 @@
+working_dir: .
+params:
+  - FLAG: --from-param
+harnesses:
+  echoer:
+    binary: sh
+    prefix_args: [-c, 'printf "%s\n" "$@"; cat', echoer]
+    prompt_mode: stdin
+steps:
+  - id: review
+    action: agent.run
+    stdout: review.out
+    with:
+      provider: echoer
+      prompt_files: [review_prompt.md]
+      stdin: the diff
+      args: [--literal, "${FLAG}"]

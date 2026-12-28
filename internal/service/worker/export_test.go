@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package worker
@@ -7,12 +7,12 @@ import (
 	"context"
 	"errors"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 // OnShutdownSignalForTest registers a task's handler for the worker shutdown
@@ -70,7 +70,7 @@ func ReportTaskLoadFailureStatusForTest(ctx context.Context, task *coordinatorv1
 func ReportTaskInitFailureStatusForTest(ctx context.Context, task *coordinatorv1.Task, root, parent ir.DAGRunRef, initErr error, profileName string) (*ir.DAGRunStatus, error) {
 	pusher := &captureStatusPusherForTest{}
 	handler := &remoteTaskHandler{}
-	handler.reportTaskInitFailure(ctx, remoteRun{
+	handler.reportFailedStart(ctx, &ir.DAG{Name: task.Target}, remoteRun{
 		task:        task,
 		root:        root,
 		parent:      parent,

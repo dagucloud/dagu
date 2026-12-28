@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package intake
@@ -9,15 +9,15 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/cmn/artifactpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/queue"
 )
 
 // QueueRequest describes a DAG-run intake operation that persists a queued
@@ -57,6 +57,10 @@ type QueueRequest struct {
 	// every later attempt.
 	TriggerSubject *ir.TriggerSubject
 	RetryDisabled  bool
+	// A2AContextID is the A2A contextId of an A2A run.
+	A2AContextID string
+	// A2AContextKey is the authenticated context key of an A2A run.
+	A2AContextKey string
 	// TargetNodes narrows the run's steps with nodes to the nodes it names.
 	TargetNodes []string
 	// BoundWorker is the worker node the run is bound to (BoundWorker), or
@@ -97,7 +101,9 @@ func EnqueueRun(ctx context.Context, req QueueRequest) (*QueuedRun, error) {
 	dagRun := ir.NewDAGRunRef(req.DAG.Name, req.DAGRunID)
 	queueName := req.queueName()
 
-	logFile, err := logpath.Generate(ctx, req.LogBaseDir, req.DAG.LogDir, req.DAG.Name, req.DAGRunID)
+	// The run that opens the log creates its directory, so a run sent to a
+	// worker leaves none behind.
+	logFile, err := logpath.Path(ctx, req.LogBaseDir, req.DAG.LogDir, req.DAG.Name, req.DAGRunID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate log file name: %w", err)
 	}
@@ -164,7 +170,7 @@ func (r QueueRequest) validate() error {
 	if r.DAGRunID == "" {
 		return fmt.Errorf("dag-run ID is required")
 	}
-	return nil
+	return ir.ValidateQueueName(r.queueName())
 }
 
 func (r QueueRequest) now() time.Time {
@@ -216,6 +222,8 @@ func queuedStatus(req QueueRequest, dagRun ir.DAGRunRef, attemptID, logFile, arc
 		ir.WithBackfillID(req.BackfillID),
 		ir.WithTriggerSubject(req.TriggerSubject),
 		ir.WithRetryDisabled(req.RetryDisabled),
+		ir.WithA2AContextID(req.A2AContextID),
+		ir.WithA2AContextKey(req.A2AContextKey),
 		ir.WithTargetNodes(req.TargetNodes),
 		ir.WithBoundWorker(req.BoundWorker),
 	}

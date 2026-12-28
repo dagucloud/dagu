@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package test
@@ -25,31 +25,31 @@ import (
 
 	"github.com/spf13/viper"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/signalctx"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	filebaseconfig "github.com/dagucloud/dagu/v2/internal/persis/file/baseconfig"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/dagucloud/dagu/v2/internal/project"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/signalctx"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	filebaseconfig "github.com/dagucloud/dagu/v3/internal/persis/file/baseconfig"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/migration"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/proc"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	runtimepkg "github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -277,7 +277,7 @@ func flagSet(name string) bool {
 }
 
 // noLiveRuns stops no run: a test's data directory has no v2 run.
-func noLiveRuns(context.Context) ([]string, error) { return nil, nil }
+var noLiveRuns = migration.StopRuns(func(context.Context) ([]string, []string, error) { return nil, nil, nil })
 
 // Setup creates and returns a Helper preconfigured for tests.
 //
@@ -324,7 +324,7 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 	}
 	shellPath := testShellPath(t)
 
-	root := getProjectRoot(t)
+	root := getNamespaceRoot(t)
 	executablePath := filepath.Join(root, ".local", "bin", "dagu")
 	if runtime.GOOS == "windows" {
 		executablePath += ".exe"
@@ -388,32 +388,23 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 
 	configFile := filepath.Join(tmpDir, "config.yaml")
 	cfg.Paths.ConfigFileUsed = configFile
-	cfg.Core.BaseEnv = config.NewBaseEnv(buildHelperChildEnv(cfg.Core.BaseEnv.AsSlice(), tmpDir, configFile, executablePath, cfg.Core.DefaultShell))
+	childEnv := buildHelperChildEnv(cfg.Core.BaseEnv.AsSlice(), tmpDir, configFile, executablePath, cfg.Core.DefaultShell)
+	// The environment outranks the config file, so an inherited value must
+	// not turn connections on in a subprocess while they are off here.
+	childEnv = withEnvOverrides(childEnv, fmt.Sprintf("DAGU_EXPERIMENTAL_CONNECTIONS=%t", cfg.ConnectionsEnabled))
+	cfg.Core.BaseEnv = config.NewBaseEnv(childEnv)
 	writeHelperConfigFile(t, cfg, configFile)
 	// A child loads each path the file writes as set, which places the
-	// state of a project other than the default one; see
-	// config.Config.ProjectPaths.
+	// state of a namespace other than the default one; see
+	// config.Config.NamespacePaths.
 	cfg.Paths.Explicit = config.ExplicitPaths{
-		LogDir:          cfg.Paths.LogDir != "",
-		ArtifactDir:     cfg.Paths.ArtifactDir != "",
-		DAGRunsDir:      cfg.Paths.DAGRunsDir != "",
-		DAGRunWorkDir:   cfg.Paths.DAGRunWorkDir != "",
-		QueueDir:        cfg.Paths.QueueDir != "",
-		SuspendFlagsDir: cfg.Paths.SuspendFlagsDir != "",
-		ProcDir:         cfg.Paths.ProcDir != "",
+		LogDir: true, ArtifactDir: true, DAGRunsDir: true, DAGRunWorkDir: true,
+		QueueDir: true, SuspendFlagsDir: true, ProcDir: true,
 	}
-	if cfg.ProjectsEnabled {
-		// The config file that subprocesses read sets each of these paths,
-		// which places the default project's state under them.
-		cfg.Paths.Explicit = config.ExplicitPaths{
-			LogDir: true, ArtifactDir: true, DAGRunsDir: true, DAGRunWorkDir: true,
-			QueueDir: true, SuspendFlagsDir: true, ProcDir: true,
-		}
-		// A first start migrates the data directory before any service
-		// registers. Services that a test starts in-process skip that step,
-		// and a command would take them for v2 ones and wait.
-		require.NoError(t, migration.New(cfg, file.NewServiceRegistry(cfg), noLiveRuns).Run(ctx))
-	}
+	// A first start migrates the data directory before any service
+	// registers. Services that a test starts in-process skip that step, and
+	// a command would take them for v2 ones and wait.
+	require.NoError(t, migration.New(cfg, file.NewServiceRegistry(cfg), noLiveRuns).Run(ctx))
 
 	ctx = config.WithConfig(ctx, cfg)
 	// The rest writes only under this test's home.
@@ -427,27 +418,21 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 		require.NoError(t, err)
 		require.NoError(t, baseConfigStore.Initialize())
 	}
+	// The default namespace's stores add no example DAGs to the test's DAG
+	// directory, as its run processes do not.
+	cfg.Core.SkipExamples = true
 
-	dagRepository, err := file.NewDAGRepository(cfg, file.WithDAGSkipExamples(true))
-	require.NoError(t, err)
-	dagRunRepository := file.NewDAGRunRepository(cfg)
-	artifactRepository := file.NewArtifactRepository(cfg)
-	procRepository := newProcRepository(cfg)
 	backend := file.NewBackend(cfg.Paths)
-	var queueStore queue.QueueStore = store.NewQueueStore(backend.Collection(persis.CollectionQueue))
-	var stateStore dagrun.StateStore = store.NewDAGStateStore(backend.Collection(persis.CollectionDAGState))
 	serviceMonitor := file.NewServiceRegistry(cfg)
-	if cfg.ProjectsEnabled {
-		// The default project's stores open on its own paths, as in the
-		// subprocesses.
-		stores, err := file.NewProjectStores(ctx, cfg, file.NewServerStores(cfg),
-			project.Project{Name: project.DefaultName}, file.ProjectStoreOptions{})
-		require.NoError(t, err)
-		dagRepository, err = stores.OpenDAGRepository(file.WithDAGSkipExamples(true))
-		require.NoError(t, err)
-		dagRunRepository, artifactRepository = stores.DAGRunRepository, stores.ArtifactRepository
-		procRepository, queueStore, stateStore = stores.ProcRepository, stores.QueueStore, stores.StateStore
-	}
+	// The default namespace's stores open on its own paths, as in the
+	// subprocesses.
+	stores, err := file.NewNamespaceStores(ctx, cfg, file.NewServerStores(cfg),
+		namespace.Namespace{Name: namespace.DefaultName}, file.NamespaceStoreOptions{})
+	require.NoError(t, err)
+	dagRepository, err := stores.OpenDAGRepository(file.WithDAGSkipExamples(true))
+	require.NoError(t, err)
+	dagRunRepository, artifactRepository := stores.DAGRunRepository, stores.ArtifactRepository
+	procRepository, queueStore, stateStore := stores.ProcRepository, stores.QueueStore, stores.StateStore
 	workerHeartbeatStore := store.NewWorkerHeartbeatStore(backend.Collection(persis.CollectionWorkerHeartbeats))
 	leaseCollection := backend.Collection(persis.CollectionDAGRunLeases)
 	activeRunCollection := backend.Collection(persis.CollectionActiveDistributedRuns)
@@ -489,6 +474,7 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 		StaleHeartbeatThreshold:   options.StaleHeartbeatThreshold,
 		StaleLeaseThreshold:       options.StaleLeaseThreshold,
 		WorkerWaitTimeout:         options.WorkerWaitTimeout,
+		NamespacePaths:            stores.Paths,
 
 		tmpDir: tmpDir,
 	}
@@ -527,13 +513,15 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 		// the test's own stores do not; on Windows one written as the test
 		// ends would keep its directory from being removed.
 		"skip_examples": true,
+		// A subprocess must serve connections as its parent does.
+		"experimental_connections": cfg.ConnectionsEnabled,
 	}
 	if cfg.Core.TZ != "" {
 		configData["tz"] = cfg.Core.TZ
 	}
-	if cfg.ProjectsEnabled {
-		// A subprocess must serve projects as its parent does.
-		configData["experimental_projects"] = true
+	if cfg.Identity.CloudURL != "" {
+		// No process that a test starts reaches the real Dagu Cloud.
+		configData["license"] = map[string]any{"cloud_url": cfg.Identity.CloudURL}
 	}
 
 	paths := map[string]any{
@@ -545,6 +533,7 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 		"admin_logs_dir":       cfg.Paths.AdminLogsDir,
 		"event_store_dir":      cfg.Paths.EventStoreDir,
 		"base_config":          cfg.Paths.BaseConfig,
+		"calendars_dir":        cfg.Paths.CalendarsDir,
 		"dag_runs_dir":         cfg.Paths.DAGRunsDir,
 		"dag_run_work_dir":     cfg.Paths.DAGRunWorkDir,
 		"queue_dir":            cfg.Paths.QueueDir,
@@ -554,9 +543,10 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 		"executable":           cfg.Paths.Executable,
 	}
 	configData["paths"] = paths
-	if cfg.ProjectsEnabled {
-		configData["experimental_projects"] = true
-		paths["projects_dir"] = cfg.Paths.ProjectsDir
+	paths["namespaces_dir"] = cfg.Paths.NamespacesDir
+	if cfg.Paths.AltDAGsDir != "" {
+		// A subprocess finds the library DAGs its parent finds.
+		paths["alt_dags_dir"] = cfg.Paths.AltDAGsDir
 	}
 	discovery := map[string]any{"recursive": cfg.DAGDiscovery.Recursive}
 	if len(cfg.DAGDiscovery.SkipDirs) > 0 {
@@ -718,6 +708,9 @@ type Helper struct {
 	StaleHeartbeatThreshold   time.Duration
 	StaleLeaseThreshold       time.Duration
 	WorkerWaitTimeout         time.Duration
+	// NamespacePaths are the directories of the default namespace, where the
+	// helper's stores keep its runs, logs, and artifacts.
+	NamespacePaths config.NamespacePaths
 
 	beforeServe []func(Helper)
 	tmpDir      string
@@ -758,7 +751,6 @@ func (h Helper) DAG(t *testing.T, yamlContent string) DAG {
 	if h.Config.Paths.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfig(h.Config.Paths.BaseConfig))
 	}
-	loadOpts = append(loadOpts, spec.WithWorkspaceBaseConfigDir(h.Config.WorkspaceBaseConfigDir()))
 	dag, err := spec.Load(h.Context, testFile, loadOpts...)
 	require.NoError(t, err, "failed to load test DAG")
 
@@ -905,8 +897,7 @@ func normalizeTestOutput(s string) string {
 func (d *DAG) ReadOutputs(t *testing.T) map[string]string {
 	t.Helper()
 
-	dagRunsDir := d.Config.Paths.DAGRunsDir
-	dagRunDir := filepath.Join(dagRunsDir, d.Name, "dag-runs")
+	dagRunDir := filepath.Join(d.NamespacePaths.DAGRunsDir, d.Name, "dag-runs")
 
 	var outputsPath string
 	_ = filepath.Walk(dagRunDir, func(path string, info os.FileInfo, err error) error {
@@ -968,8 +959,8 @@ func (d *DAG) Agent(opts ...AgentOption) *Agent {
 	}
 	helper.dagRunID = dagRunID
 
-	logDir := d.Config.Paths.LogDir
-	logFile := filepath.Join(d.Config.Paths.LogDir, dagRunID+".log")
+	logDir := d.NamespacePaths.LogDir
+	logFile := filepath.Join(logDir, dagRunID+".log")
 	root := ir.NewDAGRunRef(d.Name, dagRunID)
 
 	if helper.opts.RunStateStore == nil {
@@ -979,8 +970,8 @@ func (d *DAG) Agent(opts ...AgentOption) *Agent {
 	helper.opts.RootDAGRun = root
 	helper.opts.PeerConfig = d.Config.Core.Peer
 	helper.opts.DefaultExecMode = d.Config.DefaultExecMode
-	helper.opts.DAGRunLogDir = d.Config.Paths.LogDir
-	helper.opts.DAGRunArtifactDir = d.Config.Paths.ArtifactDir
+	helper.opts.DAGRunLogDir = logDir
+	helper.opts.DAGRunArtifactDir = d.NamespacePaths.ArtifactDir
 	if helper.opts.SubWorkflowRunnerFactory == nil {
 		helper.opts.SubWorkflowRunnerFactory = coordinator.NewSubWorkflowRunnerFactory(coordinator.SubWorkflowRunnerConfig{
 			DAGRunMgr:          d.DAGRunMgr,
@@ -996,8 +987,8 @@ func (d *DAG) Agent(opts ...AgentOption) *Agent {
 			WorkspaceBundleDir: workspacebundle.StoreDir(d.Config.Paths.DataDir),
 			DefaultExecMode:    d.Config.DefaultExecMode,
 			WorkerID:           "local",
-			DAGRunLogDir:       d.Config.Paths.LogDir,
-			DAGRunArtifactDir:  d.Config.Paths.ArtifactDir,
+			DAGRunLogDir:       logDir,
+			DAGRunArtifactDir:  d.NamespacePaths.ArtifactDir,
 		})
 	}
 
@@ -1295,7 +1286,7 @@ func genDAGRunID() string {
 func TestdataPath(t *testing.T, filename string) string {
 	t.Helper()
 
-	rootDir := getProjectRoot(t)
+	rootDir := getNamespaceRoot(t)
 
 	return filepath.Join(rootDir, "internal", "testdata", filepath.Clean(filename))
 }
@@ -1311,9 +1302,9 @@ func ReadTestdata(t *testing.T, filename string) []byte {
 	return data
 }
 
-// getProjectRoot returns the root directory of the project.
+// getNamespaceRoot returns the root directory of the namespace.
 // This allows to read testdata files from the testdata directory.
-func getProjectRoot(t *testing.T) string {
+func getNamespaceRoot(t *testing.T) string {
 	t.Helper()
 
 	_, filename, _, ok := runtime.Caller(1)

@@ -1,0 +1,16 @@
+s3:
+  bucket: example-backups
+  region: eu-west-1
+  profile: backup
+identity:
+  aws: arn:aws:iam::111122223333:role/dagu-backup
+steps:
+  - id: identity
+    action: s3.upload
+    with:
+      key: app.dump
+      source: app.dump
+      profile: ""
+  - id: profile
+    identity: false
+    action: s3.list

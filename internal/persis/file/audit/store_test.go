@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package audit
@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -73,7 +73,7 @@ func TestStore_QueryWithCategory(t *testing.T) {
 	// Add mixed entries
 	err = store.Append(context.Background(), audit.NewEntry(audit.CategoryUser, "login", "u1", "user1"))
 	require.NoError(t, err)
-	err = store.Append(context.Background(), audit.NewEntry(audit.CategoryTerminal, "command", "u1", "user1"))
+	err = store.Append(context.Background(), audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "user1"))
 	require.NoError(t, err)
 	err = store.Append(context.Background(), audit.NewEntry(audit.CategoryUser, "logout", "u1", "user1"))
 	require.NoError(t, err)
@@ -184,9 +184,9 @@ func TestStore_AppendMasksTheEntryOnDisk(t *testing.T) {
 	dir := t.TempDir()
 	store, err := New(dir, 0, WithMasker(audit.NewMasker(staticSecrets{"s3cr3t"})))
 	require.NoError(t, err)
-	command := "export TOKEN=s3cr3t && " + strings.Repeat("x", 300)
-	entry := audit.NewEntry(audit.CategoryTerminal, "command", "user-1", "alice").
-		WithDetails(`{"command":"` + command + `"}`)
+	params := "TOKEN=s3cr3t " + strings.Repeat("x", 300)
+	entry := audit.NewEntry(audit.CategoryDAG, "dag_execute", "user-1", "alice").
+		WithDetails(`{"params":"` + params + `"}`)
 
 	require.NoError(t, store.Append(context.Background(), entry))
 
@@ -197,7 +197,7 @@ func TestStore_AppendMasksTheEntryOnDisk(t *testing.T) {
 	var stored audit.Entry
 	require.NoError(t, json.Unmarshal(data, &stored))
 	assert.True(t, stored.Masked)
-	assert.Equal(t, `{"command":"export TOKEN=*******`+" && "+strings.Repeat("x", 300)+`"}`, stored.Details)
+	assert.Equal(t, `{"params":"TOKEN=******* `+strings.Repeat("x", 300)+`"}`, stored.Details)
 }
 
 // The cleaner records its run through the store, so its entry is masked too.

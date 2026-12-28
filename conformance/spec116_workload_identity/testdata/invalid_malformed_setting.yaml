@@ -1,0 +1,4 @@
+steps:
+  - id: load
+    identity: {aws: etl}
+    run: ./load.sh

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -15,14 +15,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/pagination"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 const (
@@ -70,12 +71,11 @@ var activityQueueScan = queueScan{total: 200, perQueue: 5, running: 200}
 func (a *API) GetDAGRunActivity(ctx context.Context, request api.GetDAGRunActivityRequestObject) (api.GetDAGRunActivityResponseObject, error) {
 	params := request.Params
 	query, err := a.newActivityQuery(ctx, activityParams{
-		hours:     params.Hours,
-		fromDate:  params.FromDate,
-		toDate:    params.ToDate,
-		labels:    params.Labels,
-		workspace: params.Workspace,
-		cursor:    params.Cursor,
+		hours:    params.Hours,
+		fromDate: params.FromDate,
+		toDate:   params.ToDate,
+		labels:   params.Labels,
+		cursor:   params.Cursor,
 
 		excludeServiceDAGRuns: params.ExcludeServiceDAGRuns != nil && *params.ExcludeServiceDAGRuns,
 	}, time.Now())
@@ -133,17 +133,15 @@ func (a *API) activityQueryFromString(ctx context.Context, queryString string) (
 		}
 		params.excludeServiceDAGRuns = exclude
 	}
-	params.workspace = workspaceParamFromValues(values)
 	return a.newActivityQuery(ctx, params, time.Now())
 }
 
 type activityParams struct {
-	hours     *int
-	fromDate  *int64
-	toDate    *int64
-	labels    *string
-	workspace *api.Workspace
-	cursor    *string
+	hours    *int
+	fromDate *int64
+	toDate   *int64
+	labels   *string
+	cursor   *string
 	// excludeServiceDAGRuns leaves out the runs of the service DAGs.
 	excludeServiceDAGRuns bool
 }
@@ -208,11 +206,7 @@ func (a *API) newActivityQuery(ctx context.Context, params activityParams, now t
 	if params.cursor != nil {
 		query.cursor = *params.cursor
 	}
-	filter, err := a.workspaceFilterForParams(ctx, params.workspace)
-	if err != nil {
-		return activityQuery{}, err
-	}
-	query.workspaceFilter = filter
+	query.workspaceFilter = a.workspaceFilterForContext(ctx)
 	query.excludeServiceDAGRuns = params.excludeServiceDAGRuns
 	return query, nil
 }
@@ -305,10 +299,11 @@ func (a *API) activityQueues(ctx context.Context, query activityQuery) []api.DAG
 		scan = activityQueueScan
 	}
 	labelFilters := query.labelFilters
+	serviceRun := a.serviceDAGRunCheck(ctx, query)
 	scan.matches = func(summary api.DAGRunSummary) bool {
 		// A service DAG restarts all the time, so its queue would flip
 		// between a run and a wait. Its lane shows it instead.
-		if query.skips(summary.Name) {
+		if serviceRun(summary) {
 			return false
 		}
 		labels := ir.NewLabels(valueOf(summary.Labels))
@@ -365,6 +360,54 @@ func (a *API) activityQueues(ctx context.Context, query activityQuery) []api.DAG
 	return queues[:min(len(queues), activityQueueLimit)]
 }
 
+// serviceDAGRunCheck returns a check of whether the query leaves a run out
+// as a run of a service DAG. A queue that every namespace shares lists runs of
+// other namespaces, each a service DAG's run by the service DAGs of its own
+// namespace, which the check reads on first use.
+func (a *API) serviceDAGRunCheck(ctx context.Context, query activityQuery) func(api.DAGRunSummary) bool {
+	if !query.excludeServiceDAGRuns {
+		return func(api.DAGRunSummary) bool { return false }
+	}
+	own := namespace.DefaultName
+	if access, ok := namespaceScopeFrom(ctx); ok {
+		own = access.Namespace.Name
+	}
+	excluded := map[string]map[string]struct{}{own: query.excludedDAGs}
+	return func(summary api.DAGRunSummary) bool {
+		name := own
+		if summary.Namespace != nil {
+			name = *summary.Namespace
+		}
+		dags, ok := excluded[name]
+		if !ok {
+			dags = a.namespaceServiceDAGs(ctx, name)
+			excluded[name] = dags
+		}
+		_, ok = dags[summary.Name]
+		return ok
+	}
+}
+
+// namespaceServiceDAGs returns the service DAGs of the namespace called name, or
+// none when the namespace cannot be read or has saved no DAG listing: building
+// one would read every DAG file of another namespace for one activity read.
+func (a *API) namespaceServiceDAGs(ctx context.Context, name string) map[string]struct{} {
+	access, err := a.namespaceAccessFor(ctx, name)
+	if err != nil {
+		return nil
+	}
+	target, ok := a.namespaceAPIs(access.Namespace)
+	if !ok {
+		return nil
+	}
+	names, _ := target.dagRepository.SavedServiceDAGNames()
+	dags := make(map[string]struct{}, len(names))
+	for _, dag := range names {
+		dags[dag] = struct{}{}
+	}
+	return dags
+}
+
 // activityDiskUsedPercent returns how full the data directory's disk is when
 // it is nearly full and the caller may view system status. Whole percents
 // keep the live payload unchanged while usage creeps.
@@ -380,7 +423,8 @@ func (a *API) activityDiskUsedPercent(ctx context.Context) *int {
 }
 
 // toActivityRun summarizes a run. A run that has not started reports its
-// queue time, or its creation time, as startedAt.
+// queue time, or its creation time, as startedAt. A waiting run names the
+// step that waits.
 func toActivityRun(status *ir.DAGRunStatus) api.DAGRunActivityRun {
 	result := api.DAGRunActivityRun{
 		Name:     status.Name,
@@ -396,6 +440,14 @@ func toActivityRun(status *ir.DAGRunStatus) api.DAGRunActivityRun {
 	}
 	if finished, err := stringutil.ParseTime(status.FinishedAt); err == nil && !finished.IsZero() {
 		result.FinishedAt = new(finished.Unix())
+	}
+	if status.Status == ir.Waiting {
+		if step := firstWaitingStep(status); step != nil {
+			result.WaitingStep = &step.Step.Name
+			if step.Status == ir.NodeOnHold {
+				result.OnHold = new(true)
+			}
+		}
 	}
 	return result
 }
@@ -451,6 +503,22 @@ func firstFailure(status *ir.DAGRunStatus) (string, string) {
 		}
 	}
 	return "", shortError(status.Error)
+}
+
+// firstWaitingStep returns the first step in run order that waits for a person,
+// or else the first one on hold, or nil.
+func firstWaitingStep(status *ir.DAGRunStatus) *ir.Node {
+	var onHold *ir.Node
+	for _, node := range status.NodesInRunOrder() {
+		switch {
+		case node == nil:
+		case node.Status == ir.NodeWaiting:
+			return node
+		case node.Status == ir.NodeOnHold && onHold == nil:
+			onHold = node
+		}
+	}
+	return onHold
 }
 
 func shortError(message string) string {

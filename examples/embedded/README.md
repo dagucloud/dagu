@@ -3,7 +3,7 @@
 These examples show how another Go application can import Dagu as a library:
 
 ```go
-import "github.com/dagucloud/dagu/v2"
+import "github.com/dagucloud/dagu/v3"
 ```
 
 The embedded API is experimental. It is intended for applications that want to
@@ -43,5 +43,7 @@ DAGU_COORDINATORS=127.0.0.1:50055 go run ./examples/embedded/distributed
 
 The example starts an embedded worker and dispatches a DAG through the
 coordinator. Set `DAGU_COORDINATORS` to a comma-separated list when using more
-than one coordinator. The sample opts into plaintext coordinator transport for
-local development; production embedders should provide TLS files instead.
+than one coordinator. For a coordinator with `coordinator.require_token: true`,
+set `DAGU_PEER_TOKEN` to its peer token. The sample opts into plaintext
+coordinator transport for local development; production embedders should provide
+TLS files instead.

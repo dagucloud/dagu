@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator_test
@@ -28,10 +28,11 @@ import (
 	"google.golang.org/grpc/health"
 	"google.golang.org/grpc/health/grpc_health_v1"
 
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/test/peercert"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/test/nettest"
+	"github.com/dagucloud/dagu/v3/internal/test/peercert"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 var loopback = []net.IP{net.IPv4(127, 0, 0, 1)}
@@ -54,16 +55,11 @@ func TestCheckH2C(t *testing.T) {
 func TestCheckUnreachable(t *testing.T) {
 	t.Parallel()
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := listener.Addr().String()
-	require.NoError(t, listener.Close())
-
-	result := coordinator.Check(t.Context(), coordinator.DefaultConfig(), checkMember(t, addr))
+	result := coordinator.Check(t.Context(), coordinator.DefaultConfig(), checkMember(t, nettest.RefusedAddr))
 
 	assert.False(t, result.Passed())
 	assert.Error(t, result.DialErr)
-	assert.Equal(t, addr, result.Address)
+	assert.Equal(t, nettest.RefusedAddr, result.Address)
 }
 
 // A coordinator that fails the health check gets no call with the
@@ -102,6 +98,38 @@ func TestCheckDialTimeout(t *testing.T) {
 	result := coordinator.Check(ctx, coordinator.DefaultConfig(), checkMember(t, startSilentListener(t)))
 
 	assert.EqualError(t, result.DialErr, "the coordinator did not answer within 10s")
+}
+
+// A worker takes no task from a coordinator that answers without namespaces,
+// as an older one does, so its check fails there with the worker's own
+// reason. A check for a client that is not a worker passes there.
+func TestCheckCoordinatorWithoutNamespaces(t *testing.T) {
+	t.Parallel()
+
+	serve := func(namespaces bool) string {
+		healthServer := health.NewServer()
+		healthServer.SetServingStatus("", grpc_health_v1.HealthCheckResponse_SERVING)
+		server, addr := startMockServerWithHealth(t, &mockCoordinatorService{
+			getWorkersFunc: func(context.Context, *coordinatorv1.GetWorkersRequest) (*coordinatorv1.GetWorkersResponse, error) {
+				return &coordinatorv1.GetWorkersResponse{Namespaces: namespaces}, nil
+			},
+		}, healthServer)
+		t.Cleanup(server.Stop)
+		return addr
+	}
+	older, current := serve(false), serve(true)
+	worker := coordinator.DefaultConfig()
+	worker.Namespaces = true
+
+	result := coordinator.Check(t.Context(), worker, checkMember(t, older))
+	assert.False(t, result.Passed())
+	assert.EqualError(t, result.AnswerErr, "serving, but the worker takes no task from it: it answers without namespaces, as it runs a Dagu version older than this worker's; upgrade it to the worker's version")
+
+	result = coordinator.Check(t.Context(), worker, checkMember(t, current))
+	assert.True(t, result.Passed(), "%+v", result)
+
+	result = coordinator.Check(t.Context(), coordinator.DefaultConfig(), checkMember(t, older))
+	assert.True(t, result.Passed(), "%+v", result)
 }
 
 func TestCheckTokenRefused(t *testing.T) {
@@ -295,9 +323,8 @@ func TestCheckClientCertificate(t *testing.T) {
 }
 
 // A worker with peer.insecure unset whose TLS files do not fit a built-in
-// coordinator falls back to h2c, which presents no client certificate, so
-// the check names none.
-func TestCheckTLSFilesFallback(t *testing.T) {
+// coordinator does not pass the check, as its calls fail.
+func TestCheckTLSFilesDoNotFit(t *testing.T) {
 	t.Parallel()
 
 	ca, err := coordinator.LoadOrCreatePeerCA(filepath.Join(t.TempDir(), "peer-ca.pem"))
@@ -314,11 +341,11 @@ func TestCheckTLSFilesFallback(t *testing.T) {
 
 	result := coordinator.Check(t.Context(), config, checkMember(t, addr))
 
-	assert.True(t, result.Passed(), "%+v", result)
+	assert.False(t, result.Passed(), "%+v", result)
+	assert.Equal(t, "TLS (from peer TLS files)", result.Transport)
 	require.NotNil(t, result.TLS)
-	assert.Equal(t, "no TLS source", result.TLS.Fallback)
-	credential, _ := result.Describe()
-	assert.Equal(t, "no peer token", credential)
+	assert.ErrorContains(t, result.TLS.Err, "does not chain to a CA this client trusts")
+	assert.Empty(t, result.TLS.Fallback)
 }
 
 // A coordinator that accepts the connection and never answers gets a plain

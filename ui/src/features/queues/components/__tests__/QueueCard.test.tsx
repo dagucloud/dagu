@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen, within } from '@testing-library/react';
@@ -134,6 +134,35 @@ describe('QueueList service DAGs', () => {
     expect(screen.getAllByRole('link', { name: /worker/ })).toHaveLength(1);
     expect(screen.getByRole('link', { name: /worker/ })).toHaveTextContent(
       'Capacity'
+    );
+  });
+});
+
+describe('QueueCard runs of other namespaces', () => {
+  // A queue defined in config.yaml shares its limit with namespaces the user
+  // cannot see; their runs are counted but not listed.
+  it('counts the slots they hold and says how many there are', () => {
+    renderList(
+      [
+        {
+          ...queue('shared', QueueType.global),
+          maxConcurrency: 4,
+          runningCount: 1,
+          hiddenRunningCount: 2,
+          hiddenQueuedCount: 3,
+        },
+      ],
+      []
+    );
+    const card = screen.getByRole('link', { name: /shared/ });
+    expect(card).toHaveTextContent('3/4 in use');
+    expect(card).toHaveTextContent('Runs in other namespaces: 5');
+  });
+
+  it('says nothing of other namespaces when none has a run', () => {
+    renderList([queue('shared', QueueType.global)], []);
+    expect(screen.getByRole('link', { name: /shared/ })).not.toHaveTextContent(
+      'other namespaces'
     );
   });
 });

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dispatch
@@ -10,7 +10,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 var (
@@ -47,6 +48,10 @@ type DispatchTaskClaim struct {
 	// ConnectionConsumers are the connection consumers the worker runs. It
 	// claims only a task whose consumers it all runs.
 	ConnectionConsumers []string
+	// Namespaces is set for a worker that runs the tasks of every namespace.
+	// Without it, the worker claims only tasks of the default namespace's own
+	// DAGs.
+	Namespaces bool
 }
 
 // ClaimedDispatchTask is a shared pending task that has been claimed by a
@@ -69,6 +74,9 @@ type DispatchAdmissionRequest struct {
 	AttemptID             string
 	DAGRun                ir.DAGRunRef
 	StaleThreshold        time.Duration
+	// Namespace is the namespace whose queue QueueName names. Queues of the
+	// same name in two namespaces are counted apart.
+	Namespace NamespaceScope
 }
 
 // DispatchAdmissionRejectReason identifies why a reservation was not granted.
@@ -114,12 +122,20 @@ type DispatchTaskStore interface {
 	// [ErrDispatchTaskNotFound] when the claim is gone.
 	MarkClaimLeasing(ctx context.Context, claimToken string) error
 	ListBundleDigests(ctx context.Context) ([]string, error)
-	CountOutstandingByQueue(ctx context.Context, queueName string, claimTimeout time.Duration) (int, error)
+	// CountOutstandingByQueue counts the pending and claimed tasks of
+	// scope's runs in the queue queueName, or in every queue when it is
+	// empty.
+	CountOutstandingByQueue(ctx context.Context, scope NamespaceScope, queueName string, claimTimeout time.Duration) (int, error)
 	HasOutstandingAttempt(ctx context.Context, attemptKey string, claimTimeout time.Duration) (bool, error)
 	// HasOutstandingAttemptUncached is HasOutstandingAttempt read from the
 	// shared records, so it sees tasks other coordinators queued since the
 	// store last reconciled its cache.
 	HasOutstandingAttemptUncached(ctx context.Context, attemptKey string) (bool, error)
+	// NamespaceTask returns a pending, held, or claimed task that starts or
+	// retries a run of the namespace with the given ID, or of its library
+	// DAGs, including tasks other coordinators queued since the store last
+	// reconciled its cache. It returns nil when there is none.
+	NamespaceTask(ctx context.Context, namespaceID string) (*DispatchTask, error)
 	// ListExpiredHeld returns the pending tasks whose HoldUntil has passed at
 	// now. They are no longer claimable; the coordinator fails their runs and
 	// removes them with DeletePending.
@@ -128,8 +144,9 @@ type DispatchTaskStore interface {
 	// before cutoff. They stay claimable; the coordinator removes, with
 	// DeletePending, the ones whose runs no longer await them.
 	ListStalePending(ctx context.Context, cutoff time.Time) ([]*DispatchTask, error)
-	// ListBoundPending returns the pending tasks bound to a worker node,
-	// held ones aside, enqueued before cutoff.
+	// ListBoundPending returns the pending tasks bound to a worker node, and
+	// those that resume a sub DAG-run, held ones aside, enqueued before
+	// cutoff.
 	ListBoundPending(ctx context.Context, cutoff time.Time) ([]*DispatchTask, error)
 	// ExpirePending ends the wait of the pending task of an attempt, enqueued
 	// before cutoff, at now: the task becomes unclaimable and ListExpiredHeld
@@ -141,6 +158,24 @@ type DispatchTaskStore interface {
 	// DeletePending removes the pending task of an attempt, if any. A task
 	// already claimed is left alone.
 	DeletePending(ctx context.Context, attemptKey string) error
+	// NotifyLeaseRelease tells the store that a run's lease was removed, so
+	// its next read sees the tasks other coordinators claimed or finished
+	// since the store last reconciled its cache.
+	NotifyLeaseRelease()
+}
+
+// ResumesSubRun reports whether the task continues a waiting sub DAG-run that
+// any matching worker may take: one that resumes, or one that waits on the way
+// to the sub DAG-run that a person acted on.
+func (t *DispatchTask) ResumesSubRun() bool {
+	if t.ParentDAGRunID == "" || t.TargetWorkerID != "" || t.PreviousStatus == nil {
+		return false
+	}
+	if t.PreviousStatus.Status == ir.Queued && t.PreviousStatus.Resume {
+		return true
+	}
+	path, err := dagrun.ParseRetryPath(t.RetryPath)
+	return err == nil && path.ContinuesRuns() && t.PreviousStatus.Status == ir.Waiting
 }
 
 // WorkerHeartbeatRecord is the shared presence record for a worker.
@@ -161,6 +196,12 @@ type WorkerHeartbeatRecord struct {
 	ConnectionTokens bool `json:"connectionTokens,omitempty"`
 	// ConnectionConsumers are the connection consumers the worker runs.
 	ConnectionConsumers []string `json:"connectionConsumers,omitempty"`
+	// Namespaces is set for a worker that runs the tasks of every namespace.
+	// The keys of namespaces in these records keep their old name, project,
+	// so releases on either side of the rename read each other's records.
+	Namespaces bool `json:"projects,omitempty"`
+	// SharesScreen is set for a worker that sends its screen when asked to.
+	SharesScreen bool `json:"sharesScreen,omitempty"`
 	// Connection is how the heartbeat reached the coordinator; empty when
 	// a coordinator that predates it wrote the record.
 	Connection WorkerConnection `json:"connection,omitempty"`
@@ -174,6 +215,20 @@ type WorkerHeartbeatRecord struct {
 	CertificateID string `json:"certificateId,omitempty"`
 	// InviteID is the invite that certificate names.
 	InviteID string `json:"inviteId,omitempty"`
+	// SandboxHost is the folder of the named sandboxes of the worker's host,
+	// which the worker manages when the server asks; nil for a worker that
+	// does not.
+	SandboxHost *SandboxHost `json:"sandboxHost,omitempty"`
+}
+
+// SandboxHost is the folder of the named sandboxes of a worker's host.
+type SandboxHost struct {
+	// ID is the folder's ID, which every process that shares it reports.
+	ID string `json:"id"`
+	// Name is what people know the host by.
+	Name string `json:"name"`
+	// Ready is set once the host passed its check.
+	Ready bool `json:"ready,omitempty"`
 }
 
 // WorkerConnection is how a worker's heartbeat reaches the coordinator.
@@ -244,6 +299,8 @@ type RunningTask struct {
 	ParentDAGRunName string `json:"parentDagRunName,omitempty"`
 	ParentDAGRunID   string `json:"parentDagRunId,omitempty"`
 	AttemptKey       string `json:"attemptKey,omitempty"`
+	// Namespace is the namespace whose run the task runs.
+	Namespace NamespaceScope `json:"project,omitzero"`
 }
 
 // LastHeartbeatTime returns the last heartbeat as a time.
@@ -290,6 +347,15 @@ type WorkerHeartbeatStore interface {
 	DeleteStale(ctx context.Context, before time.Time) (int, error)
 }
 
+// RunStarter is who started a run on a worker. The zero value is the server.
+type RunStarter struct {
+	// CertificateID is the worker certificate that dispatched the run, unless
+	// the coordinator's records showed that a run of that worker calls its DAG.
+	CertificateID string `json:"certificateId,omitempty"`
+	// CallPath is how the worker says that the run came about.
+	CallPath ir.CallPath `json:"callPath,omitzero"`
+}
+
 // DAGRunLease is the shared liveness record for an accepted worker claim.
 type DAGRunLease struct {
 	AttemptKey            string              `json:"attemptKey"`
@@ -306,13 +372,17 @@ type DAGRunLease struct {
 	// or empty for a worker on the peer token or a lease that a
 	// coordinator predating it wrote.
 	CertificateID string `json:"certificateId,omitempty"`
+	// Starter is who started the run. It is nil in a lease that a coordinator
+	// predating it wrote, and a worker certificate then gets no identity token
+	// (Spec 116).
+	Starter *RunStarter `json:"starter,omitempty"`
 	// StopRequested is set once a removal with stop asked the attempt to
 	// stop.
 	StopRequested   bool  `json:"stopRequested,omitempty"`
 	ClaimedAt       int64 `json:"claimedAt"`
 	LastHeartbeatAt int64 `json:"lastHeartbeatAt"`
-	// Project is the project whose run the claim runs.
-	Project ProjectScope `json:"project,omitzero"`
+	// Namespace is the namespace whose run the claim runs.
+	Namespace NamespaceScope `json:"project,omitzero"`
 }
 
 // MatchesClaim reports whether the lease identifies the worker claim.
@@ -352,6 +422,16 @@ type DAGRunLeaseStore interface {
 	RequestStop(ctx context.Context, attemptKey, certificateID string) (bool, error)
 }
 
+// LeaseReleaseWatcher reports the removal of run leases, including those
+// another process removes.
+type LeaseReleaseWatcher interface {
+	// WatchReleases calls onRelease after a lease is removed, until ctx ends
+	// or the returned stop function is called. Several removals may share
+	// one call, and a removal may go unreported, so a caller must not rely
+	// on the calls alone.
+	WatchReleases(ctx context.Context, onRelease func()) (stop func(), err error)
+}
+
 // ActiveDistributedRun is the durable active-set record for a remote attempt.
 type ActiveDistributedRun struct {
 	AttemptKey string       `json:"attemptKey"`
@@ -361,8 +441,8 @@ type ActiveDistributedRun struct {
 	WorkerID   string       `json:"workerId"`
 	Status     ir.Status    `json:"status"`
 	UpdatedAt  int64        `json:"updatedAt"`
-	// Project is the project whose run the attempt runs.
-	Project ProjectScope `json:"project,omitzero"`
+	// Namespace is the namespace whose run the attempt runs.
+	Namespace NamespaceScope `json:"project,omitzero"`
 }
 
 // ActiveDistributedRunStore persists the coordinator-owned active distributed

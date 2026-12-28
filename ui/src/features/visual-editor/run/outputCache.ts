@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
@@ -29,7 +29,19 @@ export type CacheEntries = Readonly<Record<string, CacheEntry>>;
 /** The remote node and the workflow file that own a set of entries. */
 export interface CacheScope {
   remoteNode: string;
+  /** The namespace of the workflow; absent when requests name none. */
+  namespace?: string;
   fileName: string;
+}
+
+/**
+ * The workflow of scope in the keys of its stores: workflows of the same
+ * file name in two namespaces keep apart. A namespace name holds no slash.
+ */
+export function scopedFileName(scope: CacheScope): string {
+  return scope.namespace
+    ? `${scope.namespace}/${scope.fileName}`
+    : scope.fileName;
 }
 
 /** The most bytes of one value. A larger value is not cached. */
@@ -184,9 +196,9 @@ export function createOutputCache(
   const listeners = new Set<() => void>();
   // Each part is encoded: a name can hold the separator.
   const storageKey = (scope: CacheScope) =>
-    `${KEY_PREFIX}${encodeURIComponent(scope.remoteNode)}:${encodeURIComponent(scope.fileName)}`;
+    `${KEY_PREFIX}${encodeURIComponent(scope.remoteNode)}:${encodeURIComponent(scopedFileName(scope))}`;
   const memoryKey = (scope: CacheScope) =>
-    `${scope.remoteNode}\u0000${scope.fileName}`;
+    `${scope.remoteNode}\u0000${scopedFileName(scope)}`;
   function tryStorage<T>(use: (s: StorageLike) => T): T | undefined {
     try {
       const s = storage();

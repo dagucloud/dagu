@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -8,14 +8,14 @@ import (
 	"net/http"
 	"testing"
 
-	openapi "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
+	openapi "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	notificationmodel "github.com/dagucloud/dagu/v3/internal/notification"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	localapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	notificationservice "github.com/dagucloud/dagu/v3/internal/service/notification"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -77,6 +77,10 @@ func (s notificationServiceStub) SaveChannel(ctx context.Context, channel *notif
 }
 
 func (s notificationServiceStub) DeleteChannel(context.Context, string) error {
+	return nil
+}
+
+func (s notificationServiceStub) CheckChannelUnused(context.Context, string) error {
 	return nil
 }
 

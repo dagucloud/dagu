@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -50,12 +50,6 @@ export const licensedFeatures = [
     description: 'Open and resolve incidents when workflows fail.',
     href: '/incident-policies',
   },
-  {
-    id: 'api-keys',
-    title: 'More API keys',
-    description: 'Create API keys beyond the Community limit of two.',
-    href: '/api-keys',
-  },
 ] as const;
 
 export type LicensedFeature = (typeof licensedFeatures)[number]['id'];
@@ -100,9 +94,7 @@ export function hasLicensedFeature(
 ): boolean {
   return (
     hasActiveLicense(license) &&
-    (feature === 'incidents' ||
-      feature === 'api-keys' ||
-      license.features.includes(feature))
+    (feature === 'incidents' || license.features.includes(feature))
   );
 }
 
@@ -114,13 +106,13 @@ export function licensePlanName(license: LicenseStatus): string {
 }
 
 /** The highest role each remote access level gives calls from Dagu Cloud. */
-export const remoteAccessLevelLabels: Record<LicenseRemoteAccessLevel, string> =
-  {
-    [LicenseRemoteAccessLevel.off]: 'Off',
-    [LicenseRemoteAccessLevel.viewer]: 'Viewer',
-    [LicenseRemoteAccessLevel.operator]: 'Operator',
-    [LicenseRemoteAccessLevel.developer]: 'Developer',
-  };
+export const remoteMCPRoleLabels: Record<LicenseRemoteAccessLevel, string> = {
+  [LicenseRemoteAccessLevel.off]: 'Off: MCP calls are refused',
+  [LicenseRemoteAccessLevel.viewer]: 'Viewer: read DAGs, runs, and logs',
+  [LicenseRemoteAccessLevel.operator]: 'Operator: also run DAGs',
+  [LicenseRemoteAccessLevel.developer]:
+    'Developer: also edit DAGs and run any command',
+};
 
 /** Which audit entries each audit level sends, as a short label. */
 export const auditLevelLabels: Record<LicenseAuditLevel, string> = {
@@ -229,6 +221,11 @@ export function consoleBaseURL(license: LicenseStatus): string {
   } catch {
     return LICENSE_CONSOLE_URL;
   }
+}
+
+/** Dagu Console's page that sets where the workspace's alerts go. */
+export function consoleAlertsURL(license: LicenseStatus): string {
+  return `${consoleBaseURL(license)}/notifications`;
 }
 
 export function licenseLink(

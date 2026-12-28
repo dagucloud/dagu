@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagu_test
@@ -7,7 +7,7 @@ import (
 	"context"
 	"log"
 
-	"github.com/dagucloud/dagu/v2"
+	"github.com/dagucloud/dagu/v3"
 )
 
 func Example() {
@@ -27,6 +27,8 @@ func Example() {
 
 	run, err := engine.RunYAML(ctx, []byte(`
 name: embedded
+params:
+  - MESSAGE
 steps:
   - name: hello
     command: echo "$MESSAGE"

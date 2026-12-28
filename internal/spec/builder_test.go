@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec_test
@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/harness"
-	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/harness"
+	"github.com/dagucloud/dagu/v3/internal/runtimeenv"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -835,6 +835,100 @@ steps:
 	}
 }
 
+func TestBuildStepFailOn(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - run: "echo 1"
+    fail_on:
+      exit_code: 0
+      output: ["re:^ERROR", "FATAL"]
+`))
+	require.NoError(t, err)
+	require.Len(t, dag.Steps, 1)
+	assert.Equal(t, []int{0}, dag.Steps[0].FailOn.ExitCode)
+	assert.Equal(t, []string{"re:^ERROR", "FATAL"}, dag.Steps[0].FailOn.Output)
+
+	_, err = spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - run: "echo 1"
+    fail_on:
+      output: "re:("
+`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "fail_on.output")
+
+	// fail_on judges a command that succeeded, so another exit code is
+	// refused instead of never matching.
+	_, err = spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - run: "echo 1"
+    fail_on:
+      exit_code: [0, 3]
+`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exit code 3 already fails the step")
+
+	// A step that fans out writes only a summary of its runs, so fail_on.output
+	// is refused there, while fail_on.exit_code still judges the step.
+	for _, tc := range []struct {
+		name    string
+		yaml    string
+		message string
+	}{
+		{
+			name: "Parallel",
+			yaml: `
+steps:
+  - action: dag.run
+    with:
+      dag: child
+    parallel:
+      items: [a]
+    fail_on:
+      output: failed
+`,
+			message: "a step with parallel writes only a summary",
+		},
+		{
+			name: "Foreach",
+			yaml: `
+type: graph
+steps:
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - id: show
+          run: echo ok
+    fail_on:
+      output: failed
+`,
+			message: "a step with foreach writes only a summary",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := spec.LoadYAML(context.Background(), []byte(tc.yaml))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.message)
+		})
+	}
+
+	dag, err = spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - action: dag.run
+    with:
+      dag: child
+    parallel:
+      items: [a]
+    fail_on:
+      exit_code: 0
+`))
+	require.NoError(t, err)
+	assert.Equal(t, []int{0}, dag.Steps[0].FailOn.ExitCode)
+}
+
 func TestBuildStepRetryPolicy(t *testing.T) {
 	t.Parallel()
 
@@ -892,6 +986,16 @@ steps:
 			wantInterval:    1 * time.Second,
 			wantBackoff:     2.0, // true converts to 2.0
 			wantMaxInterval: 10 * time.Second,
+		},
+		{
+			name: "RetryPolicyZero",
+			yaml: `
+steps:
+  - run: "echo 2"
+    retry_policy:
+      limit: 0
+      interval_sec: 0
+`,
 		},
 	}
 
@@ -953,6 +1057,44 @@ steps:
       limit: 3
 `,
 			errContains: "interval_sec is required when retry_policy is specified",
+		},
+		{
+			name: "RetryPolicyIntervalPastMaxDuration",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    retry_policy:
+      limit: 3
+      interval_sec: 10000000000
+`,
+			errContains: "field 'retry_policy.interval_sec': exceeds the maximum of 9223372036 seconds",
+		},
+		{
+			// A YAML integer past int64 decodes as uint64.
+			name: "RetryPolicyIntervalPastMaxInt64",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    retry_policy:
+      limit: 3
+      interval_sec: 18446744073709551615
+`,
+			errContains: "field 'retry_policy.interval_sec': exceeds the maximum of 9223372036 seconds",
+		},
+		{
+			name: "RetryPolicyMaxIntervalPastMaxDuration",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    retry_policy:
+      limit: 3
+      interval_sec: 1
+      max_interval_sec: 10000000000
+`,
+			errContains: "field 'retry_policy.max_interval_sec': exceeds the maximum of 9223372036 seconds",
 		},
 	}
 
@@ -1240,6 +1382,21 @@ steps:
 			wantExpected:  "done",
 			wantOnLimit:   "",
 		},
+		{
+			name: "RepeatPolicyZero",
+			yaml: `
+steps:
+  - run: "echo 2"
+    repeat_policy:
+      repeat: while
+      exit_code: [1]
+      limit: 0
+      interval_sec: 0
+      max_interval_sec: 0
+`,
+			wantMode:     ir.RepeatModeWhile,
+			wantExitCode: []int{1},
+		},
 	}
 
 	for _, tt := range repeatPolicyTests {
@@ -1386,6 +1543,22 @@ steps:
 `,
 			errContains: "backoff must be greater than 1.0",
 		},
+		{
+			// A negative limit counts as 0, which is no limit.
+			name: "RepeatPolicyNegativeLimitWithOnLimitFail",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    repeat_policy:
+      repeat: "until"
+      condition: "echo done"
+      expected: "done"
+      limit: -1
+      on_limit: "fail"
+`,
+			errContains: "repeat_policy.on_limit: fail requires a limit",
+		},
 	}
 
 	for _, tt := range repeatPolicyErrorTests {
@@ -1395,6 +1568,99 @@ steps:
 			require.Error(t, err)
 			assert.Nil(t, dag)
 			assert.Contains(t, err.Error(), tt.errContains)
+		})
+	}
+}
+
+// A DAG with a negative number in a step's retry or repeat policy keeps
+// loading. The number counts as 0, and a build warning names it.
+func TestNegativeStepPolicyValues(t *testing.T) {
+	t.Parallel()
+
+	const (
+		noRetries = " is negative and counts as 0, which means no retries"
+		noLimit   = " is negative and counts as 0, which means no limit"
+		noWait    = " is negative and counts as 0"
+	)
+	repeatWhile := ir.RepeatPolicy{RepeatMode: ir.RepeatModeWhile, ExitCode: []int{1}}
+
+	tests := []struct {
+		name       string
+		step       string
+		wantRetry  ir.RetryPolicy
+		wantRepeat ir.RepeatPolicy
+		warnings   []string
+	}{
+		{
+			name: "Retry",
+			step: `retry_policy: {limit: -1, interval_sec: -2, max_interval_sec: -3}`,
+			warnings: []string{
+				"retry_policy.limit: -1" + noRetries,
+				"retry_policy.interval_sec: -2" + noWait,
+				"retry_policy.max_interval_sec: -3" + noWait,
+			},
+		},
+		{
+			name: "RetryStrings",
+			step: `retry_policy: {limit: "-1", interval_sec: "-2"}`,
+			warnings: []string{
+				"retry_policy.limit: -1" + noRetries,
+				"retry_policy.interval_sec: -2" + noWait,
+			},
+		},
+		{
+			name: "RetryPastRange",
+			step: `retry_policy: {limit: "-99999999999999999999", interval_sec: -10000000000}`,
+			warnings: []string{
+				"retry_policy.limit: -99999999999999999999" + noRetries,
+				"retry_policy.interval_sec: -10000000000" + noWait,
+			},
+		},
+		{
+			name:       "Repeat",
+			step:       `repeat_policy: {repeat: while, exit_code: [1], limit: -1, interval_sec: -2, max_interval_sec: -3}`,
+			wantRepeat: repeatWhile,
+			warnings: []string{
+				"repeat_policy.limit: -1" + noLimit,
+				"repeat_policy.interval_sec: -2" + noWait,
+				"repeat_policy.max_interval_sec: -3" + noWait,
+			},
+		},
+		{
+			name:       "RepeatStrings",
+			step:       `repeat_policy: {repeat: while, exit_code: [1], limit: "-1"}`,
+			wantRepeat: repeatWhile,
+			warnings:   []string{"repeat_policy.limit: -1" + noLimit},
+		},
+		{
+			// The policy has no effect, so its values are not described.
+			name: "RepeatWithoutMode",
+			step: `repeat_policy: {limit: -1}`,
+			warnings: []string{
+				"repeat_policy has no repeat, condition, or exit_code, so the step does not repeat; set repeat to while or until",
+			},
+		},
+		{
+			name:      "References",
+			step:      `retry_policy: {limit: "${N}", interval_sec: "-${N}"}`,
+			wantRetry: ir.RetryPolicy{LimitStr: "${N}", IntervalSecStr: "-${N}"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dag, err := spec.LoadYAML(context.Background(), []byte("name: negative\nsteps:\n  - name: test\n    run: \"true\"\n    "+tt.step+"\n"))
+			require.NoError(t, err)
+			require.Len(t, dag.Steps, 1)
+			assert.Equal(t, tt.wantRetry, dag.Steps[0].RetryPolicy)
+			assert.Equal(t, tt.wantRepeat, dag.Steps[0].RepeatPolicy)
+
+			var warnings []string
+			for _, warning := range tt.warnings {
+				warnings = append(warnings, `DAG "negative": step "steps.test": `+warning)
+			}
+			assert.Equal(t, warnings, dag.BuildWarnings)
 		})
 	}
 }
@@ -3337,6 +3603,45 @@ steps:
 		assert.Equal(t, 6379, dag.Steps[0].ExecutorConfig.Config["port"])
 	})
 
+	t.Run("LegacyConfigInfersRedis", func(t *testing.T) {
+		dag, err := spec.LoadYAML(t.Context(), []byte(`
+redis:
+  host: localhost
+steps:
+  - name: step1
+    config:
+      command: PING
+`))
+		require.NoError(t, err)
+		require.Len(t, dag.Steps, 1)
+		assert.Equal(t, "redis", dag.Steps[0].ExecutorConfig.Type)
+		assert.Equal(t, "localhost", dag.Steps[0].ExecutorConfig.Config["host"])
+	})
+
+	// Root redis settings only give Redis steps their connection.
+	t.Run("CommandStepsIgnoreDAGRedis", func(t *testing.T) {
+		for _, command := range []string{
+			"run: echo hello",
+			"run: |\n      echo hello\n      echo again",
+			"command: echo hello",
+			"script: echo hello",
+			"exec: {command: echo, args: [hello]}",
+			"action: exec\n    with: {command: echo, args: [hello]}",
+		} {
+			yaml := "redis:\n  host: localhost\nsteps:\n  - name: step1\n    " + command + "\n"
+			dag, err := spec.LoadYAML(t.Context(), []byte(yaml))
+			require.NoError(t, err, command)
+			require.Len(t, dag.Steps, 1)
+			assert.NotEqual(t, "redis", dag.Steps[0].ExecutorConfig.Type, command)
+			assert.NotContains(t, dag.Steps[0].ExecutorConfig.Config, "host", command)
+		}
+	})
+
+	t.Run("StepWithoutCommandIsRefused", func(t *testing.T) {
+		_, err := spec.LoadYAML(t.Context(), []byte("redis:\n  host: localhost\nsteps:\n  - name: step1\n"))
+		require.ErrorContains(t, err, "step command is required")
+	})
+
 	t.Run("LegacyExplicitTypeOverridesDAGRedis", func(t *testing.T) {
 		yaml := `
 redis:
@@ -3847,6 +4152,494 @@ steps:
 		_, err := spec.LoadYAML(context.Background(), []byte(yaml))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), `prompt_flag is only valid when prompt_mode is flag`)
+	})
+}
+
+// A harness.run step of claude takes mcp_servers: the entries become the
+// step's MCP servers and never a CLI flag. A provider given by a reference is
+// checked when the step starts.
+func TestHarnessMCPServers(t *testing.T) {
+	t.Parallel()
+
+	for name, provider := range map[string]string{"Claude": "claude", "ProviderReference": "${PROVIDER}"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dag, err := spec.LoadYAML(context.Background(), []byte(`
+params:
+  - PROVIDER: claude
+steps:
+  - action: harness.run
+    with:
+      provider: "`+provider+`"
+      prompt: Review this repository
+      mcp_servers:
+        - docs
+        - connection: tracker
+          tools: [search]
+          unattended: [search]
+`))
+			require.NoError(t, err)
+			step := dag.Steps[0]
+			want := []ir.MCPServer{
+				{Connection: "docs"},
+				{Connection: "tracker", Tools: []string{"search"}, Unattended: []string{"search"}},
+			}
+			assert.Equal(t, want, step.HarnessMCPServers)
+			assert.Equal(t, want, step.MCPServers())
+			assert.NotContains(t, step.ExecutorConfig.Config, "mcp_servers")
+		})
+	}
+}
+
+// A harness.run step takes mcp_servers for a local ACP agent, and the options
+// of the agent stay its own.
+func TestHarnessMCPServersLocalACP(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+harnesses:
+  local:
+    protocol: acp
+    binary: adapter
+steps:
+  - action: harness.run
+    with:
+      provider: local
+      prompt: Review this repository
+      acp_permission: deny
+      mcp_servers: [docs]
+`))
+	require.NoError(t, err)
+	assert.Equal(t, []ir.MCPServer{{Connection: "docs"}}, dag.Steps[0].HarnessMCPServers)
+}
+
+// A child handler that overrides a base handler with mcp_servers keeps the
+// base list when it has no key, and replaces it with its own list, an empty
+// one included.
+func TestHarnessMCPServersInheritedHandler(t *testing.T) {
+	t.Parallel()
+
+	const base = `
+handler_on:
+  exit:
+    action: harness.run
+    with:
+      provider: claude
+      prompt: Summarize the run
+      mcp_servers: [github]
+`
+	for name, tc := range map[string]struct {
+		servers string
+		want    []ir.MCPServer
+	}{
+		"Inherited": {want: []ir.MCPServer{{Connection: "github"}}},
+		"Own":       {servers: "      mcp_servers: [docs]\n", want: []ir.MCPServer{{Connection: "docs"}}},
+		"Cleared":   {servers: "      mcp_servers: []\n", want: []ir.MCPServer{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			child := "handler_on:\n  exit:\n    action: harness.run\n    with:\n      provider: claude\n      prompt: Report\n" +
+				tc.servers + "steps:\n  - run: echo done\n"
+			dag, err := spec.Load(context.Background(), createTempYAMLFile(t, child), spec.WithBaseConfig(createTempYAMLFile(t, base)))
+			require.NoError(t, err)
+			require.NotNil(t, dag.HandlerOn.Exit)
+			assert.Equal(t, tc.want, dag.HandlerOn.Exit.HarnessMCPServers)
+		})
+	}
+}
+
+// TestHarnessMCPServersRefused covers each attempt of a harness.run step with
+// mcp_servers that cannot reach the MCP gateway, or could change the CLI's
+// MCP servers or tool permissions, and mcp_servers outside the step itself.
+// The inherited values hold a dummy credential that the error must not
+// print.
+func TestHarnessMCPServersRefused(t *testing.T) {
+	t.Parallel()
+
+	const secret = "dummy-secret"
+	tests := []struct {
+		name  string
+		yaml  string
+		field string
+		want  string
+	}{
+		{
+			name:  "NoAdapter",
+			field: "with.provider",
+			want:  `harness provider "amp" cannot use mcp_servers: Dagu has no MCP adapter for amp`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: amp
+      prompt: Review this repository
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "CustomHarnessOptionFlag",
+			field: "with.provider",
+			want:  `harness provider "gemini" cannot use mcp_servers: Dagu has no MCP adapter for gemini`,
+			yaml: `
+harnesses:
+  gemini:
+    binary: gemini
+    option_flags:
+      mcp_servers: --allowed-mcp-server-names
+steps:
+  - action: harness.run
+    with:
+      provider: gemini
+      prompt: Review this repository
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "RemoteACP",
+			field: "with.provider",
+			want:  `a remote ACP agent cannot reach the MCP gateway`,
+			yaml: `
+harnesses:
+  remote:
+    protocol: acp
+    transport: websocket
+    url: wss://agent.example.com/acp
+    cwd: /work
+steps:
+  - action: harness.run
+    with:
+      provider: remote
+      prompt: Review this repository
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "FallbackWithoutAdapter",
+			field: "with.fallback[0].provider",
+			want:  `harness provider "codex" cannot use mcp_servers in this version of Dagu yet`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      mcp_servers: [github]
+      fallback:
+        - provider: codex
+`,
+		},
+		{
+			name:  "Container",
+			field: "container",
+			want:  ir.ErrHarnessMCPContainer.Error(),
+			yaml: `
+steps:
+  - action: harness.run
+    container: {image: alpine}
+    with:
+      provider: claude
+      prompt: Review this repository
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "AllowedToolsSnakeCase",
+			field: "with.allowed_tools",
+			want:  `option_conflict: option "allowed_tools"`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      allowed_tools: Bash
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "AllowedToolsCamelCase",
+			field: "with.allowedTools",
+			want:  `option_conflict: option "allowedTools"`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      allowedTools: Bash
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "MCPConfigWithValue",
+			field: "with.--mcp-config=x",
+			want:  `option_conflict: option "--mcp-config=x"`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      "--mcp-config=x": true
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "EndOfOptions",
+			field: "with.--",
+			want:  `option_conflict: option "--"`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      "--": true
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "SwitchValue",
+			field: "with.fallback[0].add-dir",
+			want:  `option_conflict: a value of option "add-dir" starts with "-"`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      mcp_servers: [github]
+      fallback:
+        - provider: claude
+          add-dir: [src, --dangerously-skip-permissions]
+`,
+		},
+		{
+			name:  "InheritedOption",
+			field: "with.strict-mcp-config",
+			want:  `option_conflict: option "strict-mcp-config"`,
+			yaml: `
+harness:
+  provider: claude
+  strict-mcp-config: false
+steps:
+  - action: harness.run
+    with:
+      prompt: Review this repository
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "FallbackOption",
+			field: "with.fallback[0].permission_prompt_tool",
+			want:  `option_conflict: option "permission_prompt_tool"`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      mcp_servers: [github]
+      fallback:
+        - provider: claude
+          permission_prompt_tool: mcp__other__approve
+`,
+		},
+		{
+			name:  "ArgsOption",
+			field: "with.args",
+			want:  `option_conflict: option "--mcp-config"`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      args: ["--mcp-config=dummy-secret"]
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "ArgsShortOption",
+			field: "with.args",
+			want:  `short option "-x"`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      args: ["-xdummy-secret"]
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "InStepFallback",
+			field: "with.fallback[0].mcp_servers",
+			want:  "declare mcp_servers on the harness.run step itself",
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      fallback:
+        - provider: claude
+          mcp_servers: [github]
+`,
+		},
+		{
+			name:  "InheritedFromDAGHarness",
+			field: "with.mcp_servers",
+			want:  "declare mcp_servers on the harness.run step itself",
+			yaml: `
+harness:
+  provider: claude
+  api-key: dummy-secret
+  mcp_servers:
+    - url: https://mcp.example.com
+      headers: {Authorization: Bearer dummy-secret}
+steps:
+  - action: harness.run
+    with:
+      prompt: Review this repository
+`,
+		},
+		{
+			name:  "InheritedFallback",
+			field: "with.fallback[0].mcp_servers",
+			want:  "declare mcp_servers on the harness.run step itself",
+			yaml: `
+harness:
+  provider: claude
+  fallback:
+    - provider: claude
+      api-key: dummy-secret
+      mcp_servers:
+        - url: https://mcp.example.com
+          headers: {Authorization: Bearer dummy-secret}
+steps:
+  - action: harness.run
+    with:
+      prompt: Review this repository
+`,
+		},
+		{
+			name:  "Null",
+			field: "with.mcp_servers",
+			want:  "mcp_servers must be a list of entries, got null",
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      mcp_servers:
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := spec.LoadYAML(context.Background(), []byte(tt.yaml))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.want)
+			assert.Contains(t, err.Error(), tt.field)
+			assert.NotContains(t, err.Error(), secret)
+		})
+	}
+
+	// Only the steps and handlers that the concrete DAG keeps are refused: a
+	// base harness action that the child replaces, or a base handler that a
+	// sub-DAG run skips, does not stop it.
+	const base = `
+harness:
+  provider: claude
+  mcp_servers: [github]
+handler_on:
+  exit:
+    action: harness.run
+    with:
+      prompt: Summarize the run
+steps:
+  - action: harness.run
+    with:
+      prompt: Review this repository
+`
+	commandOnly := `
+steps:
+  - run: echo hello
+`
+	baseTests := []struct {
+		name  string
+		child string
+		opts  []spec.LoadOption
+		field string
+	}{
+		{
+			name:  "BaseActionsDiscarded",
+			child: commandOnly,
+			opts:  []spec.LoadOption{spec.WithSkipBaseHandlers()},
+		},
+		{
+			name:  "BaseStepRetained",
+			child: "description: inherits the base steps\n",
+			opts:  []spec.LoadOption{spec.WithSkipBaseHandlers()},
+			field: ".with.mcp_servers",
+		},
+		{
+			name:  "BaseHandlerRetained",
+			child: commandOnly,
+			field: "handler_on.exit.with.mcp_servers",
+		},
+	}
+	for _, tt := range baseTests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			opts := append([]spec.LoadOption{spec.WithBaseConfig(createTempYAMLFile(t, base))}, tt.opts...)
+			_, err := spec.Load(context.Background(), createTempYAMLFile(t, tt.child), opts...)
+			if tt.field == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "declare mcp_servers on the harness.run step itself")
+			assert.Contains(t, err.Error(), tt.field)
+		})
+	}
+
+	// Only the reserved spelling is the key: mcp-servers stays the author's
+	// own CLI flag, as does a key that option_flags maps.
+	t.Run("RawFlagSpellingsLoad", func(t *testing.T) {
+		t.Parallel()
+
+		dag, err := spec.LoadYAML(context.Background(), []byte(`
+harnesses:
+  team-agent:
+    binary: team-agent
+    option_flags:
+      mcp-servers: --tag
+harness:
+  provider: claude
+  mcp-servers: inherited
+steps:
+  - action: harness.run
+    with:
+      prompt: Review this repository
+  - action: harness.run
+    with:
+      provider: team-agent
+      prompt: Review this repository
+      mcp-servers: release
+`))
+		require.NoError(t, err)
+		require.Len(t, dag.Steps, 2)
+		assert.Equal(t, "inherited", dag.Steps[0].ExecutorConfig.Config["mcp-servers"])
+		assert.Equal(t, "release", dag.Steps[1].ExecutorConfig.Config["mcp-servers"])
 	})
 }
 

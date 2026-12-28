@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -18,7 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/yamlutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/goccy/go-yaml"
 )
 
@@ -449,7 +450,7 @@ type calendarParser struct {
 // document.
 func parseCalendar(name string, data []byte) (calendarFile, []error) {
 	var document any
-	if err := yaml.UnmarshalWithOptions(data, &document, yaml.UseOrderedMap()); err != nil {
+	if err := yaml.UnmarshalWithOptions(yamlutil.TrimByteOrderMark(data), &document, yaml.UseOrderedMap()); err != nil {
 		return calendarFile{}, []error{err}
 	}
 	keys, ok := document.(yaml.MapSlice)

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package decision
@@ -11,11 +11,11 @@ import (
 	"io"
 	"os"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 type decisionExecutor struct {
@@ -45,16 +45,12 @@ func newExecutor(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		return nil, fmt.Errorf("decision endpoint: %w", err)
 	}
 	env := runtime.GetEnv(ctx)
-	scope := env.Scope
-	if scope == nil {
-		return nil, fmt.Errorf("decision: API key environment variable %q is not set", keyName)
-	}
-	key, ok := scope.Get(keyName)
-	if !ok || key == "" {
-		return nil, fmt.Errorf("decision: API key environment variable %q is not set", keyName)
+	key, _ := env.Scope.Get(keyName)
+	if err := runtime.CheckAPIKey(ctx, keyName, key); err != nil {
+		return nil, fmt.Errorf("decision: %w", err)
 	}
 	secrets := []string{keyName + "=" + key}
-	for name, secret := range scope.AllSecrets() {
+	for name, secret := range env.Scope.AllSecrets() {
 		secrets = append(secrets, name+"="+secret)
 	}
 	limit := int64(ir.DefaultMaxOutputSize)

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/queue"
 )
 
 var (
@@ -25,6 +25,13 @@ type queueItemPayload struct {
 	DAGRun    ir.DAGRunRef                  `json:"dagRun"`
 	QueuedAt  time.Time                     `json:"queuedAt"`
 	Admission *queue.RetryAdmissionIdentity `json:"admission,omitempty"`
+	// Namespace is the ID of the namespace whose run the item queues, in the
+	// server-wide store; empty for the default namespace.
+	Namespace string `json:"namespace,omitempty"`
+	// Origin, on an item moved from another store, is "<namespace>/<item>":
+	// the ID of the namespace whose own queue held it, empty for the default
+	// namespace's, and the item's ID there.
+	Origin string `json:"origin,omitempty"`
 }
 
 type queueItem struct {
@@ -36,9 +43,34 @@ type queueItem struct {
 	recordID  string
 	dataErr   error
 	admission *queue.RetryAdmissionIdentity
+	namespace string
+	origin    string
 }
 
-var _ queue.QueuedItemData = (*queueItem)(nil)
+var (
+	_ queue.QueuedItemData = (*queueItem)(nil)
+	_ queue.NamespaceItem  = (*queueItem)(nil)
+)
+
+// MovedFrom returns where the item was before it was moved, as
+// "<namespace>/<item>": the ID of the namespace whose own queue held it, empty
+// for the default namespace's, and the item's ID there. It returns "" for an
+// item never moved.
+func (i *queueItem) MovedFrom() string {
+	if i == nil {
+		return ""
+	}
+	return i.origin
+}
+
+// NamespaceID returns the ID of the namespace whose run the item queues, or ""
+// for the default namespace.
+func (i *queueItem) NamespaceID() string {
+	if i == nil {
+		return ""
+	}
+	return i.namespace
+}
 
 func (i *queueItem) ID() string {
 	if i == nil {
@@ -90,12 +122,13 @@ func queueItemFromRecord(rec *persis.Record) (*queueItem, error) {
 	}
 	if payload.DAGRun.Name == "" || payload.DAGRun.ID == "" {
 		return &queueItem{
-			id:       itemID,
-			queue:    queueName,
-			priority: priority,
-			queuedAt: queuedAt,
-			recordID: rec.ID,
-			dataErr:  fmt.Errorf("queue store: invalid dag-run in %q", rec.ID),
+			id:        itemID,
+			queue:     queueName,
+			priority:  priority,
+			queuedAt:  queuedAt,
+			recordID:  rec.ID,
+			namespace: payload.Namespace,
+			dataErr:   fmt.Errorf("queue store: invalid dag-run in %q", rec.ID),
 		}, nil
 	}
 
@@ -107,6 +140,8 @@ func queueItemFromRecord(rec *persis.Record) (*queueItem, error) {
 		dagRun:    payload.DAGRun,
 		recordID:  rec.ID,
 		admission: payload.Admission,
+		namespace: payload.Namespace,
+		origin:    payload.Origin,
 	}, nil
 }
 

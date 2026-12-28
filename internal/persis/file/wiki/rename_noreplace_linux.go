@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //go:build linux
@@ -8,7 +8,7 @@ package wiki
 import (
 	"errors"
 
-	wikimodel "github.com/dagucloud/dagu/v2/internal/wiki"
+	wikimodel "github.com/dagucloud/dagu/v3/internal/wiki"
 	"golang.org/x/sys/unix"
 )
 

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec079_browser_session_test
@@ -16,11 +16,12 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -254,6 +255,27 @@ func id(t *testing.T, outline, name string) string {
 	return ""
 }
 
+// pageTarget returns the target of the page the session's browser shows.
+func (g *gateEnv) pageTarget(opened gatedResult) string {
+	g.t.Helper()
+	response, err := http.Get(opened.CDPURL + "/json/list") //nolint:noctx // a probe of a local browser
+	require.NoError(g.t, err)
+	defer func() { _ = response.Body.Close() }()
+	var targets []struct {
+		ID   string `json:"id"`
+		Type string `json:"type"`
+		URL  string `json:"url"`
+	}
+	require.NoError(g.t, json.NewDecoder(response.Body).Decode(&targets))
+	for _, target := range targets {
+		if target.Type == "page" && strings.HasPrefix(target.URL, g.ledger.url) {
+			return target.ID
+		}
+	}
+	g.t.Fatalf("no page target at %s among %+v", g.ledger.url, targets)
+	return ""
+}
+
 // press loads the ledger and clicks the control named name, returning what
 // both commands reported.
 func (g *gateEnv) press(sessionID, name string) []write {
@@ -318,7 +340,7 @@ func TestSessionRehearsesEveryWrite(t *testing.T) {
 	sent, _ := g.ledger.written()
 	assert.Empty(t, sent, "the held goto does not reach the ledger")
 
-	g.session("", "gate", "--person", opened.ID).ExpectExitCode(0)
+	g.session("", "gate", "--person", g.pageTarget(opened), opened.ID).ExpectExitCode(0)
 	byPerson := byPath(g.press(opened.ID, "Save entry"))
 	g.session("", "gate", "--guard", opened.ID).ExpectExitCode(0)
 	guarded := byPath(g.press(opened.ID, "Save entry"))
@@ -432,8 +454,10 @@ func TestSessionWriteGateHolds(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, gate.Kill())
 
-	require.Eventually(t, func() bool {
+	var last atomic.Pointer[harness.Result]
+	if !assert.Eventually(t, func() bool {
 		listed := g.session("", "list")
+		last.Store(listed)
 		var sessions struct {
 			Sessions []struct {
 				ID    string `json:"id"`
@@ -449,7 +473,26 @@ func TestSessionWriteGateHolds(t *testing.T) {
 			}
 		}
 		return false
-	}, 20*time.Second, 200*time.Millisecond, "the session ends")
+	}, harness.WaitTimeout(t), 200*time.Millisecond, "the session ends") {
+		// Retiring closes the browser, removes its profile, and then marks the
+		// session ended, but reports no error. What is left shows the step it
+		// had not finished, so a slow retire can be told from a stuck one.
+		if listed := last.Load(); listed != nil {
+			t.Logf("last list:\n%s%s", listed.Stdout(), listed.Stderr())
+		}
+		var left struct {
+			State       string `json:"state"`
+			UserDataDir string `json:"userDataDir"`
+		}
+		data, _ = os.ReadFile(matches[0])
+		_ = json.Unmarshal(data, &left)
+		_, profileErr := os.Stat(left.UserDataDir)
+		response, probeErr := http.Get(opened.CDPURL + "/json/version") //nolint:noctx // a probe of a local browser
+		if probeErr == nil {
+			_ = response.Body.Close()
+		}
+		t.Fatalf("record state %q; browser probe: %v; profile %s: %v", left.State, probeErr, left.UserDataDir, profileErr)
+	}
 	if response, err := http.Get(opened.CDPURL + "/json/version"); err == nil { //nolint:noctx // a probe of a local browser
 		_ = response.Body.Close()
 		t.Error("the browser still answers")

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -42,9 +42,9 @@ vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ permissions: { runDags: h.runDags } }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => true,
-  useCanExecute: () => true,
-  useCanExecuteForWorkspace: () => true,
+  useCanWrite: () => true,
+  // It checks runDags as the app's hook does.
+  useCanExecute: () => h.runDags,
   useIsAdmin: () => false,
   useCanManageProfiles: () => false,
   useCanManageWebhooks: () => false,
@@ -114,7 +114,7 @@ function renderWithEditor(save: () => Promise<boolean>) {
   return render(
     <Workspace>
       <DirtyEditor save={save} />
-      <RunSplitButton fileName={FILE} dag={dag} workspaceName={null} />
+      <RunSplitButton fileName={FILE} dag={dag} />
       <OtherZone />
     </Workspace>
   );
@@ -150,7 +150,6 @@ function Workspace({
             value={{
               fileName: FILE,
               dagData: { dag, latestDAGRun: latest } as unknown as DAGPageData,
-              workspaceName: null,
               remoteNode: 'local',
               run,
               refresh: vi.fn(async () => undefined),
@@ -170,7 +169,7 @@ function Workspace({
 function renderWorkspace() {
   return render(
     <Workspace>
-      <RunSplitButton fileName={FILE} dag={dag} workspaceName={null} />
+      <RunSplitButton fileName={FILE} dag={dag} />
       <OtherZone />
     </Workspace>
   );
@@ -249,7 +248,7 @@ describe('RunStartContext', () => {
     render(
       <Workspace>
         <DirtyFlag />
-        <RunSplitButton fileName={FILE} dag={dag} workspaceName={null} />
+        <RunSplitButton fileName={FILE} dag={dag} />
         <OtherZone />
       </Workspace>
     );
@@ -375,9 +374,7 @@ describe('RunStartContext', () => {
           <button type="button" onClick={() => setBar(true)}>
             Mount bar
           </button>
-          {bar && (
-            <RunSplitButton fileName={FILE} dag={dag} workspaceName={null} />
-          )}
+          {bar && <RunSplitButton fileName={FILE} dag={dag} />}
         </>
       );
     }
@@ -400,7 +397,7 @@ describe('RunStartContext', () => {
   it('keeps the auto-open request of the page', async () => {
     render(
       <Workspace dagContext={{ autoOpenStartModal: true }}>
-        <RunSplitButton fileName={FILE} dag={dag} workspaceName={null} />
+        <RunSplitButton fileName={FILE} dag={dag} />
       </Workspace>
     );
 
@@ -464,6 +461,7 @@ describe('RunStartContext', () => {
         fileName: 'etl.yaml',
         dagRunId: 'new-run',
         remoteNode: 'local',
+        namespace: '',
       })
     );
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

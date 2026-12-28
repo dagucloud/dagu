@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package intg_test
@@ -18,16 +18,16 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
-	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
@@ -168,6 +168,7 @@ steps:
 		bound = append(bound, run.Node)
 	}
 	require.Equal(t, []string{"web01", "web03"}, bound)
+	require.Len(t, aggregate.Results, 3)
 	require.Equal(t, []string{"web01", "web02", "web03"}, []string{
 		aggregate.Results[0].Node, aggregate.Results[1].Node, aggregate.Results[2].Node,
 	})
@@ -341,6 +342,41 @@ steps:
 	require.Len(t, server02.Commands(), 3, "web02 runs the command and both retries")
 }
 
+// A command handler with nodes runs on each node, as a command step does,
+// whether the DAG or the base config defines it.
+func TestNodeSteps_CommandHandlerRunsOnEachNode(t *testing.T) {
+	t.Parallel()
+
+	const handler = "handler_on:\n  success:\n    run: echo handled\n    nodes: web\n"
+	const steps = "steps:\n  - action: noop\n"
+	for _, tc := range []struct {
+		name       string
+		dag        string
+		baseConfig string
+	}{
+		{name: "dag", dag: handler + steps},
+		{name: "base config", dag: steps, baseConfig: handler},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			basePath := filepath.Join(t.TempDir(), "base.yaml")
+			require.NoError(t, os.WriteFile(basePath, []byte(tc.baseConfig), 0o600))
+			web01, server01 := sshNode(t, "web01")
+			web02, server02 := sshNode(t, "web02")
+			th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.Paths.BaseConfig = basePath }))
+			dag := th.DAG(t, tc.dag)
+			dag.Agent(test.WithAgentOptions(agent.Options{NodeSelector: resolved(t, web01, web02)})).RunSuccess(t)
+
+			status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+			require.NoError(t, err)
+			require.Equal(t, ir.NodeSucceeded, status.OnSuccess.Status)
+			require.Len(t, server01.Commands(), 1, "web01 runs the handler")
+			require.Len(t, server02.Commands(), 1, "web02 runs the handler")
+		})
+	}
+}
+
 // A command step's child reads what the step would read without nodes: the
 // outputs of earlier steps, as variables and as step references, beside the
 // node's fields.
@@ -365,19 +401,16 @@ steps:
 	require.Equal(t, "1.2.3 1.2.3 0 web01\n", string(data))
 }
 
-// dagu start reads the inventory from its data directory, and a command
-// step's child, the parent's definition narrowed to the step, takes the parent
-// run's params, so it loads even when a param has no default.
+// dagu start reads the inventory of its namespace, and a command step's child,
+// the parent's definition narrowed to the step, takes the parent run's params,
+// so it loads even when a param has no default.
 func TestNodeSteps_StartReadsInventory(t *testing.T) {
 	t.Parallel()
 
 	th := test.SetupCommand(t)
-	backend := file.NewBackend(th.Config.Paths)
-	inventories, err := store.NewInventoryStore(
-		backend.Collection(persis.CollectionInventories),
-		backend.Lock(persis.CollectionInventories),
-		nil,
-	)
+	settings, err := file.NewNamespaceSettings(th.Config, file.NewServerStores(th.Config), namespace.DefaultName)
+	require.NoError(t, err)
+	inventories, err := settings.InventoryStore()
 	require.NoError(t, err)
 	web01, server := sshNode(t, "web01")
 	_, err = inventories.Create(th.Context, inventory.Inventory{Name: "fleet", Nodes: []inventory.Node{web01}})

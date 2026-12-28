@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -11,13 +11,17 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
-	"github.com/dagucloud/dagu/v2/internal/service/resource"
-	"github.com/dagucloud/dagu/v2/internal/service/worker"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/runtime/sandboxstep"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/platform"
+	"github.com/dagucloud/dagu/v3/internal/service/healthcheck"
+	"github.com/dagucloud/dagu/v3/internal/service/resource"
+	"github.com/dagucloud/dagu/v3/internal/service/worker"
 	"github.com/spf13/cobra"
 )
 
@@ -49,7 +53,7 @@ Flags:
                                            taking tasks
 
 TLS Configuration (uses global peer settings):
-  --peer.insecure                          Calls to a coordinator: true h2c; false TLS only; unset built-in TLS when its CA is known, else h2c
+  --peer.insecure                          Calls to a coordinator: true h2c; false TLS only; unset TLS when peer TLS files are set or the coordinator's CA is known, else h2c
   --peer.cert-file string                  Path to TLS certificate file for mutual TLS
   --peer.key-file string                   Path to TLS key file for mutual TLS
   --peer.client-ca-file string             Path to CA certificate file for server verification
@@ -70,8 +74,8 @@ Example:
   dagu worker --worker.coordinators=coordinator-1:50055 --worker.labels cpu-arch=amd64,instance-type=m5.xlarge
 
   # For TLS connections (when coordinator has TLS enabled):
-  dagu worker --worker.coordinators=coordinator-1:50055 --peer.insecure=false --peer.cert-file=client.crt --peer.key-file=client.key
-  dagu worker --worker.coordinators=coordinator-1:50055 --peer.insecure=false --peer.client-ca-file=ca.crt
+  dagu worker --worker.coordinators=coordinator-1:50055 --peer.cert-file=client.crt --peer.key-file=client.key
+  dagu worker --worker.coordinators=coordinator-1:50055 --peer.client-ca-file=ca.crt
   dagu worker --worker.coordinators=coordinator-1:50055 --peer.insecure=false --peer.skip-tls-verify  # For self-signed certificates
 
   # For built-in TLS, verified against the peer CA certificate, with peer.insecure unset:
@@ -115,6 +119,9 @@ func runWorker(ctx *Context, _ []string) error {
 	}
 	signalCtx, stop := notifyShutdownContext(ctx.Context, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// Joining the cluster can fail or wait, and the files of a dead turn
+	// must go all the same.
+	sweepAgentTurns(ctx, agentTurnsWait)
 
 	workerID := ctx.Config.Worker.ID
 	// Default to hostname@PID if not configured
@@ -151,7 +158,7 @@ func runWorker(ctx *Context, _ []string) error {
 		return err
 	}
 	defer func() { _ = membership.Close() }()
-	logClientTransport(ctx, "worker", ctx.Config, membership.StartTransport)
+	logClientTransport(ctx, "worker", ctx.Config, membership)
 	coordinatorCli, err := membership.Connect(signalCtx, workerID)
 	if err != nil {
 		return err
@@ -174,6 +181,7 @@ func runWorker(ctx *Context, _ []string) error {
 		membership,
 	)
 
+	registry := namespaceregistry.New(ctx.Config.Paths.DataDir)
 	handlerCfg := worker.RemoteTaskHandlerConfig{
 		WorkerID:          workerID,
 		CoordinatorClient: coordinatorCli,
@@ -181,12 +189,30 @@ func runWorker(ctx *Context, _ []string) error {
 		Config:            ctx.Config,
 		SecretStore:       ctx.settings.SecretStore(ctx),
 		ProfileStore:      ctx.settings.ProfileStore(ctx),
+		NamespaceRegistry: registry,
 	}
 	w.SetHandler(worker.NewRemoteTaskHandler(handlerCfg))
 	logger.Info(ctx, "Using remote task handler")
 
 	w.SetMachine(machine)
 	w.SetHealthServer(health)
+	// The worker runs sandboxed steps once its host can start a sandbox. On
+	// a host where Dagu never starts one, as in a container or on Windows,
+	// it takes no such run and says nothing of it.
+	if platform.Unsupported() == nil {
+		host := sandboxstep.HostOf(ctx.Config)
+		w.SetSandboxCheck(func() error { return client.Check(host) })
+		// The server manages the named sandboxes of this host through the
+		// worker. The ID of their folder names the host, so that workers
+		// that share the folder, or restart, are one host to the server.
+		// Without an ID the worker still takes runs.
+		id, name, err := sandboxHostName(host, ctx.Config.Worker.ID)
+		if err != nil {
+			logger.Warn(ctx, "The server cannot manage the sandboxes of this host", tag.Error(err))
+		} else {
+			w.SetSandboxHost(id, name, workerSandboxHost{sandboxHost: sandboxHost{host: host, sources: ctx.Config.Sources}, registry: registry})
+		}
+	}
 
 	logger.Info(ctx, "Starting worker", tag.WorkerID(workerID), tag.MaxConcurrency(maxActiveRuns), slog.Any("labels", labels))
 	// Run status lives with the coordinator, so the worker closes waiting

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
@@ -25,9 +25,12 @@ import StatusChip from '@/components/ui/status-chip';
 import { CircleStop, Play, RotateCcw, X } from 'lucide-react';
 import React from 'react';
 import { components, Status } from '../../../../api/v1/schema';
-import { useCanManageProfiles } from '../../../../contexts/AuthContext';
-import { useConfig } from '../../../../contexts/ConfigContext';
+import {
+  useCanExecute,
+  useCanManageProfiles,
+} from '../../../../contexts/AuthContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
+import { useRequestNamespace } from '../../../../contexts/NamespaceContext';
 import { useUnsavedChanges } from '../../../../contexts/UnsavedChangesContext';
 import { useClient, useQuery } from '../../../../hooks/api';
 import { whenEnabled } from '../../../../hooks/queryUtils';
@@ -55,6 +58,9 @@ import { UnsavedRunDialog } from './UnsavedRunDialog';
 const StartDAGModal = React.lazy(
   () => import('../dag-execution/StartDAGModal')
 );
+
+// The Start dialog keeps the last answers through its exit.
+const START_MODAL_QUERY_OPTIONS = { keepPreviousData: true } as const;
 
 /**
  * Props for the DAGActions component
@@ -131,7 +137,8 @@ function DAGActions({
     markActions ? action : undefined;
   const { ts } = useI18n();
   const dagContext = React.useContext(DAGContext);
-  const config = useConfig();
+  // Start, Stop, and Retry take the operator role in the namespace.
+  const canExecute = useCanExecute();
   const { hasUnsavedChanges, canSave, save } = useUnsavedChanges();
   const { showError } = useErrorModal();
   const { showToast } = useSimpleToast();
@@ -140,12 +147,18 @@ function DAGActions({
   // Once opened, the modal stays mounted, so that it can close with its exit.
   const [startModalOpened, setStartModalOpened] = React.useState(false);
   if (isEnqueueModal && !startModalOpened) setStartModalOpened(true);
-  const [startModalDag, setStartModalDag] =
-    React.useState<components['schemas']['DAGDetails']>();
-  const [startModalLoading, setStartModalLoading] = React.useState(false);
-  const [startModalLoadError, setStartModalLoadError] = React.useState<
-    string | null
-  >(null);
+  // The DAG as the Start dialog read it, or why it could not. Each open reads
+  // it again, so that a save just before the open shows in the dialog; the
+  // dialog keeps the last read through its exit.
+  const [startModalRead, setStartModalRead] = React.useState<{
+    dag?: components['schemas']['DAGDetails'];
+    error: string | null;
+  } | null>(null);
+  const [startModalWasOpen, setStartModalWasOpen] = React.useState(false);
+  if (isEnqueueModal !== startModalWasOpen) {
+    setStartModalWasOpen(isEnqueueModal);
+    if (isEnqueueModal) setStartModalRead(null);
+  }
   const [isStopModal, setIsStopModal] = React.useState(false);
   const [isRetryModal, setIsRetryModal] = React.useState(false);
   const [isUnsavedChangesModal, setIsUnsavedChangesModal] =
@@ -163,6 +176,7 @@ function DAGActions({
 
   const client = useClient();
   const remoteNode = useRemoteNode();
+  const namespace = useRequestNamespace();
   const { profiles: runtimeProfiles, isLoading: profilesLoading } = useProfiles(
     { enabled: canManageProfiles }
   );
@@ -178,8 +192,33 @@ function DAGActions({
   );
   const { data: dagSettingsData, isLoading: dagSettingsLoading } = useQuery(
     '/dags/{fileName}/settings',
-    dagSettingsQuery
+    dagSettingsQuery,
+    START_MODAL_QUERY_OPTIONS
   );
+  // A workflow that declares dates shows the dates of its default slot in the
+  // dialog. This reads them into the cache the dialog's preview reads from.
+  const startModalHasDates = (startModalRead?.dag?.dateNames?.length ?? 0) > 0;
+  const slotPreviewQuery = React.useMemo(
+    () =>
+      whenEnabled(isEnqueueModal && startModalHasDates, {
+        params: {
+          path: { fileName },
+          query: { remoteNode },
+        },
+      }),
+    [fileName, isEnqueueModal, remoteNode, startModalHasDates]
+  );
+  const { isLoading: slotPreviewLoading } = useQuery(
+    '/dags/{fileName}/slot-preview',
+    slotPreviewQuery
+  );
+  // The Start dialog opens once what it lays out is in. A centered dialog
+  // that changes height moves its top edge.
+  const startModalReady =
+    startModalRead !== null &&
+    !dagSettingsLoading &&
+    !profilesLoading &&
+    !slotPreviewLoading;
 
   React.useEffect(() => {
     if (!isRetryModal || !status?.name || !retryDagRunId) {
@@ -239,10 +278,8 @@ function DAGActions({
     }
 
     let cancelled = false;
-    setStartModalLoading(true);
-    setStartModalLoadError(null);
-
     void (async () => {
+      let read: NonNullable<typeof startModalRead>;
       try {
         const { data, error } = await client.GET('/dags/{fileName}', {
           params: {
@@ -252,30 +289,23 @@ function DAGActions({
             },
           },
         });
-        if (cancelled) {
-          return;
-        }
-        if (error || !data?.dag) {
-          setStartModalDag(undefined);
-          setStartModalLoadError(
-            error?.message || 'Failed to load DAG details for execution.'
-          );
-          return;
-        }
-        setStartModalDag(data.dag);
+        read =
+          error || !data?.dag
+            ? {
+                error:
+                  error?.message || 'Failed to load DAG details for execution.',
+              }
+            : { dag: data.dag, error: null };
       } catch (error) {
-        if (!cancelled) {
-          setStartModalDag(undefined);
-          setStartModalLoadError(
+        read = {
+          error:
             error instanceof Error
               ? error.message
-              : 'Failed to load DAG details for execution.'
-          );
-        }
-      } finally {
-        if (!cancelled) {
-          setStartModalLoading(false);
-        }
+              : 'Failed to load DAG details for execution.',
+        };
+      }
+      if (!cancelled) {
+        setStartModalRead(read);
       }
     })();
 
@@ -316,27 +346,31 @@ function DAGActions({
   );
 
   function showRunProgress(dagRunId: string): void {
-    const dagName = startModalDag?.name || dag?.name || fileName;
+    const dagName = startModalRead?.dag?.name || dag?.name || fileName;
     if (!dagName || !dagRunId) {
       return;
     }
-    pushRunProgress({ dagName, fileName, dagRunId, remoteNode });
+    pushRunProgress({ dagName, fileName, dagRunId, remoteNode, namespace });
   }
 
   // Determine which buttons should be enabled based on current status
+  // A DAG that sets disabled: true gets no new run, so it can be neither
+  // started nor retried.
+  const disabled = dag?.disabled === true;
   const buttonState = {
-    enqueue: true,
+    enqueue: !disabled,
     terminate: terminateAction !== 'none',
     retry:
       Boolean(status?.dagRunId) &&
       status?.status !== Status.Running &&
       status?.status !== Status.Queued &&
-      !isWaiting,
+      !isWaiting &&
+      !disabled,
   };
 
   const restartAfterSec = getRestartAfterStopSec(dag, service);
 
-  if (!dag || !config.permissions.runDags) {
+  if (!dag || !canExecute) {
     return <></>;
   }
 
@@ -399,32 +433,40 @@ function DAGActions({
     setIsRetryModal(true);
   };
 
+  // A disabled button takes no pointer or focus, so on a disabled DAG the
+  // wrappers of Start and Retry do, letting the tooltip say why.
+  const disabledReason = (
+    <I18nText text={'This DAG is disabled, so it gets no new run.'} />
+  );
+
   const startButton = (
     <Tooltip>
       <TooltipTrigger asChild>
-        <ActionButton
-          label={barStart ? 'wide' : displayMode !== 'compact'}
-          variant={
-            displayMode !== 'compact' || barStart ? 'primary' : undefined
-          }
-          icon={
-            <Play className={cn('h-4 w-4', startIconHidden && 'invisible')} />
-          }
-          aria-label={barStart ? ts('Start') : undefined}
-          disabled={!buttonState['enqueue']}
-          data-ww-action={mark('start')}
-          onClick={openStart}
-          className="cursor-pointer"
-        >
-          {/* Hidden with the icon, under the feedback of the host. */}
-          <span className={cn(startIconHidden && 'invisible')}>
-            <I18nText text={'Start'} />
-          </span>
-        </ActionButton>
+        <span tabIndex={disabled ? 0 : undefined}>
+          <ActionButton
+            label={barStart ? 'wide' : displayMode !== 'compact'}
+            variant={
+              displayMode !== 'compact' || barStart ? 'primary' : undefined
+            }
+            icon={
+              <Play className={cn('h-4 w-4', startIconHidden && 'invisible')} />
+            }
+            aria-label={barStart ? ts('Start') : undefined}
+            disabled={!buttonState['enqueue']}
+            data-ww-action={mark('start')}
+            onClick={openStart}
+            className="cursor-pointer"
+          >
+            {/* Hidden with the icon, under the feedback of the host. */}
+            <span className={cn(startIconHidden && 'invisible')}>
+              <I18nText text={'Start'} />
+            </span>
+          </ActionButton>
+        </span>
       </TooltipTrigger>
       <TooltipContent>
         <p>
-          <I18nText text={'Start a new run'} />
+          {disabled ? disabledReason : <I18nText text={'Start a new run'} />}
         </p>
       </TooltipContent>
     </Tooltip>
@@ -469,20 +511,22 @@ function DAGActions({
   const retryButton = (
     <Tooltip>
       <TooltipTrigger asChild>
-        <ActionButton
-          label={displayMode !== 'compact'}
-          icon={<RotateCcw className="h-4 w-4" />}
-          disabled={!buttonState['retry']}
-          data-ww-action={mark('retry')}
-          onClick={() => void openRetry()}
-          className="cursor-pointer"
-        >
-          <I18nText text={'Retry'} />
-        </ActionButton>
+        <span tabIndex={disabled ? 0 : undefined}>
+          <ActionButton
+            label={displayMode !== 'compact'}
+            icon={<RotateCcw className="h-4 w-4" />}
+            disabled={!buttonState['retry']}
+            data-ww-action={mark('retry')}
+            onClick={() => void openRetry()}
+            className="cursor-pointer"
+          >
+            <I18nText text={'Retry'} />
+          </ActionButton>
+        </span>
       </TooltipTrigger>
       <TooltipContent>
         <p>
-          <I18nText text={'Retry this run'} />
+          {disabled ? disabledReason : <I18nText text={'Retry this run'} />}
         </p>
       </TooltipContent>
     </Tooltip>
@@ -889,16 +933,13 @@ function DAGActions({
         {(isEnqueueModal || startModalOpened) && (
           <React.Suspense fallback={null}>
             <StartDAGModal
-              dag={startModalDag}
+              dag={startModalRead?.dag}
               fileName={fileName}
-              visible={isEnqueueModal}
-              loading={startModalLoading}
-              loadError={startModalLoadError}
+              visible={isEnqueueModal && startModalReady}
+              loadError={startModalRead?.error ?? null}
               action={dagContext.forceEnqueue ? 'enqueue' : undefined}
               profiles={runtimeProfiles}
-              profilesLoading={profilesLoading}
               defaultProfile={dagSettingsData?.profile}
-              defaultProfileLoading={dagSettingsLoading}
               onSubmit={async (request) => {
                 const { immediate } = request;
                 if (dagContext.onEnqueue) {
@@ -957,11 +998,7 @@ function DAGActions({
                 // Just refresh the current page data
                 reloadData();
               }}
-              dismissModal={() => {
-                setIsEnqueueModal(false);
-                setStartModalDag(undefined);
-                setStartModalLoadError(null);
-              }}
+              dismissModal={() => setIsEnqueueModal(false)}
             />
           </React.Suspense>
         )}

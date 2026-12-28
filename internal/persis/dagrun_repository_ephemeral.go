@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package persis
@@ -10,11 +10,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // EphemeralRunTTL is how long an ephemeral run stays on disk after it ends.
@@ -33,7 +33,7 @@ func (r *DAGRunRepository) createStore(
 	dagRunID string,
 	options DAGRunCreateAttemptOptions,
 ) (DAGRunStore, bool, error) {
-	newRoot := !options.Retry && options.RootDAGRun.Zero()
+	newRoot := options.newRoot()
 	if options.Ephemeral && newRoot {
 		if r.ephemeral == nil {
 			return nil, false, ErrEphemeralUnsupported
@@ -69,7 +69,40 @@ func rejectExistingRun(ctx context.Context, store DAGRunStore, ref ir.DAGRunRef)
 	if err == nil || errors.Is(err, dagrun.ErrNoStatusData) {
 		return fmt.Errorf("%w: %s", dagrun.ErrDAGRunAlreadyExists, ref.ID)
 	}
+	if !errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
+		return fmt.Errorf("check for run in peer store: %w", err)
+	}
 	return nil
+}
+
+// rootCreationLocker is implemented by a history store that serializes the
+// creation of the new root runs of a DAG across processes.
+type rootCreationLocker interface {
+	// LockRootCreation takes the lock of the creation of the new root runs
+	// of the DAG called dagName, before the lock of either store, and returns
+	// the function that releases it.
+	LockRootCreation(ctx context.Context, dagName string) (unlock func() error, err error)
+}
+
+// lockNewRoot keeps other creations of a new root run of dag out while this
+// one checks the run ID in the peer store and creates the run, so that two
+// creations of one ID cannot both pass the check. The returned function
+// releases the lock. A retry or a child run takes no lock: it follows a root
+// that already exists.
+func (r *DAGRunRepository) lockNewRoot(ctx context.Context, dag *ir.DAG, options DAGRunCreateAttemptOptions) (func(), error) {
+	locker, ok := r.store.(rootCreationLocker)
+	if !ok || r.ephemeral == nil || dag == nil || !options.newRoot() {
+		return func() {}, nil
+	}
+	unlock, err := locker.LockRootCreation(ctx, dag.Name)
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		if err := unlock(); err != nil {
+			logger.Error(ctx, "Failed to release root creation lock", tag.DAG(dag.Name), tag.Error(err))
+		}
+	}, nil
 }
 
 // storeHolding returns the store that holds the root run, and whether that

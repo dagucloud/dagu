@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { cleanup, render, screen } from '@testing-library/react';
@@ -7,6 +7,7 @@ import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useInfinite } from '@/hooks/api';
+import { NamespaceContext } from '@/contexts/NamespaceContext';
 import { SearchStateProvider } from '@/contexts/SearchStateContext';
 import SearchPage from '../index';
 
@@ -113,6 +114,44 @@ describe('SearchPage', () => {
     expect(
       screen.getByText('Enter a search term and press Enter or click Search')
     ).toBeInTheDocument();
+  });
+
+  it('searches the selected namespace', () => {
+    mockUseInfinite.mockReturnValue({
+      data: [],
+      error: undefined,
+      isLoading: false,
+      isValidating: false,
+      setSize: vi.fn(),
+      mutate: vi.fn(),
+    } as never);
+
+    render(
+      <NamespaceContext.Provider
+        value={{
+          namespaces: [],
+          loaded: true,
+          error: null,
+          namespace: 'infra',
+          selectNamespace: () => undefined,
+          refresh: () => undefined,
+        }}
+      >
+        <MemoryRouter initialEntries={['/search?q=needle']}>
+          <SearchStateProvider>
+            <SearchPage />
+          </SearchStateProvider>
+        </MemoryRouter>
+      </NamespaceContext.Provider>
+    );
+
+    const calls = (useInfinite as unknown as { mock: { calls: unknown[][] } })
+      .mock.calls;
+    const getKey = calls[calls.length - 1]![1] as (
+      index: number,
+      previous: null
+    ) => { params: { query: { namespace?: string } } };
+    expect(getKey(0, null).params.query.namespace).toBe('infra');
   });
 
   it('treats the legacy docs scope as Wiki search', () => {

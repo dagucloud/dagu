@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package publicwebhook
@@ -15,14 +15,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cloudrelay"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/webhooksig"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cloudrelay"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/webhooksig"
 )
 
 const (
@@ -53,20 +53,26 @@ type Webhooks interface {
 	GetByID(ctx context.Context, id string) (*auth.Webhook, error)
 }
 
-// Runs starts the runs deliveries ask for.
+// Runs starts the runs deliveries ask for, in the namespace of the webhook
+// that took the delivery.
 type Runs interface {
-	// DAG loads the DAG a webhook starts.
-	DAG(ctx context.Context, dagName string) (*ir.DAG, error)
-	// Queued counts the runs waiting on the DAG's queue.
-	Queued(ctx context.Context, dag *ir.DAG) (int, error)
-	// Enqueue queues a run of the DAG named runID with params. A run by that
-	// ID that already exists counts as queued. An error wrapping
+	// DAG loads the DAG wh starts.
+	DAG(ctx context.Context, wh *auth.Webhook) (*ir.DAG, error)
+	// Queued counts the runs waiting on the queue of wh's DAG, or, when each
+	// run of the DAG resolves its own queue, the DAG's runs on any queue.
+	Queued(ctx context.Context, wh *auth.Webhook, dag *ir.DAG) (int, error)
+	// Enqueue queues a run of wh's DAG named runID with params. A run by
+	// that ID that already exists counts as queued. An error wrapping
 	// ErrInvalidRun means waiting cannot make the run start.
-	Enqueue(ctx context.Context, dagName string, dag *ir.DAG, runID, params string) error
+	Enqueue(ctx context.Context, wh *auth.Webhook, dag *ir.DAG, runID, params string) error
 }
 
 // ErrInvalidRun marks a run the DAG or the delivery cannot start.
 var ErrInvalidRun = errors.New("the run cannot start")
+
+// ErrUnavailable marks a delivery whose webhook's namespace cannot take it
+// now; it waits at the relay.
+var ErrUnavailable = errors.New("the webhook's namespace cannot take the delivery now")
 
 // errNoHooksAllowed means the ticket allows none of the public URLs, which
 // connecting again soon does not change.
@@ -81,7 +87,7 @@ type Config struct {
 	Store       Store
 	Runs        Runs
 	// HTTPClient reaches Dagu Cloud; nil means a client with a 30-second
-	// timeout.
+	// timeout that follows no redirect.
 	HTTPClient *http.Client
 	Hello      cloudrelay.Hello
 	// MaxPayloadSize bounds a body that starts a run, as for local webhook
@@ -128,7 +134,7 @@ type Service struct {
 // New creates a Service.
 func New(cfg Config) *Service {
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{Timeout: requestTimeout}
+		cfg.HTTPClient = license.NewHTTPClient(requestTimeout)
 	}
 	return &Service{cfg: cfg, timing: defaultTiming}
 }
@@ -241,11 +247,13 @@ func (s *Service) connect(ctx context.Context, creds license.CloudCredentials) e
 					break
 				}
 				sent, first = signature, false
-				s.updateStatus(ctx, func(st *Status) {
-					st.LeftOut = leftOut
-					st.Holding = len(hooks) > 0
-				})
 			}
+			// The webhooks left out can change while the set does not, as
+			// when a URL is turned on past the plan's limit.
+			s.updateStatus(ctx, func(st *Status) {
+				st.LeftOut = leftOut
+				st.Holding = len(hooks) > 0
+			})
 			if len(hooks) == 0 {
 				cancel()
 				<-served
@@ -269,7 +277,7 @@ func isPublic(wh *auth.Webhook) bool {
 }
 
 // hookSet is the set of public URLs the relay holds: at most maxHooks, the
-// oldest first. It also returns the DAGs left out.
+// oldest first. It also returns the IDs of the webhooks left out.
 func hookSet(webhooks []*auth.Webhook, maxHooks int) ([]cloudrelay.Hook, []string) {
 	public := slices.DeleteFunc(slices.Clone(webhooks), func(wh *auth.Webhook) bool { return !isPublic(wh) })
 	slices.SortFunc(public, func(a, b *auth.Webhook) int {
@@ -279,7 +287,7 @@ func hookSet(webhooks []*auth.Webhook, maxHooks int) ([]cloudrelay.Hook, []strin
 	var leftOut []string
 	for _, wh := range public {
 		if len(hooks) >= maxHooks {
-			leftOut = append(leftOut, wh.DAGName)
+			leftOut = append(leftOut, wh.ID)
 			continue
 		}
 		hook := cloudrelay.Hook{ID: auth.WebhookHookID(wh.ID), Token: wh.Public.Token}
@@ -398,12 +406,20 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 		record(OutcomeFailed, "", fmt.Sprintf("The body is larger than the %d bytes webhooks.max_payload_size allows.", limit))
 		return cloudrelay.OutcomeFailed
 	}
-	dag, err := s.cfg.Runs.DAG(ctx, dagName)
-	if err != nil {
+	dag, err := s.cfg.Runs.DAG(ctx, wh)
+	switch {
+	case errors.Is(err, ErrUnavailable):
+		record(OutcomeWaiting, "", err.Error())
+		return cloudrelay.OutcomeRetry(storageRetry)
+	case err != nil:
 		record(OutcomeFailed, "", err.Error())
 		return cloudrelay.OutcomeFailed
 	}
-	queued, err := s.cfg.Runs.Queued(ctx, dag)
+	if dag.Disabled {
+		record(OutcomeIgnored, "", "The DAG is disabled.")
+		return cloudrelay.OutcomeIgnored
+	}
+	queued, err := s.cfg.Runs.Queued(ctx, wh, dag)
 	if err != nil {
 		record(OutcomeWaiting, "", err.Error())
 		return cloudrelay.OutcomeRetry(storageRetry)
@@ -421,7 +437,7 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 		record(OutcomeFailed, "", err.Error())
 		return cloudrelay.OutcomeFailed
 	}
-	err = s.cfg.Runs.Enqueue(ctx, dagName, dag, d.ID, intake.WebhookRuntimeParams(string(d.Body), headers))
+	err = s.cfg.Runs.Enqueue(ctx, wh, dag, d.ID, intake.WebhookRuntimeParams(string(d.Body), headers))
 	switch {
 	case errors.Is(err, ErrInvalidRun):
 		record(OutcomeFailed, "", err.Error())

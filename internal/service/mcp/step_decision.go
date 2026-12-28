@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mcp
@@ -9,25 +9,30 @@ import (
 	"fmt"
 	"net/http"
 
-	daguapi "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/humantask"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	daguapi "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/humantask"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 )
 
-// isStepDecisionAction reports whether action decides a step that waits for a
-// person.
-func isStepDecisionAction(action string) bool {
+// isWaitingStepAction reports whether action acts on a step that waits for a
+// person: it decides the step or takes part in its chat.
+func isWaitingStepAction(action string) bool {
 	switch action {
 	case executeActionApprove, executeActionReject, executeActionPushBack:
 		return true
 	default:
-		return false
+		return isChatAction(action)
 	}
 }
 
-func stepDecisionMessage(input executeInput) string {
+func waitingStepMessage(input executeInput) string {
 	verb := "approved"
 	switch input.Action {
+	case executeActionSendMessage:
+		return "Dagu execute action completed. The next turn of step " + input.StepName + " answers the message."
+	case executeActionEndChat:
+		return "Dagu execute action completed. The chat of step " + input.StepName + " has ended."
 	case executeActionReject:
 		verb = "rejected"
 	case executeActionPushBack:
@@ -36,20 +41,26 @@ func stepDecisionMessage(input executeInput) string {
 	return "Dagu execute action completed. Step " + input.StepName + " was " + verb + "."
 }
 
+// allowRemoteApproval refuses a call from Dagu Cloud unless this server allows
+// remote approvals.
+func (svc *Service) allowRemoteApproval(ctx context.Context) error {
+	if svc.remote == nil || svc.remote.approvals(ctx) {
+		return nil
+	}
+	return &frontendapi.Error{
+		HTTPStatus: http.StatusForbidden,
+		Code:       daguapi.ErrorCodeForbidden,
+		Message:    "Completing human tasks, releasing held steps, and setting step status from Dagu Cloud are off on this server. A Dagu administrator turns them on in Settings.",
+	}
+}
+
 // allowRemoteDecision refuses a decision from Dagu Cloud unless this server
 // allows remote approvals, and one not tied to the attempt it was read from.
 func (svc *Service) allowRemoteDecision(ctx context.Context, input executeInput) error {
-	if svc.remote == nil {
-		return nil
+	if err := svc.allowRemoteApproval(ctx); err != nil {
+		return err
 	}
-	if !svc.remote.approvals(ctx) {
-		return &frontendapi.Error{
-			HTTPStatus: http.StatusForbidden,
-			Code:       daguapi.ErrorCodeForbidden,
-			Message:    "Completing human tasks from Dagu Cloud is off on this server. A Dagu administrator turns it on in Settings.",
-		}
-	}
-	if input.AttemptID == "" {
+	if svc.remote != nil && input.AttemptID == "" {
 		return executeInputError("The attemptId field is required for "+input.Action+" from Dagu Cloud.", executeFieldAttemptID)
 	}
 	return nil
@@ -73,24 +84,12 @@ func (svc *Service) decideWaitingStep(ctx context.Context, input executeInput) e
 	return svc.decideApproval(ctx, input)
 }
 
-// waitingStep reads the run that owns the step and returns the step once it is
-// known to wait for a person in the attempt the caller expects.
-func (svc *Service) waitingStep(ctx context.Context, input executeInput) (daguapi.Node, error) {
-	var (
-		raw any
-		err error
-	)
-	if input.SubDAGRunID == "" {
-		raw, err = svc.api.GetDAGRunDetailsData(ctx, input.Name+"/"+input.DAGRunID)
-	} else {
-		raw, err = svc.api.GetSubDAGRunDetailsData(ctx, input.Name+"/"+input.DAGRunID+"/"+input.SubDAGRunID)
-	}
+// decidedRun reads the run that owns the step of input, and refuses it when it
+// is not at the attempt the caller expects.
+func (svc *Service) decidedRun(ctx context.Context, input executeInput) (daguapi.DAGRunDetails, error) {
+	run, err := svc.readRun(ctx, runAddress{name: input.Name, dagRunID: input.DAGRunID, subRunID: input.SubDAGRunID})
 	if err != nil {
-		return daguapi.Node{}, err
-	}
-	run, err := dagRunDetailsFromResponse(raw)
-	if err != nil {
-		return daguapi.Node{}, err
+		return daguapi.DAGRunDetails{}, err
 	}
 
 	if input.AttemptID != "" {
@@ -99,14 +98,40 @@ func (svc *Service) waitingStep(ctx context.Context, input executeInput) (daguap
 			current = *run.AttemptId
 		}
 		if current != input.AttemptID {
-			return daguapi.Node{}, &executeToolError{
+			return daguapi.DAGRunDetails{}, &executeToolError{
 				Code:    executeErrorConflict,
 				Message: fmt.Sprintf("The DAG-run is at attempt %s, not %s; read the run again before deciding.", current, input.AttemptID),
 				Details: map[string]any{"attemptId": current},
 			}
 		}
 	}
+	return run, nil
+}
 
+// readRun reads the details of the run at addr.
+func (svc *Service) readRun(ctx context.Context, addr runAddress) (daguapi.DAGRunDetails, error) {
+	var (
+		raw any
+		err error
+	)
+	if addr.subRunID == "" {
+		raw, err = svc.apiIn(ctx).GetDAGRunDetailsData(ctx, addr.name+"/"+addr.dagRunID)
+	} else {
+		raw, err = svc.apiIn(ctx).GetSubDAGRunDetailsData(ctx, addr.name+"/"+addr.dagRunID+"/"+addr.subRunID)
+	}
+	if err != nil {
+		return daguapi.DAGRunDetails{}, err
+	}
+	return dagRunDetailsFromResponse(raw)
+}
+
+// waitingStep returns the step of input once it is known to wait for a person
+// in the attempt the caller expects.
+func (svc *Service) waitingStep(ctx context.Context, input executeInput) (daguapi.Node, error) {
+	run, err := svc.decidedRun(ctx, input)
+	if err != nil {
+		return daguapi.Node{}, err
+	}
 	for _, node := range run.Nodes {
 		if node.Step.Name != input.StepName {
 			continue
@@ -144,23 +169,27 @@ func (svc *Service) decideApproval(ctx context.Context, input executeInput) erro
 		}
 		body := &daguapi.ApproveStepRequest{Inputs: inputs}
 		if input.SubDAGRunID == "" {
-			resp, err = svc.api.ApproveDAGRunStep(ctx, daguapi.ApproveDAGRunStepRequestObject{
+			resp, err = svc.apiIn(ctx).ApproveDAGRunStep(ctx, daguapi.ApproveDAGRunStepRequestObject{
 				Name: name, DagRunId: dagRunID, StepName: stepName, Body: body,
+				Params: daguapi.ApproveDAGRunStepParams{ExpectedIteration: input.ExpectedIteration},
 			})
 		} else {
-			resp, err = svc.api.ApproveSubDAGRunStep(ctx, daguapi.ApproveSubDAGRunStepRequestObject{
+			resp, err = svc.apiIn(ctx).ApproveSubDAGRunStep(ctx, daguapi.ApproveSubDAGRunStepRequestObject{
 				Name: name, DagRunId: dagRunID, SubDAGRunId: input.SubDAGRunID, StepName: stepName, Body: body,
+				Params: daguapi.ApproveSubDAGRunStepParams{ExpectedIteration: input.ExpectedIteration},
 			})
 		}
 	case executeActionReject:
 		body := &daguapi.RejectStepRequest{Reason: stringPtr(input.Reason)}
 		if input.SubDAGRunID == "" {
-			resp, err = svc.api.RejectDAGRunStep(ctx, daguapi.RejectDAGRunStepRequestObject{
+			resp, err = svc.apiIn(ctx).RejectDAGRunStep(ctx, daguapi.RejectDAGRunStepRequestObject{
 				Name: name, DagRunId: dagRunID, StepName: stepName, Body: body,
+				Params: daguapi.RejectDAGRunStepParams{ExpectedIteration: input.ExpectedIteration},
 			})
 		} else {
-			resp, err = svc.api.RejectSubDAGRunStep(ctx, daguapi.RejectSubDAGRunStepRequestObject{
+			resp, err = svc.apiIn(ctx).RejectSubDAGRunStep(ctx, daguapi.RejectSubDAGRunStepRequestObject{
 				Name: name, DagRunId: dagRunID, SubDAGRunId: input.SubDAGRunID, StepName: stepName, Body: body,
+				Params: daguapi.RejectSubDAGRunStepParams{ExpectedIteration: input.ExpectedIteration},
 			})
 		}
 	case executeActionPushBack:
@@ -170,12 +199,14 @@ func (svc *Service) decideApproval(ctx context.Context, input executeInput) erro
 		}
 		body := &daguapi.PushBackStepRequest{Inputs: inputs}
 		if input.SubDAGRunID == "" {
-			resp, err = svc.api.PushBackDAGRunStep(ctx, daguapi.PushBackDAGRunStepRequestObject{
+			resp, err = svc.apiIn(ctx).PushBackDAGRunStep(ctx, daguapi.PushBackDAGRunStepRequestObject{
 				Name: name, DagRunId: dagRunID, StepName: stepName, Body: body,
+				Params: daguapi.PushBackDAGRunStepParams{ExpectedIteration: input.ExpectedIteration},
 			})
 		} else {
-			resp, err = svc.api.PushBackSubDAGRunStep(ctx, daguapi.PushBackSubDAGRunStepRequestObject{
+			resp, err = svc.apiIn(ctx).PushBackSubDAGRunStep(ctx, daguapi.PushBackSubDAGRunStepRequestObject{
 				Name: name, DagRunId: dagRunID, SubDAGRunId: input.SubDAGRunID, StepName: stepName, Body: body,
+				Params: daguapi.PushBackSubDAGRunStepParams{ExpectedIteration: input.ExpectedIteration},
 			})
 		}
 	}
@@ -221,12 +252,14 @@ func (svc *Service) decideHumanTask(ctx context.Context, input executeInput, ste
 
 	var resp any
 	if input.Action == executeActionApprove {
-		resp, err = svc.api.CompleteHumanTask(ctx, daguapi.CompleteHumanTaskRequestObject{
+		resp, err = svc.apiIn(ctx).CompleteHumanTask(ctx, daguapi.CompleteHumanTaskRequestObject{
 			Name: input.Name, DagRunId: input.DAGRunID, StepId: stepID, Body: &body,
+			Params: daguapi.CompleteHumanTaskParams{ExpectedIteration: input.ExpectedIteration},
 		})
 	} else {
-		resp, err = svc.api.PushBackHumanTask(ctx, daguapi.PushBackHumanTaskRequestObject{
+		resp, err = svc.apiIn(ctx).PushBackHumanTask(ctx, daguapi.PushBackHumanTaskRequestObject{
 			Name: input.Name, DagRunId: input.DAGRunID, StepId: stepID, Body: &body,
+			Params: daguapi.PushBackHumanTaskParams{ExpectedIteration: input.ExpectedIteration},
 		})
 	}
 	if err != nil {
@@ -248,32 +281,8 @@ func stepDecisionResult(resp any) error {
 		*daguapi.CompleteHumanTask200JSONResponse, daguapi.CompleteHumanTask200JSONResponse,
 		*daguapi.PushBackHumanTask200JSONResponse, daguapi.PushBackHumanTask200JSONResponse:
 		return nil
-	case *daguapi.ApproveDAGRunStep400JSONResponse:
-		return stepDecisionError(http.StatusBadRequest, daguapi.Error(*r))
-	case *daguapi.ApproveDAGRunStep404JSONResponse:
-		return stepDecisionError(http.StatusNotFound, daguapi.Error(*r))
 	case *daguapi.ApproveDAGRunStep503JSONResponse:
 		return stepDecisionError(http.StatusServiceUnavailable, daguapi.Error(*r))
-	case *daguapi.ApproveSubDAGRunStep400JSONResponse:
-		return stepDecisionError(http.StatusBadRequest, daguapi.Error(*r))
-	case *daguapi.ApproveSubDAGRunStep404JSONResponse:
-		return stepDecisionError(http.StatusNotFound, daguapi.Error(*r))
-	case *daguapi.RejectDAGRunStep400JSONResponse:
-		return stepDecisionError(http.StatusBadRequest, daguapi.Error(*r))
-	case *daguapi.RejectDAGRunStep404JSONResponse:
-		return stepDecisionError(http.StatusNotFound, daguapi.Error(*r))
-	case *daguapi.RejectSubDAGRunStep400JSONResponse:
-		return stepDecisionError(http.StatusBadRequest, daguapi.Error(*r))
-	case *daguapi.RejectSubDAGRunStep404JSONResponse:
-		return stepDecisionError(http.StatusNotFound, daguapi.Error(*r))
-	case *daguapi.PushBackDAGRunStep400JSONResponse:
-		return stepDecisionError(http.StatusBadRequest, daguapi.Error(*r))
-	case *daguapi.PushBackDAGRunStep404JSONResponse:
-		return stepDecisionError(http.StatusNotFound, daguapi.Error(*r))
-	case *daguapi.PushBackSubDAGRunStep400JSONResponse:
-		return stepDecisionError(http.StatusBadRequest, daguapi.Error(*r))
-	case *daguapi.PushBackSubDAGRunStep404JSONResponse:
-		return stepDecisionError(http.StatusNotFound, daguapi.Error(*r))
 	case *daguapi.CompleteHumanTask400JSONResponse:
 		return stepDecisionError(http.StatusBadRequest, daguapi.Error(*r))
 	case *daguapi.CompleteHumanTask404JSONResponse:
@@ -299,17 +308,78 @@ func stepDecisionError(status int, body daguapi.Error) error {
 	return &frontendapi.Error{HTTPStatus: status, Code: body.Code, Message: body.Message}
 }
 
-// recordRunStatus adds the run's current status to output. A failed read
-// leaves output unchanged, since the decision itself already succeeded.
-func (svc *Service) recordRunStatus(ctx context.Context, name, dagRunID string, output map[string]any) {
-	raw, err := svc.api.GetDAGRunDetailsData(ctx, name+"/"+dagRunID)
-	if err != nil {
-		return
+// recordActionStatus records the status of the run in which input is followed,
+// as recordRunStatus does, or the worker wait of its sub DAG-run when only that
+// one waits for a worker.
+func (svc *Service) recordActionStatus(ctx context.Context, input executeInput, dagRunID string, output map[string]any) string {
+	if text := svc.recordRunStatus(ctx, input.followedRun(dagRunID), output); text != "" {
+		return text
 	}
-	run, err := dagRunDetailsFromResponse(raw)
-	if err != nil {
-		return
+	return svc.recordSubRunWait(ctx, input, dagRunID, output)
+}
+
+// recordSubRunWait adds the worker that the sub DAG-run of input waits for to
+// output, and returns the text that tells it, when input is followed in the
+// root. A sub DAG-run that resumes alone waits for a worker without its root.
+func (svc *Service) recordSubRunWait(ctx context.Context, input executeInput, dagRunID string, output map[string]any) string {
+	addr := input.followedRun(dagRunID)
+	if addr.subRunID == input.SubDAGRunID {
+		return ""
 	}
+	addr.subRunID = input.SubDAGRunID
+	run, err := svc.readRun(ctx, addr)
+	if err != nil {
+		return ""
+	}
+	return recordWorkerWait("sub DAG-run", run, output)
+}
+
+// recordRunStatus adds the current status of the run at addr, and the worker
+// it waits for, to output, and returns the text that tells the latter. A
+// failed read leaves output unchanged, since the action itself already
+// succeeded.
+func (svc *Service) recordRunStatus(ctx context.Context, addr runAddress, output map[string]any) string {
+	run, err := svc.readRun(ctx, addr)
+	if err != nil {
+		return ""
+	}
+	return recordRun(run, output)
+}
+
+// recordRun adds the status of run, and the worker it waits for, to output,
+// and returns the text that tells the latter, or "" when it waits for none.
+func recordRun(run daguapi.DAGRunDetails, output map[string]any) string {
 	output["status"] = run.Status
 	output["statusLabel"] = run.StatusLabel
+	return recordWorkerWait("run", run, output)
+}
+
+// recordWorkerWait adds the worker that run waits for to output, and returns
+// the text that tells it and calls run by name, or "" when run waits for none.
+func recordWorkerWait(name string, run daguapi.DAGRunDetails, output map[string]any) string {
+	delete(output, "workerWait")
+	wait := workerWait(run)
+	if wait == nil {
+		return ""
+	}
+	output["workerWait"] = *wait
+	worker := "a worker"
+	if wait.WorkerSelector != nil {
+		worker += " with " + ir.FormatWorkerSelector(*wait.WorkerSelector)
+	}
+	return " The " + name + " waits for " + worker + " and resumes once one is up. " + wait.Message
+}
+
+// workerWait returns the condition that tells why no worker can take run, or
+// nil when it does not wait for one.
+func workerWait(run daguapi.DAGRunDetails) *daguapi.DAGRunCondition {
+	if run.Conditions == nil {
+		return nil
+	}
+	for _, condition := range *run.Conditions {
+		if condition.Type == ir.DAGRunConditionWorkerReady && condition.Status == daguapi.DAGRunConditionStatusFalse {
+			return &condition
+		}
+	}
+	return nil
 }

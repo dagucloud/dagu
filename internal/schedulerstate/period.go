@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package schedulerstate
@@ -32,6 +32,10 @@ const (
 	PeriodDown      PeriodReason = "down"      // no scheduler ran
 )
 
+// EndedPeriods returns what PeriodStore.Ended does for a DAG, named by its
+// file name.
+type EndedPeriods func(ctx context.Context, dag string) ([]Period, Dismissal, error)
+
 // PeriodStore records the ended periods in which slots could not run: the
 // scheduler's outages, which hold for every DAG, and each DAG's suspensions,
 // named by its file name. Each list keeps the 100 that ended last within 30
@@ -49,4 +53,8 @@ type PeriodStore interface {
 	// outages, the operator's pauses, and the DAG's suspensions, oldest
 	// first; and the DAG's latest dismissal.
 	Ended(ctx context.Context, dag string) ([]Period, Dismissal, error)
+	// EndedForDAGs is Ended for many DAGs: it reads the scheduler's outages
+	// and the operator's pauses once, and the returned function reads only
+	// what a DAG has of its own.
+	EndedForDAGs(ctx context.Context) (EndedPeriods, error)
 }

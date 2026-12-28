@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connect
@@ -7,7 +7,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 )
 
 // SetClock makes an engine built from cfg read the time from now.

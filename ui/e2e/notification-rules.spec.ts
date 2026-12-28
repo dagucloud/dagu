@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { expect, test } from './helpers/test';
@@ -20,7 +20,7 @@ test('edits notification events and adds a route', async ({
     stack.auth.adminPassword
   );
   const headers = { Authorization: `Bearer ${token}` };
-  const routesURL = '/api/v1/notification-routes/global?remoteNode=local';
+  const routesURL = '/api/v1/notification-routes/namespace?remoteNode=local';
   const originalResponse = await request.get(routesURL, { headers });
   expect(originalResponse.ok()).toBeTruthy();
   const originalRoutes = await originalResponse.json();
@@ -94,7 +94,7 @@ test('edits notification events and adds a route', async ({
     ).toBeChecked();
     await page.getByRole('button', { name: 'Save changes' }).click();
     await expect(
-      page.getByText('Global rules saved', { exact: true })
+      page.getByText('Namespace rules saved', { exact: true })
     ).toBeVisible();
 
     await page.reload();

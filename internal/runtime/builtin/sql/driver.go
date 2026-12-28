@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sql
@@ -34,6 +34,9 @@ type Driver interface {
 
 	// PlaceholderFormat returns the placeholder format for the driver ("$" for PostgreSQL, "?" for SQLite).
 	PlaceholderFormat() string
+
+	// MaxParams returns the most values the database binds in one statement.
+	MaxParams() int
 
 	// BuildInsertQuery generates a multi-row INSERT statement for batch imports.
 	// table: target table name

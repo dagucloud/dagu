@@ -1,0 +1,25 @@
+type: chain
+working_dir: .
+sandbox: { image: mirror.gcr.io/library/alpine:3.22 }
+params:
+  - HOST_FILE: ""
+env:
+  - FROM_DAG: dag-value
+steps:
+  - id: write
+    run: |
+      echo made > made.txt
+      env
+      if [ -e "$HOST_FILE" ]; then echo "host file found"; else echo "host file not found"; fi
+      echo report > "$DAG_RUN_ARTIFACTS_DIR/report.txt"
+      echo "tag=v1" >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: tag
+  - id: read
+    sandbox: false
+    run: |
+      cat "$DAG_RUN_ARTIFACTS_DIR/report.txt"
+      echo "tag=${steps.write.outputs.tag}"
+      echo "host var=$SANDBOX_TEST_HOST_VAR"
+  - id: exit
+    run: exit 3

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package computer
@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/desktop"
-	"github.com/dagucloud/dagu/v2/internal/llm/computeruse"
+	"github.com/dagucloud/dagu/v3/internal/desktop"
+	"github.com/dagucloud/dagu/v3/internal/llm/computeruse"
 )
 
 // PinnedOperation is a device's recording of one operation in the form a
@@ -23,7 +23,7 @@ type PinnedOperation struct {
 	Op int `json:"op"`
 	// Kind is act or extract.
 	Kind string `json:"kind"`
-	// System is the system the recording was made on, windows or macos.
+	// System is the system the recording was made on, windows, macos, or linux.
 	System string `json:"system,omitempty"`
 	// SavedAt is when the run that made the recording ran; it is zero for a
 	// recording that does not say.

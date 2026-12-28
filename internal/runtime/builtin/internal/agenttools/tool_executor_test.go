@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agenttools
@@ -10,11 +10,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/command"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/command"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -182,6 +184,42 @@ func TestExecuteToolCallsRefusesUndeclaredArg(t *testing.T) {
 	}
 }
 
+// A tool DAG's worker selector takes the params of the call, a computed one
+// included, and the child run gets the value that placed it.
+func TestExecuteToolCallsResolvesWorkerSelector(t *testing.T) {
+	t.Parallel()
+	parent, err := spec.LoadYAML(context.Background(), []byte(`
+name: parent
+steps:
+  - run: echo parent
+---
+name: tool
+params:
+  - name: region
+    default: none
+  - name: zone
+    eval: ${params.region}-1
+worker_selector:
+  zone: ${params.zone}
+steps:
+  - run: echo tool
+`))
+	require.NoError(t, err)
+	runs := &childRuns{}
+	ctx := runctx.NewContext(executor.WithSubWorkflowRunner(t.Context(), runs), parent, "run-1", "/tmp/log", runctx.WithRootDAGRun(ir.NewDAGRunRef("parent", "run-1")))
+	registry, err := newRegistryOfDAGs(ctx, []string{"tool"})
+	require.NoError(t, err)
+
+	results := NewToolExecutor(registry, t.TempDir()).ExecuteToolCalls(ctx, []llmpkg.ToolCall{
+		{ID: "call", Function: llmpkg.ToolCallFunction{Name: "tool", Arguments: `{"region":"eu"}`}},
+	})
+	require.Len(t, results, 1)
+	require.Empty(t, results[0].Result.Error)
+	require.Len(t, runs.recorded(), 1)
+	assert.Equal(t, map[string]string{"zone": "eu-1"}, runs.recorded()[0].selector)
+	assert.JSONEq(t, `{"region":"eu","zone":"eu-1"}`, runs.recorded()[0].params)
+}
+
 // Each form of params gives the model a schema. Arguments that follow it are
 // accepted, and the child run reads back every value as the model sent it.
 func TestToolArgsRoundTrip(t *testing.T) {
@@ -213,6 +251,9 @@ func TestToolArgsRoundTrip(t *testing.T) {
 			registry, err := newRegistryOfDAGs(runctx.NewContext(context.Background(), parent, "run-1", "/tmp/log"), []string{"tool"})
 			require.NoError(t, err)
 			schema := registry.ToLLMTools()[0].Function.Parameters["properties"].(map[string]any)
+			if name != "None" {
+				require.NotEmpty(t, schema)
+			}
 
 			for _, value := range values {
 				args := map[string]any{}
@@ -370,4 +411,31 @@ func TestNewToolExecutor(t *testing.T) {
 		assert.Equal(t, "/work/dir", executor.parentWorkDir)
 		assert.NotNil(t, executor.runningDAGs)
 	})
+}
+
+// Integers beyond float64 precision keep every digit at any depth. Other
+// numbers are normalized: 1.50 becomes 1.5.
+func TestToolParamsPreserveLargeIntegers(t *testing.T) {
+	t.Parallel()
+
+	lookup := toolDAG("lookup", "Lookup", "ID", "IDS", "RATE")
+	ctx := catalogContext(t, map[string]*ir.DAG{"lookup": lookup})
+	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{dagEntry("lookup")}})
+	require.NoError(t, err)
+
+	results := NewToolExecutor(registry, t.TempDir()).ExecuteToolCalls(ctx, []llmpkg.ToolCall{
+		{ID: "call", Function: llmpkg.ToolCallFunction{
+			Name:      "lookup",
+			Arguments: `{"ID":1234567890123456789,"IDS":[9007199254740993,1.50],"RATE":1.50}`,
+		}},
+	})
+	require.Len(t, results, 1)
+	assert.Equal(t, `{"ID":"1234567890123456789","IDS":"[9007199254740993,1.5]","RATE":"1.5"}`, results[0].SubRun.Params)
+
+	// A numeric secret is found with every digit, as the child run gets it.
+	bridge := &Bridge{
+		masker:   masking.NewValueMasker([]string{"9007199254740993"}),
+		executor: NewToolExecutor(registry, t.TempDir()),
+	}
+	assert.True(t, bridge.holdsSecret("lookup", []byte(`{"ID":9007199254740993}`)))
 }

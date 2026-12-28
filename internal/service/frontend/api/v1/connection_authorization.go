@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -10,25 +10,18 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect"
+	frontendauth "github.com/dagucloud/dagu/v3/internal/service/frontend/auth"
 )
 
 const localhostHost = "localhost"
-
-// forwardingHeaders, and any header that starts with forwardingPrefix, mark
-// a request that a proxy passed on. Keys are in canonical form.
-var forwardingHeaders = []string{http.CanonicalHeaderKey("Forwarded"), http.CanonicalHeaderKey("X-Real-IP")}
-
-const forwardingPrefix = "X-Forwarded-"
 
 // errConnectionAppMissing reports a connection whose app was deleted while
 // a connection was being created on it.
@@ -42,10 +35,14 @@ var errConnectionAppMissing = &Error{
 // at localhost.
 type localhostOriginKey struct{}
 
+// sameHostKey marks a request at a localhost origin that came from a
+// loopback address, so its sender shares the server's loopback addresses.
+type sameHostKey struct{}
+
 // StartConnectionAuthorization starts a connect, or a reconnect of a
 // connection that has connected before.
 func (a *API) StartConnectionAuthorization(ctx context.Context, request api.StartConnectionAuthorizationRequestObject) (api.StartConnectionAuthorizationResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanManageAudit)
 	if err != nil {
 		return nil, err
 	}
@@ -58,16 +55,19 @@ func (a *API) StartConnectionAuthorization(ctx context.Context, request api.Star
 
 // startAuthorization starts a connect or reconnect of conn.
 func (a *API) startAuthorization(ctx context.Context, conn *connection.Connection, body api.StartConnectionAuthorizationRequest) (api.ConnectionAuthorizationStart, error) {
+	if err := requireSignIn(conn); err != nil {
+		return api.ConnectionAuthorizationStart{}, err
+	}
 	// An empty mode would choose like an omitted one, also when request
 	// validation is off.
 	if body.Mode != nil && *body.Mode == "" {
 		return api.ConnectionAuthorizationStart{}, badConnectionRequest("mode must be omitted or name a redirect mode")
 	}
-	// A client that cannot show a user code, such as the UI, learns where
-	// to sign in instead.
+	// A client that cannot show a user code learns where to sign in
+	// instead.
 	if conn.Grant == connection.GrantDeviceCode && valueOf(body.Mode) != api.ConnectionRedirectModeDeviceCode {
-		return api.ConnectionAuthorizationStart{}, badConnectionRequest(fmt.Sprintf("Connection %q signs in with a code entered on another device, which needs mode device_code. Sign in from the CLI with 'dagu connection reconnect %s%s'",
-			conn.Name, conn.Name, workspaceFlag(conn.Workspace)))
+		return api.ConnectionAuthorizationStart{}, badConnectionRequest(fmt.Sprintf("Connection %q signs in with a code entered on another device, which needs mode device_code. Sign in from the CLI with 'dagu connection reconnect %s --namespace %s'",
+			conn.Name, conn.Name, conn.Namespace))
 	}
 	state, err := storedTokenState(ctx, a.connectionStore, conn)
 	if err != nil {
@@ -81,6 +81,7 @@ func (a *API) startAuthorization(ctx context.Context, conn *connection.Connectio
 		Redirect: connect.RedirectOptions{
 			Mode:        connect.RedirectMode(valueOf(body.Mode)),
 			PublicURL:   a.usablePublicURL(ctx),
+			Localhost:   a.appCallbacks(ctx),
 			LoopbackURI: valueOf(body.LoopbackRedirectUri),
 		},
 		ExpectedAccount: strings.TrimSpace(valueOf(body.ExpectedAccount)),
@@ -111,7 +112,7 @@ func (a *API) startAuthorization(ctx context.Context, conn *connection.Connectio
 // GetConnectionAuthorization returns the status of the session that the
 // handle names.
 func (a *API) GetConnectionAuthorization(ctx context.Context, request api.GetConnectionAuthorizationRequestObject) (api.GetConnectionAuthorizationResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.IsSet)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.IsSet)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +136,7 @@ func (a *API) authorizationStatus(ctx context.Context, conn *connection.Connecti
 // CompleteConnectionAuthorization completes a loopback or paste session
 // from the provider's redirect.
 func (a *API) CompleteConnectionAuthorization(ctx context.Context, request api.CompleteConnectionAuthorizationRequestObject) (api.CompleteConnectionAuthorizationResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanManageAudit)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +168,7 @@ func (a *API) completeAuthorization(ctx context.Context, conn *connection.Connec
 // ConfirmConnectionAuthorization makes the tokens of the starter's session
 // live.
 func (a *API) ConfirmConnectionAuthorization(ctx context.Context, request api.ConfirmConnectionAuthorizationRequestObject) (api.ConfirmConnectionAuthorizationResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanManageAudit)
 	if err != nil {
 		return nil, err
 	}
@@ -184,6 +185,9 @@ func (a *API) confirmAuthorization(ctx context.Context, conn *connection.Connect
 	if body == nil {
 		return api.Connection{}, badConnectionRequest("Request body is required")
 	}
+	if err := requireSignIn(conn); err != nil {
+		return api.Connection{}, err
+	}
 	if err := a.connectEngine.Confirm(ctx, conn, body.Session, connectUser(ctx)); err != nil {
 		return api.Connection{}, connectError(err)
 	}
@@ -194,7 +198,6 @@ func (a *API) confirmAuthorization(ctx context.Context, conn *connection.Connect
 // the account they signed in, and returns conn as the API shows it. The
 // entry is written even when conn cannot be read back.
 func (a *API) auditConfirm(ctx context.Context, conn *connection.Connection) (api.Connection, error) {
-	a.attentionChanged()
 	resp, err := a.connectionResponse(ctx, conn)
 	details := connectionAuditKey(conn)
 	details["account"] = valueOf(resp.Account)
@@ -204,7 +207,7 @@ func (a *API) auditConfirm(ctx context.Context, conn *connection.Connection) (ap
 
 // CancelConnectionAuthorization fails a session that has not ended.
 func (a *API) CancelConnectionAuthorization(ctx context.Context, request api.CancelConnectionAuthorizationRequestObject) (api.CancelConnectionAuthorizationResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanManageAudit)
 	if err != nil {
 		return nil, err
 	}
@@ -217,6 +220,9 @@ func (a *API) CancelConnectionAuthorization(ctx context.Context, request api.Can
 // cancelAuthorization fails conn's session that session names, unless it
 // has ended.
 func (a *API) cancelAuthorization(ctx context.Context, conn *connection.Connection, session string) error {
+	if err := requireSignIn(conn); err != nil {
+		return err
+	}
 	if err := a.connectEngine.Cancel(ctx, conn, session); err != nil {
 		return connectError(err)
 	}
@@ -228,13 +234,48 @@ func (a *API) cancelAuthorization(ctx context.Context, conn *connection.Connecti
 // or tunnel URL, else the origin of a request that reached the server
 // directly at localhost, or empty.
 func (a *API) usablePublicURL(ctx context.Context) string {
-	if a.publicURL != nil {
-		if u := a.publicURL(); u != "" {
-			return u
-		}
+	if u := a.configuredPublicURL(); u != "" {
+		return u
 	}
+	return requestOrigin(ctx)
+}
+
+// configuredPublicURL returns the configured or tunnel URL, or empty.
+func (a *API) configuredPublicURL() string {
+	if a.publicURL == nil {
+		return ""
+	}
+	return a.publicURL()
+}
+
+// requestOrigin returns the origin, with the base path, of a request that
+// reached the server directly at localhost, or empty.
+func requestOrigin(ctx context.Context) string {
 	origin, _ := ctx.Value(localhostOriginKey{}).(string)
 	return origin
+}
+
+// appCallbacks reports whether web apps' recorded callbacks apply to the
+// request in ctx: the server has no configured or tunnel URL, and the
+// request came from this host at a localhost origin. A browser at a
+// published container port comes from a bridge gateway, and the server
+// cannot listen on that browser's host.
+func (a *API) appCallbacks(ctx context.Context) bool {
+	sameHost, _ := ctx.Value(sameHostKey{}).(bool)
+	return sameHost && a.configuredPublicURL() == ""
+}
+
+// localCallback returns the callback that a client of clientType
+// registered now records: for a web client, the one at the localhost
+// origin of the request in ctx, when appCallbacks holds. It is empty
+// otherwise, also for a request over HTTPS, since no callback over HTTPS
+// is served.
+func (a *API) localCallback(ctx context.Context, clientType connection.ClientType) string {
+	origin := requestOrigin(ctx)
+	if clientType != connection.ClientTypeWeb || !a.appCallbacks(ctx) || !strings.HasPrefix(origin, "http://") {
+		return ""
+	}
+	return origin + connect.CallbackPath
 }
 
 // localhostOrigin records the origin, with basePath, of a request that
@@ -249,6 +290,9 @@ func localhostOrigin(basePath string) api.StrictMiddlewareFunc {
 					origin += "/" + basePath
 				}
 				ctx = context.WithValue(ctx, localhostOriginKey{}, origin)
+				if isLoopbackPeer(r.RemoteAddr) {
+					ctx = context.WithValue(ctx, sameHostKey{}, true)
+				}
 			}
 			return next(ctx, w, r, request)
 		}
@@ -266,7 +310,7 @@ func localOrigin(r *http.Request) string {
 		return ""
 	}
 	for key := range r.Header {
-		if strings.HasPrefix(key, forwardingPrefix) || slices.Contains(forwardingHeaders, key) {
+		if frontendauth.IsForwardingHeader(key) {
 			return ""
 		}
 	}
@@ -284,6 +328,14 @@ func localOrigin(r *http.Request) string {
 		}
 	}
 	return origin
+}
+
+// isLoopbackPeer reports whether remoteAddr, a request's peer, is a
+// loopback address.
+func isLoopbackPeer(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	ip := net.ParseIP(host)
+	return err == nil && ip != nil && ip.IsLoopback()
 }
 
 // isLocalhost reports whether host is localhost or a loopback address,
@@ -378,7 +430,8 @@ func connectError(err error) error {
 		errors.Is(err, connect.ErrConsentFailed):
 		status, code = http.StatusBadRequest, api.ErrorCodeBadRequest
 	case errors.Is(err, connect.ErrSessionEnded), errors.Is(err, connect.ErrAwaitingConsent),
-		errors.Is(err, connect.ErrCallbackRefused), errors.Is(err, broker.ErrReconnectRequired):
+		errors.Is(err, connect.ErrCallbackRefused), errors.Is(err, broker.ErrReconnectRequired),
+		errors.Is(err, connect.ErrStaticChanged):
 		status = http.StatusConflict
 	case errors.Is(err, broker.ErrRefreshFailed), errors.Is(err, connect.ErrFetchFailed), errors.Is(err, connect.ErrDiscoveryFailed):
 		status, code = http.StatusBadGateway, api.ErrorCodeBadGateway
@@ -386,15 +439,6 @@ func connectError(err error) error {
 		return err
 	}
 	return &Error{HTTPStatus: status, Code: code, Message: err.Error()}
-}
-
-// workspaceFlag returns the CLI's --workspace flag for ws, or "" for the
-// connections of DAGs without a workspace label, the CLI's default.
-func workspaceFlag(ws string) string {
-	if ws == secretpkg.GlobalWorkspace {
-		return ""
-	}
-	return " --workspace " + ws
 }
 
 // connectUser names the caller as the starter of a session.
@@ -412,7 +456,7 @@ func connectUser(ctx context.Context) string {
 // connectionAuditKey returns the audit details that name conn.
 func connectionAuditKey(conn *connection.Connection) map[string]any {
 	return map[string]any{
-		"workspace": connectionWorkspaceToAPI(conn.Workspace),
+		"namespace": conn.Namespace,
 		"name":      conn.Name,
 		"id":        conn.ID,
 	}

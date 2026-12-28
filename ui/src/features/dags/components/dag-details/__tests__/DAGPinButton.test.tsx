@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -19,7 +19,7 @@ vi.mock('@/hooks/api', () => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => mocks.canWrite,
+  useCanWrite: () => mocks.canWrite,
 }));
 
 vi.mock('@/components/ui/error-modal', () => ({
@@ -37,7 +37,6 @@ function renderButton(pinned: boolean, onChanged = vi.fn()) {
         fileName="etl"
         name="etl"
         pinned={pinned}
-        workspace=""
         onChanged={onChanged}
       />
     </RemoteNodeProvider>

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package generic_test
@@ -21,13 +21,16 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect/generic"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/test/nettest"
+	"github.com/dagucloud/dagu/v3/internal/test/oauth2test"
 )
 
 const (
@@ -103,6 +106,66 @@ func TestConnect(t *testing.T) {
 			exchange := f.server.Requests()[0]
 			assert.Equal(t, "authorization_code", exchange.GrantType)
 			assert.Equal(t, !tt.disablePKCE, exchange.Verifier != "")
+		})
+	}
+}
+
+// An authorization URL carries the app's authorization parameters. One on
+// accounts.google.com also asks for offline access and consent, so Google
+// returns a refresh token on every connect, unless the app sets its own
+// value; another server gets nothing beyond what the app sets. A name in
+// the authorization URL's own query keeps that value and is sent once.
+func TestAuthorizationParams(t *testing.T) {
+	t.Parallel()
+	const googleAuthorize = "https://accounts.google.com/o/oauth2/v2/auth"
+	tests := []struct {
+		name      string
+		authorize string
+		params    map[string]string
+		want      map[string]string
+	}{
+		{name: "OtherServer", want: map[string]string{"access_type": "", "prompt": ""}},
+		{
+			name:   "AppParams",
+			params: map[string]string{"audience": "https://api.example.com", "prompt": "login"},
+			want:   map[string]string{"audience": "https://api.example.com", "prompt": "login", "access_type": ""},
+		},
+		{name: "Google", authorize: googleAuthorize, want: map[string]string{"access_type": "offline", "prompt": "consent"}},
+		{
+			name: "GoogleAppWins", authorize: googleAuthorize,
+			params: map[string]string{"prompt": "select_account", "hd": "example.com"},
+			want:   map[string]string{"access_type": "offline", "prompt": "select_account", "hd": "example.com"},
+		},
+		{
+			name: "AuthorizeURLQueryWins", authorize: googleAuthorize + "?access_type=online&prompt=none",
+			params: map[string]string{"prompt": "login"},
+			want:   map[string]string{"access_type": "online", "prompt": "none"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, oauth2test.Options{})
+			conn := f.connection(t, connection.GrantAuthorizationCode, func(app *connection.App) {
+				app.Endpoints.Authorize = cmp.Or(tt.authorize, app.Endpoints.Authorize)
+				app.AuthorizationParams = tt.params
+			})
+
+			auth, err := f.engine.Start(t.Context(), conn, paste)
+
+			require.NoError(t, err)
+			u, err := url.Parse(auth.URL)
+			require.NoError(t, err)
+			// Each parameter is sent once, or not at all for an empty want.
+			for key, want := range tt.want {
+				var values []string
+				if want != "" {
+					values = []string{want}
+				}
+				assert.Equal(t, values, u.Query()[key], key)
+			}
+			assert.Equal(t, clientID, u.Query().Get("client_id"))
+			assert.Equal(t, "read write", u.Query().Get("scope"))
 		})
 	}
 }
@@ -238,9 +301,7 @@ func TestDeviceTokenTransient(t *testing.T) {
 			return srv.URL
 		}},
 		{name: "Refused", wantTransient: true, server: func(*testing.T) string {
-			srv := httptest.NewServer(answer(http.StatusOK))
-			srv.Close()
-			return srv.URL
+			return "http://" + nettest.RefusedAddr
 		}},
 		{name: "NoAccessToken", wantErr: "no access token", server: func(t *testing.T) string {
 			srv := httptest.NewServer(answer(http.StatusOK))
@@ -643,7 +704,7 @@ func TestImport(t *testing.T) {
 			require.ErrorIs(t, err, connect.ErrTokenHeld, name)
 		}
 		assert.NotContains(t, err.Error(), refreshToken)
-		_, err = f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: name})
+		_, err = f.store.Get(t.Context(), connection.Key{Namespace: "ops", Name: name})
 		require.ErrorIs(t, err, connection.ErrNotFound, name)
 	}
 }
@@ -689,7 +750,7 @@ func TestImportSameName(t *testing.T) {
 func (f *fixture) importAs(t *testing.T, app, name, refreshToken string) (*connect.ImportResult, error) {
 	t.Helper()
 	conn := &connection.Connection{
-		Workspace: "ops", Name: name, Provider: connection.ProviderOAuth2, App: app,
+		Namespace: "ops", Name: name, Provider: connection.ProviderOAuth2, App: app,
 		Grant: connection.GrantAuthorizationCode, Scopes: []string{"read", "write"}, BoundHosts: []string{"api.example.com"},
 	}
 	precheck := func(ctx context.Context) error {
@@ -716,12 +777,15 @@ type fixture struct {
 }
 
 // newFixture returns an engine with the generic provider and a server
-// with opts' auth style, ID claims, and lifetime. Each connection gets a
-// desktop app on that server, changed by appOpts.
+// with opts' auth style, ID claims, and lifetime. Each connection is in
+// namespace ops and gets a desktop app on that server, changed by appOpts.
 func newFixture(t *testing.T, opts oauth2test.Options, appOpts ...func(*connection.App)) *fixture {
 	t.Helper()
 	opts.ClientID, opts.ClientSecret = clientID, clientSecret
-	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	dataDir := t.TempDir()
+	_, err := namespaceregistry.New(dataDir).Create(t.Context(), namespace.CreateInput{Name: "ops"})
+	require.NoError(t, err)
+	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}})
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	enc, err := stores.Encryptor()
@@ -764,7 +828,7 @@ func (f *fixture) connection(t *testing.T, grant connection.Grant, appOpts ...fu
 	created, err := f.store.CreateApp(t.Context(), app)
 	require.NoError(t, err)
 	conn, err := f.store.Create(t.Context(), &connection.Connection{
-		Workspace: "ops", Name: "work-" + string(rune('a'+f.created)), Provider: connection.ProviderOAuth2,
+		Namespace: "ops", Name: "work-" + string(rune('a'+f.created)), Provider: connection.ProviderOAuth2,
 		App: created.ID, Grant: grant, Scopes: []string{"read", "write"}, BoundHosts: []string{"api.example.com"},
 	})
 	require.NoError(t, err)

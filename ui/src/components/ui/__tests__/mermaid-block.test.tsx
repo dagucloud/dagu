@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen, waitFor } from '@testing-library/react';
@@ -66,7 +66,7 @@ describe('MermaidBlock', () => {
     const call = await nextRender(0);
     expect(call.code).toBe('graph TD; A-->B;');
     expect(mermaidMock.initialize).toHaveBeenCalledWith(
-      expect.objectContaining({ startOnLoad: false, securityLevel: 'loose' })
+      expect.objectContaining({ startOnLoad: false, securityLevel: 'strict' })
     );
 
     call.resolve({ svg: '<svg data-testid="diagram"></svg>' });

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package archive
@@ -14,11 +14,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/workpath"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	runtimepkg "github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/workpath"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 const (
@@ -134,22 +134,27 @@ func (e *executorImpl) SetStderr(out io.Writer) {
 	e.stderr = out
 }
 
-func (e *executorImpl) Run(_ context.Context) error {
-	e.mu.Lock()
-	ctx := e.ctx
-	e.mu.Unlock()
+func (e *executorImpl) Run(ctx context.Context) error {
+	defer e.cancel()
 
-	var err error
+	// Kill and the context passed to newExecutor also cancel the run. A Kill
+	// before Run does no work.
+	err := e.ctx.Err()
+	if err == nil {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		defer context.AfterFunc(e.ctx, cancel)()
 
-	switch e.operation {
-	case opExtract:
-		err = e.runExtract(ctx)
-	case opCreate:
-		err = e.runCreate(ctx)
-	case opList:
-		err = e.runList(ctx)
-	default:
-		err = fmt.Errorf("%w: unknown operation %q", ErrConfig, e.operation)
+		switch e.operation {
+		case opExtract:
+			err = e.runExtract(ctx)
+		case opCreate:
+			err = e.runCreate(ctx)
+		case opList:
+			err = e.runList(ctx)
+		default:
+			err = fmt.Errorf("%w: unknown operation %q", ErrConfig, e.operation)
+		}
 	}
 
 	e.mu.Lock()
@@ -164,12 +169,7 @@ func (e *executorImpl) Run(_ context.Context) error {
 }
 
 func (e *executorImpl) Kill(_ os.Signal) error {
-	e.mu.Lock()
-	cancel := e.cancel
-	e.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
+	e.cancel()
 	return nil
 }
 
@@ -181,6 +181,8 @@ func (e *executorImpl) ExitCode() int {
 
 func (e *executorImpl) exitCodeFor(err error) int {
 	switch {
+	case errors.Is(err, context.Canceled):
+		return 14
 	case errors.Is(err, ErrConfig):
 		return 2
 	case errors.Is(err, ErrSourceNotFound):
@@ -205,8 +207,6 @@ func (e *executorImpl) exitCodeFor(err error) int {
 		return 12
 	case errors.Is(err, ErrPassword):
 		return 13
-	case errors.Is(err, context.Canceled):
-		return 14
 	default:
 		return 1
 	}
@@ -249,23 +249,34 @@ func (e *executorImpl) secureJoin(base, rel string) (string, error) {
 	return target, nil
 }
 
-func sanitizeArchivePath(name string, strip int, preserve bool) string {
-	clean := filepath.ToSlash(name)
-	clean = strings.TrimPrefix(clean, "./")
-	if clean == "" || clean == "." {
-		return ""
+// sanitizeArchivePath returns the cleaned entry name for filtering and
+// the relative path to write after stripping or flattening.
+func sanitizeArchivePath(name string, strip int, preserve bool) (entry, dest string, err error) {
+	// An absolute name extracts beneath the destination, as tar extracts it.
+	rel := strings.TrimLeft(filepath.ToSlash(name), "/")
+	if rel == "" {
+		return "", "", nil
+	}
+	// A name that climbs out through ".." fails before path options apply,
+	// since stripping or flattening would turn it into a local path.
+	if !filepath.IsLocal(rel) {
+		return "", "", fmt.Errorf("%w: target %q escapes destination", ErrCorrupted, name)
+	}
+	clean := filepath.ToSlash(filepath.Clean(rel))
+	if clean == "." {
+		return "", "", nil
 	}
 	parts := strings.Split(clean, "/")
 	if strip > 0 {
 		if strip >= len(parts) {
-			return ""
+			return clean, "", nil
 		}
 		parts = parts[strip:]
 	}
 	if !preserve {
-		return filepath.Base(strings.Join(parts, "/"))
+		return clean, filepath.Base(strings.Join(parts, "/")), nil
 	}
-	return filepath.Join(parts...)
+	return clean, filepath.Join(parts...), nil
 }
 
 // matchesFilters returns true if path matches include/exclude sets.

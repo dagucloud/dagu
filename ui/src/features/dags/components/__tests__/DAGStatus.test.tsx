@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -81,7 +81,7 @@ vi.mock('@/hooks/api', () => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanExecuteForWorkspace: () => true,
+  useCanExecute: () => true,
 }));
 
 vi.mock('@/contexts/ConfigContext', () => ({
@@ -146,13 +146,13 @@ vi.mock('../dag-execution', () => ({
     step?: components['schemas']['Step'];
     onSubmit: (
       step: components['schemas']['Step'],
-      status: NodeStatus
+      update: components['schemas']['UpdateStepStatusRequest']
     ) => void | Promise<void>;
   }) =>
     visible && step ? (
       <button
         type="button"
-        onClick={() => void onSubmit(step, NodeStatus.Failed)}
+        onClick={() => void onSubmit(step, { status: NodeStatus.Failed })}
       >
         Mark failed
       </button>
@@ -373,6 +373,18 @@ describe('DAGStatus', () => {
     expect(screen.getByRole('button', { name: 'Retry resume' })).toBeVisible();
     rerender(dagStatusView({ ...pendingRun }, 'local', true));
     expect(screen.getByText('Approval saved; resume failed.')).toBeVisible();
+    rerender(
+      dagStatusView(
+        {
+          ...pendingRun,
+          status: Status.Queued,
+          approvalResumePending: true,
+        },
+        'local',
+        true
+      )
+    );
+    expect(screen.getByRole('button', { name: 'Retry resume' })).toBeVisible();
     rerender(
       dagStatusView(
         {
@@ -713,7 +725,7 @@ describe('DAGStatus', () => {
         expect.objectContaining({
           isOpen: true,
           stepName: 'body',
-          stream: Stream.stdout,
+          stream: undefined,
           foreach: { stepName: 'step', item: '0' },
         })
       );

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec022_mcp_change_tool_test
@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/mcptest"
+	"github.com/dagucloud/dagu/v3/conformance/mcptest"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 )
@@ -41,7 +41,8 @@ func TestChangeToolIdentityAndInputSchema(t *testing.T) {
 
 	properties, ok := schema["properties"].(map[string]any)
 	require.True(t, ok)
-	for _, field := range []string{"mode", "type", "name", "spec", "newName", "profile", "workspace", "path", "content", "newPath"} {
+	// Namespaces are always on, so Wiki changes name a namespace, not a workspace.
+	for _, field := range []string{"mode", "type", "name", "spec", "newName", "profile", "namespace", "path", "content", "newPath"} {
 		property, ok := properties[field].(map[string]any)
 		require.True(t, ok)
 		require.Equal(t, "string", property["type"])
@@ -56,6 +57,7 @@ func TestChangeToolIdentityAndInputSchema(t *testing.T) {
 	require.ElementsMatch(t, []any{
 		"upsert_dag", "rename_dag", "delete_dag", "set_dag_profile", "clear_dag_profile",
 		"upsert_wiki_page", "rename_wiki_page", "delete_wiki_page",
+		"upsert_skill", "delete_skill", "upsert_skill_file", "delete_skill_file",
 	}, requireArray(t, typeSchema, "enum"))
 }
 

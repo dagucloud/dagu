@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -112,7 +112,7 @@ vi.mock('../../data/useWorkspacePermissions', () => ({
 // The human task card checks execute permission through the auth context.
 vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/contexts/AuthContext')>()),
-  useCanExecuteForWorkspace: () => true,
+  useCanExecute: () => true,
 }));
 vi.mock('../../dock/DockContext', () => ({
   useDock: () => ({ openStep: dock.openStep }),
@@ -194,7 +194,13 @@ function runValue(d: Details | null): WorkspaceRunValue {
     overlay: {} as RunOverlay,
     nodeByStep: nodesByStep(d),
     handlers: [],
-    waiting: { approvals: 0, humanTasks: 0, agent: 0, firstWaitingStep: null },
+    waiting: {
+      approvals: 0,
+      humanTasks: 0,
+      chats: 0,
+      agent: 0,
+      firstWaitingStep: null,
+    },
     failedStep: null,
     select: vi.fn(),
     applyNodeStatus: vi.fn(),
@@ -223,7 +229,6 @@ function renderView(
             value={{
               fileName: 'example.yaml',
               dagData: { dag: { name: 'example' } } as DAGPageData,
-              workspaceName: null,
               remoteNode: 'edge',
               run: runValue(d),
               refresh: vi.fn(),
@@ -284,7 +289,6 @@ beforeEach(() => {
     canWrite: true,
     canRunDags: true,
     canExecute: true,
-    canExecuteForWorkspace: true,
     isAdmin: false,
     canManageProfiles: false,
     canManageWebhooks: false,
@@ -651,7 +655,7 @@ describe('StepRunView facts', () => {
     const stderr = screen.getByRole('link', { name: 'View stderr' });
     expect(stdout).toHaveAttribute(
       'href',
-      '/dags/example.yaml/log?remoteNode=edge&dagRunId=run-1&dagRunName=example&step=build'
+      '/dags/example.yaml/log?remoteNode=edge&dagRunId=run-1&dagRunName=example&step=build&stream=stdout'
     );
     expect(stderr).toHaveAttribute(
       'href',
@@ -710,10 +714,13 @@ describe('StepRunView facts', () => {
       facts({ step: 'build' })
     );
 
-    expect(screen.getByRole('button', { name: 'Retry step' })).toHaveAttribute(
-      'title',
-      'Retry unavailable while the DAG run is running.'
-    );
+    const retry = screen.getByRole('button', { name: 'Retry step' });
+    expect(retry).toBeDisabled();
+    expect(
+      screen.getByText(
+        'Only a failed step can be retried while its run is running.'
+      )
+    ).toBeVisible();
     expect(
       screen.queryByRole('button', { name: 'Change status' })
     ).not.toBeInTheDocument();
@@ -800,7 +807,6 @@ describe('StepRunView facts', () => {
 
     expect(dock.openStep).toHaveBeenCalledWith({
       step: 'each',
-      stream: 'stdout',
       foreach: { item: '1', bodyStep: 'body' },
     });
     expect(screen.queryByTestId('step-log-mount')).not.toBeInTheDocument();

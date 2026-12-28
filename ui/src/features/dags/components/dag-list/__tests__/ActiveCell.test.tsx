@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen, waitFor } from '@testing-library/react';
@@ -20,6 +20,8 @@ type ServiceDAG = components['schemas']['ServiceDAG'];
 const mocks = vi.hoisted(() => ({
   canManageWebhooks: true,
   runDags: true,
+  // Whether the user may run DAGs in the namespace.
+  canExecute: true,
   webhooks: [] as Array<{ dagName: string; enabled: boolean }>,
   post: vi.fn(),
   mutate: vi.fn(),
@@ -36,6 +38,8 @@ vi.mock('@/hooks/api', () => ({
 }));
 vi.mock('@/contexts/AuthContext', () => ({
   useCanManageWebhooks: () => mocks.canManageWebhooks,
+  // It checks runDags as the app's hook does.
+  useCanExecute: () => mocks.runDags && mocks.canExecute,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ tz: 'UTC', permissions: { runDags: mocks.runDags } }),
@@ -74,6 +78,7 @@ const cron = [{ kind: ScheduleKind.cron, expression: '0 * * * *' }];
 beforeEach(() => {
   mocks.canManageWebhooks = true;
   mocks.runDags = true;
+  mocks.canExecute = true;
   mocks.webhooks = [];
   mocks.post.mockReset().mockResolvedValue({ error: undefined });
   mocks.mutate.mockReset();
@@ -217,6 +222,33 @@ describe('GroupScheduleCell', () => {
     );
     expect(mocks.post).toHaveBeenCalledTimes(2);
     expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  // Suspending takes the operator role in the namespace, so the switch is
+  // read-only for a user who may not run its workflows.
+  it('is read-only unless the user may run the workflows', () => {
+    mocks.canExecute = false;
+    const member = (fileName: string) =>
+      ({
+        ...dagFile(cron),
+        fileName,
+        dag: { name: fileName, schedule: cron },
+      }) as unknown as DAGFile;
+    const { rerender } = render(
+      <GroupScheduleCell name="nightly" members={[member('a'), member('b')]} />,
+      { wrapper: Providers }
+    );
+    expect(
+      screen.getByRole('switch', { name: 'Schedules of group nightly' })
+    ).toBeDisabled();
+
+    mocks.canExecute = true;
+    rerender(
+      <GroupScheduleCell name="nightly" members={[member('a'), member('b')]} />
+    );
+    expect(
+      screen.getByRole('switch', { name: 'Schedules of group nightly' })
+    ).toBeEnabled();
   });
 
   // A service DAG has a schedule switch on its row without a schedule.

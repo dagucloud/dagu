@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, render, screen, waitFor, within } from '@testing-library/react';
@@ -22,6 +22,10 @@ import {
   type components,
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import {
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
 import ConnectionsPage from '..';
 import ConnectionPage from '../ConnectionPage';
 
@@ -35,10 +39,6 @@ const mocks = vi.hoisted(() => ({
   routes: {} as Record<string, Handler>,
   events: [] as string[],
   role: 'manager',
-  // The user's workspace grants; undefined gives the role in every one.
-  workspaceAccess: undefined as
-    | { all: boolean; grants: { workspace: string; role: string }[] }
-    | undefined,
 }));
 
 /** A handler's answer that the client reports as an API error. */
@@ -92,10 +92,9 @@ vi.mock('@/hooks/api', async () => {
   };
 });
 vi.mock('@/contexts/AuthContext', () => ({
-  useAuth: () => ({
-    user: { role: mocks.role, workspaceAccess: mocks.workspaceAccess },
-  }),
+  useAuth: () => ({ user: { role: mocks.role } }),
   useIsAdmin: () => mocks.role === 'admin',
+  useCanWrite: () => true,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ authMode: 'builtin' }),
@@ -104,7 +103,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
 function connection(overrides: Partial<Connection> = {}): Connection {
   return {
     name: 'work',
-    workspace: 'ops',
+    namespace: 'ops',
     provider: ConnectionProviderName.google,
     app: 'app-1',
     grant: ConnectionGrant.authorization_code,
@@ -124,7 +123,15 @@ function connection(overrides: Partial<Connection> = {}): Connection {
   };
 }
 
-function renderAt(path: string) {
+function renderAt(path: string, namespaces?: NamespaceContextValue) {
+  const routes = (
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/connections" element={<ConnectionsPage />} />
+        <Route path="/connections/:name" element={<ConnectionPage />} />
+      </Routes>
+    </MemoryRouter>
+  );
   return render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <AppBarContext.Provider
@@ -132,16 +139,16 @@ function renderAt(path: string) {
           {
             setTitle: vi.fn(),
             selectedRemoteNode: 'local',
-            workspaces: [{ id: 'w1', name: 'ops' }],
           } as never
         }
       >
-        <MemoryRouter initialEntries={[path]}>
-          <Routes>
-            <Route path="/connections" element={<ConnectionsPage />} />
-            <Route path="/connections/:name" element={<ConnectionPage />} />
-          </Routes>
-        </MemoryRouter>
+        {namespaces ? (
+          <NamespaceContext.Provider value={namespaces}>
+            {routes}
+          </NamespaceContext.Provider>
+        ) : (
+          routes
+        )}
       </AppBarContext.Provider>
     </SWRConfig>
   );
@@ -152,7 +159,6 @@ beforeEach(() => {
   mocks.routes = {};
   mocks.events = [];
   mocks.role = UserRole.manager;
-  mocks.workspaceAccess = undefined;
 });
 
 afterEach(() => {
@@ -221,7 +227,7 @@ function cancelled(): unknown[] {
 }
 
 async function openDialog(user: ReturnType<typeof userEvent.setup>) {
-  renderAt('/connections/work?workspace=ops');
+  renderAt('/connections/work');
   await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
   const dialog = await screen.findByRole('dialog');
   await within(dialog).findByText(CALLBACK_URI);
@@ -229,7 +235,7 @@ async function openDialog(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('ConnectionsPage', () => {
-  it('lists the workspace connections', async () => {
+  it('lists the connections', async () => {
     mocks.routes['GET /connections'] = () => ({
       connections: [
         connection(),
@@ -241,10 +247,10 @@ describe('ConnectionsPage', () => {
       ],
     });
 
-    renderAt('/connections?workspace=ops');
+    renderAt('/connections');
 
     const link = await screen.findByRole('link', { name: 'work' });
-    expect(link).toHaveAttribute('href', '/connections/work?workspace=ops');
+    expect(link).toHaveAttribute('href', '/connections/work');
     const row = link.closest('tr')!;
     expect(within(row).getByText('Google Workspace')).toBeVisible();
     expect(within(row).getByText('ops@example.com')).toBeVisible();
@@ -276,7 +282,7 @@ describe('ConnectionsPage', () => {
       ],
     });
 
-    renderAt('/connections?workspace=ops');
+    renderAt('/connections');
 
     const row = async (name: string) =>
       (await screen.findByRole('link', { name })).closest('tr')!;
@@ -291,6 +297,63 @@ describe('ConnectionsPage', () => {
     ).toHaveClass('text-warning');
     expect(within(await row('broken')).queryByText(/Sign-in/)).toBeNull();
     expect(within(await row('lasting')).queryByText(/Sign-in/)).toBeNull();
+  });
+});
+
+/** The selected namespace, default, with the user's role in it. */
+function inNamespace(role: UserRole): NamespaceContextValue {
+  return {
+    namespaces: [{ name: 'default', role }],
+    loaded: true,
+    error: null,
+    namespace: 'default',
+    selectNamespace: vi.fn(),
+    refresh: vi.fn(),
+  } as unknown as NamespaceContextValue;
+}
+
+/** The user a manager of the selected namespace. */
+const NAMESPACES_ON = inNamespace(UserRole.manager);
+
+// The page's namespace owns its connections. The client adds the selected
+// namespace to each request, so the pages name no other scope.
+describe('Connections in a namespace', () => {
+  it('lists the namespace connections', async () => {
+    const queries: unknown[] = [];
+    mocks.routes['GET /connections'] = ({ params }) => {
+      queries.push((params as { query: unknown }).query);
+      return { connections: [connection({ namespace: 'default' })] };
+    };
+
+    renderAt('/connections', NAMESPACES_ON);
+
+    expect(await screen.findByRole('link', { name: 'work' })).toBeVisible();
+    expect(queries).toEqual([{ remoteNode: 'local' }]);
+
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'New connection' }));
+    expect(
+      await screen.findByText('The connection belongs to namespace default.')
+    ).toBeVisible();
+  });
+
+  it('opens a namespace connection', async () => {
+    const queries: unknown[] = [];
+    mocks.routes['GET /connections/{name}'] = ({ params }) => {
+      queries.push((params as { query: unknown }).query);
+      return connection({ namespace: 'default' });
+    };
+    mocks.routes['GET /connections/{name}/tools'] = () => ({ servers: [] });
+
+    renderAt('/connections/work', NAMESPACES_ON);
+
+    expect(await screen.findByText('ops@example.com')).toBeVisible();
+    expect(queries[0]).toEqual({ remoteNode: 'local' });
+    // The details name the namespace.
+    expect(screen.getByText('Namespace').nextElementSibling).toHaveTextContent(
+      'default'
+    );
   });
 });
 
@@ -310,7 +373,7 @@ describe('ConnectionPage', () => {
         ],
       });
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
 
     expect(
       await screen.findByText(
@@ -323,6 +386,38 @@ describe('ConnectionPage', () => {
     ).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
+  });
+
+  // A model key and a static mcp token are the connection's own
+  // credential, which neither a sign-in nor a token fetch replaces.
+  it.each([
+    [
+      'a model key',
+      {
+        provider: ConnectionProviderName.model,
+        grant: ConnectionGrant.api_key,
+        status: ConnectionStatus.needs_reconnect,
+      },
+    ],
+    [
+      'a static mcp token',
+      {
+        provider: ConnectionProviderName.mcp,
+        grant: ConnectionGrant.static,
+        host: 'mcp.example.com',
+        status: ConnectionStatus.pending,
+      },
+    ],
+  ])('offers no connect to a connection with %s', async (_, overrides) => {
+    mocks.routes['GET /connections/{name}'] = () =>
+      connection({ app: '', services: [], account: undefined, ...overrides });
+
+    renderAt('/connections/work');
+
+    expect(await screen.findByRole('button', { name: 'Remove' })).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: /^(Connect|Reconnect)$/ })
+    ).toBeNull();
   });
 
   // A paste session on a desktop client: the popup opens before the start
@@ -381,7 +476,7 @@ describe('ConnectionPage', () => {
       return connection();
     };
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByText(redirectUri)).toBeVisible();
@@ -425,6 +520,39 @@ describe('ConnectionPage', () => {
 
   // The poll runs only while a server callback session waits, and ends
   // once the session reaches confirm.
+  // Before sign-in, a web app on this host without a public URL shows the
+  // localhost callback it recorded, where the server redirects, not the
+  // callback at this page's origin.
+  it('shows the recorded localhost callback to register', async () => {
+    const recorded = 'http://localhost:8080/oauth/callback';
+    const here = 'http://localhost:8081/oauth/callback';
+    serverCallbackRoutes();
+    mocks.routes['GET /connection-providers'] = () => ({
+      appCallbacks: true,
+      redirects: [
+        {
+          mode: ConnectionRedirectMode.server_callback,
+          clientType: OAuthClientType.web,
+          redirectUri: here,
+        },
+      ],
+      providers: [],
+    });
+    mocks.routes['GET /oauth-apps/{appId}'] = () => ({
+      id: 'app-1',
+      clientId: 'web.apps.googleusercontent.com',
+      clientType: OAuthClientType.web,
+      callbackUri: recorded,
+    });
+    const user = userEvent.setup();
+    renderAt('/connections/work');
+    await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
+    const dialog = await screen.findByRole('dialog');
+
+    expect(await within(dialog).findByText(recorded)).toBeVisible();
+    expect(within(dialog).queryByText(here)).toBeNull();
+  });
+
   it('polls a server callback session until confirm', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -631,7 +759,7 @@ describe('ConnectionPage', () => {
   });
 
   // Done offers the starter DAGs, which become DAGs of the connection's
-  // workspace.
+  // namespace.
   it('creates a DAG from a starter once connected', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -689,7 +817,6 @@ describe('ConnectionPage', () => {
 
     await waitFor(() => expect(created?.name).toBe('ops-call'));
     expect(created?.spec).toContain('connection: work');
-    expect(created?.spec).toContain('workspace=ops');
   });
 
   it('links to sign-in when the popup is blocked', async () => {
@@ -711,6 +838,161 @@ describe('ConnectionPage', () => {
     expect(
       within(dialog).getByRole('link', { name: 'Open sign-in page' })
     ).toHaveAttribute('href', AUTHORIZATION_URL);
+  });
+});
+
+describe('Device code sign-in', () => {
+  const VERIFICATION_URI = 'https://auth.example.com/device';
+
+  // The start requests' bodies.
+  let starts: unknown[] = [];
+
+  /** Routes for a reconnect of a device_code connection on a public client. */
+  function deviceCodeRoutes(start: Handler = () => deviceCodeStart()) {
+    starts = [];
+    mocks.routes['GET /connections/{name}'] = () =>
+      connection({
+        provider: ConnectionProviderName.oauth2,
+        grant: ConnectionGrant.device_code,
+        services: [],
+      });
+    mocks.routes['GET /connections/{name}/tools'] = () => ({ servers: [] });
+    // Paste needs a desktop client, so no offer fits a public one.
+    mocks.routes['GET /connection-providers'] = () => ({
+      redirects: [
+        {
+          mode: ConnectionRedirectMode.paste,
+          clientType: OAuthClientType.desktop,
+          redirectUri: 'http://127.0.0.1:1/oauth/callback',
+        },
+      ],
+      providers: [],
+    });
+    mocks.routes['GET /oauth-apps/{appId}'] = () => ({
+      id: 'app-1',
+      clientId: 'cli',
+      clientType: OAuthClientType.public,
+      endpoints: { deviceUrl: 'https://auth.example.com/device/code' },
+    });
+    mocks.routes['POST /connections/{name}/authorization'] = (init) => {
+      starts.push(init.body);
+      return start(init);
+    };
+    mocks.routes['DELETE /connections/{name}/authorization'] = (init) => {
+      deletes.push(init);
+      return undefined;
+    };
+  }
+
+  function deviceCodeStart() {
+    return {
+      session: 's1',
+      authorizationUrl: `${VERIFICATION_URI}?user_code=WDJB-MJHT`,
+      mode: ConnectionRedirectMode.device_code,
+      redirectUri: '',
+      clientId: 'cli',
+      expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      userCode: 'WDJB-MJHT',
+      verificationUri: VERIFICATION_URI,
+    };
+  }
+
+  async function startSignIn(user: ReturnType<typeof userEvent.setup>) {
+    renderAt('/connections/work');
+    await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'Get a sign-in code' })
+    );
+    return dialog;
+  }
+
+  // The server polls the provider; the dialog shows the code without a
+  // popup and reads the session until it reaches confirm.
+  it('shows the code and polls until confirm', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const open = vi.spyOn(window, 'open');
+    deviceCodeRoutes();
+    const phases = [
+      { phase: ConnectionAuthorizationPhase.waiting },
+      {
+        phase: ConnectionAuthorizationPhase.confirm,
+        account: 'ops@example.com',
+      },
+    ];
+    let polls = 0;
+    mocks.routes['GET /connections/{name}/authorization'] = () =>
+      phases[Math.min(polls++, phases.length - 1)];
+
+    const dialog = await startSignIn(user);
+
+    expect(await within(dialog).findByText('WDJB-MJHT')).toBeVisible();
+    expect(within(dialog).getByText(VERIFICATION_URI)).toBeVisible();
+    expect(
+      within(dialog).getByRole('link', { name: 'Open sign-in page' })
+    ).toHaveAttribute('href', `${VERIFICATION_URI}?user_code=WDJB-MJHT`);
+    expect(open).not.toHaveBeenCalled();
+    expect(starts).toEqual([{ mode: ConnectionRedirectMode.device_code }]);
+
+    await act(() => vi.advanceTimersByTimeAsync(4000));
+    expect(
+      await within(dialog).findByRole('button', { name: 'Confirm account' })
+    ).toBeVisible();
+  });
+
+  it('explains a denied sign-in', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    deviceCodeRoutes();
+    mocks.routes['GET /connections/{name}/authorization'] = () => ({
+      phase: ConnectionAuthorizationPhase.failed,
+      reason: 'access_denied: The user said no',
+    });
+
+    const dialog = await startSignIn(user);
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'The sign-in was denied.'
+    );
+    expect(
+      within(dialog).getByRole('button', { name: 'Try again' })
+    ).toBeVisible();
+  });
+
+  it('explains an expired code', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    deviceCodeRoutes();
+    mocks.routes['GET /connections/{name}/authorization'] = () => ({
+      phase: ConnectionAuthorizationPhase.failed,
+      reason: 'expired_token',
+    });
+
+    const dialog = await startSignIn(user);
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'The code expired before anyone entered it. Try again for a new code.'
+    );
+  });
+
+  it('explains a full server', async () => {
+    const user = userEvent.setup();
+    deviceCodeRoutes(
+      () =>
+        new ApiFailure(429, {
+          code: ErrorCode.rate_limited,
+          message: 'too many device code sessions are waiting',
+        })
+    );
+
+    const dialog = await startSignIn(user);
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Too many sign-ins with a code are waiting on this server.'
+    );
   });
 });
 
@@ -747,7 +1029,7 @@ describe('OAuth2 connection page', () => {
     const user = userEvent.setup();
     oauth2Routes(ConnectionGrant.authorization_code);
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     expect(await screen.findByText('Example')).toBeVisible();
     await user.click(
       screen.getByRole('button', { name: 'Edit scopes and hosts' })
@@ -782,7 +1064,7 @@ describe('OAuth2 connection page', () => {
     oauth2Routes(ConnectionGrant.client_credentials);
     mocks.routes['POST /connections/{name}/token'] = () => connection();
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
 
     await waitFor(() =>
@@ -794,13 +1076,13 @@ describe('OAuth2 connection page', () => {
     ).toBeNull();
   });
 
-  // Reading apps needs developer or above, or manager in some workspace,
+  // Reading apps needs developer or above, or manager in some namespace,
   // so a viewer sees the app's ID without asking for it.
   it('shows a viewer the app ID', async () => {
     mocks.role = UserRole.viewer;
     oauth2Routes(ConnectionGrant.authorization_code);
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
 
     expect(await screen.findByText('app-1')).toBeVisible();
     expect(mocks.events).not.toContain('GET /oauth-apps/{appId}');
@@ -814,7 +1096,7 @@ describe('OAuth2 connection page', () => {
       'urn:example:read,write',
     ]);
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(
       await screen.findByRole('button', { name: 'Edit scopes and hosts' })
     );
@@ -840,7 +1122,7 @@ describe('OAuth2 connection page', () => {
     mocks.role = UserRole.admin;
     oauth2Routes(ConnectionGrant.client_credentials);
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(
       await screen.findByRole('button', { name: 'Edit scopes and hosts' })
     );
@@ -890,7 +1172,7 @@ describe('MCP connection page', () => {
   it('shows the server URL and client kind', async () => {
     mcpRoutes(mcpConnection({ grantedScopes: ['read', 'offline_access'] }));
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
 
     expect(await screen.findByText(MCP_URL)).toBeVisible();
     expect(
@@ -946,7 +1228,7 @@ describe('MCP connection page', () => {
     user: ReturnType<typeof userEvent.setup>,
     button: string
   ) {
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(await screen.findByRole('button', { name: button }));
     const dialog = await screen.findByRole('dialog');
     await user.click(
@@ -1050,7 +1332,7 @@ describe('MCP connection page', () => {
 
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(
-      await screen.findByText('No connections in this workspace.')
+      await screen.findByText('No connections in this namespace.')
     ).toBeVisible();
   });
 
@@ -1141,7 +1423,7 @@ describe('Tools panel', () => {
     user: ReturnType<typeof userEvent.setup>,
     name: string
   ) {
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(await screen.findByRole('button', { name }));
   }
 
@@ -1209,7 +1491,7 @@ describe('Tools panel', () => {
       expect.objectContaining({
         params: {
           path: { name: 'work', call: 'c1' },
-          query: { workspace: 'ops', remoteNode: 'local' },
+          query: { remoteNode: 'local' },
         },
         body: { action: 'accept', content: { remember: true } },
       }),
@@ -1341,22 +1623,20 @@ describe('Tools panel', () => {
     expect(await screen.findByText('The call has ended.')).toBeVisible();
   });
 
-  // The role that counts is the one in the connection's workspace, ops.
+  // The role that counts is the one in the page's namespace; while requests
+  // name no namespace, the server-wide role.
   it.each([
-    { role: UserRole.viewer, grant: undefined, tryIt: false },
-    { role: UserRole.admin, grant: UserRole.viewer, tryIt: false },
-    { role: UserRole.viewer, grant: UserRole.developer, tryIt: true },
+    { role: UserRole.viewer, namespaceRole: undefined, tryIt: false },
+    { role: UserRole.admin, namespaceRole: UserRole.viewer, tryIt: false },
+    { role: UserRole.viewer, namespaceRole: UserRole.developer, tryIt: true },
   ])(
-    'offers Try it only to a developer of the workspace: $role, ops $grant',
-    async ({ role, grant, tryIt }) => {
+    'offers Try it only to a developer of the namespace: $role, $namespaceRole',
+    async ({ role, namespaceRole, tryIt }) => {
       mocks.role = role;
-      if (grant) {
-        mocks.workspaceAccess = {
-          all: false,
-          grants: [{ workspace: 'ops', role: grant }],
-        };
-      }
-      renderAt('/connections/work?workspace=ops');
+      renderAt(
+        '/connections/work',
+        namespaceRole ? inNamespace(namespaceRole) : undefined
+      );
       expect(await screen.findByText('Connected')).toBeVisible();
 
       if (!tryIt) {

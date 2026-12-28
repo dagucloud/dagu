@@ -1,26 +1,27 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"runtime"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/project"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/healthcheck"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -72,7 +73,7 @@ func SetupCoordinator(t *testing.T, opts ...HelperOption) *Coordinator {
 	if options.WithStatusPersistence {
 		cfg.DAGRunRepository = helper.DAGRunRepository
 	}
-	paths, err := file.ProjectStorePaths(helper.Config, project.DefaultName)
+	paths, err := file.NamespaceStorePaths(helper.Config, namespace.DefaultName)
 	require.NoError(t, err)
 	if options.WithLogPersistence {
 		cfg.LogDir = paths.LogDir
@@ -104,12 +105,16 @@ func SetupCoordinator(t *testing.T, opts ...HelperOption) *Coordinator {
 	require.NoError(t, err)
 	cfg.ConnectionTokens = tokens
 	cfg.ConnectionsEnabled = helper.Config.ConnectionsEnabled
+	cfg.IdentitySigner = serverStores.IdentitySigner(helper.DAGRunRepository)
 	cfg.WorkerNodeStore, err = store.NewWorkerNodeStore(helper.Backend.Collection(persis.CollectionWorkerNodes), helper.WorkerHeartbeatStore)
 	require.NoError(t, err)
 	cfg.DispatchTaskStore = helper.DispatchTaskStore
 	cfg.WorkerHeartbeatStore = helper.WorkerHeartbeatStore
 	cfg.DAGRunLeaseStore = helper.DAGRunLeaseStore
 	cfg.ActiveDistributedRunStore = helper.ActiveDistributedRunStore
+	// A coordinator serves every namespace, as the command's does; this one
+	// has no namespace other than the default.
+	cfg.Namespaces = defaultNamespaceOnly{}
 
 	coord := &Coordinator{
 		Helper:        helper,
@@ -279,9 +284,10 @@ func (c *Coordinator) Handler() *coordinator.Handler {
 	return c.handler
 }
 
-// LogDir returns the log directory path for verifying log persistence
+// LogDir returns the log directory path for verifying log persistence: the
+// default namespace's, where the coordinator writes the logs of its runs.
 func (c *Coordinator) LogDir() string {
-	return c.Config.Paths.LogDir
+	return c.NamespacePaths.LogDir
 }
 
 // WithCoordinatorConfig creates a coordinator configuration option
@@ -321,3 +327,13 @@ func waitForCoordinatorStart(t *testing.T, addr string) {
 
 	t.Fatalf("coordinator failed to start within %v", maxRetries*retryDelay)
 }
+
+// defaultNamespaceOnly is the namespace source of a coordinator whose registry
+// holds no namespace other than the default one.
+type defaultNamespaceOnly struct{}
+
+func (defaultNamespaceOnly) Stores(context.Context, dispatch.NamespaceScope) (*coordinator.NamespaceStores, error) {
+	return nil, errors.New("no namespace other than the default one is registered")
+}
+
+func (defaultNamespaceOnly) Namespaces() []dispatch.NamespaceScope { return nil }

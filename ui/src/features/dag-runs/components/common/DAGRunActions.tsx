@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
@@ -30,7 +30,7 @@ import { Ban, CircleStop, RotateCcw, X } from 'lucide-react';
 import { RETRY_DISABLED_REASON } from '@/features/dags/lib/stepStatusGate';
 import React from 'react';
 import { components, NodeStatus, Status } from '../../../../api/v1/schema';
-import { useConfig } from '../../../../contexts/ConfigContext';
+import { useCanExecute } from '../../../../contexts/AuthContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import { useClient } from '../../../../hooks/api';
 import ConfirmModal from '@/components/ui/confirm-dialog';
@@ -102,8 +102,9 @@ type Props = {
    */
   onEditRetry?: () => void;
   /**
-   * The restart policy of the workflow and its latest run. A service workflow
-   * with an active latest run has one run at a time: Retry is not shown.
+   * The workflow and its latest run. A disabled workflow keeps Retry
+   * disabled. A service workflow with an active latest run has one run at a
+   * time: Retry is not shown.
    * Retry is not shown either while the scheduler restarts the workflow by
    * itself (`serviceDAG`). With `serviceDAG`, the Stop tooltip says when a
    * policy restarts the run.
@@ -134,7 +135,9 @@ function DAGRunActions({
 }: Props) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
-  const config = useConfig();
+  // Stop, Retry, Reject, and Dequeue take the operator role where the run
+  // belongs.
+  const canExecute = useCanExecute();
   const { showError } = useErrorModal();
   const { showToast } = useSimpleToast();
   const [isStopModal, setIsStopModal] = React.useState(false);
@@ -221,9 +224,15 @@ function DAGRunActions({
     };
   }, [client, dagRun?.dagRunId, isRetryModal, name, remoteNode]);
 
-  const { isWaiting, waitingApprovalNodes } = getManualActionState(dagRun);
-  const waitingApprovalStepName = waitingApprovalNodes[0]?.step.name;
-  const hasWaitingApprovals = Boolean(waitingApprovalStepName);
+  const { isWaiting, takesDecisions, waitingApprovalNodes } =
+    getManualActionState(dagRun);
+  const waitingApproval = waitingApprovalNodes[0];
+  const hasWaitingApprovals = Boolean(waitingApproval);
+  // The reject dialog goes away with its approval and must not open by itself
+  // for the next one.
+  React.useEffect(() => {
+    if (!hasWaitingApprovals) setIsRejectModal(false);
+  }, [hasWaitingApprovals]);
   const terminateDetails = getDAGRunTerminateActionDetails(dagRun, {
     isRootLevel,
     copy: {
@@ -274,9 +283,13 @@ function DAGRunActions({
     dagRun?.status !== Status.Queued &&
     !isWaiting &&
     dagRun?.dagRunId !== '';
+  // A workflow that sets disabled: true gets no new run, so no run of it is
+  // retried.
+  const dagDisabled = service?.dag.disabled === true;
   // A finished run that refuses retries keeps a disabled Retry, even where
   // unavailable actions are hidden, so the reason stays readable.
-  const showRetryDisabledReason = retryEligible && !!dagRun?.retryDisabled;
+  const showRetryDisabledReason =
+    retryEligible && (!!dagRun?.retryDisabled || dagDisabled);
   // An eligible Retry shows, enabled or with the reason it is disabled. A
   // service that has an active run or starts the next one by itself has none.
   const showsRetry =
@@ -287,12 +300,12 @@ function DAGRunActions({
   // Determine which buttons should be enabled based on current status and root level
   const buttonState = {
     terminate: terminateAction !== 'none',
-    reject: isRootLevel && isWaiting && hasWaitingApprovals,
-    retry: retryEligible && !dagRun?.retryDisabled,
+    reject: isRootLevel && takesDecisions && hasWaitingApprovals,
+    retry: retryEligible && !dagRun?.retryDisabled && !dagDisabled,
     dequeue: isRootLevel && dagRun?.status === Status.Queued,
   };
 
-  if (!dagRun || !config.permissions.runDags) {
+  if (!dagRun || !canExecute) {
     return <></>;
   }
 
@@ -311,7 +324,7 @@ function DAGRunActions({
         className={`flex items-center ${displayMode === 'full' ? 'space-x-2' : 'space-x-1'}`}
       >
         {/* Reject Button */}
-        {isWaiting &&
+        {takesDecisions &&
           hasWaitingApprovals &&
           !(hideUnavailable && !buttonState.reject) && (
             <Tooltip>
@@ -401,7 +414,11 @@ function DAGRunActions({
             </TooltipTrigger>
             <TooltipContent>
               <p>
-                {dagRun?.retryDisabled ? (
+                {dagDisabled ? (
+                  <I18nText
+                    text={'This DAG is disabled, so it gets no new run.'}
+                  />
+                ) : dagRun?.retryDisabled ? (
                   <I18nText text={RETRY_DISABLED_REASON} />
                 ) : isRootLevel ? (
                   <I18nText text={'Retry this run'} />
@@ -825,13 +842,14 @@ function DAGRunActions({
           </ConfirmModal>
         </I18nProps>
 
-        {waitingApprovalStepName && (
+        {waitingApproval && (
           <RejectDAGRunDialog
             open={isRejectModal}
             onOpenChange={setIsRejectModal}
             dagName={name}
             dagRunId={dagRun.dagRunId}
-            stepName={waitingApprovalStepName}
+            stepName={waitingApproval.step.name}
+            iteration={waitingApproval.approvalIteration ?? 0}
             onSettled={reloadData}
           />
         )}

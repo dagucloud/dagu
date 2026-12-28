@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -6,21 +6,20 @@ package api
 import (
 	"context"
 	"fmt"
-	"maps"
 	"net/http"
 	"sort"
 	"strings"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/runtime/transform"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 type editRetryOptions struct {
@@ -34,6 +33,7 @@ type editRetryPlan struct {
 	sourceAttempt   dagrun.Attempt
 	sourceDAGRunID  string
 	sourceStatus    *ir.DAGRunStatus
+	sourceDAG       *ir.DAG
 	editedDAG       *ir.DAG
 	targetWorkspace string
 	newDAGRunID     string
@@ -113,6 +113,9 @@ func (a *API) EditRetryDAGRun(ctx context.Context, request api.EditRetryDAGRunRe
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err
 	}
+	if err := a.requireAdmission(); err != nil {
+		return nil, err
+	}
 
 	opts, err := editRetryOptionsFromBody(request.Body)
 	if err != nil {
@@ -149,7 +152,7 @@ func (a *API) EditRetryDAGRun(ctx context.Context, request api.EditRetryDAGRunRe
 	if err := a.ensureDAGRunIDUnique(ctx, plan.editedDAG, plan.newDAGRunID); err != nil {
 		return nil, err
 	}
-	if err := a.checkServiceRunOfDefinition(ctx, plan.editedDAG, plan.newDAGRunID); err != nil {
+	if err := a.checkNewRunAfter(ctx, plan.editedDAG, plan.sourceDAG, plan.newDAGRunID); err != nil {
 		return nil, err
 	}
 
@@ -170,6 +173,9 @@ func (a *API) EditRetryDAGRun(ctx context.Context, request api.EditRetryDAGRunRe
 
 func (a *API) authorizeEditRetryPlan(ctx context.Context, plan *editRetryPlan) error {
 	if err := a.requireEditRetryPermissions(ctx, plan); err != nil {
+		return err
+	}
+	if err := a.requireExternalRetryName(ctx, plan.sourceStatus.Name, plan.editedDAG.Name); err != nil {
 		return err
 	}
 	if err := queue.CheckRetryable(plan.sourceStatus); err != nil {
@@ -352,6 +358,7 @@ func (a *API) buildEditRetryPlan(
 		sourceAttempt:   attempt,
 		sourceDAGRunID:  sourceDAGRunID,
 		sourceStatus:    status,
+		sourceDAG:       sourceDAG,
 		editedDAG:       editedDAG,
 		targetWorkspace: dagWorkspaceName(editedDAG),
 		newDAGRunID:     opts.newDAGRunID,
@@ -387,6 +394,7 @@ func (a *API) loadEditedRetryDAG(
 
 	resolved, err := spec.ResolveRuntimeParams(ctx, dag, params, spec.ResolveRuntimeParamsOptions{
 		BaseConfig: a.config.Paths.BaseConfig,
+		DAGsDir:    a.config.Paths.DAGsDir,
 	})
 	if err != nil {
 		return nil, []string{err.Error()}, nil
@@ -550,15 +558,6 @@ func (a *API) launchEditRetryDAGRun(ctx context.Context, plan *editRetryPlan) (q
 		targetNodes: plan.sourceStatus.TargetNodes,
 		nodeList:    plan.sourceStatus.NodeList,
 	})
-}
-
-func cloneStringMap(src map[string]string) map[string]string {
-	if len(src) == 0 {
-		return nil
-	}
-	dst := make(map[string]string, len(src))
-	maps.Copy(dst, src)
-	return dst
 }
 
 func editRetryPreviewSteps(dag *ir.DAG) []api.Step {

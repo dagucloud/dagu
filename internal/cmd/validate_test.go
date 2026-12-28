@@ -1,19 +1,21 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -107,6 +109,20 @@ steps:
 `)
 
 		assert.Equal(t, "WARN   "+dagFile+`: Step "1": command is deprecated. Use run.`+"\n", validStderr(t, th, dagFile))
+	})
+
+	t.Run("LegacySyntaxOfLocalDAGWarnsOnce", func(t *testing.T) {
+		dagFile := th.CreateDAGFile(t, "legacy_syntax_local.yaml", `
+steps:
+  - run: echo ok
+---
+name: child
+steps:
+  - id: fetch
+    command: echo legacy
+`)
+
+		assert.Equal(t, "WARN   "+dagFile+`: Step "fetch" of DAG "child": command is deprecated. Use run.`+"\n", validStderr(t, th, dagFile))
 	})
 
 	t.Run("ValueReferenceNotices", func(t *testing.T) {
@@ -595,7 +611,7 @@ func TestValidateCalledChildDAGs(t *testing.T) {
 
 	th := test.SetupCommand(t)
 
-	dir := t.TempDir()
+	dir := namespaceSubdir(t, th)
 	parent := filepath.Join(dir, "parent.yaml")
 	child := filepath.Join(dir, "etl", "daily.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(child), 0o750))
@@ -635,7 +651,7 @@ func TestValidateChildOfLocalDAG(t *testing.T) {
 
 	th := test.SetupCommand(t)
 
-	dir := t.TempDir()
+	dir := namespaceSubdir(t, th)
 	child := filepath.Join(dir, "etl", "daily.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(child), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "parent.yaml"), []byte(
@@ -802,6 +818,17 @@ func assertContainsAll(t *testing.T, text string, parts ...string) {
 	}
 }
 
+// namespaceSubdir returns a new directory in the default namespace's DAG
+// directory. A child DAG resolves only among the files of its caller's
+// namespace and the library, so a caller and its child lie there.
+func namespaceSubdir(t *testing.T, th test.Command) string {
+	t.Helper()
+
+	dir := filepath.Join(th.Config.Paths.DAGsDir, "pipelines")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	return dir
+}
+
 // runValidateCommand runs dagu validate with args and returns its stderr.
 func runValidateCommand(t *testing.T, th test.Command, args ...string) (string, error) {
 	t.Helper()
@@ -811,4 +838,108 @@ func runValidateCommand(t *testing.T, th test.Command, args ...string) (string, 
 	command.SetErr(&stderr)
 	err := th.RunCommandWithError(t, command, test.CmdTest{Args: append([]string{"validate"}, args...)})
 	return stderr.String(), err
+}
+
+// A path in paths.a2a_dir validates publishing files against the whole
+// publishing set, exits 1 for an invalid one, and never runs a DAG.
+func TestValidatePublishing(t *testing.T) {
+	t.Parallel()
+
+	th := test.SetupCommand(t)
+	agents := filepath.Join(th.Config.Paths.DAGsDir, "a2a")
+	th.CreateDAGFile(t, "incident.yaml", "params:\n  - PROMPT: hi\nsteps:\n  - run: echo ${PROMPT}\n")
+	th.CreateDAGFile(t, "other.yaml", "steps:\n  - run: echo ok\n")
+	require.NoError(t, os.MkdirAll(agents, 0o750))
+	put := func(name, content string) string {
+		path := filepath.Join(agents, name)
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
+	}
+	good := put("incident-diagnostics.yaml", "dag: incident\ntags: [ops]\ntext_param: PROMPT\n")
+
+	t.Run("ValidFileAndDirectory", func(t *testing.T) {
+		assert.Empty(t, validStderr(t, th, good))
+		assert.Empty(t, validStderr(t, th, agents))
+		retired := put("retired.yaml", "dag: other\nretired: true\n")
+		defer func() { require.NoError(t, fileutil.Remove(retired)) }()
+		assert.NotContains(t, validStderr(t, th, agents), "ERROR")
+	})
+
+	for name, tc := range map[string]struct{ file, content, want string }{
+		"UnknownField":     {"unknown.yaml", "dag: other\nextra: 1\n", `unknown field "extra"`},
+		"MissingDAGField":  {"nodag.yaml", "name: x\n", "dag is required"},
+		"MissingDAG":       {"gone.yaml", "dag: nonexistent\n", `dag "nonexistent"`},
+		"UndeclaredParam":  {"param.yaml", "dag: other\ntext_param: PROMPT\n", `text_param "PROMPT" is not a parameter`},
+		"LongID":           {strings.Repeat("a", 65) + ".yaml", "dag: other\n", "at most 64 characters"},
+		"InvalidID":        {"bad id.yaml", "dag: other\n", "must match"},
+		"WrongExtension":   {"x.yml", "dag: other\n", "must end in .yaml"},
+		"DuplicateDAG":     {"dup.yaml", "dag: incident\nretired: true\n", "published by more than one file"},
+		"InvalidType":      {"type.yaml", "dag: other\nretired: maybe\n", ""},
+		"MultipleDocument": {"docs.yaml", "dag: other\n---\ndag: other\n", "one YAML document"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := put(tc.file, tc.content)
+			defer func() { require.NoError(t, fileutil.Remove(path)) }()
+			for _, arg := range []string{path, agents} {
+				stderr, err := runValidateCommand(t, th, arg)
+				require.Error(t, err)
+				var exit interface{ ExitStatus() int }
+				assert.False(t, errors.As(err, &exit), "an invalid file exits 1, not 2")
+				assert.Contains(t, stderr, "ERROR  "+path+": ")
+				assert.Contains(t, stderr, tc.want)
+			}
+		})
+	}
+
+	t.Run("MixedWithDAGs", func(t *testing.T) {
+		dag := th.CreateDAGFile(t, "mixed.yaml", "steps:\n  - run: echo ok\n")
+		stderr := validStderr(t, th, dag, good)
+		assert.Contains(t, stderr, "DAGs: 2 valid")
+	})
+
+	t.Run("DirectoryThenItsFileIsReportedOnce", func(t *testing.T) {
+		bad := put("a-first.yaml", "dag: nonexistent\n")
+		defer func() { require.NoError(t, fileutil.Remove(bad)) }()
+		stderr, err := runValidateCommand(t, th, agents, bad)
+		require.Error(t, err)
+		assert.Equal(t, 1, strings.Count(stderr, "ERROR  "+bad+": "))
+		assert.Contains(t, stderr, "DAGs: 1 valid, 1 invalid")
+	})
+
+	t.Run("MissingPathIsNotAPublishingFile", func(t *testing.T) {
+		_, err := runValidateCommand(t, th, filepath.Join(agents, "missing.yaml"))
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "publishing file")
+	})
+
+	t.Run("DanglingLinkIsAnInvalidPublishingFile", func(t *testing.T) {
+		link := filepath.Join(agents, "dangling.yaml")
+		if err := os.Symlink(filepath.Join(agents, "nowhere"), link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		defer func() { require.NoError(t, fileutil.Remove(link)) }()
+		stderr, err := runValidateCommand(t, th, link)
+		require.Error(t, err)
+		var exit interface{ ExitStatus() int }
+		assert.False(t, errors.As(err, &exit), "an invalid file exits 1, not 2")
+		assert.Contains(t, stderr, "ERROR  "+link+": ")
+	})
+
+	t.Run("BadPublishingArgumentExitsBeforeValidatingDAGs", func(t *testing.T) {
+		notes := put("notes.txt", "not a publishing file")
+		defer func() { require.NoError(t, fileutil.Remove(notes)) }()
+		invalid := th.CreateDAGFile(t, "invalid-first.yaml", "steps: []\n")
+		stderr, err := runValidateCommand(t, th, invalid, notes)
+		var exit interface{ ExitStatus() int }
+		require.ErrorAs(t, err, &exit)
+		assert.Equal(t, 2, exit.ExitStatus())
+		assert.Empty(t, stderr, "no file is validated or reported")
+	})
+
+	t.Run("EmptyDirectory", func(t *testing.T) {
+		require.NoError(t, fileutil.Remove(good))
+		defer put("incident-diagnostics.yaml", "dag: incident\n")
+		_, err := runValidateCommand(t, th, agents)
+		require.ErrorContains(t, err, "has no publishing file")
+	})
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package auth
@@ -8,9 +8,10 @@ import (
 	"net"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
+
+	"github.com/dagucloud/dagu/v3/internal/auth"
 )
 
 const (
@@ -23,10 +24,23 @@ const (
 	loginMaxTrackedIPs = 1000
 )
 
+// LoginLimit bounds the failed sign-ins of a client. A client that has
+// Attempts failed sign-ins within Window is refused until it has fewer, and
+// for Block after the failure that brought it to Attempts.
+type LoginLimit struct {
+	Attempts int
+	Window   time.Duration
+	Block    time.Duration
+}
+
+// serverLoginLimit is the limit of every client that no other limit covers.
+var serverLoginLimit = LoginLimit{Attempts: loginMaxAttempts, Window: loginWindow}
+
 // loginRateLimiter tracks failed login attempts per IP using a sliding window
 // counter with atomic reserve-confirm-release semantics.
 //
-//   - failures: confirmed failed attempts within the window.
+//   - clients: confirmed failed attempts within the window, and the block of
+//     a client that reached the limit.
 //   - pending: in-flight requests that have passed the pre-check but whose
 //     outcome is not yet known. Pending slots count toward the limit so that
 //     a burst of concurrent bad-password requests cannot all slip through the
@@ -38,75 +52,92 @@ const (
 // No background goroutine is used, making instances safe to create in tests.
 type loginRateLimiter struct {
 	mu            sync.Mutex
-	failures      map[string][]time.Time
+	limit         LoginLimit
+	clients       map[string]*loginClient
 	pending       map[string]int
-	maxAttempts   int
 	maxTrackedIPs int
-	window        time.Duration
 	callCount     int
 }
 
-func newLoginRateLimiter() *loginRateLimiter {
+// loginClient is what the limiter keeps of a client that failed to sign in.
+type loginClient struct {
+	failures []time.Time // confirmed failures, oldest first
+	blockEnd time.Time   // when its block ends; zero without one
+}
+
+// expired reports whether c no longer limits its client at now: its last
+// failure is at or before cutoff and its block has ended.
+func (c *loginClient) expired(now, cutoff time.Time) bool {
+	lastValid := len(c.failures) > 0 && c.failures[len(c.failures)-1].After(cutoff)
+	return !lastValid && !now.Before(c.blockEnd)
+}
+
+func newLoginRateLimiter(limit LoginLimit) *loginRateLimiter {
 	return &loginRateLimiter{
-		failures:      make(map[string][]time.Time),
+		limit:         limit,
+		clients:       make(map[string]*loginClient),
 		pending:       make(map[string]int),
-		maxAttempts:   loginMaxAttempts,
 		maxTrackedIPs: loginMaxTrackedIPs,
-		window:        loginWindow,
 	}
 }
 
 // reserve atomically checks the per-IP limit and reserves a pending slot.
-// If the combined count of confirmed failures + in-flight requests equals or
-// exceeds maxAttempts, it returns (false, retryAfter); otherwise it
-// increments pending[ip] and returns (true, 0).
+// If the IP is blocked, or the combined count of confirmed failures +
+// in-flight requests equals or exceeds the limit's attempts, it returns
+// (false, retryAfter); otherwise it increments pending[ip] and returns
+// (true, 0).
 func (l *loginRateLimiter) reserve(ip string) (bool, time.Duration) {
 	now := time.Now()
-	cutoff := now.Add(-l.window)
+	cutoff := now.Add(-l.limit.Window)
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	// Prune stale confirmed failures for this IP.
-	prev := l.failures[ip]
-	valid := prev[:0]
-	for _, t := range prev {
-		if t.After(cutoff) {
-			valid = append(valid, t)
+	var valid []time.Time
+	var blockEnd time.Time
+	if c := l.clients[ip]; c != nil {
+		kept := c.failures[:0]
+		for _, t := range c.failures {
+			if t.After(cutoff) {
+				kept = append(kept, t)
+			}
 		}
-	}
-	if len(valid) == 0 {
-		delete(l.failures, ip)
-	} else {
-		l.failures[ip] = valid
+		c.failures = kept
+		if c.expired(now, cutoff) {
+			delete(l.clients, ip)
+		} else {
+			valid, blockEnd = c.failures, c.blockEnd
+		}
 	}
 
 	// Periodic eviction of fully-expired keys to bound map size.
 	l.callCount++
 	if l.callCount&0xFF == 0 {
-		for k, v := range l.failures {
-			if len(v) > 0 && !v[len(v)-1].After(cutoff) {
-				delete(l.failures, k)
+		for k, c := range l.clients {
+			if c.expired(now, cutoff) {
+				delete(l.clients, k)
 			}
 		}
 	}
 
 	total := len(valid) + l.pending[ip]
-	if total >= l.maxAttempts {
-		var retryAfter time.Duration
-		if len(valid) > 0 {
-			retryAfter = max(valid[0].Add(l.window).Sub(now), 0)
-		}
-		return false, retryAfter
+	if total < l.limit.Attempts && !now.Before(blockEnd) {
+		l.pending[ip]++
+		return true, 0
 	}
-
-	l.pending[ip]++
-	return true, 0
+	retryAfter := max(blockEnd.Sub(now), 0)
+	if total >= l.limit.Attempts && len(valid) > 0 {
+		retryAfter = max(retryAfter, valid[0].Add(l.limit.Window).Sub(now))
+	}
+	return false, retryAfter
 }
 
-// confirmFailure converts a pending slot into a confirmed failure.
+// confirmFailure converts a pending slot into a confirmed failure, and
+// blocks the IP when the failure brings it to the limit's attempts.
 // Called when the downstream handler returns HTTP 401.
 func (l *loginRateLimiter) confirmFailure(ip string) {
+	now := time.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.pending[ip] > 0 {
@@ -115,15 +146,33 @@ func (l *loginRateLimiter) confirmFailure(ip string) {
 			delete(l.pending, ip)
 		}
 	}
-	// Enforce the IP cap: if this is a new IP and the map is full, evict one
-	// random entry to bound memory growth under many distinct source addresses.
-	if _, exists := l.failures[ip]; !exists && l.maxTrackedIPs > 0 && len(l.failures) >= l.maxTrackedIPs {
-		for k := range l.failures {
-			delete(l.failures, k)
-			break
+	c := l.clients[ip]
+	if c == nil {
+		// Enforce the IP cap: if the map is full, evict one random entry to
+		// bound memory growth under many distinct source addresses.
+		if l.maxTrackedIPs > 0 && len(l.clients) >= l.maxTrackedIPs {
+			for k := range l.clients {
+				delete(l.clients, k)
+				break
+			}
+		}
+		c = &loginClient{}
+		l.clients[ip] = c
+	}
+	c.failures = append(c.failures, now)
+	if l.limit.Block <= 0 {
+		return
+	}
+	cutoff := now.Add(-l.limit.Window)
+	recent := 0
+	for _, t := range c.failures {
+		if t.After(cutoff) {
+			recent++
 		}
 	}
-	l.failures[ip] = append(l.failures[ip], time.Now())
+	if recent >= l.limit.Attempts {
+		c.blockEnd = now.Add(l.limit.Block)
+	}
 }
 
 // releaseSlot removes a pending slot without recording a failure.
@@ -149,101 +198,77 @@ func (l *loginRateLimiter) releaseSlot(ip string) {
 // before forwarding the request, so a burst of parallel bad-password attempts
 // cannot all pass the pre-check before any failure is recorded.
 //
-// Rate-limit key: rateLimitKey reads the raw TCP source address stored in
-// context by PreserveRawRemoteAddr, which runs first in the middleware chain.
-// This prevents clients from rotating X-Forwarded-For values to get new
-// rate-limit buckets. When the raw address is a loopback address and a
-// forwarded-IP header is present, the forwarded IP is used instead (same-host
-// reverse proxy scenario).
+// Rate-limit key: the address of the client that the server told from the
+// peer and the forwarding headers of trusted proxies, which the request
+// context carries. A request whose client the server could not tell, such as
+// one whose forwarding header does not parse, counts against its peer.
 //
-// Loopback exemption: when the resolved key is a loopback address (no proxy
-// headers present), the request is assumed to be local dev or E2E test traffic
-// and is passed through without being counted. Note: a same-host reverse
-// proxy that does not set X-Forwarded-For/X-Real-IP cannot be distinguished
-// from direct local traffic; operators using such a setup must configure their
-// proxy to forward the client IP for rate limiting to be effective.
-func LoginRateLimitMiddleware(loginPath string) func(http.Handler) http.Handler {
-	limiter := newLoginRateLimiter()
+// Loopback exemption: when the client is a loopback address and the request
+// carries neither X-Forwarded-For nor X-Real-IP, the request is assumed to be
+// local dev or E2E test traffic and is passed through without being counted.
+// A forwarding header never grants the exemption, since a client can write
+// one. Note: a same-host reverse proxy that does not set
+// X-Forwarded-For/X-Real-IP cannot be distinguished from direct local traffic;
+// operators using such a setup must configure their proxy to forward the
+// client IP for rate limiting to be effective.
+//
+// Tunnel: a request that came through the tunnel of the server is keyed by
+// the address of its client that the tunnel tells, never by a header, and is
+// never exempt. It counts against tunnel when tunnel is not nil, and against
+// the limit of the other clients otherwise.
+func LoginRateLimitMiddleware(loginPath string, tunnel *LoginLimit) func(http.Handler) http.Handler {
+	direct := newLoginRateLimiter(serverLoginLimit)
+	throughTunnel := direct
+	if tunnel != nil {
+		throughTunnel = newLoginRateLimiter(*tunnel)
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodPost && r.URL.Path == loginPath {
-				ip := rateLimitKey(r)
-				if !isLoopbackIP(ip) {
-					if allowed, retryAfter := limiter.reserve(ip); !allowed {
-						secs := max(int(math.Ceil(retryAfter.Seconds())), 1)
-						w.Header().Set("Retry-After", strconv.Itoa(secs))
-						writeAuthError(w, http.StatusTooManyRequests, "rate_limited", "Too many login attempts. Please try again later.")
-						return
-					}
-					rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-					defer func() {
-						if rec.status == http.StatusUnauthorized {
-							limiter.confirmFailure(ip)
-						} else {
-							limiter.releaseSlot(ip)
-						}
-					}()
-					next.ServeHTTP(rec, r)
-					return
-				}
+			if r.Method != http.MethodPost || r.URL.Path != loginPath {
+				next.ServeHTTP(w, r)
+				return
 			}
-			next.ServeHTTP(w, r)
+			limiter, ip, exempt := direct, "", false
+			if client, ok := TunnelClient(r.Context()); ok {
+				limiter, ip = throughTunnel, client.Addr().String()
+			} else if ip, exempt = rateLimitKey(r); exempt {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if allowed, retryAfter := limiter.reserve(ip); !allowed {
+				secs := max(int(math.Ceil(retryAfter.Seconds())), 1)
+				w.Header().Set("Retry-After", strconv.Itoa(secs))
+				writeAuthError(w, http.StatusTooManyRequests, "rate_limited", "Too many login attempts. Please try again later.")
+				return
+			}
+			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			defer func() {
+				if rec.status == http.StatusUnauthorized {
+					limiter.confirmFailure(ip)
+				} else {
+					limiter.releaseSlot(ip)
+				}
+			}()
+			next.ServeHTTP(rec, r)
 		})
 	}
 }
 
-// rateLimitKey returns the IP address to use as the rate-limit bucket key.
-//
-// It reads the raw TCP RemoteAddr stored in context by PreserveRawRemoteAddr,
-// which captures it before any later middleware can rewrite it from forwarded
-// headers. This makes the key unspoofable for direct connections.
-//
-// Forwarded headers are consulted only when the raw TCP peer is a loopback
-// address, which reliably identifies a same-host reverse proxy. Private-range
-// peers (10.x, 192.168.x, …) are NOT treated as trusted proxies: direct
-// LAN/VPN clients also originate from private addresses and could supply
-// arbitrary forwarded headers to rotate their rate-limit bucket.
-//
-// Header priority (loopback peers only):
-//  1. True-Client-IP – set by some CDN/proxy stacks.
-//  2. X-Real-IP – set by nginx to the direct upstream address; single, canonical value.
-//  3. X-Forwarded-For (rightmost entry) – the value the last trusted proxy appended.
-//     The rightmost entry is used instead of the leftmost because proxies that append
-//     to an existing header place the attacker-controlled leftmost value first; the
-//     rightmost entry is what the trusted proxy itself added.
-//
-// Note: deployments where Dagu is behind a non-loopback reverse proxy (e.g. a
-// separate-host nginx) cannot benefit from per-client granularity without a
-// configurable trusted-proxy list. In that topology all clients share the proxy's
-// raw TCP address as their rate-limit bucket.
-func rateLimitKey(r *http.Request) string {
-	rawAddr, _ := r.Context().Value(rawRemoteAddrKey{}).(string)
-	if rawAddr == "" {
-		rawAddr = r.RemoteAddr
+// rateLimitKey returns the bucket of r, the address of its client, and
+// whether r is exempt as local traffic: its client is a loopback address that
+// no forwarding header named. A request whose client the server could not
+// tell counts against its peer and is never exempt, so that a forwarding
+// header that does not parse does not escape the limit.
+func rateLimitKey(r *http.Request) (string, bool) {
+	if client, ok := auth.ClientIPFromContext(r.Context()); ok {
+		forwarded := len(r.Header.Values("X-Forwarded-For")) > 0 || len(r.Header.Values("X-Real-IP")) > 0
+		return client, isLoopbackIP(client) && !forwarded
 	}
-
-	host, _, err := net.SplitHostPort(rawAddr)
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		host = rawAddr
+		return r.RemoteAddr, false
 	}
-
-	ip := net.ParseIP(host)
-	if ip != nil && ip.IsLoopback() {
-		if tci := r.Header.Get("True-Client-IP"); tci != "" {
-			return stripPort(strings.TrimSpace(tci))
-		}
-		if xri := r.Header.Get("X-Real-IP"); xri != "" {
-			return stripPort(strings.TrimSpace(xri))
-		}
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			// Use the rightmost entry: what the trusted loopback proxy appended.
-			parts := strings.Split(xff, ",")
-			if last := strings.TrimSpace(parts[len(parts)-1]); last != "" {
-				return stripPort(last)
-			}
-		}
-	}
-	return host
+	return host, false
 }
 
 // isLoopbackIP reports whether addr is a loopback address.

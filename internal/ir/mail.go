@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -6,7 +6,7 @@ package ir
 import (
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer/oauthconfig"
 )
 
 // Mail account providers select default IMAP and SMTP servers.

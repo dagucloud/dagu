@@ -1,13 +1,27 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagrun
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
+
+// NewAttemptID returns a random ID for a new attempt of a dag-run. It is long
+// enough to tell the attempts of all sub DAG-runs of a root apart, because a
+// coordinator keeps their logs in folders side by side, named by attempt ID.
+func NewAttemptID() (string, error) {
+	b := make([]byte, 6)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("failed to read random bytes: %w", err)
+	}
+	return hex.EncodeToString(b), nil
+}
 
 // Attempt represents a single execution of a dag-run to record the status and execution details.
 type Attempt interface {

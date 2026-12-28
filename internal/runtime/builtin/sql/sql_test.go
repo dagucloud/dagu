@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sql_test
@@ -8,21 +8,26 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	sqlexec "github.com/dagucloud/dagu/v2/internal/runtime/builtin/sql"
+	sqlexec "github.com/dagucloud/dagu/v3/internal/runtime/builtin/sql"
 	// Import drivers for testing
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/sql/drivers/postgres"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/sql/drivers/sqlite"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/sql/drivers/postgres"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/sql/drivers/sqlite"
 )
 
 func TestParseConfig(t *testing.T) {
@@ -163,6 +168,66 @@ func TestConvertNamedToPositional(t *testing.T) {
 			wantParams:  nil,
 			wantErr:     false,
 		},
+		{
+			name:        "postgres type cast is not a parameter",
+			query:       "SELECT id::text, created_at::timestamptz FROM users WHERE id = :id",
+			params:      map[string]any{"id": 42},
+			placeholder: "$",
+			wantQuery:   "SELECT id::text, created_at::timestamptz FROM users WHERE id = $1",
+			wantParams:  []any{42},
+			wantErr:     false,
+		},
+		{
+			name:        "colon inside string literal is preserved",
+			query:       "SELECT * FROM events WHERE tag = 'env:prod' AND note = 'it''s :fine' AND id = :id",
+			params:      map[string]any{"id": 42, "prod": "wrong", "fine": "wrong"},
+			placeholder: "$",
+			wantQuery:   "SELECT * FROM events WHERE tag = 'env:prod' AND note = 'it''s :fine' AND id = $1",
+			wantParams:  []any{42},
+			wantErr:     false,
+		},
+		{
+			name:        "colon inside quoted identifier is preserved",
+			query:       `SELECT "col:name" FROM events WHERE id = :id`,
+			params:      map[string]any{"id": 42},
+			placeholder: "$",
+			wantQuery:   `SELECT "col:name" FROM events WHERE id = $1`,
+			wantParams:  []any{42},
+			wantErr:     false,
+		},
+		{
+			name:        "colon inside line and block comments is ignored",
+			query:       "SELECT * FROM users -- filter :note\n/* also :ignored */ WHERE id = :id",
+			params:      map[string]any{"id": 42},
+			placeholder: "$",
+			wantQuery:   "SELECT * FROM users -- filter :note\n/* also :ignored */ WHERE id = $1",
+			wantParams:  []any{42},
+			wantErr:     false,
+		},
+		{
+			name:        "postgres escape string",
+			query:       `SELECT E'it\'s :x', :id`,
+			params:      map[string]any{"id": 42},
+			placeholder: "$",
+			wantQuery:   `SELECT E'it\'s :x', $1`,
+			wantParams:  []any{42},
+		},
+		{
+			name:        "postgres dollar-quoted strings",
+			query:       "SELECT $$ :x $$, $tag$ :y $tag$, :id",
+			params:      map[string]any{"id": 42},
+			placeholder: "$",
+			wantQuery:   "SELECT $$ :x $$, $tag$ :y $tag$, $1",
+			wantParams:  []any{42},
+		},
+		{
+			name:        "sqlite bracket identifier",
+			query:       "SELECT 1 AS [it's :x], :id",
+			params:      map[string]any{"id": 42},
+			placeholder: "?",
+			wantQuery:   "SELECT 1 AS [it's :x], ?",
+			wantParams:  []any{42},
+		},
 	}
 
 	for _, tt := range tests {
@@ -208,6 +273,11 @@ func TestExtractParamNames(t *testing.T) {
 			name:  "no params",
 			query: "SELECT * FROM users",
 			want:  nil,
+		},
+		{
+			name:  "ignores casts literals and comments",
+			query: "SELECT id::text, 'a:b' /* :c */ FROM users -- :d\nWHERE id = :id",
+			want:  []string{"id"},
 		},
 	}
 
@@ -295,6 +365,33 @@ func TestJSONWriter(t *testing.T) {
 	assert.Contains(t, output, `"name": "Bob"`)
 	// Should be an array
 	assert.True(t, output[0] == '[')
+}
+
+// A value keeps &, < and > in json and jsonl output instead of being written
+// as \u0026, \u003c and \u003e. The json array keeps its indented layout.
+func TestJSONWritersKeepHTMLCharacters(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		new  func(*bytes.Buffer) sqlexec.ResultWriter
+		want string
+	}{
+		{"JSON", func(b *bytes.Buffer) sqlexec.ResultWriter { return sqlexec.NewJSONWriter(b, "null") }, "[\n  {\n    \"note\": \"a&b <x>\"\n  }\n]\n"},
+		{"JSONL", func(b *bytes.Buffer) sqlexec.ResultWriter { return sqlexec.NewJSONLWriter(b, "null") }, "{\"note\":\"a&b <x>\"}\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+			writer := tc.new(&buf)
+			require.NoError(t, writer.WriteHeader([]string{"note"}))
+			require.NoError(t, writer.WriteRow([]any{"a&b <x>"}))
+			require.NoError(t, writer.Close())
+
+			assert.Equal(t, tc.want, buf.String())
+		})
+	}
 }
 
 func TestDriverRegistry(t *testing.T) {
@@ -492,6 +589,30 @@ func TestSQLiteExecutor_FileDB(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestSQLiteExecutor_RelativeScriptFile(t *testing.T) {
+	t.Parallel()
+
+	workDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "query.sql"), []byte("SELECT 42 AS value;"), 0o600))
+	ctx := runtime.WithEnv(context.Background(), runtime.Env{WorkingDir: workDir})
+
+	exec, err := newSQLiteExecutor(t, ctx, ir.Step{
+		Name: "test-sqlite-script-file",
+		ExecutorConfig: ir.ExecutorConfig{
+			Type:   "sqlite",
+			Config: map[string]any{"dsn": ":memory:"},
+		},
+		Script: "file://query.sql",
+	})
+	require.NoError(t, err)
+
+	var stdout bytes.Buffer
+	exec.SetStdout(&stdout)
+
+	require.NoError(t, exec.Run(ctx))
+	assert.Contains(t, stdout.String(), "42")
+}
+
 func TestSQLiteExecutor_Transaction(t *testing.T) {
 	t.Parallel()
 
@@ -600,6 +721,78 @@ func TestSQLiteExecutor_OutputFormats(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A timestamp must keep the fraction the database stored. A whole second has none.
+func TestSQLiteExecutor_KeepsFractionalSeconds(t *testing.T) {
+	t.Parallel()
+
+	const script = `
+CREATE TABLE events (created_at TIMESTAMP);
+INSERT INTO events VALUES ('2024-01-15 10:30:00.123456'), ('2024-01-15 10:30:01');
+SELECT created_at FROM events ORDER BY rowid;
+`
+	for format, want := range map[string]string{
+		"jsonl": `{"created_at":"2024-01-15T10:30:00.123456Z"}
+{"created_at":"2024-01-15T10:30:01Z"}
+`,
+		"json": `[
+  {
+    "created_at": "2024-01-15T10:30:00.123456Z"
+  },
+  {
+    "created_at": "2024-01-15T10:30:01Z"
+  }
+]
+`,
+		"csv": "2024-01-15T10:30:00.123456Z\n2024-01-15T10:30:01Z\n",
+	} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			exec, err := newSQLiteExecutor(t, ctx, ir.Step{
+				Name: "step",
+				ExecutorConfig: ir.ExecutorConfig{Type: "sqlite", Config: map[string]any{
+					"dsn":           filepath.Join(t.TempDir(), "test.db"),
+					"output_format": format,
+				}},
+				Script: script,
+			})
+			require.NoError(t, err)
+			var stdout bytes.Buffer
+			exec.SetStdout(&stdout)
+			exec.SetStderr(io.Discard)
+			require.NoError(t, exec.Run(ctx))
+
+			assert.Equal(t, want, stdout.String())
+		})
+	}
+}
+
+// A RETURNING clause on its own line returns its rows like one on the same
+// line.
+func TestSQLiteExecutor_ReturningOnNewLine(t *testing.T) {
+	t.Parallel()
+
+	const insert = "INSERT INTO users (name) VALUES ('alice')\nRETURNING id, name"
+	dsn := "file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "test.db"))
+
+	run := func(step ir.Step) string {
+		step.ExecutorConfig = ir.ExecutorConfig{Type: "sqlite", Config: map[string]any{"dsn": dsn}}
+		exec, err := newSQLiteExecutor(t, context.Background(), step)
+		require.NoError(t, err)
+		var stdout bytes.Buffer
+		exec.SetStdout(&stdout)
+		exec.SetStderr(io.Discard)
+		require.NoError(t, exec.Run(context.Background()))
+		return stdout.String()
+	}
+
+	assert.Equal(t, "{\"id\":1,\"name\":\"alice\"}\n",
+		run(ir.Step{Name: "script", Script: "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);\n" + insert + ";"}))
+	assert.Equal(t, "{\"id\":2,\"name\":\"alice\"}\n",
+		run(ir.Step{Name: "query", Commands: []ir.CommandEntry{{CmdWithArgs: insert}}}))
 }
 
 func TestSQLiteExecutor_MaxRows(t *testing.T) {
@@ -1086,6 +1279,40 @@ func TestSQLiteExecutor_ImportJSONL(t *testing.T) {
 	assert.Contains(t, stderr.String(), `"rows_imported":2`)
 }
 
+func TestSQLiteExecutor_ImportJSONLKeepsIntegers(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	jsonlPath := filepath.Join(tmpDir, "users.jsonl")
+	jsonlContent := `{"id":1234567890123456789,"code":12345,"score":1.5}
+{"id":1234567890123456788,"code":67890,"score":2}
+`
+	require.NoError(t, os.WriteFile(jsonlPath, []byte(jsonlContent), 0o644))
+	dbPath := filepath.Join(tmpDir, "test.db")
+
+	run := func(script string, config map[string]any) string {
+		config["dsn"] = dbPath
+		exec, err := newSQLiteExecutor(t, ctx, ir.Step{
+			Name:           "step",
+			ExecutorConfig: ir.ExecutorConfig{Type: "sqlite", Config: config},
+			Script:         script,
+		})
+		require.NoError(t, err)
+		var stdout bytes.Buffer
+		exec.SetStdout(&stdout)
+		exec.SetStderr(io.Discard)
+		require.NoError(t, exec.Run(ctx))
+		return stdout.String()
+	}
+
+	run("CREATE TABLE users (id INTEGER, code TEXT, score REAL);", map[string]any{})
+	run("", map[string]any{"import": map[string]any{"input_file": jsonlPath, "table": "users"}})
+	got := run("SELECT id, code, score FROM users ORDER BY rowid;", map[string]any{"output_format": "csv"})
+
+	assert.Equal(t, "1234567890123456789,12345,1.5\n1234567890123456788,67890,2\n", got)
+}
+
 func TestSQLiteExecutor_ImportWithTransaction(t *testing.T) {
 	t.Parallel()
 
@@ -1435,6 +1662,52 @@ func TestSQLiteExecutor_ImportSkipRows(t *testing.T) {
 	assert.NotContains(t, output, "Alice")
 	assert.Contains(t, output, "Bob")
 	assert.Contains(t, output, "Charlie")
+}
+
+// A full batch of a file with many columns holds more values than SQLite
+// accepts in one statement (32766), so it takes several statements.
+func TestSQLiteExecutor_ImportManyColumns(t *testing.T) {
+	t.Parallel()
+
+	const columnCount, rowCount = 40, 1000
+
+	columns := make([]string, columnCount)
+	for i := range columns {
+		columns[i] = fmt.Sprintf("c%d", i)
+	}
+	var csvContent strings.Builder
+	csvContent.WriteString(strings.Join(columns, ",") + "\n")
+	for row := range rowCount {
+		csvContent.WriteString(strconv.Itoa(row) + strings.Repeat(",x", columnCount-1) + "\n")
+	}
+
+	tmpDir := t.TempDir()
+	csvPath := filepath.Join(tmpDir, "data.csv")
+	require.NoError(t, os.WriteFile(csvPath, []byte(csvContent.String()), 0o600))
+	dbPath := filepath.Join(tmpDir, "test.db")
+
+	run := func(script string, importCfg map[string]any) string {
+		config := map[string]any{"dsn": dbPath}
+		if importCfg != nil {
+			config["import"] = importCfg
+		}
+		exec, err := newSQLiteExecutor(t, context.Background(), ir.Step{
+			Name:           "step",
+			ExecutorConfig: ir.ExecutorConfig{Type: "sqlite", Config: config},
+			Script:         script,
+		})
+		require.NoError(t, err)
+		var stdout bytes.Buffer
+		exec.SetStdout(&stdout)
+		exec.SetStderr(&bytes.Buffer{})
+		require.NoError(t, exec.Run(context.Background()))
+		return stdout.String()
+	}
+
+	run("CREATE TABLE wide ("+strings.Join(columns, ", ")+");", nil)
+	run("", map[string]any{"input_file": csvPath, "table": "wide"})
+	assert.JSONEq(t, `{"n":1000,"last":999}`,
+		run("SELECT COUNT(DISTINCT c0) AS n, MAX(CAST(c0 AS INTEGER)) AS last FROM wide WHERE c39 = 'x';", nil))
 }
 
 func TestNewResultWriter(t *testing.T) {
@@ -2135,6 +2408,54 @@ func TestConvertPositionalParams(t *testing.T) {
 			placeholder: "$",
 			wantErr:     true,
 		},
+		{
+			name:        "? in literals and comments",
+			query:       "SELECT * FROM links WHERE url = 'https://example.com?a=1' /* ? */ -- ?\nAND id = ?",
+			params:      []any{42},
+			placeholder: "?",
+		},
+		{
+			name:        "$N in literals and comments",
+			query:       "SELECT '$100', \"$99\", $$ $3 $$ /* $50 */ -- $20\nFROM items WHERE id = $1",
+			params:      []any{42},
+			placeholder: "$",
+		},
+		{
+			name:        "postgres escape string",
+			query:       `SELECT E'it\'s $2', $1`,
+			params:      []any{42},
+			placeholder: "$",
+		},
+		{
+			name:        "postgres dollar sign inside identifier",
+			query:       "SELECT foo$bar$ FROM t WHERE id = $1",
+			params:      []any{42},
+			placeholder: "$",
+		},
+		{
+			name:        "postgres nested block comment",
+			query:       "SELECT 1 /* outer /* inner */ $2 */, $1",
+			params:      []any{42},
+			placeholder: "$",
+		},
+		{
+			name:        "sqlite block comments do not nest",
+			query:       "SELECT 1 /* outer /* inner */, ?",
+			params:      []any{42},
+			placeholder: "?",
+		},
+		{
+			name:        "sqlite line comment ends only at newline",
+			query:       "SELECT ? -- note\r?\n",
+			params:      []any{42},
+			placeholder: "?",
+		},
+		{
+			name:        "sqlite bracket and backtick identifiers",
+			query:       "SELECT 1 AS [it's], 2 AS `why?`, ?",
+			params:      []any{42},
+			placeholder: "?",
+		},
 	}
 
 	for _, tt := range tests {
@@ -2164,7 +2485,7 @@ func TestResultWriter_JSONTypes(t *testing.T) {
 	require.NoError(t, err)
 
 	// Test all type branches in convertValue
-	testTime := time.Date(2024, 1, 15, 10, 30, 0, 0, time.UTC)
+	testTime := time.Date(2024, 1, 15, 10, 30, 0, 123456000, time.UTC)
 	err = writer.WriteRow([]any{
 		[]byte("byte data"),
 		testTime,
@@ -2193,7 +2514,8 @@ func TestResultWriter_JSONTypes(t *testing.T) {
 
 	output := buf.String()
 	assert.Contains(t, output, `"bytes":"byte data"`)
-	assert.Contains(t, output, `"time":"2024-01-15T10:30:00Z"`)
+	assert.Contains(t, output, `"time":"2024-01-15T10:30:00.123456Z"`)
+	assert.Contains(t, output, `"null_time":"2024-01-15T10:30:00.123456Z"`)
 	assert.Contains(t, output, `"null_str":"valid string"`)
 	assert.Contains(t, output, `"null_int":42`)
 	assert.Contains(t, output, `"null_float":3.14`)
@@ -2210,7 +2532,7 @@ func TestResultWriter_CSVTypes(t *testing.T) {
 	err := writer.WriteHeader([]string{"int", "int64", "float", "bool", "time", "bytes", "str"})
 	require.NoError(t, err)
 
-	testTime := time.Date(2024, 1, 15, 10, 30, 0, 0, time.UTC)
+	testTime := time.Date(2024, 1, 15, 10, 30, 0, 123456000, time.UTC)
 	err = writer.WriteRow([]any{
 		int(42),
 		int64(123456),
@@ -2243,6 +2565,8 @@ func TestResultWriter_CSVTypes(t *testing.T) {
 	assert.Contains(t, output, "3.14159")
 	assert.Contains(t, output, "true")
 	assert.Contains(t, output, "NULL")
+	assert.Contains(t, output, "true,2024-01-15T10:30:00.123456Z,bytes")
+	assert.Contains(t, output, "false,2024-01-15T10:30:00.123456Z,null str")
 }
 
 func TestResultWriter_JSONWriter(t *testing.T) {
@@ -2417,6 +2741,72 @@ func TestSQLiteExecutor_StreamingOutput(t *testing.T) {
 	assert.Contains(t, output, `"name":"Alice"`)
 	assert.Contains(t, output, `"name":"Bob"`)
 	assert.Contains(t, output, `"name":"Charlie"`)
+}
+
+// TestSQLiteExecutor_StreamingOutputPreservedOnError verifies that a mid-stream
+// query failure cleans up the temp file and does not create or overwrite output_file.
+func TestSQLiteExecutor_StreamingOutputPreservedOnError(t *testing.T) {
+	t.Parallel()
+
+	// Row 2 fails json() after row 1 has already been written to the temp file.
+	runFailingQuery := func(t *testing.T, outputFile string) {
+		t.Helper()
+
+		ctx := context.Background()
+		step := ir.Step{
+			Name: "test-streaming-error",
+			ExecutorConfig: ir.ExecutorConfig{
+				Type: "sqlite",
+				Config: map[string]any{
+					"dsn":           ":memory:",
+					"streaming":     true,
+					"output_file":   outputFile,
+					"output_format": "jsonl",
+				},
+			},
+			Script: `
+				CREATE TABLE items (id INTEGER PRIMARY KEY, payload TEXT);
+				INSERT INTO items (id, payload) VALUES (1, '{"ok":true}'), (2, 'not-json');
+				SELECT id, json(payload) FROM items ORDER BY id;
+			`,
+		}
+
+		exec, err := newSQLiteExecutor(t, ctx, step)
+		require.NoError(t, err)
+
+		var stdout bytes.Buffer
+		exec.SetStdout(&stdout)
+
+		require.Error(t, exec.Run(ctx))
+
+		_, statErr := os.Stat(outputFile + ".tmp")
+		assert.ErrorIs(t, statErr, os.ErrNotExist)
+	}
+
+	t.Run("PreservesExistingOutputFile", func(t *testing.T) {
+		t.Parallel()
+
+		outputFile := filepath.Join(t.TempDir(), "output.jsonl")
+		const previous = "{\"previous\":true}\n"
+		require.NoError(t, os.WriteFile(outputFile, []byte(previous), 0o600))
+
+		runFailingQuery(t, outputFile)
+
+		content, err := fileutil.ReadFile(outputFile)
+		require.NoError(t, err)
+		assert.Equal(t, previous, string(content))
+	})
+
+	t.Run("DoesNotCreateMissingOutputFile", func(t *testing.T) {
+		t.Parallel()
+
+		outputFile := filepath.Join(t.TempDir(), "missing.jsonl")
+
+		runFailingQuery(t, outputFile)
+
+		_, err := os.Stat(outputFile)
+		assert.ErrorIs(t, err, os.ErrNotExist)
+	})
 }
 
 // TestSQLiteExecutor_StreamingOutputCSV tests streaming CSV output to a file.
@@ -2664,7 +3054,7 @@ func TestSplitStatements(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			result := sqlexec.SplitStatements(tt.input)
+			result := sqlexec.SplitStatements(tt.input, "$")
 			assert.Equal(t, tt.expected, result)
 		})
 	}
@@ -2674,12 +3064,11 @@ func TestSplitStatements(t *testing.T) {
 func TestIsSelectQuery(t *testing.T) {
 	t.Parallel()
 
-	sqlite := sqlexec.CommentSyntax{}
-	postgres := sqlexec.PostgresComments
+	const sqlite, postgres = "?", "$"
 	tests := []struct {
-		query    string
-		syntax   sqlexec.CommentSyntax
-		expected bool
+		query       string
+		placeholder string
+		expected    bool
 	}{
 		{"SELECT * FROM users", sqlite, true},
 		{"  SELECT id FROM users", sqlite, true},
@@ -2691,6 +3080,14 @@ func TestIsSelectQuery(t *testing.T) {
 		{"CREATE TABLE users (id INT)", sqlite, false},
 		{"INSERT INTO users VALUES (1) RETURNING id", sqlite, true},
 		{"INSERT INTO users VALUES (1) RETURNING", sqlite, true},
+		{"INSERT INTO users VALUES (1)\nRETURNING id", sqlite, true},
+		{"insert into users values (1)\r\n\treturning\n\tid", postgres, true},
+		{"DELETE FROM users WHERE (id = 1)RETURNING(id)", postgres, true},
+		{"UPDATE users SET note = 'now RETURNING home'", sqlite, false},
+		{"DELETE FROM users -- no RETURNING here", postgres, false},
+		{"UPDATE users SET returning_at = 1", sqlite, false},
+		{"UPDATE users SET returning$flag = 1", sqlite, false},
+		{"UPDATE users SET returningé = 1", sqlite, false},
 		{"WITH cte AS (SELECT 1) SELECT * FROM cte", sqlite, true},
 		{"  WITH RECURSIVE cte AS (SELECT 1) SELECT * FROM cte", sqlite, true},
 		{"-- list numbers\nSELECT 1", sqlite, true},
@@ -2710,13 +3107,278 @@ func TestIsSelectQuery(t *testing.T) {
 		{"/* a /* b */ c */ SELECT 1", sqlite, false},
 		{"/* a /* b */ SELECT 1", sqlite, true},
 		{"/* a /* b */ SELECT 1", postgres, false},
+		// A WITH statement is decided by the statement after its CTE list.
+		{"WITH x AS (SELECT 1) DELETE FROM t", sqlite, false},
+		{"with x as (select 1) update t set id = 1", sqlite, false},
+		{"WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x", sqlite, false},
+		{"WITH x AS (SELECT 1) REPLACE INTO t SELECT * FROM x", sqlite, false},
+		{"WITH x AS (SELECT 1) MERGE INTO t USING x ON true WHEN MATCHED THEN DELETE", postgres, false},
+		{"WITH x AS (SELECT 1) DELETE FROM t RETURNING id", sqlite, true},
+		{"WITH x AS (SELECT 1)\nDELETE FROM t\nRETURNING\nid", postgres, true},
+		{"WITH x AS (SELECT 1) VALUES (1)", sqlite, true},
+		{"WITH x AS (SELECT 1) TABLE x", postgres, true},
+		{"WITH x AS (SELECT 1) (SELECT * FROM x)", postgres, true},
+		{"WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n < 3) DELETE FROM t", sqlite, false},
+		{"WITH a AS (SELECT 1), b(id) AS NOT MATERIALIZED (SELECT (2)) SELECT * FROM b", sqlite, true},
+		{"WITH a AS (SELECT 1), b AS (SELECT 2) DELETE FROM t", sqlite, false},
+		{"WITH delete AS (SELECT 1), update AS (SELECT 2) SELECT * FROM delete", sqlite, true},
+		// returning$col is one identifier, not the RETURNING keyword.
+		{"WITH x AS (SELECT 1) UPDATE t SET returning$col = 1", postgres, false},
+		{"WITH x AS (SELECT 1) UPDATE t SET returning$col = 1", sqlite, false},
+		// The columns SEARCH and CYCLE set are names, not the main statement.
+		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) SEARCH DEPTH FIRST BY n SET replace SELECT n FROM x", postgres, true},
+		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) CYCLE n SET update USING delete SELECT n FROM x", postgres, true},
+		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) SEARCH DEPTH FIRST BY n SET seq DELETE FROM t", postgres, false},
+		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) SEARCH DEPTH FIRST BY n SET \"seq\" DELETE FROM t", postgres, false},
+		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) CYCLE n SET c USING \"path\" DELETE FROM t", postgres, false},
+		{"WITH RECURSIVE x(n) AS (SELECT 1) SEARCH DEPTH FIRST BY n SET \"seq\" (SELECT * FROM x) ORDER BY replace", postgres, true},
+		{"WITH \"x\"(n) AS (SELECT 1) DELETE FROM t", postgres, false},
+		// A parenthesized main query is a query, whatever follows it.
+		{"WITH x AS (SELECT 1 AS replace) (SELECT * FROM x) ORDER BY replace", postgres, true},
+		{"WITH RECURSIVE x(n) AS (SELECT 1) SEARCH DEPTH FIRST BY n SET seq (SELECT * FROM x) ORDER BY seq", postgres, true},
+		{"WITH x AS (SELECT 'DELETE') SELECT * FROM x", sqlite, true},
+		{"WITH x AS (SELECT ')' AS c) DELETE FROM t", sqlite, false},
+		{"WITH x AS (SELECT 1 /* ) SELECT */) DELETE FROM t", sqlite, false},
+		{"WITH x AS (SELECT 1 -- ) SELECT\n) -- SELECT\nDELETE FROM t", sqlite, false},
+		{"WITH x AS (SELECT $$)$$) DELETE FROM t", postgres, false},
+		{"WITH x AS (SELECT 1 AS [)]) DELETE FROM t", sqlite, false},
+		{"WITH d AS (DELETE FROM t RETURNING *) INSERT INTO a SELECT * FROM d", postgres, false},
+		{"WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d", postgres, true},
+		{"WITH x AS (SELECT 1) UPDATE t SET note = ' RETURNING '", sqlite, false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.query, func(t *testing.T) {
 			t.Parallel()
-			result := sqlexec.IsSelectQuery(tt.query, tt.syntax)
+			result := sqlexec.IsSelectQuery(tt.query, tt.placeholder)
 			assert.Equal(t, tt.expected, result, "query: %s", tt.query)
 		})
 	}
+}
+
+// A WITH ... DELETE reports the rows it removed and leaves the output file of
+// an earlier SELECT in place.
+func TestSQLiteExecutor_WithDelete(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	outputFile := filepath.Join(t.TempDir(), "rows.jsonl")
+	step := ir.Step{
+		Name: "with-delete-sqlite",
+		ExecutorConfig: ir.ExecutorConfig{
+			Type: "sqlite",
+			Config: map[string]any{
+				"dsn":         ":memory:",
+				"streaming":   true,
+				"output_file": outputFile,
+			},
+		},
+		Script: `CREATE TABLE t (id INTEGER);
+INSERT INTO t VALUES (1), (2);
+SELECT id FROM t ORDER BY id;
+WITH x AS (SELECT 1) DELETE FROM t;`,
+	}
+
+	exec, err := newSQLiteExecutor(t, ctx, step)
+	require.NoError(t, err)
+
+	var stderr bytes.Buffer
+	exec.SetStdout(io.Discard)
+	exec.SetStderr(&stderr)
+	require.NoError(t, exec.Run(ctx))
+
+	lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+	require.Len(t, lines, 4)
+	assert.Contains(t, lines[3], `"rows_affected":2`)
+
+	output, err := fileutil.ReadFile(outputFile)
+	require.NoError(t, err)
+	assert.Equal(t, "{\"id\":1}\n{\"id\":2}\n", string(output))
+}
+
+// A query or script statement that holds only comments or empty statements
+// runs as a no-op. The SQLite driver returns no result for such input.
+func TestSQLiteExecutor_CommentOnlyQuery(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tests := []struct {
+		name    string
+		command string
+		script  string
+	}{
+		{name: "line comment", command: "-- nothing to run yet"},
+		{name: "block comment", command: "  /* comment only */  "},
+		{name: "unclosed block comment", command: "/* runs to the end of input"},
+		{name: "empty statement", command: "-- nothing\n;"},
+		{name: "script trailing comment", script: "CREATE TABLE t (id INTEGER);\n-- done"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			step := ir.Step{
+				Name: "comment-only-sqlite",
+				ExecutorConfig: ir.ExecutorConfig{
+					Type: "sqlite",
+					Config: map[string]any{
+						"dsn": ":memory:",
+					},
+				},
+				Script: tt.script,
+			}
+			if tt.command != "" {
+				step.Commands = []ir.CommandEntry{{CmdWithArgs: tt.command}}
+			}
+
+			exec, err := newSQLiteExecutor(t, ctx, step)
+			require.NoError(t, err)
+
+			var stdout, stderr bytes.Buffer
+			exec.SetStdout(&stdout)
+			exec.SetStderr(&stderr)
+
+			require.NoError(t, exec.Run(ctx))
+			assert.Empty(t, stdout.String())
+		})
+	}
+}
+
+// PostgreSQL rejects a /* comment without its */, so such a query still
+// reaches the server; SQLite reads it as a comment to the end of the input.
+func TestHasStatement(t *testing.T) {
+	t.Parallel()
+
+	sqlite := sqlexec.CommentSyntax{}
+	postgres := sqlexec.PostgresComments
+	tests := []struct {
+		query    string
+		syntax   sqlexec.CommentSyntax
+		expected bool
+	}{
+		{"SELECT 1", sqlite, true},
+		{"-- note\nDELETE FROM users", sqlite, true},
+		{"; DELETE FROM users", sqlite, true},
+		{"  -- note\n; /* note */ ;", sqlite, false},
+		{"-- note", postgres, false},
+		{"/* unclosed SELECT 1", sqlite, false},
+		{"/* unclosed SELECT 1", postgres, true},
+		{"/* a /* b */ SELECT 1", postgres, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.query, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.expected, sqlexec.HasStatement(tt.query, tt.syntax))
+		})
+	}
+}
+
+func TestSplitStatements_CommentsAndDialects(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		placeholder string
+		script      string
+		expected    []string
+	}{
+		{
+			name:        "SemicolonInsideLineComment",
+			placeholder: "$",
+			script:      "-- setup; step 1\nSELECT 1;",
+			expected:    []string{"-- setup; step 1\nSELECT 1"},
+		},
+		{
+			name:        "ApostropheInsideLineComment",
+			placeholder: "$",
+			script:      "-- user's query\nSELECT 1; SELECT 2;",
+			expected:    []string{"-- user's query\nSELECT 1", "SELECT 2"},
+		},
+		{
+			name:        "SemicolonInsideBlockComment",
+			placeholder: "$",
+			script:      "/* a; b */ SELECT 1; SELECT 2;",
+			expected:    []string{"/* a; b */ SELECT 1", "SELECT 2"},
+		},
+		{
+			name:        "NestedBlockCommentPostgres",
+			placeholder: "$",
+			script:      "/* outer /* inner; */ still; outer */ SELECT 1;",
+			expected:    []string{"/* outer /* inner; */ still; outer */ SELECT 1"},
+		},
+		{
+			name:        "PostgresEscapeString",
+			placeholder: "$",
+			script:      "SELECT E'it\\'s; fine'; SELECT 2;",
+			expected:    []string{"SELECT E'it\\'s; fine'", "SELECT 2"},
+		},
+		{
+			name:        "SQLiteBracketAndBacktickIdents",
+			placeholder: "?",
+			script:      "SELECT [a;b], `c;d` FROM t; SELECT 2;",
+			expected:    []string{"SELECT [a;b], `c;d` FROM t", "SELECT 2"},
+		},
+		{
+			name:        "TrailingCommentIgnored",
+			placeholder: "?",
+			script:      "SELECT 1; -- trailing comment\n/* block end */",
+			expected:    []string{"SELECT 1"},
+		},
+		{
+			// PostgreSQL rejects an unclosed block comment, so the server reports it.
+			name:        "UnclosedBlockCommentKeptForPostgres",
+			placeholder: "$",
+			script:      "SELECT 1; /* unclosed",
+			expected:    []string{"SELECT 1", "/* unclosed"},
+		},
+		{
+			// SQLite reads an unclosed block comment to the end of input.
+			name:        "UnclosedBlockCommentDroppedForSQLite",
+			placeholder: "?",
+			script:      "SELECT 1; /* unclosed",
+			expected:    []string{"SELECT 1"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := sqlexec.SplitStatements(tt.script, tt.placeholder)
+			assert.Equal(t, tt.expected, got)
+		})
+	}
+}
+
+func TestSQLiteExecutor_MultiStatementWithComments(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	step := ir.Step{
+		Name: "sqlite-comments",
+		ExecutorConfig: ir.ExecutorConfig{
+			Type: "sqlite",
+			Config: map[string]any{
+				"dsn":           ":memory:",
+				"output_format": "json",
+			},
+		},
+		Script: `
+			-- user's setup; note semicolon and apostrophe
+			CREATE TABLE notes (id INTEGER PRIMARY KEY, [body;text] TEXT);
+			/* insert; comment with 'quote' */
+			INSERT INTO notes (id, [body;text]) VALUES (1, 'ok;yes');
+			SELECT id, [body;text] FROM notes;
+			-- trailing comment after final semicolon
+			/* unclosed trailing comment
+		`,
+	}
+
+	exec, err := newSQLiteExecutor(t, ctx, step)
+	require.NoError(t, err)
+
+	var stdout bytes.Buffer
+	exec.SetStdout(&stdout)
+	require.NoError(t, exec.Run(ctx))
+	assert.Contains(t, stdout.String(), `"ok;yes"`)
 }

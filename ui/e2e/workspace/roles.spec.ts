@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { writeFile } from 'node:fs/promises';
@@ -25,7 +25,7 @@ import { test, expect } from './fixtures';
 // role, as e2e/auth-permissions.spec.ts does for the routes.
 
 interface RoleGates {
-  /** useCanWriteForWorkspace: edit, Save, add a step, Rename, Delete. */
+  /** useCanWrite: edit, Save, add a step, Rename, Delete. */
   canWrite: boolean;
   /** useCanExecute: the unsaved draft run. */
   canExecute: boolean;

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package providers
@@ -10,9 +10,14 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/connection/vaultauth"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 	"github.com/hashicorp/vault/api"
 )
 
@@ -21,6 +26,14 @@ func init() {
 		return &vaultResolver{}
 	})
 }
+
+// vaultRevokeTimeout bounds the end of a session, so that a server that hangs
+// does not hold the run. The token then ends with its own lifetime.
+const vaultRevokeTimeout = 10 * time.Second
+
+// vaultConnectionOptions are the options that say how to reach and log in to
+// Vault, which an identity says itself.
+var vaultConnectionOptions = []string{"vault_address", "vault_token", "vault_ca_cert", "vault_client_cert", "vault_client_key"}
 
 // vaultResolver fetches secrets from HashiCorp Vault.
 // It supports both KV v1 and v2 engines and can use a convention-based
@@ -70,13 +83,53 @@ func (r *vaultResolver) Resolve(ctx context.Context, ref secretref.Ref) (string,
 		return "", err
 	}
 
-	vaultPath, field := r.parseKey(ref)
+	vaultPath, _ := r.parseKey(ref)
 
 	data, err := client.Read(ctx, vaultPath)
 	if err != nil {
 		return "", fmt.Errorf("vault read error: %w", err)
 	}
+	return r.selectValue(ref, data)
+}
 
+func (r *vaultResolver) resolveAs(ctx context.Context, token *identity.Token, ref secretref.Ref) (string, error) {
+	for _, option := range vaultConnectionOptions {
+		if ref.Options[option] != "" {
+			return "", fmt.Errorf("option %q is for a secret without an identity; the identity has the server, or set options.identity to %q", option, secretref.IdentityNone)
+		}
+	}
+	target := token.Target.Vault
+	session, err := vaultauth.Login(ctx, vaultauth.Target{
+		Address:   target.Address,
+		Mount:     target.Mount,
+		Role:      target.Role,
+		Namespace: target.Namespace,
+		CACert:    target.CACert,
+	}, token.Value)
+	if err != nil {
+		return "", refusal(token, err)
+	}
+	defer func() {
+		// A canceled run still ends its session.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), vaultRevokeTimeout)
+		defer cancel()
+		if err := session.Revoke(ctx); err != nil {
+			logger.Warn(ctx, "Failed to revoke the Vault token that read a secret", tag.Name(ref.Name), tag.Error(err))
+		}
+	}()
+
+	vaultPath, _ := r.parseKey(ref)
+	data, err := session.Read(ctx, vaultPath)
+	if err != nil {
+		return "", err
+	}
+	return r.selectValue(ref, data)
+}
+
+// selectValue returns the field that ref names of data, Vault's answer to the
+// read of ref's path.
+func (r *vaultResolver) selectValue(ref secretref.Ref, data map[string]any) (string, error) {
+	vaultPath, field := r.parseKey(ref)
 	if data == nil {
 		msg := fmt.Sprintf("secret not found at path %q", vaultPath)
 		if !strings.Contains(vaultPath, "/data/") {
@@ -87,8 +140,13 @@ func (r *vaultResolver) Resolve(ctx context.Context, ref secretref.Ref) (string,
 
 	// Handle KV v2 engine response unwrapping
 	if val, ok := data["data"]; ok {
-		if nestedData, ok := val.(map[string]any); ok {
+		switch nestedData := val.(type) {
+		case map[string]any:
 			data = nestedData
+		case nil:
+			if _, hasMetadata := data["metadata"].(map[string]any); hasMetadata {
+				return "", fmt.Errorf("secret not found at path %q (deleted or destroyed version)", vaultPath)
+			}
 		}
 	}
 
@@ -241,8 +299,8 @@ type realVaultClient struct {
 	client *api.Client
 }
 
-func (c *realVaultClient) Read(_ context.Context, path string) (map[string]any, error) {
-	secret, err := c.client.Logical().Read(path)
+func (c *realVaultClient) Read(ctx context.Context, path string) (map[string]any, error) {
+	secret, err := c.client.Logical().ReadWithContext(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -252,8 +310,8 @@ func (c *realVaultClient) Read(_ context.Context, path string) (map[string]any, 
 	return secret.Data, nil
 }
 
-func (c *realVaultClient) LookupSelf(_ context.Context) (map[string]any, error) {
-	secret, err := c.client.Auth().Token().LookupSelf()
+func (c *realVaultClient) LookupSelf(ctx context.Context) (map[string]any, error) {
+	secret, err := c.client.Auth().Token().LookupSelfWithContext(ctx)
 	if err != nil {
 		return nil, err
 	}

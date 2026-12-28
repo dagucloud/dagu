@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -11,7 +11,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/yamlutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/yamlutil"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
@@ -77,7 +77,10 @@ func (d *manifestDecoder) Decode(input map[string]any) (*dag, error) {
 	}
 
 	decoded.handlerOnRaw = extractRawHandlerOn(input)
+	decoded.handlerOnAnyCase = rawMapAt(input, "handler_on")
 	decoded.defaultsRaw = extractRawDefaults(input)
+	decoded.identitySet = hasRawKey(input, identityKey)
+	decoded.sandboxSet = hasRawKey(input, sandboxKey)
 	return decoded, nil
 }
 

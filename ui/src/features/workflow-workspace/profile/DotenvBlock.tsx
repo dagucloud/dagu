@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { ChevronDown, ChevronUp } from 'lucide-react';
@@ -15,7 +15,7 @@ import {
 import type { EffectiveEntry } from './runtimeProfile';
 
 export interface DotenvBlockProps {
-  /** The name of the group, for example "Global environment". */
+  /** The name of the group, for example "Namespace defaults". */
   title: string;
   entries: readonly EffectiveEntry[];
   /** The name that a layer has in a comment, for "overrides ...". */

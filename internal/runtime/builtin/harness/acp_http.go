@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package harness
@@ -23,7 +23,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/netutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 const (
@@ -296,9 +297,7 @@ func (s *acpHTTPStream) request(ctx context.Context, method, session string, bod
 	if err != nil {
 		return nil, errors.New("invalid ACP HTTP endpoint")
 	}
-	for key, value := range s.def.Headers {
-		req.Header.Set(key, value)
-	}
+	netutil.SetRequestHeaders(req, s.def.Headers)
 	req.Header.Del(acpConnectionHeader)
 	req.Header.Del(acpSessionHeader)
 	s.mu.Lock()

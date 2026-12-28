@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { DagStatusChip } from '@/components/wiki-live/DagStatusChip';
@@ -6,6 +6,7 @@ import { DaguInfoBlock } from '@/components/wiki-live/DaguInfoBlock';
 import { DaguRunBlock } from '@/components/wiki-live/DaguRunBlock';
 import { useWikiLive } from '@/components/wiki-live/context';
 import { MermaidBlock } from '@/components/ui/mermaid-block';
+import { downloadBlob } from '@/lib/download';
 import { cn } from '@/lib/utils';
 import { slugifyHeading } from '@/lib/text-utils';
 import { useWikiPageAttachmentUrl } from '@/hooks/useWikiPageAttachmentUrl';
@@ -72,14 +73,13 @@ function attachmentNameFromSrc(src: string | undefined): string | null {
  * artifact previews), wikilinks render as inert text spans.
  */
 export type WikiPageLinkContext = {
-  workspace: string | null;
   wikiPagePath: string;
   /**
    * Opens a page link in place (for example as an editor tab) instead of
    * navigating. Plain left-clicks use this when set; modified clicks keep
    * the href behavior.
    */
-  onOpenWikiPage?: (wikiPagePath: string, workspace: string | null) => void;
+  onOpenWikiPage?: (wikiPagePath: string) => void;
 };
 
 type WikiPageMarkdownPreviewProps = {
@@ -106,19 +106,12 @@ function headingId(children: ReactNode): string {
 }
 
 function stripFrontmatter(content: string): string {
-  return content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '');
+  return content.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '');
 }
 
-function wikiPageLinkTo(
-  target: string,
-  anchor: string,
-  context: WikiPageLinkContext
-) {
-  const search = context.workspace
-    ? `?workspace=${encodeURIComponent(context.workspace)}`
-    : '';
+function wikiPageLinkTo(target: string, anchor: string) {
   const hash = anchor ? `#${slugifyHeading(anchor)}` : '';
-  return `/wiki/${encodeWikiPagePathForURL(target)}${search}${hash}`;
+  return `/wiki/${encodeWikiPagePathForURL(target)}${hash}`;
 }
 
 type WikilinkAnchorProps = {
@@ -153,7 +146,7 @@ function WikilinkAnchor({ href, linkContext, children }: WikilinkAnchorProps) {
   const { onOpenWikiPage } = linkContext;
   return (
     <Link
-      to={wikiPageLinkTo(parsed.target, parsed.anchor, linkContext)}
+      to={wikiPageLinkTo(parsed.target, parsed.anchor)}
       className="wikilink"
       data-wikilink-target={parsed.target}
       onClick={
@@ -170,7 +163,7 @@ function WikilinkAnchor({ href, linkContext, children }: WikilinkAnchorProps) {
                 return;
               }
               e.preventDefault();
-              onOpenWikiPage(parsed.target, linkContext.workspace);
+              onOpenWikiPage(parsed.target);
             }
           : undefined
       }
@@ -186,28 +179,26 @@ type WikiPageAttachmentLinkProps = {
   children: ReactNode;
 };
 
-// Anchor for a non-image attachment: fetches the blob on demand and triggers
-// a browser download, since the attachment: scheme is not navigable.
+// Anchor for a non-image attachment: fetches the blob on demand and saves
+// it as a download, since the attachment: scheme is not navigable.
 function WikiPageAttachmentLink({
   name,
   linkContext,
   children,
 }: WikiPageAttachmentLinkProps) {
   const [requested, setRequested] = useState(false);
-  const { url, error } = useWikiPageAttachmentUrl(
+  const { blob, error } = useWikiPageAttachmentUrl(
     requested ? linkContext.wikiPagePath : null,
-    linkContext.workspace,
     requested ? name : null
   );
 
   useEffect(() => {
-    if (!requested || !url) return;
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = name;
-    anchor.click();
+    if (!requested || !blob) return;
+    downloadBlob(blob, name).catch((err) => {
+      console.error('Attachment download failed:', err);
+    });
     setRequested(false);
-  }, [requested, url, name]);
+  }, [requested, blob, name]);
 
   return (
     <a
@@ -239,7 +230,6 @@ function WikiPageAttachmentImage({
 }: WikiPageAttachmentImageProps) {
   const { url, error } = useWikiPageAttachmentUrl(
     linkContext.wikiPagePath,
-    linkContext.workspace,
     name
   );
   if (error) {

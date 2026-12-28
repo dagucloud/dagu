@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { writeFile } from 'node:fs/promises';
@@ -11,6 +11,7 @@ import type {
 } from '@playwright/test';
 import {
   enqueueDAG,
+  getDAGRun,
   getStepStdout,
   listDAGRuns,
   loadStack,
@@ -183,7 +184,7 @@ test.describe('workspace run actions', { tag: '@desktop' }, () => {
   });
 
   // parity:actions-start parity:start-modal-params parity:run-progress-stack
-  test('starts from Run… with a param and follows the run in the chip', async ({
+  test('starts from Run… with a param and follows the run in the chip @webkit', async ({
     page,
     request,
     inlineDAG,
@@ -370,7 +371,7 @@ steps:
   // runs an unsaved draft, and Save & Run saves the draft, then starts it.
   // The spec-differs dot of the chip tells which definition a run used.
   // parity:run-dag-button parity:dup-13 parity:run-draft-button
-  test('starts the saved definition, an unsaved draft, and Save & Run', async ({
+  test('starts the saved definition, an unsaved draft, and Save & Run @webkit', async ({
     page,
     request,
     inlineDAG,
@@ -481,7 +482,7 @@ steps:
   });
 
   // parity:actions-stop
-  test('Stop on a running run gives Aborted', async ({
+  test('Stop on a running run gives Aborted @webkit', async ({
     page,
     request,
     inlineDAG,
@@ -831,6 +832,12 @@ steps:
       steps: ['first', 'second'],
       labels: ['dagu.source=editor'],
     });
+    // Separate a stalled run from a panel that missed the final update.
+    // A run may not be readable on the first request after the POST.
+    await expect(async () => {
+      const run = await getDAGRun(request, token, dagName, upstreamRun);
+      expect(run.status).toBe('succeeded');
+    }).toPass({ timeout: 60_000 });
     await expect(input.getByTestId('upstream-state-first')).toHaveAttribute(
       'data-state',
       'success',
@@ -846,7 +853,6 @@ steps:
     await expect(input.getByTestId('upstream-last-run')).toBeVisible();
     expect(new URL(page.url()).pathname).toBe(dagPath(fileName));
     await expect(ndv).toBeVisible();
-    await waitForRunStatus(request, token, dagName, upstreamRun, ['succeeded']);
 
     // Run step opens the dialog of Run step. Step only runs the step on
     // the outputs of the latest run.

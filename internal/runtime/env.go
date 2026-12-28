@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime
@@ -6,22 +6,24 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 // Env holds information about the DAG and the current step to execute
@@ -45,11 +47,29 @@ type Env struct {
 	// Step references are resolved separately from environment variables.
 	StepMap map[string]cmnvalue.StepInfo
 
+	// promptProducerSteps holds declarations in the visible plan scopes,
+	// including producers that have not yet become upstream of this step.
+	promptProducerSteps map[string]ir.Step
+
 	// Foreach contains the current item scope for foreach body evaluation.
 	Foreach cmnvalue.Values
 	// ForeachItem identifies, within the DAG run, the foreach item whose
 	// body the step runs in, nested items included; empty outside a body.
 	ForeachItem string
+	// ForeachItemKey identifies the same item by its key, and each enclosing
+	// item by its own, so that a retry finds the item's child runs even when
+	// the item's position has changed. It is empty outside a body.
+	ForeachItemKey string
+	// subRunIteration is the push-back iteration that the child runs of the step
+	// belong to, or 0 when no push-back made them start over. A step of a foreach
+	// body has that of its foreach step.
+	subRunIteration int
+	// ForeachLane tells the item apart from the items that run beside it:
+	// a foreach step runs at most max_concurrent items at a time, each in a
+	// lane, and a lane runs its items one after another. It names the step
+	// and the lane, after those of the enclosing loops, and is empty outside
+	// a body.
+	ForeachLane string
 	// ForeachParentEntries holds the values a foreach body step reads from
 	// its foreach step: that step's env and the output variables visible to
 	// it. They are kept apart from the DAG context scope because a child run
@@ -61,6 +81,18 @@ type Env struct {
 	// Outputs contains attempt staging paths scoped to the current step.
 	Outputs cmnvalue.Values
 
+	// Identity is what the step's process needs to use the step's identities.
+	// It is nil for a step without one.
+	Identity *StepIdentity
+
+	// OutputFile is the output file of the step (DAGU_OUTPUT_FILE). Unlike
+	// the variable, the step cannot change it.
+	OutputFile string
+
+	// logMasker masks the logs of the step, or is nil when they hold nothing
+	// to mask.
+	logMasker *masking.Masker
+
 	// reportedRefs records strict step-output references already warned about,
 	// so one unresolved reference in a step logs once even though the command
 	// text is resolved more than once. A nil map disables the deduplication.
@@ -71,6 +103,13 @@ type Env struct {
 	// 2. Current working directory if Dir is not specified
 	// This path is also set as the PWD environment variable
 	WorkingDir string
+}
+
+// NewOutputTail returns a writer to out that keeps the end of the text, masked
+// as the logs of the step are, for the error of the step.
+func NewOutputTail(ctx context.Context, out io.Writer) *executor.TailWriter {
+	env := GetEnv(ctx)
+	return executor.NewTailWriterWithEncoding(out, 0, env.LogEncodingCharset, env.logMasker)
 }
 
 // AllEnvs returns all environment variables that needs to be passed to the command.
@@ -90,6 +129,55 @@ func (e Env) UserEnvsMap() map[string]string {
 		return make(map[string]string)
 	}
 	return e.Scope.AllUserEnvs()
+}
+
+// withInferredSkillToolEnvs prepends the Aqua bin directory without
+// replacing a DAG-defined (possibly secret) PATH with the worker's base PATH.
+func withInferredSkillToolEnvs(scope *cmnvalue.EnvScope, toolEnvs map[string]string) *cmnvalue.EnvScope {
+	entries := maps.Clone(toolEnvs)
+	workerPath := entries["PATH"]
+	delete(entries, "PATH")
+	scope = scope.WithEntries(entries, cmnvalue.EnvSourceDAGEnv)
+	if workerPath == "" {
+		return scope
+	}
+	bin, _, _ := strings.Cut(workerPath, string(os.PathListSeparator))
+	var path cmnvalue.EnvEntry
+	var ok bool
+	if os.PathSeparator == '\\' {
+		// Select the winning spelling first: an exact-key lookup could
+		// otherwise return a lower-precedence uppercase PATH.
+		for key := range scope.ToMap() {
+			if strings.EqualFold(key, "PATH") {
+				path, ok = scope.GetEntry(key)
+				break
+			}
+		}
+	} else {
+		path, ok = scope.GetEntry("PATH")
+	}
+	if !ok {
+		return scope.WithEntry("PATH", workerPath, cmnvalue.EnvSourceDAGEnv)
+	}
+	if path.Source == cmnvalue.EnvSourceSecret && path.Value != "" {
+		// Keep the original value masked as well as the augmented PATH.
+		label := "inferred_skill_original_path"
+		secrets := scope.AllSecrets()
+		for {
+			if _, exists := secrets[label]; !exists {
+				break
+			}
+			label += "_"
+		}
+		scope = scope.WithMaskedSecrets(map[string]string{label: path.Value})
+	}
+	path.Key = "PATH"
+	if path.Value == "" {
+		path.Value = bin
+	} else {
+		path.Value = bin + string(os.PathListSeparator) + path.Value
+	}
+	return scope.WithEnvEntries([]cmnvalue.EnvEntry{path})
 }
 
 // NewEnv creates a new Env configured for executing the provided step.
@@ -134,15 +222,35 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	// and adds step-specific environment variables
 	scope := rCtx.EnvScope
 	var foreach cmnvalue.Values
-	var foreachItem string
+	var foreachItem, foreachItemKey, foreachLane string
+	var subRunIteration int
 	var foreachParentEntries []cmnvalue.EnvEntry
-	if inherited, ok := LookupEnv(ctx); ok {
+	if inherited, ok := lookupRunEnv(ctx, rCtx); ok {
 		foreach = inherited.Foreach
 		foreachItem = inherited.ForeachItem
+		foreachItemKey = inherited.ForeachItemKey
+		subRunIteration = inherited.subRunIteration
+		foreachLane = inherited.ForeachLane
 		foreachParentEntries = inherited.ForeachParentEntries
 	}
 	if scope == nil {
 		scope = cmnvalue.NewEnvScope(nil, true) // Fallback: OS layer only
+	}
+	// Only the trusted host-local harness step that declared skills gets
+	// the inferred tool environment. Other steps keep their original PATH.
+	if len(rCtx.HarnessSkillToolEnvs) > 0 && step.ExecutorConfig.Type == "harness" &&
+		step.Container == nil && step.Nodes == nil {
+		raw := step.ExecutorConfig.Config["skills"]
+		skills, err := ir.ParseHarnessSkills(raw)
+		switch {
+		case !ir.IsHarnessSkillsRef(raw) && (err != nil || len(skills) == 0):
+		case step.Sandboxed():
+			// The installer of the skills runs on this host, and the CLI in
+			// the sandbox gets none of the host's tools.
+			scope = scope.WithEntries(rCtx.HarnessSkillToolEnvs, cmnvalue.EnvSourceTools)
+		default:
+			scope = withInferredSkillToolEnvs(scope, rCtx.HarnessSkillToolEnvs)
+		}
 	}
 	scope = scope.WithEnvEntries(foreachParentEntries)
 	scope = scope.WithEntries(stepEnvs, cmnvalue.EnvSourceStepEnv)
@@ -154,12 +262,22 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 		StepMap:              make(map[string]cmnvalue.StepInfo, len(steps)),
 		Foreach:              foreach,
 		ForeachItem:          foreachItem,
+		ForeachItemKey:       foreachItemKey,
+		subRunIteration:      subRunIteration,
+		ForeachLane:          foreachLane,
 		ForeachParentEntries: foreachParentEntries,
 		WorkingDir:           workingDir,
 		reportedRefs:         make(map[string]struct{}),
 	}
 	maps.Copy(env.StepMap, steps)
 	return env
+}
+
+// setSubRunIteration makes the child runs of node those of its latest push-back.
+func (e *Env) setSubRunIteration(node *Node) {
+	if replaced := node.State().ReplacedSubRuns; replaced != nil {
+		e.subRunIteration = replaced.Iteration
+	}
 }
 
 func resolveWorkingDir(ctx context.Context, step ir.Step, rCtx Context, steps map[string]cmnvalue.StepInfo) string {
@@ -232,7 +350,7 @@ func expandRuntimeValue(ctx context.Context, raw string, rCtx Context, dag *ir.D
 		rCtx.DAG = dag
 	}
 	var foreach cmnvalue.Values
-	if inherited, ok := LookupEnv(ctx); ok {
+	if inherited, ok := lookupRunEnv(ctx, rCtx); ok {
 		foreach = inherited.Foreach
 	}
 	resolver := cmnvalue.NewResolver(
@@ -290,7 +408,7 @@ func expandStepDirEnvOnly(dir string, dag *ir.DAG) string {
 // resolveExpandedDir resolves an expanded directory path to an absolute path.
 func resolveExpandedDir(ctx context.Context, expandedDir, stepName string, dag *ir.DAG, rCtx Context) string {
 	if filepath.IsAbs(expandedDir) || strings.HasPrefix(expandedDir, "~") {
-		dir, err := fileutil.ResolvePath(expandedDir)
+		dir, err := cmnvalue.ResolvePath(expandedDir)
 		if err != nil {
 			logger.Warn(ctx, "Failed to resolve working directory for step",
 				tag.Step(stepName),
@@ -315,7 +433,7 @@ func resolveExpandedDir(ctx context.Context, expandedDir, stepName string, dag *
 
 func resolveExpandedDirStrict(ctx context.Context, expandedDir, stepName string, dag *ir.DAG, rCtx Context) (string, error) {
 	if filepath.IsAbs(expandedDir) || strings.HasPrefix(expandedDir, "~") {
-		dir, err := fileutil.ResolvePath(expandedDir)
+		dir, err := cmnvalue.ResolvePath(expandedDir)
 		if err != nil {
 			return "", fmt.Errorf("failed to resolve working directory for step %q: %w", stepName, err)
 		}
@@ -381,7 +499,7 @@ func expandDAGWorkingDir(ctx context.Context, workingDir string, rCtx Context) s
 	}
 	wd = expandDAGWorkingDirEnvOnly(wd, rCtx.EnvScope)
 	if strings.HasPrefix(wd, "~") {
-		resolved, err := fileutil.ResolvePath(wd)
+		resolved, err := cmnvalue.ResolvePath(wd)
 		if err != nil {
 			logger.Warn(ctx, "Failed to resolve working directory",
 				tag.Dir(wd),
@@ -401,7 +519,7 @@ func expandDAGWorkingDirStrict(ctx context.Context, workingDir string, rCtx Cont
 	}
 	wd = expandDAGWorkingDirEnvOnly(wd, rCtx.EnvScope)
 	if strings.HasPrefix(wd, "~") {
-		resolved, err := fileutil.ResolvePath(wd)
+		resolved, err := cmnvalue.ResolvePath(wd)
 		if err != nil {
 			return "", fmt.Errorf("failed to resolve working directory %q: %w", wd, err)
 		}
@@ -461,7 +579,36 @@ func (e Env) Shell(ctx context.Context) []string {
 
 // ResolveShell returns the shell command to use for this execution context.
 func (e Env) ResolveShell(ctx context.Context) ([]string, error) {
-	// Shell precedence: Step shell -> DAG shell -> Global default
+	var dagShell string
+	if e.DAG != nil {
+		dagShell = e.DAG.Shell
+	}
+	return e.resolveShell(ctx, dagShell, defaultShell)
+}
+
+// SandboxDefaultShell is the shell of a sandboxed step that chooses none
+// (Spec 117, "Environment and User").
+const SandboxDefaultShell = "/bin/sh"
+
+// SandboxShell returns the shell command of a sandboxed step. The default
+// shell of the host does not apply in a sandbox.
+func (e Env) SandboxShell(ctx context.Context) ([]string, error) {
+	var dagShell string
+	switch {
+	case e.DAG == nil:
+	case e.DAG.ShellDefaulted:
+		dagShell = SandboxDefaultShell
+	default:
+		dagShell = e.DAG.Shell
+	}
+	return e.resolveShell(ctx, dagShell, func(context.Context) []string { return []string{SandboxDefaultShell} })
+}
+
+// resolveShell returns the shell command of the step, with dagShell as the
+// shell of the DAG, or the one of fallback when neither the step nor the DAG
+// has one.
+func (e Env) resolveShell(ctx context.Context, dagShell string, fallback func(context.Context) []string) ([]string, error) {
+	// Shell precedence: Step shell -> DAG shell -> fallback
 	if e.Step.Shell != "" {
 		shell, err := evalShellWithScope(ctx, e.DAG, e.Scope, e.Step.Shell, e.Step.ShellArgs, cmnvalue.StepShellField)
 		if err != nil {
@@ -471,30 +618,30 @@ func (e Env) ResolveShell(ctx context.Context) ([]string, error) {
 	}
 
 	if e.Step.ShellArgs != nil {
-		if e.DAG != nil && e.DAG.Shell != "" {
-			shell, err := evalShellInvocationWithScope(ctx, e.DAG, e.Scope, e.DAG.Shell, e.Step.ShellArgs, cmnvalue.DAGShellField, cmnvalue.StepShellField)
+		if dagShell != "" {
+			shell, err := evalShellInvocationWithScope(ctx, e.DAG, e.Scope, dagShell, e.Step.ShellArgs, cmnvalue.DAGShellField, cmnvalue.StepShellField)
 			if err != nil {
 				return nil, fmt.Errorf("failed to evaluate inherited DAG shell with step shell args: %w", err)
 			}
 			return shell, nil
 		}
 
-		shell, err := evalShellArgsWithScope(ctx, e.DAG, e.Scope, defaultShell(ctx), e.Step.ShellArgs, cmnvalue.StepShellField)
+		shell, err := evalShellArgsWithScope(ctx, e.DAG, e.Scope, fallback(ctx), e.Step.ShellArgs, cmnvalue.StepShellField)
 		if err != nil {
 			return nil, fmt.Errorf("failed to evaluate step shell arguments: %w", err)
 		}
 		return shell, nil
 	}
 
-	if e.DAG != nil && e.DAG.Shell != "" {
-		shell, err := evalShellWithScope(ctx, e.DAG, e.Scope, e.DAG.Shell, e.DAG.ShellArgs, cmnvalue.DAGShellField)
+	if dagShell != "" {
+		shell, err := evalShellWithScope(ctx, e.DAG, e.Scope, dagShell, e.DAG.ShellArgs, cmnvalue.DAGShellField)
 		if err != nil {
-			return nil, fmt.Errorf("failed to evaluate DAG shell %q: %w", e.DAG.Shell, err)
+			return nil, fmt.Errorf("failed to evaluate DAG shell %q: %w", dagShell, err)
 		}
 		return shell, nil
 	}
 
-	return defaultShell(ctx), nil
+	return fallback(ctx), nil
 }
 
 // DAGShell returns the evaluated shell command for DAG-level operations.
@@ -666,6 +813,15 @@ func WithEnv(ctx context.Context, e Env) context.Context {
 func LookupEnv(ctx context.Context) (Env, bool) {
 	v, ok := ctx.Value(envCtxKey{}).(Env)
 	return v, ok
+}
+
+// lookupRunEnv returns the environment in ctx when it is one of the run of
+// rCtx. A child run in this process starts with the context of the step that
+// calls it, but its own steps are not in the foreach item of that step, as they
+// are not on a worker.
+func lookupRunEnv(ctx context.Context, rCtx Context) (Env, bool) {
+	env, ok := LookupEnv(ctx)
+	return env, ok && env.DAGRunID == rCtx.DAGRunID
 }
 
 // GetEnv returns the execution context from the given context.

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package eventstore
@@ -6,10 +6,11 @@ package eventstore
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -116,6 +117,7 @@ func TestNewDAGRunEventEmbedsDAGRunSnapshot(t *testing.T) {
 				StartedAt:  "2026-04-01T09:01:00Z",
 				FinishedAt: "2026-04-01T09:01:30Z",
 				Error:      "node boom",
+				Unsettled:  true,
 				StatusDetails: []ir.NodeStatusDetail{
 					{Label: "customer-a", Status: ir.NodeFailed},
 				},
@@ -171,6 +173,7 @@ func TestNewDAGRunEventEmbedsDAGRunSnapshot(t *testing.T) {
 	assert.Equal(t, "fetch", restored.Nodes[0].Step.Name)
 	assert.Equal(t, ir.NodeFailed, restored.Nodes[0].Status)
 	assert.Equal(t, "node boom", restored.Nodes[0].Error)
+	assert.True(t, restored.Nodes[0].Unsettled)
 	assert.Equal(t, status.Nodes[0].StartedAt, restored.Nodes[0].StartedAt)
 	assert.Equal(t, status.Nodes[0].FinishedAt, restored.Nodes[0].FinishedAt)
 	assert.Equal(t, status.Nodes[0].StatusDetails, restored.Nodes[0].StatusDetails)
@@ -186,6 +189,38 @@ func TestNewDAGRunEventEmbedsDAGRunSnapshot(t *testing.T) {
 		assert.Equal(t, handler.want.Step.Name, handler.got.Step.Name)
 		assert.Equal(t, handler.want.Error, handler.got.Error)
 	}
+}
+
+// A final snapshot keeps model usage only where a report reads it: on
+// handlers and the first MaxSnapshotDependencySteps named steps, for the
+// MaxSnapshotStepModels models with the most tokens, so a run with many
+// steps or models still fits one event line.
+func TestFinalSnapshotBoundsStepModelUsage(t *testing.T) {
+	t.Parallel()
+
+	var models []ir.ModelUsage
+	for i := range MaxSnapshotStepModels + 1 {
+		models = append(models, ir.ModelUsage{Provider: "openai", Model: fmt.Sprint("m", i), Calls: 1, InputTokens: int64(i)})
+	}
+	status := &ir.DAGRunStatus{Name: "agents", DAGRunID: "run-1", AttemptID: "attempt-1", Status: ir.Succeeded,
+		OnExit: &ir.Node{Step: ir.Step{Name: "onExit"}, ModelUsage: &ir.StepModelUsage{NotReported: "gemini"}}}
+	for i := range MaxSnapshotDependencySteps + 1 {
+		status.Nodes = append(status.Nodes, &ir.Node{Step: ir.Step{Name: fmt.Sprint("step-", i)}, Status: ir.NodeSucceeded,
+			ModelUsage: &ir.StepModelUsage{Models: models}})
+	}
+
+	snapshot, err := DAGRunSnapshotFromEvent(NewDAGRunEvent(Source{Service: SourceServiceServer, Instance: "test"},
+		TypeDAGRunSucceeded, status, nil))
+
+	require.NoError(t, err)
+	first := snapshot.Nodes[0].ModelUsage
+	require.NotNil(t, first)
+	require.Len(t, first.Models, MaxSnapshotStepModels)
+	assert.Equal(t, fmt.Sprint("m", MaxSnapshotStepModels), first.Models[0].Model, "the most tokens first")
+	assert.NotContains(t, first.Models, models[0], "the fewest tokens left out")
+	assert.NotNil(t, snapshot.Nodes[MaxSnapshotDependencySteps-1].ModelUsage)
+	assert.Nil(t, snapshot.Nodes[MaxSnapshotDependencySteps].ModelUsage, "a step past the cap keeps none")
+	assert.Equal(t, "gemini", snapshot.OnExit.ModelUsage.NotReported)
 }
 
 func TestDAGRunSnapshotFromEventBackfillsLegacyDAGFile(t *testing.T) {
@@ -264,6 +299,27 @@ func TestDAGRunUpdateEventIDIncludesRecordedAt(t *testing.T) {
 	assert.NotEqual(t, first, second)
 }
 
+// A retry that fails before it starts fails the attempt that it was queued on
+// again.
+func TestNewDAGRunEventIdentifiesFailedOccurrences(t *testing.T) {
+	t.Parallel()
+
+	status := &ir.DAGRunStatus{
+		Name:      "briefing",
+		DAGRunID:  "run-1",
+		AttemptID: "attempt-1",
+		Status:    ir.Failed,
+	}
+	first := NewDAGRunEvent(Source{Service: SourceServiceScheduler}, TypeDAGRunFailed, status, nil)
+
+	status.QueuedAt = "2026-04-23T01:02:03Z"
+	requeued := NewDAGRunEvent(Source{Service: SourceServiceScheduler}, TypeDAGRunFailed, status, nil)
+	repeated := NewDAGRunEvent(Source{Service: SourceServiceServer}, TypeDAGRunFailed, status, nil)
+
+	assert.NotEqual(t, first.ID, requeued.ID)
+	assert.Equal(t, requeued.ID, repeated.ID)
+}
+
 func TestNewDAGRunEventIdentifiesWaitingOccurrences(t *testing.T) {
 	t.Parallel()
 
@@ -328,9 +384,9 @@ func TestNewDAGRunEventDeepClonesData(t *testing.T) {
 }
 
 // A run event keeps what a reader needs to tell a run that a broken
-// connection failed: the failed connections of steps and the cause of
-// sub-DAG steps. A connection that handed out its token, and the account,
-// stay out of the event.
+// connection failed: the failed connections of steps, those of their
+// mcp_servers included, and the cause of sub-DAG steps. A connection that
+// handed out its token, and the account, stay out of the event.
 func TestDAGRunEventKeepsConnectionCause(t *testing.T) {
 	t.Parallel()
 
@@ -351,6 +407,15 @@ func TestDAGRunEventKeepsConnectionCause(t *testing.T) {
 				Connection: &ir.NodeConnection{Name: "calendar", Account: "ops@example.com"},
 			},
 			{Step: ir.Step{Name: "files"}, Status: ir.NodeFailed, ConnectionCause: []string{"drive"}},
+			{
+				Step:   ir.Step{Name: "triage"},
+				Status: ir.NodeFailed,
+				MCPConnections: []ir.NodeMCPConnection{
+					{Name: "docs", Account: "ops@example.com", LastOutcome: "ok"},
+					{Name: "tracker", Account: "ops@example.com", Failure: ir.ConnectionNeedsAttention},
+				},
+				MCPCalls: 1,
+			},
 		},
 	}
 	event := NewDAGRunEvent(Source{Service: SourceServiceServer}, TypeDAGRunFailed, status, nil)
@@ -358,9 +423,10 @@ func TestDAGRunEventKeepsConnectionCause(t *testing.T) {
 
 	decoded, err := DAGRunStatusFromEvent(event)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"work-google", "drive"}, decoded.ConnectionCause())
+	assert.Equal(t, []string{"work-google", "drive", "tracker"}, decoded.ConnectionCause())
 	assert.Equal(t, &ir.NodeConnection{Name: "work-google", Failure: ir.ConnectionNeedsAttention}, decoded.Nodes[0].Connection)
 	assert.Nil(t, decoded.Nodes[1].Connection)
+	assert.Equal(t, []ir.NodeMCPConnection{{Name: "tracker", Failure: ir.ConnectionNeedsAttention}}, decoded.Nodes[3].MCPConnections)
 }
 
 func TestDAGRunStatusFromEventRejectsInvalidSnapshot(t *testing.T) {

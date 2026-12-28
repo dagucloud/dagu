@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -11,14 +11,14 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/tunnel"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/tunnel"
 )
 
 // schedulerPauseUnavailable is returned when no pause store is configured, which
@@ -72,29 +72,16 @@ func (a *API) GetSchedulerPauseState(ctx context.Context, _ api.GetSchedulerPaus
 }
 
 // schedulerRunning reports whether any scheduler instance holds the scheduling
-// lock, and whether that can be told at all. A member in an unknown state may
-// hold the lock, so it leaves the answer unknown unless another member is
-// active.
+// lock, and whether that can be told at all.
 func (a *API) schedulerRunning(ctx context.Context) (bool, bool) {
 	if a.serviceRegistry == nil {
 		return false, false
 	}
-	members, err := a.serviceRegistry.GetServiceMembers(ctx, serviceregistry.ServiceNameScheduler)
+	running, known, err := serviceregistry.Running(ctx, a.serviceRegistry, serviceregistry.ServiceNameScheduler)
 	if err != nil {
 		logger.Warn(ctx, "Failed to read scheduler instances", tag.Error(err))
-		return false, false
 	}
-	known := true
-	for _, member := range members {
-		switch member.Status {
-		case serviceregistry.ServiceStatusActive:
-			return true, true
-		case serviceregistry.ServiceStatusUnknown:
-			known = false
-		case serviceregistry.ServiceStatusInactive:
-		}
-	}
-	return false, known
+	return running, known
 }
 
 // UpdateSchedulerPauseState pauses or resumes scheduler-driven run creation for

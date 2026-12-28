@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package action
@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -192,6 +192,17 @@ func TestLoadManifestAcceptsDAG(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "source-action", m.Name)
 	assert.Equal(t, "workflow.yaml", m.DAG)
+
+	// Some Windows editors start a UTF-8 file with a byte order mark.
+	path := filepath.Join(dir, manifestFileName)
+	data, err := fileutil.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, append([]byte("\ufeff"), data...), 0o600))
+
+	marked, err := loadManifest(dir)
+
+	require.NoError(t, err)
+	assert.Equal(t, m, marked)
 }
 
 func TestLoadManifestRejectsMissingDAG(t *testing.T) {

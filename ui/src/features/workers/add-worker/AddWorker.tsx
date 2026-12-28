@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Plus, RefreshCw } from 'lucide-react';
@@ -8,6 +8,7 @@ import {
   WorkerAccessReason,
   type components,
 } from '@/api/v1/schema';
+import { Step } from '@/components/SetupSteps';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -38,7 +39,6 @@ import {
   ProblemText,
   reasonText,
   requestProblem,
-  Step,
   type RequestProblem,
 } from './parts';
 import { allReady, ReadinessBody } from './ReadinessStep';

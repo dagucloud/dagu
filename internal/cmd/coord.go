@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -12,24 +12,29 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"strconv"
+	"strings"
 	"syscall"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
-	"github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/aigateway"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/healthcheck"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/spf13/cobra"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -55,7 +60,7 @@ func CmdCoordinator() *cobra.Command {
 
 The coordinator server provides a central point for distributed workers to:
 - Poll for tasks to execute
-- Fetch DAG definitions and workspace bundles
+- Fetch DAG definitions and file-dependency bundles
 - Report task execution status, logs, artifacts, and persistent state
 - Send heartbeats, task-claim acknowledgements, and cancellation requests
 
@@ -121,8 +126,8 @@ func runCoordinator(ctx *Context, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to initialize coordinator: %w", err)
 	}
-	projects := coordCtx.followProjects(coordCtx)
-	svc, _, err := newCoordinator(coordCtx, peerCA, stores.SecretStore, stores.ProfileStore, coordCtx.serviceInventoryStore(), stores.HostKeys, projects)
+	namespaces := coordCtx.newNamespaceStoreCache()
+	svc, _, err := newCoordinator(coordCtx, peerCA, stores.SecretStore, stores.ProfileStore, coordCtx.serviceInventoryStore(), stores.HostKeys, namespaces)
 	if err != nil {
 		peerCA.unpublish()
 		return fmt.Errorf("failed to initialize coordinator: %w", err)
@@ -132,6 +137,10 @@ func runCoordinator(ctx *Context, _ []string) error {
 		peerCA.unpublish()
 		return fmt.Errorf("failed to start coordinator: %w", err)
 	}
+	// The namespace stores open once the coordinator is listed in the
+	// service registry, so a delete that reads it never misses one in use.
+	// Until then, calls for a namespace answer that its stores are not open.
+	runNamespaceStores(coordCtx, namespaces)
 
 	// Wait for context cancellation
 	<-coordCtx.Done()
@@ -148,8 +157,8 @@ func runCoordinator(ctx *Context, _ []string) error {
 }
 
 // newCoordinator constructs the coordinator service and handler with peerCA,
-// from prepareCoordinatorPeerCA. The given stores are the default project's;
-// projects, nil while projects are off, holds the others'.
+// from prepareCoordinatorPeerCA. The given stores are the default namespace's;
+// namespaces holds the others'.
 func newCoordinator(
 	ctx *Context,
 	peerCA preparedPeerCA,
@@ -157,7 +166,7 @@ func newCoordinator(
 	profileStore profile.Store,
 	nodeInventory inventory.Store,
 	hostKeys inventory.HostKeyStore,
-	projects *file.ProjectStoreCache,
+	namespaces *file.NamespaceStoreCache,
 ) (*coordinator.Service, *coordinator.Handler, error) {
 	cfg := ctx.Config
 	persistence := ctx.Persistence
@@ -207,6 +216,9 @@ func newCoordinator(
 	serverOpts = append(serverOpts,
 		grpc.MaxRecvMsgSize(grpcMaxMsgSize),
 		grpc.MaxSendMsgSize(grpcMaxMsgSize),
+		// Recovery comes first, so it also covers the other interceptors.
+		grpc.ChainUnaryInterceptor(recoverUnary(ctx)),
+		grpc.ChainStreamInterceptor(recoverStream(ctx)),
 	)
 
 	peerAuth, err := coordinatorPeerAuth(ctx, cfg)
@@ -229,8 +241,8 @@ func newCoordinator(
 	if err != nil {
 		return nil, nil, err
 	}
-	// h2c callers come first, so the list also holds the calls that
-	// coordinator.require_tls refuses.
+	// h2c callers come before the transport's interceptors, so the list also
+	// holds the calls that coordinator.require_tls refuses.
 	h2cCallers := coordinator.NewH2CCallers()
 	serverOpts = append(serverOpts,
 		grpc.ChainUnaryInterceptor(h2cCallers.UnaryInterceptor()),
@@ -253,10 +265,18 @@ func newCoordinator(
 	httpHealthServer := healthcheck.NewServer("coordinator", cfg.Coordinator.HealthPort)
 
 	// Create listener
-	addr := fmt.Sprintf("%s:%d", cfg.Coordinator.Host, cfg.Coordinator.Port)
+	addr := net.JoinHostPort(unbracketed(cfg.Coordinator.Host), strconv.Itoa(cfg.Coordinator.Port))
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create listener on %s: %w", addr, err)
+	}
+	// Port 0 leaves the port to the OS.
+	port := cfg.Coordinator.Port
+	if tcp, ok := listener.Addr().(*net.TCPAddr); ok {
+		port = tcp.Port
+	}
+	if ctx.desktopCoordinator != nil {
+		ctx.desktopCoordinator.listening(instanceID, listener.Addr())
 	}
 
 	// While connections are off, the coordinator opens no connection store,
@@ -264,18 +284,27 @@ func newCoordinator(
 	var (
 		connections connection.Store
 		tokens      broker.Source
+		models      *aigateway.Gateway
+		mcp         runctx.MCPGateway
 	)
 	if cfg.ConnectionsEnabled {
-		connections, tokens = coordinatorConnections(ctx)
+		connections, tokens, models = coordinatorConnections(ctx)
+		if connections != nil {
+			// The MCP gateway of steps on workers reads the same store, and
+			// dials no address of the coordinator's host (Spec 095).
+			mcp = agent.NewMCPGateway(ctx.serverStores.ConnectionStore, ctx.serverStores.ConnectionLocks(),
+				ctx.serverStores.ConnectionCatalogLocks(),
+				ctx.connectionStatusRecorder(eventstore.SourceServiceCoordinator).Record, coordinator.DialMCPServer)
+		}
 	}
 	// Create the handler with DAG-run status persistence and streamed log storage.
 	handler := coordinator.NewHandler(coordinator.HandlerConfig{
 		DAGRunRepository:          persistence.DAGRunRepository,
 		StateStore:                persistence.StateStore,
-		LogDir:                    ctx.projectPaths().LogDir,
-		ArtifactDir:               ctx.projectPaths().ArtifactDir,
+		LogDir:                    ctx.namespacePaths().LogDir,
+		ArtifactDir:               ctx.namespacePaths().ArtifactDir,
 		WorkspaceBundleDir:        workspacebundle.StoreDir(cfg.Paths.DataDir),
-		Owner:                     dispatch.CoordinatorEndpoint{ID: instanceID, Host: advertiseAddr, Port: cfg.Coordinator.Port},
+		Owner:                     dispatch.CoordinatorEndpoint{ID: instanceID, Host: advertiseAddr, Port: port},
 		DispatchTaskStore:         persistence.DispatchTaskStore,
 		WorkerHeartbeatStore:      persistence.WorkerHeartbeatStore,
 		DAGRunLeaseStore:          persistence.DAGRunLeaseStore,
@@ -286,8 +315,11 @@ func newCoordinator(
 		ConnectionStore:           connections,
 		ConnectionTokens:          tokens,
 		ConnectionsEnabled:        cfg.ConnectionsEnabled,
-		Projects:                  coordinatorProjectSource(cfg, projects),
-		ProjectsEnabled:           cfg.ProjectsEnabled,
+		IdentitySigner:            ctx.namespaceStores.IdentitySigner(),
+		ModelGateway:              models,
+		MCPGateway:                mcp,
+		SkillsDir:                 ctx.namespaceSkillsDir(),
+		Namespaces:                coordinatorNamespaceSource(cfg, namespaces),
 		NodeInventory:             nodeInventory,
 		TrustedHostKeys:           hostKeys,
 		AgentSessionCleanupQueue:  persistence.AgentSessionCleanupQueue,
@@ -309,6 +341,14 @@ func newCoordinator(
 		svc.ServeBuiltinTLS(peerCA.ca, cfg.Core.Peer.PublishedCAFile, peerCA.failed)
 	}
 	return svc, handler, nil
+}
+
+// unbracketed returns host without the brackets of an IPv6 address.
+func unbracketed(host string) string {
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		return host[1 : len(host)-1]
+	}
+	return host
 }
 
 // preparedPeerCA is the peer CA of a coordinator, if any, and how the
@@ -431,13 +471,14 @@ func coordinatorJoinReadiness(cfg *config.Config, peerCA *coordinator.PeerCA) co
 	return readiness
 }
 
-// coordinatorConnections returns the connection store and the token broker
-// that answer runs on workers, or nils when the store cannot be opened. The
+// coordinatorConnections returns the connection store, the token broker,
+// and the model gateway that answer runs on workers, or nils when the store
+// cannot be opened. The
 // coordinator runs for long, so its broker caches no token and reads the
 // token state on each request.
-func coordinatorConnections(ctx *Context) (connection.Store, broker.Source) {
+func coordinatorConnections(ctx *Context) (connection.Store, broker.Source, *aigateway.Gateway) {
 	if ctx.serverStores == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	store, err := ctx.serverStores.ConnectionStore()
 	if err == nil {
@@ -448,17 +489,22 @@ func coordinatorConnections(ctx *Context) (connection.Store, broker.Source) {
 			OnStatusChange: ctx.connectionStatusRecorder(eventstore.SourceServiceCoordinator).Record,
 		})
 		if err == nil {
-			return store, tokens
+			// The gateway of the model requests of steps on workers reads
+			// the keys through the same broker (Spec 094).
+			var models *aigateway.Gateway
+			if models, err = aigateway.New(aigateway.Config{Keys: tokens}); err == nil {
+				return store, tokens, models
+			}
 		}
 	}
 	logger.Warn(ctx, "Connections are unavailable to runs on workers", tag.Error(err))
-	return nil, nil
+	return nil, nil, nil
 }
 
 // coordinatorPeerAuth checks the peer token on coordinator calls: the
 // configured peer.token, or the token generated in the data directory. When the
 // generated token cannot be prepared and no token is required, the coordinator
-// still starts and accepts calls with a warning, as it did before peer tokens.
+// still starts, without a token.
 func coordinatorPeerAuth(ctx *Context, cfg *config.Config) (*coordinator.PeerTokenAuth, error) {
 	require := cfg.Coordinator.RequireToken
 	if token := cfg.Core.Peer.Token; token != "" {

@@ -1,0 +1,11 @@
+working_dir: .
+steps:
+  - id: review
+    action: agent.run
+    stdout: review.out
+    retry_policy: { limit: 1, interval_sec: 1 }
+    with:
+      provider: codex
+      connection: openai-main
+      model: gpt-5
+      prompt: failed-then-quiet

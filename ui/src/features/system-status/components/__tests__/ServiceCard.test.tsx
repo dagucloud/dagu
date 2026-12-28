@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
@@ -67,5 +67,38 @@ describe('ServiceCard', () => {
     );
 
     expect(screen.queryByText(/Plaintext calls/)).not.toBeInTheDocument();
+  });
+
+  it('marks a standby and an unknown instance, not an active one', () => {
+    const instance = (
+      host: string,
+      status: 'active' | 'inactive' | 'unknown'
+    ) => ({
+      instanceId: host,
+      host,
+      status,
+      startedAt: new Date().toISOString(),
+    });
+    render(
+      <ServiceCard
+        title="Scheduler Service"
+        icon={null}
+        instances={[
+          instance('host-a', 'active'),
+          instance('host-b', 'inactive'),
+          instance('host-c', 'unknown'),
+        ]}
+      />
+    );
+
+    expect(screen.getByText('host-a').parentElement).toHaveTextContent(
+      /^host-a0m$/
+    );
+    expect(screen.getByText('host-b').parentElement).toHaveTextContent(
+      'Standby'
+    );
+    expect(screen.getByText('host-c').parentElement).toHaveTextContent(
+      'Unknown'
+    );
   });
 });

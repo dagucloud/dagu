@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useWikiPageTabContext } from '@/contexts/WikiPageTabContext';
@@ -12,11 +12,7 @@ import { I18nProps } from '@/i18n/I18nProps';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 
 type Props = {
-  onDeleteWikiPage?: (
-    wikiPagePath: string,
-    title: string,
-    workspace?: string | null
-  ) => void;
+  onDeleteWikiPage?: (wikiPagePath: string, title: string) => void;
   toolbar?: React.ReactNode;
   onContentChange?: (content: string | null) => void;
 };
@@ -135,7 +131,6 @@ function WikiPageTabEditorPanel({
         <WikiPageTabBar
           className="flex-1 min-w-0 border-b-0"
           onCloseTabWithUnsaved={handleCloseTabWithUnsaved}
-          onDeleteWikiPage={onDeleteWikiPage}
           onCloseAllTabs={handleCloseAllTabs}
           onCloseOtherTabs={handleCloseOtherTabs}
         />
@@ -152,15 +147,10 @@ function WikiPageTabEditorPanel({
             <WikiPageEditor
               tabId={activeTab.id}
               wikiPagePath={activeTab.wikiPagePath}
-              workspace={activeTab.workspace}
               onDeleteWikiPage={
                 onDeleteWikiPage
                   ? () =>
-                      onDeleteWikiPage(
-                        activeTab.wikiPagePath,
-                        activeTab.title,
-                        activeTab.workspace
-                      )
+                      onDeleteWikiPage(activeTab.wikiPagePath, activeTab.title)
                   : undefined
               }
               onContentChange={onContentChange}

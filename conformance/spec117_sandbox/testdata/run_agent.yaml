@@ -1,0 +1,49 @@
+type: graph
+working_dir: .
+sandbox: { image: mirror.gcr.io/library/alpine:3.22, name: agents }
+params:
+  - STUBS: ""
+env:
+  - PATH: ${STUBS}:/usr/local/bin:/usr/bin:/bin
+harnesses:
+  here:
+    binary: sh
+    prefix_args: [-c, pwd, here]
+    prompt_mode: arg
+steps:
+  - id: agent
+    action: harness.run
+    with: { provider: claude, prompt: Fix the tests. }
+  - id: fallback
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Fix the tests.
+      fallback:
+        - provider: claude
+  - id: own_option
+    action: harness.run
+    with: { provider: claude, prompt: Fix the tests., permission-mode: plan }
+  - id: signed_out
+    action: harness.run
+    with: { provider: claude, prompt: SIGNED_OUT }
+  - id: missing
+    action: harness.run
+    with: { provider: omp, prompt: Fix the tests. }
+  - id: timeout
+    timeout_sec: 2
+    action: harness.run
+    with: { provider: claude, prompt: SLEEP }
+  - id: repeat
+    action: harness.run
+    with: { provider: claude, prompt: REPEAT }
+    repeat_policy:
+      repeat: until
+      condition: "test -f repeat.passed || { echo check-said-no; touch repeat.passed; exit 1; }"
+      interval_sec: 0
+      limit: 3
+  - id: new_dir
+    working_dir: new/dir
+    sandbox: { image: mirror.gcr.io/library/alpine:3.22, exclude: [] }
+    action: harness.run
+    with: { provider: here, prompt: Fix the tests. }

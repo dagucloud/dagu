@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -19,8 +19,8 @@ import (
 	"google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/status"
 
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 // CheckResult is what a check of one coordinator address found.
@@ -68,8 +68,8 @@ type TLSHandshake struct {
 	// worker's invite or certificate names.
 	Err error
 	// Fallback is the source of the h2c the client falls back to after the
-	// failed handshake, such as "tls failed on the network path"; empty when
-	// it does not fall back.
+	// failed handshake, such as "no TLS source"; empty when it does not
+	// fall back.
 	Fallback string
 	// Verified reports whether the client verified the server certificate.
 	// It is false on a handshake that peer.skip_tls_verify let pass.
@@ -252,10 +252,6 @@ func Check(ctx context.Context, config *Config, member serviceregistry.HostInfo)
 	} else {
 		result.TLS, result.Credential.CertSent = checkHandshake(connectCtx, config, plan, conn, member.Host)
 		h2cSource = result.TLS.Fallback
-		if h2cSource != "" {
-			// The calls fall back to h2c, which presents no certificate.
-			result.Credential.CertFile = ""
-		}
 	}
 	_ = conn.Close()
 	if result.TLS != nil && result.TLS.Err != nil && h2cSource == "" {
@@ -303,7 +299,9 @@ func checkAnswer(ctx context.Context, config *Config, plan connectionPlan, host,
 	case h2c:
 		opts = append(opts, grpc.WithTransportCredentials(h2cCredentials{source: h2cSource}))
 	default:
-		opts = append(opts, grpc.WithTransportCredentials(credentials.NewTLS(plan.tlsConfig(host))))
+		// Without a server name in its TLS config, gRPC takes the name from
+		// address and sends the whole address, which a refusal repeats.
+		opts = append(opts, grpc.WithTransportCredentials(credentials.NewTLS(plan.tlsConfig(""))))
 	}
 	conn, err := grpc.NewClient(address, opts...)
 	if err != nil {
@@ -328,7 +326,8 @@ func checkAnswer(ctx context.Context, config *Config, plan connectionPlan, host,
 		return nil
 	}
 	// The health service takes no credential; the worker list does.
-	if _, err := coordinatorv1.NewCoordinatorServiceClient(conn).GetWorkers(ctx, &coordinatorv1.GetWorkersRequest{}); err != nil {
+	workers, err := coordinatorv1.NewCoordinatorServiceClient(conn).GetWorkers(ctx, &coordinatorv1.GetWorkersRequest{})
+	if err != nil {
 		if isRequireTLSRefusal(err) {
 			return requireTLSError{source: h2cSource}
 		}
@@ -336,6 +335,9 @@ func checkAnswer(ctx context.Context, config *Config, plan connectionPlan, host,
 			return removedWorkerError{}
 		}
 		return fmt.Errorf("serving, but %w", callError(config, err))
+	}
+	if config.Namespaces && !workers.GetNamespaces() {
+		return errors.New("serving, but the worker takes no task from it: it " + withoutNamespaces)
 	}
 	return nil
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -36,7 +36,7 @@ vi.mock('@/contexts/UserPreference', () => ({
 
 beforeEach(() => {
   mermaidRenderMock.mockReset();
-  downloadBlobMock.mockReset();
+  downloadBlobMock.mockReset().mockResolvedValue('started');
   themeMock.resolved = 'light';
 });
 
@@ -510,19 +510,9 @@ describe('Graph zoom', () => {
     // Node clicks fire after a 250ms double-click window.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
-    fireEvent.pointerDown(graphNode, {
-      ...pointer,
-      buttons: 1,
-      clientX: 100,
-      clientY: 50,
-    });
-    fireEvent.pointerMove(graphNode, {
-      ...pointer,
-      buttons: 1,
-      clientX: 160,
-      clientY: 50,
-    });
-    fireEvent.pointerUp(graphNode, { ...pointer, clientX: 160, clientY: 50 });
+    fireEvent.pointerDown(graphNode, { ...pointer, clientX: 100, clientY: 50 });
+    fireEvent.mouseMove(graphNode, { clientX: 160, clientY: 50 });
+    fireEvent.mouseUp(graphNode, { button: 0, clientX: 160, clientY: 50 });
     fireEvent.click(graphNode);
 
     expect(viewport.scrollLeft).toBe(140);
@@ -530,7 +520,7 @@ describe('Graph zoom', () => {
     expect(onClickNode).not.toHaveBeenCalled();
 
     fireEvent.pointerDown(graphNode, { ...pointer, clientX: 100, clientY: 50 });
-    fireEvent.pointerUp(graphNode, { ...pointer, clientX: 100, clientY: 50 });
+    fireEvent.mouseUp(graphNode, { button: 0, clientX: 100, clientY: 50 });
     fireEvent.click(graphNode);
 
     act(() => vi.advanceTimersByTime(300));
@@ -554,28 +544,31 @@ describe('Graph zoom', () => {
     expect(boxHeight(container)).toBe('300px');
   });
 
-  // The release happened outside the graph, so the graph only sees the
-  // mouse coming back with no button held.
-  it('does not pan after the button was released outside the graph', async () => {
+  // Chrome on Linux can give the moves of a mouse drag another pointer ID
+  // than its press: the pan follows the mouse events across the page.
+  it('pans outside the graph until the button comes up', async () => {
     const { container } = await renderGraph(LARGE_SVG);
     const viewport = viewportOf(container);
-    const pointer = { pointerType: 'mouse', pointerId: 1, button: 0 };
     viewport.scrollLeft = 200;
 
     fireEvent.pointerDown(viewport, {
-      ...pointer,
-      buttons: 1,
+      pointerType: 'mouse',
+      pointerId: 1,
+      button: 0,
       clientX: 100,
       clientY: 50,
     });
     fireEvent.pointerMove(viewport, {
-      ...pointer,
-      buttons: 0,
+      pointerId: 9,
       clientX: 300,
       clientY: 50,
     });
+    fireEvent.mouseMove(document.body, { clientX: 160, clientY: 50 });
+    expect(viewport.scrollLeft).toBe(140);
 
-    expect(viewport.scrollLeft).toBe(200);
+    fireEvent.mouseUp(document.body, { button: 0, clientX: 160, clientY: 50 });
+    fireEvent.mouseMove(document.body, { clientX: 300, clientY: 50 });
+    expect(viewport.scrollLeft).toBe(140);
   });
 
   // 40000px wide needs 1.84% to fit the 736px inside the padding.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copyright (C) 2026 Yota Hamada
+# Copyright The Dagu Authors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 set -euo pipefail
@@ -74,6 +74,7 @@ GUM=""
 GUM_STATUS="skipped"
 GUM_REASON=""
 DOWNLOADER=""
+declare -a WGET_FLAGS=()
 OS=""
 ARCH=""
 INSTALL_OWNER="${SUDO_USER:-$(id -un 2>/dev/null || printf '%s' "${USER:-unknown}")}"
@@ -202,6 +203,20 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 
+# Paths the caller chose. Empty means the default for the chosen setup.
+REQUESTED_INSTALL_DIR="${DAGU_INSTALL_DIR}"
+REQUESTED_DAGU_HOME=""
+
+# Root needs no sudo, and minimal images often do not ship it.
+if [[ "$(id -u)" == "0" ]] && ! command -v sudo >/dev/null 2>&1; then
+    sudo() {
+        if [[ "${1:-}" == "-n" ]]; then
+            shift
+        fi
+        "$@"
+    }
+fi
+
 detect_downloader() {
     if command -v curl >/dev/null 2>&1; then
         DOWNLOADER="curl"
@@ -209,6 +224,11 @@ detect_downloader() {
     fi
     if command -v wget >/dev/null 2>&1; then
         DOWNLOADER="wget"
+        WGET_FLAGS=(--https-only --secure-protocol=TLSv1_2 --tries=3 --timeout=20)
+        # BusyBox wget, the only wget on Alpine, rejects the GNU-only flags.
+        if wget --help 2>&1 | grep -q BusyBox; then
+            WGET_FLAGS=(--timeout=20)
+        fi
         return 0
     fi
     printf '%s\n' "Missing downloader: install curl or wget." >&2
@@ -222,7 +242,7 @@ download_file() {
     if [[ "$DOWNLOADER" == "curl" ]]; then
         curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-delay 1 --retry-connrefused -o "$output" "$url"
     else
-        wget -q --https-only --secure-protocol=TLSv1_2 --tries=3 --timeout=20 -O "$output" "$url"
+        wget -q "${WGET_FLAGS[@]}" -O "$output" "$url"
     fi
 }
 
@@ -232,7 +252,7 @@ download_stdout() {
     if [[ "$DOWNLOADER" == "curl" ]]; then
         curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-delay 1 --retry-connrefused "$url"
     else
-        wget -qO- --https-only --secure-protocol=TLSv1_2 --tries=3 --timeout=20 "$url"
+        wget -qO- "${WGET_FLAGS[@]}" "$url"
     fi
 }
 
@@ -278,10 +298,15 @@ verify_sha256sum_file() {
     return 1
 }
 
+# Double quotes with these escapes parse the same in sh and in a systemd
+# EnvironmentFile. A single-quoted value cannot hold a quote in systemd.
 quote_env_value() {
     local value="$1"
-    value=${value//\'/\'\\\'\'}
-    printf "'%s'" "$value"
+    value=${value//\\/\\\\}
+    value=${value//\"/\\\"}
+    value=${value//\$/\\\$}
+    value=${value//\`/\\\`}
+    printf '"%s"' "$value"
 }
 
 xml_escape() {
@@ -507,7 +532,9 @@ is_promptable() {
     if [[ "$NO_PROMPT" == "1" ]]; then
         return 1
     fi
-    if [[ -r /dev/tty && -w /dev/tty ]]; then
+    # /dev/tty passes permission checks even without a controlling terminal
+    # (CI, cloud-init, docker build), so only opening it proves it works.
+    if { : <>/dev/tty; } 2>/dev/null; then
         return 0
     fi
     return 1
@@ -602,11 +629,11 @@ resolve_version() {
     fi
     local body
     body="$(download_stdout "$GITHUB_API_URL" 2>/dev/null || true)"
-    VERSION="$(printf '%s' "$body" | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n1 | sed 's/.*"\([^"]*\)".*/\1/')"
+    VERSION="$(printf '%s' "$body" | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n1 | sed 's/.*"\([^"]*\)".*/\1/' || true)"
     if [[ -n "$VERSION" ]]; then
         return 0
     fi
-    VERSION="$(download_stdout "${RELEASES_URL}/latest" 2>/dev/null | sed -n 's#.*/tag/\([^"]*\).*#\1#p' | head -n1 || true)"
+    VERSION="$(download_stdout "${RELEASES_URL}/latest" 2>/dev/null | sed -n 's#.*/releases/tag/\(v[0-9][^"&?/]*\).*#\1#p' | head -n1 || true)"
     if [[ -z "$VERSION" ]]; then
         ui_error "Failed to determine the latest Dagu version."
         exit 1
@@ -655,8 +682,8 @@ detect_skill_targets() {
 }
 
 default_install_dir() {
-    if [[ -n "$DAGU_INSTALL_DIR" ]]; then
-        printf '%s' "$DAGU_INSTALL_DIR"
+    if [[ -n "$REQUESTED_INSTALL_DIR" ]]; then
+        printf '%s' "$REQUESTED_INSTALL_DIR"
         return 0
     fi
     if [[ "$SERVICE_MODE" == "yes" && "$OS" == "linux" && "$SERVICE_SCOPE" == "system" ]]; then
@@ -667,6 +694,10 @@ default_install_dir() {
 }
 
 default_dagu_home() {
+    if [[ -n "$REQUESTED_DAGU_HOME" ]]; then
+        printf '%s' "$REQUESTED_DAGU_HOME"
+        return 0
+    fi
     if [[ "$OS" == "linux" && "$SERVICE_MODE" == "yes" && "$SERVICE_SCOPE" == "system" ]]; then
         printf '/var/lib/dagu'
     else
@@ -786,10 +817,21 @@ add_uninstall_install_path() {
     local item="$1"
     local existing
     [[ -z "$item" ]] && return 0
+    # -ef also matches one file reached through a linked directory, such as
+    # /usr/local/sbin on Fedora.
     for existing in "${UNINSTALL_INSTALL_PATHS[@]:-}"; do
-        [[ "$existing" == "$item" ]] && return 0
+        [[ "$existing" == "$item" || "$existing" -ef "$item" ]] && return 0
     done
     UNINSTALL_INSTALL_PATHS+=("$item")
+}
+
+# Package managers such as Homebrew and npm link their binary onto PATH, so a
+# symlink is left to the tool that installed it.
+add_probed_install_path() {
+    local path="$1"
+    if [[ -f "$path" && ! -L "$path" ]]; then
+        add_uninstall_install_path "$path"
+    fi
 }
 
 add_uninstall_dagu_home() {
@@ -865,7 +907,9 @@ strip_matching_install_paths() {
             filtered+=("$path")
         fi
     done
-    UNINSTALL_INSTALL_PATHS=("${filtered[@]}")
+    # The ${a[@]+"${a[@]}"} form expands an empty array: bash 3.2, the macOS
+    # default, treats a plain "${a[@]}" of one as unbound under set -u.
+    UNINSTALL_INSTALL_PATHS=(${filtered[@]+"${filtered[@]}"})
 }
 
 strip_matching_service_scopes() {
@@ -877,7 +921,7 @@ strip_matching_service_scopes() {
             filtered+=("$scope")
         fi
     done
-    UNINSTALL_SERVICE_SCOPES=("${filtered[@]}")
+    UNINSTALL_SERVICE_SCOPES=(${filtered[@]+"${filtered[@]}"})
 }
 
 choose_operation_mode() {
@@ -890,8 +934,11 @@ choose_operation_mode() {
     ui_section "Choose setup"
     if prompt_yes_no "Install or repair Dagu now?" "yes"; then
         UNINSTALL_MODE=0
-    else
+    elif prompt_yes_no "Uninstall Dagu instead?" "no"; then
         UNINSTALL_MODE=1
+    else
+        ui_info "No changes were made."
+        exit 0
     fi
 }
 
@@ -929,15 +976,22 @@ validate_uninstall_flags() {
     fi
 }
 
+# The server creates the initial admin only while it has no users, so initial
+# credentials are ignored for a data directory that already holds users.
+dagu_home_has_users() {
+    ls "$1"/data/users/*.json >/dev/null 2>&1
+}
+
+# Each prompt defaults to the value from the flags, so pressing Enter keeps it.
 run_install_wizard() {
-    local answer
+    local answer default_answer
     if ! is_promptable; then
         return 0
     fi
     ui_section "Recommended setup"
     ui_info "This wizard can install Dagu, run it in the background, create your first admin, and install the Dagu AI skill."
 
-    if prompt_yes_no "Install Dagu as a background service?" "yes"; then
+    if prompt_yes_no "Install Dagu as a background service?" "${SERVICE_MODE}"; then
         SERVICE_MODE="yes"
     else
         SERVICE_MODE="no"
@@ -945,32 +999,43 @@ run_install_wizard() {
     fi
 
     if [[ "$SERVICE_MODE" == "yes" && "$OS" == "linux" ]]; then
-        if prompt_yes_no "Use a system-wide Linux service?" "yes"; then
+        default_answer="no"
+        if [[ "$SERVICE_SCOPE" == "system" ]]; then
+            default_answer="yes"
+        fi
+        if prompt_yes_no "Use a system-wide Linux service?" "${default_answer}"; then
             SERVICE_SCOPE="system"
         else
             SERVICE_SCOPE="user"
         fi
     fi
 
-    if prompt_yes_no "Open Dagu only on this computer?" "yes"; then
+    default_answer="no"
+    if [[ "$HOST" == "127.0.0.1" ]]; then
+        default_answer="yes"
+    fi
+    if prompt_yes_no "Open Dagu only on this computer?" "${default_answer}"; then
         HOST="127.0.0.1"
-    else
+    elif [[ "$HOST" == "127.0.0.1" ]]; then
         HOST="0.0.0.0"
     fi
 
     PORT="$(prompt_text "Web UI port" "${PORT}")"
-    DAGU_INSTALL_DIR="$(prompt_text "Install directory" "${DAGU_INSTALL_DIR}")"
-    INSTALL_PATH="${DAGU_INSTALL_DIR}/dagu"
+    REQUESTED_INSTALL_DIR="$(prompt_text "Install directory" "$(default_install_dir)")"
 
     if [[ "$SERVICE_MODE" == "yes" ]]; then
-        DAGU_HOME_DIR="$(prompt_text "Dagu data directory" "${DAGU_HOME_DIR}")"
-        ADMIN_USERNAME="$(prompt_text "Initial admin username" "${ADMIN_USERNAME:-admin}")"
-        if [[ -z "$ADMIN_PASSWORD" ]]; then
-            ADMIN_PASSWORD="$(prompt_secret_confirm "Initial admin password")"
-        fi
-        if [[ "${#ADMIN_PASSWORD}" -lt 8 ]]; then
-            ui_error "The admin password must be at least 8 characters."
-            exit 1
+        REQUESTED_DAGU_HOME="$(prompt_text "Dagu data directory" "$(default_dagu_home)")"
+        if [[ -z "${ADMIN_USERNAME}${ADMIN_PASSWORD}" ]] && dagu_home_has_users "${REQUESTED_DAGU_HOME}"; then
+            ui_info "Keeping the existing accounts in ${REQUESTED_DAGU_HOME}."
+        else
+            ADMIN_USERNAME="$(prompt_text "Initial admin username" "${ADMIN_USERNAME:-admin}")"
+            if [[ -z "$ADMIN_PASSWORD" ]]; then
+                ADMIN_PASSWORD="$(prompt_secret_confirm "Initial admin password")"
+            fi
+            if [[ "${#ADMIN_PASSWORD}" -lt 8 ]]; then
+                ui_error "The admin password must be at least 8 characters."
+                exit 1
+            fi
         fi
     fi
 
@@ -1210,26 +1275,31 @@ discover_uninstall_artifacts() {
     UNINSTALL_MAC_SERVICE=0
 
     if [[ "$OS" == "linux" ]]; then
-        discover_linux_uninstall_scope "system"
-        discover_linux_uninstall_scope "user"
+        if [[ "$requested_scope" != "user" ]]; then
+            discover_linux_uninstall_scope "system"
+        fi
+        if [[ "$requested_scope" != "system" ]]; then
+            discover_linux_uninstall_scope "user"
+        fi
     else
         discover_mac_uninstall
     fi
 
-    if command -v dagu >/dev/null 2>&1; then
-        add_uninstall_install_path "$(command -v dagu)"
+    # A requested scope limits the search to that scope's default paths.
+    if [[ -z "$requested_scope" ]]; then
+        add_probed_install_path "$(command -v dagu || true)"
     fi
-    if [[ -f "${HOME}/.local/bin/dagu" ]]; then
-        add_uninstall_install_path "${HOME}/.local/bin/dagu"
+    if [[ "$requested_scope" != "system" ]]; then
+        add_probed_install_path "${HOME}/.local/bin/dagu"
+        if [[ -d "${HOME}/.dagu" ]]; then
+            add_uninstall_dagu_home "${HOME}/.dagu"
+        fi
     fi
-    if [[ -f "/usr/local/bin/dagu" ]]; then
-        add_uninstall_install_path "/usr/local/bin/dagu"
-    fi
-    if [[ -d "${HOME}/.dagu" ]]; then
-        add_uninstall_dagu_home "${HOME}/.dagu"
-    fi
-    if [[ -d "/var/lib/dagu" ]]; then
-        add_uninstall_dagu_home "/var/lib/dagu"
+    if [[ "$requested_scope" != "user" ]]; then
+        add_probed_install_path "/usr/local/bin/dagu"
+        if [[ -d "/var/lib/dagu" ]]; then
+            add_uninstall_dagu_home "/var/lib/dagu"
+        fi
     fi
     SERVICE_SCOPE="${requested_scope}"
     find_managed_path_profiles
@@ -1289,7 +1359,7 @@ show_uninstall_plan() {
     ui_kv "Data directory" "${data_action}: $( [[ ${#UNINSTALL_DAGU_HOMES[@]} -gt 0 ]] && join_with_comma "${UNINSTALL_DAGU_HOMES[@]}" || printf 'none detected' )"
     ui_kv "PATH cleanup" "$( [[ ${#UNINSTALL_PATH_PROFILES[@]} -gt 0 ]] && join_with_comma "${UNINSTALL_PATH_PROFILES[@]}" || printf 'none detected' )"
     if [[ "$REMOVE_SKILL" == "1" ]]; then
-        ui_kv "AI skill removal" "$( [[ ${#UNINSTALL_SKILL_DIRS[@]} -gt 0 || ${#UNINSTALL_COPILOT_FILES[@]} -gt 0 ]] && join_with_comma "${UNINSTALL_SKILL_DIRS[@]}" "${UNINSTALL_COPILOT_FILES[@]}" || printf 'requested, but nothing detected' )"
+        ui_kv "AI skill removal" "$( [[ ${#UNINSTALL_SKILL_DIRS[@]} -gt 0 || ${#UNINSTALL_COPILOT_FILES[@]} -gt 0 ]] && join_with_comma ${UNINSTALL_SKILL_DIRS[@]+"${UNINSTALL_SKILL_DIRS[@]}"} ${UNINSTALL_COPILOT_FILES[@]+"${UNINSTALL_COPILOT_FILES[@]}"} || printf 'requested, but nothing detected' )"
     else
         ui_kv "AI skill removal" "keep"
     fi
@@ -1359,6 +1429,7 @@ remove_binary_path() {
     fi
     sudo_if_needed rm -f "${path}"
     parent="$(dirname "${path}")"
+    sudo_if_needed rm -rf "${parent}/dagu-sandbox"
     if ! is_unsafe_delete_target "${parent}"; then
         sudo_if_needed rmdir "${parent}" >/dev/null 2>&1 || true
     fi
@@ -1567,6 +1638,8 @@ sudo_if_needed() {
     return 1
 }
 
+# Installs the dagu of the extracted archive, with the programs of sandboxes
+# that the archive holds beside it in dagu-sandbox.
 install_binary() {
     local source_binary="$1"
     if [[ "$DRY_RUN" == "1" ]]; then
@@ -1574,14 +1647,54 @@ install_binary() {
         return 0
     fi
 
-    mkdir -p "${DAGU_INSTALL_DIR}" 2>/dev/null || true
-    if install -m 0755 "${source_binary}" "${INSTALL_PATH}" 2>/dev/null; then
+    if place_release "" "$(dirname "${source_binary}")" 2>/dev/null; then
         return 0
     fi
 
     ui_info "Using sudo to install into ${DAGU_INSTALL_DIR}"
-    sudo mkdir -p "${DAGU_INSTALL_DIR}"
-    sudo install -m 0755 "${source_binary}" "${INSTALL_PATH}"
+    place_release sudo "$(dirname "${source_binary}")"
+}
+
+# Puts dagu and the programs of sandboxes of the archive extracted in $2 in
+# place, running each command with $1, sudo or nothing. Every program goes
+# in under a temporary name beside its place before any is renamed over the
+# old one, and dagu goes in last: a dagu runs only the programs of its own
+# release, so until the new dagu is in place, the old one refuses the new
+# programs, also when the install stops halfway. The files of the folder
+# are replaced and never the folder, which the sandboxes that run keep.
+# Every user can run the programs, whatever the umask.
+place_release() {
+    local as="$1" dir="$2" new="$2/dagu-sandbox" programs="${DAGU_INSTALL_DIR}/dagu-sandbox" path mode
+    ${as} mkdir -p "${DAGU_INSTALL_DIR}" || return 1
+    if [[ -d "${new}" ]]; then
+        (cd "${new}" && find . -type d) | while IFS= read -r path; do
+            [[ -d "${programs}/${path}" ]] || ${as} install -d -m 0755 "${programs}/${path}" || exit 1
+        done || return 1
+        if ! files_of "${new}" | while IFS= read -r path; do
+            mode=0644
+            [[ -x "${new}/${path}" ]] && mode=0755
+            ${as} install -m "${mode}" "${new}/${path}" "${programs}/${path}.new" || exit 1
+        done; then
+            files_of "${new}" | while IFS= read -r path; do
+                [[ ! -e "${programs}/${path}.new" ]] || ${as} rm -f "${programs}/${path}.new"
+            done
+            return 1
+        fi
+        files_of "${new}" | while IFS= read -r path; do
+            ${as} mv -f "${programs}/${path}.new" "${programs}/${path}" || exit 1
+        done || return 1
+        # The files of an older release that this one lacks.
+        files_of "${programs}" | while IFS= read -r path; do
+            [[ -e "${new}/${path}" ]] || ${as} rm -f "${programs}/${path}" || exit 1
+        done || return 1
+    fi
+    ${as} install -m 0755 "${dir}/dagu" "${INSTALL_PATH}.new" &&
+        ${as} mv -f "${INSTALL_PATH}.new" "${INSTALL_PATH}"
+}
+
+# Lists the files in the folder $1 by their paths from it.
+files_of() {
+    (cd "$1" && find . -type f)
 }
 
 managed_path_block() {
@@ -1733,8 +1846,10 @@ maybe_enable_linux_linger() {
         return 0
     fi
     if prompt_yes_no "Keep the Dagu background service running even after you log out?" "yes"; then
-        if command -v sudo >/dev/null 2>&1; then
-            sudo loginctl enable-linger "${INSTALL_OWNER}" >/dev/null 2>&1 || ui_warn "Could not enable linger automatically."
+        # systemd lets users set this for themselves, but not on every host.
+        if ! loginctl --no-ask-password enable-linger "${INSTALL_OWNER}" >/dev/null 2>&1 &&
+            ! sudo loginctl enable-linger "${INSTALL_OWNER}" >/dev/null 2>&1; then
+            ui_warn "Could not keep the service running after logout. Run as root: loginctl enable-linger ${INSTALL_OWNER}"
         fi
     fi
 }
@@ -1832,9 +1947,6 @@ EOF
 </dict>
 </plist>
 EOF
-    if [[ -f "${SERVICE_PLIST_FILE}" ]]; then
-        cp "${SERVICE_PLIST_FILE}" "${SERVICE_PLIST_FILE}.$(date +%Y%m%d%H%M%S).bak"
-    fi
     install -m 0644 "${tmp}" "${SERVICE_PLIST_FILE}"
 }
 
@@ -1933,6 +2045,12 @@ write_service_files() {
             write_mac_env_file "${SERVICE_BOOTSTRAP_FILE}" "yes"
         else
             remove_bootstrap_file
+        fi
+        # Back up only here: later rewrites of the plist add or remove the
+        # bootstrap password, and a backup of those would keep it on disk. A
+        # plist a failed run left with the password is not backed up either.
+        if [[ -f "${SERVICE_PLIST_FILE}" ]] && ! grep -q INITIAL_ADMIN_PASSWORD "${SERVICE_PLIST_FILE}"; then
+            cp "${SERVICE_PLIST_FILE}" "${SERVICE_PLIST_FILE}.$(date +%Y%m%d%H%M%S).bak"
         fi
         write_mac_plist
     fi
@@ -2041,7 +2159,7 @@ verify_bootstrap_flow() {
         return 0
     fi
     if ! has_admin_bootstrap; then
-        ui_warn "No initial admin credentials were provided. Open ${SERVICE_URL}/setup to finish the first-time setup."
+        ui_warn "No initial admin credentials were provided. If Dagu has no admin yet, open ${SERVICE_URL}/setup to create one."
         return 0
     fi
     if ! wait_for_health 60; then
@@ -2156,7 +2274,7 @@ main() {
         run_uninstall_wizard
         show_uninstall_plan
         run_uninstall
-        if uninstall_has_anything; then
+        if [[ "$DRY_RUN" != "1" ]] && uninstall_has_anything; then
             print_uninstall_summary
         fi
         exit 0
@@ -2194,4 +2312,6 @@ main() {
     open_browser_if_requested
 }
 
-main "$@"
+# Sourced, as a test of its functions does, the script defines them and
+# installs nothing.
+(return 0 2>/dev/null) || main "$@"

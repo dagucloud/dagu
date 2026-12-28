@@ -1,9 +1,5 @@
 # Spec 078: JS Run Action
 
-## Status
-
-Implemented.
-
 ## Scope
 
 This spec covers `js.run` input binding, output publication, sandbox
@@ -27,7 +23,8 @@ Objects and lists arrive as native JavaScript objects and arrays. String values
 follow ordinary executor-config reference resolution and contribute inferred
 dependencies.
 
-`with.input_file` names a file whose contents are bound to `input`.
+`with.input_file` names a file whose contents are bound to `input`. A
+relative path names a file under the step working directory.
 `with.format` selects how string input is interpreted. `auto` (default)
 parses a string that is a JSON object or array and binds any other string
 as-is, `text` always binds the string as-is, and `json` always parses and
@@ -113,11 +110,3 @@ steps:
         return urls;
     output: LINKS
 ```
-
-## Conformance
-
-`conformance/spec078_js_run/` runs fixtures with `dagu start` and checks the
-written stdout for each output shape, inline and file input, template
-literals, console output, `Date` local time under a DAG and a step `TZ`, and
-failures from thrown errors and timeouts. It
-checks `dagu validate` for the configuration errors above.

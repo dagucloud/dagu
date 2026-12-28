@@ -1,20 +1,17 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package command_test
 
 import (
-	"context"
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/command"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/command"
 	"github.com/stretchr/testify/require"
 )
 
 func TestSpec014ShellBuilderCommandCarrierValidation(t *testing.T) {
-	ctx := context.Background()
-
 	tests := []struct {
 		name    string
 		builder command.ShellCommandBuilderForTest
@@ -196,7 +193,7 @@ func TestSpec014ShellBuilderCommandCarrierValidation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := command.BuildShellCommandForTest(ctx, tt.builder)
+			got, err := command.BuildShellCommandForTest(tt.builder)
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				return

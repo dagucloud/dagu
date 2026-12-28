@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package aqua
@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -31,11 +32,11 @@ import (
 	aquaregistry "github.com/aquaproj/aqua/v2/pkg/install-registry"
 	aquainstallpackage "github.com/aquaproj/aqua/v2/pkg/installpackage"
 	aquaruntime "github.com/aquaproj/aqua/v2/pkg/runtime"
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/tools"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/tools"
 	"github.com/spf13/afero"
 )
 
@@ -305,12 +306,16 @@ func (i *Installer) installResolved(ctx context.Context, cfg *ir.ToolConfig, opt
 			if err != nil {
 				return nil, err
 			}
-			manifest.Commands[command] = tools.Command{
+			entry := tools.Command{
 				Name:    command,
 				Path:    shimPath,
 				Package: pkg.Package,
 				Version: pkg.Version,
 			}
+			if pkg.Package == "nodejs/node" && command == "npx" {
+				entry.TargetPath = resolved.ExePath
+			}
+			manifest.Commands[command] = entry
 		}
 	}
 	if err := writeManifest(paths.ManifestFile, manifest); err != nil {
@@ -342,6 +347,23 @@ func readyManifest(paths tools.CacheLayout, platform, hash string) (*tools.Manif
 	for name, command := range manifest.Commands {
 		if name == "" || command.Name != name || !isPathWithin(paths.BinDir, command.Path) {
 			return nil, nil
+		}
+		if command.Package == "nodejs/node" && name == "npx" {
+			// Regenerate old manifests that cannot identify the original
+			// npx package layout, and rebuild if the target has disappeared.
+			if command.TargetPath == "" || !isPathWithin(paths.RootDir, command.TargetPath) {
+				return nil, nil
+			}
+			info, err := fileutil.Stat(command.TargetPath)
+			if err != nil {
+				if os.IsNotExist(err) {
+					return nil, nil
+				}
+				return nil, err
+			}
+			if !info.Mode().IsRegular() {
+				return nil, nil
+			}
 		}
 		info, err := os.Stat(command.Path)
 		if err != nil {
@@ -827,8 +849,7 @@ func aquaProxyReady(rootDir string, rt *aquaruntime.Runtime) bool {
 	if !rt.IsWindows() {
 		return fileExists(filepath.Join(rootDir, "aqua-proxy"))
 	}
-	matches, err := filepath.Glob(filepath.Join(
-		rootDir,
+	matches, err := fileutil.GlobIn(rootDir, path.Join(
 		"internal",
 		"pkgs",
 		"github_release",

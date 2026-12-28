@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordreport
@@ -12,16 +12,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -65,6 +65,23 @@ type LogStreamer struct {
 
 	schedulerMu     sync.RWMutex
 	schedulerWriter *schedulerLogWriter
+
+	// agentStreams holds the writer of the stream file of each agent.run
+	// step, and agentStreamMu guards the map.
+	agentStreamMu sync.Mutex
+	agentStreams  map[string]*stepLogWriter
+
+	// logEnds holds where the closed writers of the log files of steps ended, and
+	// logEndMu guards the map.
+	logEndMu sync.Mutex
+	logEnds  map[stepLog]uint64
+}
+
+// stepLog names a log file of a step, which each execution of the step in the attempt
+// continues.
+type stepLog struct {
+	attemptID, step string
+	streamType      int
 }
 
 // NewLogStreamer creates a new LogStreamer
@@ -187,7 +204,8 @@ func (s *LogStreamer) NewStepWriter(ctx context.Context, stepName string, stream
 		ctx = context.Background()
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
-	return &stepLogWriter{
+	log := stepLog{attemptID: s.getAttemptID(), step: stepName, streamType: streamType}
+	w := &stepLogWriter{
 		parentCtx:  ctx,
 		ctx:        streamCtx,
 		cancel:     cancel,
@@ -195,7 +213,29 @@ func (s *LogStreamer) NewStepWriter(ctx context.Context, stepName string, stream
 		stepName:   stepName,
 		streamType: streamType,
 		buffer:     make([]byte, 0, logBufferSize),
+		log:        log,
+		byteOffset: s.logEnd(log),
 	}
+	if streamType == runctx.StreamTypeAgentStream {
+		s.setAgentStreamWriter(stepName, w)
+	}
+	return w
+}
+
+// logEnd returns where the last closed writer of log ended.
+func (s *LogStreamer) logEnd(log stepLog) uint64 {
+	s.logEndMu.Lock()
+	defer s.logEndMu.Unlock()
+	return s.logEnds[log]
+}
+
+func (s *LogStreamer) setLogEnd(log stepLog, end uint64) {
+	s.logEndMu.Lock()
+	defer s.logEndMu.Unlock()
+	if s.logEnds == nil {
+		s.logEnds = make(map[stepLog]uint64)
+	}
+	s.logEnds[log] = end
 }
 
 // NewSchedulerLogWriter creates a writer that writes to both a local file
@@ -301,6 +341,7 @@ type stepLogWriter struct {
 	streamer          *LogStreamer
 	stepName          string
 	streamType        int
+	log               stepLog
 	buffer            []byte
 	remoteBuffer      []byte
 	sequence          uint64
@@ -369,7 +410,10 @@ func (w *stepLogWriter) FlushIfDue() error {
 // Sent data remains buffered until the coordinator acknowledges the stream.
 func (w *stepLogWriter) flushLocked() error {
 	if len(w.buffer) > 0 {
-		w.streamer.mirrorToSchedulerLog(w.buffer)
+		// The scheduler log shows the output of a step, not its agent stream.
+		if w.streamType != runctx.StreamTypeAgentStream {
+			w.streamer.mirrorToSchedulerLog(w.buffer)
+		}
 		w.remoteBuffer = append(w.remoteBuffer, w.buffer...)
 		w.buffer = w.buffer[:0]
 	}
@@ -528,6 +572,7 @@ func (w *stepLogWriter) Close() error {
 	}
 	w.closed = true
 	defer w.cancelStream()
+	defer func() { w.streamer.setLogEnd(w.log, w.byteOffset) }()
 
 	retryCtx, cancel := context.WithTimeout(w.parentCtx, finalDeliveryRetryTimeout)
 	defer cancel()
@@ -604,6 +649,8 @@ func toProtoStreamType(streamType int) coordinatorv1.LogStreamType {
 		return coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDOUT
 	case runctx.StreamTypeStderr:
 		return coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDERR
+	case runctx.StreamTypeAgentStream:
+		return coordinatorv1.LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM
 	default:
 		return coordinatorv1.LogStreamType_LOG_STREAM_TYPE_UNSPECIFIED
 	}

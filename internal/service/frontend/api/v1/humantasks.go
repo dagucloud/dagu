@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -13,14 +13,14 @@ import (
 	"net/http"
 	"strings"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/humantask"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/humantask"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 type humanTaskInputContextKey struct{}
@@ -113,12 +113,13 @@ func (a *API) CompleteHumanTask(
 	service := a.humanTaskService()
 	completedBy, completedByID := manualActionSubject(ctx)
 	result, err := service.Complete(a.withEventContext(ctx), humantask.CompleteRequest{
-		DAGName:       request.Name,
-		DAGRunID:      request.DagRunId,
-		StepID:        request.StepId,
-		Input:         input,
-		CompletedBy:   completedBy,
-		CompletedByID: completedByID,
+		DAGName:           request.Name,
+		DAGRunID:          request.DagRunId,
+		StepID:            request.StepId,
+		Input:             input,
+		ExpectedIteration: request.Params.ExpectedIteration,
+		CompletedBy:       completedBy,
+		CompletedByID:     completedByID,
 	})
 	if err != nil {
 		a.logHumanTaskCompletion(ctx, request.Name, request.DagRunId, request.StepId, result, err)
@@ -252,6 +253,7 @@ func (a *API) humanTaskService() *humantask.Service {
 		DAGRunRepository: a.dagRunRepository,
 		QueueStore:       a.queueStore,
 		ProcRepository:   a.procRepository,
+		Owner:            &a.dagRunMgr,
 	}
 }
 

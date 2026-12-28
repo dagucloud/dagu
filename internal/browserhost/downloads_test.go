@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package browserhost_test
@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/dagucloud/dagu/v2/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -140,4 +140,36 @@ func TestDownloadWatcherAwaitsADownloadToBegin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
 	assert.ErrorIs(t, watcher.AwaitBegun(ctx, 1), context.DeadlineExceeded)
+}
+
+func TestDownloadGrace(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	watcher, err := browserhost.WatchDownloads(ctx, serveDownloads(t, nil), t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = watcher.Close() })
+	checks := 0
+	_, err = watcher.WaitUntilQuiet(ctx, time.Minute, 5*time.Second, func(_ context.Context, end time.Time) bool {
+		require.LessOrEqual(t, time.Until(end), 5*time.Second)
+		checks++
+		return checks == 2
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, checks)
+}
+
+func TestDownloadBeginsDuringQuietCheck(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	watcher, err := browserhost.WatchDownloads(ctx, serveDownloads(t, []downloadEvent{
+		begin("one", "report.pdf"), progress("one", "canceled"),
+	}), t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = watcher.Close() })
+	_, err = watcher.WaitUntilQuiet(ctx, time.Minute, time.Minute, func(context.Context, time.Time) bool {
+		return watcher.AwaitBegun(ctx, 0) == nil
+	})
+	require.ErrorContains(t, err, "report.pdf")
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { expect, test } from './helpers/test';
@@ -32,7 +32,6 @@ test('reorders sidebar bookmarks and keeps their order after reload', async ({
           name,
           type,
           intervalDays: 1,
-          workspaceScope: 'default',
           pinned: true,
         },
       });

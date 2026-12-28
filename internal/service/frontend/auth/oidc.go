@@ -1,10 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package auth
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,14 +16,14 @@ import (
 	"time"
 
 	oidc "github.com/coreos/go-oidc"
-	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/oidcprovision"
+	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	authservice "github.com/dagucloud/dagu/v3/internal/service/auth"
+	"github.com/dagucloud/dagu/v3/internal/service/oidcprovision"
 	"golang.org/x/oauth2"
 )
 
@@ -272,11 +273,11 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 
 		// Verify state
 		stateCookie, err := r.Cookie(cookieState)
-		if err != nil {
+		if err != nil || stateCookie.Value == "" {
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: state not found")
 			return
 		}
-		if r.URL.Query().Get("state") != stateCookie.Value {
+		if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("state")), []byte(stateCookie.Value)) != 1 {
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: state mismatch")
 			return
 		}
@@ -316,11 +317,11 @@ func BuiltinOIDCCallbackHandler(cfg *BuiltinOIDCConfig) http.HandlerFunc {
 
 		// Verify nonce
 		nonceCookie, err := r.Cookie(cookieNonce)
-		if err != nil {
+		if err != nil || nonceCookie.Value == "" {
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: nonce not found")
 			return
 		}
-		if idToken.Nonce != nonceCookie.Value {
+		if subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(nonceCookie.Value)) != 1 {
 			redirectWithError(w, r, cfg.LoginBasePath, "Authentication failed: nonce mismatch")
 			return
 		}

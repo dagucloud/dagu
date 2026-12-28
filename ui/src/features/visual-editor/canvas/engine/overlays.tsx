@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Maximize, Minus, Plus } from 'lucide-react';
@@ -14,6 +14,7 @@ import {
   type ReactNode,
 } from 'react';
 import { IconButton } from '@/components/ui/icon-button';
+import { useMouseDrag } from '@/hooks/useMouseDrag';
 import { useI18n } from '@/i18n/I18nProvider';
 import { cn, FOCUS_RING } from '@/lib/utils';
 import {
@@ -647,6 +648,8 @@ export function MiniMap({
   // view would map one point of the overview to another place of the graph
   // at each move, and the view would run away from the pointer.
   const dragLayout = useRef<MinimapLayout | null>(null);
+  // The pointer of the drag; null for a mouse, which useMouseDrag follows.
+  const dragPointer = useRef<number | null>(null);
   const wheelStep = useRef(createWheelStepper());
   const [moving, setMoving] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -745,6 +748,50 @@ export function MiniMap({
     return () => clearTimeout(timer);
   }, [x, y, zoom]);
 
+  // Centres the view on the point of the overview under the pointer, in the
+  // layout held for the drag.
+  const centerOn = (clientX: number, clientY: number) => {
+    const held = dragLayout.current;
+    const rect = surface?.getBoundingClientRect();
+    if (!held || !rect || rect.width === 0) {
+      return;
+    }
+    const { box } = held;
+    const fx = box.x + ((clientX - rect.left) / rect.width) * box.width;
+    const fy = box.y + ((clientY - rect.top) / rect.height) * box.height;
+    const current = store.getViewport();
+    store.noteUserMove();
+    onUserMove?.();
+    store.setViewport({
+      ...current,
+      x: size.width / 2 - fx * current.zoom,
+      y: size.height / 2 - fy * current.zoom,
+    });
+  };
+
+  // A cancelled gesture, such as a system gesture on a touch screen, ends the
+  // drag as a release does.
+  const stopDragging = () => {
+    dragLayout.current = null;
+  };
+  // Each input acts only on the drag that it started; null is the mouse.
+  const owns = (pointerId: number | null) =>
+    dragLayout.current !== null && dragPointer.current === pointerId;
+  const followMouse = useMouseDrag({
+    move: (event) => {
+      if (owns(null)) centerOn(event.clientX, event.clientY);
+    },
+    end: () => {
+      if (owns(null)) stopDragging();
+    },
+    cancel: () => {
+      if (owns(null)) stopDragging();
+    },
+  });
+  const stopPointerDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (owns(event.pointerId)) stopDragging();
+  };
+
   const rects = store.nodeRects();
   // The selected nodes keep the colour of the selection in the overview.
   const selectedRects = new Set(
@@ -763,30 +810,6 @@ export function MiniMap({
   // tells that there is more to see, and where.
   const resting = persistent || (!fitted && settled);
   const { pixelWidth, pixelHeight } = layout;
-
-  const centerOn = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    if (rect.width === 0) {
-      return;
-    }
-    const { box } = dragLayout.current ?? layout;
-    const fx = box.x + ((event.clientX - rect.left) / rect.width) * box.width;
-    const fy = box.y + ((event.clientY - rect.top) / rect.height) * box.height;
-    const current = store.getViewport();
-    store.noteUserMove();
-    onUserMove?.();
-    store.setViewport({
-      ...current,
-      x: size.width / 2 - fx * current.zoom,
-      y: size.height / 2 - fy * current.zoom,
-    });
-  };
-
-  // A cancelled gesture, such as a system gesture on a touch screen, ends the
-  // drag as a release does.
-  const stopDragging = () => {
-    dragLayout.current = null;
-  };
 
   const visible = moving || hovered || resting;
   return (
@@ -809,23 +832,34 @@ export function MiniMap({
         style={{ width: pixelWidth, height: pixelHeight }}
         className="relative cursor-pointer rounded-md border bg-card/90 shadow-sm"
         onPointerDown={(event) => {
+          const mouse = event.pointerType === 'mouse';
+          // Only the primary button drags with a mouse: a context menu can
+          // take the release of another one.
+          if (mouse && event.button !== 0) {
+            return;
+          }
           // The layout of the view at the press, not of the last render.
           dragLayout.current =
             minimapLayout(
               store.nodeRects(),
               visibleRect(store.getViewport(), size)
             ) ?? layout;
-          event.currentTarget.setPointerCapture?.(event.pointerId);
-          centerOn(event);
+          dragPointer.current = mouse ? null : event.pointerId;
+          if (mouse) {
+            followMouse();
+          } else {
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+          }
+          centerOn(event.clientX, event.clientY);
         }}
         onPointerMove={(event) => {
-          if (dragLayout.current) {
-            centerOn(event);
+          if (owns(event.pointerId)) {
+            centerOn(event.clientX, event.clientY);
           }
         }}
-        onPointerUp={stopDragging}
-        onPointerCancel={stopDragging}
-        onLostPointerCapture={stopDragging}
+        onPointerUp={stopPointerDrag}
+        onPointerCancel={stopPointerDrag}
+        onLostPointerCapture={stopPointerDrag}
         onPointerEnter={() => setHovered(true)}
         onPointerLeave={() => setHovered(false)}
       >

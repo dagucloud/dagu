@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { AlertTriangle, FileQuestion, RefreshCw } from 'lucide-react';
@@ -17,16 +17,20 @@ import LoadingIndicator from '@/components/ui/loading-indicator';
 import { useI18n } from '@/i18n/I18nProvider';
 import { getQueryErrorMessage } from '@/lib/queryErrors';
 
-/** Placeholder shown while a page's primary resource is loading. */
+/**
+ * Placeholder shown while a page's primary resource is loading. It fills the
+ * area left to it and shows a spinner in the middle only when the load is
+ * slow, so that a fast load shows no flash of it.
+ */
 export function PageLoading(): ReactNode {
   const { ts } = useI18n();
   return (
     <div
       role="status"
       aria-label={ts('Loading...')}
-      className="flex min-h-48 flex-1 items-center justify-center"
+      className="flex h-full min-h-48 flex-1 flex-col"
     >
-      <LoadingIndicator />
+      <LoadingIndicator fill delayed />
     </div>
   );
 }
@@ -157,7 +161,13 @@ export function InlineLoadError({
         {getQueryErrorMessage(error, ts('The server did not respond.'))}
       </span>
       {onRetry && (
-        <Button variant="link" size="xs" className="px-0" onClick={onRetry}>
+        <Button
+          type="button"
+          variant="link"
+          size="xs"
+          className="px-0"
+          onClick={onRetry}
+        >
           {ts('Try again')}
         </Button>
       )}

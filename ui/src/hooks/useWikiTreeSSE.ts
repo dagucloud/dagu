@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -15,7 +15,6 @@ export function useWikiTreeSSE(
     sort?: PathsWikiGetParametersQuerySort;
     order?: PathsWikiGetParametersQueryOrder;
     remoteNode?: components['parameters']['RemoteNode'];
-    workspace?: components['parameters']['Workspace'];
   } = {},
   enabled: boolean = true
 ): SSEState<WikiPageListResponse> {

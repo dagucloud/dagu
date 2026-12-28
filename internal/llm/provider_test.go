@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package llm
@@ -173,4 +173,21 @@ func TestNewProvider_DisableRequestTimeout(t *testing.T) {
 	assert.Equal(t, DefaultConfig().InitialInterval, captured.InitialInterval)
 	assert.Equal(t, DefaultConfig().MaxInterval, captured.MaxInterval)
 	assert.Equal(t, DefaultConfig().Multiplier, captured.Multiplier)
+}
+
+func TestNewProvider_TrimsTrailingSlashFromBaseURL(t *testing.T) {
+	orig := registry
+	defer func() { registry = orig }()
+	registry = make(map[ProviderType]ProviderFactory)
+
+	testType := ProviderType("test-trim-slash")
+	var captured Config
+	RegisterProvider(testType, func(cfg Config) (Provider, error) {
+		captured = cfg
+		return &mockProvider{name: "test-trim-slash"}, nil
+	})
+
+	_, err := NewProvider(testType, Config{BaseURL: "http://127.0.0.1:11434/v1//"})
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:11434/v1", captured.BaseURL)
 }

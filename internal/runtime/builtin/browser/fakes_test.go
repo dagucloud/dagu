@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package browser
@@ -10,19 +10,21 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/dagucloud/dagu/v2/internal/browserhost/certproxy"
-	"github.com/dagucloud/dagu/v2/internal/browserhost/writegate"
-	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/certproxy"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
+	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 )
 
 // fakeLauncher hands out one shared fakeEngine so a test can observe a
@@ -98,6 +100,8 @@ type fakeEngine struct {
 	pageLoss error
 	// onAct runs while an act asks the model, for what happens meanwhile.
 	onAct func()
+	// onGoto runs while a goto loads its page, for the time it takes.
+	onGoto func()
 	// actDialogs are the dialogs the next act opens and the browser answers.
 	actDialogs []dialog
 	// lateDialogs are the dialogs the page opens, and the browser answers,
@@ -174,6 +178,8 @@ type fakeEngine struct {
 	lateDownloadErr error
 	// downloadWaits records the timeout of each download wait.
 	downloadWaits []time.Duration
+	// downloadGraces records how long each allowed a download to begin.
+	downloadGraces []time.Duration
 	// uploadHow is how uploads report the files reached the page;
 	// uploadDirect when unset.
 	uploadHow string
@@ -315,6 +321,9 @@ func (e *fakeEngine) Goto(_ context.Context, url string, _ time.Duration) error 
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.load(url)
+	if e.onGoto != nil {
+		e.onGoto()
+	}
 	return nil
 }
 
@@ -552,6 +561,7 @@ func (e *fakeEngine) WaitForDownloads(_ context.Context, grace time.Duration, ti
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.downloadWaits = append(e.downloadWaits, timeout)
+	e.downloadGraces = append(e.downloadGraces, grace)
 	e.keepWrites(e.downloadWrites)
 	e.downloadWrites = nil
 	downloads, err := e.downloads, e.downloadErr
@@ -727,6 +737,50 @@ func serveSilentBrowser(t *testing.T) string {
 	}))
 	t.Cleanup(server.Close)
 	return server.URL
+}
+
+// serveProfileBrowser serves on listener the DevTools endpoint of a browser
+// started on profile, which answers every command with its command line. It
+// also returns how many times the endpoint was asked for its version.
+func serveProfileBrowser(t *testing.T, listener net.Listener, profile string) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	versions := new(atomic.Int32)
+	var server *httptest.Server
+	server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/json/version" {
+			versions.Add(1)
+			wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/devtools/browser/profile"
+			_ = json.NewEncoder(w).Encode(map[string]string{"webSocketDebuggerUrl": wsURL})
+			return
+		}
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.CloseNow() }()
+		for {
+			_, data, err := conn.Read(r.Context())
+			if err != nil {
+				return
+			}
+			var request struct {
+				ID int `json:"id"`
+			}
+			_ = json.Unmarshal(data, &request)
+			response, _ := json.Marshal(map[string]any{"id": request.ID, "result": map[string]any{"commandLine": "chrome --user-data-dir=" + profile}})
+			if err := conn.Write(r.Context(), websocket.MessageText, response); err != nil {
+				return
+			}
+		}
+	}))
+	_ = server.Listener.Close()
+	server.Listener = listener
+	// A kept-alive connection would reach the browser after it stopped
+	// accepting connections.
+	server.Config.SetKeepAlivesEnabled(false)
+	server.Start()
+	t.Cleanup(server.Close)
+	return server, versions
 }
 
 // serveExitingBrowser serves the DevTools endpoint of a browser that, asked

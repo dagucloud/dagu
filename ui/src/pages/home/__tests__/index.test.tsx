@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
@@ -11,7 +11,6 @@ import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
-import { defaultWorkspaceSelection } from '@/lib/workspace';
 
 import HomePage from '..';
 import { preloadStaticCatalogs } from '@/test/catalogs';
@@ -24,6 +23,7 @@ const useCanAccessSystemStatusMock = vi.fn();
 const useCanViewEventLogsMock = vi.fn();
 const useCanManageWebhooksMock = vi.fn();
 const useCanViewAuditLogsMock = vi.fn();
+const useCanWriteGitSyncMock = vi.fn();
 const useHasFeatureMock = vi.fn();
 
 vi.mock('@/contexts/AuthContext', () => ({
@@ -33,6 +33,7 @@ vi.mock('@/contexts/AuthContext', () => ({
   useCanViewEventLogs: () => useCanViewEventLogsMock(),
   useCanManageWebhooks: () => useCanManageWebhooksMock(),
   useCanViewAuditLogs: () => useCanViewAuditLogsMock(),
+  useCanWriteGitSync: () => useCanWriteGitSyncMock(),
 }));
 
 vi.mock('@/hooks/useLicense', () => ({
@@ -65,12 +66,6 @@ function renderHome(configOverride: Partial<Config> = {}): void {
                 setRemoteNodes: vi.fn(),
                 selectedRemoteNode: 'local',
                 selectRemoteNode: vi.fn(),
-                workspaces: [],
-                workspaceError: null,
-                workspaceSelection: defaultWorkspaceSelection(),
-                selectWorkspace: vi.fn(),
-                createWorkspace: vi.fn(),
-                deleteWorkspace: vi.fn(),
               }}
             >
               <HomePage />
@@ -93,6 +88,7 @@ describe('HomePage', () => {
     useCanViewEventLogsMock.mockReturnValue(true);
     useCanManageWebhooksMock.mockReturnValue(true);
     useCanViewAuditLogsMock.mockReturnValue(true);
+    useCanWriteGitSyncMock.mockReturnValue(true);
     useHasFeatureMock.mockReturnValue(true);
   });
 

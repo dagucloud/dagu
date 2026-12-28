@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dag
@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 const (
@@ -36,6 +36,10 @@ type dagFileSource struct {
 type dagFileSnapshot struct {
 	dag    *ir.DAG
 	exists bool
+	// blocked reports a file that does not load here: one that exists but
+	// does not load until its workspace label is settled, or another
+	// namespace's, as one that runs in place as its.
+	blocked bool
 	// stamp is taken before the file is read, so a write that lands during the
 	// load is still seen as a change by the next full refresh.
 	stamp dagFileStamp
@@ -86,6 +90,16 @@ func (s *dagFileSource) snapshot(ctx context.Context, fileName string) (dagFileS
 
 		if errors.Is(err, ErrExternalSymlinkDisabled) || !errors.Is(err, os.ErrNotExist) {
 			return dagFileSnapshot{}, err
+		}
+		// A file that does not load until its workspace label is settled
+		// exists, so waiting for it changes nothing. It is left out, and
+		// the full refresh reports it once.
+		if _, ok := errors.AsType[*unsettledError](err); ok {
+			return dagFileSnapshot{blocked: true}, nil
+		}
+		// Another namespace's file stays its while it is replaced.
+		if lookupErr, ok := errors.AsType[*namespaceLookupError](err); ok && lookupErr.owned {
+			return dagFileSnapshot{blocked: true}, nil
 		}
 		if attempt >= dagFileSnapshotRetries {
 			return dagFileSnapshot{exists: false}, nil

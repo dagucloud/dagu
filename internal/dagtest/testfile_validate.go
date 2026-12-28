@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagtest
@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // caseSources holds the merged fields of a case that validate checks against
@@ -32,7 +32,7 @@ func (b *caseBuilder) validate(c *Case, src caseSources) []Finding {
 		known := slices.ContainsFunc(b.dag.Secrets, func(s secretref.Ref) bool { return s.Name == e.name }) ||
 			slices.ContainsFunc(b.dag.CredentialRefs, func(s secretref.Ref) bool { return s.Ref == e.name })
 		if !known {
-			b.failField("secrets."+e.name, "names no DAG secret or SSH credential ref")
+			b.failField("secrets."+e.name, "names no DAG secret or credential ref")
 		}
 	}
 	if c.Precondition != nil && !slices.ContainsFunc(b.dag.Preconditions, (*ir.Condition).RunsCommand) {

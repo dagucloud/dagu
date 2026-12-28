@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
@@ -60,7 +60,6 @@ function renderDeclared(
                   }
                 : undefined,
           } as unknown as DAGPageData,
-          workspaceName: null,
           remoteNode: 'edge',
           run,
           refresh: vi.fn(),

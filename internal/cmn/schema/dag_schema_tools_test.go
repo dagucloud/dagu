@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package schema
@@ -127,6 +127,38 @@ steps:
 `)))
 }
 
+// The schema takes the limits of Spec 090 on the with of a step and in the llm
+// block, with the bounds that dagu validate applies.
+func TestDAGSchemaToolLimits(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, toolsDAGHead+"      max_tools: 1\n      tool_result_max_bytes: 0\n")))
+	require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, `
+llm:
+  provider: local
+  model: m
+  max_tools: 8
+  tool_result_max_bytes: 1024
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      prompt: hi
+`)))
+	for name, limit := range map[string]string{
+		"zero tools":      "max_tools: 0",
+		"negative result": "tool_result_max_bytes: -1",
+		"string tools":    "max_tools: many",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			doc := mustParseYAMLDocument(t, toolsDAGHead+"      "+limit+"\n")
+			require.Error(t, resolved.Validate(doc))
+		})
+	}
+}
+
 // The schema takes the params that the loader takes: a fixed value of any
 // kind, or an object whose only key is from_ai.
 func TestDAGSchemaToolParams(t *testing.T) {
@@ -141,7 +173,7 @@ func TestDAGSchemaToolParams(t *testing.T) {
 		"{A: {from_ai: true}}",
 		"{A: {from_ai: {}}}",
 		"{A: {from_ai: {description: Amount in euros}}}",
-		"{A: {from_ai: true, mode: strict}}",
+		"{A: {rule: {from_ai: true, mode: strict}}}",
 	} {
 		require.NoError(t, validate(params), params)
 	}
@@ -149,11 +181,72 @@ func TestDAGSchemaToolParams(t *testing.T) {
 		"[A]",
 		"{' ': b}",
 		"{A: {from_ai: false}}",
+		"{A: {from_ai: true, mode: strict}}",
+		"{A: {from_ai: {description: d}, description: d}}",
 		"{A: {from_ai: yes please}}",
 		"{A: {from_ai: {descripton: d}}}", //nolint:misspell // the typo is the input under test
 		"{A: {from_ai: {description: ' '}}}",
 		"{A: {from_ai: {description: 1}}}",
 	} {
 		require.Error(t, validate(params), params)
+	}
+}
+
+// The skills key lists the names of skill folders, with the name rule of Spec 096:
+// 1 to 64 lower case letters, digits and single hyphens, with no hyphen at an
+// edge. An object item is not valid.
+func TestDAGSchemaSkills(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	doc := mustParseYAMLDocument(t, toolsDAGHead+`
+      skills:
+        - refund-policy
+        - tone-of-voice
+        - 2fa-steps
+        - `+strings.Repeat("a", 64)+`
+`)
+	require.NoError(t, resolved.Validate(doc))
+
+	llmDoc := mustParseYAMLDocument(t, `
+llm:
+  provider: local
+  model: m
+  skills: [refund-policy]
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      prompt: hi
+`)
+	require.NoError(t, resolved.Validate(llmDoc))
+
+	browserDoc := mustParseYAMLDocument(t, `
+steps:
+  - id: invoice
+    action: browser.run
+    with:
+      llm:
+        provider: openai
+        model: gpt-5
+        skills: [tone]
+      url: https://portal.example.com
+      do:
+        - act: Sign in
+`)
+	require.Error(t, resolved.Validate(browserDoc), "only chat.completion takes skills")
+
+	for name, skills := range map[string]string{
+		"bad name":      "- Refund_Policy",
+		"double hyphen": "- a--b",
+		"edge hyphen":   "- a-",
+		"too long":      "- " + strings.Repeat("a", 65),
+		"object item":   "- skill: a",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			doc := mustParseYAMLDocument(t, toolsDAGHead+"      skills:\n        "+skills+"\n")
+			require.Error(t, resolved.Validate(doc))
+		})
 	}
 }

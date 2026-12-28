@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -27,7 +27,6 @@ const config = {
   version: 'test',
   maxDashboardPageLimit: 100,
   remoteNodes: '',
-  initialWorkspaces: [],
   authMode: 'none',
   setupRequired: false,
   oidcEnabled: false,

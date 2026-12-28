@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -6,9 +6,10 @@ package ir
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
+	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
 )
 
 // PushBackEntry records one push-back event for a step approval cycle.
@@ -92,29 +93,43 @@ type BuildExecution struct {
 
 // Node represents a DAG step with its execution state for persistence
 type Node struct {
-	Step                Step                 `json:"step,omitzero"`
-	PreconditionResults []ConditionResult    `json:"-"`
-	Stdout              string               `json:"stdout"` // standard output log file path
-	Stderr              string               `json:"stderr"` // standard error log file path
-	WorkingDir          string               `json:"workingDir,omitempty"`
-	StartedAt           string               `json:"startedAt"`
-	FinishedAt          string               `json:"finishedAt"`
-	Status              NodeStatus           `json:"status"`
-	RetriedAt           string               `json:"retriedAt,omitempty"`
-	RetryCount          int                  `json:"retryCount,omitempty"`
-	DoneCount           int                  `json:"doneCount,omitempty"`
-	Repeated            bool                 `json:"repeated,omitempty"`   // indicates if the node has been repeated
-	Continuous          bool                 `json:"continuous,omitempty"` // the step repeats without a limit (spec 083)
-	SkippedByRetry      bool                 `json:"skippedByRetry,omitempty"`
-	Error               string               `json:"error,omitempty"`
-	StatusDetails       []NodeStatusDetail   `json:"statusDetails,omitempty"`
-	Build               *BuildExecution      `json:"build,omitempty"`
-	SubRuns             []SubDAGRun          `json:"children,omitempty"`
-	SubRunsRepeated     []SubDAGRun          `json:"childrenRepeated,omitempty"` // repeated sub DAG runs
-	OutputVariables     *collections.SyncMap `json:"outputVariables,omitempty"`
-	OutputValue         *string              `json:"outputValue,omitempty"`
-	OutputsValue        *string              `json:"outputsValue,omitempty"`
-	StepOutputsValue    *string              `json:"stepOutputsValue,omitempty"`
+	Step                Step              `json:"step,omitzero"`
+	PreconditionResults []ConditionResult `json:"-"`
+	Stdout              string            `json:"stdout"` // standard output log file path
+	Stderr              string            `json:"stderr"` // standard error log file path
+	WorkingDir          string            `json:"workingDir,omitempty"`
+	StartedAt           string            `json:"startedAt"`
+	FinishedAt          string            `json:"finishedAt"`
+	Status              NodeStatus        `json:"status"`
+	RetriedAt           string            `json:"retriedAt,omitempty"`
+	RetryCount          int               `json:"retryCount,omitempty"`
+	// Epoch is the number of the step's current execution in its attempt, when a
+	// person ran the step again while the run was running, and 0 otherwise.
+	Epoch int `json:"epoch,omitempty"`
+	// RetryQueued reports that the step has ended and waits for a slot to run
+	// again.
+	RetryQueued bool `json:"retryQueued,omitempty"`
+	// Hold keeps the step from starting until a person releases or retries it.
+	// The step waits once the run reaches it. Every other retry keeps the hold.
+	Hold           *StepHold `json:"hold,omitempty"`
+	DoneCount      int       `json:"doneCount,omitempty"`
+	Repeated       bool      `json:"repeated,omitempty"`   // indicates if the node has been repeated
+	Continuous     bool      `json:"continuous,omitempty"` // the step repeats without a limit (spec 083)
+	SkippedByRetry bool      `json:"skippedByRetry,omitempty"`
+	Error          string    `json:"error,omitempty"`
+	// Unsettled records that the node failed after an attempt that may have
+	// changed something outside Dagu without confirming it, or because a person
+	// rejected its child run, so automatic retries skip the run while manual
+	// retries remain available.
+	Unsettled        bool                 `json:"unsettled,omitempty"`
+	StatusDetails    []NodeStatusDetail   `json:"statusDetails,omitempty"`
+	Build            *BuildExecution      `json:"build,omitempty"`
+	SubRuns          []SubDAGRun          `json:"children,omitempty"`
+	SubRunsRepeated  []SubDAGRun          `json:"childrenRepeated,omitempty"` // repeated sub DAG runs
+	OutputVariables  *collections.SyncMap `json:"outputVariables,omitempty"`
+	OutputValue      *string              `json:"outputValue,omitempty"`
+	OutputsValue     *string              `json:"outputsValue,omitempty"`
+	StepOutputsValue *string              `json:"stepOutputsValue,omitempty"`
 	// MaskedOutputs records which of the outputs above secret masking changed,
 	// so a retry does not feed the masked text to a step as if it were the value.
 	MaskedOutputs  *MaskedOutputs  `json:"maskedOutputs,omitempty"`
@@ -125,10 +140,21 @@ type Node struct {
 	// SkippedByNodeList marks a step with nodes that the run's node list left
 	// with no node. Like SkippedByRetry, it does not block later steps.
 	SkippedByNodeList bool `json:"skippedByNodeList,omitempty"`
+	// NotRoutedBy names the routers that did not route the skipped step
+	// (Spec 040).
+	NotRoutedBy []string `json:"notRoutedBy,omitempty"`
 	// RetryNodeRunsDir is the directory of the node run records whose nodes
 	// a retry of this step with nodes keeps: those of the step's latest
 	// attempt that recorded its nodes (RFC 013 §Retry).
 	RetryNodeRunsDir string `json:"retryNodeRunsDir,omitempty"`
+	// ContinueOnMatched records whether the failed node matched the exit_code
+	// or output conditions of its step's continue_on. A later attempt that keeps
+	// the node has neither its exit code nor, on another host, its log.
+	ContinueOnMatched *bool `json:"continueOnMatched,omitempty"`
+	// ToolProgress is the live state of the latest tool calls of an
+	// A2A-triggered ACP step. It is cleared when the step ends and is never
+	// restored into a new attempt, whose process holds none of those calls.
+	ToolProgress []ToolProgress `json:"toolProgress,omitempty"`
 	// HumanTaskCompletedBy records who completed this human task.
 	HumanTaskCompletedBy string `json:"humanTaskCompletedBy,omitempty"`
 	// HumanTaskCompletedByID records the subject ID that completed this human task.
@@ -159,6 +185,11 @@ type Node struct {
 	// PushBackPreviousStdout stores the stdout log path from the execution that
 	// was reset by the latest push-back.
 	PushBackPreviousStdout string `json:"pushBackPreviousStdout,omitempty"`
+	// ReplacedSubRuns is set by each push-back that resets the step. Nil means
+	// that the step goes on with the child runs that it has.
+	ReplacedSubRuns *ReplacedSubRuns `json:"replacedChildren,omitempty"`
+	// Chat is the state of a chat step between its turns.
+	Chat *NodeChat `json:"chat,omitempty"`
 	// ChatMessages stores the session messages for chat/LLM steps.
 	// This field is populated during execution and synced via status updates
 	// from workers.
@@ -166,6 +197,9 @@ type Node struct {
 	// ToolDefinitions stores the tool definitions that were available to the LLM.
 	// This enables debugging visibility into what tools and schemas were sent.
 	ToolDefinitions []ToolDefinition `json:"toolDefinitions,omitempty"`
+	// SkillDefinitions stores the skills that the effective catalog offered to
+	// the LLM.
+	SkillDefinitions []SkillDefinition `json:"skillDefinitions,omitempty"`
 	// AgentSession stores managed coding-agent state for display and durable resume.
 	AgentSession *AgentSession `json:"agentSession,omitempty"`
 	// ModelUsage is what the step's calls to models used, over every attempt
@@ -173,10 +207,24 @@ type Node struct {
 	ModelUsage *StepModelUsage `json:"modelUsage,omitempty"`
 	// Connection is the connection the step's latest attempt used.
 	Connection *NodeConnection `json:"connection,omitempty"`
+	// Identities are the workload identities of the step's latest attempt
+	// that got a token.
+	Identities []NodeIdentity `json:"identities,omitempty"`
 	// ConnectionCause names the connections that caused the failure of the
 	// sub-DAG runs of the step's latest attempt, when each failed run had
 	// one, as DAGRunStatus.ConnectionCause gives it.
 	ConnectionCause []string `json:"connectionCause,omitempty"`
+	// MCPConnections are the connections of the step's mcp_servers in its
+	// latest attempt, in the order of mcp_servers.
+	MCPConnections []NodeMCPConnection `json:"mcpConnections,omitempty"`
+	// MCPCalls counts the calls of the MCP gateway in the step's latest
+	// attempt, refused calls included.
+	MCPCalls int `json:"mcpCalls,omitempty"`
+	// MCPRefused counts the calls of the latest attempt that the MCP
+	// gateway did not send to a server.
+	MCPRefused int `json:"mcpRefused,omitempty"`
+	// Sandbox is the sandbox of the step's latest attempt (Spec 117).
+	Sandbox *NodeSandbox `json:"sandbox,omitempty"`
 	// StdoutStart and StderrStart are the sizes of Stdout and Stderr when the
 	// latest execution started, in the status of the process that ran it. A
 	// stored status does not hold them.
@@ -188,6 +236,31 @@ type Node struct {
 	// Only StoredStatus sets them; reading a node restores the value.
 	outputsValueFrom     string
 	stepOutputsValueFrom string
+}
+
+// ReplacedSubRuns tells that a push-back made a step start its child runs over.
+type ReplacedSubRuns struct {
+	// Iteration is the push-back iteration that the current child runs of the
+	// step belong to. It is part of their IDs, so they are new runs, which a
+	// retry within the iteration finds again.
+	Iteration int `json:"iteration"`
+	// SubRuns are the child runs of the iterations before, oldest first.
+	SubRuns []SubDAGRun `json:"children,omitempty"`
+}
+
+// EarlierSubRuns returns the child runs of the earlier executions of the step:
+// those that push-backs replaced, then those of its repeats.
+func (n *Node) EarlierSubRuns() []SubDAGRun {
+	if n.ReplacedSubRuns == nil {
+		return n.SubRunsRepeated
+	}
+	return slices.Concat(n.ReplacedSubRuns.SubRuns, n.SubRunsRepeated)
+}
+
+// StepHold tells who put a step on hold, and when.
+type StepHold struct {
+	By string `json:"by,omitempty"`
+	At string `json:"at"`
 }
 
 // NodeConnection is the connection a step used (Spec 107 §Run Records).
@@ -208,6 +281,96 @@ func (c *NodeConnection) Clone() *NodeConnection {
 	}
 	clone := *c
 	return &clone
+}
+
+// NodeSandbox is what the details of a step show of the sandbox of its
+// attempt (Spec 117, "UI and REST API").
+type NodeSandbox struct {
+	// Name is the name of the sandbox, or empty for a sandbox of the run.
+	Name string `json:"name,omitempty"`
+	// Image is the image that the sandbox was made from, or, before the
+	// sandbox opened, the image that the step asked for.
+	Image string `json:"image,omitempty"`
+	// Digest is the digest of the image, once the sandbox opened.
+	Digest string `json:"digest,omitempty"`
+	// Refused holds the destinations that the sandbox refused, as host:port,
+	// as many as the step's log names.
+	Refused []string `json:"refused,omitempty"`
+	// AllowedBy maps a refused destination to the entry of the key network
+	// that allows it. A destination that no entry allows has none.
+	AllowedBy map[string]string `json:"allowedBy,omitempty"`
+	// Limits names each limit that the sandbox reached: memory or disk.
+	Limits []string `json:"limits,omitempty"`
+	// NotSignedIn names each agent CLI that said that it has no sign-in and
+	// no key, which a person signs in for the namespace on the host of the
+	// sandbox.
+	NotSignedIn []string `json:"notSignedIn,omitempty"`
+}
+
+// Clone returns a copy of s.
+func (s *NodeSandbox) Clone() *NodeSandbox {
+	if s == nil {
+		return nil
+	}
+	clone := *s
+	clone.Refused = slices.Clone(s.Refused)
+	clone.AllowedBy = maps.Clone(s.AllowedBy)
+	clone.Limits = slices.Clone(s.Limits)
+	clone.NotSignedIn = slices.Clone(s.NotSignedIn)
+	return &clone
+}
+
+// MaskNodeSandbox returns a copy of s with mask applied to the text that
+// the step evaluated, which can hold a secret: the name, the image, and the
+// refused destinations. A destination keeps its entry only where mask
+// changes neither: the entry goes into the YAML as it is, and one taken from
+// a destination that holds a secret can hold a part of it.
+func MaskNodeSandbox(s *NodeSandbox, mask func(string) string) *NodeSandbox {
+	if s == nil {
+		return nil
+	}
+	masked := s.Clone()
+	masked.Name = mask(masked.Name)
+	masked.Image = mask(masked.Image)
+	for i := range masked.Refused {
+		masked.Refused[i] = mask(masked.Refused[i])
+	}
+	clear(masked.AllowedBy)
+	for destination, entry := range s.AllowedBy {
+		if mask(destination) == destination && mask(entry) == entry {
+			masked.AllowedBy[destination] = entry
+		}
+	}
+	return masked
+}
+
+// NodeIdentity is a workload identity that a step used (Spec 116 §Run
+// Records). It holds no token.
+type NodeIdentity struct {
+	Provider IdentityProvider `json:"provider"`
+	// Target is what accepts the tokens, as IdentityTarget.Name gives it.
+	Target string `json:"target"`
+	// Subject is the sub of the tokens.
+	Subject string `json:"sub"`
+	// TokenID is the jti of the first token.
+	TokenID string `json:"jti"`
+	// Tokens counts the tokens minted for the attempt.
+	Tokens int `json:"tokens"`
+}
+
+// NodeMCPConnection is a connection of a step's mcp_servers (Spec 107
+// §Run Records).
+type NodeMCPConnection struct {
+	Name string `json:"name"`
+	// Account is the account the connection acts as, such as an email
+	// address. It is empty when unknown.
+	Account string `json:"account,omitempty"`
+	// LastOutcome is the outcome of the latest call to the connection in
+	// the attempt, ok or an error of Spec 095, and empty before a call.
+	LastOutcome string `json:"lastOutcome,omitempty"`
+	// Failure is set when the attempt failed at its start because the
+	// connection could hand out no credential.
+	Failure ConnectionFailure `json:"failure,omitempty"`
 }
 
 // ConnectionFailure is why a connection handed a step no token. Either
@@ -248,6 +411,12 @@ func (m *MaskedOutputs) HasVariable(name string) bool {
 // HasCaptured reports whether the captured output is masked.
 func (m *MaskedOutputs) HasCaptured() bool {
 	return m != nil && m.Captured
+}
+
+// HasPublished reports whether the published output is masked. Every name is
+// masked when the published names cannot be trusted.
+func (m *MaskedOutputs) HasPublished(name string) bool {
+	return m != nil && (m.AllPublished || slices.Contains(m.Published, name))
 }
 
 // Clone returns a copy of m.

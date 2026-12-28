@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package cloudreport reports the health and DAG runs of a server with an
@@ -21,18 +21,20 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cloudaccess"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/service/resource"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/cloudaccess"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/service/resource"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 )
 
 const (
-	reportPath      = "/api/v1/servers/report"
-	protocolVersion = 2
+	reportPath = "/api/v1/servers/report"
+	// protocolVersion is the report protocol, whose runs name their
+	// namespace. Protocol 3 named it project.
+	protocolVersion = 4
 
 	defaultInterval = time.Minute
 	minInterval     = 30 * time.Second
@@ -67,9 +69,11 @@ type Reporter struct {
 	registry    serviceregistry.ServiceRegistry
 	monitoring  *Monitoring
 	// events is nil when reports carry no runs.
-	events    *eventFeed
-	scheduler Scheduler
-	queues    Queues
+	events *eventFeed
+	// namespaces lists the namespaces, and false until they are known.
+	namespaces func() ([]Namespace, bool)
+	scheduler  Scheduler
+	queues     Queues
 	// workers is nil when reports leave distributed workers out.
 	workers Workers
 	// remote is nil when reports leave remote access out.
@@ -118,6 +122,9 @@ type Reporter struct {
 	// queueRead is the last read of the queues, which reports reuse for
 	// queuesEvery.
 	queueRead queueRead
+	// scheduleRead is the last read of every namespace's schedules, which
+	// reports reuse for namespaceSchedulesEvery.
+	scheduleRead scheduleRead
 	// cpuFrom is when the newest CPU sample the last accepted report
 	// averaged was taken, so the next one averages the samples after it;
 	// cpuBuilt is that time for the report in flight.
@@ -145,6 +152,11 @@ type Reporter struct {
 // after a restart. When Dagu Console answers that the server's license
 // changed, refresh checks in for it, at most every five minutes.
 //
+// namespaces lists the namespaces, and false until they are known: reports
+// read each namespace's run events and name each run's namespace. A report
+// that Dagu Console refuses is logged once, and monitoring shows why until a
+// report is accepted.
+//
 // When the level is off, while running or at a later start, and the last
 // report sent was at a level that reports, one report tells Dagu Console that
 // the server no longer reports. It is retried until Dagu Console answers
@@ -156,6 +168,7 @@ func Start(
 	credentials func() (license.CloudCredentials, bool),
 	registry serviceregistry.ServiceRegistry,
 	events Events,
+	namespaces func() ([]Namespace, bool),
 	scheduler Scheduler,
 	queues Queues,
 	workers Workers,
@@ -166,7 +179,8 @@ func Start(
 	refresh func(context.Context) error,
 ) *Reporter {
 	r := newReporter(credentials, registry, monitoring)
-	r.events = newEventFeed(events)
+	r.events = newEventFeed(events, namespaces)
+	r.namespaces = namespaces
 	r.scheduler = scheduler
 	r.queues = queues
 	r.workers = workers
@@ -223,7 +237,7 @@ func newReporter(
 		credentials: credentials,
 		registry:    registry,
 		monitoring:  monitoring,
-		client:      &http.Client{Timeout: requestTimeout},
+		client:      license.NewHTTPClient(requestTimeout),
 		startedAt:   processStartedAt,
 		after:       time.After,
 		random:      rand.Float64,
@@ -442,9 +456,10 @@ func (r *Reporter) report(ctx context.Context) time.Duration {
 		// The license manager acts on rejected activations through its own
 		// heartbeat, so the reporter keeps its schedule.
 		r.backoff = 0
+		r.monitoring.recordRefusal(r.now(), res.status, res.message())
 		if r.changed(outcome{kind: outcomeRejected, status: res.status}) {
 			logger.Warn(ctx, "Dagu Console rejected the server report",
-				slog.Int("status", res.status), tag.Error(res.message()))
+				slog.Int("status", res.status), slog.Int("protocol", protocolVersion), tag.Error(res.message()))
 		}
 		return r.jitter(r.interval)
 
@@ -796,9 +811,8 @@ func (r *Reporter) send(ctx context.Context, creds license.CloudCredentials, lev
 			}
 		}
 		r.events.fill(ctx, &report)
-		if read && level.ReportsRuns() && r.events.reports() {
-			schedules, total := schedulesOf(state, now)
-			report.Schedules, report.SchedulesTotal = schedules, &total
+		if level.ReportsRuns() && r.events.reports() {
+			report.Schedules, report.SchedulesTotal = r.readSchedules(ctx, now)
 		}
 		if level.ReportsRuns() && r.events.reports() {
 			report.ServiceDAGs, report.ServiceDAGsTotal = r.events.serviceDAGs(ctx, level == config.ReportErrors, now)
@@ -864,6 +878,27 @@ func gzipped(data []byte) (*bytes.Buffer, error) {
 	return &body, nil
 }
 
+// readSchedules lists the scheduled DAGs of every namespace for a report,
+// read at most every namespaceSchedulesEvery. It returns nil while they
+// cannot be read.
+func (r *Reporter) readSchedules(ctx context.Context, now time.Time) ([]schedule, *int) {
+	if r.scheduleRead.at.IsZero() || now.Sub(r.scheduleRead.at) >= namespaceSchedulesEvery {
+		namespaces, ok := r.namespaces()
+		if !ok {
+			return nil, nil
+		}
+		listed, ok := readNamespaceSchedules(ctx, namespaces, now)
+		if !ok {
+			return nil, nil
+		}
+		r.scheduleRead = listed
+	}
+	// The total is copied, so the report sent keeps its own as the next
+	// read replaces this one.
+	total := r.scheduleRead.total
+	return r.scheduleRead.schedules, &total
+}
+
 // readQueues reads the queues for a report, at most every queuesEvery, and
 // returns nil while they cannot be read or are not reported.
 func (r *Reporter) readQueues(ctx context.Context, now time.Time) ([]queueHealth, *int) {
@@ -871,7 +906,9 @@ func (r *Reporter) readQueues(ctx context.Context, now time.Time) ([]queueHealth
 		return nil, nil
 	}
 	if r.queueRead.at.IsZero() || now.Sub(r.queueRead.at) >= queuesEvery {
-		read, ok := r.queues.read(ctx, now, r.queueRead.checks)
+		queues := r.queues
+		queues.namespaces = r.namespaces
+		read, ok := queues.read(ctx, now, r.queueRead.checks)
 		if !ok {
 			return nil, nil
 		}

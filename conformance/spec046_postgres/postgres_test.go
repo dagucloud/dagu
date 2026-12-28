@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec046_postgres_test
@@ -6,7 +6,7 @@ package spec046_postgres_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 func TestPostgresConfig(t *testing.T) {
@@ -37,4 +37,13 @@ func TestPostgresConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A step without a DSN only warns, since a DAG may never reach it.
+func TestPostgresMissingDSNWarning(t *testing.T) {
+	t.Parallel()
+
+	result := harness.NewRunner(t).Run("validate", "missing_dsn.yaml")
+	result.ExpectExitCode(0)
+	result.ExpectStderrContains("with has no dsn, so the step fails when it runs")
 }

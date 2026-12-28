@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cloudreport
@@ -16,10 +16,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/license"
 )
 
 const (
@@ -88,7 +88,7 @@ type auditAnswer struct {
 
 func newAuditSender(secrets audit.SecretSource) *auditSender {
 	return &auditSender{
-		client:       &http.Client{Timeout: requestTimeout},
+		client:       license.NewHTTPClient(requestTimeout),
 		masker:       audit.NewMasker(secrets),
 		requestBytes: auditRequestBytes,
 	}

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -12,7 +12,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/profile"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -26,11 +26,9 @@ var (
 )
 
 func Profile() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "profile",
 		Short: "Manage runtime profiles",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 
 	cmd.AddCommand(profileListCommand())

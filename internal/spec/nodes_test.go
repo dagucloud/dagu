@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec_test
@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 func TestNodesField(t *testing.T) {
@@ -139,6 +139,7 @@ func TestNodesStepRules(t *testing.T) {
 		{"OnDagEnqueue", "action: dag.enqueue\n    with: {dag: child}\n    nodes: web", `is allowed only on dag.run and on command steps`},
 		{"SSHRunWithHost", "action: ssh.run\n    with: {host: example.com, command: \"true\"}\n    nodes: web", "with.host': cannot be set on a step with nodes"},
 		{"SFTPDownloadOneDestination", "action: sftp.download\n    with: {source: /var/log/app.log, destination: app.log}\n    nodes: web", "with.destination': must use ${node.name}"},
+		{"DAGRunWithFailOnOutput", "action: dag.run\n    with: {dag: child}\n    fail_on: {output: failed}\n    nodes: web", "set fail_on.output in the child DAG"},
 		{"ShellPackages", "run: \"true\"\n    with: {shell: nix-shell, shell_packages: [jq]}\n    nodes: web", "with.shell_packages': cannot be used on a step with nodes"},
 	}
 	for _, tt := range tests {
@@ -180,9 +181,24 @@ func TestNodeRequired(t *testing.T) {
 	}
 }
 
-// Until RFC 003 ships, inventories belong to the installation's one project,
-// so a DAG in a workspace cannot target nodes.
-func TestNodesInWorkspace(t *testing.T) {
+// A DAG with a workspace label may target nodes; it reads its namespace's
+// inventory.
+func TestNodesWithWorkspaceLabel(t *testing.T) {
+	t.Parallel()
+
+	for _, yaml := range []string{
+		"labels: [workspace=ops]\nsteps:\n  - id: clean\n    run: \"true\"\n    nodes: web\n",
+		"labels: [workspace=ops]\nnode: required\nsteps:\n  - run: \"true\"\n",
+	} {
+		_, err := spec.LoadYAML(context.Background(), []byte(yaml))
+		require.NoError(t, err)
+	}
+}
+
+// Each node's child run of a command step finds the step by name among the
+// DAG's steps and handlers, so such a step is one of them, by a name no other
+// such step has.
+func TestNodesCommandStepPlace(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -190,17 +206,21 @@ func TestNodesInWorkspace(t *testing.T) {
 		yaml    string
 		wantErr string
 	}{
-		{"NodesStep", "labels: [workspace=ops]\nsteps:\n  - id: clean\n    run: \"true\"\n    nodes: web\n", "steps.clean.nodes': a DAG in a workspace cannot target nodes"},
-		{"NodeRequired", "labels: [workspace=ops]\nnode: required\nsteps:\n  - run: \"true\"\n", "field 'node': a DAG in a workspace cannot target nodes"},
+		{"Handler", "handler_on:\n  success:\n    run: \"true\"\n    nodes: web\nsteps:\n  - id: onSuccess\n    run: \"true\"\n", ""},
+		{"DagRunInForeach", "steps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - id: deploy\n          action: dag.run\n          with: {dag: child}\n          nodes: web\n---\nname: child\nnode: required\nsteps:\n  - run: \"true\"\n", ""},
+		{"CommandInForeach", "steps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - id: deploy\n          run: \"true\"\n          nodes: web\n", "steps.each.foreach.steps.deploy.nodes': a command step in foreach.steps cannot target nodes"},
+		{"CommandInHandlerForeach", "handler_on:\n  exit:\n    foreach:\n      items: [a]\n      steps:\n        - id: deploy\n          run: \"true\"\n          nodes: web\nsteps:\n  - run: \"true\"\n", "handler_on.exit.foreach.steps.deploy.nodes': a command step in foreach.steps cannot target nodes"},
+		{"HandlerNamedAsStep", "handler_on:\n  success:\n    run: \"true\"\n    nodes: web\nsteps:\n  - name: onSuccess\n    run: \"true\"\n    nodes: db\n", `handler_on.success.nodes': step "onSuccess" also runs on nodes`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
 			_, err := spec.LoadYAML(context.Background(), []byte(tc.yaml))
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
 			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
-
-	_, err := spec.LoadYAML(context.Background(), []byte("labels: [team=ops]\nsteps:\n  - id: clean\n    run: \"true\"\n    nodes: web\n"))
-	require.NoError(t, err)
 }

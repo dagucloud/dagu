@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -10,8 +10,8 @@ import (
 	"slices"
 	"testing"
 
-	appconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	appconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

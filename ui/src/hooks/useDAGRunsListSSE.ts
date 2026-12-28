@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { components } from '../api/v1/schema';
@@ -17,7 +17,6 @@ interface DAGRunsListParams {
   name?: string;
   dagRunId?: string;
   labels?: string;
-  workspace?: components['parameters']['Workspace'];
   /** Leave out the runs that a restart policy started. */
   excludeServiceDAGRuns?: boolean;
 }

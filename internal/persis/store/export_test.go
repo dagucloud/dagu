@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
@@ -15,6 +15,17 @@ func SetDispatchIndexReconcileIntervalForTest(t testing.TB, interval time.Durati
 	dispatchIndexReconcileInterval = interval
 	t.Cleanup(func() {
 		dispatchIndexReconcileInterval = previous
+	})
+}
+
+// SetDispatchClaimSettleTimeForTest overrides the time a claim is given to
+// delete the pending record it took.
+func SetDispatchClaimSettleTimeForTest(t testing.TB, settle time.Duration) {
+	t.Helper()
+	previous := dispatchClaimSettleTime
+	dispatchClaimSettleTime = settle
+	t.Cleanup(func() {
+		dispatchClaimSettleTime = previous
 	})
 }
 

@@ -161,6 +161,7 @@ jobs:
 
           # All assets are now .tar.gz
           tar -xzf "/tmp/${ASSET_NAME}" dagu || tar -xzf "/tmp/${ASSET_NAME}" dagu.exe
+          tar -xzf "/tmp/${ASSET_NAME}" -C .. THIRD-PARTY-NOTICES.txt
 
           # Verify binary exists
           if [[ "$PLATFORM" == "win32" ]]; then
@@ -188,8 +189,15 @@ jobs:
           cd "npm/${PACKAGE_NAME}"
           set -o pipefail
 
+          # npm refuses a prerelease without a tag. A stable version names
+          # none, so npm refuses to move latest back to an older version.
+          tag=()
+          if [[ "$VERSION" == *-* ]]; then
+            tag=(--tag beta)
+          fi
+
           # Try to publish, but don't fail if version already exists.
-          if ! npm publish --access public --provenance 2>&1 | tee publish.log; then
+          if ! npm publish --access public --provenance "${tag[@]}" 2>&1 | tee publish.log; then
             if grep -q "cannot publish over the previously published versions" publish.log; then
               echo "Version already published, skipping..."
               exit 0
@@ -294,8 +302,15 @@ jobs:
           cd npm/dagu
           set -o pipefail
 
+          # npm refuses a prerelease without a tag. A stable version names
+          # none, so npm refuses to move latest back to an older version.
+          tag=()
+          if [[ "$VERSION" == *-* ]]; then
+            tag=(--tag beta)
+          fi
+
           # Try to publish, but don't fail if version already exists.
-          if ! npm publish --access public --provenance 2>&1 | tee publish.log; then
+          if ! npm publish --access public --provenance "${tag[@]}" 2>&1 | tee publish.log; then
             if grep -q "cannot publish over the previously published versions" publish.log; then
               echo "Version already published, skipping..."
               exit 0
@@ -311,13 +326,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            test-install: 'npm install -g @dagucloud/dagu'
-          - os: macos-latest
-            test-install: 'npm install -g @dagucloud/dagu'
-          - os: windows-latest
-            test-install: 'npm install -g @dagucloud/dagu'
+        os: [ubuntu-latest, macos-latest, windows-latest]
 
     steps:
       - name: Setup Node.js
@@ -347,9 +356,11 @@ jobs:
             exit 1
           fi
 
+      # Without a version, npm installs latest, which is not a prerelease.
       - name: Test installation
+        shell: bash
         run: |
-          ${{ matrix.test-install }}
+          npm install -g "@dagucloud/dagu@${VERSION#v}"
 
       - name: Verify installation
         run: |

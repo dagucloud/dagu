@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -13,10 +13,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	apigen "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
+	apigen "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/test/oauth2test"
 )
 
 // An oauth2 app names its token URL, and each of its URLs is HTTPS or
@@ -104,6 +104,73 @@ func TestUpdateOAuth2AppEndpoints(t *testing.T) {
 	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.UpdateOAuthApp200JSONResponse](resp, err))
 }
 
+// An oauth2 app keeps the authorization parameters it is given, refuses a
+// reserved one by name, and a change with an empty object clears them.
+func TestOAuth2AppAuthorizationParams(t *testing.T) {
+	f := newConnectionsFixture(t)
+	body := oauth2AppRequest(endpoints("https://auth.example.com"))
+	body.AuthorizationParams = &apigen.OAuthAuthorizationParams{"access_type": "offline"}
+	resp, err := f.api.CreateOAuthApp(f.admin(), apigen.CreateOAuthAppRequestObject{Body: body})
+	require.NoError(t, expectResponse[apigen.CreateOAuthApp201JSONResponse](resp, err))
+	created := resp.(apigen.CreateOAuthApp201JSONResponse)
+	assert.Equal(t, &apigen.OAuthAuthorizationParams{"access_type": "offline"}, created.AuthorizationParams)
+
+	resp2, err := f.api.UpdateOAuthApp(f.admin(), apigen.UpdateOAuthAppRequestObject{
+		AppId: created.Id,
+		Body:  &apigen.UpdateOAuthAppRequest{AuthorizationParams: &apigen.OAuthAuthorizationParams{"redirect_uri": "https://evil.example"}},
+	})
+	err = expectResponse[apigen.UpdateOAuthApp200JSONResponse](resp2, err)
+	requireStatus(t, http.StatusBadRequest, err)
+	assert.ErrorContains(t, err, `"redirect_uri"`)
+
+	resp2, err = f.api.UpdateOAuthApp(f.admin(), apigen.UpdateOAuthAppRequestObject{
+		AppId: created.Id,
+		Body:  &apigen.UpdateOAuthAppRequest{AuthorizationParams: &apigen.OAuthAuthorizationParams{}},
+	})
+	require.NoError(t, expectResponse[apigen.UpdateOAuthApp200JSONResponse](resp2, err))
+	assert.Nil(t, resp2.(apigen.UpdateOAuthApp200JSONResponse).AuthorizationParams)
+}
+
+// An authorize URL whose query names a parameter that the sign-in request
+// sets itself is refused when it is set, as on create or a change of the
+// URL. Other names, such as ADFS's resource, are kept. A stored app whose
+// URL already has such a name still takes other changes, such as a new
+// secret.
+func TestOAuth2AppAuthorizeQuery(t *testing.T) {
+	f := newConnectionsFixture(t)
+	create := func(authorize string) (apigen.CreateOAuthAppResponseObject, error) {
+		return f.api.CreateOAuthApp(f.admin(), apigen.CreateOAuthAppRequestObject{Body: oauth2AppRequest(&apigen.OAuthAppEndpoints{
+			AuthorizeUrl: new(authorize), TokenUrl: new("https://auth.example.com/token"),
+		})})
+	}
+
+	resp, err := create("https://auth.example.com/authorize?resource=urn:app")
+	require.NoError(t, expectResponse[apigen.CreateOAuthApp201JSONResponse](resp, err))
+
+	resp, err = create("https://auth.example.com/authorize?client_id=other")
+	err = expectResponse[apigen.CreateOAuthApp201JSONResponse](resp, err)
+	requireStatus(t, http.StatusBadRequest, err)
+	assert.ErrorContains(t, err, `its query names "client_id"`)
+
+	stored, err := f.store.CreateApp(t.Context(), &connection.App{
+		Name: "Legacy", Provider: connection.ProviderOAuth2, Kind: connection.AppKindBYO,
+		ClientID: "client-id", ClientSecret: testClientSecret, ClientType: connection.ClientTypeWeb, Status: connection.AppStatusOK,
+		Endpoints: &connection.Endpoints{Authorize: "https://auth.example.com/authorize?state=x", Token: "https://auth.example.com/token"},
+	})
+	require.NoError(t, err)
+	update, err := f.api.UpdateOAuthApp(f.admin(), apigen.UpdateOAuthAppRequestObject{
+		AppId: stored.ID, Body: &apigen.UpdateOAuthAppRequest{ClientSecret: new("rotated-secret")},
+	})
+	require.NoError(t, expectResponse[apigen.UpdateOAuthApp200JSONResponse](update, err))
+
+	update, err = f.api.UpdateOAuthApp(f.admin(), apigen.UpdateOAuthAppRequestObject{
+		AppId: stored.ID, Body: &apigen.UpdateOAuthAppRequest{Endpoints: &apigen.OAuthAppEndpoints{
+			AuthorizeUrl: new("https://auth.example.com/v2/authorize?scope=openid"),
+		}},
+	})
+	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.UpdateOAuthApp200JSONResponse](update, err))
+}
+
 // A client_credentials connection needs admin, an oauth2 app with a secret,
 // scopes, and bound hosts. It fetches its token at create, and fetches
 // again on request, each time increasing the generation. A fetch that the
@@ -123,7 +190,7 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 		if change != nil {
 			change(body)
 		}
-		resp, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{Params: apigen.CreateConnectionParams{Workspace: new("ops")}, Body: body})
+		resp, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{Body: body})
 		if err := expectResponse[apigen.CreateConnection201JSONResponse](resp, err); err != nil {
 			return apigen.Connection{}, err
 		}
@@ -151,14 +218,14 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 	assert.Equal(t, apigen.ConnectionStatusConnected, conn.Status)
 	assert.Equal(t, apigen.ConnectionGrantClientCredentials, conn.Grant)
 	assert.False(t, conn.RefreshTokenConfigured)
-	fetched, err := f.api.FetchConnectionToken(admin, apigen.FetchConnectionTokenRequestObject{Name: "work", Params: apigen.FetchConnectionTokenParams{Workspace: new("ops")}})
+	fetched, err := f.api.FetchConnectionToken(admin, apigen.FetchConnectionTokenRequestObject{Name: "work"})
 	require.NoError(t, expectResponse[apigen.FetchConnectionToken200JSONResponse](fetched, err))
 	assert.Equal(t, int64(2), f.storedState(t, "work").Generation)
 
 	// New scopes fetch a token for them at once, since the stored one was
 	// granted for the old scopes.
 	patched, err := f.api.UpdateConnection(admin, apigen.UpdateConnectionRequestObject{
-		Name: "work", Params: apigen.UpdateConnectionParams{Workspace: new("ops")},
+		Name: "work",
 		Body: &apigen.UpdateConnectionRequest{Scopes: &[]string{"read", "write"}},
 	})
 	require.NoError(t, expectResponse[apigen.UpdateConnection200JSONResponse](patched, err))
@@ -173,11 +240,11 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 		{BoundHosts: &[]string{"evil.example.com"}},
 	} {
 		resp, err := f.api.UpdateConnection(manager, apigen.UpdateConnectionRequestObject{
-			Name: "work", Params: apigen.UpdateConnectionParams{Workspace: new("ops")}, Body: body,
+			Name: "work", Body: body,
 		})
 		requireStatus(t, http.StatusForbidden, expectResponse[apigen.UpdateConnection200JSONResponse](resp, err))
 	}
-	stored, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "work"})
+	stored, err := f.store.Get(t.Context(), connection.Key{Namespace: "ops", Name: "work"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"read", "write"}, stored.Scopes)
 	assert.Equal(t, []string{"api.example.com"}, stored.BoundHosts)
@@ -193,7 +260,7 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, apigen.ConnectionStatusPending, pending.Status)
 	assert.Contains(t, valueOf(pending.StatusReason), "invalid_client")
-	again, err := f.api.FetchConnectionToken(admin, apigen.FetchConnectionTokenRequestObject{Name: "refused", Params: apigen.FetchConnectionTokenParams{Workspace: new("ops")}})
+	again, err := f.api.FetchConnectionToken(admin, apigen.FetchConnectionTokenRequestObject{Name: "refused"})
 	requireStatus(t, http.StatusBadGateway, expectResponse[apigen.FetchConnectionToken200JSONResponse](again, err))
 
 	// A connection of another grant reconnects through /authorization, and
@@ -202,7 +269,7 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 	_, err = create(admin, "user", func(b *apigen.CreateConnectionRequest) { b.App, b.Grant = &signIn.Id, nil })
 	require.NoError(t, err)
 	fetches := len(auditActionsOf(f.audit, "connection_token_fetch"))
-	wrong, err := f.api.FetchConnectionToken(admin, apigen.FetchConnectionTokenRequestObject{Name: "user", Params: apigen.FetchConnectionTokenParams{Workspace: new("ops")}})
+	wrong, err := f.api.FetchConnectionToken(admin, apigen.FetchConnectionTokenRequestObject{Name: "user"})
 	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.FetchConnectionToken200JSONResponse](wrong, err))
 	assert.Len(t, auditActionsOf(f.audit, "connection_token_fetch"), fetches)
 
@@ -211,6 +278,57 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 		for _, secret := range []string{testClientSecret, "wrong-secret", "at-1", "at-2"} {
 			assert.NotContains(t, payload, secret)
 		}
+	}
+}
+
+// A client_credentials token fetch, at create or on request, signs the
+// connection in without a connection event, so it wakes the attention
+// topic, whose next read counts the connection at once. A refused fetch
+// leaves the connection pending and wakes nothing.
+func TestOAuth2ClientCredentialsWakeAttention(t *testing.T) {
+	server := oauth2test.New(t, oauth2test.Options{ClientID: "client-id", ClientSecret: testClientSecret})
+	for _, tc := range []struct {
+		name string
+		// secret is the app's client secret when the connection is created.
+		secret string
+	}{
+		{name: "Create", secret: testClientSecret},
+		{name: "Fetch", secret: "wrong-secret"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newConnectionsFixture(t)
+			admin := f.admin()
+			app := f.createOAuth2App(t, &apigen.OAuthAppEndpoints{TokenUrl: new(server.TokenURL())}, tc.secret)
+			// signedIn reads the attention as a refresh of the topic does.
+			signedIn := func() int {
+				data, err := f.api.GetConnectionAttentionData(admin, "all")
+				require.NoError(t, err)
+				return data.(apigen.ConnectionAttention).SignedIn
+			}
+			require.Zero(t, signedIn())
+
+			created, err := f.api.CreateConnection(admin, apigen.CreateConnectionRequestObject{
+				Body: &apigen.CreateConnectionRequest{
+					Name: "work", App: &app.Id, Grant: new(apigen.CreateConnectionRequestGrantClientCredentials),
+					Services: []apigen.ConnectionServiceRequest{}, Scopes: &[]string{"read"}, BoundHosts: &[]string{"api.example.com"},
+				},
+			})
+			require.NoError(t, expectResponse[apigen.CreateConnection201JSONResponse](created, err))
+			if tc.secret != testClientSecret {
+				assert.Zero(t, f.changes.Load(), "a refused fetch leaves the connection pending")
+				updated, err := f.api.UpdateOAuthApp(admin, apigen.UpdateOAuthAppRequestObject{
+					AppId: app.Id, Body: &apigen.UpdateOAuthAppRequest{ClientSecret: new(testClientSecret)},
+				})
+				require.NoError(t, expectResponse[apigen.UpdateOAuthApp200JSONResponse](updated, err))
+				fetched, err := f.api.FetchConnectionToken(admin, apigen.FetchConnectionTokenRequestObject{
+					Name: "work",
+				})
+				require.NoError(t, expectResponse[apigen.FetchConnectionToken200JSONResponse](fetched, err))
+			}
+
+			assert.Equal(t, int32(1), f.changes.Load())
+			assert.Equal(t, 1, signedIn())
+		})
 	}
 }
 
@@ -230,7 +348,6 @@ func TestOAuth2DeviceCode(t *testing.T) {
 		require.NoError(t, expectResponse[apigen.CreateOAuthApp201JSONResponse](created, err))
 		app := created.(apigen.CreateOAuthApp201JSONResponse)
 		resp, err := f.api.CreateConnection(manager, apigen.CreateConnectionRequestObject{
-			Params: apigen.CreateConnectionParams{Workspace: new("ops")},
 			Body: &apigen.CreateConnectionRequest{
 				Name: "work", App: &app.Id, Grant: new(apigen.CreateConnectionRequestGrantDeviceCode),
 				Services: []apigen.ConnectionServiceRequest{}, Scopes: &[]string{"read"}, BoundHosts: &[]string{"api.example.com"},
@@ -242,10 +359,10 @@ func TestOAuth2DeviceCode(t *testing.T) {
 	require.NoError(t, create(&apigen.OAuthAppEndpoints{TokenUrl: new(server.TokenURL()), DeviceUrl: new(server.DeviceURL())}))
 
 	_, err := f.api.StartConnectionAuthorization(manager, apigen.StartConnectionAuthorizationRequestObject{
-		Name: "work", Params: apigen.StartConnectionAuthorizationParams{Workspace: new("ops")},
+		Name: "work",
 	})
 	requireStatus(t, http.StatusBadRequest, err)
-	assert.ErrorContains(t, err, "dagu connection reconnect work --workspace ops")
+	assert.ErrorContains(t, err, "dagu connection reconnect work --namespace ops")
 	started := f.startAuthorization(t, manager, &apigen.StartConnectionAuthorizationRequest{Mode: new(apigen.ConnectionRedirectModeDeviceCode)})
 	assert.Equal(t, apigen.ConnectionRedirectModeDeviceCode, started.Mode)
 	assert.Empty(t, started.RedirectUri)
@@ -286,7 +403,7 @@ func TestOAuth2Import(t *testing.T) {
 			change(body)
 		}
 		resp, err := f.api.ImportConnection(ctx, apigen.ImportConnectionRequestObject{
-			Name: name, Params: apigen.ImportConnectionParams{Workspace: new("ops")}, Body: body,
+			Name: name, Body: body,
 		})
 		if err := expectResponse[apigen.ImportConnection201JSONResponse](resp, err); err != nil {
 			return apigen.ImportConnectionResponse{}, err
@@ -318,7 +435,7 @@ func TestOAuth2Import(t *testing.T) {
 	_, err = importAs(manager, "refused", "rt-unknown", nil)
 	requireStatus(t, http.StatusBadGateway, err)
 	for _, name := range []string{"copy", "refused"} {
-		_, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: name})
+		_, err := f.store.Get(t.Context(), connection.Key{Namespace: "ops", Name: name})
 		require.ErrorIs(t, err, connection.ErrNotFound, name)
 	}
 
@@ -350,7 +467,7 @@ func (f *connectionsFixture) createOAuth2App(t *testing.T, e *apigen.OAuthAppEnd
 
 func (f *connectionsFixture) storedState(t *testing.T, name string) *connection.TokenState {
 	t.Helper()
-	conn, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: name})
+	conn, err := f.store.Get(t.Context(), connection.Key{Namespace: "ops", Name: name})
 	require.NoError(t, err)
 	st, err := f.store.TokenState(t.Context(), conn)
 	require.NoError(t, err)

@@ -1,25 +1,29 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/backfill"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/slotindex"
-	"github.com/dagucloud/dagu/v2/internal/proc"
-	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/backfill"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity/identitytest"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filebackfill "github.com/dagucloud/dagu/v3/internal/persis/file/backfill"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/slotindex"
+	"github.com/dagucloud/dagu/v3/internal/proc"
+	queuedomain "github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -67,6 +71,67 @@ steps:
 		status, err := attempt.ReadStatus(f.ctx)
 		require.NoError(t, err)
 		require.Contains(t, status.ParamsList, tc.want)
+	}
+}
+
+// A backfilled run and the DAGs of its file have the subject of the file, which
+// is set beside the definition and changes nothing else of the run. A backfill
+// that an earlier version recorded names no file, and still runs.
+func TestBackfillIdentity(t *testing.T) {
+	const definition = `
+name: nightly
+schedule: "0 2 * * *"
+working_dir: data
+steps:
+  - {id: call, run: ./call.sh, identity: {oidc: inventory}}
+---
+name: child
+steps:
+  - {id: call, run: ./call.sh, identity: {oidc: inventory}}
+`
+	f := newQueueFixture(t)
+	dagsDir := t.TempDir()
+	cfg := &config.Config{Core: config.Core{Location: time.UTC}}
+	cfg.Paths.LogDir = t.TempDir()
+	cfg.Paths.DAGsDir = dagsDir
+	ctx := config.WithConfig(f.ctx, cfg)
+	const serverID = "0190f0f0-0000-7000-8000-000000000001"
+	keys := &identitytest.KeyStore{}
+	signer := &identity.Signer{DAGsDir: dagsDir, Minter: func() *identity.Minter {
+		return identity.NewMinter(keys, identity.Server{
+			ID: identitytest.ServerID(serverID), CloudURL: "https://console.example.com",
+			Licensed: func(context.Context) (bool, error) { return true, nil },
+		})
+	}}
+	subject := func(dag *ir.DAG) string {
+		t.Helper()
+		token, err := signer.Source(identity.Run{DAG: dag, ID: "run-1", AttemptID: "attempt-1"}).
+			Token(ctx, identity.TokenRequest{Provider: "oidc", Step: "call"})
+		require.NoError(t, err)
+		return strings.TrimPrefix(token.Subject, "server:"+serverID+":namespace:default:")
+	}
+
+	for runID, tc := range map[string]struct{ file, want, child string }{
+		"recorded": {filepath.Join(dagsDir, "etl.yaml"), "dag:etl", "dag:etl"},
+		"earlier":  {"", "inline:nightly", "inline:child"},
+	} {
+		s := &Scheduler{config: cfg, scope: configScope(cfg), dagRunRepository: f.dagRunRepository, queueStore: f.queueStore}
+		record := &backfill.Record{ID: "bf123456", DAGName: "nightly", Definition: []byte(definition), SourceFile: tc.file}
+		target, err := s.backfillTarget(ctx, record)
+		require.NoError(t, err)
+		slot := backfill.RecordSlot{At: time.Date(2026, 12, 23, 2, 0, 0, 0, time.UTC)}
+		require.NoError(t, s.enqueueBackfillRun(ctx, record, target, slot, runID))
+
+		attempt, err := f.dagRunRepository.FindAttempt(ctx, ir.NewDAGRunRef("nightly", runID))
+		require.NoError(t, err)
+		dag, err := attempt.ReadDAG(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, subject(dag), runID)
+		child, ok := dag.LocalDAG("child")
+		require.True(t, ok)
+		assert.Equal(t, tc.child, subject(child), runID)
+		assert.Equal(t, "data", dag.WorkingDir, runID)
+		assert.Empty(t, dag.SourceFile, runID)
 	}
 }
 
@@ -136,10 +201,39 @@ func TestLiveRunningCheckerIgnoresBackfillRuns(t *testing.T) {
 	}
 }
 
+// The scheduler holds the definition, whose queue still reads values, so a
+// run of the DAG in the queue the run resolved keeps the DAG busy.
+func TestLiveCheckersFindRunsInQueuesFromParams(t *testing.T) {
+	f := newQueueFixture(t).withDAG("device-dag", 1)
+	f.dag.Queue = "bench-${params.DEVICE_ID}"
+	run := writeQueuedRun(t, f, "live-run", "")
+
+	t.Run("Running", func(t *testing.T) {
+		procRepository := &mockProcRepository{}
+		procRepository.On("CountAliveByDAGName", mock.Anything, f.dag.ProcGroup(), f.dag.Name).Return(0, nil).Maybe()
+		procRepository.On("ListAllEntries", mock.Anything).Return([]proc.ProcEntry{
+			{GroupName: "bench-a", Fresh: true, Meta: proc.ProcMeta{Name: run.Name, DAGRunID: run.ID}},
+		}, nil)
+
+		busy, err := liveRunningChecker(procRepository, liveRunChecker(f.dagRunRepository))(f.ctx, f.dag)
+		require.NoError(t, err)
+		assert.True(t, busy)
+	})
+
+	t.Run("Queued", func(t *testing.T) {
+		check := liveQueuedChecker(f.queueStore, liveRunChecker(f.dagRunRepository))
+		require.NoError(t, f.queueStore.Enqueue(f.ctx, "bench-a", queuedomain.QueuePriorityLow, run))
+
+		busy, err := check(f.ctx, f.dag)
+		require.NoError(t, err)
+		assert.True(t, busy)
+	})
+}
+
 // fixedProfile resolves every DAG's default profile to one name.
 type fixedProfile string
 
-func (p fixedProfile) ResolveProfile(context.Context, string, string) (string, error) {
+func (p fixedProfile) ResolveProfile(context.Context, string) (string, error) {
 	return string(p), nil
 }
 
@@ -193,32 +287,157 @@ func TestGuardCatchupSlotUsesTheDefaultProfile(t *testing.T) {
 	assert.True(t, enqueued, "a slot no backfill holds is queued")
 }
 
-// A backfill's DAG is gone once its file is deleted or defines another DAG.
-func TestBackfillDAGExists(t *testing.T) {
+// A backfill's DAG is gone once its file is deleted or defines another DAG,
+// and disabled while its file, or the base config, disables it.
+func TestBackfillDAGState(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	cfg := &config.Config{}
 	cfg.Paths.DAGsDir = dir
+	cfg.Paths.BaseConfig = filepath.Join(dir, "base.yaml")
+	cfg.Paths.CalendarsDir = filepath.Join(dir, "calendars")
 	s := &Scheduler{config: cfg, scope: configScope(cfg)}
 	record := &backfill.Record{DAGName: "etl", DAGFile: filepath.Join(dir, "etl.yaml")}
-	write := func(name string) {
+	write := func(path, content string) {
 		t.Helper()
-		require.NoError(t, os.WriteFile(record.DAGFile, []byte("name: "+name+"\nsteps:\n  - run: echo hi\n"), 0o600))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	}
+	expect := func(want backfill.DAGState, msg string) {
+		t.Helper()
+		state, err := s.backfillDAGState(ctx, record)
+		require.NoError(t, err)
+		assert.Equal(t, want, state, msg)
+	}
+	const steps = "steps:\n  - run: echo hi\n"
 
-	write("etl")
-	exists, err := s.backfillDAGExists(ctx, record)
-	require.NoError(t, err)
-	assert.True(t, exists)
+	write(record.DAGFile, "name: etl\n"+steps)
+	expect(backfill.DAGPresent, "the file defines the DAG")
 
-	write("renamed")
-	exists, err = s.backfillDAGExists(ctx, record)
-	require.NoError(t, err)
-	assert.False(t, exists, "the file defines another DAG")
+	write(record.DAGFile, "name: etl\ndisabled: true\n"+steps)
+	expect(backfill.DAGDisabled, "the file disables the DAG")
+
+	// The state reads no calendar, so one that does not load hides nothing.
+	write(record.DAGFile, "name: etl\ndisabled: true\ncalendar: gone\nschedule: \"0 9 * * *\"\n"+steps)
+	expect(backfill.DAGDisabled, "a calendar that does not load")
+
+	write(cfg.Paths.BaseConfig, "disabled: true\n")
+	write(record.DAGFile, "name: etl\n"+steps)
+	expect(backfill.DAGDisabled, "the base config disables the DAG")
+
+	write(record.DAGFile, "name: renamed\n"+steps)
+	expect(backfill.DAGGone, "the file defines another DAG")
 
 	require.NoError(t, os.Remove(record.DAGFile))
-	exists, err = s.backfillDAGExists(ctx, record)
-	require.NoError(t, err)
-	assert.False(t, exists, "the file is gone")
+	expect(backfill.DAGGone, "the file is gone")
+}
+
+// The end of a run of a DAG with an open backfill advances that DAG's
+// backfills at once, not at the next dispatch interval. A run end of another
+// DAG advances nothing, and the backfills of other DAGs wait for the interval.
+func TestBackfillAdvancesWhenItsRunEnds(t *testing.T) {
+	t.Parallel()
+	store := newCallRecordingStore("etl", "report")
+	s := startTestBackfillDispatcher(t, store)
+	store.expect(t, time.Second, "open", "lock etl", "lock report", "summaries")
+
+	time.Sleep(backfillWakeGap)
+	s.wakeBackfills("other")
+	store.expectNone(t, 200*time.Millisecond)
+
+	s.wakeBackfills("etl")
+	s.wakeBackfills("etl")
+	store.expect(t, time.Second, "open", "lock etl")
+	store.expectNone(t, 200*time.Millisecond)
+}
+
+// Run ends that keep coming do not keep the dispatcher busy: an advance they
+// wake waits at least backfillWakeGap after the one before.
+func TestBackfillWakesKeepAGap(t *testing.T) {
+	t.Parallel()
+	store := newCallRecordingStore("etl")
+	s := startTestBackfillDispatcher(t, store)
+	store.expect(t, time.Second, "open", "lock etl", "summaries")
+
+	s.wakeBackfills("etl")
+	store.expectNone(t, backfillWakeGap/2)
+	store.expect(t, 2*backfillWakeGap, "open", "lock etl")
+}
+
+// startTestBackfillDispatcher runs the backfill dispatch loop of a scheduler
+// whose backfills are kept in store, until the test ends.
+func startTestBackfillDispatcher(t *testing.T, store *callRecordingStore) *Scheduler {
+	t.Helper()
+	s := &Scheduler{
+		backfills:     &backfill.Dispatcher{Store: store},
+		backfillWakes: newBackfillWakes(),
+		quit:          make(chan any),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.startBackfillDispatcher(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return s
+}
+
+// callRecordingStore holds one open backfill for each of its DAGs and records
+// the calls a tick makes: the read of the open backfills, the lock of each
+// DAG it advances, and the read of the summaries that ends a full tick. Every
+// lock fails, so a tick advances nothing.
+type callRecordingStore struct {
+	backfill.Store
+	records []*backfill.Record
+	calls   chan string
+}
+
+func newCallRecordingStore(dagNames ...string) *callRecordingStore {
+	store := &callRecordingStore{calls: make(chan string, 32)}
+	for _, name := range dagNames {
+		store.records = append(store.records, &backfill.Record{ID: "bf-" + name, DAGName: name})
+	}
+	return store
+}
+
+func (s *callRecordingStore) Open(context.Context) ([]*backfill.Record, error) {
+	s.calls <- "open"
+	return s.records, nil
+}
+
+func (s *callRecordingStore) LockDAG(_ context.Context, dagName string) (func(), error) {
+	s.calls <- "lock " + dagName
+	return nil, errors.New("locked")
+}
+
+func (s *callRecordingStore) Summaries(context.Context) ([]backfill.Summary, error) {
+	s.calls <- "summaries"
+	return nil, nil
+}
+
+// expect requires the next calls to be want, each within the given time.
+func (s *callRecordingStore) expect(t *testing.T, within time.Duration, want ...string) {
+	t.Helper()
+	for _, call := range want {
+		select {
+		case got := <-s.calls:
+			require.Equal(t, call, got)
+		case <-time.After(within):
+			require.Failf(t, "missing call", "no %q within %v", call, within)
+		}
+	}
+}
+
+// expectNone requires no call within the given time.
+func (s *callRecordingStore) expectNone(t *testing.T, within time.Duration) {
+	t.Helper()
+	select {
+	case got := <-s.calls:
+		require.Failf(t, "unexpected call", "%q", got)
+	case <-time.After(within):
+	}
 }

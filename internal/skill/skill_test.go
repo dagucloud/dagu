@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package skill_test
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
@@ -13,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/skill"
+	"github.com/dagucloud/dagu/v3/internal/skill"
 	"github.com/stretchr/testify/require"
 )
 
@@ -108,6 +109,8 @@ func TestFormatRules(t *testing.T) {
 		{name: "warning short description", folder: "demo", content: skillMD("name: demo\ndescription: Short one"), rule: skill.RuleDescriptionShort, file: "SKILL.md", sev: skill.SeverityWarning},
 		{name: "not utf8", folder: "demo", content: "---\nname: demo\ndescription: A description of the skill.\n---\n\xff\xfe\n", rule: skill.RuleNotUTF8, file: "SKILL.md"},
 		{name: "crlf is accepted", folder: "demo", content: "---\r\nname: demo\r\ndescription: A description of the skill.\r\n---\r\nBody\r\n"},
+		{name: "utf8 bom is accepted", folder: "demo", content: "\xEF\xBB\xBF" + good},
+		{name: "utf8 bom with crlf is accepted", folder: "demo", content: "\xEF\xBB\xBF---\r\nname: demo\r\ndescription: A description of the skill.\r\n---\r\nBody\r\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -577,4 +580,20 @@ func TestTextRefusesAChangedFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "references", "a.md"), []byte("abce"), 0o600))
 	_, err = s.Text("references/a.md")
 	require.ErrorIs(t, err, skill.ErrFileChanged)
+}
+
+// A read whose context has ended stops with the error of the context, and
+// leaves a later read of the folder as it was.
+func TestReadContextCanceled(t *testing.T) {
+	t.Parallel()
+	dir := writeSkill(t, "demo", map[string]string{"SKILL.md": good, "assets/logo.bin": "logo"})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := skill.ReadContext(ctx, dir)
+	require.ErrorIs(t, err, context.Canceled)
+
+	s, err := skill.Read(dir)
+	require.NoError(t, err)
+	require.True(t, s.Valid())
 }

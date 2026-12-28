@@ -1,0 +1,10 @@
+s3:
+  bucket: example-backups
+  access_key_id: ${KEY_ID}
+  secret_access_key: ${KEY}
+steps:
+  - id: upload
+    action: s3.upload
+    with:
+      key: app.dump
+      source: app.dump

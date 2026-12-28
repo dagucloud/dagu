@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agent_test
@@ -11,12 +11,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	secretpkg "github.com/dagucloud/dagu/v3/internal/secret"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/test"
 )
 
 // countingSecretResolver resolves registry refs from a map and counts the
@@ -100,6 +100,35 @@ steps:
 	statusJSON, err := json.Marshal(dagAgent.Status(th.Context))
 	require.NoError(t, err)
 	require.NotContains(t, string(statusJSON), credential)
+}
+
+// The password of a registry login that names a secret itself resolves at run
+// start and is masked, and no step gets it as a variable.
+func TestAgent_RegistryAuthSecret(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	const credential = "registry-value-2x8p"
+	resolver := newCountingSecretResolver(map[string]string{"ci/registry-token": credential})
+	dag := th.DAG(t, `
+registry_auths:
+  ghcr.io:
+    username: puller
+    password: {secret: ci/registry-token}
+steps:
+  - name: masked
+    run: echo `+credential+`
+    output: RESPONSE
+  - name: no-variable
+    run: `+test.ForOS(
+		`"! env | grep `+credential+`"`,
+		`"if ((Get-ChildItem Env:).Value -match '`+credential+`') { exit 1 }"`,
+	)+`
+`)
+	dag.Agent(test.WithAgentOptions(agent.Options{SecretReferenceResolver: resolver})).RunSuccess(t)
+
+	require.Equal(t, 1, resolver.callCount("ci/registry-token"))
+	require.Contains(t, dag.ReadOutputs(t)["response"], "*******")
 }
 
 func TestAgent_SSHCredentialRefMissingFailsBeforeAnyStep(t *testing.T) {
@@ -219,7 +248,7 @@ func TestAgent_NodeTargetingDryRunReportsRefusal(t *testing.T) {
 
 	require.Contains(t, dagAgent.DryRunChecks(), runtime.DryRunCheck{
 		Field:   "node",
-		Message: `node "web01" is not in the project's inventories`,
+		Message: `node "web01" is not in the namespace's inventories`,
 	})
 }
 

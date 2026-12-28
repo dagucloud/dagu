@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package llm provides a generic abstraction layer for interacting with
@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"time"
 )
 
@@ -113,6 +114,8 @@ type ProviderState struct {
 	Provider ProviderType
 	// Data is the record in the provider's own format.
 	Data json.RawMessage
+	// ToolCallIDs maps local call IDs to provider IDs for replies to this turn.
+	ToolCallIDs map[string]string `json:"-"`
 }
 
 // Image is an encoded image attached to a message.
@@ -196,6 +199,12 @@ type Usage struct {
 type Config struct {
 	// APIKey is the authentication key for the provider.
 	APIKey string
+	// MissingKey, when set, says why APIKey is empty. Each request then fails
+	// with it before it is sent, unless KeyOptional is set.
+	MissingKey error
+	// KeyOptional sends requests without a credential when MissingKey is set,
+	// for a server that may need no key. A 401 answer reports MissingKey too.
+	KeyOptional bool
 	// BaseURL is the API endpoint URL. If empty, the provider's default is used.
 	BaseURL string
 	// ProviderOrder names the upstream providers OpenRouter tries first, in
@@ -207,6 +216,9 @@ type Config struct {
 	// DisableRequestTimeout leaves the underlying request client without a
 	// response timeout. Callers must cancel through the request context.
 	DisableRequestTimeout bool
+	// Transport, when set, carries each request in place of a connection
+	// of the provider's own.
+	Transport http.RoundTripper
 
 	// Retry configuration
 	// MaxRetries is the maximum number of retry attempts for transient errors.

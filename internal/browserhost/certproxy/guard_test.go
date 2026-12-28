@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package certproxy
@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v3/internal/test/nettest"
 )
 
 // guardConfig returns a configuration with a guard, whose only entry names
@@ -142,7 +144,9 @@ func TestVerifiedHostsIgnoreGuardAfterStop(t *testing.T) {
 
 // When the device's proxy asks for credentials, the guard resets the
 // connection and stops, so the browser falls back to its own route, which
-// can sign in to that proxy.
+// can sign in to that proxy. A stopped guard resets every later connection
+// and keeps its port, which the browser may still try first: a server of
+// another process there would answer in place of the browser's route.
 func TestServeGuardStopsForProxyCredentials(t *testing.T) {
 	t.Parallel()
 
@@ -161,13 +165,18 @@ func TestServeGuardStopsForProxyCredentials(t *testing.T) {
 	require.Error(t, err, "the guard answers nothing; it resets the connection")
 	event := waitForEvent(t, ready, cfg.Token, EventGuardOff)
 	assert.Contains(t, event.Message, "asks "+siteHost+" for credentials")
-	require.Eventually(t, func() bool {
-		conn, err := net.DialTimeout("tcp", guardAddr, time.Second)
-		if err == nil {
-			_ = conn.Close()
-		}
-		return err != nil
-	}, 5*time.Second, 50*time.Millisecond, "the guard keeps accepting connections")
+	asked := len(authProxy.requests())
+	conn, _, err = connectThrough(guardAddr, siteHost+":443")
+	if err == nil {
+		_ = conn.Close()
+	}
+	require.Error(t, err, "a stopped guard resets the connection")
+	assert.Len(t, authProxy.requests(), asked, "a stopped guard tries no route")
+	listener, err := net.Listen("tcp", guardAddr)
+	if err == nil {
+		_ = listener.Close()
+	}
+	require.Error(t, err, "a stopped guard keeps its port")
 
 	// The certificate port keeps serving the entry's hosts.
 	_, status, err := connectThrough(fmt.Sprintf("127.0.0.1:%d", ready.Port), "unnamed.example:443")
@@ -183,12 +192,8 @@ func TestServeAnswersUnreachableSite(t *testing.T) {
 	ca := newTestCA(t, "corp CA")
 	cfg := guardConfig(t, ca, "")
 	ready := serveProxy(t, cfg)
-	closed, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := closed.Addr().String()
-	require.NoError(t, closed.Close())
 
-	conn, status, err := connectThrough(fmt.Sprintf("127.0.0.1:%d", ready.GuardPort), addr)
+	conn, status, err := connectThrough(fmt.Sprintf("127.0.0.1:%d", ready.GuardPort), nettest.RefusedAddr)
 	require.NoError(t, err)
 	_ = conn.Close()
 	assert.Equal(t, http.StatusBadGateway, status)

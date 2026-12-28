@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/spf13/cobra"
 )
 
@@ -34,12 +35,13 @@ Examples:
 	dagu enqueue --run-id=run_id my_dag -- P1=foo P2=bar
 	dagu enqueue --name my_custom_name my_dag.yaml -- P1=foo P2=bar
 `,
-			Args: cobra.MinimumNArgs(1),
+			Args:       cobra.MinimumNArgs(1),
+			SuggestFor: []string{"queue"},
 		}, enqueueFlags, runEnqueue,
 	)
 }
 
-var enqueueFlags = []commandLineFlag{paramsFlag, paramsStdinFlag, nameFlag, dagRunIDFlag, queueFlag, workerLabelFlag, nodeFlag, labelsFlag, tagsFlag, defaultWorkingDirFlag, profileFlag, triggerTypeFlag, triggerActorFlag, scheduleTimeFlag, scheduledAtFlag, noReuseFlag}
+var enqueueFlags = []commandLineFlag{paramsFlag, paramsStdinFlag, nameFlag, dagRunIDFlag, queueFlag, workerLabelFlag, nodeFlag, labelsFlag, tagsFlag, defaultWorkingDirFlag, profileFlag, triggerTypeFlag, triggerActorFlag, scheduleTimeFlag, scheduledAtFlag, entryFileFlag, noReuseFlag}
 
 func runEnqueue(ctx *Context, args []string) error {
 	if ctx.IsRemote() {
@@ -64,14 +66,11 @@ func runEnqueue(ctx *Context, args []string) error {
 		return fmt.Errorf("failed to get queue override: %w", err)
 	}
 
-	dag, _, err := loadDAGWithParams(ctx, args, false)
+	dag, _, err := loadDAGWithParams(ctx, args, false, spec.WithQueue(queueOverride))
 	if err != nil {
 		return err
 	}
 
-	if queueOverride != "" {
-		dag.Queue = queueOverride
-	}
 	if err := applyWorkerLabelsOverride(ctx, dag); err != nil {
 		return err
 	}
@@ -130,7 +129,7 @@ func runEnqueue(ctx *Context, args []string) error {
 		dates:          dates,
 		defaultSlot:    slot.isDefault,
 		profileName:    profileName,
-		definitionID:   dagDefinitionIDFromEnv(),
+		definitionID:   ctx.launch.definitionID,
 		noReuse:        noReuse,
 		targetNodes:    targetNodes,
 		boundWorker:    worker,
@@ -156,7 +155,7 @@ func enqueueDAGRun(ctx *Context, dag *ir.DAG, dagRunID string, opts runOptions) 
 		return fmt.Errorf("DAG %q with ID %q already exists", dag.Name, dagRunID)
 	}
 
-	if err := ctx.DAGRunMgr.CheckServiceRun(ctx, dag, dagRunID); err != nil {
+	if err := ctx.DAGRunMgr.CheckNewRun(ctx, dag, dagRunID); err != nil {
 		return err
 	}
 
@@ -165,8 +164,8 @@ func enqueueDAGRun(ctx *Context, dag *ir.DAG, dagRunID string, opts runOptions) 
 		QueueStore:              ctx.Persistence.QueueStore,
 		DAG:                     dag,
 		DAGRunID:                dagRunID,
-		LogBaseDir:              ctx.projectPaths().LogDir,
-		ArtifactBaseDir:         ctx.projectPaths().ArtifactDir,
+		LogBaseDir:              ctx.namespacePaths().LogDir,
+		ArtifactBaseDir:         ctx.namespacePaths().ArtifactDir,
 		TriggerType:             opts.triggerType,
 		TriggerActor:            opts.triggerActor,
 		ScheduleTime:            opts.scheduleTime,

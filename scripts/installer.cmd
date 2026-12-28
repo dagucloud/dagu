@@ -1,7 +1,7 @@
 @echo off
 setlocal
 
-REM Copyright (C) 2026 Yota Hamada
+REM Copyright The Dagu Authors
 REM SPDX-License-Identifier: GPL-3.0-or-later
 
 set "PS1_URL=https://raw.githubusercontent.com/dagucloud/dagu/main/scripts/installer.ps1"

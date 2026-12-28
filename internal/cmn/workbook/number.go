@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package workbook
@@ -238,7 +238,7 @@ func evalNumberCore(core string) (float64, bool) {
 				return 0, false
 			}
 			var term float64
-			if pending == nil && section == 0 {
+			if pending == nil && lastSmall == none {
 				term, _ = scaled(numberToken{mantissa: "1"}, t.exponent)
 			} else {
 				var ok bool

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/dagtest"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
+	"github.com/dagucloud/dagu/v3/internal/dagtest"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/runtime/stepmock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -162,6 +164,79 @@ func TestCheckNotifications(t *testing.T) {
 			assert.Equal(t, []string{tt.failure}, failureLines(failures))
 		})
 	}
+}
+
+// A report masks the test values of secrets wherever a failure shows them:
+// in the expected text of a log or an output, and in the recipients of a mail,
+// which the case also lists when it passes.
+func TestReportMasksSecrets(t *testing.T) {
+	t.Parallel()
+
+	const secret = "ops-1f9c@example.invalid"
+	home := writeInitDAG(t, "alert.yaml", `secrets:
+  - name: OPS_MAILBOX
+    provider: env
+    key: DAGU_TEST_UNSET_OPS_MAILBOX
+smtp:
+  host: smtp.example.invalid
+  port: "587"
+error_mail:
+  from: dagu@example.invalid
+  to: ${OPS_MAILBOX}
+mail_on:
+  failure: true
+steps:
+  - id: check
+    run: exit 1
+    outputs:
+      - name: owner
+`)
+	testPath := filepath.Join(home, "dags", "alert.test.yaml")
+	require.NoError(t, os.WriteFile(testPath, []byte(`secrets:
+  OPS_MAILBOX: `+secret+`
+mocks:
+  check:
+    exit_code: 1
+cases:
+  - name: every value is wrong
+    expect:
+      steps:
+        check:
+          stdout:
+            contains: mail to `+secret+`
+            matches: ^`+regexp.QuoteMeta(secret)+`$
+          called_with:
+            run:
+              matches: ^`+regexp.QuoteMeta(secret)+`$
+          outputs:
+            owner: owned by `+secret+`
+      notifications:
+        - kind: mail_on.failure
+          to: [`+secret+`, other@example.invalid]
+  - name: the mail is right
+    expect:
+      status: failed
+`), 0o600))
+
+	for _, args := range [][]string{{"--verbose"}, {"--format", "json"}, {"--format", "junit"}} {
+		stdout, err := runTestCommand(t, home, append(args, testPath)...)
+		var exit *exitStatusError
+		require.ErrorAs(t, err, &exit)
+		assert.Equal(t, testExitFailed, exit.code)
+		// JSON writes the backslashes of the quoted form twice.
+		assert.NotContains(t, strings.ReplaceAll(stdout, `\`, ""), secret)
+		assert.Contains(t, stdout, "other@example.invalid")
+	}
+
+	stdout, _ := runTestCommand(t, home, "--verbose", testPath)
+	assertInOrder(t, stdout,
+		`       Step "check": output "owner" is not set, expected "owned by *******".`+"\n",
+		`       Step "check": stdout does not contain "mail to *******".`+"\n",
+		`       Step "check": stdout does not match "^*******$".`+"\n",
+		`       Step "check": called with exit 1, expected it to match "^*******$".`+"\n",
+		"       Notifications: expected mail_on.failure to *******, other@example.invalid, got mail_on.failure to *******.\n",
+		"PASS   "+testReportPath(testPath)+": the mail is right  ",
+		"       Would send mail_on.failure to *******.\n")
 }
 
 // calledWithDAG passes an upstream output, an env entry, and a secret into a

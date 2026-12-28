@@ -1,10 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package license
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 )
 
 const defaultCloudURL = "https://console.dagu.sh"
@@ -36,9 +37,18 @@ func NewCloudClient(baseURL string) *CloudClient {
 	}
 	return &CloudClient{
 		baseURL: baseURL,
-		client: &http.Client{
-			Timeout: 30 * time.Second,
-		},
+		client:  NewHTTPClient(30 * time.Second),
+	}
+}
+
+// NewHTTPClient returns a client for requests that carry the server's
+// credentials to Dagu Cloud, each bounded by timeout unless that is zero. It
+// follows no redirect, which could take the credentials to another host or
+// over plain HTTP: the redirect itself is the answer.
+func NewHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:       timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
 
@@ -118,7 +128,7 @@ type CloudError struct {
 }
 
 func (e *CloudError) Error() string {
-	return fmt.Sprintf("cloud API error (status %d): %s", e.StatusCode, e.Message)
+	return fmt.Sprintf("cloud API error (status %d): %s", e.StatusCode, cmp.Or(e.Message, http.StatusText(e.StatusCode)))
 }
 
 // Activate exchanges a license key for a signed JWT token.

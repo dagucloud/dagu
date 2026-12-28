@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -10,6 +10,7 @@ import {
   type ReactElement,
 } from 'react';
 import type { components } from '@/api/v1/schema';
+import { useMouseDrag } from '@/hooks/useMouseDrag';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatAbsoluteTime } from '@/lib/dagRunTiming';
 import { formatExactCount } from '@/lib/formatCompactCount';
@@ -123,9 +124,15 @@ export function SamplesChart({
   }, [view.from, view.to, plotWidth]);
 
   const wrapRef = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ x: number; start: number; moved: boolean } | null>(
-    null
-  );
+  const drag = useRef<{
+    /** Null for a mouse, which useMouseDrag follows. */
+    pointerId: number | null;
+    x: number;
+    start: number;
+    /** The left edge of the plot at the press. */
+    left: number;
+    moved: boolean;
+  } | null>(null);
   const [hover, setHover] = useState<{ bar: Bar; x: number } | null>(null);
 
   // The wheel needs preventDefault, which a React handler cannot do.
@@ -154,45 +161,80 @@ export function SamplesChart({
   const localX = (event: PointerEvent<SVGSVGElement>) =>
     event.clientX - event.currentTarget.getBoundingClientRect().left;
 
+  const panTo = (clientX: number) => {
+    const state = drag.current;
+    if (!state) return;
+    if (!state.moved && Math.abs(clientX - state.start) < CLICK_SLOP_PX) {
+      return;
+    }
+    state.moved = true;
+    setHover(null);
+    const span = view.to - view.from;
+    onPan((-(clientX - state.x) / plotWidth) * span);
+    state.x = clientX;
+  };
+  // A press without a pan selects the bar under it.
+  const release = (clientX: number) => {
+    const state = drag.current;
+    drag.current = null;
+    if (!state || state.moved) return;
+    const bar = barAt(model.bars, clientX - state.left);
+    if (!bar || bar.time === selected) {
+      onSelect(null);
+      return;
+    }
+    onSelect({ time: bar.time, resolutionSeconds: samples.resolutionSeconds });
+  };
+  // Each input acts only on the drag that it started; null is the mouse.
+  const owns = (pointerId: number | null) =>
+    drag.current?.pointerId === pointerId;
+  const followMouse = useMouseDrag({
+    move: (event) => {
+      if (owns(null)) panTo(event.clientX);
+    },
+    end: (event) => {
+      if (owns(null)) release(event.clientX);
+    },
+    cancel: () => {
+      if (owns(null)) drag.current = null;
+    },
+  });
+
   const onPointerDown = (event: PointerEvent<SVGSVGElement>) => {
-    drag.current = { x: event.clientX, start: event.clientX, moved: false };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    const mouse = event.pointerType === 'mouse';
+    // Only the primary button drags with a mouse: a context menu can take
+    // the release of another one.
+    if (mouse && event.button !== 0) return;
+    drag.current = {
+      pointerId: mouse ? null : event.pointerId,
+      x: event.clientX,
+      start: event.clientX,
+      left: event.currentTarget.getBoundingClientRect().left,
+      moved: false,
+    };
+    if (mouse) {
+      followMouse();
+    } else {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    }
   };
   const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
-    const state = drag.current;
-    if (state) {
-      if (
-        !state.moved &&
-        Math.abs(event.clientX - state.start) < CLICK_SLOP_PX
-      ) {
-        return;
-      }
-      state.moved = true;
-      setHover(null);
-      const span = view.to - view.from;
-      onPan((-(event.clientX - state.x) / plotWidth) * span);
-      state.x = event.clientX;
+    if (drag.current) {
+      if (owns(event.pointerId)) panTo(event.clientX);
       return;
     }
     const x = localX(event);
     const bar = barAt(model.bars, x);
     setHover(bar ? { bar, x } : null);
   };
-  // The pointer left, or the browser took it (pointercancel): no drag, no hover.
-  const endDrag = () => {
-    drag.current = null;
+  // The pointer left, or the browser took it (pointercancel): no drag, no
+  // hover. A mouse drag goes on outside the chart.
+  const endDrag = (event: PointerEvent<SVGSVGElement>) => {
+    if (owns(event.pointerId)) drag.current = null;
     setHover(null);
   };
   const onPointerUp = (event: PointerEvent<SVGSVGElement>) => {
-    const state = drag.current;
-    drag.current = null;
-    if (!state || state.moved) return;
-    const bar = barAt(model.bars, localX(event));
-    if (!bar || bar.time === selected) {
-      onSelect(null);
-      return;
-    }
-    onSelect({ time: bar.time, resolutionSeconds: samples.resolutionSeconds });
+    if (owns(event.pointerId)) release(event.clientX);
   };
 
   const summary = ts('{count} buckets of {resolution}, from {from} to {to}', {

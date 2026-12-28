@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
@@ -38,7 +38,7 @@ function answerWebhook(result: unknown) {
 }
 
 function renderChip(dag: ApiDAGDetails = scheduled) {
-  const element = <TriggerChip fileName="etl" dag={dag} workspaceName={null} />;
+  const element = <TriggerChip fileName="etl" dag={dag} />;
   return render(
     <SWRConfig value={{ provider: () => new Map() }}>
       <MemoryRouter initialEntries={['/dags/etl']}>

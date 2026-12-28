@@ -1,0 +1,146 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package cmd
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// coverageDAG has two steps and a failure handler.
+const coverageDAG = `
+steps:
+  - id: build
+    action: log.write
+    with:
+      message: build
+  - id: publish
+    depends: build
+    action: log.write
+    with:
+      message: publish
+handler_on:
+  failure:
+    action: log.write
+    with:
+      message: failed
+`
+
+// coverageSetup writes coverageDAG as release.yaml with the given test file
+// content and returns the home, the DAG path as the report writes it, and
+// the test file path.
+func coverageSetup(t *testing.T, testFile string) (home, dag, file string) {
+	t.Helper()
+
+	home = writeInitDAG(t, "release.yaml", coverageDAG)
+	file = filepath.Join(home, "dags", "release.test.yaml")
+	writeTestFile(t, file, testFile)
+	return home, testReportPath(filepath.Join(home, "dags", "release.yaml")), file
+}
+
+// An assertion counts only in a case that reached the step, and one such case
+// is enough. The failed build aborts publish before it starts, so asserting
+// publish there leaves it unasserted, while asserting build there covers it.
+func TestTestCoveragePerCase(t *testing.T) {
+	t.Parallel()
+
+	home, dag, file := coverageSetup(t, `mocks:
+  build: {}
+  publish: {}
+  handler_on.failure: {}
+cases:
+  - name: fails
+    mocks:
+      build:
+        exit_code: 1
+    expect:
+      status: failed
+      steps:
+        build: failed
+        publish: aborted
+        handler_on.failure: succeeded
+  - name: succeeds
+    expect:
+      status: succeeded
+`)
+
+	// given publish asserted only in the case that aborted it before it
+	// started, and build asserted in one of the two cases that ran it
+	stdout, err := runTestCommand(t, home, "-v", file)
+	require.NoError(t, err)
+
+	// then only publish is reached but unasserted
+	assert.Contains(t, stdout, "COVER  "+dag+": 1 reached but unasserted\n       Reached but unasserted: publish.\n")
+	assert.NotContains(t, stdout, "Not reached:")
+}
+
+// A DAG whose steps and handlers every case reached and asserted has no
+// coverage line and no coverage field.
+func TestTestCoverageNoGaps(t *testing.T) {
+	t.Parallel()
+
+	home, _, file := coverageSetup(t, `mocks:
+  build: {}
+  publish: {}
+  handler_on.failure: {}
+cases:
+  - name: fails
+    mocks:
+      build:
+        exit_code: 1
+    expect:
+      status: failed
+      steps:
+        build: failed
+        publish: aborted
+        handler_on.failure: succeeded
+  - name: succeeds
+    expect:
+      status: succeeded
+      steps:
+        build: succeeded
+        publish: succeeded
+        handler_on.failure: not_started
+`)
+
+	stdout, err := runTestCommand(t, home, "-v", file)
+	require.NoError(t, err)
+	assert.NotContains(t, stdout, "COVER")
+	assert.Equal(t, 2, countLines(stdout, "PASS"))
+
+	stdout, err = runTestCommand(t, home, "--format", "json", file)
+	require.NoError(t, err)
+	assert.NotContains(t, stdout, "coverage")
+}
+
+// --update rewrites expect to assert every step, so it leaves the coverage
+// report out.
+func TestTestCoverageSkippedWithUpdate(t *testing.T) {
+	t.Parallel()
+
+	home, _, file := coverageSetup(t, `cases:
+  - name: succeeds
+    expect:
+      status: succeeded
+`)
+
+	stdout, err := runTestCommand(t, home, "--update", file)
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "PASS")
+	assert.NotContains(t, stdout, "COVER")
+}
+
+func countLines(out, prefix string) int {
+	n := 0
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.HasPrefix(line, prefix) {
+			n++
+		}
+	}
+	return n
+}

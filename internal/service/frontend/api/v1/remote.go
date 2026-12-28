@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
 
 import (
+	"bytes"
 	"compress/flate"
 	"compress/gzip"
 	"context"
@@ -22,17 +23,24 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/remotenode"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/remotenode"
 )
 
-const remoteProxyTimeout = 30 * time.Second
+const (
+	remoteProxyTimeout = 30 * time.Second
+	// remoteNamespaceDeleteTimeout outlasts a namespace delete's wait for every
+	// process to release the namespace, and the removal after it.
+	remoteNamespaceDeleteTimeout = time.Minute
+)
 
-// WithRemoteNode is a middleware that checks if the request has a "remoteNode" query parameter.
-// If it does, it proxies the request to the specified remote node.
-func WithRemoteNode(resolver *remotenode.Resolver, apiBasePath string) func(next http.Handler) http.Handler {
+// withRemoteNode is a middleware that checks if the request has a "remoteNode" query parameter.
+// If it does, it proxies the request to the specified remote node. filter, when
+// set, rewrites the body of each successful response other than a download;
+// its error answers 502 without the body.
+func withRemoteNode(resolver *remotenode.Resolver, apiBasePath string, filter func(*http.Request, []byte) ([]byte, error)) func(next http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
 			remoteNodeName := r.URL.Query().Get("remoteNode")
@@ -167,6 +175,21 @@ func WithRemoteNode(resolver *remotenode.Resolver, apiBasePath string) func(next
 					return
 				}
 			}
+			if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
+				respData, err = currentGrants(r, respData)
+				if err == nil && filter != nil {
+					respData, err = filter(r, respData)
+				}
+				if err != nil {
+					logger.Warn(r.Context(), "Failed to filter a remote node response", tag.Error(err))
+					WriteErrorResponse(w, &Error{
+						Code:       api.ErrorCodeBadGateway,
+						HTTPStatus: http.StatusBadGateway,
+						Message:    "failed to process remote node response",
+					})
+					return
+				}
+			}
 
 			w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
 			if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
@@ -185,6 +208,83 @@ func WithRemoteNode(resolver *remotenode.Resolver, apiBasePath string) func(next
 
 		return http.HandlerFunc(fn)
 	}
+}
+
+// redactRemoteResponse applies the caller's env policy to the remote responses
+// that carry DAG env values. The remote node answers as its stored credential,
+// which may read values that the caller may not. A validation response carries
+// them too and needs no policy, since validation is forwarded only for a caller
+// who may read them.
+func (a *API) redactRemoteResponse(r *http.Request, body []byte) ([]byte, error) {
+	switch operation, _ := r.Context().Value(remoteNodeOperationKey{}).(string); operation {
+	case "GetDAGDetails", "GetDAGSpec":
+		return a.RedactRemoteDAGEnv(r.Context(), body)
+	}
+	return body, nil
+}
+
+// RedactRemoteDAGEnv masks the env values of a remote node's DAG response, in
+// its dag and in the dag of each of its localDags, unless the caller of ctx
+// may read them. It keeps the fields it does not know, which a newer remote
+// node may add.
+func (a *API) RedactRemoteDAGEnv(ctx context.Context, body []byte) ([]byte, error) {
+	if a.requireDeveloperInScope(ctx) == nil {
+		return body, nil
+	}
+	var response map[string]json.RawMessage
+	if err := json.Unmarshal(body, &response); err != nil {
+		return nil, err
+	}
+	if err := maskRawDAGEnv(response); err != nil {
+		return nil, err
+	}
+	if raw, ok := response["localDags"]; ok {
+		var locals []map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &locals); err != nil {
+			return nil, err
+		}
+		for _, local := range locals {
+			if err := maskRawDAGEnv(local); err != nil {
+				return nil, err
+			}
+		}
+		masked, err := json.Marshal(locals)
+		if err != nil {
+			return nil, err
+		}
+		response["localDags"] = masked
+	}
+	return json.Marshal(response)
+}
+
+// maskRawDAGEnv masks the env values of the DAG under the "dag" key of object.
+func maskRawDAGEnv(object map[string]json.RawMessage) error {
+	raw, ok := object["dag"]
+	if !ok {
+		return nil
+	}
+	var dag map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &dag); err != nil {
+		return err
+	}
+	rawEnv, ok := dag["env"]
+	if !ok {
+		return nil
+	}
+	var env []string
+	if err := json.Unmarshal(rawEnv, &env); err != nil {
+		return err
+	}
+	if len(env) == 0 {
+		return nil
+	}
+	masked, err := json.Marshal(maskEnvValues(env))
+	if err != nil {
+		return err
+	}
+	dag["env"] = masked
+	object["dag"], err = json.Marshal(dag)
+	return err
 }
 
 // remoteNodeResponseReader returns resp's body with its Content-Encoding
@@ -227,8 +327,14 @@ func (h *remoteNodeProxy) proxy(r *http.Request) (*http.Response, error) {
 		r.Header.Del("Transfer-Encoding")
 		return h.doRequest(nil, r)
 	}
-	legacyPath, hasLegacyWikiPath := legacyWikiProxyPath(r.URL.Path, h.apiBasePath)
-	if !hasLegacyWikiPath {
+	if grantRequestOperations[remoteNodeOperation(r)] {
+		var err error
+		if r, err = withLegacyGrants(r); err != nil {
+			return nil, err
+		}
+	}
+	legacyPath, hasLegacyPath := legacyProxyPath(r.URL.Path, h.apiBasePath)
+	if !hasLegacyPath {
 		return h.doRequest(r.Body, r)
 	}
 
@@ -260,7 +366,10 @@ func (h *remoteNodeProxy) proxy(r *http.Request) (*http.Response, error) {
 	return h.doRequest(io.NewSectionReader(body, 0, bodySize), legacyRequest)
 }
 
-func legacyWikiProxyPath(requestPath, apiBasePath string) (string, bool) {
+// legacyProxyPath returns the path that a remote node of an older release
+// serves in place of requestPath, which it answers with 404: the wiki under
+// its old name, docs, and the namespaces under theirs, projects.
+func legacyProxyPath(requestPath, apiBasePath string) (string, bool) {
 	suffix, ok := strings.CutPrefix(requestPath, strings.TrimRight(apiBasePath, "/"))
 	if !ok {
 		return "", false
@@ -268,6 +377,8 @@ func legacyWikiProxyPath(requestPath, apiBasePath string) (string, bool) {
 
 	legacySuffix := ""
 	switch {
+	case suffix == "/namespaces" || strings.HasPrefix(suffix, "/namespaces/"):
+		legacySuffix = "/projects" + strings.TrimPrefix(suffix, "/namespaces")
 	case suffix == "/wiki":
 		legacySuffix = "/docs"
 	case strings.HasPrefix(suffix, "/wiki/page"):
@@ -286,10 +397,150 @@ func legacyWikiProxyPath(requestPath, apiBasePath string) (string, bool) {
 	return strings.TrimRight(apiBasePath, "/") + legacySuffix, true
 }
 
+// A remote node of a release with projects names namespace grants
+// projectGrants, and the namespace of each grant project.
+const (
+	legacyGrantsField    = "projectGrants"
+	legacyGrantNamespace = "project"
+	grantsField          = "namespaceGrants"
+	grantNamespace       = "namespace"
+)
+
+// grantResponseOperations are the operations whose responses carry namespace
+// grants.
+var grantResponseOperations = map[string]bool{
+	"GetCurrentUser":          true,
+	"ListUsers":               true,
+	"CreateUser":              true,
+	"GetUser":                 true,
+	"UpdateUser":              true,
+	"ListAPIKeys":             true,
+	"CreateAPIKey":            true,
+	"GetAPIKey":               true,
+	"UpdateAPIKey":            true,
+	"ListServiceAccounts":     true,
+	"CreateServiceAccount":    true,
+	"GetServiceAccount":       true,
+	"UpdateServiceAccount":    true,
+	"CreateServiceAccountKey": true,
+	"UpdateServiceAccountKey": true,
+}
+
+// grantRequestOperations are the operations whose request bodies carry
+// namespace grants.
+var grantRequestOperations = map[string]bool{
+	"CreateUser":           true,
+	"UpdateUser":           true,
+	"CreateAPIKey":         true,
+	"UpdateAPIKey":         true,
+	"CreateServiceAccount": true,
+	"UpdateServiceAccount": true,
+}
+
+// remoteNodeOperation returns the OpenAPI operation ID of a remote node
+// request, or an empty string when it matches none.
+func remoteNodeOperation(r *http.Request) string {
+	operation, _ := r.Context().Value(remoteNodeOperationKey{}).(string)
+	return operation
+}
+
+// withLegacyGrants returns r with the namespace grants of its body under their
+// legacy name too. A current node takes both names when they hold the same
+// grants. A body it cannot read as grants is forwarded as it is.
+func withLegacyGrants(r *http.Request) (*http.Request, error) {
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read request body: %w", err)
+	}
+	if converted, ok := addLegacyGrants(data); ok {
+		data = converted
+	}
+	r = r.Clone(r.Context())
+	r.Body = io.NopCloser(bytes.NewReader(data))
+	r.ContentLength = int64(len(data))
+	return r, nil
+}
+
+// addLegacyGrants returns body with a copy of its namespace grants under the
+// legacy names, and whether it has grants to copy.
+func addLegacyGrants(body []byte) ([]byte, bool) {
+	var request map[string]json.RawMessage
+	if json.Unmarshal(body, &request) != nil || request[legacyGrantsField] != nil {
+		return nil, false
+	}
+	// A null list leaves the grants of an update unchanged, unlike an empty one.
+	var grants []api.NamespaceGrant
+	if json.Unmarshal(request[grantsField], &grants) != nil || grants == nil {
+		return nil, false
+	}
+	legacy := make([]api.LegacyNamespaceGrant, len(grants))
+	for i, grant := range grants {
+		legacy[i] = api.LegacyNamespaceGrant{Project: grant.Namespace, Role: grant.Role}
+	}
+	var err error
+	if request[legacyGrantsField], err = json.Marshal(legacy); err != nil {
+		return nil, false
+	}
+	converted, err := json.Marshal(request)
+	return converted, err == nil
+}
+
+// currentGrants returns body, the response to r, with the namespace grants of
+// a remote node of a release with projects under their current names. Other
+// responses are returned unchanged.
+func currentGrants(r *http.Request, body []byte) ([]byte, error) {
+	if !grantResponseOperations[remoteNodeOperation(r)] || !bytes.Contains(body, []byte(`"`+legacyGrantsField+`"`)) {
+		return body, nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	var response any
+	if err := decoder.Decode(&response); err != nil {
+		return nil, err
+	}
+	renameLegacyGrants(response)
+	return json.Marshal(response)
+}
+
+// renameLegacyGrants renames the legacy grants of each object in value, where
+// the object has no grants under the current name.
+func renameLegacyGrants(value any) {
+	switch value := value.(type) {
+	case map[string]any:
+		if legacy, ok := value[legacyGrantsField]; ok {
+			delete(value, legacyGrantsField)
+			if _, ok := value[grantsField]; !ok {
+				grants, _ := legacy.([]any)
+				for _, grant := range grants {
+					if grant, ok := grant.(map[string]any); ok {
+						if namespace, ok := grant[legacyGrantNamespace]; ok {
+							grant[grantNamespace] = namespace
+							delete(grant, legacyGrantNamespace)
+						}
+					}
+				}
+				value[grantsField] = legacy
+			}
+		}
+		for _, child := range value {
+			renameLegacyGrants(child)
+		}
+	case []any:
+		for _, child := range value {
+			renameLegacyGrants(child)
+		}
+	}
+}
+
 // doRequest performs the actual proxying of the request to the remote node.
 func (h *remoteNodeProxy) doRequest(body io.Reader, r *http.Request) (*http.Response, error) {
 	q := r.URL.Query()
 	q.Del("remoteNode")
+	if names, ok := q[namespaceParam]; ok {
+		// A remote node of a release with projects reads the namespace as
+		// project.
+		q[legacyNamespaceParam] = slices.Clone(names)
+	}
 
 	remoteURL, err := buildRemoteNodeProxyURL(h.remoteNode.APIBaseURL, r.URL.EscapedPath(), h.apiBasePath, q)
 	if err != nil {
@@ -340,6 +591,9 @@ func (h *remoteNodeProxy) doRequest(body io.Reader, r *http.Request) (*http.Resp
 	client := &http.Client{
 		Transport: transport,
 		Timeout:   remoteProxyTimeout,
+	}
+	if isNamespaceDelete(r, h.apiBasePath) {
+		client.Timeout = remoteNamespaceDeleteTimeout
 	}
 
 	if isDownload(r, h.apiBasePath) {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package spec040_router_route holds black-box conformance tests for
@@ -8,7 +8,7 @@ package spec040_router_route_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 type routeFile struct {
@@ -111,12 +111,12 @@ func TestRouteRuntime(t *testing.T) {
 			absent: []string{"human_review.out"},
 		},
 		{
-			// after_a depends on branch_a, which is skipped (its route did not
-			// match); continueOn.skipped on branch_a means after_a still runs.
-			name:   "a step depending on a skipped target still runs",
+			// branch_a is not routed, so after_a, which only follows it, is
+			// not routed either. join also follows branch_b, which is routed.
+			name:   "steps after a target that is not routed are skipped",
 			file:   "downstream_of_skipped.yaml",
-			want:   []routeFile{{"after_a.out", "after-a\n"}, {"b.out", "ran-b\n"}},
-			absent: []string{"a.out"},
+			want:   []routeFile{{"b.out", "ran-b\n"}, {"join.out", "join\n"}},
+			absent: []string{"a.out", "after_a.out"},
 		},
 	}
 	for _, tc := range cases {
@@ -155,6 +155,11 @@ func TestRouteValidation(t *testing.T) {
 			name:        "missing with.routes",
 			file:        "missing_routes.yaml",
 			stderrParts: []string{"with.routes is required"},
+		},
+		{
+			name:        "unknown with key",
+			file:        "unknown_with_key.yaml",
+			stderrParts: []string{"unexpected additional properties", `did you mean "routes"`},
 		},
 		{
 			name:        "empty routes",

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package desktop
@@ -10,7 +10,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/imagefit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/imagefit"
 )
 
 // ErrNoWindows reports applications that show no window on the primary

@@ -1,16 +1,18 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
   AlertCircle,
   CircleDot,
   Code,
+  GitBranch,
+  Layers,
   RotateCcw,
   ScrollText,
 } from 'lucide-react';
 import { useMemo, type MouseEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { NodeStatus, Stream } from '@/api/v1/schema';
+import { NodeConnectionFailure, NodeStatus, Stream } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { CommandDisplay } from '@/components/ui/command-display';
 import { PanelMessage } from '@/components/ui/panel-message';
@@ -50,11 +52,15 @@ import {
   getLogStepMessage,
 } from '@/lib/executor-utils';
 import { isHarnessStep } from '@/lib/harness-step';
-import { isActiveNodeStatus, nodeStatusText } from '@/lib/status-utils';
+import { isActiveNodeStatus, nodeStateText } from '@/lib/status-utils';
 import { statusClasses, toneClasses } from '@/lib/statusPalette';
 import { nodesToRetry } from '@/lib/nodeRuns';
+import { namespaceLink } from '@/lib/namespace';
 import { cn } from '@/lib/utils';
-import { connectionPath, GLOBAL_WORKSPACE } from '@/pages/connections/shared';
+import {
+  connectionPath,
+  useConnectionAccess,
+} from '@/pages/connections/shared';
 import type { ApiDAGRunDetails, ApiNode } from '../contracts';
 import { useWorkspaceData } from '../data/context';
 import { useDockCommands } from '../dock/DockContext';
@@ -63,8 +69,14 @@ import { StepForeach, isForeachStep } from './StepForeach';
 import { stepLogPageURL } from './StepLogPane';
 import type { StepRunTarget } from './StepRunView';
 import { StepOutputRows } from './StepOutputRows';
+import { StepSandbox } from './StepSandbox';
+import { useNetworkEditor } from './useSandboxNetwork';
 import { StepSubRuns } from './StepSubRuns';
-import { allSubRunsOf, useStepRunActions } from './useStepRunActions';
+import {
+  allSubRunsOf,
+  useStepRunActions,
+  useStepSubRunsOpener,
+} from './useStepRunActions';
 
 export interface StepFactsProps {
   target: StepRunTarget;
@@ -112,7 +124,7 @@ function StatusChip({ node }: { node: ApiNode }) {
         decorative
         className="h-1.5 w-1.5"
       />
-      {ts(nodeStatusText(node.status))}
+      {nodeStateText(node, ts)}
     </span>
   );
 }
@@ -263,30 +275,115 @@ function ManualAudit({ node }: { node: ApiNode }) {
 }
 
 /**
- * The connection the step used and its account, with Reconnect when the
- * connection handed the step no token and connections are on.
+ * The connection the step used and its account, and the connections that
+ * caused its sub-DAG runs to fail. A connection that handed a step no token
+ * offers Reconnect while connections are on, to a user who may reconnect it.
  */
 function ConnectionFacts({
   node,
-  workspace,
+  holder,
+  onOpenNodes,
 }: {
   node: ApiNode;
-  workspace?: string;
+  holder: ApiDAGRunDetails;
+  onOpenNodes?(): void;
 }) {
   const conn = node.connection;
-  if (!conn) return null;
-  return <ConnectionLine conn={conn} workspace={workspace} />;
+  const cause = node.connectionCause ?? [];
+  if (!conn && cause.length === 0) return null;
+  return (
+    <>
+      {conn && <ConnectionLine conn={conn} namespace={holder.namespace} />}
+      {cause.length > 0 && (
+        <ConnectionCauseFacts
+          node={node}
+          holder={holder}
+          cause={cause}
+          onOpenNodes={onOpenNodes}
+        />
+      )}
+    </>
+  );
 }
 
+/**
+ * The connections that caused the sub-DAG runs of a `call` or `parallel`
+ * step, or of a step with nodes, to fail, each once. It links to the
+ * sub-runs, or to the Nodes tab where the panel sends a step with nodes. A
+ * cause names only connections that need attention, in the namespace of the
+ * step's run.
+ */
+function ConnectionCauseFacts({
+  node,
+  holder,
+  cause,
+  onOpenNodes,
+}: {
+  node: ApiNode;
+  holder: ApiDAGRunDetails;
+  cause: string[];
+  onOpenNodes?(): void;
+}) {
+  const { ts } = useI18n();
+  const opener = useStepSubRunsOpener();
+  const count = allSubRunsOf(node).length;
+  const several = count > 1;
+  return (
+    <div data-testid="ww-step-connection-cause">
+      {cause.map((name) => (
+        <ConnectionLine
+          key={name}
+          conn={{ name, failure: NodeConnectionFailure.needs_attention }}
+          namespace={holder.namespace}
+        />
+      ))}
+      {node.nodeRuns && onOpenNodes ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          className="mt-1"
+          onClick={onOpenNodes}
+        >
+          {ts('Open Nodes')}
+        </Button>
+      ) : (
+        count > 0 && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="mt-1"
+            onClick={() => opener.open(node, holder)}
+          >
+            {several ? (
+              <Layers aria-hidden="true" />
+            ) : (
+              <GitBranch aria-hidden="true" />
+            )}
+            {ts(several ? 'Choose sub-run' : 'Open sub-run')}
+          </Button>
+        )
+      )}
+      {opener.picker}
+    </div>
+  );
+}
+
+/**
+ * A connection of the step. Reconnect opens its page in the run's namespace,
+ * or in the current namespace when the run names none.
+ */
 function ConnectionLine({
   conn,
-  workspace,
+  namespace,
 }: {
   conn: NonNullable<ApiNode['connection']>;
-  workspace?: string;
+  namespace?: string;
 }) {
   const { ts } = useI18n();
   const connectionsEnabled = useConfig().connectionsEnabled === true;
+  const { canManage } = useConnectionAccess();
   return (
     <AuditLine label={ts('Connection:')}>
       <span
@@ -301,10 +398,10 @@ function ConnectionLine({
           <span className={cn('ml-1.5', warning.text)}>
             {ts('Reconnect required')}
           </span>
-          {connectionsEnabled && (
+          {connectionsEnabled && canManage && (
             <Button asChild variant="outline" size="xs" className="ml-1.5">
               <Link
-                to={connectionPath(conn.name, workspace || GLOBAL_WORKSPACE)}
+                to={namespaceLink(connectionPath(conn.name), namespace ?? '')}
               >
                 {ts('Reconnect')}
               </Link>
@@ -601,6 +698,7 @@ export function StepFacts({
   const actions = useStepRunActions(
     target.subRun ? { holder, onChanged: onRunChanged } : undefined
   );
+  const networkEditor = useNetworkEditor(holder);
 
   if (!holder) {
     return (
@@ -674,7 +772,20 @@ export function StepFacts({
       )}
 
       <ErrorCards node={node} />
-      <ConnectionFacts node={node} workspace={holder.workspace} />
+      <ConnectionFacts node={node} holder={holder} onOpenNodes={openNodes} />
+      {node.sandbox && (
+        <StepSandbox
+          node={node}
+          sandbox={node.sandbox}
+          workerId={holder.workerId}
+          editor={networkEditor}
+          retry={
+            gates.retry && !gates.retryDisabled
+              ? () => actions.retryStep(node.step.name)
+              : undefined
+          }
+        />
+      )}
       <TimingFacts node={node} />
       {full && <RepeatPolicy node={node} />}
       <ManualAudit node={node} />
@@ -715,7 +826,7 @@ export function StepFacts({
               type="button"
               variant="outline"
               size="xs"
-              title={gates.reason}
+              disabled={gates.retryDisabled}
               onClick={() => actions.retryStep(node.step.name)}
             >
               <RotateCcw aria-hidden="true" />
@@ -734,6 +845,11 @@ export function StepFacts({
               <CircleDot aria-hidden="true" />
               {ts('Change status')}
             </Button>
+          )}
+          {gates.retry && gates.reason && (
+            <p className="basis-full text-xs text-muted-foreground">
+              {ts(gates.reason)}
+            </p>
           )}
         </div>
       )}

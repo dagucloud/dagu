@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package persis
@@ -12,10 +12,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // DAGRunRepository provides application-level access to persisted DAG runs.
@@ -25,8 +25,12 @@ type DAGRunRepository struct {
 	latestStatusToday bool
 	location          *time.Location
 	now               func() time.Time
+	retentionDays     int
 	removalEnqueuer   DAGRunRemovalEnqueuer
 	ephemeral         DAGRunStore
+	conversations     dagrun.ConversationStore
+	ephemeralConvs    dagrun.ConversationStore
+	resumeWatches     dagrun.ResumeWatchStore
 	slotIndex         SlotIndex
 	calendars         *spec.CalendarSource
 	onRetry           func(context.Context, *ir.DAGRunStatus) error
@@ -51,12 +55,22 @@ func NewDAGRunRepository(store DAGRunStore, workDirs dagrun.WorkDirStore, option
 		latestStatusToday: options.LatestStatusToday,
 		location:          location,
 		now:               now,
+		retentionDays:     options.RetentionDays,
 		removalEnqueuer:   options.RemovalEnqueuer,
 		ephemeral:         options.EphemeralStore,
+		conversations:     options.Conversations,
+		ephemeralConvs:    options.EphemeralConversations,
+		resumeWatches:     options.ResumeWatches,
 		slotIndex:         options.SlotIndex,
 		calendars:         calendarSource(options.CalendarsDir),
 		onRetry:           options.OnRetry,
 	}
+}
+
+// ResumeWatches returns the store of the watches of the resumes under way, or
+// nil when the repository keeps none.
+func (r *DAGRunRepository) ResumeWatches() dagrun.ResumeWatchStore {
+	return r.resumeWatches
 }
 
 func calendarSource(dir string) *spec.CalendarSource {
@@ -66,7 +80,8 @@ func calendarSource(dir string) *spec.CalendarSource {
 	return spec.NewCalendarSource(dir)
 }
 
-// CreateAttempt creates an attempt within a DAG run.
+// CreateAttempt creates an attempt within a DAG run. It returns
+// ir.ErrDAGUnplaced for a DAG whose queue or worker selector is not resolved.
 func (r *DAGRunRepository) CreateAttempt(
 	ctx context.Context,
 	dag *ir.DAG,
@@ -80,6 +95,14 @@ func (r *DAGRunRepository) CreateAttempt(
 	if !options.RootDAGRun.Zero() && options.RootDAGRun.ID == "" {
 		return nil, dagrun.ErrDAGRunIDEmpty
 	}
+	if dag != nil && dag.Unplaced {
+		return nil, fmt.Errorf("%w: %s", ir.ErrDAGUnplaced, dag.Name)
+	}
+	release, err := r.lockNewRoot(ctx, dag, options)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	store, ephemeral, err := r.createStore(ctx, dag, dagRunID, options)
 	if err != nil {
 		return nil, err
@@ -285,14 +308,19 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 		return nil, false, dagrun.ErrDAGRunIDEmpty
 	}
 
+	previousStatus := expectedStatus
 	store, ephemeral := r.storeHolding(ctx, root)
-	status, swapped, err := store.CompareAndSwapLatestAttemptStatus(ctx, DAGRunCompareAndSwapStatusRequest{
+	answered := false
+	req := DAGRunCompareAndSwapStatusRequest{
 		DAGRun:             dagRun,
 		RootDAGRun:         root,
 		ExpectedAttemptID:  expectedAttemptID,
 		ExpectedAttemptKey: options.ExpectedAttemptKey,
 		ExpectedStatus:     expectedStatus,
 		Mutate: func(status *ir.DAGRunStatus) error {
+			if options.FromRetriedOutcome && status.Retried != nil {
+				previousStatus = status.Retried.Status
+			}
 			if err := mutate(status); err != nil {
 				return err
 			}
@@ -303,14 +331,24 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 			}
 			return nil
 		},
-	})
-	if err != nil || !swapped {
+	}
+	req.Answer = func(status *ir.DAGRunStatus, commands []dagrun.Command) bool {
+		dagrun.AnswerCommands(status, commands, time.Now())
+		ir.NormalizeDAGRunConditions(status)
+		answered = status.Status != expectedStatus
+		return answered
+	}
+	status, swapped, err := store.CompareAndSwapLatestAttemptStatus(ctx, req)
+	if err != nil || !swapped && !answered {
 		return status, swapped, err
 	}
 	if !ephemeral && !status.Ephemeral {
-		r.emitStatusEventAfterSwap(ctx, root, dagRun, expectedStatus, status)
+		r.emitStatusEventAfterSwap(ctx, root, dagRun, previousStatus, status)
 	}
-	return status, true, nil
+	if (answered || options.FromRetriedOutcome) && previousStatus == ir.Waiting && status.Status == ir.Aborted {
+		r.abortWaitingSubRuns(ctx, status)
+	}
+	return status, swapped, nil
 }
 
 // FindAttempt finds the latest visible attempt for a DAG run.
@@ -332,6 +370,24 @@ func (r *DAGRunRepository) FindAttempt(ctx context.Context, ref ir.DAGRunRef) (d
 		return nil, err
 	}
 	return newEventingAttempt(attempt, nil, false), nil
+}
+
+// ListAttempts returns the visible attempts of a root DAG run, newest first
+// in the order the store created them, including attempts that hold no
+// status yet.
+func (r *DAGRunRepository) ListAttempts(ctx context.Context, ref ir.DAGRunRef) ([]dagrun.Attempt, error) {
+	if ref.ID == "" {
+		return nil, dagrun.ErrDAGRunIDEmpty
+	}
+	store, ephemeral := r.storeHolding(ctx, ref)
+	attempts, err := store.ListAttempts(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	for i, attempt := range attempts {
+		attempts[i] = newEventingAttempt(attempt, nil, ephemeral)
+	}
+	return attempts, nil
 }
 
 // FindSubAttempt finds the latest visible attempt for a child DAG run.
@@ -385,7 +441,107 @@ func (r *DAGRunRepository) RemoveOldDAGRuns(
 	return r.removeOldDAGRuns(ctx, request, options.DropSlots)
 }
 
+// HistRetentionDays returns how many days the finished runs of dag are kept:
+// its own days, or the server's when those are longer.
+func (r *DAGRunRepository) HistRetentionDays(dag *ir.DAG) int {
+	return max(dag.HistRetentionDays, r.retentionDays)
+}
+
+// SweepExpiredDAGRuns removes the finished runs past retention in every run
+// history, whether or not its DAG is among definitions. A history without a
+// definition keeps what its newest run recorded. It does nothing while the
+// server has no retention.
+func (r *DAGRunRepository) SweepExpiredDAGRuns(ctx context.Context, definitions []*ir.DAG) (DAGRunSweepResult, error) {
+	if r.retentionDays <= 0 {
+		return DAGRunSweepResult{}, nil
+	}
+	defined := make(map[string]DAGRunRetention, len(definitions))
+	for _, dag := range definitions {
+		if dag == nil || dag.Name == "" {
+			continue
+		}
+		retention := NewDAGRunRetention(dag, r.retentionDays)
+		if known, ok := defined[dag.Name]; ok {
+			retention = retention.Merge(known)
+		}
+		defined[dag.Name] = retention
+	}
+	return r.store.SweepExpiredDAGRuns(ctx, DAGRunSweepRequest{
+		Now:         NewUTC(r.now()),
+		ServerDays:  r.retentionDays,
+		Definitions: defined,
+		Hooks:       r.removalHooks(false),
+	})
+}
+
+// removalHooks returns what a removal by age does for each run: before the
+// run is removed, its agent sessions are queued for cleanup and its slot is
+// recorded; after, its work directory is removed.
+func (r *DAGRunRepository) removalHooks(dropSlots bool) DAGRunRemovalHooks {
+	return DAGRunRemovalHooks{
+		Prepare: func(ctx context.Context, removal DAGRunRemoval) error {
+			if r.removalEnqueuer != nil {
+				if err := r.removalEnqueuer.EnqueueDAGRunRemoval(ctx, removal.DAGRun, removalAgentSessions(removal)); err != nil {
+					return fmt.Errorf("enqueue agent session cleanup for dag-run %s: %w", removal.DAGRun.ID, err)
+				}
+			}
+			return r.recordSlotRemovalOf(ctx, removal.Status, dropSlots, true)
+		},
+		Removed: func(ctx context.Context, removal DAGRunRemoval) error {
+			workDirRef, err := normalizeWorkDirRef(dagrun.WorkDirRef{DAGRun: removal.DAGRun})
+			if err != nil {
+				return err
+			}
+			if err := r.workDirs.Remove(ctx, workDirRef); err != nil {
+				return fmt.Errorf("remove work directory for dag-run %s: %w", removal.DAGRun.ID, err)
+			}
+			return nil
+		},
+	}
+}
+
+// removalAgentSessions returns the agent sessions of a run and its sub-runs.
+func removalAgentSessions(removal DAGRunRemoval) []ir.AgentSessionResource {
+	resources := ir.MergeAgentSessionResources(removal.Status.AgentSessions, removal.Status.Nodes)
+	for _, sub := range removal.SubStatuses {
+		resources = ir.MergeAgentSessionResources(resources, sub.Nodes)
+		resources = append(resources, sub.AgentSessions...)
+		resources = ir.MergeAgentSessionResources(resources, nil)
+	}
+	return resources
+}
+
+// removeExpiredDAGRuns removes the runs of the request's DAG that are past
+// its time, and returns their IDs.
+func (r *DAGRunRepository) removeExpiredDAGRuns(ctx context.Context, request DAGRunRetentionRequest, dropSlots bool) ([]string, error) {
+	var (
+		ids   []string
+		hooks DAGRunRemovalHooks
+	)
+	if !request.DryRun {
+		hooks = r.removalHooks(dropSlots)
+	}
+	removed := hooks.Removed
+	hooks.Removed = func(ctx context.Context, removal DAGRunRemoval) error {
+		ids = append(ids, removal.DAGRun.ID)
+		if removed == nil {
+			return nil
+		}
+		return removed(ctx, removal)
+	}
+	_, err := r.store.RemoveExpiredDAGRuns(ctx, DAGRunExpiryRequest{
+		Name:      request.Name,
+		OlderThan: request.OlderThan,
+		DryRun:    request.DryRun,
+		Hooks:     hooks,
+	})
+	return ids, err
+}
+
 func (r *DAGRunRepository) removeOldDAGRuns(ctx context.Context, request DAGRunRetentionRequest, dropSlots bool) ([]string, error) {
+	if request.KeepRuns <= 0 {
+		return r.removeExpiredDAGRuns(ctx, request, dropSlots)
+	}
 	// Each run is removed on its own when something must be done for it
 	// first: its agent sessions queued for cleanup, or its slot recorded.
 	if !request.DryRun && (r.removalEnqueuer != nil || r.slotIndex != nil) {
@@ -559,7 +715,7 @@ func childDAGRunIDs(nodes []*ir.Node) []string {
 		for _, child := range node.SubRuns {
 			ids = append(ids, child.DAGRunID)
 		}
-		for _, child := range node.SubRunsRepeated {
+		for _, child := range node.EarlierSubRuns() {
 			ids = append(ids, child.DAGRunID)
 		}
 	}

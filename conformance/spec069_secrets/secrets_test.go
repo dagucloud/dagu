@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec069_secrets_test
@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,6 +27,19 @@ func TestEnvProviderMasksValue(t *testing.T) {
 	result := dagu.RunWithEnv([]string{"SOURCE_SECRET_VALUE=supersecret123"}, "start", "env_success.yaml")
 	result.ExpectExitCode(0)
 	require.Contains(t, result.Stdout(), "*******")
+	require.NotContains(t, result.Stdout(), "supersecret123")
+}
+
+// A value that a path selects from a JSON secret is masked too, also in the
+// log of a step that gets it from another step. A short one is not.
+func TestJSONPathMasksValue(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv([]string{`SOURCE_SECRET_VALUE={"password":"supersecret123","name":"db"}`}, "start", "json_path.yaml")
+	result.ExpectExitCode(0)
+	require.Contains(t, result.Stdout(), "value is *******")
+	require.Contains(t, result.Stdout(), "got value is ******* for db")
 	require.NotContains(t, result.Stdout(), "supersecret123")
 }
 
@@ -53,6 +66,18 @@ func TestEnvProviderMissingVariable(t *testing.T) {
 	result.ExpectStderrContains(`environment variable "DAGU_CONFORMANCE_UNSET_SECRET_VAR" is not set`)
 }
 
+// The credentials of the Dagu process are not for DAGs, and the error does not
+// show the value.
+func TestEnvProviderRefusesCredential(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv([]string{"DAGU_PEER_TOKEN=supersecret123"}, "start", "env_credential.yaml")
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains(`environment variable "DAGU_PEER_TOKEN" is a credential of Dagu`)
+	require.NotContains(t, result.Stdout()+result.Stderr(), "supersecret123")
+}
+
 // The file provider resolves relative paths against the DAG's own directory.
 func TestFileProviderMasksValue(t *testing.T) {
 	t.Parallel()
@@ -62,6 +87,18 @@ func TestFileProviderMasksValue(t *testing.T) {
 	result.ExpectExitCode(0)
 	require.Contains(t, result.Stdout(), "*******")
 	require.NotContains(t, result.Stdout(), "filesecretvalue123")
+}
+
+// An editor ends the file with a line break, which belongs to the value. A
+// program that drops it still prints a masked value.
+func TestFileProviderMasksValueWithoutLineBreak(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("start", "file_line_break.yaml")
+	result.ExpectExitCode(0)
+	require.Contains(t, result.Stdout(), "value is *******.")
+	require.NotContains(t, result.Stdout(), "filesecretvalue456")
 }
 
 func TestFileProviderMissingFile(t *testing.T) {

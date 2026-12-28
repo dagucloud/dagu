@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -12,12 +12,13 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/spf13/cobra"
 )
 
@@ -82,7 +83,7 @@ func runDry(ctx *Context, args []string) error {
 	ctx.LogToFile(logFile)
 
 	dagRepository, err := ctx.dagRepository(dagRepositoryConfig{
-		SearchPaths: []string{filepath.Dir(dag.Location)},
+		SearchPaths: dag.ChildDirs(),
 	})
 	if err != nil {
 		return err
@@ -124,6 +125,7 @@ func runDry(ctx *Context, args []string) error {
 			SecretStore:              as.SecretStore,
 			SecretReferenceResolver:  as.SecretResolver,
 			ConnectionChecker:        as.Connections,
+			IdentitySource:           as.identitySource("local", identity.Run{DAG: dag, ID: dagRunID}),
 			ProfileStore:             as.ProfileStore,
 			ProfileResolver:          as.ProfileResolver,
 			ProfileName:              profileName,
@@ -136,8 +138,8 @@ func runDry(ctx *Context, args []string) error {
 			ScheduleWindow:           slot.window,
 			Dates:                    dates,
 			DefaultSlot:              slot.isDefault,
-			DAGRunLogDir:             ctx.projectPaths().LogDir,
-			DAGRunArtifactDir:        ctx.projectPaths().ArtifactDir,
+			DAGRunLogDir:             ctx.namespacePaths().LogDir,
+			DAGRunArtifactDir:        ctx.namespacePaths().ArtifactDir,
 		},
 	)
 
@@ -232,7 +234,7 @@ func writeDryDates(out io.Writer, dates []ir.DateValue) {
 
 // loadDAGForDryRun loads the DAG with parameters from flags or command-line arguments.
 func loadDAGForDryRun(ctx *Context, args []string) (*ir.DAG, error) {
-	loadOpts := ctx.projectLoadOptions()
+	var loadOpts []spec.LoadOption
 
 	nameOverride, err := ctx.StringParam("name")
 	if err != nil {
@@ -252,7 +254,7 @@ func loadDAGForDryRun(ctx *Context, args []string) (*ir.DAG, error) {
 		loadOpts = append(loadOpts, spec.WithParams(stringutil.RemoveQuotes(params)))
 	}
 
-	dag, err := spec.Load(ctx, args[0], loadOpts...)
+	dag, err := ctx.loadDAGArg(args[0], loadOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load DAG from %s: %w", args[0], err)
 	}

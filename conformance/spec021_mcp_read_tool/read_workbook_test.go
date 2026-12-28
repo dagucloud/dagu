@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec021_mcp_read_tool_test
@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/mcptest"
-	"github.com/dagucloud/dagu/v2/internal/cmn/workbook"
+	"github.com/dagucloud/dagu/v3/conformance/mcptest"
+	"github.com/dagucloud/dagu/v3/internal/cmn/workbook"
 	"github.com/stretchr/testify/require"
 	"github.com/xuri/excelize/v2"
 )

@@ -1,0 +1,5 @@
+node: required
+steps:
+  - id: clean
+    identity: backup-s3
+    run: ./clean.sh

@@ -1,0 +1,11 @@
+working_dir: .
+llm:
+  connection: openai-main
+  model: gpt-5
+steps:
+  - id: review
+    action: agent.run
+    stdout: review.out
+    with:
+      provider: codex
+      prompt: "-quiet is read from stdin"

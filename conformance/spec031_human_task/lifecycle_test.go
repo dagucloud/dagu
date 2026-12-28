@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec031_human_task_test
@@ -10,12 +10,13 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -86,25 +87,21 @@ func TestInterruptedResumeAdmission(t *testing.T) {
 			completed.ExpectExitCode(0)
 			completed.ExpectStdout("Completed human task review; DAG-run queued for resume.\n")
 			home := strings.TrimPrefix(env[0], "DAGU_HOME=")
-			repository := testutil.NewFileDAGRunRepository(filepath.Join(home, "data", "dag-runs"), persis.DAGRunRepositoryOptions{})
-			queueStore := store.NewQueueStore(file.NewCollection(filepath.Join(home, "data", "queue")))
+			repository := testutil.NewFileDAGRunRepository(filepath.Join(home, "data", "namespaces", "default", "runs"), persis.DAGRunRepositoryOptions{})
+			queueStore := store.NewQueueStore(file.NewCollection(filepath.Join(home, "data", "namespaces", "default", "state", "queue")))
 			ref := ir.NewDAGRunRef(fixtureDAGName(fixture), runID)
 			attempt, err := repository.FindAttempt(t.Context(), ref)
 			require.NoError(t, err)
 			status, err := attempt.ReadStatus(t.Context())
 			require.NoError(t, err)
 			require.NotNil(t, status.ResumeAdmission)
-			require.True(t, status.ResumeAdmission.Admitted)
-			_, swapped, err := repository.CompareAndSwapLatestAttemptStatus(t.Context(), ref, status.AttemptID, ir.Queued,
-				func(latest *ir.DAGRunStatus) error {
-					latest.ResumeAdmission = &ir.ResumeAdmission{ID: latest.ResumeAdmission.ID}
-					return nil
-				}, persis.DAGRunCompareAndSwapOptions{})
-			require.NoError(t, err)
-			require.True(t, swapped)
+			require.False(t, status.ResumeAdmission.Admitted)
 			if phase == "before item" {
 				_, err = queueStore.DequeueByDAGRunID(t.Context(), ref.Name, ref)
 				require.NoError(t, err)
+			} else {
+				// Simulate stopping after item creation before updating the queue index.
+				require.NoError(t, file.NewCollection(filepath.Join(home, "data", "queue")).Delete(t.Context(), ref.Name+"/.queue-index"))
 			}
 			dagu.ExpectNoFile("resumed.txt")
 			repeated := complete(t, dagu, env, runID, "review", fixture)
@@ -118,8 +115,11 @@ func TestInterruptedResumeAdmission(t *testing.T) {
 			count, err := queueStore.Len(t.Context(), ref.Name)
 			require.NoError(t, err)
 			require.Equal(t, 1, count)
+			unpublished, err := queue.ResumeAdmissionUnpublished(t.Context(), queueStore, nil, status)
+			require.NoError(t, err)
+			require.False(t, unpublished, "recovery must leave the item both present and indexed before scheduler startup")
 
-			scheduler = dagu.StartWithEnv(env, "scheduler", "--dags="+dagu.ProjectPath("."))
+			scheduler = startScheduler(dagu, env)
 			dagu.WaitForStatus(env, runID, fixture, "Succeeded")
 			harness.WaitForFileContent(t, dagu.ProjectPath("resumed.txt"), "resumed\n")
 			repeated = complete(t, dagu, env, runID, "review", fixture)

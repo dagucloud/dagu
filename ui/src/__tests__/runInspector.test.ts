@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { readFileSync } from 'node:fs';
@@ -351,6 +351,481 @@ describe('run inspector', () => {
     ]);
   });
 
+  // A run of another namespace names its namespace in every read and action,
+  // so they never reach a default-namespace run of the same name and ID.
+  it('keeps the namespace of a run in reads, logs, and Stop', async () => {
+    const scoped = `${runURI}?namespace=infra`;
+    const scopedLogs = `${runURI}/logs?namespace=infra`;
+    const run = {
+      ...normalizedRun('running'),
+      uri: scoped,
+      logsUri: scopedLogs,
+    };
+    const inspector = openInspector(
+      { serverTools: {}, serverResources: {} },
+      (method, params) => {
+        const args = params?.arguments as Record<string, unknown>;
+        if (params?.name === 'dagu_execute') {
+          return { structuredContent: { dagName: 'etl', dagRunId: 'r1' } };
+        }
+        if (args?.target === 'step_log') {
+          return { structuredContent: { data: { stdoutContent: 'rows' } } };
+        }
+        if (method === 'resources/read' && params?.uri === scopedLogs) {
+          return {
+            contents: [
+              {
+                uri: scopedLogs,
+                text: JSON.stringify({
+                  schedulerLog: { content: 'infra log' },
+                }),
+              },
+            ],
+          };
+        }
+        if (method === 'resources/read' && params?.uri === scoped) {
+          return {
+            contents: [
+              {
+                uri: scoped,
+                text: JSON.stringify({
+                  dagRunDetails: {
+                    name: 'etl',
+                    dagRunId: 'r1',
+                    statusLabel: 'aborted',
+                    nodes: [],
+                  },
+                }),
+              },
+            ],
+          };
+        }
+        throw new Error(`unexpected ${method} ${JSON.stringify(params)}`);
+      }
+    );
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: { target: 'run', uri: scoped, data: run },
+    });
+    await vi.waitFor(() => expect(inspector.status()).toBe('running'));
+
+    inspector.clickStepLog('load');
+    await vi.waitFor(() => expect(inspector.log()).toBe('rows'));
+    inspector.click('logs');
+    await vi.waitFor(() => expect(inspector.log()).toBe('infra log'));
+    inspector.click('stop');
+    await vi.waitFor(() => expect(inspector.status()).toBe('aborted'));
+
+    expect(inspector.calls().map((call) => call.params)).toEqual([
+      {
+        name: 'dagu_read',
+        arguments: {
+          target: 'step_log',
+          name: 'etl',
+          dagRunId: 'r1',
+          stepName: 'load',
+          namespace: 'infra',
+        },
+      },
+      { uri: scopedLogs },
+      {
+        name: 'dagu_execute',
+        arguments: {
+          action: 'stop',
+          targetType: 'run',
+          name: 'etl',
+          dagRunId: 'r1',
+          namespace: 'infra',
+        },
+      },
+      { uri: scoped },
+    ]);
+  });
+
+  // A child run keeps its whole address: Refresh and Logs read the child,
+  // its step logs name the child, and Stop acts on the root run that
+  // started it, as the button says.
+  it('works on a child run through its root address', async () => {
+    const child = `${runURI}/sub/c1?namespace=infra`;
+    const childLogs = `${runURI}/sub/c1/logs?namespace=infra`;
+    const childRun = (statusLabel: string) => ({
+      ...normalizedRun(statusLabel),
+      name: 'child',
+      dagRunId: 'c1',
+      uri: child,
+      logsUri: undefined,
+    });
+    const inspector = openInspector(
+      { serverTools: {}, serverResources: {} },
+      (method, params) => {
+        if (params?.name === 'dagu_execute') {
+          return { structuredContent: { dagName: 'etl', dagRunId: 'r1' } };
+        }
+        if (method === 'tools/call') {
+          return {
+            structuredContent: { data: { stdoutContent: 'child rows' } },
+          };
+        }
+        if (params?.uri === childLogs) {
+          return {
+            contents: [
+              {
+                uri: childLogs,
+                text: JSON.stringify({
+                  schedulerLog: { content: 'child log' },
+                }),
+              },
+            ],
+          };
+        }
+        if (params?.uri === child) {
+          return {
+            contents: [
+              {
+                uri: child,
+                text: JSON.stringify({ dagRunDetails: childRun('aborted') }),
+              },
+            ],
+          };
+        }
+        throw new Error(`unexpected ${method} ${JSON.stringify(params)}`);
+      }
+    );
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        uri: child,
+        data: childRun('running'),
+      },
+    });
+    await vi.waitFor(() => expect(inspector.status()).toBe('running'));
+    expect(inspector.button('stop').textContent).toBe('Stop root run');
+
+    inspector.clickStepLog('load');
+    await vi.waitFor(() => expect(inspector.log()).toBe('child rows'));
+    inspector.click('logs');
+    await vi.waitFor(() => expect(inspector.log()).toBe('child log'));
+    inspector.click('stop');
+    await vi.waitFor(() => expect(inspector.status()).toBe('aborted'));
+
+    expect(inspector.calls().map((call) => call.params)).toEqual([
+      {
+        name: 'dagu_read',
+        arguments: {
+          target: 'step_log',
+          name: 'etl',
+          dagRunId: 'r1',
+          subRunId: 'c1',
+          stepName: 'load',
+          namespace: 'infra',
+        },
+      },
+      { uri: childLogs },
+      {
+        name: 'dagu_execute',
+        arguments: {
+          action: 'stop',
+          targetType: 'run',
+          name: 'etl',
+          dagRunId: 'r1',
+          namespace: 'infra',
+        },
+      },
+      { uri: child },
+    ]);
+  });
+
+  // A call that names another run, on another server, while one is on
+  // screen never retargets Refresh, Logs, or Stop before its own result
+  // shows.
+  it('keeps every control on the run on screen while a call is pending', async () => {
+    const scoped = `${runURI}?namespace=infra`;
+    const scopedLogs = `${runURI}/logs?namespace=infra`;
+    const inspector = openInspector(
+      { serverTools: {}, serverResources: {} },
+      (method, params) => {
+        if (method === 'tools/call') {
+          return { structuredContent: { dagName: 'etl', dagRunId: 'r1' } };
+        }
+        if (params?.uri === scopedLogs) {
+          return {
+            contents: [
+              {
+                uri: scopedLogs,
+                text: JSON.stringify({
+                  schedulerLog: { content: 'infra log' },
+                }),
+              },
+            ],
+          };
+        }
+        return {
+          contents: [
+            {
+              uri: scoped,
+              text: JSON.stringify({ dagRunDetails: normalizedRun('running') }),
+            },
+          ],
+        };
+      }
+    );
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        uri: scoped,
+        data: { ...normalizedRun('running'), uri: scoped, logsUri: undefined },
+      },
+    });
+    await vi.waitFor(() => expect(inspector.status()).toBe('running'));
+    inspector.notify('ui/notifications/tool-input', {
+      arguments: {
+        target: 'run',
+        name: 'other',
+        dagRunId: 'r9',
+        namespace: 'payments',
+        server: 'prod',
+      },
+    });
+
+    inspector.click('refresh');
+    await vi.waitFor(() => expect(inspector.calls()).toHaveLength(1));
+    await vi.waitFor(() =>
+      expect(inspector.button('logs').disabled).toBe(false)
+    );
+    inspector.click('logs');
+    await vi.waitFor(() => expect(inspector.log()).toBe('infra log'));
+    inspector.click('stop');
+    await vi.waitFor(() =>
+      expect(inspector.calls().length).toBeGreaterThanOrEqual(3)
+    );
+
+    expect(
+      inspector
+        .calls()
+        .slice(0, 3)
+        .map((call) => call.params)
+    ).toEqual([
+      { uri: scoped },
+      { uri: scopedLogs },
+      {
+        name: 'dagu_execute',
+        arguments: {
+          action: 'stop',
+          targetType: 'run',
+          name: 'etl',
+          dagRunId: 'r1',
+          namespace: 'infra',
+        },
+      },
+    ]);
+  });
+
+  // Logs that arrive after another run shows are not shown beside it.
+  it('drops logs read for a run no longer on screen', async () => {
+    const infra = `${runURI}?namespace=infra`;
+    const payments = `${runURI}?namespace=payments`;
+    const shown = (uri: string, statusLabel: string) => ({
+      structuredContent: {
+        target: 'run',
+        uri,
+        data: { ...normalizedRun(statusLabel), uri, logsUri: undefined },
+      },
+    });
+    const later: { inspector?: ReturnType<typeof openInspector> } = {};
+    const inspector = openInspector(
+      { serverTools: {}, serverResources: {} },
+      (_method, params) => {
+        // Another run shows while the log read is in flight.
+        later.inspector?.notify(
+          'ui/notifications/tool-result',
+          shown(payments, 'failed')
+        );
+        return {
+          contents: [
+            {
+              uri: String(params?.uri),
+              text: JSON.stringify({ schedulerLog: { content: 'infra log' } }),
+            },
+          ],
+        };
+      }
+    );
+    later.inspector = inspector;
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-result', shown(infra, 'running'));
+    await vi.waitFor(() => expect(inspector.status()).toBe('running'));
+
+    inspector.click('logs');
+    await vi.waitFor(() => expect(inspector.status()).toBe('failed'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(inspector.log()).not.toBe('infra log');
+  });
+
+  // A run list replaces the run on screen, so no late read brings back
+  // Stop for that run.
+  it('offers no Stop for a run that a list replaced', async () => {
+    const infra = `${runURI}?namespace=infra`;
+    const later: { inspector?: ReturnType<typeof openInspector> } = {};
+    const inspector = openInspector(
+      { serverTools: {}, serverResources: {} },
+      (_method, params) => {
+        later.inspector?.notify('ui/notifications/tool-result', {
+          structuredContent: {
+            target: 'runs',
+            data: { items: [{ name: 'etl', statusLabel: 'running' }] },
+          },
+        });
+        return {
+          contents: [
+            {
+              uri: String(params?.uri),
+              text: JSON.stringify({ schedulerLog: { content: 'infra log' } }),
+            },
+          ],
+        };
+      }
+    );
+    later.inspector = inspector;
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        uri: infra,
+        data: { ...normalizedRun('running'), uri: infra, logsUri: undefined },
+      },
+    });
+    await vi.waitFor(() => expect(inspector.status()).toBe('running'));
+
+    inspector.click('logs');
+    await vi.waitFor(() => expect(inspector.title()).toBe('Recent runs'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(inspector.log()).not.toBe('infra log');
+    inspector.click('stop');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(
+      inspector.calls().filter((call) => call.params?.name === 'dagu_execute')
+    ).toHaveLength(0);
+  });
+
+  // A refresh that ends after a newer result shows does not replace it.
+  it('keeps a newer result over a late refresh', async () => {
+    const infra = `${runURI}?namespace=infra`;
+    const payments = `${runURI}?namespace=payments`;
+    const later: { inspector?: ReturnType<typeof openInspector> } = {};
+    const inspector = openInspector(
+      { serverTools: {}, serverResources: {} },
+      (method) => {
+        if (method === 'tools/call') {
+          return { structuredContent: { dagName: 'etl', dagRunId: 'r1' } };
+        }
+        later.inspector?.notify('ui/notifications/tool-result', {
+          structuredContent: {
+            target: 'run',
+            uri: payments,
+            data: {
+              ...normalizedRun('failed'),
+              uri: payments,
+              logsUri: undefined,
+            },
+          },
+        });
+        return {
+          contents: [
+            {
+              uri: infra,
+              text: JSON.stringify({ dagRunDetails: normalizedRun('running') }),
+            },
+          ],
+        };
+      }
+    );
+    later.inspector = inspector;
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        uri: infra,
+        data: { ...normalizedRun('running'), uri: infra, logsUri: undefined },
+      },
+    });
+    await vi.waitFor(() => expect(inspector.status()).toBe('running'));
+
+    inspector.click('refresh');
+    await vi.waitFor(() => expect(inspector.status()).toBe('failed'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(inspector.status()).toBe('failed');
+    later.inspector = undefined;
+    inspector.click('retry');
+    await vi.waitFor(() =>
+      expect(
+        inspector.calls().find((call) => call.params?.name === 'dagu_execute')
+          ?.params
+      ).toEqual({
+        name: 'dagu_execute',
+        arguments: {
+          action: 'retry',
+          targetType: 'run',
+          name: 'etl',
+          dagRunId: 'r1',
+          namespace: 'payments',
+        },
+      })
+    );
+  });
+
+  // A foreach body step's log names its run, so Refresh and Stop stay in
+  // the run's namespace.
+  it('keeps the namespace of a run shown by a foreach step log', async () => {
+    const scoped = `${runURI}?namespace=infra`;
+    const inspector = openInspector(
+      { serverTools: {}, serverResources: {} },
+      (method) => {
+        if (method === 'tools/call') {
+          return { structuredContent: { dagName: 'etl', dagRunId: 'r1' } };
+        }
+        return {
+          contents: [
+            {
+              uri: scoped,
+              text: JSON.stringify({ dagRunDetails: normalizedRun('running') }),
+            },
+          ],
+        };
+      }
+    );
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'step_log',
+        name: 'etl',
+        dagRunId: 'r1',
+        stepName: 'each',
+        uri: `${runURI}/steps/each/foreach/0/steps/body/logs?namespace=infra`,
+        data: { stdoutContent: 'item 0' },
+      },
+    });
+    await vi.waitFor(() => expect(inspector.status()).toBe('running'));
+    inspector.click('stop');
+    await vi.waitFor(() =>
+      expect(
+        inspector.calls().find((call) => call.params?.name === 'dagu_execute')
+          ?.params
+      ).toEqual({
+        name: 'dagu_execute',
+        arguments: {
+          action: 'stop',
+          targetType: 'run',
+          name: 'etl',
+          dagRunId: 'r1',
+          namespace: 'infra',
+        },
+      })
+    );
+    expect(inspector.calls()[0]?.params).toEqual({ uri: scoped });
+  });
+
   it('keeps no server from a call that named one', async () => {
     const inspector = openInspector(
       { serverTools: {}, serverResources: {} },
@@ -393,6 +868,46 @@ describe('run inspector', () => {
       method: 'resources/read',
       params: { uri: runURI },
     });
+  });
+
+  // Clients made for releases with projects name the namespace project.
+  it('keeps the namespace that a call names project', async () => {
+    const scoped = `${runURI}?namespace=infra`;
+    const inspector = openInspector(
+      { serverTools: {}, serverResources: {} },
+      () => ({
+        contents: [
+          {
+            uri: scoped,
+            text: JSON.stringify({ dagRunDetails: normalizedRun('failed') }),
+          },
+        ],
+      })
+    );
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-input', {
+      arguments: {
+        target: 'run',
+        name: 'etl',
+        dagRunId: 'r1',
+        project: 'infra',
+      },
+    });
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        data: {
+          ...normalizedRun('failed'),
+          uri: undefined,
+          logsUri: undefined,
+        },
+      },
+    });
+    await vi.waitFor(() => expect(inspector.status()).toBe('failed'));
+
+    inspector.click('refresh');
+    await vi.waitFor(() => expect(inspector.calls()).toHaveLength(1));
+    expect(inspector.calls()[0]?.params).toEqual({ uri: scoped });
   });
 
   it('reads the server resources of its own MCP', async () => {

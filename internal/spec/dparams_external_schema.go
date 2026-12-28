@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -16,7 +16,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -101,14 +102,21 @@ func deriveExternalSchemaParamDefs(root *jsonschema.Schema, defaults map[string]
 		paramDefs = append(paramDefs, ir.ParamDef{
 			Name:    name,
 			Type:    ir.ParamDefTypeString,
-			Default: stringifyUntypedValue(defaults[name]),
+			Default: cmnvalue.FormatScalar(defaults[name]),
 		})
 	}
 
 	return paramDefs, true
 }
 
+// errParamSchemaUnread is the error of params resolved against a schema that
+// the load did not read, as with WithoutSchemaFetch.
+var errParamSchemaUnread = errors.New("the params schema was not read, so params cannot be resolved against it")
+
 func resolveExternalSchemaEntries(plan *dagParamPlan, rawParams string, paramsList []string) ([]dagParamEntry, error) {
+	if plan.schema == nil {
+		return nil, errParamSchemaUnread
+	}
 	overridePairs, err := parseOverridePairs(rawParams, paramsList)
 	if err != nil {
 		return nil, err
@@ -131,6 +139,11 @@ func resolveExternalSchemaEntries(plan *dagParamPlan, rawParams string, paramsLi
 		if pair.Name == "" {
 			return nil, fmt.Errorf("positional parameters are not supported for schema-backed params")
 		}
+	}
+	if err := plan.rejectUndeclaredParams(overridePairs); err != nil {
+		return nil, err
+	}
+	for _, pair := range overridePairs {
 		value, err := coerceSchemaPairValue(pair.Name, pair.Value, plan.schemaProperties[pair.Name], true)
 		if err != nil {
 			return nil, err
@@ -459,15 +472,6 @@ func stringifyTypedValue(value any) string {
 			return fmt.Sprintf("%v", v)
 		}
 		return string(data)
-	}
-}
-
-func stringifyUntypedValue(value any) string {
-	switch v := value.(type) {
-	case string:
-		return v
-	default:
-		return fmt.Sprintf("%v", v)
 	}
 }
 

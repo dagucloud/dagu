@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd_test
@@ -6,6 +6,7 @@ package cmd_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -19,11 +20,13 @@ import (
 	"google.golang.org/grpc/health"
 	"google.golang.org/grpc/health/grpc_health_v1"
 
-	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/test/nettest"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 // dagu worker --check prints the start line and what each coordinator
@@ -32,7 +35,7 @@ func TestWorkerCheck(t *testing.T) {
 	t.Parallel()
 
 	reachable := startCheckCoordinator(t)
-	unreachable := unusedAddress(t)
+	unreachable := nettest.RefusedAddr
 	for _, tc := range []struct {
 		name         string
 		coordinators string
@@ -98,7 +101,7 @@ func TestWorkerCheckWithoutCoordinators(t *testing.T) {
 		t.Parallel()
 
 		home := checkHome(t)
-		addr := unusedAddress(t)
+		addr := nettest.RefusedAddr
 		registerCoordinator(t, home, addr)
 
 		out, err := runWorkerCheckIn(t, home)
@@ -183,12 +186,23 @@ func registerCoordinator(t *testing.T, home, addr string) {
 	t.Cleanup(func() { registry.Unregister(context.Background()) })
 }
 
+// noOtherNamespaces is the namespace source of a coordinator whose registry
+// holds only the default namespace. A worker takes tasks only from a
+// coordinator that serves namespaces.
+type noOtherNamespaces struct{}
+
+func (noOtherNamespaces) Stores(context.Context, dispatch.NamespaceScope) (*coordinator.NamespaceStores, error) {
+	return nil, errors.New("no namespace other than the default one is registered")
+}
+
+func (noOtherNamespaces) Namespaces() []dispatch.NamespaceScope { return nil }
+
 // startCheckCoordinator starts a coordinator on h2c that serves the health
 // service and the worker list, and returns its address.
 func startCheckCoordinator(t *testing.T) string {
 	t.Helper()
 	server := grpc.NewServer()
-	coordinatorv1.RegisterCoordinatorServiceServer(server, coordinator.NewHandler(coordinator.HandlerConfig{}))
+	coordinatorv1.RegisterCoordinatorServiceServer(server, coordinator.NewHandler(coordinator.HandlerConfig{Namespaces: noOtherNamespaces{}}))
 	healthServer := health.NewServer()
 	healthServer.SetServingStatus("", grpc_health_v1.HealthCheckResponse_SERVING)
 	grpc_health_v1.RegisterHealthServer(server, healthServer)
@@ -197,13 +211,4 @@ func startCheckCoordinator(t *testing.T) string {
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 	return listener.Addr().String()
-}
-
-func unusedAddress(t *testing.T) string {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := listener.Addr().String()
-	require.NoError(t, listener.Close())
-	return addr
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec089_node_targeting_test
@@ -6,7 +6,7 @@ package spec089_node_targeting_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 // Validation reads no inventory, so every case runs offline.
@@ -29,7 +29,8 @@ func TestNodeTargetingValidation(t *testing.T) {
 		{"node_required_ssh.yaml", "cannot be combined with ssh"},
 		{"node_required_nodes_step.yaml", "a node: required DAG runs on one node and cannot target more nodes"},
 		{"node_value.yaml", `must be "required"`},
-		{"workspace_nodes.yaml", "a DAG in a workspace cannot target nodes"},
+		{"foreach_command.yaml", "a command step in foreach.steps cannot target nodes"},
+		{"handler_named_as_step.yaml", `step "onSuccess" also runs on nodes`},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			t.Parallel()

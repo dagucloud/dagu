@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -8,13 +8,11 @@ import {
   ChevronUp,
   FileCode,
   GanttChart,
-  Info,
   Link2,
   ListChecks,
   MessageSquare,
   Network,
   ScrollText,
-  X,
 } from 'lucide-react';
 import {
   lazy,
@@ -27,6 +25,12 @@ import {
 } from 'react';
 import { NodeStatus, Stream, type components } from '@/api/v1/schema';
 import { CopyButton } from '@/components/ui/copy-button';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { IconButton } from '@/components/ui/icon-button';
 import StatusChip from '@/components/ui/status-chip';
 import { StatusDot } from '@/components/ui/status-dot';
@@ -46,26 +50,48 @@ import { ChatHistoryTab } from '@/features/dags/components/chat-history/ChatHist
 import { useOpenSubRun } from '@/features/dags/components/common/SubRunStackModal';
 import ExecutionLog from '@/features/dags/components/dag-execution/ExecutionLog';
 import StepLog from '@/features/dags/components/dag-execution/StepLog';
+import { StepDetails } from '@/features/dags/components/step-details/StepDetails';
+import { isSubDAGRun } from '@/features/dags/hooks/useStepLogQuery';
 import { runViewFacts } from '@/features/dags/lib/runViewTabs';
 import { buildRunOverlay } from '@/features/visual-editor/run/runOverlay';
 import { useI18n } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import type { ApiNode } from '../contracts';
 import { useWorkflowShare } from '../bar/useWorkflowShare';
+import { runStepGates, useStepCommandHost } from '../canvas/useStepCommandHost';
+import { runHandlers } from '../data/handlerMapping';
 import { WorkspaceDataContext } from '../data/context';
 import { hasNodeRuns, nodesByStep } from '../data/runFacts';
-import { RunTimelineWithOpener } from '../dock/tabs/runTabBodies';
+import { RunTabsPane } from '../dock/RunTabsPane';
+import {
+  RunTimelineWithOpener,
+  SubRunStepOutputs,
+} from '../dock/tabs/runTabBodies';
+import { StepHistory } from '../history/StepHistory';
+import { stepHistory } from '../history/stepHistoryModel';
 import { NodeRunsPanel } from '../nodes/NodeRunsPanel';
 import { StepFacts } from '../step/StepFacts';
+import { StepFactsLine } from '../step/StepFactsLine';
+import {
+  StepDetailsBody,
+  StepPanelActions,
+  StepPanelHeader,
+} from '../step/StepPanel';
+import { DETAILS_ICONS, DETAILS_LABELS } from '../step/StepRunTabs';
 import {
   LogPageLink,
   runLogPageURL,
   stepLogPageURL,
+  toStream,
 } from '../step/StepLogPane';
 import { StepManualActions } from '../step/StepManualActions';
 import type { StepRunTarget } from '../step/StepRunView';
 import { StepSubRunStrip } from '../step/StepSubRunStrip';
-import { allSubRunsOf, useStepSubRunsOpener } from '../step/useStepRunActions';
+import {
+  allSubRunsOf,
+  useStepRunActions,
+  useStepSubRunsOpener,
+} from '../step/useStepRunActions';
 import { Z } from '../zLayers';
 
 const DetailsCanvas = lazy(
@@ -113,11 +139,12 @@ export function SubRunView({
 }): ReactElement {
   const dag = useMemo(() => dagOfRun(run), [run]);
   const overlay = useMemo(() => buildRunOverlay(run), [run]);
-  // A run that waits for a person opens on the step that waits.
+  // A run that waits opens on the step that waits, or on the one on hold.
   const [picked, setPicked] = useState<string | null>(
     () =>
       initialStep ??
       run.nodes.find((node) => node.status === NodeStatus.Waiting)?.step.name ??
+      run.nodes.find((node) => node.status === NodeStatus.OnHold)?.step.name ??
       null
   );
   const subRuns = useStepSubRunsOpener();
@@ -146,7 +173,7 @@ export function SubRunView({
           <StatusChip status={run.status} size="sm">
             {run.statusLabel}
           </StatusChip>
-          <RunStatusMessage status={run.status} />
+          <RunStatusMessage status={run.status} conditions={run.conditions} />
           <SubRunLink run={run} />
         </div>
         <RunMetaLine dagRun={run} />
@@ -158,7 +185,7 @@ export function SubRunView({
           <DetailsCanvas
             dag={dag}
             overlay={overlay}
-            className="h-full"
+            className="h-full min-h-0"
             onSelectStep={setPicked}
             onOpenStep={openStep}
           />
@@ -166,7 +193,7 @@ export function SubRunView({
         {picked !== null && pickedNode && (
           <RunStepPane
             // Each step opens on its own tab and stream.
-            key={picked}
+            key={`${run.dagRunId}:${picked}`}
             run={run}
             node={pickedNode}
             onClose={() => setPicked(null)}
@@ -364,7 +391,7 @@ function SubRunActivity({
           )}
           {tab === 'chat' && (
             <div className="p-2">
-              <ChatHistoryTab dagRun={run} />
+              <ChatHistoryTab dagRun={run} onChanged={() => onChanged?.()} />
             </div>
           )}
           {tab === 'tasks' && (
@@ -396,13 +423,10 @@ function SubRunActivity({
   );
 }
 
-type PaneTab = 'details' | 'log';
+const PANE_TABS = ['details', 'log', 'history', 'outputs'] as const;
+type PaneTab = (typeof PANE_TABS)[number];
 
-/**
- * One step of the run, over the right of the graph: its facts and actions
- * (retry, status, approval) in Details, its output in Log. A step that waits
- * for a person opens on Details, any other on Log.
- */
+/** The step panel on the stack keeps its selection local to the child run. */
 function RunStepPane({
   run,
   node,
@@ -425,78 +449,100 @@ function RunStepPane({
   const fileName = usePageFile(run);
   const remoteNode = useRemoteNode();
   const idPrefix = useId();
-  const [tab, setTab] = useState<PaneTab>(
-    node.status === NodeStatus.Waiting ? 'details' : 'log'
-  );
-  const [stream, setStream] = useState<Stream>(Stream.stdout);
+  const [tab, setTab] = useState<PaneTab>('details');
+  const [open, setOpen] = useState(false);
+  const actions = useStepRunActions({ holder: run, onChanged });
+  const gates = runStepGates(actions, { canExecute: false });
+  const { onStepCommand } = useStepCommandHost(actions, gates);
+  const [stream, setStream] = useState<Stream>();
   const target = useMemo<StepRunTarget>(
     () => ({ step, subRun: { dagName: run.name, subDAGRunId: run.dagRunId } }),
     [run.dagRunId, run.name, step]
   );
   const openLogs = (t: StepRunTarget) => {
-    setStream(t.stream === 'stderr' ? Stream.stderr : Stream.stdout);
+    setStream(toStream(t.stream));
     setTab('log');
   };
+  const showLog = () => setTab('log');
   return (
     <aside
       aria-label={ts('Details of {step}', { step })}
       className={cn(
-        'absolute inset-y-0 right-0 flex w-[min(32rem,60%)] flex-col rounded-r-md border-l border-border bg-card shadow-lg shadow-foreground/10',
+        'absolute inset-y-0 right-0 flex w-[min(38rem,60%)] flex-col rounded-r-md border-l border-border bg-card shadow-lg shadow-foreground/10 max-md:w-full',
         Z.canvasOverlay
       )}
     >
-      <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
-        <StatusDot
-          kind="step"
-          status={node.status}
-          decorative
-          className="h-2 w-2 shrink-0"
-        />
-        <div className="min-w-0 flex-1 leading-tight">
-          <h3 className="truncate text-sm font-semibold text-foreground">
-            {step}
-          </h3>
-          <p className="truncate text-[11px] text-muted-foreground">
-            {node.statusLabel}
-          </p>
-        </div>
-        <IconButton icon={X} size="sm" label={ts('Close')} onClick={onClose} />
-      </header>
-      <TabStrip
-        label={ts('Step')}
-        idPrefix={idPrefix}
-        className="shrink-0 border-b border-border px-2"
-        tabs={[
-          { id: 'details', label: ts('Details'), icon: Info },
-          { id: 'log', label: ts('Log'), icon: ScrollText },
-        ]}
-        value={tab}
-        onChange={(id) => setTab(id as PaneTab)}
+      <StepPanelHeader
+        dagName={run.name}
+        step={step}
+        statusDot={
+          <StatusDot
+            kind="step"
+            status={node.status}
+            decorative
+            className="h-2 w-2 shrink-0"
+          />
+        }
+        onClose={onClose}
       />
-      <div
-        role="tabpanel"
-        aria-labelledby={tabStripTabId(idPrefix, tab)}
-        className="min-h-0 flex-1 overflow-auto"
+      <StepFactsLine node={node} />
+      {isSubDAGRun(run) && (
+        <StepPanelActions
+          step={step}
+          handlers={runHandlers(run)}
+          gates={gates}
+          onStepCommand={onStepCommand}
+          onOpenStep={() => setOpen(true)}
+        />
+      )}
+      <RunTabsPane<PaneTab>
+        tabs={PANE_TABS}
+        active={tab}
+        badges={{}}
+        onSelect={setTab}
+        idPrefix={idPrefix}
+        label="Run"
+        labels={DETAILS_LABELS}
+        icons={DETAILS_ICONS}
       >
-        {tab === 'details' ? (
-          <div className="space-y-3 p-3">
-            <StepFacts
-              target={target}
-              holder={run}
-              node={node}
-              onOpenLogs={openLogs}
-              onRunChanged={onChanged}
-              onOpenNodes={onOpenNodes}
-            />
-            <StepManualActions
-              holder={run}
-              node={node}
-              inSubRun
-              onChanged={onChanged}
-              onOpenAgent={onOpenAgent}
-            />
+        {tab === 'details' && (
+          <div className="h-full overflow-auto">
+            <StepDetailsBody definition={node.step}>
+              <StepFacts
+                target={target}
+                holder={run}
+                node={node}
+                variant="details"
+                onOpenLogs={openLogs}
+                onRunChanged={onChanged}
+                onOpenNodes={onOpenNodes}
+              />
+              <StepManualActions
+                holder={run}
+                node={node}
+                inSubRun
+                onChanged={onChanged}
+                onOpenAgent={onOpenAgent}
+              />
+            </StepDetailsBody>
           </div>
-        ) : (
+        )}
+        {tab === 'history' && (
+          <StepHistory
+            step={step}
+            entries={stepHistory([run], step, Date.now())}
+            selectedId={run.dagRunId}
+            subWorkflow={!!node.step.call}
+            onPick={showLog}
+            onLog={showLog}
+          />
+        )}
+        {tab === 'outputs' && (
+          <div className="h-full overflow-auto p-3">
+            <SubRunStepOutputs />
+          </div>
+        )}
+        {tab === 'log' && (
           <div className="flex h-full min-h-0 flex-col">
             <StepSubRunStrip
               node={node}
@@ -527,7 +573,18 @@ function RunStepPane({
             </div>
           </div>
         )}
-      </div>
+      </RunTabsPane>
+      {actions.dialogs}
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>
+              {run.name} / {step}
+            </DialogTitle>
+          </DialogHeader>
+          <StepDetails step={node.step} />
+        </DialogContent>
+      </Dialog>
     </aside>
   );
 }

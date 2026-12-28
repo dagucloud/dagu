@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -9,10 +9,10 @@ import (
 	"fmt"
 	"net/http"
 
-	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/queue"
+	openapiv1 "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/queue"
 )
 
 func (a *API) queueNameForDAGRun(ctx context.Context, dagRun ir.DAGRunRef) (string, error) {
@@ -31,7 +31,7 @@ func (a *API) queueNameForDAGRun(ctx context.Context, dagRun ir.DAGRunRef) (stri
 
 func mapAbortQueuedDAGRunAPIError(dagName, dagRunID string, err error) error {
 	switch {
-	case errors.Is(err, dagrun.ErrDAGRunIDNotFound), errors.Is(err, dagrun.ErrNoStatusData):
+	case errors.Is(err, dagrun.ErrDAGRunIDNotFound):
 		return &Error{
 			HTTPStatus: http.StatusNotFound,
 			Code:       openapiv1.ErrorCodeNotFound,

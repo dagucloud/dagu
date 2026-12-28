@@ -21,6 +21,22 @@ export type PathsConfig = {
 
 export type AuthMode = 'none' | 'basic' | 'builtin';
 
+/**
+ * How Dagu was installed. desktop, apt, dnf, and managed-copy come from an
+ * install-owner marker and leave updates to its owner.
+ */
+type InstallMethod =
+  | 'unknown'
+  | 'binary'
+  | 'homebrew'
+  | 'snap'
+  | 'container'
+  | 'go install'
+  | 'desktop'
+  | 'apt'
+  | 'dnf'
+  | 'managed-copy';
+
 export type LicenseStatus = {
   valid: boolean;
   plan: string;
@@ -43,8 +59,6 @@ export type LicenseStatus = {
   consoleUrl?: string;
 };
 
-export type WorkspaceResponse = components['schemas']['WorkspaceResponse'];
-
 export type Config = {
   apiURL: string;
   basePath: string;
@@ -55,22 +69,32 @@ export type Config = {
   version: string;
   maxDashboardPageLimit: number;
   remoteNodes: string;
-  initialWorkspaces: WorkspaceResponse[];
   authMode: AuthMode;
   setupRequired: boolean;
   oidcEnabled: boolean;
   oidcButtonLabel: string;
   proxyEnabled: boolean;
   proxyButtonLabel: string;
+  /** Whether the web terminal opens a shell on the host of the server. */
   terminalEnabled: boolean;
+  /**
+   * Whether that shell, on at the server, is closed to this page because the
+   * page came through the tunnel without tunnel.allow_terminal.
+   */
+  tunnelBlocksTerminal?: boolean;
   gitSyncEnabled: boolean;
   /** Whether the server's experimental_connections switch is on. */
   connectionsEnabled?: boolean;
+  /**
+   * Whether Dagu can start a sandbox on the host of this server, where the
+   * terminal of a sandbox opens. False where nothing that the host adds
+   * helps, as on Windows.
+   */
+  sandboxSupported?: boolean;
   updateAvailable: boolean;
   latestVersion: string;
   upgradeCommand: string;
-  /** How Dagu was installed, such as binary, homebrew, or container. */
-  installMethod: string;
+  installMethod: InstallMethod;
   restartRequired: boolean;
   restartCommand: string;
   restartStopsRuns: boolean;

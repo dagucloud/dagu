@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package persis
@@ -10,12 +10,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // slotImportMargin is how far before the last import a read looks again
@@ -203,6 +203,15 @@ func (r *DAGRunRepository) recordSlotRemoval(ctx context.Context, ref ir.DAGRunR
 	if err != nil {
 		return fmt.Errorf("read dag-run %s before removing it from its slot: %w", ref.ID, err)
 	}
+	return r.recordSlotRemovalOf(ctx, status, drop, rejectActive)
+}
+
+// recordSlotRemovalOf is recordSlotRemoval for a run whose latest status is
+// status.
+func (r *DAGRunRepository) recordSlotRemovalOf(ctx context.Context, status *ir.DAGRunStatus, drop, rejectActive bool) error {
+	if r.slotIndex == nil {
+		return nil
+	}
 	slot, ok := slotOfStatus(status)
 	// An active run that the removal will refuse keeps counting as it is.
 	if !ok || (rejectActive && status.Status.IsActive()) {
@@ -220,7 +229,7 @@ func (r *DAGRunRepository) recordSlotRemoval(ctx context.Context, ref ir.DAGRunR
 		event.Status = status.Status
 	}
 	if err := r.slotIndex.Record(ctx, event); err != nil {
-		return fmt.Errorf("record dag-run %s in its slot before removing it: %w", ref.ID, err)
+		return fmt.Errorf("record dag-run %s in its slot before removing it: %w", status.DAGRunID, err)
 	}
 	return nil
 }

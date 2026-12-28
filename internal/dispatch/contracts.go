@@ -1,14 +1,15 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // DispatchOperation identifies the operation requested for a distributed DAG run.
@@ -52,7 +53,11 @@ type DispatchTask struct {
 	ParallelItem string
 	// PassedEnv carries resolved "KEY=value" pairs the parent opted to share
 	// with the child run via the step's pass_env field.
-	PassedEnv      []string
+	PassedEnv []string
+	// ParentSecrets holds the values of the secrets of the parent run that
+	// Params, PassedEnv or PreviousStatus carry. The child masks each, and
+	// its agent.run steps never get one.
+	ParentSecrets  []string
 	QueueName      string
 	WorkerID       string
 	TargetWorkerID string
@@ -63,17 +68,22 @@ type DispatchTask struct {
 
 	PreviousStatus *ir.DAGRunStatus
 
-	BaseConfig          string
-	BaseConfigWorkspace *string
-	Labels              string
-	ScheduleTime        string
+	BaseConfig   string
+	Labels       string
+	ScheduleTime string
 	// ScheduleWindow is the window the slot at ScheduleTime owns.
 	ScheduleWindow ir.ScheduleWindow
 	// Dates are the run's dates, or nil when the run resolves them as it
 	// starts.
-	Dates         []ir.DateValue
-	SourceFile    string
+	Dates      []ir.DateValue
+	SourceFile string
+	// IdentityFile is DAG.IdentityFile of the DAG of SourceFile.
+	IdentityFile  string `json:",omitempty"`
 	SourceWorkDir string
+	// Skills are the skills that the steps of Definition list, as the run
+	// received them when it was admitted. The worker and the coordinator
+	// take them instead of reading a skills directory.
+	Skills []ir.SkillEntry `json:",omitempty"`
 
 	WorkerSelector map[string]string
 	// TargetNodes are the node names the run is narrowed to (RFC 013).
@@ -84,6 +94,8 @@ type DispatchTask struct {
 	// NodeStep names the command step with nodes of Definition that the run
 	// runs alone, or is empty.
 	NodeStep string
+	// CallPath is how a child run comes about, as its dispatcher says.
+	CallPath ir.CallPath `json:",omitzero"`
 
 	// HoldUntil is set when the task was accepted with no healthy worker
 	// matching it. Until then the task waits for one to register; after it
@@ -99,11 +111,18 @@ type DispatchTask struct {
 	// ConnectionConsumers are the connection consumers the run's DAG uses,
 	// so only a worker that runs each of them may claim the task.
 	ConnectionConsumers []string `json:",omitempty"`
+	// Starter is DAGRunLease.Starter of the lease that a claim of the task
+	// gets.
+	Starter *RunStarter `json:",omitempty"`
 
 	ExternalStepRetry   bool
 	IncludeDownstream   bool
 	BypassPreconditions bool
 	RetryPath           string
+	// LiveRetry and LiveRetryActor are Live and Actor of the dagrun.RetryPath that
+	// leads to the step to retry.
+	LiveRetry      bool   `json:",omitempty"`
+	LiveRetryActor string `json:",omitempty"`
 
 	WorkspaceBundleDigest      string
 	WorkspaceBundleSize        int64
@@ -114,18 +133,22 @@ type DispatchTask struct {
 	Owner      CoordinatorEndpoint
 	ClaimToken string
 
-	// Project is the project whose run the task starts or retries.
-	Project ProjectScope `json:",omitzero"`
+	// Namespace is the namespace whose run the task starts or retries. Its
+	// key keeps its old name, which stored tasks and older releases use.
+	Namespace NamespaceScope `json:"Project,omitzero"`
+	// NamespaceName is the name of Namespace, which the coordinator sets
+	// for the worker's sandboxes of the run.
+	NamespaceName string `json:",omitempty"`
 }
 
-// ProjectScope addresses the runs of one project: those of its own DAGs, or
+// NamespaceScope addresses the runs of one namespace: those of its own DAGs, or
 // those of the library DAGs that run in it. The zero value addresses the
-// runs of the default project's own DAGs.
-type ProjectScope struct {
-	// ID is the project's ID. It is empty for the default project.
+// runs of the default namespace's own DAGs.
+type NamespaceScope struct {
+	// ID is the namespace's ID. It is empty for the default namespace.
 	ID string `json:"id,omitempty"`
 	// Library addresses the runs of the library DAGs that run in the
-	// project.
+	// namespace.
 	Library bool `json:"library,omitempty"`
 }
 
@@ -141,10 +164,17 @@ type DispatchRequest struct {
 	AdmissionReservationToken string
 }
 
+// ErrCoordinatorUnavailable reports a call that no coordinator can serve now:
+// none answered, or the one that answered asked for a retry. The state the
+// call asked about is unknown, not absent.
+var ErrCoordinatorUnavailable = errors.New("coordinator unavailable")
+
 // Dispatcher defines distributed DAG run operations.
 type Dispatcher interface {
 	Dispatch(ctx context.Context, req DispatchRequest) error
 	Cleanup(ctx context.Context) error
+	// GetDAGRunStatus returns an error wrapping ErrCoordinatorUnavailable
+	// when no coordinator can serve the lookup now.
 	GetDAGRunStatus(ctx context.Context, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*DAGRunStatusResult, error)
 	RequestCancel(ctx context.Context, dagName, dagRunID string, rootRef *ir.DAGRunRef) error
 }

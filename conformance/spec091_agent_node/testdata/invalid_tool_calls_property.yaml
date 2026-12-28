@@ -1,0 +1,13 @@
+steps:
+  - id: review
+    action: agent.run
+    output_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        tool_calls: { type: string }
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: hi

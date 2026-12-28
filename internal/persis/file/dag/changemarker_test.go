@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dag
@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -174,12 +174,12 @@ func startMarkerReaderMode(t *testing.T, dagsDir, markerPath string, recursive b
 	t.Helper()
 	repo := persis.NewDAGRepository(NewStore(dagsDir, WithSkipExamples(true), WithRecursiveDiscovery(recursive)), persis.DAGRepositoryOptions{})
 	opts := append([]EntryReaderOption{
-		withWatcherFactory(newSilentWatcher),
+		WithWatcher(newSilentWatcher),
 		withResyncInterval(0),
 		WithChangeMarker(readerMarkerPath(markerPath), 25*time.Millisecond),
 		withMarkerRefreshGap(0),
 	}, markerOpts...)
-	er := NewFileEntryReader(dagsDir, repo, recursive, "", "", opts...)
+	er := NewFileEntryReader(dagsDir, repo, recursive, "", opts...)
 	events := make(chan persis.DAGChangeEvent, 64)
 	er.events = events
 	ctx, cancel := context.WithCancel(context.Background())
@@ -516,7 +516,7 @@ func TestEntryReaderMarkerSignals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, dagsDir, markerPath := markerTestStore(t)
 			repo := persis.NewDAGRepository(NewStore(dagsDir, WithSkipExamples(true)), persis.DAGRepositoryOptions{})
-			er := NewFileEntryReader(dagsDir, repo, false, "", "",
+			er := NewFileEntryReader(dagsDir, repo, false, "",
 				WithChangeMarker(hostMarkerPath(markerPath, tc.readerHost), time.Hour),
 			)
 			// A marker that exists at start-up is the baseline, not a change.
@@ -541,7 +541,7 @@ func TestEntryReaderOwnBumpDoesNotHideRemoteBump(t *testing.T) {
 	ctx := context.Background()
 	_, dagsDir, markerPath := markerTestStore(t)
 	repo := persis.NewDAGRepository(NewStore(dagsDir, WithSkipExamples(true)), persis.DAGRepositoryOptions{})
-	er := NewFileEntryReader(dagsDir, repo, false, "", "",
+	er := NewFileEntryReader(dagsDir, repo, false, "",
 		WithChangeMarker(readerMarkerPath(markerPath), time.Hour),
 	)
 	er.markerSeen, _ = er.marker.poll(ctx, nil)

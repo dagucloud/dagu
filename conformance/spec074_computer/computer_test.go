@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package spec074_computer holds black-box conformance tests for the computer
@@ -27,7 +27,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 	"github.com/stretchr/testify/require"
 )
 
@@ -48,7 +48,7 @@ func TestComputerValidation(t *testing.T) {
 		{"unknown_variable.yaml", "act references %password%"},
 		{"unknown_input.yaml", "mouse does not equal any of: [screen direct]"},
 		{"extract_never_object.yaml", "has no field that reads from an element"},
-		{"bad_pin.yaml", "linux"},
+		{"bad_pin.yaml", "freebsd"},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
@@ -70,15 +70,15 @@ func TestComputerSecretInInstruction(t *testing.T) {
 	result.ExpectStderrNotContains("tok-12345")
 }
 
-func TestComputerUnsupportedPlatform(t *testing.T) {
+func TestComputerWithoutDisplay(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-		t.Skip("computer steps are supported on this platform")
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux names its display with DISPLAY")
 	}
 
-	result := harness.NewRunner(t).Run("start", "unsupported.yaml")
+	result := harness.NewRunner(t).RunWithEnv([]string{"DISPLAY="}, "start", "without_display.yaml")
 	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains("desktop automation is supported on macOS and Windows only")
+	result.ExpectStderrContains("DISPLAY is not set")
 }
 
 // magenta is the color of the test window's text box, which the scripted

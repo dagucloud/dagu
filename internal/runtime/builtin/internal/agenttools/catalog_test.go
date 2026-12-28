@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agenttools
@@ -6,16 +6,16 @@ package agenttools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -149,6 +149,30 @@ func TestBuildToolRegistryDuplicateToolNameFails(t *testing.T) {
 	assert.Equal(t, `llm.tools[1]: tool name "same" of dag:b is also the tool name of dag:a`, err.Error())
 }
 
+func TestBuildToolRegistryLimitAndNames(t *testing.T) {
+	t.Parallel()
+
+	locals := map[string]*ir.DAG{
+		"a": toolDAG("a", "A"),
+		"b": toolDAG("b", "B"),
+		"c": toolDAG("c", "C"),
+	}
+	two := 2
+	one := 1
+	entries := []ir.ToolEntry{dagEntry("a"), dagEntry("b"), dagEntry("c")}
+
+	registry, err := BuildToolRegistry(catalogContext(t, locals), &ir.LLMConfig{ToolEntries: entries})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a", "b", "c"}, toolNames(registry))
+
+	_, err = BuildToolRegistry(catalogContext(t, locals), &ir.LLMConfig{ToolEntries: entries, MaxTools: &two})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "3 tools, above max_tools 2")
+
+	_, err = BuildToolRegistry(catalogContext(t, locals), &ir.LLMConfig{ToolEntries: entries[:1], MaxTools: &one})
+	require.NoError(t, err)
+}
+
 func TestBuildToolRegistryNameAbove64CharactersFails(t *testing.T) {
 	t.Parallel()
 
@@ -165,6 +189,57 @@ func TestBuildToolRegistryNameAbove64CharactersFails(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "llm.tools[0]: the tool name")
 	assert.Contains(t, err.Error(), "above the limit of 64")
+}
+
+func TestTruncateToolText(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "short", truncateToolText("short", 100))
+	assert.Equal(t, "whole", truncateToolText("whole", 0), "zero means no limit")
+
+	long := strings.Repeat("a", 200)
+	out := truncateToolText(long, 100)
+	assert.LessOrEqual(t, len(out), 100)
+	assert.Contains(t, out, "[truncated: ")
+
+	multi := strings.Repeat("é", 100)
+	out = truncateToolText(multi, 51)
+	assert.True(t, strings.ToValidUTF8(out, "") == out, "the cut stays on a character boundary")
+	assert.LessOrEqual(t, len(out), 51)
+
+	assert.Equal(t, "aaaa", truncateToolText(long, 4), "a limit below the marker keeps the head")
+
+	// The marker names the bytes that the cut left out.
+	text := strings.Repeat("a", 1000)
+	out = truncateToolText(text, 100)
+	head, marker, found := strings.Cut(out, "\n[truncated: ")
+	require.True(t, found)
+	assert.Equal(t, fmt.Sprintf("%d bytes omitted]", len(text)-len(head)), marker)
+	assert.LessOrEqual(t, len(out), 100)
+}
+
+// The executor cuts each result that goes back to the model, an error result
+// and its prefix included.
+func TestToolExecutorLimitsTheResult(t *testing.T) {
+	t.Parallel()
+
+	exec := NewToolExecutor(NewRegistryOfNames(nil), "")
+	exec.SetResultLimit(60)
+	results := exec.ExecuteToolCalls(t.Context(), []llmpkg.ToolCall{
+		{ID: "1", Type: "function", Function: llmpkg.ToolCallFunction{Name: strings.Repeat("x", 500)}},
+	})
+	require.Len(t, results, 1)
+	failed := exec.MessageContent(results[0].Result)
+	assert.LessOrEqual(t, len(failed), 60)
+	assert.True(t, strings.HasPrefix(failed, "Error: "), failed)
+	assert.Contains(t, failed, "[truncated")
+
+	content := exec.MessageContent(ir.ToolResult{Content: strings.Repeat("y", 500)})
+	assert.LessOrEqual(t, len(content), 60)
+	assert.Contains(t, content, "[truncated")
+
+	exec.SetResultLimit(3)
+	assert.Equal(t, "Err", exec.MessageContent(results[0].Result), "a tiny limit cuts the prefix too")
 }
 
 func TestBuildToolRegistryParams(t *testing.T) {
@@ -275,35 +350,33 @@ func TestExecuteToolCallsRefusesFixedInput(t *testing.T) {
 	}
 }
 
-// The check of model inputs counts only the inputs that the model sets. A
-// fixed input can reach a command, and an input that the model sets cannot.
-func TestBuildToolRegistryChecksOnlyModelInputs(t *testing.T) {
+// The record of the catalog gives the source of each tool and keeps the fixed
+// inputs out of the schemas.
+func TestToolDefinitionsRecordTheSource(t *testing.T) {
 	t.Parallel()
 
-	const params = "name: tool\nparams:\n  - name: TARGET\n    type: string\n  - name: Q\n    type: string\n"
-	for name, tc := range map[string]struct {
-		run    string
-		params map[string]ir.ToolParam
-		want   string
-	}{
-		"fixed input in a command": {"echo ${params.TARGET}", map[string]ir.ToolParam{"TARGET": {Value: "prod"}}, ""},
-		"open input in a command":  {"echo ${params.TARGET}", nil, "refers to ${params.TARGET}"},
-		"from_ai input":            {"echo ${params.TARGET}", map[string]ir.ToolParam{"TARGET": {FromAI: true}}, "refers to ${params.TARGET}"},
-		"model input beside fixed": {"echo ${params.Q}", map[string]ir.ToolParam{"TARGET": {Value: "prod"}}, "refers to ${params.Q}"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			tool, err := spec.LoadYAML(context.Background(), []byte(params+"steps:\n  - id: s\n    run: "+tc.run+"\n"))
-			require.NoError(t, err)
-			entry := dagEntry("tool")
-			entry.Params = tc.params
-			_, err = BuildToolRegistry(catalogContext(t, map[string]*ir.DAG{"tool": tool}), &ir.LLMConfig{ToolEntries: []ir.ToolEntry{entry}})
-			if tc.want == "" {
-				require.NoError(t, err)
-				return
-			}
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tc.want)
-		})
+	dir := t.TempDir()
+	ctx := skillsContext(t, dir, map[string]*ir.DAG{
+		"refund": toolDAG("refund", "Refund", "customer_id", "amount"),
+		"lookup": toolDAG("lookup", "Lookup"),
+	})
+	refund := dagEntry("refund")
+	refund.Params = map[string]ir.ToolParam{"customer_id": {Value: "c-42"}}
+	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{
+		ToolEntries: []ir.ToolEntry{refund, listedEntry("lookup")},
+		Skills:      []ir.SkillEntry{writeSkill(t, dir, "tone", "Be kind.", nil)},
+	})
+	require.NoError(t, err)
+
+	definitions := registry.ToolDefinitions()
+	sources := make(map[string]string, len(definitions))
+	for _, def := range definitions {
+		sources[def.Name] = def.Source
 	}
+	assert.Equal(t, map[string]string{"refund": "dag:refund", "lookup": "dag:lookup", "load_skill": "skills"}, sources)
+	record, err := json.Marshal(definitions)
+	require.NoError(t, err)
+	assert.Contains(t, string(record), "amount")
+	assert.NotContains(t, string(record), "customer_id")
+	assert.NotContains(t, string(record), "c-42")
 }

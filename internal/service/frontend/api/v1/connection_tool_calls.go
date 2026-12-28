@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -18,11 +18,12 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/mcp"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/mcpclient"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/mcp"
 )
 
 const (
@@ -80,7 +81,7 @@ var (
 // returns its output, or the server's confirmation form while the call
 // waits for the person's answer.
 func (a *API) CallConnectionTool(ctx context.Context, request api.CallConnectionToolRequestObject) (api.CallConnectionToolResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanWrite)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanWrite)
 	if err != nil {
 		return nil, err
 	}
@@ -110,6 +111,16 @@ func (a *API) CallConnectionTool(ctx context.Context, request api.CallConnection
 		Arguments:        args,
 		MaxResponseBytes: maxToolCallResponses,
 	}
+	if conn.Grant == connection.GrantStatic {
+		tool.MaxFormBytes = maxToolCallForm
+		tool.Static = func(ctx context.Context) (mcp.StaticAccess, error) {
+			call, err := a.staticMCP.Call(ctx, conn)
+			if err != nil {
+				return nil, err
+			}
+			return call, nil
+		}
+	}
 	event, err := a.toolCalls.run(ctx, call, func(ctx context.Context, answer mcpclient.Answer) (json.RawMessage, <-chan struct{}) {
 		tool.Answer = answer
 		return tool.Run(ctx)
@@ -123,7 +134,7 @@ func (a *API) CallConnectionTool(ctx context.Context, request api.CallConnection
 // AnswerConnectionToolCall sends the person's answer to the form that the
 // ID names, of a call that this process holds.
 func (a *API) AnswerConnectionToolCall(ctx context.Context, request api.AnswerConnectionToolCallRequestObject) (api.AnswerConnectionToolCallResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanWrite)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanWrite)
 	if err != nil {
 		return nil, err
 	}

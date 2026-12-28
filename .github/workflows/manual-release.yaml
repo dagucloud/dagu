@@ -34,9 +34,19 @@ jobs:
             exit 1
           fi
 
+  # The helper of sandbox VMs that the darwin arm64 archive carries.
+  sandbox-vm-helper:
+    needs: validate-inputs
+    permissions:
+      contents: read
+    uses: ./.github/workflows/sandbox-vm-helper.yaml
+    with:
+      ref: ${{ github.event.inputs.tag }}
+    secrets: inherit
+
   # Build release binaries
   goreleaser:
-    needs: validate-inputs
+    needs: [validate-inputs, sandbox-vm-helper]
     runs-on: ubuntu-latest
     # The Azure federated credential that lets this job sign is issued to the
     # `release` environment, so the job must run in it.
@@ -78,8 +88,18 @@ jobs:
       - name: Copy web assets
         run: cp ui/dist/* ./internal/service/frontend/assets/
 
+      # GoReleaser writes the third-party notices of each binary with this
+      # part, which reads the UI dependencies that the next step removes.
+      - name: Write the web UI notices
+        run: |
+          sh scripts/notices/generate.sh ui ui "$RUNNER_TEMP/web-ui-notices.txt"
+          echo "DAGU_WEB_UI_NOTICES=$RUNNER_TEMP/web-ui-notices.txt" >> "$GITHUB_ENV"
+
       - name: Clean UI dependencies
         run: rm -rf ui/node_modules
+
+      - name: Build the programs of sandboxes
+        uses: ./.github/actions/sandbox-programs
 
       # Signs the Windows binaries with Azure Artifact Signing, see
       # .goreleaser.yaml and scripts/ci/sign-windows.sh. Until the signing
@@ -95,6 +115,18 @@ jobs:
           account: ${{ vars.AZURE_SIGNING_ACCOUNT }}
           profile: ${{ vars.AZURE_SIGNING_PROFILE }}
 
+      # Signs the .rpm packages, see .goreleaser.yaml. Until the key exists
+      # they ship unsigned.
+      - name: Prepare package signing
+        env:
+          PACKAGES_SIGNING_KEY: ${{ secrets.PACKAGES_SIGNING_KEY }}
+        run: |
+          if [ -n "$PACKAGES_SIGNING_KEY" ]; then
+            key="${RUNNER_TEMP}/packages-signing-key.asc"
+            printf '%s\n' "$PACKAGES_SIGNING_KEY" >"$key"
+            echo "RPM_SIGNING_KEY_FILE=${key}" >>"$GITHUB_ENV"
+          fi
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@ec59f474b9834571250b370d4735c50f8e2d1e29 # v7.0.0
         with:
@@ -102,3 +134,12 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{secrets.DAGU_GITHUB_TOKEN}}
+
+  # Publishes the release's .deb and .rpm packages to the apt and dnf
+  # repository, as the release workflow does after a tag push.
+  linux-packages:
+    needs: goreleaser
+    # A called workflow can't hold more than its caller grants.
+    permissions:
+      contents: read
+    uses: ./.github/workflows/linux-packages.yaml

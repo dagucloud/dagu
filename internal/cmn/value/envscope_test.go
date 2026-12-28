@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package value
@@ -941,4 +941,29 @@ func TestEnvScope_WithMaskedSecrets(t *testing.T) {
 	assert.Equal(t, "${ssh.key}", scope.Expand("${ssh.key}"))
 
 	assert.Same(t, scope, scope.WithMaskedSecrets(nil))
+}
+
+// A variable of the tools of the DAG gives way to the entry that it shadows
+// in Except(EnvSourceTools), also after Without, which keeps the tools above
+// the rest. A dropped name stays absent in both.
+func TestEnvScope_ExceptTools(t *testing.T) {
+	scope := NewEnvScope(nil, false).
+		WithEntries(map[string]string{"PATH": "/dag/bin", "TOKEN": "dag-token"}, EnvSourceDAGEnv).
+		WithEntries(map[string]string{"PATH": "/worker/bin", "TOOL_HOME": "/worker", "TOKEN": "tool-token"}, EnvSourceTools)
+
+	for name, scope := range map[string]*EnvScope{
+		"Scope":   scope,
+		"Without": scope.Without(func(entry EnvEntry) bool { return entry.Key == "TOKEN" }),
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, _ := scope.Get("PATH")
+			assert.Equal(t, "/worker/bin", path)
+			except := scope.Except(EnvSourceTools).ToMap()
+			assert.Equal(t, "/dag/bin", except["PATH"])
+			assert.NotContains(t, except, "TOOL_HOME")
+		})
+	}
+	without := scope.Without(func(entry EnvEntry) bool { return entry.Key == "TOKEN" })
+	assert.NotContains(t, without.ToMap(), "TOKEN")
+	assert.NotContains(t, without.Except(EnvSourceTools).ToMap(), "TOKEN")
 }

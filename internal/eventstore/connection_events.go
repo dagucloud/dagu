@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package eventstore
@@ -28,30 +28,39 @@ type ConnectionChange struct {
 	Status string `json:"status"`
 	// Reason is the provider's error, set for TypeConnectionNeedsAttention.
 	Reason string `json:"reason,omitempty"`
+	// KeyRejected marks a model connection whose provider refused its key,
+	// which a rotation fixes, not a reconnect.
+	KeyRejected bool `json:"key_rejected,omitempty"`
+	// CredentialRejected marks a static mcp connection whose server
+	// refused its credential, which a rotation fixes, not a reconnect.
+	CredentialRejected bool `json:"credential_rejected,omitempty"`
+	// SharedKey marks an app that is a shared key of model connections,
+	// whose key an admin rotates.
+	SharedKey bool `json:"shared_key,omitempty"`
 }
 
 // ConnectionName names a connection.
 type ConnectionName struct {
-	// Workspace is empty for a connection of DAGs without a workspace
-	// label, and for the notification connection.
-	Workspace string `json:"workspace,omitempty"`
+	// Namespace is the namespace that owns the connection, empty for the
+	// notification connection. It keeps the JSON name of earlier events.
+	Namespace string `json:"workspace,omitempty"`
 	Name      string `json:"name"`
 	// Notification marks the notification connection, which belongs to no
-	// workspace.
+	// namespace.
 	Notification bool `json:"notification,omitempty"`
 }
 
 // notificationKeyScope keys the notification connection. It is no
-// workspace name, so no other connection shares its keys.
+// namespace name, so no other connection shares its keys.
 const notificationKeyScope = ".notification"
 
-// Key identifies the connection among every connection: workspace/name, or
+// Key identifies the connection among every connection: namespace/name, or
 // .notification/name for the notification connection.
 func (n ConnectionName) Key() string {
 	if n.Notification {
 		return notificationKeyScope + "/" + n.Name
 	}
-	return n.Workspace + "/" + n.Name
+	return n.Namespace + "/" + n.Name
 }
 
 // NotificationReader reads the events that notifications report: DAG-run

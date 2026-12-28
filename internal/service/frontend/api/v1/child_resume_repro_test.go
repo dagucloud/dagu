@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -12,14 +12,15 @@ import (
 	"testing"
 	"time"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/require"
 )
 
-// A checkpoint resume must preserve a partial ancestor and completed manual
-// gates through the real API and a subprocess built from the current source.
+// Each resume of a checkpoint must preserve a partial ancestor and completed
+// manual gates through the real API and a subprocess built from the current
+// source.
 func TestChildResumePartial(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)
@@ -116,12 +117,13 @@ steps:
 		return body
 	}
 
-	require.False(t, approve("gate").Resumed)
+	// The steps after gate go on while other waits.
+	require.True(t, approve("gate").Resumed)
 	waitForStoredSubDAGRunStatus(t, server, rootRef, subDAGRunID, 10*time.Second, func(status *ir.DAGRunStatus) bool {
 		return status.Status == ir.Waiting && hasNodeWithStatus(status, "each", ir.NodePartiallySucceeded) &&
 			hasNodeWithStatus(status, "gate", ir.NodeSucceeded) &&
 			hasNodeWithStatus(status, "other", ir.NodeWaiting) &&
-			hasNodeWithStatus(status, "after", ir.NodeNotStarted)
+			hasNodeWithStatus(status, "after", ir.NodeSucceeded)
 	})
 	require.Equal(t, "run\n", readChildResumeMarker(t, filepath.Join(markerDir, "foreach-a.out")))
 	require.Equal(t, "run\n", readChildResumeMarker(t, filepath.Join(markerDir, "foreach-b.out")))
@@ -187,6 +189,52 @@ func TestNestedApprovalResumesAncestors(t *testing.T) {
 	})
 	require.Equal(t, ir.Succeeded, rootStatus.Status)
 	require.Equal(t, ir.NodeSucceeded, requireNodeByName(t, rootStatus, "after-report").Status)
+}
+
+// Runs that wait for an approval started before their DAGs were disabled, so
+// the approval still resumes the run it is in and every ancestor.
+func TestApprovalResumesDisabledChildren(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	dagsDir := server.Config.Paths.DAGsDir
+	specs := map[string]string{
+		"disabled_mid": `steps:
+  - name: call-leaf
+    call: disabled_leaf
+`,
+		"disabled_leaf": `steps:
+  - name: gate
+    run: "exit 0"
+    approval:
+      prompt: "Approve gate"
+  - name: after
+    depends: [gate]
+    run: "exit 0"
+`,
+	}
+	for name, spec := range specs {
+		server.CreateDAGFile(t, dagsDir, name, []byte(spec))
+	}
+	root := startChildResumeDAG(t, server, "disabled_root", `steps:
+  - name: call-mid
+    call: disabled_mid
+`)
+	midID := waitForRootCallWaiting(t, server, root, "call-mid")
+	leafID := waitForSubRunCallWaiting(t, server, root, midID, "call-leaf")
+	waitForSubRunGateWaiting(t, server, root, leafID, "gate")
+	for name, spec := range specs {
+		server.CreateDAGFile(t, dagsDir, name, []byte("disabled: true\n"+spec))
+	}
+
+	require.True(t, approveSubRunStep(t, server, root, leafID, "gate").Resumed)
+	rootStatus := waitForStoredDAGRunStatus(t, server, root.Name, root.ID, 20*time.Second, func(status *ir.DAGRunStatus) bool {
+		return !status.Status.IsActive()
+	})
+	require.Equal(t, ir.Succeeded, rootStatus.Status)
+	leaf := waitForStoredSubDAGRunStatus(t, server, root, leafID, 20*time.Second, func(status *ir.DAGRunStatus) bool {
+		return !status.Status.IsActive()
+	})
+	require.Equal(t, ir.NodeSucceeded, requireNodeByName(t, leaf, "after").Status)
 }
 
 // Rejecting a gate two calls deep ends every waiting ancestor instead of
@@ -276,6 +324,90 @@ steps:
 	})
 	require.Equal(t, ir.Succeeded, rootStatus.Status)
 	require.Equal(t, ir.NodeSucceeded, requireNodeByName(t, rootStatus, "after-fan-out").Status)
+}
+
+// A step retry can leave one child run of a parallel step incomplete while
+// another waits for approval. The step keeps waiting, and approval ends it
+// aborted, not failed.
+func TestApprovalBesideIncompleteChild(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	marker := filepath.Join(t.TempDir(), "allow-work")
+	work := test.ForOS(
+		fmt.Sprintf("if [ \"${KIND}\" = chain ] && [ ! -f %s ]; then exit 1; fi", test.PosixQuote(marker)),
+		fmt.Sprintf("if ($env:KIND -eq 'chain' -and -not (Test-Path %s)) { exit 1 }", test.PowerShellQuote(marker)),
+	)
+	root := startChildResumeDAG(t, server, "approval_beside_incomplete", fmt.Sprintf(`type: graph
+steps:
+  - name: fan-out
+    action: dag.run
+    with:
+      dag: approval_beside_incomplete_child
+    parallel:
+      items:
+        - KIND: gate
+        - KIND: chain
+
+---
+name: approval_beside_incomplete_child
+type: graph
+params:
+  - KIND: gate
+steps:
+  - name: gate
+    run: "exit 0"
+    preconditions:
+      - condition: "${KIND}"
+        expected: gate
+    approval:
+      prompt: "Approve gate"
+  - name: work
+    run: |
+%s
+  - name: later
+    run: "exit 0"
+    depends: [work]
+`, indentCommandBlock(work, 6)))
+
+	var gateID, chainID string
+	waitForStoredDAGRunStatus(t, server, root.Name, root.ID, 20*time.Second, func(status *ir.DAGRunStatus) bool {
+		node := findNodeByName(status, "fan-out")
+		if status.Status != ir.Failed || node == nil || len(node.SubRuns) != 2 {
+			return false
+		}
+		for _, subRun := range node.SubRuns {
+			if strings.Contains(subRun.Params, "chain") {
+				chainID = subRun.DAGRunID
+			} else {
+				gateID = subRun.DAGRunID
+			}
+		}
+		return true
+	})
+	waitForSubRunGateWaiting(t, server, root, gateID, "gate")
+
+	require.NoError(t, os.WriteFile(marker, nil, 0o600))
+	stepName := "work"
+	server.Client().Post(fmt.Sprintf("/api/v1/dag-runs/%s/%s/retry", root.Name, root.ID), api.RetryDAGRunJSONRequestBody{
+		DagRunId:    root.ID,
+		StepName:    &stepName,
+		SubDAGRunId: &chainID,
+	}).ExpectStatus(http.StatusOK).Send(t)
+	chain := waitForStoredSubDAGRunStatus(t, server, root, chainID, 20*time.Second, func(status *ir.DAGRunStatus) bool {
+		return status.Status == ir.Aborted
+	})
+	require.True(t, chain.Incomplete)
+	waitForStoredDAGRunStatus(t, server, root.Name, root.ID, 20*time.Second, func(status *ir.DAGRunStatus) bool {
+		return status.Status == ir.Waiting && hasNodeWithStatus(status, "fan-out", ir.NodeWaiting)
+	})
+
+	require.True(t, approveSubRunStep(t, server, root, gateID, "gate").Resumed)
+	rootStatus := waitForStoredDAGRunStatus(t, server, root.Name, root.ID, 20*time.Second, func(status *ir.DAGRunStatus) bool {
+		return !status.Status.IsActive()
+	})
+	require.Equal(t, ir.Aborted.String(), rootStatus.Status.String())
+	require.Equal(t, ir.NodeAborted, requireNodeByName(t, rootStatus, "fan-out").Status)
+	require.True(t, rootStatus.Incomplete)
 }
 
 // nestedApprovalSpec returns a root that calls a report run, which calls a

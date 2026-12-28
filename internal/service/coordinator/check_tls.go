@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -58,7 +58,7 @@ func checkHandshake(ctx context.Context, config *Config, plan connectionPlan, co
 		}
 		return &TLSHandshake{
 			Err:         problem,
-			Fallback:    fallbackFrom(config, plan, recorded, err),
+			Fallback:    config.fallbackSource(plan, recorded, err),
 			Certificate: describeServerCertificate(verifyErr.UnverifiedCertificates, nil),
 		}, certSent
 	}
@@ -81,7 +81,7 @@ func checkHandshake(ctx context.Context, config *Config, plan connectionPlan, co
 	if err == nil {
 		return handshake, certSent
 	}
-	handshake.Fallback = fallbackFrom(config, plan, recorded, err)
+	handshake.Fallback = config.fallbackSource(plan, recorded, err)
 	_, notTLS := errors.AsType[tls.RecordHeaderError](err)
 	switch {
 	case certRequested && isRemoteAlert(err):
@@ -176,15 +176,6 @@ func verifyCoordinatorChain(certs []*x509.Certificate, roots *x509.CertPool) err
 		return &tls.CertificateVerificationError{UnverifiedCertificates: certs, Err: err}
 	}
 	return nil
-}
-
-// fallbackFrom returns the source of the h2c the client falls back to after
-// a TLS handshake on plan failed with err, or "" when it does not.
-func fallbackFrom(config *Config, plan connectionPlan, conn *handshakeConn, err error) string {
-	if plan.h2c() {
-		return ""
-	}
-	return config.fallbackSource(plan, conn, err)
 }
 
 // clientCertProblem says why a coordinator refused the client with the alert

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Stream } from '@/api/v1/schema';
@@ -39,7 +39,9 @@ export function StepForeach({
       onOpenLog={(bodyStep, foreach, stream) =>
         onOpenLogs({
           step: foreach.stepName,
-          stream: stream === Stream.stderr ? 'stderr' : 'stdout',
+          ...(stream && {
+            stream: stream === Stream.stderr ? 'stderr' : 'stdout',
+          }),
           foreach: { item: foreach.item, bodyStep },
           ...(subRun ? { subRun } : {}),
         })

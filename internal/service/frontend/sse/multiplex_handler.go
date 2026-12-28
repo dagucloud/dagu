@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sse
@@ -13,10 +13,14 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/remotenode"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/remotenode"
 )
 
 // TopicMutationRequest updates the topic set for a multiplexed SSE session.
@@ -37,18 +41,53 @@ var localOnlyTopicTypes = map[TopicType]bool{
 // passed to a remote node.
 const maxTopicMutationBytes = 1 << 20
 
+// namespaceQueryParams are the stream parameters that name its namespace.
+var namespaceQueryParams = []string{"namespace", "library"}
+
 // MultiplexHandler serves the multiplexed SSE stream and topic mutation API.
 type MultiplexHandler struct {
 	mux          *Multiplexer
 	nodeResolver *remotenode.Resolver
+	resolveScope func(ctx context.Context, query url.Values) (string, context.Context, error)
 }
 
 // NewMultiplexHandler creates a handler for multiplexed SSE endpoints.
-func NewMultiplexHandler(mux *Multiplexer, nodeResolver *remotenode.Resolver) *MultiplexHandler {
+// resolveScope, when set, resolves the namespace that the parameters of a
+// stream name for the caller of ctx: it returns the scope of the namespace's
+// topics, empty for the default namespace, and the context that the topics
+// of the stream fetch with. Its error closes the stream's namespace topics
+// to that caller. A nil resolveScope serves every stream the default
+// scope.
+func NewMultiplexHandler(
+	mux *Multiplexer,
+	nodeResolver *remotenode.Resolver,
+	resolveScope func(ctx context.Context, query url.Values) (string, context.Context, error),
+) *MultiplexHandler {
 	return &MultiplexHandler{
 		mux:          mux,
 		nodeResolver: nodeResolver,
+		resolveScope: resolveScope,
 	}
+}
+
+// scopeOf resolves the namespace that query names for the caller of ctx.
+func (h *MultiplexHandler) scopeOf(ctx context.Context, query url.Values) (streamScope, context.Context) {
+	scope := streamScope{query: url.Values{}}
+	for _, param := range namespaceQueryParams {
+		if values, ok := query[param]; ok {
+			scope.query[param] = values
+		}
+	}
+	if h.resolveScope == nil {
+		return scope, ctx
+	}
+	key, scoped, err := h.resolveScope(ctx, scope.query)
+	if err != nil {
+		scope.err = err
+		return scope, ctx
+	}
+	scope.key = key
+	return scope, scoped
 }
 
 // HandleStream opens the multiplexed SSE stream.
@@ -72,19 +111,71 @@ func (h *MultiplexHandler) HandleStream(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, http.StatusBadRequest, "invalid_last_event_id", err.Error())
 		return
 	}
+	if lastEventID > 0 && !h.mux.acceptsLastEventID(strings.TrimSpace(r.URL.Query().Get("streamEpoch")), lastEventID) {
+		lastEventID = 0
+	}
 
-	result, err := h.mux.createSession(r.Context(), w, parseInitialTopics(r.URL.Query()), lastEventID)
+	scope, ctx := h.scopeOf(r.Context(), r.URL.Query())
+	result, err := h.mux.createScopedSession(ctx, w, parseInitialTopics(r.URL.Query()), lastEventID, scope)
 	if err != nil {
 		http.Error(w, "unable to open SSE stream", http.StatusServiceUnavailable)
 		return
 	}
-	defer h.mux.removeSession(result.session)
+	remove := h.mux.removeSession
+	defer func() { remove(result.session) }()
 
 	if err := result.session.writeControl(result.control); err != nil {
 		return
 	}
-	result.session.bootstrapTopics(r.Context(), lastEventID, result.topics)
+	if !h.bootstrapWithHeartbeats(ctx, result.session, lastEventID, result.topics) {
+		// A first read that storage holds up may still hold a topic, so the
+		// stream ends without waiting for it.
+		remove = h.mux.removeSessionAsync
+		return
+	}
 	_ = result.session.Serve(r.Context())
+}
+
+// bootstrapWithHeartbeats queues the first snapshots of topics on session and
+// writes heartbeats for as long as they are read. It reports whether the
+// stream may serve them: not when the caller no longer authenticates or ctx
+// ends.
+func (h *MultiplexHandler) bootstrapWithHeartbeats(ctx context.Context, session *streamSession, lastEventID uint64, topics []*multiplexTopic) bool {
+	if len(topics) == 0 {
+		return true
+	}
+	// The reads run apart so that this goroutine, the stream's only writer,
+	// keeps writing heartbeats.
+	done := make(chan bool, 1)
+	go func() {
+		started := time.Now()
+		session.bootstrapTopics(ctx, lastEventID, topics)
+		// No heartbeat checks the caller while the first snapshots are read,
+		// so snapshots read for longer than a heartbeat are checked before
+		// any is sent.
+		if check := h.mux.recheckStream; check != nil && ctx.Err() == nil && time.Since(started) >= h.mux.heartbeatInterval {
+			if errors.Is(h.mux.recheckSession(ctx, session, check), ErrUnauthenticated) {
+				done <- false
+				return
+			}
+		}
+		done <- ctx.Err() == nil
+	}()
+
+	ticker := time.NewTicker(session.heartbeatInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case ok := <-done:
+			return ok
+		case <-ctx.Done():
+			return false
+		case <-ticker.C:
+			if session.isClosed() || session.writeHeartbeat() != nil {
+				return false
+			}
+		}
+	}
 }
 
 // HandleTopicMutation adds and removes topics for an existing stream.
@@ -124,7 +215,23 @@ func (h *MultiplexHandler) HandleTopicMutation(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	result, err := h.mux.mutateSession(r.Context(), req.SessionID, req.Add, req.Remove)
+	session, err := h.mux.getSession(req.SessionID)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, "unknown_session", "unknown_session")
+		return
+	}
+	if err := h.checkMutationNamespace(r.URL.Query(), session); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	scopeErr := h.checkMutationScope(r.Context(), session)
+	// The topics that a mutation adds are checked and read as the stream's
+	// caller, as its other topics are, so a stream never shows what its own
+	// caller may not read. The mutation's request still bounds the reads.
+	ctx, cancel := context.WithCancel(session.fetchCtx)
+	defer cancel()
+	defer context.AfterFunc(r.Context(), cancel)()
+	result, err := h.mux.mutate(ctx, session, req.Add, req.Remove, scopeErr)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrUnknownSession):
@@ -141,11 +248,75 @@ func (h *MultiplexHandler) HandleTopicMutation(w http.ResponseWriter, r *http.Re
 
 	if len(result.added) > 0 {
 		if session, sessionErr := h.mux.getSession(req.SessionID); sessionErr == nil {
-			session.bootstrapTopics(r.Context(), 0, result.added)
+			session.bootstrapTopics(ctx, 0, result.added)
 		}
 	}
 
 	writeJSON(w, result.statusCode, result.response)
+}
+
+// checkMutationNamespace refuses a topic mutation whose parameters name a
+// namespace other than the one its stream serves. Every topic of a stream
+// belongs to the stream's namespace, so a mutation may only repeat it.
+func (h *MultiplexHandler) checkMutationNamespace(query url.Values, session *streamSession) error {
+	if h.resolveScope == nil {
+		return nil
+	}
+	for _, param := range namespaceQueryParams {
+		values, ok := query[param]
+		if !ok {
+			continue
+		}
+		stream := session.scope.query[param]
+		if param == "namespace" {
+			// No namespace names the default one.
+			values, stream = namedNamespace(values), namedNamespace(stream)
+		}
+		if !slices.EqualFunc(values, stream, strings.EqualFold) {
+			return fmt.Errorf("the stream of this session serves %s; open a stream with %s=%s to watch topics there",
+				describeNamespace(session.scope.query), param, strings.Join(values, ","))
+		}
+	}
+	return nil
+}
+
+// namedNamespace returns the namespace values of a query, with the default
+// namespace's name for none.
+func namedNamespace(values []string) []string {
+	if len(values) == 0 || (len(values) == 1 && values[0] == "") {
+		return []string{namespace.DefaultName}
+	}
+	return values
+}
+
+// describeNamespace names the namespace that the stream parameters query name.
+func describeNamespace(query url.Values) string {
+	name := query.Get("namespace")
+	if name == "" {
+		name = namespace.DefaultName
+	}
+	desc := fmt.Sprintf("namespace %q", name)
+	if library := query.Get("library"); library != "" {
+		desc += " with library=" + library
+	}
+	return desc
+}
+
+// checkMutationScope resolves the namespace of session again for the caller
+// of a topic mutation, whose access may differ from the stream's, and tells
+// why the mutation may not add namespace topics.
+func (h *MultiplexHandler) checkMutationScope(ctx context.Context, session *streamSession) error {
+	scope, _ := h.scopeOf(ctx, session.scope.query)
+	if scope.err != nil {
+		return scope.err
+	}
+	if session.scope.err != nil {
+		return fmt.Errorf("the stream opened while %s could not be served; open a new stream", describeNamespace(session.scope.query))
+	}
+	if scope.key != session.scope.key {
+		return fmt.Errorf("the stream's %s was deleted or replaced since the stream opened; open a new stream", describeNamespace(session.scope.query))
+	}
+	return nil
 }
 
 // namesLocalOnlyTopic reports whether raw names a topic of
@@ -185,7 +356,14 @@ func (h *MultiplexHandler) proxyStreamToRemoteNode(w http.ResponseWriter, r *htt
 		return
 	}
 
-	req, err := newRemoteEventRequest(r.Context(), http.MethodGet, node, "/events/stream", r.URL.Query(), nil)
+	// The node serves the stream with its own credential, so the caller's
+	// are checked here at each heartbeat, as a local stream's are.
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	if h.mux.recheckStream != nil {
+		go recheckProxy(ctx, h.mux.heartbeatInterval, h.mux.recheckStream, cancel)
+	}
+	req, err := newRemoteEventRequest(ctx, http.MethodGet, node, "/events/stream", r.URL.Query(), nil)
 	if err != nil {
 		http.Error(w, "failed to create proxy request", http.StatusInternalServerError)
 		return
@@ -216,7 +394,31 @@ func (h *MultiplexHandler) proxyStreamToRemoteNode(w http.ResponseWriter, r *htt
 		http.Error(w, "streaming not supported", http.StatusInternalServerError)
 		return
 	}
+	if redact := h.mux.redactRemoteDAG; redact != nil {
+		if err := streamRemoteEvents(ctx, w, flusher, resp.Body, redact); err != nil && ctx.Err() == nil {
+			logger.Warn(ctx, "Remote node stream ended", tag.Error(err))
+		}
+		return
+	}
 	streamResponse(w, flusher, resp.Body)
+}
+
+// recheckProxy calls check at each interval until ctx ends, and cancel once
+// a check fails: a proxied stream cannot end single topics.
+func recheckProxy(ctx context.Context, interval time.Duration, check func(context.Context) error, cancel func()) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := check(ctx); err != nil {
+				cancel()
+				return
+			}
+		}
+	}
 }
 
 func (h *MultiplexHandler) proxyTopicMutationToRemoteNode(w http.ResponseWriter, r *http.Request, nodeName string) {
@@ -304,6 +506,11 @@ func cleanRemoteEventQuery(query url.Values) url.Values {
 	}
 	cloned.Del("remoteNode")
 	cloned.Del("token")
+	if names, ok := cloned["namespace"]; ok {
+		// A remote node of a release with projects reads the namespace as
+		// project.
+		cloned["project"] = slices.Clone(names)
+	}
 	return cloned
 }
 

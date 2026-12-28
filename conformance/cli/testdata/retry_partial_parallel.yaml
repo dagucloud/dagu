@@ -17,6 +17,8 @@ steps:
 ---
 name: retry-partial-child
 working_dir: .
+params:
+  - dag
 steps:
   - id: temporary
     continue_on: failed
@@ -30,6 +32,8 @@ steps:
 ---
 name: retry-partial-stable
 working_dir: .
+params:
+  - dag
 steps:
   - id: stable
     run: printf 'stable\n' >> parallel-stable-runs.out

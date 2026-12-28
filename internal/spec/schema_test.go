@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -390,6 +390,16 @@ func TestLoadSchemaFromFile(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, schemaContent, string(data))
 	})
+}
+
+// The error of a missing schema shows the path to everyone who can validate a
+// DAG, so the path must not hold a credential of the Dagu process.
+func TestLoadSchemaFromFileHidesCredentials(t *testing.T) {
+	t.Setenv("DAGU_PEER_TOKEN", "server-credential")
+
+	_, err := loadSchemaFromFile("", "", filepath.Join(t.TempDir(), "$DAGU_PEER_TOKEN.json"))
+	require.ErrorContains(t, err, "schema file not found")
+	assert.NotContains(t, err.Error(), "server-credential")
 }
 
 func TestGetSchemaFromRef(t *testing.T) {

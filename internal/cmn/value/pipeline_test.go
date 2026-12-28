@@ -1,10 +1,13 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package value
 
 import (
 	"context"
+	"encoding/json"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"testing"
@@ -247,10 +250,11 @@ func TestShellCommandField_ResolvesQuotedRefsInSingleQuotes(t *testing.T) {
 		},
 		{
 			// A here-document body is a template: its quotes are literal, and
-			// a quoted reference in it is filled in JSON-safe.
+			// a quoted reference in it is filled in JSON-safe. The shell drops
+			// one backslash of each pair.
 			name:    "here-document body",
 			command: "cat <<EOF\n{\"name\":\"${NAME}\", \"note\": \"it's\"}\nEOF\necho \"${FOO}\"",
-			want:    "cat <<EOF\n{\"name\":\"a\\\"b\", \"note\": \"it's\"}\nEOF\necho \"${FOO}\"",
+			want:    "cat <<EOF\n{\"name\":\"a\\\\\"b\", \"note\": \"it's\"}\nEOF\necho \"${FOO}\"",
 		},
 		{
 			name:    "quoted here-document delimiter",
@@ -277,6 +281,59 @@ func TestShellCommandField_ResolvesQuotedRefsInSingleQuotes(t *testing.T) {
 			got, err := resolver.String(ctx, tt.command, field)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// A value that Dagu writes into a template slot, such as a JSON body in single
+// quotes or a here-document, is data: neither the shell nor a later phase
+// expands anything in it, and the body stays valid JSON.
+func TestShellCommandField_TemplateSlotValueIsData(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("runs POSIX shell commands")
+	}
+	field := ShellCommandField("run", CommandContext{
+		Target:          CommandTargetLocal,
+		Shell:           []string{"sh"},
+		ShellConfigured: true,
+	})
+
+	tests := []struct {
+		name    string
+		command string
+	}{
+		{"here-document", "cat <<EOF\n{\"note\":\"${NOTE}\"}\nEOF"},
+		{"tab-stripped here-document", "cat <<-EOF\n\t{\"note\":\"${NOTE}\"}\n\tEOF"},
+		{"literal here-document", "cat <<'EOF'\n{\"note\":\"${NOTE}\"}\nEOF"},
+		{"JSON field in a here-document", "cat <<EOF\n{\"note\":\"${DATA.text}\"}\nEOF"},
+		{"single quotes", `printf '%s' '{"note":"${NOTE}"}'`},
+		{"single quotes after an expansion", `printf '%s' ${EMPTY}'{"note":"${NOTE}"}'`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "ran")
+			touch := "touch " + marker
+			value := "it's a\"b\\c $(" + touch + ") `" + touch + "` $1 ${FOO} $FOO"
+			data, err := json.Marshal(map[string]string{"text": value})
+			require.NoError(t, err)
+			scope := NewEnvScope(nil, false).
+				WithEntries(map[string]string{
+					"NOTE": value,
+					"DATA": string(data),
+					// The first positional parameter, which $1 in a value names.
+					"1": "x'; " + touch + "; echo '$(" + touch + ")",
+				}, EnvSourceParam)
+			ctx := WithEnvScope(context.Background(), scope)
+			resolver := NewResolver(StaticScope{}, RuntimeScope{})
+
+			command, err := resolver.String(ctx, tt.command, field)
+			require.NoError(t, err)
+			out, err := exec.Command("sh", "-c", command).Output()
+			require.NoError(t, err, command)
+			assert.NoFileExists(t, marker, command)
+			var body map[string]string
+			require.NoError(t, json.Unmarshal(out, &body), string(out))
+			assert.Equal(t, value, body["note"])
 		})
 	}
 }

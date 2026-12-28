@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
@@ -14,7 +14,18 @@ vi.hoisted(() => {
   }));
 });
 
-import IncidentsPage from '..';
+vi.mock('@/hooks/api', () => ({
+  useClient: () => ({ PUT: vi.fn() }),
+  useQuery: () => ({ isLoading: false, mutate: vi.fn() }),
+}));
+
+vi.mock('@/components/ui/simple-toast', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/components/ui/simple-toast')>()),
+  useSimpleToast: () => ({ showToast: vi.fn() }),
+}));
+
+import IncidentsPage, { IncidentPoliciesPage, IncidentProvidersPage } from '..';
+import { WithNamespacesOn } from '@/test/namespaces';
 
 function renderPage() {
   const setTitle = vi.fn();
@@ -49,8 +60,53 @@ describe('IncidentsPage', () => {
       screen.getByText('Connect PagerDuty or SolarWinds Incident Response.')
     ).toBeVisible();
     expect(
-      screen.getByText('Choose where Global and workspace incidents go.')
+      screen.getByText('Choose where incidents of the selected namespace go.')
     ).toBeVisible();
     expect(setTitle).toHaveBeenCalledWith('Incidents');
+  });
+});
+
+describe('IncidentPoliciesPage', () => {
+  // The selected namespace's routing has no Global or workspace layer.
+  it('names the selected namespace', () => {
+    render(
+      <MemoryRouter>
+        <AppBarContext.Provider
+          value={{ setTitle: vi.fn(), selectedRemoteNode: 'local' } as never}
+        >
+          <WithNamespacesOn>
+            <IncidentPoliciesPage />
+          </WithNamespacesOn>
+        </AppBarContext.Provider>
+      </MemoryRouter>
+    );
+
+    expect(
+      screen.getByText('Effective order is workflow, then namespace.')
+    ).toBeVisible();
+    expect(screen.getByText('Payments namespace')).toBeVisible();
+    expect(screen.queryByText('Global')).not.toBeInTheDocument();
+    expect(screen.queryByText('Workspace')).not.toBeInTheDocument();
+  });
+});
+
+describe('IncidentProvidersPage', () => {
+  // Namespace and workflow routing select connections.
+  it('leaves Global and workspace routing out', () => {
+    render(
+      <MemoryRouter>
+        <AppBarContext.Provider
+          value={{ setTitle: vi.fn(), selectedRemoteNode: 'local' } as never}
+        >
+          <IncidentProvidersPage />
+        </AppBarContext.Provider>
+      </MemoryRouter>
+    );
+
+    expect(
+      screen.getByText(
+        'Connections are configured once, then selected by namespace or workflow incident routing.'
+      )
+    ).toBeVisible();
   });
 });

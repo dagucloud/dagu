@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, render, screen, waitFor, within } from '@testing-library/react';
@@ -149,7 +149,7 @@ describe('MonitoringNotice', () => {
 
     expect(client.PUT).toHaveBeenCalledWith('/license/monitoring', {
       params: { query: { remoteNode: 'local' } },
-      body: { level: 'runs' },
+      body: { level: 'errors' },
     });
     await waitFor(() =>
       expect(screen.queryByText(notice)).not.toBeInTheDocument()

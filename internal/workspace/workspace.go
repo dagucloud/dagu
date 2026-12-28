@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package workspace
@@ -79,6 +79,19 @@ func ValidateName(name string) error {
 	}
 	if !workspaceNamePattern.MatchString(name) {
 		return fmt.Errorf("%w: must contain only letters, numbers, underscores, and hyphens", ErrInvalidWorkspaceName)
+	}
+	return nil
+}
+
+// ValidateRunWorkspace checks whether a run can be in the workspace called
+// name. A run's workspace is its DAG's workspace label, which is lowercased, so
+// a valid name with an uppercase letter is refused.
+func ValidateRunWorkspace(name string) error {
+	if err := ValidateName(name); err != nil {
+		return err
+	}
+	if name != strings.ToLower(name) {
+		return fmt.Errorf("workspace %q has uppercase letters: DAG workspace labels are lowercased, so no run is in it", name)
 	}
 	return nil
 }

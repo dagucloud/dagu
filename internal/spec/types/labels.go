@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package types
@@ -8,7 +8,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/goccy/go-yaml"
 )
 
@@ -161,7 +162,7 @@ func (t *LabelsValue) parseMapEntries(index int, m map[string]any) error {
 
 	for _, key := range keys {
 		k := strings.TrimSpace(key)
-		v := strings.TrimSpace(stringifyValue(m[key]))
+		v := strings.TrimSpace(cmnvalue.FormatScalar(m[key]))
 
 		if err := validateLabelEntry(k, v); err != nil {
 			if index >= 0 {

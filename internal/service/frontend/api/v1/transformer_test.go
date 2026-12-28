@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	openapi "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	openapi "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -176,6 +176,53 @@ func TestToDAGRunDetailsIncludesConnection(t *testing.T) {
 		Failure: ptrOf(openapi.NodeConnectionFailureNeedsAttention),
 	}, details.Nodes[0].Connection)
 	assert.Nil(t, details.Nodes[1].Connection)
+}
+
+// A sub-DAG step's detail names the connections that caused its sub-DAG
+// runs to fail, so the parent run offers Reconnect.
+func TestToDAGRunDetailsIncludesConnectionCause(t *testing.T) {
+	t.Parallel()
+	details := ToDAGRunDetails(ir.DAGRunStatus{
+		Name: "test-dag", DAGRunID: "run-1",
+		Nodes: []*ir.Node{
+			{Step: ir.Step{Name: "fan-out"}, Status: ir.NodeFailed, ConnectionCause: []string{"work-google", "work-slack"}},
+			{Step: ir.Step{Name: "copy"}},
+		},
+	})
+
+	assert.Equal(t, &[]string{"work-google", "work-slack"}, details.Nodes[0].ConnectionCause)
+	assert.Nil(t, details.Nodes[1].ConnectionCause)
+}
+
+// A run's detail shows the connections of a step's mcp_servers and the
+// counts of its MCP calls, and leaves them out for a step without them.
+func TestToDAGRunDetailsIncludesMCPRecord(t *testing.T) {
+	t.Parallel()
+	details := ToDAGRunDetails(ir.DAGRunStatus{
+		Name: "test-dag", DAGRunID: "run-1",
+		Nodes: []*ir.Node{
+			{
+				Step: ir.Step{Name: "triage"},
+				MCPConnections: []ir.NodeMCPConnection{
+					{Name: "docs", Account: "ops@example.com", LastOutcome: "approval_required"},
+					{Name: "tracker", Failure: ir.ConnectionNeedsAttention},
+				},
+				MCPCalls:   3,
+				MCPRefused: 1,
+			},
+			{Step: ir.Step{Name: "copy"}},
+		},
+	})
+
+	assert.Equal(t, &[]openapi.NodeMCPConnection{
+		{Name: "docs", Account: ptrOf("ops@example.com"), LastOutcome: ptrOf("approval_required")},
+		{Name: "tracker", Failure: ptrOf(openapi.NodeMCPConnectionFailureNeedsAttention)},
+	}, details.Nodes[0].McpConnections)
+	assert.Equal(t, ptrOf(3), details.Nodes[0].McpCalls)
+	assert.Equal(t, ptrOf(1), details.Nodes[0].McpRefused)
+	assert.Nil(t, details.Nodes[1].McpConnections)
+	assert.Nil(t, details.Nodes[1].McpCalls)
+	assert.Nil(t, details.Nodes[1].McpRefused)
 }
 
 // A step's usage counts what the tools it ran reported, and names a tool
@@ -617,6 +664,33 @@ func TestToDAGRunDetailsIncludesLifecycleHandlers(t *testing.T) {
 	require.NotNil(t, details.OnExit)
 }
 
+// A chat step's node tells that a message waits and who ended the chat,
+// never the text of the message, and an ask_user step's tells it asks.
+func TestToNodeChat(t *testing.T) {
+	t.Parallel()
+	pending := toNode(&ir.Node{
+		Step: ir.Step{Name: "plan", Chat: true},
+		Chat: &ir.NodeChat{Message: &ir.ChatMessage{Content: "use token s3cr3t", By: "alice"}},
+	})
+	require.NotNil(t, pending.Step.Chat)
+	assert.True(t, *pending.Step.Chat)
+	require.NotNil(t, pending.Chat)
+	assert.Equal(t, openapi.NodeChat{MessagePending: new(true)}, *pending.Chat)
+	data, err := json.Marshal(pending)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "s3cr3t")
+
+	ended := toNode(&ir.Node{
+		Step: ir.Step{Name: "plan", Chat: true},
+		Chat: &ir.NodeChat{EndedAt: "2026-12-20T00:00:00Z", EndedBy: "alice"},
+	})
+	assert.Equal(t, openapi.NodeChat{EndedAt: new("2026-12-20T00:00:00Z"), EndedBy: new("alice")}, *ended.Chat)
+
+	asking := toNode(&ir.Node{Step: ir.Step{Name: "fix", AskUser: true}})
+	require.NotNil(t, asking.Step.AskUser)
+	assert.True(t, *asking.Step.AskUser)
+}
+
 func TestToNodeIncludesNormalizedPushBackHistory(t *testing.T) {
 	t.Parallel()
 	node := &ir.Node{
@@ -854,6 +928,7 @@ func TestToDAGRunDetailsIncludesBuildMetadata(t *testing.T) {
 	assert.Equal(t, "/data/artifact.txt", *(*details.Nodes[0].Step.Outputs)[0].Path)
 }
 
+// Only a hold gives a step the status on_hold, so a person cannot set it.
 func TestNodeStatusMappingIsExhaustive(t *testing.T) {
 	t.Parallel()
 
@@ -1071,4 +1146,30 @@ func TestToDAGRunDetailsOmitsProcessForRemoteRun(t *testing.T) {
 	details := ToDAGRunDetails(status)
 
 	assert.Nil(t, details.Process)
+}
+
+func TestToToolDefinitionsKeepsSource(t *testing.T) {
+	got := toToolDefinitions([]ir.ToolDefinition{
+		{Name: "a", Source: "dag:billing"},
+		{Name: "b"},
+	})
+	require.NotNil(t, got)
+	require.Len(t, *got, 2)
+	assert.Equal(t, "dag:billing", *(*got)[0].Source)
+	assert.Nil(t, (*got)[1].Source)
+}
+
+func TestToSkillDefinitionsKeepsTheVersion(t *testing.T) {
+	assert.Nil(t, toSkillDefinitions(nil))
+
+	got := toSkillDefinitions([]ir.SkillDefinition{
+		{Name: "a", Description: "About a", Hash: "h1"},
+		{Name: "b"},
+	})
+	require.NotNil(t, got)
+	require.Len(t, *got, 2)
+	assert.Equal(t, "About a", *(*got)[0].Description)
+	assert.Equal(t, "h1", *(*got)[0].Hash, "the record keeps the version of the skill")
+	assert.Nil(t, (*got)[1].Description)
+	assert.Nil(t, (*got)[1].Hash)
 }

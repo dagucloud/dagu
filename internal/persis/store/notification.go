@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
@@ -9,11 +9,11 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/notification"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/notification"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 var (
@@ -23,7 +23,7 @@ var (
 
 const notificationGlobalRouteSetID = "routes/global"
 
-// NotificationStore persists a project's DAG routes and route sets in a
+// NotificationStore persists a namespace's DAG routes and route sets in a
 // collection, and reaches the server-wide channels and notification settings
 // through a notification.ChannelStore.
 type NotificationStore struct {
@@ -53,7 +53,7 @@ func NewNotificationStore(
 }
 
 // NotificationChannelStore persists the notification channels and
-// notification settings that every project shares in a collection.
+// notification settings that every namespace shares in a collection.
 type NotificationChannelStore struct {
 	recordHelper
 	notificationCodec
@@ -105,7 +105,9 @@ func (s *NotificationStore) List(ctx context.Context) ([]*notification.Settings,
 	for _, rec := range recs {
 		settings, err := s.settingsFromRecord(rec)
 		if err != nil {
-			logger.Warn(ctx, "notification store: failed to load settings", slog.String("record", rec.ID), tag.Error(err))
+			if err := s.tolerate(ctx, "settings", rec.ID, err); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		result = append(result, settings)
@@ -223,12 +225,16 @@ func (s *NotificationStore) ListRouteSets(ctx context.Context) ([]*notification.
 	if rec, err := s.col.Get(ctx, notificationGlobalRouteSetID); err == nil {
 		routeSet, decodeErr := routeSetFromRecord(rec)
 		if decodeErr != nil {
-			logger.Warn(ctx, "notification store: failed to load global route set", tag.Error(decodeErr))
+			if err := s.tolerate(ctx, "route set", notificationGlobalRouteSetID, decodeErr); err != nil {
+				return nil, err
+			}
 		} else {
 			result = append(result, routeSet)
 		}
 	} else if !errors.Is(err, persis.ErrNotFound) {
-		logger.Warn(ctx, "notification store: failed to load global route set", tag.Error(err))
+		if err := s.tolerate(ctx, "route set", notificationGlobalRouteSetID, err); err != nil {
+			return nil, err
+		}
 	}
 
 	recs, err := s.listTolerant(ctx, "routes/workspaces/", "route set")
@@ -238,7 +244,9 @@ func (s *NotificationStore) ListRouteSets(ctx context.Context) ([]*notification.
 	for _, rec := range recs {
 		routeSet, err := routeSetFromRecord(rec)
 		if err != nil {
-			logger.Warn(ctx, "notification store: failed to load route set", slog.String("record", rec.ID), tag.Error(err))
+			if err := s.tolerate(ctx, "route set", rec.ID, err); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		result = append(result, routeSet)

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import React from 'react';
@@ -10,6 +10,7 @@ import {
   usePeekShown,
   useRevealShownRow,
 } from '@/features/peek/usePeekOrOpen';
+import { useMouseDrag } from '@/hooks/useMouseDrag';
 import { formatDurationMs } from '@/lib/formatDuration';
 import dayjs from '@/lib/dayjs';
 import { runStatusText } from '@/lib/status-utils';
@@ -93,7 +94,17 @@ type Hover = {
   run?: ActivityRun;
 };
 
-type Drag = { lane: string; startX: number; currentX: number; rect: DOMRect };
+type Drag = {
+  /** Null for a mouse, which useMouseDrag follows. */
+  pointerId: number | null;
+  lane: string;
+  startX: number;
+  currentX: number;
+  rect: DOMRect;
+};
+
+/** The release of a press on a lane. */
+type Release = Pick<MouseEvent, 'clientX' | 'clientY' | 'metaKey' | 'ctrlKey'>;
 
 // A pointer inside a drawn mark picks it, the topmost one where marks
 // overlap. Runs come oldest first, so later runs are drawn on top and win
@@ -229,11 +240,13 @@ export function ActivityLanes({
     workflow: ActivityLane,
     event: React.PointerEvent<HTMLDivElement>
   ) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    if (drag && drag.lane === workflow.name) {
-      setDrag({ ...drag, currentX: event.clientX });
+    if (drag) {
+      if (drag.pointerId === event.pointerId) {
+        setDrag({ ...drag, currentX: event.clientX });
+      }
       return;
     }
+    const rect = event.currentTarget.getBoundingClientRect();
     setHover({
       lane: workflow.name,
       clientX: event.clientX,
@@ -249,13 +262,14 @@ export function ActivityLanes({
     });
   };
 
-  const handlePointerUp = (
+  // A drag along the lane zooms to its span; a press without one opens the
+  // run under the release.
+  const finishDrag = (
     workflow: ActivityLane,
-    event: React.PointerEvent<HTMLDivElement>
+    current: Drag,
+    rect: DOMRect,
+    release: Release
   ) => {
-    const current = drag;
-    setDrag(null);
-    if (!current) return;
     if (Math.abs(current.currentX - current.startX) >= DRAG_THRESHOLD_PX) {
       const a = timeAt(range, current.rect, current.startX);
       const b = timeAt(range, current.rect, current.currentX);
@@ -265,19 +279,59 @@ export function ActivityLanes({
       });
       return;
     }
-    const rect = event.currentTarget.getBoundingClientRect();
     const run = runAt(
       sortedRuns(workflow),
       range,
       nowSeconds,
       rect,
-      event.clientX,
-      event.clientY
+      release.clientX,
+      release.clientY
     );
     if (run) {
-      openRun(workflow.name, run, event.metaKey || event.ctrlKey);
+      openRun(workflow.name, run, release.metaKey || release.ctrlKey);
     }
   };
+
+  const handlePointerUp = (
+    workflow: ActivityLane,
+    event: React.PointerEvent<HTMLDivElement>
+  ) => {
+    const current = drag;
+    if (!current || current.pointerId !== event.pointerId) return;
+    setDrag(null);
+    finishDrag(
+      workflow,
+      current,
+      event.currentTarget.getBoundingClientRect(),
+      event
+    );
+  };
+
+  // The mouse acts only on a drag that it started, whose pointerId is null.
+  const followMouse = useMouseDrag({
+    move: (event) =>
+      setDrag((current) =>
+        current?.pointerId === null
+          ? { ...current, currentX: event.clientX }
+          : current
+      ),
+    end: (event) => {
+      const current = drag;
+      if (!current || current.pointerId !== null) return;
+      setDrag(null);
+      const workflow = lanes.find((lane) => lane.name === current.lane);
+      if (workflow) {
+        finishDrag(
+          workflow,
+          { ...current, currentX: event.clientX },
+          current.rect,
+          event
+        );
+      }
+    },
+    cancel: () =>
+      setDrag((current) => (current?.pointerId === null ? null : current)),
+  });
 
   const handleKeyDown = (
     workflow: ActivityLane,
@@ -423,8 +477,14 @@ export function ActivityLanes({
                 className="relative h-9 cursor-pointer touch-pan-y select-none outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 onPointerDown={(event) => {
                   if (event.button !== 0) return;
-                  event.currentTarget.setPointerCapture?.(event.pointerId);
+                  const mouse = event.pointerType === 'mouse';
+                  if (mouse) {
+                    followMouse();
+                  } else {
+                    event.currentTarget.setPointerCapture?.(event.pointerId);
+                  }
                   setDrag({
+                    pointerId: mouse ? null : event.pointerId,
                     lane: workflow.name,
                     startX: event.clientX,
                     currentX: event.clientX,
@@ -433,7 +493,9 @@ export function ActivityLanes({
                 }}
                 onPointerMove={(event) => handlePointerMove(workflow, event)}
                 onPointerUp={(event) => handlePointerUp(workflow, event)}
-                onPointerCancel={() => setDrag(null)}
+                onPointerCancel={(event) => {
+                  if (drag?.pointerId === event.pointerId) setDrag(null);
+                }}
                 onPointerLeave={() => {
                   if (!drag) setHover(null);
                 }}

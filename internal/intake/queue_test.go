@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package intake
@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/pagination"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -53,6 +53,51 @@ func TestEnqueueRunWritesQueuedStatusBeforeQueuePublish(t *testing.T) {
 	assert.Equal(t, "ops/daily", f.attempt.status.DefinitionID)
 	assert.Equal(t, f.attempt.status.Log, queued.LogFile)
 	assert.Equal(t, f.attempt.status.ArchiveDir, queued.ArtifactDir)
+}
+
+// A queued run may run on a worker, which keeps its logs elsewhere, so intake
+// leaves the log directory to the run that writes the log.
+func TestEnqueueRunLeavesLogDirToRun(t *testing.T) {
+	t.Parallel()
+
+	f := newQueueFixture(t)
+	f.dag.LogDir = f.logDir
+
+	queued, err := EnqueueRun(f.ctx, QueueRequest{
+		DAGRunRepository: f.dagRunRepository,
+		QueueStore:       f.queueStore,
+		DAG:              f.dag,
+		DAGRunID:         "run-1",
+		LogBaseDir:       f.logDir,
+		ArtifactBaseDir:  f.artifactDir,
+		Now:              fixedQueueNow,
+	})
+
+	require.NoError(t, err)
+	require.NotEmpty(t, queued.LogFile)
+	assert.NoDirExists(t, filepath.Dir(queued.LogFile))
+}
+
+func TestEnqueueRunAllowsDefaultQueueWithConsecutiveDotsInDAGName(t *testing.T) {
+	t.Parallel()
+
+	f := newQueueFixture(t)
+	f.dag.Name = "foo..bar"
+
+	queued, err := EnqueueRun(f.ctx, QueueRequest{
+		DAGRunRepository: f.dagRunRepository,
+		QueueStore:       f.queueStore,
+		DAG:              f.dag,
+		DAGRunID:         "run-dots",
+		LogBaseDir:       f.logDir,
+		ArtifactBaseDir:  f.artifactDir,
+		Now:              fixedQueueNow,
+	})
+
+	require.NoError(t, err)
+	require.NotNil(t, queued)
+	assert.Equal(t, "foo..bar", queued.QueueName)
+	assert.True(t, f.queueStore.enqueued)
 }
 
 // A backfill run records its backfill and waits behind every other run of

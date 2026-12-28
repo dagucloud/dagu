@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dag_test
@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 
 	"github.com/stretchr/testify/require"
 )

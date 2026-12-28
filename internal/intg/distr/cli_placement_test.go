@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package distr_test
@@ -10,9 +10,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/test"
 )
 
 // selectorDAG matches the labels of the fixture's worker, worker-1.
@@ -137,20 +137,23 @@ steps:
 }
 
 // dagu restart stops a running run with a worker_selector and starts the
-// new run on a matching worker.
+// new run on a matching worker, with the params of the old one.
 func TestCLIPlacement_RestartWorkerSelector(t *testing.T) {
 	t.Parallel()
 
 	f := newTestFixture(t, fmt.Sprintf(`
 worker_selector:
   test: "true"
+params:
+  - name: DIR
+    default: /srv
 steps:
   - id: wait
     run: %s
 `, test.ShellQuote(test.Sleep(60*time.Second))), withCoordinatorEnabled())
 	builder := launcher.NewSubCmdBuilder(f.coord.Config)
 
-	require.NoError(t, f.launch(asUser(builder.Start(f.dagWrapper.DAG, launcher.StartOptions{Quiet: true}))))
+	require.NoError(t, f.launch(asUser(builder.Start(f.dagWrapper.DAG, launcher.StartOptions{Quiet: true, Params: `DIR="/tmp/a b"`}))))
 	first := f.waitForStatus(ir.Running, executionStatusTimeout())
 	require.Equal(t, "worker-1", first.WorkerID)
 
@@ -162,6 +165,7 @@ steps:
 		return err == nil && restarted.DAGRunID != first.DAGRunID && restarted.Status == ir.Running
 	})
 	require.Equal(t, "worker-1", restarted.WorkerID, "the new run runs on the worker")
+	require.Equal(t, []string{"DIR=/tmp/a b"}, restarted.ParamsList)
 	require.NoError(t, f.stop(restarted.DAGRunID))
 	f.waitForStatusIn([]ir.Status{ir.Aborted, ir.Failed}, executionStatusTimeout())
 }

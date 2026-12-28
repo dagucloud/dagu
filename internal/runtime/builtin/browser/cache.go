@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package browser
@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/replaycache"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 )
 
 // replayCache stores what each act or upload operation did, so later runs
@@ -32,6 +32,17 @@ type recording struct {
 	// actions never use, such as a field that already showed the value, so
 	// the recording replays only where they still hold; see unfit.
 	Assumed *agentstep.Assumed `json:"assumed,omitempty"`
+	// NoDownload is set once a step ended after the act and the wait for a
+	// download to begin saw none, so a replay need not wait for one again.
+	NoDownload bool `json:"no_download,omitempty"`
+}
+
+// keptRecording is a recording an act replayed or made, and the key it is
+// kept under.
+type keptRecording struct {
+	key      string
+	rec      recording
+	replayed bool
 }
 
 // UnmarshalJSON reads a recording, or the bare list of actions an older

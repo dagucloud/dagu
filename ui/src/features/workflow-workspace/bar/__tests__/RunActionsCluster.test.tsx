@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -47,9 +47,9 @@ vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ permissions: { runDags: h.runDags } }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => h.canWrite,
-  useCanExecute: () => true,
-  useCanExecuteForWorkspace: () => true,
+  useCanWrite: () => h.canWrite,
+  // It checks runDags as the app's hook does.
+  useCanExecute: () => h.runDags,
   useIsAdmin: () => false,
   useCanManageProfiles: () => false,
   useCanManageWebhooks: () => false,
@@ -187,7 +187,6 @@ function DataProvider({
       value={{
         fileName: FILE,
         dagData: { dag } as unknown as DAGPageData,
-        workspaceName: null,
         remoteNode: 'local',
         run,
         refresh: vi.fn(async () => undefined),
@@ -208,7 +207,7 @@ function tree(run: WorkspaceRunValue, url: string) {
   const cluster = (
     <DataProvider run={run}>
       <Where />
-      <RunActionsCluster fileName={FILE} dag={dag} workspaceName={null} />
+      <RunActionsCluster fileName={FILE} dag={dag} />
     </DataProvider>
   );
   return (
@@ -327,6 +326,30 @@ describe('RunActionsCluster', () => {
     expect(h.setDockTab).toHaveBeenCalledWith('actions', { user: true });
   });
 
+  it('leads a queued run with an unpublished approval resume to the Actions tab', () => {
+    setup({
+      ...details('running'),
+      status: Status.Queued,
+      statusLabel: StatusLabel.queued,
+      approvalResumePending: true,
+      nodes: [],
+    } as unknown as ApiDAGRunDetails);
+    fireEvent.click(screen.getByRole('button', { name: 'Action required' }));
+    expect(h.setDockTab).toHaveBeenCalledWith('actions', { user: true });
+  });
+
+  it('hides Action required for a healthy queued run without pending approval resume', () => {
+    setup({
+      ...details('running'),
+      status: Status.Queued,
+      statusLabel: StatusLabel.queued,
+      nodes: [],
+    } as unknown as ApiDAGRunDetails);
+    expect(
+      screen.queryByRole('button', { name: 'Action required' })
+    ).toBeNull();
+  });
+
   it('is absent for a workflow that never ran', () => {
     setup(null);
     expect(screen.queryByTestId('ww-run-actions')).toBeNull();
@@ -410,7 +433,7 @@ describe('RunActionsCluster', () => {
       {
         params: {
           path: { name: 'etl', dagRunId: 'run-1', stepName: 'approve' },
-          query: { remoteNode: 'local' },
+          query: { remoteNode: 'local', expectedIteration: 0 },
         },
         body: { reason: 'not now' },
       }

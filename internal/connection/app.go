@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connection
@@ -8,32 +8,54 @@ import (
 	"time"
 )
 
-// App is an OAuth client registration that several connections share.
+// App is an OAuth client registration that several connections share, or,
+// for ProviderModel, a shared key: one model API key that connections in
+// several namespaces use.
 type App struct {
 	ID       string
 	Name     string
 	Provider Provider
 	Kind     AppKind
 	ClientID string
-	// ClientSecret is empty for a public client. For a service account it
-	// is the account's private key.
+	// ClientSecret is empty for a public client.
 	ClientSecret string
 	ClientType   ClientType
+	// CallbackURI is the localhost server callback, in full, that a web
+	// client was registered with on a server without a public URL, or
+	// empty.
+	CallbackURI string
 	// Agent records the admin's attestation that the client is set up for
 	// use by an AI-powered agent.
 	Agent bool
-	// Tenant is set only for ProviderMicrosoft: "common", "organizations",
-	// or a tenant ID.
-	Tenant string
 	// Endpoints is set only for ProviderOAuth2 and ProviderMCP.
 	Endpoints *Endpoints
 	// DisablePKCE turns PKCE off for a ProviderOAuth2 server that rejects
 	// it. PKCE is on for every other app.
 	DisablePKCE bool
+	// AuthorizationParams is set only for ProviderOAuth2: the parameters
+	// that its authorization requests send beyond those the connect flow
+	// sets, such as access_type=offline. The device code and client
+	// credentials grants send none of them.
+	AuthorizationParams map[string]string
 	// TokenAuth is how a ProviderOAuth2 or ProviderMCP client with a secret
 	// sends it to the token and revoke endpoints. Empty means
 	// TokenAuthBasic.
-	TokenAuth    TokenAuth
+	TokenAuth TokenAuth
+	// Model is set only for ProviderModel: the shared key's preset, what
+	// may be shown of its endpoints, and its models URL. It has no allowed
+	// models; each connection on the key sets its own.
+	Model *ModelSettings
+	// ModelCredential is set only for ProviderModel: the key with the base
+	// URLs, auth forms, and models URL saved with it.
+	ModelCredential *ModelCredential
+	// Generation names the stored ModelCredential. The store increases it
+	// with each change of the credential, so a rejection or a catalog read
+	// of a replaced key changes nothing.
+	Generation int64
+	// SharedWithAll is set only for ProviderModel: the key is shared with
+	// every namespace, also with each namespace created later.
+	SharedWithAll bool
+
 	Status       AppStatus
 	StatusReason string
 	CreatedAt    time.Time
@@ -60,10 +82,23 @@ type Endpoints struct {
 type Provider string
 
 const (
-	ProviderGoogle    Provider = "google"
-	ProviderMicrosoft Provider = "microsoft"
-	ProviderOAuth2    Provider = "oauth2"
-	ProviderMCP       Provider = "mcp"
+	ProviderGoogle Provider = "google"
+	ProviderOAuth2 Provider = "oauth2"
+	ProviderMCP    Provider = "mcp"
+	// ProviderModel is a model API. A connection holds its own key, or uses
+	// an app of the provider, a shared key.
+	ProviderModel Provider = "model"
+	// ProviderGitHub is a GitHub account that Dagu Cloud's GitHub App
+	// reaches. Dagu Cloud holds its connections.
+	ProviderGitHub Provider = "github"
+	// ProviderAWS, ProviderGCP, ProviderAzure, ProviderVault, and
+	// ProviderOIDC are targets that trust the tokens this server signs. An
+	// identity connection names one and holds no credential.
+	ProviderAWS   Provider = "aws"
+	ProviderGCP   Provider = "gcp"
+	ProviderAzure Provider = "azure"
+	ProviderVault Provider = "vault"
+	ProviderOIDC  Provider = "oidc"
 )
 
 // TokenAuth is how a client sends its secret to a token endpoint, named as
@@ -97,10 +132,9 @@ const (
 type ClientType string
 
 const (
-	ClientTypeWeb            ClientType = "web"
-	ClientTypeDesktop        ClientType = "desktop"
-	ClientTypePublic         ClientType = "public"
-	ClientTypeServiceAccount ClientType = "service_account"
+	ClientTypeWeb     ClientType = "web"
+	ClientTypeDesktop ClientType = "desktop"
+	ClientTypePublic  ClientType = "public"
 )
 
 // AppStatus says whether the provider accepts a client.
@@ -120,6 +154,15 @@ func (a *App) Validate() error {
 	if err := validateProvider(a.Provider); err != nil {
 		return err
 	}
+	if a.Provider.HoldsModelKey() {
+		return a.validateSharedKey()
+	}
+	if a.Provider.WorkloadIdentity() {
+		return invalidf("the provider %s takes no app", a.Provider)
+	}
+	if a.Model != nil || a.ModelCredential != nil || a.SharedWithAll {
+		return invalidf("only a %s app holds a model key", ProviderModel)
+	}
 	switch a.Kind {
 	case AppKindBYO, AppKindCIMD, AppKindDCR:
 	case AppKindHosted:
@@ -136,21 +179,28 @@ func (a *App) Validate() error {
 		if a.ClientSecret != "" {
 			return invalidf("a public client has no secret")
 		}
-	case ClientTypeServiceAccount:
-		if a.ClientSecret == "" {
-			return invalidf("a service account needs its key")
-		}
 	default:
 		return invalidf("unknown client type %q", a.ClientType)
 	}
-	if a.Tenant != "" && a.Provider != ProviderMicrosoft {
-		return invalidf("a tenant is set only for %s", ProviderMicrosoft)
+	if a.CallbackURI != "" {
+		if a.ClientType != ClientTypeWeb {
+			return invalidf("only a %s client has a callback URI", ClientTypeWeb)
+		}
+		if err := validateCallbackURI(a.CallbackURI); err != nil {
+			return invalidf("callback URI %s: %v", a.CallbackURI, err)
+		}
 	}
 	if a.Endpoints != nil && a.Provider != ProviderOAuth2 && a.Provider != ProviderMCP {
 		return invalidf("endpoints are set only for %s and %s", ProviderOAuth2, ProviderMCP)
 	}
 	if a.DisablePKCE && a.Provider != ProviderOAuth2 {
 		return invalidf("PKCE can be turned off only for %s", ProviderOAuth2)
+	}
+	if len(a.AuthorizationParams) > 0 && a.Provider != ProviderOAuth2 {
+		return invalidf("authorization parameters are set only for %s", ProviderOAuth2)
+	}
+	if err := validateAuthorizationParams(a.AuthorizationParams); err != nil {
+		return err
 	}
 	switch {
 	case a.TokenAuth == "":
@@ -179,6 +229,34 @@ func (a *App) Validate() error {
 	return nil
 }
 
+// validateSharedKey reports whether a fits the provider model: a name that
+// its connections take, a key with its endpoints, and none of the fields of
+// an OAuth client.
+func (a *App) validateSharedKey() error {
+	if err := ValidateName(a.Name); err != nil {
+		return invalidf("a shared key's connections take its name: %v", err)
+	}
+	switch {
+	case a.Kind != "", a.ClientID != "", a.ClientSecret != "", a.ClientType != "", a.CallbackURI != "":
+		return invalidf("a shared key has no kind, client ID, client secret, client type, or callback URI")
+	case a.Agent, a.Endpoints != nil, a.DisablePKCE, len(a.AuthorizationParams) > 0, a.TokenAuth != "":
+		return invalidf("a shared key has no agent flag, endpoints, PKCE setting, authorization parameters, or token auth")
+	case a.Model == nil || a.ModelCredential == nil || a.ModelCredential.Key == "":
+		return invalidf("a shared key needs its preset, protocols, and key")
+	case len(a.Model.AllowedModels) > 0:
+		return invalidf("a shared key has no allowed models; each of its connections sets its own")
+	}
+	if err := a.Model.validate(GrantAPIKey); err != nil {
+		return err
+	}
+	switch a.Status {
+	case AppStatusOK, AppStatusInvalid:
+	default:
+		return invalidf("unknown app status %q", a.Status)
+	}
+	return nil
+}
+
 // UsesBasicAuth reports whether a's client sends its secret to an oauth2
 // or mcp server's token and revoke endpoints with HTTP Basic. A client without a
 // secret, or one set to TokenAuthPost, sends its credentials in the form.
@@ -196,10 +274,8 @@ func (a *App) TokenURL() string {
 }
 
 func validateProvider(p Provider) error {
-	switch p {
-	case ProviderGoogle, ProviderMicrosoft, ProviderOAuth2, ProviderMCP:
-		return nil
-	default:
+	if !p.Known() {
 		return invalidf("unknown provider %q", p)
 	}
+	return nil
 }

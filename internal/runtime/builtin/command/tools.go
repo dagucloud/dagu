@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package command
@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	dagutools "github.com/dagucloud/dagu/v3/internal/tools"
 )
 
 func resolveRuntimeToolCommand(ctx context.Context, command string) string {

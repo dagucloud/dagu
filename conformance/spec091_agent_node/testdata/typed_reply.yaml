@@ -1,0 +1,37 @@
+working_dir: .
+params: [SCENARIO]
+harnesses:
+  # The agent answers in prose, and in JSON to a correction in the scenario
+  # correct.
+  typist:
+    binary: sh
+    prefix_args:
+      - -c
+      - |
+        input=$(cat)
+        case "$1:$input" in
+          correct:*"was rejected"*) echo '{"verdict":"accept"}' ;;
+          *) echo 'The verdict is accept.' ;;
+        esac
+      - typist
+    prompt_mode: stdin
+  reader:
+    binary: cat
+    prompt_mode: stdin
+steps:
+  - id: review
+    action: agent.run
+    stdout: review.out
+    stderr: review.err
+    output_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        verdict: { type: string, enum: [accept, reject] }
+      required: [verdict]
+    with:
+      provider: typist
+      prompt: Review the notes.
+      args: ["${SCENARIO}"]
+      fallback:
+        - provider: reader

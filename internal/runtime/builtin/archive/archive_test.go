@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package archive
@@ -11,12 +11,15 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 	"github.com/mholt/archives"
 )
 
@@ -117,6 +120,68 @@ func TestExtractFileWithSetuidBit(t *testing.T) {
 	}
 }
 
+func TestRunCreateZipCompresses(t *testing.T) {
+	t.Parallel()
+
+	content := strings.Repeat("2026-12-25 INFO request served\n", 1000)
+	for _, tt := range []struct {
+		name   string
+		config map[string]any
+		method uint16
+	}{
+		{name: "Default", method: zip.Deflate},
+		{name: "Level", config: map[string]any{"compression_level": 9}, method: zip.Deflate},
+		{name: "LevelZeroStores", config: map[string]any{"compression_level": 0}, method: zip.Store},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			tempDir := t.TempDir()
+			source := filepath.Join(tempDir, "app.log")
+			if err := os.WriteFile(source, []byte(content), 0o600); err != nil {
+				t.Fatalf("write source: %v", err)
+			}
+			destination := filepath.Join(tempDir, "logs.zip")
+			config := map[string]any{"source": source, "destination": destination}
+			maps.Copy(config, tt.config)
+
+			exec, err := newExecutor(context.Background(), ir.Step{
+				Name:           "create-zip",
+				Commands:       []ir.CommandEntry{{Command: opCreate}},
+				ExecutorConfig: ir.ExecutorConfig{Type: executorType, Config: config},
+			})
+			if err != nil {
+				t.Fatalf("newExecutor: %v", err)
+			}
+			exec.SetStdout(io.Discard)
+			if err := exec.Run(context.Background()); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+
+			reader, err := zip.OpenReader(destination)
+			if err != nil {
+				t.Fatalf("open zip: %v", err)
+			}
+			defer func() { _ = reader.Close() }()
+			if len(reader.File) != 1 {
+				t.Fatalf("zip has %d entries, want 1", len(reader.File))
+			}
+			file := reader.File[0]
+			if file.Method != tt.method {
+				t.Errorf("method = %d, want %d (%d of %d bytes)", file.Method, tt.method, file.CompressedSize64, file.UncompressedSize64)
+			}
+			entry, err := file.Open()
+			if err != nil {
+				t.Fatalf("open entry: %v", err)
+			}
+			defer func() { _ = entry.Close() }()
+			if got, err := io.ReadAll(entry); err != nil || string(got) != content {
+				t.Errorf("entry has %d bytes (%v), want the %d of the source", len(got), err, len(content))
+			}
+		})
+	}
+}
+
 func TestRunCreateTarGzAndList(t *testing.T) {
 	t.Parallel()
 
@@ -209,6 +274,43 @@ func TestRunCreateTarGzAndList(t *testing.T) {
 	}
 	if listRes.TotalFiles == 0 {
 		t.Fatalf("expected list entries, got zero")
+	}
+}
+
+func TestRunCreateFailsWhenArchiveWriteFails(t *testing.T) {
+	t.Parallel()
+
+	if _, err := os.Stat("/dev/full"); err != nil {
+		t.Skip("/dev/full is not available")
+	}
+	for _, format := range []string{"zip", "tar", "tar.gz"} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+
+			source := filepath.Join(t.TempDir(), "a.txt")
+			if err := os.WriteFile(source, []byte("alpha"), 0o600); err != nil {
+				t.Fatalf("write source: %v", err)
+			}
+			exec, err := newExecutor(context.Background(), ir.Step{
+				Name:     "create",
+				Commands: []ir.CommandEntry{{Command: opCreate}},
+				ExecutorConfig: ir.ExecutorConfig{
+					Type: executorType,
+					Config: map[string]any{
+						"source":      source,
+						"destination": "/dev/full",
+						"format":      format,
+					},
+				},
+			})
+			if err != nil {
+				t.Fatalf("newExecutor: %v", err)
+			}
+			exec.SetStdout(io.Discard)
+			if err := exec.Run(context.Background()); !errors.Is(err, ErrCreate) && !errors.Is(err, ErrDestination) {
+				t.Fatalf("Run error = %v, want ErrCreate or ErrDestination", err)
+			}
+		})
 	}
 }
 
@@ -332,5 +434,195 @@ func TestArchiveCreateDotSourceKeepsRootEntries(t *testing.T) {
 	}
 	if result.Source != "." {
 		t.Fatalf("output source = %q, want the path as written", result.Source)
+	}
+}
+
+// An archive written inside its source directory is left out of itself, so a
+// step that runs again, as a retry or a repeat does, does not pack the
+// archive it wrote before.
+func TestArchiveCreateLeavesDestinationOutOfItself(t *testing.T) {
+	workDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workDir, "data"), 0o755); err != nil {
+		t.Fatalf("mkdir data: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, "data", "a.txt"), []byte("alpha"), 0o644); err != nil {
+		t.Fatalf("write a.txt: %v", err)
+	}
+
+	for run := 1; run <= 2; run++ {
+		step := ir.Step{
+			Name:     "create",
+			Commands: []ir.CommandEntry{{Command: opCreate}},
+			ExecutorConfig: ir.ExecutorConfig{
+				Type:   executorType,
+				Config: map[string]any{"source": "data", "destination": "data/data.tar.gz"},
+			},
+		}
+		dag := &ir.DAG{Name: "archive-test", WorkingDir: workDir, WorkingDirExplicit: true}
+		ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
+		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+		exec, err := newExecutor(ctx, step)
+		if err != nil {
+			t.Fatalf("newExecutor: %v", err)
+		}
+		exec.SetStdout(io.Discard)
+		if err := exec.Run(ctx); err != nil {
+			t.Fatalf("create run %d: %v", run, err)
+		}
+	}
+
+	fsys, err := archives.FileSystem(context.Background(), filepath.Join(workDir, "data", "data.tar.gz"), nil)
+	if err != nil {
+		t.Fatalf("FileSystem: %v", err)
+	}
+	if _, err := fs.Stat(fsys, "data/a.txt"); err != nil {
+		t.Fatalf("data/a.txt missing from the archive: %v", err)
+	}
+	if _, err := fs.Stat(fsys, "data/data.tar.gz"); err == nil {
+		t.Fatal("the archive holds a copy of itself")
+	}
+}
+
+// Canceling the run context, or calling Kill before Run, stops the step
+// before it extracts anything and reports the canceled exit code.
+func TestRunCancel(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		run  func(t *testing.T, exec executor.Executor) error
+	}{
+		{name: "RunContext", run: func(_ *testing.T, exec executor.Executor) error {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return exec.Run(ctx)
+		}},
+		{name: "KillBeforeRun", run: func(t *testing.T, exec executor.Executor) error {
+			if err := exec.Kill(os.Interrupt); err != nil {
+				t.Fatalf("Kill: %v", err)
+			}
+			return exec.Run(context.Background())
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			tempDir := t.TempDir()
+			source := filepath.Join(tempDir, "sample.zip")
+			makeZip(t, source, map[string]string{"hello.txt": "hello"})
+			dest := filepath.Join(tempDir, "out")
+			exec, err := newExecutor(context.Background(), ir.Step{
+				Name:     "extract",
+				Commands: []ir.CommandEntry{{Command: opExtract}},
+				ExecutorConfig: ir.ExecutorConfig{
+					Type:   executorType,
+					Config: map[string]any{"source": source, "destination": dest},
+				},
+			})
+			if err != nil {
+				t.Fatalf("newExecutor: %v", err)
+			}
+			exec.SetStdout(io.Discard)
+			exec.SetStderr(io.Discard)
+
+			if err := tc.run(t, exec); !errors.Is(err, context.Canceled) {
+				t.Fatalf("Run: %v, want context.Canceled", err)
+			}
+			if got := exec.(executor.ExitCoder).ExitCode(); got != 14 {
+				t.Fatalf("ExitCode = %d, want 14", got)
+			}
+			if _, err := os.Stat(filepath.Join(dest, "hello.txt")); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("hello.txt was extracted (%v)", err)
+			}
+		})
+	}
+}
+
+// A name that climbs out through ".." fails even when strip_components or
+// preserve_paths would turn it into a local path.
+func TestExtractRejectsEscapingNames(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		entry string
+		opts  map[string]any
+	}{
+		{name: "Stripped", entry: "../outside.txt", opts: map[string]any{"strip_components": 1}},
+		{name: "Flattened", entry: "../outside.txt", opts: map[string]any{"preserve_paths": false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			tempDir := t.TempDir()
+			source := filepath.Join(tempDir, "unsafe.tar")
+			writeTestArchive(t, source, "tar", []archiveEntry{{name: tc.entry, body: "payload"}})
+
+			_, err := extractTestArchiveWith(t, source, filepath.Join(tempDir, "out"), tc.opts)
+			if !errors.Is(err, ErrCorrupted) {
+				t.Fatalf("extract %q: %v, want ErrCorrupted", tc.entry, err)
+			}
+		})
+	}
+}
+
+// strip_components counts the components of the cleaned name, so ".", empty
+// components, and the leading "/" of an absolute name are not stripped in
+// place of directories.
+func TestExtractStripCleansNames(t *testing.T) {
+	t.Parallel()
+
+	tempDir := t.TempDir()
+	source := filepath.Join(tempDir, "names.tar")
+	dest := filepath.Join(tempDir, "out")
+	writeTestArchive(t, source, "tar", []archiveEntry{
+		{name: "././a/b/one.txt", body: "one"},
+		{name: "a//b/two.txt", body: "two"},
+		{name: "/a/b/three.txt", body: "three"},
+	})
+
+	if _, err := extractTestArchiveWith(t, source, dest, map[string]any{"strip_components": 2}); err != nil {
+		t.Fatalf("extract: %v", err)
+	}
+	requireContent(t, filepath.Join(dest, "one.txt"), "one")
+	requireContent(t, filepath.Join(dest, "two.txt"), "two")
+	requireContent(t, filepath.Join(dest, "three.txt"), "three")
+}
+
+// The filters select archive entries even when the directory they match
+// is absent from the extracted path.
+func TestExtractFiltersArchivePaths(t *testing.T) {
+	t.Parallel()
+
+	for _, format := range testArchiveFormats {
+		for _, tc := range []struct {
+			name string
+			opts map[string]any
+			want string
+		}{
+			{"Strip", map[string]any{"strip_components": 1, "include": []string{"release/**/*.txt"}}, "docs/readme.txt"},
+			{"Flatten", map[string]any{"preserve_paths": false, "exclude": []string{"drafts/**"}}, "readme.txt"},
+		} {
+			t.Run(format+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				dir := t.TempDir()
+				source := filepath.Join(dir, "bundle."+format)
+				dest := filepath.Join(dir, "out")
+				writeTestArchive(t, source, format, []archiveEntry{
+					{name: "./release/docs/readme.txt", body: "published"},
+					{name: "drafts/docs/notes.txt", body: "draft"},
+				})
+
+				result, err := extractTestArchiveWith(t, source, dest, tc.opts)
+				if err != nil {
+					t.Fatalf("extract: %v", err)
+				}
+				if result.FilesExtracted != 1 || result.FilesSkipped != 1 {
+					t.Fatalf("extracted %d, skipped %d, want 1 each", result.FilesExtracted, result.FilesSkipped)
+				}
+				requireContent(t, filepath.Join(dest, tc.want), "published")
+			})
+		}
 	}
 }

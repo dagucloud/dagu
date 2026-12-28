@@ -1,11 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package chatcontent builds message content for OpenAI-compatible chat
 // completion APIs.
 package chatcontent
 
-import "github.com/dagucloud/dagu/v2/internal/llm"
+import "github.com/dagucloud/dagu/v3/internal/llm"
 
 // Content returns the text as a plain string when there are no images, and
 // otherwise a list of content parts with the images ahead of the text.

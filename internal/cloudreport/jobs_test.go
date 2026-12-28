@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cloudreport
@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -20,10 +22,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/runtime/runstate"
 )
 
 const testRunKey = "drk_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -178,6 +181,10 @@ func githubEnv(key string) string {
 // run, with clock, on a GitHub Actions runner named runner-1.
 func newJobAttempt(ctx context.Context, t *testing.T, console *fakeJobConsole, clock *jobClock, change func(*JobReports)) runstate.Attempt {
 	t.Helper()
+	// Each test server that closes also closes the idle connections of the default
+	// transport, which can drop the answer to a report of a parallel test.
+	client := license.NewHTTPClient(0)
+	client.Transport = console.server.Client().Transport
 	reports := &JobReports{
 		RunKey:   testRunKey,
 		CloudURL: console.server.URL,
@@ -185,6 +192,7 @@ func newJobAttempt(ctx context.Context, t *testing.T, console *fakeJobConsole, c
 		Version:  "1.2.3",
 		Getenv:   githubEnv,
 		Hostname: func() (string, error) { return "runner-1", nil },
+		Client:   client,
 		now:      clock.now,
 		after:    clock.after,
 		random:   func() float64 { return 0.5 },
@@ -557,15 +565,35 @@ func TestJobAttemptKeepsItsDirectory(t *testing.T) {
 	assert.Equal(t, "/data/runs/attempt-1", dir.AttemptDir())
 }
 
-// A report always fits what Console takes: what matters least goes first.
+// A report always fits what Console takes: what matters least goes first,
+// and the run's model usage, capped at maxRunModels, stays. The run is the
+// largest one reported: every name and ID as long as Console keeps, each
+// byte escaped in JSON, and every count at its maximum.
 func TestJobReportFitsDaguConsole(t *testing.T) {
 	t.Parallel()
+	// JSON escapes U+0001 as six bytes.
+	escaped := func(n int) string { return strings.Repeat("\u0001", n) }
 	status := jobStatus(ir.Failed)
-	name := strings.Repeat("\u0001", maxStepNameBytes)
+	status.Name, status.DAGRunID, status.AttemptID = escaped(maxNameBytes), escaped(maxIDBytes), escaped(maxIDBytes)
+	name := escaped(maxStepNameBytes)
 	status.Nodes = nil
 	for range maxRunSteps {
-		status.Nodes = append(status.Nodes, &ir.Node{Step: ir.Step{Name: name}, Status: ir.NodeFailed, Error: strings.Repeat("\u0001", 4096)})
+		status.Nodes = append(status.Nodes, &ir.Node{Step: ir.Step{Name: name}, Status: ir.NodeFailed, Error: escaped(4096)})
 	}
+	usage := &ir.StepModelUsage{}
+	for i := range maxRunModels + 5 {
+		usage.Models = append(usage.Models, ir.ModelUsage{
+			Provider:          escaped(maxProviderBytes),
+			Model:             escaped(maxModelBytes-3) + fmt.Sprintf("%03d", i),
+			Calls:             math.MaxInt64,
+			InputTokens:       math.MaxInt64,
+			CachedInputTokens: math.MaxInt64,
+			CacheWriteTokens:  math.MaxInt64,
+			OutputTokens:      math.MaxInt64,
+			ReasoningTokens:   math.MaxInt64,
+		})
+	}
+	status.Nodes[0].ModelUsage = usage
 	r := &jobReporter{reports: &JobReports{Level: config.ReportErrors}, now: time.Now}
 
 	data, err := encodeJob(r.finishedRequest(&status))
@@ -576,6 +604,7 @@ func TestJobReportFitsDaguConsole(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &req))
 	assert.Equal(t, "failed", req.Finished.Status)
 	assert.NotEmpty(t, req.Finished.FailedSteps)
+	assert.Len(t, req.Finished.ModelUsage, maxRunModels)
 }
 
 // Where a job runs is told from its environment: CI systems before

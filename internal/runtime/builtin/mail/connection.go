@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mail
@@ -6,9 +6,9 @@ package mail
 import (
 	"context"
 
-	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/connection/mailauth"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 )
 
 // stepConnection returns the connection whose token step sends: that of

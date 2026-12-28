@@ -1,7 +1,8 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
+  ConnectionGrant,
   ConnectionProviderName,
   ConnectionRedirectMode,
   ConnectionStatus,
@@ -16,16 +17,17 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
+import {
+  useNamespaceRole,
+  useNamespaces,
+  useRequestNamespace,
+} from '@/contexts/NamespaceContext';
+import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
+import { namespaceLink } from '@/lib/namespace';
 import { cn } from '@/lib/utils';
-import { WorkspaceKind, sanitizeWorkspaceSelection } from '@/lib/workspace';
-import type { WorkspaceSelection } from '@/lib/workspace';
-import {
-  effectiveWorkspaceRole,
-  normalizeAccess,
-  roleAtLeast,
-} from '@/lib/workspaceAccess';
+import { roleAtLeast } from '@/lib/roles';
 import { Plug } from 'lucide-react';
 import React from 'react';
 import { Link } from 'react-router-dom';
@@ -35,9 +37,6 @@ type ConnectionRedirect = components['schemas']['ConnectionRedirect'];
 
 /** The router state that asks the connection page to start signing in. */
 export type ConnectionPageState = { connect?: boolean };
-
-/** The workspace value that names the connections of DAGs without one. */
-export const GLOBAL_WORKSPACE = 'global';
 
 /** The connections API serves only the server the browser talks to. */
 export const LOCAL_NODE = 'local';
@@ -52,9 +51,15 @@ const SIGN_IN_WARNING_MS = 2 * 24 * 60 * 60_000;
 
 export const PROVIDER_LABELS: Record<ConnectionProviderName, string> = {
   [ConnectionProviderName.google]: 'Google Workspace',
-  [ConnectionProviderName.microsoft]: 'Microsoft 365',
   [ConnectionProviderName.oauth2]: 'OAuth2',
   [ConnectionProviderName.mcp]: 'MCP server',
+  [ConnectionProviderName.model]: 'Model API',
+  [ConnectionProviderName.github]: 'GitHub',
+  [ConnectionProviderName.aws]: 'AWS',
+  [ConnectionProviderName.gcp]: 'Google Cloud',
+  [ConnectionProviderName.azure]: 'Microsoft Entra ID',
+  [ConnectionProviderName.vault]: 'HashiCorp Vault',
+  [ConnectionProviderName.oidc]: 'OpenID Connect',
 };
 
 const STATUS_BADGES: Record<
@@ -70,17 +75,8 @@ const STATUS_BADGES: Record<
   [ConnectionStatus.broken]: { label: 'Broken', variant: 'error' },
 };
 
-export function workspaceForSelection(selection?: WorkspaceSelection): string {
-  const sanitized = sanitizeWorkspaceSelection(selection);
-  if (sanitized.kind === WorkspaceKind.workspace && sanitized.workspace) {
-    return sanitized.workspace;
-  }
-  return GLOBAL_WORKSPACE;
-}
-
-export function connectionsPath(workspace: string): string {
-  return `/connections?workspace=${encodeURIComponent(workspace)}`;
-}
+/** The page that lists the connections of the current namespace. */
+export const CONNECTIONS_PATH = '/connections';
 
 /**
  * The redirect a browser's session of a client type gets: the first offer
@@ -114,29 +110,80 @@ export function clientToRegister(providers: {
     : { clientType: OAuthClientType.desktop, redirectUri: undefined };
 }
 
-/** The page of one connection, as connection events link to it. */
-export function connectionPath(name: string, workspace: string): string {
-  return `/connections/${encodeURIComponent(name)}?workspace=${encodeURIComponent(workspace)}`;
+/** The page of one connection of the current namespace. */
+export function connectionPath(name: string): string {
+  return `${CONNECTIONS_PATH}/${encodeURIComponent(name)}`;
 }
 
 /**
- * What the current user may do with the connections of a workspace:
- * test them and list their tools as developer, and change, connect, and
- * remove them as manager.
+ * How a manager connects a connection that is not connected: `sign-in` in
+ * the connect dialog, or `token`, which fetches the token of a client
+ * credentials connection again. Null for a broken connection, which is
+ * removed and added again, and for one whose settings hold its credential,
+ * such as a model key or a static mcp token.
  */
-export function useConnectionAccess(workspace: string): {
+export function connectRoute(
+  connection: Connection
+): 'sign-in' | 'token' | null {
+  if (connection.status === ConnectionStatus.broken) return null;
+  switch (connection.grant) {
+    case ConnectionGrant.authorization_code:
+    case ConnectionGrant.device_code:
+      return 'sign-in';
+    case ConnectionGrant.client_credentials:
+      return 'token';
+    default:
+      return null;
+  }
+}
+
+/**
+ * Fetches the token of a client credentials connection again, as its
+ * `token` route does. The returned function resolves to why the server
+ * could not, or to null once the connection holds a new token.
+ */
+export function useFetchToken(): (
+  connection: Connection
+) => Promise<string | null> {
+  const client = useClient();
+  const { ts } = useI18n();
+  return React.useCallback(
+    async (connection) => {
+      const failed = ts('Could not fetch a token.');
+      try {
+        const { error } = await client.POST('/connections/{name}/token', {
+          params: {
+            path: { name: connection.name },
+            query: { remoteNode: LOCAL_NODE },
+          },
+        });
+        return error ? error.message || failed : null;
+      } catch (err) {
+        return err instanceof Error && err.message ? err.message : failed;
+      }
+    },
+    [client, ts]
+  );
+}
+
+/**
+ * What the current user may do with the connections of the page's namespace:
+ * test them and list their tools as developer, and change, connect, and
+ * remove them as manager. While requests name no namespace, the server-wide
+ * role decides.
+ */
+export function useConnectionAccess(): {
   canTest: boolean;
   canManage: boolean;
 } {
   const { user } = useAuth();
   const config = useConfig();
+  const namespaceRole = useNamespaceRole();
   if (config.authMode !== 'builtin') {
     return { canTest: true, canManage: true };
   }
-  const role = effectiveWorkspaceRole(
-    user,
-    workspace === GLOBAL_WORKSPACE ? '' : workspace
-  );
+  const role =
+    namespaceRole !== undefined ? namespaceRole : (user?.role ?? null);
   return {
     canTest: roleAtLeast(role, UserRole.developer),
     canManage: roleAtLeast(role, UserRole.manager),
@@ -145,29 +192,47 @@ export function useConnectionAccess(workspace: string): {
 
 /**
  * Whether the current user may read OAuth apps: developer or above, or
- * manager in some workspace (Spec 107, Permissions).
+ * manager in some namespace (Spec 107, Permissions).
  */
 export function useCanReadOAuthApps(): boolean {
   const { user } = useAuth();
   const config = useConfig();
+  const { namespaces } = useNamespaces();
   if (config.authMode !== 'builtin') return true;
   if (roleAtLeast(user?.role ?? null, UserRole.developer)) return true;
-  return normalizeAccess(user?.workspaceAccess).grants.some((grant) =>
-    roleAtLeast(grant.role, UserRole.manager)
+  return namespaces.some((namespace) =>
+    roleAtLeast(namespace.role, UserRole.manager)
   );
 }
 
+/**
+ * The status of a connection. A model connection's key that its provider
+ * refused shows as Key rejected, and a static mcp credential that its
+ * server refused as Credential rejected, since a rotation, not a
+ * reconnect, fixes them.
+ */
 export function ConnectionStatusBadge({
   status,
+  provider,
+  grant,
 }: {
   status: ConnectionStatus;
+  provider?: ConnectionProviderName;
+  grant?: ConnectionGrant;
 }): React.ReactElement {
   const { ts } = useI18n();
   const badge: (typeof STATUS_BADGES)[ConnectionStatus] | undefined =
     STATUS_BADGES[status];
   // A status that a newer server adds shows as it is named.
   if (!badge) return <Badge>{status}</Badge>;
-  return <Badge variant={badge.variant}>{ts(badge.label)}</Badge>;
+  const rejected = status === ConnectionStatus.needs_reconnect;
+  const label =
+    rejected && provider === ConnectionProviderName.model
+      ? 'Key rejected'
+      : rejected && grant === ConnectionGrant.static
+        ? 'Credential rejected'
+        : badge.label;
+  return <Badge variant={badge.variant}>{ts(label)}</Badge>;
 }
 
 /** A value to register or hand to an admin, with a copy button. */
@@ -252,16 +317,18 @@ export function SignInEnds({
   );
 }
 
-/** The name of a new connection, with why the workspace cannot take it. */
+/**
+ * The name of a new connection, with why the namespace cannot take it. The
+ * link to a connection that has the name opens in a new tab, so that the
+ * wizard and the page that hosts it, such as a DAG's editor, stay.
+ */
 export function NameField({
-  workspace,
   name,
   nameValid,
   taken,
   onName,
   placeholder,
 }: {
-  workspace: string;
   name: string;
   nameValid: boolean;
   taken: boolean;
@@ -269,6 +336,7 @@ export function NameField({
   placeholder: string;
 }): React.ReactElement {
   const { ts } = useI18n();
+  const namespace = useRequestNamespace();
   const invalid = name !== '' && !nameValid;
   return (
     <div className="space-y-1.5">
@@ -296,11 +364,13 @@ export function NameField({
       )}
       {taken && (
         <p id="connection-name-error" className="text-xs text-destructive">
-          {ts('This workspace already has a connection named {name}.', {
+          {ts('This namespace already has a connection named {name}.', {
             name,
           })}{' '}
           <Link
-            to={connectionPath(name, workspace)}
+            to={namespaceLink(connectionPath(name), namespace)}
+            target="_blank"
+            rel="noreferrer"
             className="font-medium underline"
           >
             {ts('Open it')}

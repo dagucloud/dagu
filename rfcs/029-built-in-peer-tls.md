@@ -390,16 +390,18 @@ transport in this order:
 | `peer.insecure: false` with `peer.cert_file`, `peer.key_file`, `peer.client_ca_file`, or `peer.skip_tls_verify` | TLS with those files, as today |
 | A worker invite or certificate, `peer.ca_cert_file`, or the CA certificate a coordinator publishes in the client's data directory while the registry there lists a coordinator that reports built-in TLS | Built-in TLS |
 | `peer.insecure: false` without those files or a built-in TLS source | Fails at start with `TLS enabled but no certificates provided`, as today |
+| From v3.0: `peer.cert_file`, `peer.key_file`, or `peer.client_ca_file` | TLS with those files |
 | None of these | h2c, as today |
 
 - `peer.insecure: true` remains for networks that already encrypt traffic,
   such as a service mesh.
-- A TLS file without `peer.insecure: false` selects TLS, and the client
-  falls back to h2c when the handshake fails. A coordinator without
-  certificates serves such a client over h2c today, and the fallback keeps
-  that setup working. A file that does not load is ignored, and the process
-  logs at start which file and why. From v3.0, the fallback goes (open
-  question 1).
+- In v2.x, a TLS file without `peer.insecure: false` is still ignored. A
+  coordinator without certificates serves such a client over h2c, and
+  selecting TLS from the file would break that setup. The process logs at
+  start which file it ignores and why, and `dagu worker --check` says the
+  same. From v3.0, a TLS file selects TLS for each coordinator without a
+  built-in TLS source, and a file that does not load or does not fit the
+  coordinator fails the call (open question 1).
 - Each coordinator adds `tls: builtin` to the entry it registers, and
   writes the certificate of the CA it uses, generated or from
   `peer.ca_cert_file`, to its data directory, without touching a generated
@@ -411,7 +413,8 @@ transport in this order:
   belong to another Dagu, such as a team coordinator dialed from a laptop
   that runs `start-all`. When its certificate does not chain to the
   published certificate, the client has no TLS source for that address and
-  uses h2c, as today, with the reason `no TLS source`. Addresses the
+  uses h2c, as today, with the reason `no TLS source`. From v3.0, an
+  unlisted address that answers without TLS counts the same. Addresses the
   registry lists never fall back on a certificate that does not verify.
 - A coordinator that leaves built-in TLS, with own certificates, removes
   the published certificate. A certificate that a downgraded coordinator
@@ -429,8 +432,8 @@ transport in this order:
   address the registry does not list, as above. A worker on an
   invite never falls back either: it has no other credential, so it needs
   TLS end to end. `coordinator.require_tls` refuses the fallback's calls.
-  v3.0 removes the fallback, so a path that cannot carry TLS needs
-  `peer.insecure: true` (open question 1).
+  v3.0 removes the fallback on every address with a TLS source, so a path
+  that cannot carry TLS needs `peer.insecure: true` (open question 1).
 
 ### Configuration conflicts
 
@@ -653,7 +656,8 @@ The existing keys keep working, with three fixes:
   `ClusterIP`. After the chart upgrade, the coordinator, scheduler, and UI
   use TLS, and workers stay on h2c until `peer.existingCASecret` is set.
 - **Service mesh:** a path that expects plaintext gRPC keeps working over
-  h2c through the fallback, and shows why.
+  h2c through the fallback, and shows why. From v3.0, it needs
+  `peer.insecure: true`.
 - **Persisted data:** registry entries gain `tls`, which older processes
   ignore. `worker_invites` and `worker_certificates` are new collections.
   No run data, index, or migration changes.
@@ -668,8 +672,9 @@ The existing keys keep working, with three fixes:
   collections and serves h2c only. Workers that joined with an invite fail
   until they get `peer.token` and `peer.insecure: true` and lose
   `worker.invite`. Processes that use the peer token keep working.
-- **Bring your own certificates:** unchanged. A TLS file without
-  `peer.insecure: false` is still ignored, now with a warning.
+- **Bring your own certificates:** unchanged in v2.x. A TLS file without
+  `peer.insecure: false` is still ignored, now with a warning. From v3.0,
+  it selects TLS.
 
 ## Performance
 
@@ -741,10 +746,7 @@ single-use invite, and revocation of an open connection.
    cannot carry TLS needs `peer.insecure: true`. Before v3.0, a client
    that sets `peer.ca_cert_file` falls back like other clients, since no
    v2.x change breaks a setup that works today; `peer.insecure: false`
-   turns the fallback off. Amended 2026-12-03: a TLS file selects TLS
-   before v3.0 too, and falls back to h2c on any failed handshake but a
-   timeout, so the files of a setup that works over h2c today cannot stop
-   it.
+   turns the fallback off.
 2. Should a worker certificate be limited to the worker ID it enrolled with?
    The default ID (`hostname@PID`) changes at each start, so this needs a
    stable worker ID first.

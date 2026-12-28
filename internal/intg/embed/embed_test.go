@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package embed_test
@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/require"
 )
 

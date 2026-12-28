@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mcp
@@ -9,9 +9,9 @@ import (
 	"encoding/json"
 	"io"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection/mcpclient"
 )
 
 // ToolCall is one tools/call that a person makes through a connection,
@@ -36,6 +36,16 @@ type ToolCall struct {
 	// server's responses, its initialize response included. A call past it
 	// fails with kind too_large. Zero sets no bound.
 	MaxResponseBytes int64
+	// Static, set for a static mcp connection, opens the call's access to
+	// its server in place of a token from Source. It fails, and the call
+	// sends nothing, while the connection is not connected. The stored
+	// values are removed from each form that reaches Answer and from the
+	// output.
+	Static func(context.Context) (StaticAccess, error)
+	// MaxFormBytes bounds a static connection's form as JSON, as the
+	// server sent it. A larger one is cancelled without reaching Answer.
+	// Zero sets no bound.
+	MaxFormBytes int
 }
 
 // Run makes the call as an mcp.call step with connection and server makes
@@ -59,6 +69,8 @@ func (t ToolCall) Run(ctx context.Context) (output json.RawMessage, closed <-cha
 		answer:           t.Answer,
 		maxResponseBytes: t.MaxResponseBytes,
 		closed:           done,
+		static:           t.Static,
+		maxForm:          t.MaxFormBytes,
 	}
 	_ = c.Run(ctx)
 	return out.Bytes(), done

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec002_schema_test
@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 func TestValidate(t *testing.T) {
@@ -70,6 +70,21 @@ func TestValidate(t *testing.T) {
 			name:        "unknown root field is forbidden",
 			file:        "unknown_root_field.yaml",
 			stderrParts: []string{`DAG: unknown field "unknown".`},
+		},
+		{
+			name:        "unknown action names the step and the close action",
+			file:        "unknown_action.yaml",
+			stderrParts: []string{`Step "fetch": unknown action "http.reqest". Did you mean "http.request"?`},
+		},
+		{
+			name:        "mistyped required key of with",
+			file:        "mistyped_with_key.yaml",
+			stderrParts: []string{`Step "fetch" with: unknown field "metod". Did you mean "method"?`},
+		},
+		{
+			name:        "unknown dependency suggests the close step",
+			file:        "unknown_dependency.yaml",
+			stderrParts: []string{`step deploy depends on non-existent step biuld. Did you mean "build"?`},
 		},
 		{
 			name:        "duplicate root key is forbidden",

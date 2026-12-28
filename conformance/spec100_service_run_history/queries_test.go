@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec100_service_run_history_test
@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"testing"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
+	api "github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/stretchr/testify/assert"
 )
 

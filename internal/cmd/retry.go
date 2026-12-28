@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -11,21 +11,22 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/humantask"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/humantask"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/proc"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/rerun"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/spf13/cobra"
 )
 
@@ -36,10 +37,15 @@ func Retry() *cobra.Command {
 			Short: "Retry a previously executed DAG-run with the same run ID",
 			Long: `Create a new run for a previously executed DAG-run using the same DAG-run ID.
 
+While the DAG-run is running, --step retries that failed step in the running
+attempt, then the steps that its failure blocked, and leaves other steps alone.
+The command returns once the DAG-run has accepted or refused the retry.
+
 Flags:
   --run-id string (required) Unique identifier of the DAG-run to retry.
   --step string (optional) Retry only the specified step.
-  --downstream (optional) Also retry reachable descendants of --step.
+  --downstream (optional) Also retry reachable descendants of --step. Without
+      it, a run with later steps left aborted does not succeed.
   --bypass-preconditions (optional) Skip step precondition evaluation for retried steps.
   --sub-run-id string (optional) Retry the step in this persisted child DAG-run.
 
@@ -101,7 +107,8 @@ func runRetry(ctx *Context, args []string) error {
 		return fmt.Errorf("DAG-run repository is not available")
 	}
 	dagRunID, _ := ctx.StringParam("run-id")
-	stepName, _ := ctx.StringParam("step")
+	requestedStep, _ := ctx.StringParam("step")
+	stepName := requestedStep
 	includeDownstream, err := ctx.Command.Flags().GetBool("downstream")
 	if err != nil {
 		return fmt.Errorf("failed to get --downstream: %w", err)
@@ -154,7 +161,7 @@ func runRetry(ctx *Context, args []string) error {
 	}
 
 	ref := ir.NewDAGRunRef(name, dagRunID)
-	queueDispatchRetry := queueDispatchRetryRequested()
+	queueDispatchRetry := ctx.launch.queueDispatchRetry
 	attempt, err := findRetryAttempt(ctx, ctx.Persistence.DAGRunRepository, ref, rootRun)
 	if queueDispatchRetry {
 		err = normalizeQueueDispatchRetryLookupError(err)
@@ -209,8 +216,11 @@ func runRetry(ctx *Context, args []string) error {
 		if len(retryPath.Hops) > 0 {
 			stepName = retryPath.RootStep()
 		}
-		if err := humantask.ValidateRetry(status, stepName); err != nil {
-			return err
+		// A resume along a path leaves the human tasks of the run waiting.
+		if !retryPath.ContinuesRuns() {
+			if err := humantask.ValidateRetry(status, stepName); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -222,7 +232,27 @@ func runRetry(ctx *Context, args []string) error {
 	// The queue dispatches a run it holds, and a worker or a parent run retries
 	// what it was given.
 	if !queueDispatchRetry && workerID == "local" && rootRun.Zero() {
-		if err := ctx.DAGRunMgr.CheckServiceRun(ctx, serviceDefinition(ctx, dag), dagRunID); err != nil {
+		if err := ctx.DAGRunMgr.CheckNewRun(ctx, runDefinition(ctx, dag), dagRunID); err != nil {
+			return err
+		}
+		if requestedStep != "" && retryPathValue == "" && status.Status == ir.Running {
+			err := rerun.Submit(ctx, ctx.Persistence.DAGRunRepository, *ctx.runOwner(), rerun.Request{
+				Root:       ref,
+				ChildRunID: subDAGRunID,
+				Step:       requestedStep,
+				Actor:      triggerActor,
+				RerunOptions: dagrun.RerunOptions{
+					IncludeDownstream:   includeDownstream,
+					BypassPreconditions: bypassPreconditions,
+				},
+			})
+			if err == nil {
+				logger.Info(ctx, "The running dag-run accepted the retry", tag.Step(requestedStep), tag.RunID(dagRunID))
+			}
+			if errors.Is(err, rerun.ErrRunEnded) {
+				// Every check above has to hold for what the run ended with.
+				return runRetry(ctx, args)
+			}
 			return err
 		}
 	}
@@ -419,7 +449,7 @@ func backfillMissingRunWorkingDirSnapshot(
 	status *ir.DAGRunStatus,
 	workDirRef dagrun.WorkDirRef,
 ) error {
-	if dag == nil || status == nil || status.WorkingDir != "" {
+	if dag == nil || status == nil || status.WorkingDir != "" || executor.HasDAGFileDependencies(dag) {
 		return nil
 	}
 
@@ -452,23 +482,17 @@ func storedDAGHasNonDefaultWorkingDir(dag *ir.DAG) bool {
 	return filepath.Clean(dag.WorkingDir) != filepath.Clean(filepath.Dir(dag.Location))
 }
 
-// serviceDefinition returns what decides whether the DAG of a run snapshot is a
-// service: its current definition, which the scheduler follows, or the snapshot
-// once the definition is gone.
-func serviceDefinition(ctx *Context, snapshot *ir.DAG) *ir.DAG {
-	current, err := spec.Load(ctx, snapshot.Name, append(ctx.projectLoadOptions(),
-		spec.OnlyMetadata(),
-		spec.WithoutEval(),
-		spec.SkipSchemaValidation(),
-	)...)
+// runDefinition returns what decides whether a new run that follows a run may
+// start, as a disabled DAG or a service: the current definition of the file
+// that run came from, which the scheduler follows, or snapshot, that run's
+// DAG, when the run records no file or the file cannot be read. A run of a
+// local DAG follows that DAG's own document of the file.
+func runDefinition(ctx *Context, snapshot *ir.DAG) *ir.DAG {
+	current, err := spec.LoadRunMetadata(ctx, snapshot, ctx.namespaceLoadOptions()...)
 	if err != nil {
 		return snapshot
 	}
 	return current
-}
-
-func queueDispatchRetryRequested() bool {
-	return os.Getenv(runenv.EnvKeyQueueDispatchRetry) != ""
 }
 
 func ensureQueueDispatchRetryTarget(
@@ -730,14 +754,28 @@ func executeRetry(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts runOp
 }
 
 // withRetryAgent builds the agent of a retry of a DAG run, which writes to the
-// original run's log file, and calls run with it.
+// original run's log file, or to a new one if it has none, and calls run with
+// it.
 func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts runOptions, run func(*agent.Agent, *os.File) error) error {
 	if opts.step != "" {
 		ctx.Context = logger.WithValues(ctx.Context, tag.Step(opts.step))
 	}
 	logger.Debug(ctx, "Executing dag-run retry")
 
-	logFile, err := fileutil.OpenOrCreateFile(status.Log)
+	logPath := status.Log
+	if logPath == "" {
+		// The run failed before it had a log.
+		var err error
+		if logPath, err = ctx.GenLogFileName(dag, status.DAGRunID); err != nil {
+			return fmt.Errorf("failed to initialize log file: %w", err)
+		}
+	}
+	// Intake records the log path of a queued or seeded run without creating
+	// its directory.
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o750); err != nil {
+		return fmt.Errorf("failed to create log directory: %w", err)
+	}
+	logFile, err := fileutil.OpenOrCreateFile(logPath)
 	if err != nil {
 		return fmt.Errorf("failed to open log file: %w", err)
 	}
@@ -755,7 +793,7 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 	}
 
 	dr, err := ctx.dagRepository(dagRepositoryConfig{
-		SearchPaths:           []string{filepath.Dir(dag.Location)},
+		SearchPaths:           dag.ChildDirs(),
 		SkipDirectoryCreation: opts.workerID != "local",
 	})
 	if err != nil {
@@ -764,7 +802,7 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 
 	as := ctx.runtimeStores()
 	triggerType := queue.ExecutionTriggerType(status)
-	extraEnvs, err := opts.prepareTools(ctx, dag)
+	toolEnvs, err := opts.prepareTools(ctx, dag)
 	if err != nil {
 		return err
 	}
@@ -782,7 +820,7 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 			RetryTarget:              status,
 			ParentDAGRun:             status.Parent,
 			ProgressDisplay:          shouldEnableProgress(ctx),
-			ExtraEnvs:                extraEnvs,
+			ToolEnvs:                 toolEnvs,
 			StepRetry:                opts.step,
 			IncludeDownstream:        opts.includeDownstream,
 			BypassPreconditions:      opts.bypassPreconditions,
@@ -791,11 +829,13 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 			AttemptID:                agentAttemptID(opts.attemptID, opts.preparedAttempt),
 			RunStateStore:            runState,
 			StateStore:               ctx.Persistence.StateStore,
+			Conversations:            ctx.Persistence.DAGRunRepository.Conversations(),
 			MaterializationStore:     as.MaterializationStore,
 			NoReuse:                  opts.noReuse,
 			SecretStore:              as.SecretStore,
 			SecretReferenceResolver:  as.SecretResolver,
 			ConnectionChecker:        as.connectionsFor(opts.workerID),
+			IdentitySource:           as.identitySource(opts.workerID, identity.Run{DAG: dag, ID: status.DAGRunID, Root: opts.root}),
 			ProfileStore:             as.ProfileStore,
 			ProfileResolver:          as.ProfileResolver,
 			NodeSelector:             as.Nodes,
@@ -810,8 +850,9 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 			TriggerActor:             opts.triggerActor,
 			DefaultExecMode:          ctx.Config.DefaultExecMode,
 			ArtifactDir:              artifactDir,
-			DAGRunLogDir:             ctx.projectPaths().LogDir,
-			DAGRunArtifactDir:        ctx.projectPaths().ArtifactDir,
+			SkillsDir:                ctx.namespaceSkillsDir(),
+			DAGRunLogDir:             ctx.namespacePaths().LogDir,
+			DAGRunArtifactDir:        ctx.namespacePaths().ArtifactDir,
 		}),
 	)
 

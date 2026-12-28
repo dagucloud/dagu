@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"io"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
 )
 
 // ParamType identifies which field in Params is active

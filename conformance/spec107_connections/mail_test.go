@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec107_connections_test
@@ -6,7 +6,7 @@ package spec107_connections_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 // The connection of a mail account or of smtp is checked when a step or a
@@ -45,7 +45,7 @@ func TestMailAccountCheckedAtUse(t *testing.T) {
 		{
 			name: "Missing",
 			home: func(t *testing.T) (string, []string) {
-				dir, env, _ := newHome(t)
+				dir, env, _ := newHome(t, opsNamespace)
 				return dir, env
 			},
 			want: "connection not found",
@@ -69,7 +69,7 @@ func TestMailAccountCheckedAtUse(t *testing.T) {
 				}
 				home, env := tt.home(t)
 				dagu := harness.NewRunner(t)
-				result := dagu.RunWithEnv(env, "start", file.name)
+				result := dagu.RunWithEnv(env, inOps("start", file.name)...)
 				result.ExpectNonZeroExitCode()
 				dagu.ExpectFileContains("executed.txt", "executed")
 				expectRecorded(t, want, home, dagu.ProjectPath("."))

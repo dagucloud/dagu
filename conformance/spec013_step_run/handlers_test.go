@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec013_step_run_test
@@ -9,7 +9,7 @@ import (
 	"os"
 	"testing"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
+	api "github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

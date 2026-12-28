@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -8,17 +8,18 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
 )
 
 // DAGChangeType identifies the kind of DAG lifecycle event.
@@ -61,6 +62,10 @@ type GetLatestStatusFunc func(ctx context.Context, dag *ir.DAG) (ir.DAGRunStatus
 // IsSuspendedFunc checks whether a DAG is currently suspended.
 type IsSuspendedFunc func(ctx context.Context, dagName string) (bool, error)
 
+// SuspensionSnapshotFunc reads the suspensions once and returns a check that
+// answers as an IsSuspendedFunc would at that read.
+type SuspensionSnapshotFunc func(ctx context.Context) (IsSuspendedFunc, error)
+
 // StopFunc stops a running DAG.
 type StopFunc func(ctx context.Context, dag *ir.DAG) error
 
@@ -73,8 +78,9 @@ type EnqueueFunc func(ctx context.Context, entry DAGEntry, runID string, trigger
 // IsQueuedFunc checks if a DAG has any pending queued items.
 type IsQueuedFunc func(ctx context.Context, dag *ir.DAG) (bool, error)
 
-// HasGlobalQueueFunc reports whether a DAG names a configured queue.
-type HasGlobalQueueFunc func(dag *ir.DAG) bool
+// HasGlobalQueueFunc reports whether a run of a DAG with params is admitted
+// to a configured queue.
+type HasGlobalQueueFunc func(ctx context.Context, dag *ir.DAG, params string) (bool, error)
 
 // RunExistsFunc checks whether a durable dag-run record already exists.
 type RunExistsFunc func(ctx context.Context, dag *ir.DAG, runID string) (bool, error)
@@ -103,6 +109,9 @@ type TickPlannerConfig struct {
 	Events          <-chan DAGChangeEvent
 	ProfileResolver DAGProfileResolver
 
+	// SuspensionSnapshot decides the suspension of every DAG of a tick from
+	// one read. Nil checks each DAG with IsSuspended.
+	SuspensionSnapshot SuspensionSnapshotFunc
 	// QueuesEnabled indicates whether the queue subsystem is active.
 	// When false, catchup buffers are not populated.
 	QueuesEnabled bool
@@ -110,8 +119,8 @@ type TickPlannerConfig struct {
 	Enqueue EnqueueFunc
 	// IsQueued checks if a DAG has any pending queued items.
 	IsQueued IsQueuedFunc
-	// HasGlobalQueue reports a DAG whose queue is configured. Its scheduled
-	// runs wait for queue capacity instead of starting as the schedule fires.
+	// HasGlobalQueue reports a scheduled run whose queue is configured. The
+	// run waits for queue capacity instead of starting as its schedule fires.
 	HasGlobalQueue HasGlobalQueueFunc
 	// RunExists checks whether a durable dag-run record already exists.
 	RunExists RunExistsFunc
@@ -126,6 +135,15 @@ type TickPlannerConfig struct {
 	RecoveryWindow func() time.Duration
 	// Periods records the time no scheduler ran. Nil records none.
 	Periods schedulerstate.PeriodStore
+	// BeforeFlush reports whether Init and Stop may save the state, as each
+	// is about to. Nil allows every save.
+	BeforeFlush func(ctx context.Context) bool
+
+	// scheduledSince is when the planner's DAGs came to be scheduled, such
+	// as when their namespace was created. A planner that finds no saved
+	// last tick replays no slot before it. Zero replays the whole catch-up
+	// window.
+	scheduledSince time.Time
 }
 
 // TickPlanner is the unified scheduling decision module.
@@ -165,7 +183,11 @@ type TickPlanner struct {
 	// firstTick is the minute Init counted the first tick to run, until a
 	// tick is planned, resumed, or advanced (protected by mu).
 	firstTick time.Time
-	flushMu   sync.Mutex
+	// replayFloor is cfg.scheduledSince when Init found no saved last tick,
+	// and zero otherwise; catch-up replays no slot before it (protected by
+	// mu).
+	replayFloor time.Time
+	flushMu     sync.Mutex
 	// saved is the snapshot Flush last wrote. It is never modified.
 	saved atomic.Pointer[schedulerstate.State]
 
@@ -320,15 +342,7 @@ func (tp *TickPlanner) resolveDAGProfile(ctx context.Context, definitionID strin
 		)
 		return "", false
 	}
-	workspaceName, err := dagWorkspaceName(dag)
-	if err != nil {
-		logger.Error(ctx, "Failed to resolve DAG profile",
-			tag.DAG(dag.Name),
-			tag.Error(err),
-		)
-		return "", false
-	}
-	profile, err := tp.cfg.ProfileResolver.ResolveProfile(ctx, definitionID, workspaceName)
+	profile, err := tp.cfg.ProfileResolver.ResolveProfile(ctx, definitionID)
 	if err != nil {
 		logger.Error(ctx, "Failed to resolve DAG profile",
 			tag.DAG(dag.Name),
@@ -437,6 +451,12 @@ func (tp *TickPlanner) Init(ctx context.Context, entries []DAGEntry) error {
 	tp.catchup = catchup
 	tp.catchupDirty = catchupDirty
 	tp.catchupStored = catchupStored
+	// A saved tick is a scheduler's own record of what it ran, so the slots
+	// after it were missed whenever the DAGs came to be scheduled.
+	tp.replayFloor = time.Time{}
+	if state.LastTick.IsZero() {
+		tp.replayFloor = tp.cfg.scheduledSince
+	}
 	tp.mu.Unlock()
 
 	logger.Info(ctx, "Loaded scheduler watermark",
@@ -470,7 +490,9 @@ func (tp *TickPlanner) Init(ctx context.Context, entries []DAGEntry) error {
 	tp.mu.Lock()
 	tp.saveQueues()
 	tp.mu.Unlock()
-	tp.Flush(ctx)
+	if ctx.Err() == nil && (tp.cfg.BeforeFlush == nil || tp.cfg.BeforeFlush(ctx)) {
+		tp.Flush(ctx)
+	}
 	return nil
 }
 
@@ -567,7 +589,7 @@ func (tp *TickPlanner) recordMissedSlot(ctx context.Context, entry DAGEntry, act
 	if !ok {
 		return
 	}
-	suspended, err := isSuspendedDAG(ctx, tp.cfg.IsSuspended, nil, entry.DAG, entry.DefinitionID)
+	suspended, err := isSuspendedDAG(ctx, tp.cfg.IsSuspended, entry.DAG, entry.DefinitionID)
 	if err != nil || suspended {
 		return
 	}
@@ -642,6 +664,16 @@ func (tp *TickPlanner) recordSlot(dagName string, at time.Time, outcome schedule
 	return true
 }
 
+// replayAfter returns the time after which catch-up looks for missed slots:
+// lastTick, or the replay floor when it is later. Outages are still
+// recorded from lastTick alone. Caller must hold tp.mu.
+func (tp *TickPlanner) replayAfter(lastTick time.Time) time.Time {
+	if tp.replayFloor.After(lastTick) {
+		return tp.replayFloor
+	}
+	return lastTick
+}
+
 // includeUnstartedSlot moves replayFrom back to cover a slot that a failed
 // scheduler planned but never started, unless the slot is older than earliest.
 func includeUnstartedSlot(replayFrom time.Time, slot *schedulerstate.ScheduleSlot, earliest time.Time) time.Time {
@@ -671,7 +703,7 @@ func (tp *TickPlanner) initBuffers(ctx context.Context, entries []DAGEntry, acti
 	// called from Init (before Start), we snapshot defensively to avoid
 	// reading the shared DAGs map outside the lock.
 	tp.mu.RLock()
-	lastTick := tp.watermarkState.LastTick
+	lastTick := tp.replayAfter(tp.watermarkState.LastTick)
 	dagWatermarks := make(map[string]schedulerstate.DAGWatermark, len(tp.watermarkState.DAGs))
 	maps.Copy(dagWatermarks, tp.watermarkState.DAGs)
 	savedSlots := maps.Clone(tp.catchup)
@@ -808,6 +840,7 @@ func (tp *TickPlanner) Plan(ctx context.Context, now time.Time) []PlannedRun {
 	tp.entryMu.Lock()
 	defer tp.entryMu.Unlock()
 
+	tickSuspended := tp.tickSuspension(ctx)
 	var candidates []PlannedRun
 
 	for _, snapshot := range snapshots {
@@ -816,16 +849,28 @@ func (tp *TickPlanner) Plan(ctx context.Context, now time.Time) []PlannedRun {
 		if !ok || entry.DAG != snapshot.DAG {
 			continue
 		}
-		// Suspension is keyed by the persisted definition identity.
-		suspended, err := isSuspendedDAG(ctx, tp.cfg.IsSuspended, nil, entry.DAG, entry.DefinitionID)
+		// Suspension is keyed by the persisted definition identity. A
+		// suspension or a pause holds every schedule of the DAG. Stop and
+		// restart runs start with no check of their own, so a DAG with one
+		// due is checked now.
+		isSuspended := tickSuspended
+		if active, ok := activeByDAG[dagName]; ok && anyScheduleDue(now.In(tp.cfg.Location), active.stop, active.restart) {
+			isSuspended = tp.cfg.IsSuspended
+		}
+		suspended, err := isFlagSuspended(ctx, isSuspended, suspendFlagName(nil, entry.DAG, entry.DefinitionID))
 		if err != nil {
 			logger.Error(ctx, "Failed to check DAG suspension; skipping this cycle",
 				tag.DAG(dagName), tag.Error(err))
 			continue
 		}
-		if suspended {
+		if suspended || entry.DAG.Disabled {
 			tp.reconcileNextRun(dagName, nil, now, true)
 			tp.dropSuspendedCatchupState(dagName, entry.DAG, now)
+			// A disabled DAG starts no run, but its stop schedule still
+			// ends a run in progress.
+			if active, ok := activeByDAG[dagName]; ok && !suspended {
+				candidates = append(candidates, tp.dueStops(ctx, entry.DAGEntry, active.stop, now.In(tp.cfg.Location))...)
+			}
 			continue
 		}
 		active, ok := activeByDAG[dagName]
@@ -989,31 +1034,7 @@ func (tp *TickPlanner) Plan(ctx context.Context, now time.Time) []PlannedRun {
 			tp.recordSkippedSlot(ctx, dagName, slot.at, slot.schedule, slot.outcome)
 		}
 
-		// Evaluate stop schedules.
-		for _, schedule := range active.stop {
-			next, due := scheduleDueAt(schedule, evalTime)
-			if !due {
-				continue
-			}
-
-			// Guard: DAG must be running before issuing a stop
-			latestStatus, err := tp.cfg.GetLatestStatus(ctx, entry.DAG)
-			if err != nil {
-				logger.Error(ctx, "Failed to fetch DAG status for stop schedule",
-					tag.DAG(dagName), tag.Error(err))
-				continue
-			}
-			if latestStatus.Status != ir.Running {
-				continue
-			}
-
-			candidates = append(candidates, PlannedRun{
-				DAGEntry:      entry.DAGEntry,
-				ScheduledTime: next,
-				ScheduleType:  ScheduleTypeStop,
-				Schedule:      schedule,
-			})
-		}
+		candidates = append(candidates, tp.dueStops(ctx, entry.DAGEntry, active.stop, evalTime)...)
 
 		// Evaluate restart schedules (no guard -- fires unconditionally).
 		for _, schedule := range active.restart {
@@ -1032,6 +1053,64 @@ func (tp *TickPlanner) Plan(ctx context.Context, now time.Time) []PlannedRun {
 
 	tp.lastPlanResult = candidates
 	return candidates
+}
+
+// tickSuspension returns the check that decides the suspension of the DAGs
+// of one tick: one read of them all, or the check of each DAG when that read
+// fails.
+func (tp *TickPlanner) tickSuspension(ctx context.Context) IsSuspendedFunc {
+	if tp.cfg.SuspensionSnapshot == nil {
+		return tp.cfg.IsSuspended
+	}
+	isSuspended, err := tp.cfg.SuspensionSnapshot(ctx)
+	if err != nil {
+		logger.Warn(ctx, "Failed to read the suspension of all DAGs; checking each DAG", tag.Error(err))
+		return tp.cfg.IsSuspended
+	}
+	return isSuspended
+}
+
+// anyScheduleDue reports whether a schedule of lists is due at evalTime.
+func anyScheduleDue(evalTime time.Time, lists ...[]ir.Schedule) bool {
+	for _, schedules := range lists {
+		for _, schedule := range schedules {
+			if _, due := scheduleDueAt(schedule, evalTime); due {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// dueStops returns a stop run for each schedule in stops that is due at
+// evalTime while the DAG of entry runs.
+func (tp *TickPlanner) dueStops(ctx context.Context, entry DAGEntry, stops []ir.Schedule, evalTime time.Time) []PlannedRun {
+	var runs []PlannedRun
+	for _, schedule := range stops {
+		next, due := scheduleDueAt(schedule, evalTime)
+		if !due {
+			continue
+		}
+
+		// Guard: DAG must be running before issuing a stop
+		latestStatus, err := tp.cfg.GetLatestStatus(ctx, entry.DAG)
+		if err != nil {
+			logger.Error(ctx, "Failed to fetch DAG status for stop schedule",
+				tag.DAG(entry.DAG.Name), tag.Error(err))
+			continue
+		}
+		if latestStatus.Status != ir.Running {
+			continue
+		}
+
+		runs = append(runs, PlannedRun{
+			DAGEntry:      entry,
+			ScheduledTime: next,
+			ScheduleType:  ScheduleTypeStop,
+			Schedule:      schedule,
+		})
+	}
+	return runs
 }
 
 func (tp *TickPlanner) dropInactiveCatchupItems(ctx context.Context, dagName string, buf *ScheduleBuffer, profile string) {
@@ -1559,6 +1638,11 @@ func (tp *TickPlanner) Flush(ctx context.Context) {
 			tp.mu.Unlock()
 		}
 	}
+	// The flusher runs every few seconds; the state is written only once a
+	// watermark or the last tick changed.
+	if reflect.DeepEqual(snapshot, tp.saved.Load()) {
+		return
+	}
 	if err := tp.cfg.StateStore.Save(ctx, snapshot); err != nil {
 		logger.Error(ctx, "Failed to flush watermark state", tag.Error(err))
 		return
@@ -1597,7 +1681,9 @@ func (tp *TickPlanner) Stop(ctx context.Context) {
 		cancel()
 	}
 	tp.wg.Wait()
-	tp.Flush(ctx)
+	if tp.cfg.BeforeFlush == nil || tp.cfg.BeforeFlush(ctx) {
+		tp.Flush(ctx)
+	}
 }
 
 // startFlusher runs the periodic watermark flusher. Blocks until ctx is done.
@@ -1981,7 +2067,7 @@ func (tp *TickPlanner) resume(ctx context.Context, now time.Time) {
 			continue
 		}
 		tp.mu.RLock()
-		from := ComputeReplayFrom(dag.CatchupWindow, lastTick,
+		from := ComputeReplayFrom(dag.CatchupWindow, tp.replayAfter(lastTick),
 			tp.watermarkState.DAGs[name].LastScheduledTime, now)
 		tp.mu.RUnlock()
 		buffer := tp.buffers[name]
@@ -2037,7 +2123,7 @@ func (tp *TickPlanner) recomputeBuffer(ctx context.Context, entry DAGEntry, acti
 	// Snapshot needed values under the lock to avoid reading the shared map
 	// after releasing it (Advance and applyEvent can modify DAGs concurrently).
 	tp.mu.RLock()
-	lastTick := tp.watermarkState.LastTick
+	lastTick := tp.replayAfter(tp.watermarkState.LastTick)
 	var lastScheduledTime time.Time
 	if wm, ok := tp.watermarkState.DAGs[dag.Name]; ok {
 		lastScheduledTime = wm.LastScheduledTime
@@ -2104,11 +2190,11 @@ func (tp *TickPlanner) recomputeBuffer(ctx context.Context, entry DAGEntry, acti
 // queuesRun reports a scheduled run the queue admits rather than one the
 // scheduler starts as its schedule fires, so the queue's capacity paces every
 // run of the DAGs that share it.
-func (tp *TickPlanner) queuesRun(dag *ir.DAG) bool {
-	return tp.cfg.QueuesEnabled &&
-		tp.cfg.Enqueue != nil &&
-		tp.cfg.HasGlobalQueue != nil &&
-		tp.cfg.HasGlobalQueue(dag)
+func (tp *TickPlanner) queuesRun(ctx context.Context, run PlannedRun) (bool, error) {
+	if !tp.cfg.QueuesEnabled || tp.cfg.Enqueue == nil || tp.cfg.HasGlobalQueue == nil {
+		return false, nil
+	}
+	return tp.cfg.HasGlobalQueue(ctx, run.DAG, string(run.Schedule.Params))
 }
 
 // DispatchRun dispatches a PlannedRun using the configured dispatch functions.
@@ -2121,7 +2207,7 @@ func (tp *TickPlanner) DispatchRun(ctx context.Context, run PlannedRun) {
 
 	if run.ScheduleType == ScheduleTypeStart &&
 		isSchedulerManagedTriggerType(run.TriggerType) {
-		suspended, err := isSuspendedDAG(ctx, tp.cfg.IsSuspended, nil, run.DAG, run.DefinitionID)
+		suspended, err := isSuspendedDAG(ctx, tp.cfg.IsSuspended, run.DAG, run.DefinitionID)
 		if err != nil {
 			logger.Error(ctx, "Failed to check DAG suspension; skipping dispatch",
 				tag.DAG(run.DAG.Name), tag.Error(err))
@@ -2229,7 +2315,9 @@ func (tp *TickPlanner) DispatchRun(ctx context.Context, run PlannedRun) {
 					return
 				}
 			}
-		} else if tp.queuesRun(run.DAG) {
+		} else if queued, queueErr := tp.queuesRun(ctx, run); queueErr != nil {
+			err = queueErr
+		} else if queued {
 			err = tp.cfg.Enqueue(ctx, run.DAGEntry, run.RunID, run.TriggerType, run.ScheduledTime, string(run.Schedule.Params))
 		} else {
 			err = tp.cfg.Dispatch(ctx, run.DAGEntry, run.RunID, run.TriggerType, run.ScheduledTime, string(run.Schedule.Params))

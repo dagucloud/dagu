@@ -26,7 +26,7 @@ steps:
     action: state.set
     with:
       scope: custom
-      namespace: first
+      store: first
       key: k
       value: first
 
@@ -35,7 +35,7 @@ steps:
     action: state.set
     with:
       scope: custom
-      namespace: second
+      store: second
       key: k
       value: second
 
@@ -44,7 +44,7 @@ steps:
     action: state.get
     with:
       scope: custom
-      namespace: first
+      store: first
       key: k
 
   - id: get_second
@@ -52,5 +52,5 @@ steps:
     action: state.get
     with:
       scope: custom
-      namespace: second
+      store: second
       key: k

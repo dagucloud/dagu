@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package eventstore
@@ -16,9 +16,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/llm"
 )
 
 const SchemaVersion = 1
@@ -229,6 +229,16 @@ func DAGRunEventID(eventType EventType, dagName, dagRunID, attemptID string) str
 	return "dag_" + stableID(string(eventType), dagName, dagRunID, attemptID)
 }
 
+// dagRunFailedEventID identifies one failure of an attempt. A retry that fails
+// before it starts fails the attempt that it was queued on again, so the ID
+// includes when the run was last queued.
+func dagRunFailedEventID(status *ir.DAGRunStatus) string {
+	if status.QueuedAt == "" {
+		return DAGRunEventID(TypeDAGRunFailed, status.Name, status.DAGRunID, status.AttemptID)
+	}
+	return "dag_" + stableID(string(TypeDAGRunFailed), status.Name, status.DAGRunID, status.AttemptID, status.QueuedAt)
+}
+
 // DAGRunWaitingEventID identifies a waiting occurrence represented by a status snapshot.
 func DAGRunWaitingEventID(status *ir.DAGRunStatus) string {
 	if status == nil {
@@ -237,7 +247,7 @@ func DAGRunWaitingEventID(status *ir.DAGRunStatus) string {
 
 	parts := []string{string(TypeDAGRunWaiting), status.Name, status.DAGRunID, status.AttemptID}
 	for _, node := range status.NodesInRunOrder() {
-		if node == nil || node.Status != ir.NodeWaiting {
+		if node == nil || !node.Status.IsWaiting() {
 			continue
 		}
 
@@ -285,6 +295,9 @@ func NewDAGRunEvent(source Source, eventType EventType, status *ir.DAGRunStatus,
 	source = normalizeSource(source)
 	recordedAt := time.Now().UTC()
 	eventID := DAGRunEventID(eventType, status.Name, status.DAGRunID, status.AttemptID)
+	if eventType == TypeDAGRunFailed {
+		eventID = dagRunFailedEventID(status)
+	}
 	if eventType == TypeDAGRunWaiting {
 		eventID = DAGRunWaitingEventID(status)
 	}
@@ -297,8 +310,8 @@ func NewDAGRunEvent(source Source, eventType EventType, status *ir.DAGRunStatus,
 	}
 	data = cloneData(data)
 	service, _ := data[ServiceDAGDataKey].(bool)
-	includeDependencies := eventType != TypeDAGRunUpdated && status.Status.IsTerminal() && status.Parent.Zero() && !service
-	if snapshot := newDAGRunStatusSnapshot(status, dagRunFileNameFromData(data), includeDependencies); snapshot != nil {
+	final := eventType != TypeDAGRunUpdated && status.Status.IsTerminal() && status.Parent.Zero() && !service
+	if snapshot := newDAGRunStatusSnapshot(status, dagRunFileNameFromData(data), final); snapshot != nil {
 		if data == nil {
 			data = make(map[string]any, 1)
 		}

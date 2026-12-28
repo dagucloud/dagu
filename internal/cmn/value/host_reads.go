@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package value
@@ -56,7 +56,7 @@ func hostReadsFrom(ctx context.Context) *hostReads {
 // lookup looks name up in the process environment as a workflow sees it,
 // and records the variable it finds.
 func (h *hostReads) lookup(name string) (string, bool) {
-	value, ok := lookupProcessEnv(name)
+	value, ok := LookupProcessEnv(name)
 	if ok {
 		h.note(name, value)
 	}

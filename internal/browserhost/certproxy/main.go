@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package certproxy
@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/hostpattern"
+	"github.com/dagucloud/dagu/v3/internal/cmn/hostpattern"
 )
 
 // Main is the cert-proxy command. It reads a Config as JSON from stdin,
@@ -106,12 +106,12 @@ func serve(ctx context.Context, cfg Config, public *x509.CertPool, ready func(Re
 		return fmt.Errorf("create the certificate proxy key: %w", err)
 	}
 	system := cfg.SystemPAC
-	evaluator, err := newPACEvaluator(system, systemPACEnv())
+	evaluator, err := newPACEvaluator(ctx, system, systemPACEnv())
 	if err != nil {
 		// The browser runs the system script inside Dagu's; one that cannot
 		// run would take the certificate hosts down with it.
 		system = ""
-		evaluator, _ = newPACEvaluator(system, systemPACEnv())
+		evaluator, _ = newPACEvaluator(ctx, system, systemPACEnv())
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -145,7 +145,7 @@ func serve(ctx context.Context, cfg Config, public *x509.CertPool, ready func(Re
 		publicRoots: public,
 		verdicts:    newPassVerdicts(),
 		tunnels:     map[net.Conn]struct{}{},
-		guard:       guard,
+		guarding:    guard != nil,
 		carryAll:    manual,
 	}
 	s.forward = newForwarder(s)
@@ -159,8 +159,6 @@ func serve(ctx context.Context, cfg Config, public *x509.CertPool, ready func(Re
 	go func() { serveErr <- httpServer.Serve(listener) }()
 	guardServer := &http.Server{Handler: guardHandler{s}, ReadHeaderTimeout: readHeaderTimeout}
 	if guard != nil {
-		// The guard's listener closes when the guard stops, which ends
-		// only the guard's serving.
 		go func() { _ = guardServer.Serve(guard) }()
 	}
 	ready(Ready{Port: port, SPKI: issuer.spki, PACURL: pacURL, GuardPort: guardPort, Manual: manual})

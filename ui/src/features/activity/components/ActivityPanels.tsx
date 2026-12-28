@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { ArrowRight, CircleAlert, CircleCheck } from 'lucide-react';
@@ -285,7 +285,8 @@ export function NeedsAttention({
                   {item.kind === 'serviceFailing' && (
                     <ServiceDAGFailure dag={item.dag} />
                   )}
-                  {item.kind === 'waiting' && ts('Waiting for input')}
+                  {item.kind === 'waiting' &&
+                    ts(item.run.onHold ? 'On hold' : 'Waiting for input')}
                   {item.kind === 'slow' && (
                     <Ticker intervalMs={1000}>
                       {() => (

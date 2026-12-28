@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package transform_test
@@ -8,10 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
+	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/transform"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -74,6 +75,20 @@ func TestNodeFieldsRoundTrip(t *testing.T) {
 	original.OutputVariables = nil
 	result.OutputVariables = nil
 	assert.Equal(t, original, result)
+}
+
+// The tool progress of a running step is saved for the A2A stream to read,
+// but a node rebuilt for a new attempt starts with none.
+func TestNodeToolProgressIsSavedButNotRestored(t *testing.T) {
+	step := ir.Step{Name: "ask"}
+	tools := []ir.ToolProgress{{ID: "tool-1", Kind: "read", Status: "in_progress"}}
+	state := runtime.NodeState{Status: ir.NodeRunning, ToolProgress: tools}
+
+	status := ir.NewStatusBuilder(&ir.DAG{Name: "test", Steps: []ir.Step{step}}).Create("run-1", ir.Running, 0, time.Now(),
+		transform.WithNodes([]runtime.NodeData{{Step: step, State: state}}))
+
+	assert.Equal(t, tools, status.Nodes[0].ToolProgress)
+	assert.Empty(t, transform.ToNode(status.Nodes[0]).State().ToolProgress)
 }
 
 func TestNodeChatMessagesRoundTrip(t *testing.T) {
@@ -156,4 +171,66 @@ func TestNodeEmptyChatMessages(t *testing.T) {
 
 	result := status.Nodes[0]
 	assert.Nil(t, result.ChatMessages)
+}
+
+// A status record of a chat step leaves out its conversation, which its
+// messages store keeps; its pending message stays.
+func TestNodeChatStepStatus(t *testing.T) {
+	step := ir.Step{Name: "plan", Chat: true}
+	state := runtime.NodeState{
+		Status:       ir.NodeNotStarted,
+		ChatMessages: []ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "Propose a plan."}},
+		Chat:         &ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}},
+	}
+
+	dag := &ir.DAG{Name: "test", Steps: []ir.Step{step}}
+	status := ir.NewStatusBuilder(dag).Create("run-1", ir.Waiting, 0, time.Now(),
+		transform.WithNodes([]runtime.NodeData{{Step: step, State: state}}))
+
+	assert.Nil(t, status.Nodes[0].ChatMessages)
+	assert.Equal(t, "Take plan B.", status.Nodes[0].Chat.PendingMessage().Content)
+}
+
+func TestNodeUnsettledRoundTrip(t *testing.T) {
+	t.Run("WithError", func(t *testing.T) {
+		original := &ir.Node{
+			Step:      ir.Step{Name: "act"},
+			Status:    ir.NodeFailed,
+			Error:     "unconfirmed action",
+			Unsettled: true,
+		}
+
+		runtimeNode := transform.ToNode(original)
+		state := runtimeNode.State()
+		assert.True(t, state.Unsettled)
+		assert.True(t, executor.IsUnsettled(state.Error))
+
+		dag := &ir.DAG{Name: "test", Steps: []ir.Step{original.Step}}
+		status := ir.NewStatusBuilder(dag).Create("run-1", ir.Failed, 0, time.Now(),
+			transform.WithNodes([]runtime.NodeData{{Step: original.Step, State: state}}))
+		require.Len(t, status.Nodes, 1)
+		assert.True(t, status.Nodes[0].Unsettled)
+		assert.True(t, status.HasUnsettledFailure())
+	})
+
+	t.Run("WithoutErrorText", func(t *testing.T) {
+		original := &ir.Node{
+			Step:      ir.Step{Name: "act"},
+			Status:    ir.NodeFailed,
+			Unsettled: true,
+		}
+
+		runtimeNode := transform.ToNode(original)
+		state := runtimeNode.State()
+		assert.True(t, state.Unsettled)
+		assert.Nil(t, state.Error)
+
+		dag := &ir.DAG{Name: "test", Steps: []ir.Step{original.Step}}
+		status := ir.NewStatusBuilder(dag).Create("run-2", ir.Failed, 0, time.Now(),
+			transform.WithNodes([]runtime.NodeData{{Step: original.Step, State: state}}))
+		require.Len(t, status.Nodes, 1)
+		assert.True(t, status.Nodes[0].Unsettled)
+		assert.Empty(t, status.Nodes[0].Error)
+		assert.True(t, status.HasUnsettledFailure())
+	})
 }

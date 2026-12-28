@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -7,15 +7,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
-	"github.com/dagucloud/dagu/v2/internal/dagtest"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v3/internal/dagtest"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
 )
 
 // caseResult is the outcome of one case: invalid when it has errors, failed
@@ -54,6 +55,10 @@ type caseResult struct {
 	// update is what --update did with the case's expect, or nil without
 	// it.
 	update *caseUpdate
+	// coverage is the coverage of a case that ran to its assertions, and
+	// dag is the report path of its DAG file.
+	coverage []stepCoverage
+	dag      string
 }
 
 // Fields of a case failure (Spec 101, JSON Report).
@@ -262,6 +267,9 @@ type testReport struct {
 	// untestedDAGs counts the DAG files that load and that no selected
 	// test file tests.
 	untestedDAGs int
+	// coverage is set to report the coverage gaps, and gaps collects them.
+	coverage bool
+	gaps     coverageGaps
 	// wrote is set once the text report has a line.
 	wrote bool
 }
@@ -309,6 +317,9 @@ func (r *testReport) writeCase(c caseResult) {
 		r.failed++
 	default:
 		r.passed++
+	}
+	if r.coverage {
+		r.gaps.add(c.dag, c.coverage)
 	}
 	if r.json != nil {
 		r.json.Cases = append(r.json.Cases, jsonCaseOf(c))
@@ -406,10 +417,16 @@ func (r *testReport) writeFix(title, fix string) {
 // the cases by outcome, the JSON object, or the JUnit XML document.
 func (r *testReport) writeSummary() error {
 	if r.json != nil {
+		if r.coverage {
+			r.json.Coverage = r.gaps.gaps()
+		}
 		return json.NewEncoder(r.out).Encode(r.json)
 	}
 	if r.junit != nil {
 		return r.junit.write(r.out)
+	}
+	if r.coverage {
+		r.writeCoverage()
 	}
 	if r.wrote {
 		r.printf("\n")
@@ -505,28 +522,31 @@ func notificationList(list []testNotification) string {
 }
 
 // sentNotifications returns the notifications a run would have sent, as
-// the report writes them.
-func sentNotifications(dag *ir.DAG, sent []agent.Notification) []testNotification {
+// the report writes them, with mask applied to each recipient.
+func sentNotifications(dag *ir.DAG, sent []agent.Notification, mask func(string) string) []testNotification {
 	out := make([]testNotification, 0, len(sent))
 	for _, n := range sent {
-		out = append(out, newTestNotification(dag, string(n.Kind), n.Step, n.To))
+		out = append(out, newTestNotification(dag, string(n.Kind), n.Step, n.To, mask))
 	}
 	return out
 }
 
 // expectedNotifications returns the notifications a case expects, as the
-// report writes them.
-func expectedNotifications(dag *ir.DAG, expected []dagtest.Notification) []testNotification {
+// report writes them, with mask applied to each recipient.
+func expectedNotifications(dag *ir.DAG, expected []dagtest.Notification, mask func(string) string) []testNotification {
 	out := make([]testNotification, 0, len(expected))
 	for _, n := range expected {
-		out = append(out, newTestNotification(dag, n.Kind, n.Step, n.To))
+		out = append(out, newTestNotification(dag, n.Kind, n.Step, n.To, mask))
 	}
 	return out
 }
 
 // newTestNotification names the sending step, given by name, by its label.
-func newTestNotification(dag *ir.DAG, kind, step string, to []string) testNotification {
-	n := testNotification{Kind: kind, To: to}
+func newTestNotification(dag *ir.DAG, kind, step string, to []string, mask func(string) string) testNotification {
+	n := testNotification{Kind: kind, To: slices.Clone(to)}
+	for i := range n.To {
+		n.To[i] = mask(n.To[i])
+	}
 	if step != "" {
 		n.Step = stepLabelOf(dag, step)
 	}

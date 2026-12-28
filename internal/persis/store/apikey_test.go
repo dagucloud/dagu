@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store_test
@@ -12,9 +12,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
 )
 
 func newAPIKeyStore(t *testing.T) *store.APIKeyStore {
@@ -108,14 +109,14 @@ func TestAPIKeyUpdate(t *testing.T) {
 
 	key.Description = "updated desc"
 	key.Role = auth.RoleViewer
-	key.ProjectGrants = []auth.ProjectGrant{{ProjectID: "project-a", Role: auth.RoleDeveloper}}
+	key.NamespaceGrants = []auth.NamespaceGrant{{NamespaceID: "namespace-a", Role: auth.RoleDeveloper}}
 	require.NoError(t, s.Update(ctx, key))
 
 	got, err := s.GetByID(ctx, key.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "updated desc", got.Description)
 	assert.Equal(t, auth.RoleViewer, got.Role)
-	assert.Equal(t, key.ProjectGrants, got.ProjectGrants)
+	assert.Equal(t, key.NamespaceGrants, got.NamespaceGrants)
 }
 
 func TestAPIKeyUpdatePreservesCredentialAndLatestUsage(t *testing.T) {
@@ -334,4 +335,113 @@ func TestAPIKeyIndexRebuiltOnStartup(t *testing.T) {
 	got, err := s2.GetByDigest(ctx, "digest-k2")
 	require.NoError(t, err)
 	assert.Equal(t, "id-k2", got.ID)
+}
+
+// A key that another process removed frees its name and digest.
+func TestAPIKeyCreateAfterRemovalElsewhere(t *testing.T) {
+	ctx := context.Background()
+	col := testutil.NewMemoryBackend().Collection("api_keys")
+	s, err := store.NewAPIKeyStore(col)
+	require.NoError(t, err)
+	require.NoError(t, s.Create(ctx, newKey("ci")))
+	other, err := store.NewAPIKeyStore(col)
+	require.NoError(t, err)
+	require.NoError(t, other.Delete(ctx, "id-ci"))
+
+	again := newKey("ci")
+	again.ID = "id-ci-again"
+	require.NoError(t, s.Create(ctx, again))
+	got, err := s.GetByDigest(ctx, again.KeyDigest)
+	require.NoError(t, err)
+	assert.Equal(t, again.ID, got.ID)
+}
+
+// deleteOnGet is a collection whose first read of a record is followed by
+// its deletion by another process.
+type deleteOnGet struct {
+	persis.Collection
+	other *store.APIKeyStore
+	once  sync.Once
+}
+
+func (c *deleteOnGet) Get(ctx context.Context, id string) (*persis.Record, error) {
+	rec, err := c.Collection.Get(ctx, id)
+	c.once.Do(func() { _ = c.other.Delete(ctx, id) })
+	return rec, err
+}
+
+// An update of a key that another process deleted after the update read it
+// does not bring the key back.
+func TestAPIKeyUpdateAfterDeleteElsewhere(t *testing.T) {
+	ctx := context.Background()
+	col := testutil.NewMemoryBackend().Collection("api_keys")
+	other, err := store.NewAPIKeyStore(col)
+	require.NoError(t, err)
+	key := newKey("ci")
+	require.NoError(t, other.Create(ctx, key))
+	s, err := store.NewAPIKeyStore(&deleteOnGet{Collection: col, other: other})
+	require.NoError(t, err)
+
+	key.Description = "renamed"
+	require.ErrorIs(t, s.Update(ctx, key), auth.ErrAPIKeyNotFound)
+	_, err = other.GetByID(ctx, key.ID)
+	require.ErrorIs(t, err, auth.ErrAPIKeyNotFound)
+}
+
+// Recording a use of a key that another process deleted after the record
+// read it does not bring the key back.
+func TestAPIKeyUpdateLastUsedAfterDeleteElsewhere(t *testing.T) {
+	ctx := context.Background()
+	col := testutil.NewMemoryBackend().Collection("api_keys")
+	other, err := store.NewAPIKeyStore(col)
+	require.NoError(t, err)
+	key := newKey("ci")
+	require.NoError(t, other.Create(ctx, key))
+	s, err := store.NewAPIKeyStore(&deleteOnGet{Collection: col, other: other})
+	require.NoError(t, err)
+
+	err = s.UpdateLastUsed(ctx, key.ID)
+	require.ErrorIs(t, err, auth.ErrAPIKeyNotFound)
+	_, err = other.GetByID(ctx, key.ID)
+	require.ErrorIs(t, err, auth.ErrAPIKeyNotFound)
+}
+
+// changeOnGet is a collection whose first read of a record is followed by
+// change, a write by another process.
+type changeOnGet struct {
+	persis.Collection
+	change func(ctx context.Context, id string)
+	once   sync.Once
+}
+
+func (c *changeOnGet) Get(ctx context.Context, id string) (*persis.Record, error) {
+	rec, err := c.Collection.Get(ctx, id)
+	c.once.Do(func() { c.change(ctx, id) })
+	return rec, err
+}
+
+// A digest promotion keeps an expiry that another process set after the
+// promotion read the key.
+func TestAPIKeyPromoteDigestKeepsConcurrentChange(t *testing.T) {
+	ctx := context.Background()
+	col := testutil.NewMemoryBackend().Collection("api_keys")
+	other, err := store.NewAPIKeyStore(col)
+	require.NoError(t, err)
+	key := newKey("legacy")
+	key.KeyDigest = ""
+	require.NoError(t, other.Create(ctx, key))
+	expiresAt := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	s, err := store.NewAPIKeyStore(&changeOnGet{Collection: col, change: func(ctx context.Context, id string) {
+		changed, err := other.GetByID(ctx, id)
+		require.NoError(t, err)
+		changed.ExpiresAt = &expiresAt
+		require.NoError(t, other.Update(ctx, changed))
+	}})
+	require.NoError(t, err)
+
+	require.NoError(t, s.PromoteDigest(ctx, key.ID, "promoted-digest"))
+	got, err := s.GetByDigest(ctx, "promoted-digest")
+	require.NoError(t, err)
+	require.NotNil(t, got.ExpiresAt)
+	assert.True(t, expiresAt.Equal(*got.ExpiresAt))
 }

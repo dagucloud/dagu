@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -14,16 +14,17 @@ import (
 	"testing"
 	"time"
 
-	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	fileproc "github.com/dagucloud/dagu/v2/internal/persis/file/proc"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	openapiv1 "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/sock"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	fileproc "github.com/dagucloud/dagu/v3/internal/persis/file/proc"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -47,34 +48,72 @@ steps:
 	require.Equal(t, ir.TriggerTypeManual, recorder.dispatched[0].TriggerType)
 }
 
+// A start dispatched to a worker carries the skills that the start read from
+// the DAGs directory.
+func TestManualStartDispatchCarriesTheSkills(t *testing.T) {
+	t.Parallel()
+
+	api, _ := setupEditRetryAPI(t, t.TempDir(), "name: plain\nsteps:\n  - run: echo ok\n")
+	dagsDir := t.TempDir()
+	api.config.Paths.DAGsDir = dagsDir
+	folder := filepath.Join(dagsDir, spec.SkillsDirName, "tone")
+	require.NoError(t, os.MkdirAll(folder, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "SKILL.md"), []byte("---\nname: tone\ndescription: Voice\n---\nBe kind.\n"), 0o600))
+	dag, err := spec.LoadYAML(context.Background(), []byte(`name: ask
+worker_selector:
+  pool: gpu
+steps:
+  - action: chat.completion
+    with:
+      provider: local
+      model: m
+      prompt: hi
+      skills: [tone]
+`), spec.WithDAGsDir(dagsDir))
+	require.NoError(t, err)
+	stop := errors.New("stop after dispatch")
+	recorder := &retryCoordinatorRecorder{dispatchErr: stop}
+	api.coordinatorCli = recorder
+
+	_, err = api.startDAGRun(context.Background(), dag, manualStart{dagRunID: "run-1"})
+	require.ErrorIs(t, err, stop)
+	require.Len(t, recorder.dispatched, 1)
+	require.Equal(t, dag.Steps[0].LLM.Skills, recorder.dispatched[0].Skills)
+}
+
+// The deadline that the server set when it read the request is lifted while
+// the handler runs, and the answer gets the whole timeout from the moment
+// the handler returns.
 func TestExecuteDAGSyncWriteDeadlineStartsWithResponse(t *testing.T) {
 	t.Parallel()
 
-	const timeout = 25 * time.Millisecond
+	const timeout = time.Minute
+	w := &writeDeadlineRecorder{ResponseWriter: httptest.NewRecorder(), deadline: time.Now()}
+	var returned time.Time
 	handler := resetSyncWriteDeadline(timeout)(
 		func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
-			time.Sleep(2 * timeout)
+			require.True(t, w.deadline.IsZero(), "the handler runs without a write deadline")
+			returned = time.Now()
 			return nil, nil
 		},
 		"ExecuteDAGSync",
 	)
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, err := handler(r.Context(), w, r, nil); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	server.Config.WriteTimeout = timeout
-	server.Start()
-	t.Cleanup(server.Close)
 
-	resp, err := server.Client().Get(server.URL)
+	_, err := handler(context.Background(), w, httptest.NewRequest(http.MethodPost, "/", nil), nil)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		require.NoError(t, resp.Body.Close())
-	})
-	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+	require.WithinRange(t, w.deadline, returned.Add(timeout), time.Now().Add(timeout))
+}
+
+// writeDeadlineRecorder holds the write deadline that an
+// http.ResponseController sets, in place of a server connection.
+type writeDeadlineRecorder struct {
+	http.ResponseWriter
+	deadline time.Time
+}
+
+func (w *writeDeadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	w.deadline = deadline
+	return nil
 }
 
 func TestWaitForLocalDAGStartReturnsNilWhenStarterProcessStillAlive(t *testing.T) {

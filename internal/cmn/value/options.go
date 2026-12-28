@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package value
@@ -20,10 +20,18 @@ type options struct {
 	// in variable values from being interpreted when the script executes.
 	DeferShellVars bool
 
+	// TrackDeferredReads records a masked read for a variable that
+	// DeferShellVars leaves to the shell.
+	TrackDeferredReads bool
+
 	// QuotedRefStyle selects the escape used to re-quote a resolved "${ref}"
 	// value inside a double-quoted span so embedded quotes stay literal for
 	// the command interpreter that parses the result.
 	QuotedRefStyle quotedRefStyle
+
+	// ResolvedInput marks the input as the result of an earlier evaluation, so
+	// a secret in it is data as an inserted one is.
+	ResolvedInput bool
 
 	// NoExpansion skips all expansion and returns the input unchanged.
 	// Used by executors like template that treat the script body as a
@@ -98,12 +106,6 @@ func withoutSubstitute() option {
 	}
 }
 
-func withoutShellCommandSubstitution() option {
-	return func(opts *options) {
-		opts.SubstituteShellCommand = false
-	}
-}
-
 func withShellCommandSubstitution() option {
 	return func(opts *options) {
 		opts.SubstituteShellCommand = true
@@ -114,6 +116,12 @@ func withShellCommandSubstitution() option {
 func withoutDollarEscape() option {
 	return func(opts *options) {
 		opts.EscapeDollar = false
+	}
+}
+
+func withResolvedInput() option {
+	return func(opts *options) {
+		opts.ResolvedInput = true
 	}
 }
 
@@ -158,5 +166,13 @@ func onlyReplaceVars() option {
 		opts.ExpandEnv = false
 		opts.Substitute = false
 		opts.DeferShellVars = true
+	}
+}
+
+// withDeferredReadTracking makes a masked variable that is left to the shell
+// count as a masked read.
+func withDeferredReadTracking() option {
+	return func(opts *options) {
+		opts.TrackDeferredReads = true
 	}
 }

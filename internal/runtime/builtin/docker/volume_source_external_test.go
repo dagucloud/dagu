@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package docker_test
@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	dockerruntime "github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	dockerruntime "github.com/dagucloud/dagu/v3/internal/runtime/builtin/docker"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/stretchr/testify/require"
 )
@@ -36,6 +36,20 @@ func TestLoadConfigFailsClearlyForMissingHostEnvInVolumeSource(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "container.volumes[0]")
 	require.Contains(t, err.Error(), "DAGU_TEST_MISSING_CODEX_HOME")
+}
+
+// Docker shows the source of a volume, so it must not hold a credential of the
+// Dagu process.
+func TestLoadConfigRefusesCredentialInVolumeSource(t *testing.T) {
+	t.Setenv("DAGU_PEER_TOKEN", "server-credential")
+
+	_, err := dockerruntime.LoadConfig("", ir.Container{
+		Image:   "alpine",
+		Volumes: []string{"./${DAGU_PEER_TOKEN}:/data"},
+	}, nil)
+
+	require.ErrorContains(t, err, "DAGU_PEER_TOKEN")
+	require.NotContains(t, err.Error(), "server-credential")
 }
 
 func TestLoadConfigPreservesExpandedNamedVolume(t *testing.T) {

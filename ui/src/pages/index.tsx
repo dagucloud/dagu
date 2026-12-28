@@ -1,7 +1,8 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { ServiceDAGState } from '@/api/v1/schema';
+import { PageLoading } from '@/components/PageStates';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { RefreshButton } from '@/components/ui/refresh-button';
@@ -14,6 +15,7 @@ import { AppBarContext } from '../contexts/AppBarContext';
 import { useConfig } from '../contexts/ConfigContext';
 import { ActivityLanes } from '../features/activity/components/ActivityLanes';
 import { GettingStartedChecklist } from '../features/activity/components/GettingStartedChecklist';
+import { ConnectAgentDialog } from '../features/mcp-clients/ConnectAgentDialog';
 import {
   ActivityCounts,
   InProgress,
@@ -46,7 +48,6 @@ import { useQuery } from '../hooks/api';
 import { useClock } from '../hooks/useClock';
 import { useSchedulerPause } from '../hooks/useSchedulerPause';
 import dayjs from '../lib/dayjs';
-import { workspaceSelectionQuery } from '../lib/workspace';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -188,10 +189,6 @@ function Dashboard(): React.ReactElement {
   const appBarContext = React.useContext(AppBarContext);
   const config = useConfig();
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
-  const workspaceQuery = React.useMemo(
-    () => workspaceSelectionQuery(appBarContext.workspaceSelection),
-    [appBarContext.workspaceSelection]
-  );
   const tzOffset = config.tzOffsetInSec ?? 0;
   const [activityWindow, setActivityWindow] = React.useState<ActivityWindow>({
     kind: 'live',
@@ -217,13 +214,25 @@ function Dashboard(): React.ReactElement {
     loadMoreError,
     paused,
     resume,
-  } = useDAGRunActivity(activityWindow, workspaceQuery, remoteNode);
+  } = useDAGRunActivity(activityWindow, remoteNode);
   // A service DAG restarts all the time, so the lists leave its runs out
   // and a strip of cards shows it instead.
   const { serviceDAGs, error: serviceDAGsError } = useServiceDAGs();
   // Shares the pause banner's request, so it costs nothing extra.
   const { schedulerRunning } = useSchedulerPause();
   const gettingStarted = useGettingStarted();
+  // The dialog lives apart from the checklist, which goes once its last
+  // step is done, as when the dialog makes a key: the key's one-time setup
+  // stays on screen until the user closes the dialog.
+  const [agentDialog, setAgentDialog] = React.useState<{
+    canUseCloud: boolean;
+  } | null>(null);
+  const connectAgentDialog = agentDialog && (
+    <ConnectAgentDialog
+      canUseCloud={agentDialog.canUseCloud}
+      onClose={() => setAgentDialog(null)}
+    />
+  );
 
   const { filteredActivity, filteredRuns } = React.useMemo(() => {
     const query = filter.trim().toLowerCase();
@@ -300,7 +309,6 @@ function Dashboard(): React.ReactElement {
             query: {
               perPage: DAG_SAMPLE_SIZE,
               remoteNode,
-              ...workspaceQuery,
             },
           },
         }
@@ -345,17 +353,24 @@ function Dashboard(): React.ReactElement {
   let body: React.ReactNode;
   if (unavailable) {
     body = <UnavailableNotice onRetry={() => void refresh()} />;
-  } else if (isLoading || !filteredActivity || !windowRange || !range) {
-    body = (
-      <div
-        role="status"
-        aria-label={ts('Loading...')}
-        className="h-40 animate-pulse rounded-lg bg-muted/50"
-      />
+  } else if (
+    isLoading ||
+    !filteredActivity ||
+    !windowRange ||
+    !range ||
+    gettingStarted.status === 'pending'
+  ) {
+    // The page shows once its runs and the checklist above them are in, so
+    // that the checklist does not push the runs down when it comes in.
+    return (
+      <div className="flex h-full min-h-0 flex-col p-1">
+        <PageLoading />
+        {connectAgentDialog}
+      </div>
     );
-  } else if (isEmpty && gettingStarted.status !== 'hidden') {
+  } else if (isEmpty && gettingStarted.status === 'visible') {
     // The checklist already says what to do first; this only reports the
-    // window, and holds back the empty panels until the checklist settles.
+    // window.
     body = (
       <p className="text-sm text-muted-foreground">
         {live ? (
@@ -527,8 +542,10 @@ function Dashboard(): React.ReactElement {
         <GettingStartedChecklist
           steps={gettingStarted.steps}
           onDismiss={gettingStarted.dismiss}
+          onConnectAgent={(canUseCloud) => setAgentDialog({ canUseCloud })}
         />
       )}
+      {connectAgentDialog}
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative">
           <Search

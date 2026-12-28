@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package writegate
@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 )
 
 const (
@@ -127,6 +127,9 @@ func (s *CommitStore) Note(ctx context.Context, dag, step string, seen ...Commit
 				continue
 			}
 			approved, approvedAt := points[i].Approved, points[i].ApprovedAt
+			if approvedAt == nil {
+				approvedAt = point.ApprovedAt
+			}
 			actions := point.Actions
 			if len(actions) == 0 {
 				actions = points[i].Actions

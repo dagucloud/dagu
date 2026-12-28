@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connect_test
@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -27,11 +28,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 )
 
 const (
@@ -41,6 +44,9 @@ const (
 	revokePath = "/revoke"
 	sessionTTL = 10 * time.Minute
 )
+
+// localCallback is a web app's recorded localhost callback.
+const localCallback = "http://localhost:8080/oauth/callback"
 
 var serverCallback = connect.RedirectOptions{PublicURL: publicURL}
 
@@ -147,9 +153,9 @@ func TestRefreshTokenExpiryFromExchange(t *testing.T) {
 	assert.Equal(t, exchangedAt.Add(time.Minute), status.RefreshTokenExpiresAt)
 }
 
-// A consent names the other connections of its workspace that hold the
+// A consent names the other connections of its namespace that hold the
 // same account through the same client, whichever app record holds it.
-// One in another workspace, of another client, of the same client ID on
+// One in another namespace, of another client, of the same client ID on
 // another server, or of another account is not named. A connection whose
 // token state cannot be read is skipped, since the check only warns.
 func TestConsentNamesDuplicates(t *testing.T) {
@@ -176,7 +182,7 @@ func TestConsentNamesDuplicates(t *testing.T) {
 	respelled := appWith("client", strings.Replace(f.provider.server.URL, "http://", "HTTP://", 1)+"/")
 	var broken *connection.Connection
 	for _, other := range []struct {
-		workspace, name, app, accountID string
+		namespace, name, app, accountID string
 	}{
 		{"ops", "twin", f.conn.App, "sub-1"},
 		{"ops", "copy", sameClient, "sub-1"},
@@ -188,7 +194,7 @@ func TestConsentNamesDuplicates(t *testing.T) {
 		{"dev", "elsewhere", f.conn.App, "sub-1"},
 	} {
 		conn, err := f.store.Create(ctx, &connection.Connection{
-			Workspace: other.workspace,
+			Namespace: other.namespace,
 			Name:      other.name,
 			Provider:  f.conn.Provider,
 			App:       other.app,
@@ -550,6 +556,46 @@ func TestReconnectKeepsTokensUntilConfirm(t *testing.T) {
 	assert.Equal(t, connection.TokenStatusConnected, changes[0].ConnectionTo)
 }
 
+// A reconnect that the user denies, or that nobody confirms before it
+// expires, leaves the connection as it was, with its tokens live.
+func TestUnfinishedReconnectKeepsTokens(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tests := []struct {
+		name string
+		end  func(t *testing.T, f *fixture, auth *connect.Authorization)
+	}{
+		{name: "Denied", end: func(t *testing.T, f *fixture, auth *connect.Authorization) {
+			params := f.provider.consent(t, auth)
+			params.Code, params.Error = "", "access_denied"
+			assert.ErrorIs(t, f.engine.Callback(ctx, params), connect.ErrConsentFailed)
+		}},
+		{name: "Unconfirmed", end: func(t *testing.T, f *fixture, auth *connect.Authorization) {
+			require.NoError(t, f.engine.Callback(ctx, f.provider.consent(t, auth)))
+			f.clock.advance(sessionTTL)
+			assert.ErrorIs(t, f.engine.Confirm(ctx, f.conn, auth.SessionID, starter), connect.ErrSessionEnded)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.connect(t, "sub-1")
+			f.update(t, func(st *connection.TokenState) {
+				st.AccessTokens = map[string]connection.AccessToken{"": {Token: "at-0", ExpiresAt: time.Now().Add(time.Hour)}}
+			})
+			tt.end(t, f, f.start(t, connect.StartOptions{User: starter, Redirect: serverCallback}))
+
+			st := f.state(t)
+			assert.Equal(t, connection.TokenStatusConnected, st.Status)
+			assert.Equal(t, "rt-0", st.RefreshToken)
+			assert.Equal(t, "at-0", st.AccessTokens[""].Token)
+			assert.Equal(t, int64(1), st.Generation)
+			assert.Empty(t, f.changes.list())
+		})
+	}
+}
+
 func TestConsentErrorFailsSession(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -666,6 +712,7 @@ func TestChooseRedirect(t *testing.T) {
 	web := &connection.App{ClientType: connection.ClientTypeWeb}
 	desktop := &connection.App{ClientType: connection.ClientTypeDesktop}
 	loopback := "http://127.0.0.1:53682/callback"
+	recorded := &connection.App{ClientType: connection.ClientTypeWeb, CallbackURI: localCallback}
 	tests := []struct {
 		name    string
 		app     *connection.App
@@ -676,6 +723,13 @@ func TestChooseRedirect(t *testing.T) {
 		{name: "ServerCallback", app: web, opts: connect.RedirectOptions{PublicURL: publicURL + "/"},
 			want: connect.Redirect{Mode: connect.RedirectServerCallback, URI: publicURL + "/oauth/callback"}},
 		{name: "WebWithoutPublicURL", app: web, wantErr: true},
+		// The recorded callback serves a starter at localhost, whatever
+		// origin reached the server, and never replaces a configured URL.
+		{name: "RecordedCallback", app: recorded, opts: connect.RedirectOptions{PublicURL: "http://127.0.0.1:9090", Localhost: true},
+			want: connect.Redirect{Mode: connect.RedirectServerCallback, URI: localCallback}},
+		{name: "RecordedCallbackBehindPublicURL", app: recorded, opts: connect.RedirectOptions{PublicURL: publicURL},
+			want: connect.Redirect{Mode: connect.RedirectServerCallback, URI: publicURL + "/oauth/callback"}},
+		{name: "RecordedCallbackForRemoteStarter", app: recorded, wantErr: true},
 		{name: "Loopback", app: desktop, opts: connect.RedirectOptions{PublicURL: publicURL, LoopbackURI: loopback},
 			want: connect.Redirect{Mode: connect.RedirectLoopback, URI: loopback}},
 		{name: "Paste", app: desktop, opts: connect.RedirectOptions{PublicURL: publicURL},
@@ -711,6 +765,57 @@ func TestStartRefusesUnavailableRedirect(t *testing.T) {
 	assert.Nil(t, f.state(t).Session)
 }
 
+// A session of an app with a recorded callback, started at localhost,
+// redirects there, and starts only once the server listens there. The
+// listening ends with the wait for consent: at a callback with a valid
+// state, a cancel, a replacing start, or a remove. A failed listen starts
+// no session and keeps the earlier one.
+func TestRecordedCallbackListens(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	callbacks := &fakeCallbacks{}
+	f.engine.ServeCallbacks(callbacks)
+	_, err := f.store.UpdateApp(ctx, f.conn.App, func(app *connection.App) error {
+		app.CallbackURI = localCallback
+		return nil
+	})
+	require.NoError(t, err)
+	local := connect.StartOptions{User: starter, Redirect: connect.RedirectOptions{PublicURL: "http://127.0.0.1:9090", Localhost: true}}
+
+	// A configured public URL keeps its own callback, and a starter at the
+	// callback's own origin reaches the server there.
+	f.start(t, connect.StartOptions{User: starter, Redirect: serverCallback})
+	assert.Empty(t, callbacks.waiting())
+	f.start(t, connect.StartOptions{User: starter, Redirect: connect.RedirectOptions{PublicURL: "http://localhost:8080", Localhost: true}})
+	assert.Empty(t, callbacks.waiting())
+
+	first := f.start(t, local)
+	assert.Equal(t, connect.Redirect{Mode: connect.RedirectServerCallback, URI: localCallback}, first.Redirect)
+	assert.Equal(t, map[string]string{first.SessionID: localCallback}, callbacks.waiting())
+	second := f.start(t, local)
+	assert.Equal(t, map[string]string{second.SessionID: localCallback}, callbacks.waiting())
+	forged := connect.CallbackParams{State: "forged", Code: "code"}
+	assert.ErrorIs(t, f.engine.Callback(ctx, forged), connect.ErrCallbackRefused)
+	assert.Equal(t, map[string]string{second.SessionID: localCallback}, callbacks.waiting())
+	require.NoError(t, f.engine.Callback(ctx, f.provider.consent(t, second)))
+	assert.Empty(t, callbacks.waiting())
+
+	third := f.start(t, local)
+	require.NoError(t, f.engine.Cancel(ctx, f.conn, third.SessionID))
+	assert.Empty(t, callbacks.waiting())
+
+	kept := f.start(t, local)
+	callbacks.fail(errors.New("address already in use"))
+	_, err = f.engine.Start(ctx, f.conn, local)
+	assert.ErrorIs(t, err, connect.ErrRedirectUnavailable)
+	assert.ErrorContains(t, err, localCallback)
+	assert.Equal(t, kept.SessionID, f.state(t).Session.ID)
+	assert.Equal(t, map[string]string{kept.SessionID: localCallback}, callbacks.waiting())
+	require.NoError(t, f.engine.Remove(ctx, f.conn))
+	assert.Empty(t, callbacks.waiting())
+}
+
 type fixture struct {
 	dataDir  string
 	stores   *file.ServerStores
@@ -729,6 +834,11 @@ func newFixture(t *testing.T, opts ...func(*connect.Config)) *fixture {
 	t.Helper()
 	ctx := context.Background()
 	dataDir := t.TempDir()
+	// The namespaces that hold the tests' connections.
+	for _, name := range []string{"ops", "dev"} {
+		_, err := namespaceregistry.New(dataDir).Create(ctx, namespace.CreateInput{Name: name})
+		require.NoError(t, err)
+	}
 	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}})
 	s, err := stores.ConnectionStore()
 	require.NoError(t, err)
@@ -758,7 +868,7 @@ func newFixture(t *testing.T, opts ...func(*connect.Config)) *fixture {
 	})
 	require.NoError(t, err)
 	f.conn, err = s.Create(ctx, &connection.Connection{
-		Workspace: "ops",
+		Namespace: "ops",
 		Name:      "work",
 		Provider:  connection.ProviderOAuth2,
 		App:       app.ID,
@@ -1024,7 +1134,7 @@ func (p *fakeProvider) Endpoint(*connection.App) (oauth2.Endpoint, error) {
 	return oauth2.Endpoint{AuthURL: authURL, TokenURL: p.server.URL, AuthStyle: oauth2.AuthStyleInParams}, nil
 }
 
-func (p *fakeProvider) AuthorizationParams(*connection.Connection) []oauth2.AuthCodeOption {
+func (p *fakeProvider) AuthorizationParams(*connection.App, *connection.Connection) []oauth2.AuthCodeOption {
 	return []oauth2.AuthCodeOption{oauth2.SetAuthURLParam("prompt", "consent")}
 }
 
@@ -1089,11 +1199,41 @@ func (p *fakeProvider) Probe(ctx context.Context, _ *connection.App, conn *conne
 type failingStore struct {
 	connection.Store
 
-	mu  sync.Mutex
-	err error
+	mu      sync.Mutex
+	err     error
+	readErr error
 	// onDelete runs before each Delete. An error it returns fails the
 	// Delete without calling the store.
 	onDelete func() error
+	// onUpdate, when set, runs before each Update, as onDelete does.
+	onUpdate func() error
+}
+
+func (s *failingStore) Update(ctx context.Context, key connection.Key, fn func(*connection.Connection) error) (*connection.Connection, error) {
+	if s.onUpdate != nil {
+		if err := s.onUpdate(); err != nil {
+			return nil, err
+		}
+	}
+	return s.Store.Update(ctx, key, fn)
+}
+
+// failReads makes the next TokenState fail with err.
+func (s *failingStore) failReads(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.readErr = err
+}
+
+func (s *failingStore) TokenState(ctx context.Context, conn *connection.Connection) (*connection.TokenState, error) {
+	s.mu.Lock()
+	err := s.readErr
+	s.readErr = nil
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return s.Store.TokenState(ctx, conn)
 }
 
 func (s *failingStore) fail(err error) {
@@ -1127,6 +1267,46 @@ func (c *clock) advance(d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.now = c.now.Add(d)
+}
+
+// fakeCallbacks records the sessions that wait at a recorded callback, or
+// fails each Serve with err.
+type fakeCallbacks struct {
+	mu       sync.Mutex
+	err      error
+	sessions map[string]string
+}
+
+func (c *fakeCallbacks) Serve(uri, session string, _ time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return c.err
+	}
+	if c.sessions == nil {
+		c.sessions = make(map[string]string)
+	}
+	c.sessions[session] = uri
+	return nil
+}
+
+func (c *fakeCallbacks) Release(session string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.sessions, session)
+}
+
+func (c *fakeCallbacks) fail(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.err = err
+}
+
+// waiting returns the URI of each session that waits, by session ID.
+func (c *fakeCallbacks) waiting() map[string]string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return maps.Clone(c.sessions)
 }
 
 type revocations struct {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dag
@@ -13,9 +13,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 // ErrExternalSymlinkDisabled indicates that a DAG file symlink needs the discovery opt-in.
@@ -129,7 +129,7 @@ func discover(root string, opts DiscoveryOptions, match func(name string) bool) 
 				return nil
 			}
 			// The walk has already skipped the skip roots above the entry.
-			if targetInSkipRoot(skipRoots, realRoot, resolved) {
+			if discoveryTargetSkipped(skipRoots, realRoot, resolved) {
 				return nil
 			}
 			appendResolvedFile(&result, relPath, resolved)
@@ -256,6 +256,31 @@ func targetInSkipRoot(roots []skipRoot, realRoot string, resolved ResolvedFile) 
 	return resolved.Symlink && underSkipRoot(roots, realRoot, resolved.ResolvedPath)
 }
 
+// discoveryTargetSkipped reports whether discovery leaves out a file symlink
+// because its target lies in a skip root. A target outside root lies in no
+// directory below it, but can lie in a skip root elsewhere, such as the
+// publishing directory.
+func discoveryTargetSkipped(roots []skipRoot, realRoot string, resolved ResolvedFile) bool {
+	return targetInSkipRoot(roots, realRoot, resolved) ||
+		resolved.Symlink && resolved.ExternalSymlink && underAnySkipRoot(roots, resolved.ResolvedPath)
+}
+
+// underAnySkipRoot reports whether path lies in one of roots, wherever they
+// are.
+func underAnySkipRoot(roots []skipRoot, path string) bool {
+	if len(roots) == 0 {
+		return false
+	}
+	for current := filepath.Dir(path); ; current = filepath.Dir(current) {
+		if sameAsSkipRoot(roots, current) {
+			return true
+		}
+		if filepath.Dir(current) == current {
+			return false
+		}
+	}
+}
+
 // underSkipRoot reports whether path lies in one of roots below dir. Every
 // ancestor is compared by identity, since a path given to a lookup may spell
 // a root's name otherwise, such as by a Windows short name.
@@ -338,7 +363,7 @@ func scanRoot(root string, opts DiscoveryOptions, match func(name string) bool) 
 			continue
 		}
 		// An entry of root lies below no skip root; only its target can.
-		if targetInSkipRoot(skipRoots, realRoot, resolved) {
+		if discoveryTargetSkipped(skipRoots, realRoot, resolved) {
 			continue
 		}
 		appendResolvedFile(&result, filepath.ToSlash(entry.Name()), resolved)
@@ -523,7 +548,7 @@ type skippedSymlinkError struct {
 func (e *skippedSymlinkError) Error() string {
 	hint := "enable dag_discovery.symlinks to load it"
 	if e.confined {
-		hint = "a project never follows a symbolic link out of its DAG directory"
+		hint = "a namespace never follows a symbolic link out of its DAG directory"
 	}
 	return fmt.Sprintf("%s: DAG file symlink resolves outside the configured DAG directory; %s: %s",
 		e.relPath, hint, ErrExternalSymlinkDisabled)

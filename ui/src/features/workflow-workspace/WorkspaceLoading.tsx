@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useLocation } from 'react-router-dom';
@@ -48,6 +48,7 @@ function panelsAtLoad(
   const restorable =
     url.ndv === null &&
     url.step === null &&
+    url.focus === null &&
     url.panel === null &&
     url.dock === null &&
     url.def === null &&

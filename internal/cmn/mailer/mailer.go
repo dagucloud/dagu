@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mailer
@@ -29,8 +29,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
 	"golang.org/x/oauth2"
 )
 
@@ -221,13 +221,17 @@ func (m *Client) send(ctx context.Context, msg Message, useAuth bool) error {
 		if err := m.prepareSession(ctx, c); err != nil {
 			return err
 		}
+	} else if m.security == SecurityStartTLS {
+		if err := m.negotiateStartTLS(c); err != nil {
+			return err
+		}
 	}
 
-	if err := c.Mail(safeFrom); err != nil {
+	if err := c.Mail(envelopeAddress(safeFrom)); err != nil {
 		return fmt.Errorf("MAIL FROM failed: %w", err)
 	}
 	for _, recipient := range recipients {
-		if err := c.Rcpt(recipient); err != nil {
+		if err := c.Rcpt(envelopeAddress(recipient)); err != nil {
 			return fmt.Errorf("RCPT TO failed: %w", err)
 		}
 	}
@@ -280,6 +284,18 @@ func sanitizeHeaderField(value string) string {
 
 // prepareSession negotiates STARTTLS and authenticates authenticated sessions.
 func (m *Client) prepareSession(ctx context.Context, c *smtp.Client) error {
+	if err := m.negotiateStartTLS(c); err != nil {
+		return err
+	}
+	if err := m.authenticate(ctx, c); err != nil {
+		return fmt.Errorf("authentication failed: %w", err)
+	}
+	return nil
+}
+
+// negotiateStartTLS greets the server and upgrades the connection with
+// STARTTLS as the security mode requires.
+func (m *Client) negotiateStartTLS(c *smtp.Client) error {
 	if err := c.Hello("localhost"); err != nil {
 		return fmt.Errorf("HELO failed: %w", err)
 	}
@@ -299,10 +315,6 @@ func (m *Client) prepareSession(ctx context.Context, c *smtp.Client) error {
 			return errors.New("SMTP OAuth requires STARTTLS")
 		}
 	}
-
-	if err := m.authenticate(ctx, c); err != nil {
-		return fmt.Errorf("authentication failed: %w", err)
-	}
 	return nil
 }
 
@@ -319,15 +331,16 @@ func (m *Client) tlsConfig() (*tls.Config, error) {
 	return cfg, nil
 }
 
-// authenticate tries LOGIN auth first, then falls back to PLAIN auth.
-// LOGIN auth is more commonly supported for "basic authentication" scenarios.
+// authenticate signs in with LOGIN auth, or with PLAIN auth when the server
+// offers PLAIN but not LOGIN.
 func (m *Client) authenticate(ctx context.Context, c *smtp.Client) error {
 	if m.token != nil {
 		return m.authenticateOAuth(ctx, c)
 	}
 
 	// Check if server advertises AUTH extension
-	if ok, _ := c.Extension("AUTH"); !ok {
+	ok, mechanisms := c.Extension("AUTH")
+	if !ok {
 		// Server doesn't advertise AUTH - this is unusual for servers requiring auth
 		// but we'll let the mail commands fail naturally if auth was actually required
 		logger.Debug(ctx, "SMTP server does not advertise AUTH extension",
@@ -335,32 +348,31 @@ func (m *Client) authenticate(ctx context.Context, c *smtp.Client) error {
 		return nil
 	}
 
-	// Try LOGIN auth first (more widely supported for "basic auth")
-	loginAuth := &loginAuth{
-		username: m.username,
-		password: m.password,
-	}
-	loginErr := c.Auth(loginAuth)
-	if loginErr == nil {
+	// smtp.Client ends the session when an authentication fails, so the
+	// mechanism is chosen up front instead of by trying one after the other.
+	if !advertisesMechanism(mechanisms, "LOGIN") && advertisesMechanism(mechanisms, "PLAIN") {
+		if err := c.Auth(smtp.PlainAuth("", m.username, m.password, m.host)); err != nil {
+			return fmt.Errorf("PLAIN auth failed: %w", err)
+		}
 		return nil
 	}
-
-	// Fall back to PLAIN auth if LOGIN fails
-	plainAuth := smtp.PlainAuth("", m.username, m.password, m.host)
-	plainErr := c.Auth(plainAuth)
-	if plainErr == nil {
-		return nil
+	if err := c.Auth(&loginAuth{username: m.username, password: m.password}); err != nil {
+		return fmt.Errorf("LOGIN auth failed: %w", err)
 	}
+	return nil
+}
 
-	// Both failed - return a combined error message
-	return fmt.Errorf("LOGIN auth failed: %v; PLAIN auth failed: %v", loginErr, plainErr)
+// advertisesMechanism reports whether mechanisms, the parameters of the
+// server's AUTH extension, lists name.
+func advertisesMechanism(mechanisms, name string) bool {
+	return slices.ContainsFunc(strings.Fields(mechanisms), func(mechanism string) bool {
+		return strings.EqualFold(mechanism, name)
+	})
 }
 
 func (m *Client) authenticateOAuth(ctx context.Context, c *smtp.Client) error {
 	ok, mechanisms := c.Extension("AUTH")
-	if !ok || !slices.ContainsFunc(strings.Fields(mechanisms), func(mechanism string) bool {
-		return strings.EqualFold(mechanism, "XOAUTH2")
-	}) {
+	if !ok || !advertisesMechanism(mechanisms, "XOAUTH2") {
 		return errors.New("SMTP server does not advertise AUTH XOAUTH2 after STARTTLS")
 	}
 	token, err := m.token(ctx)
@@ -423,18 +435,60 @@ func (*Client) composeHeader(
 	cc = sanitizeAddresses(cc)
 	from = sanitizeHeaderField(from)
 	subject = sanitizeHeaderField(subject)
-	header := "To: " + strings.Join(to, ",") + "\r\n"
+	header := "To: " + addressListHeader(to) + "\r\n"
 	if len(cc) > 0 {
-		header += "Cc: " + strings.Join(cc, ",") + "\r\n"
+		header += "Cc: " + addressListHeader(cc) + "\r\n"
 	}
 	return header +
-		"From: " + from + "\r\n" +
-		"Subject: " + subject + "\r\n" +
+		"From: " + encodeAddressHeader(from) + "\r\n" +
+		"Subject: " + mime.QEncoding.Encode("utf-8", subject) + "\r\n" +
 		"Date: " + time.Now().Format(time.RFC1123Z) + "\r\n" +
 		"Message-ID: " + newMessageID(from) + "\r\n" +
 		thread +
 		"MIME-Version: 1.0\r\n" +
 		"Content-Type: " + contentType + "\r\n"
+}
+
+// envelopeAddress returns the mailbox of addr for SMTP MAIL FROM and RCPT TO,
+// without the display name and angle brackets. A local part that needs quotes
+// keeps them.
+func envelopeAddress(addr string) string {
+	parsed, err := mail.ParseAddress(addr)
+	if err != nil {
+		return addr
+	}
+	mailbox := (&mail.Address{Address: parsed.Address}).String()
+	return strings.TrimSuffix(strings.TrimPrefix(mailbox, "<"), ">")
+}
+
+// addressListHeader returns addresses as a To or Cc field body. Each address
+// is on its own folded line, so encoded display names keep every line within
+// the RFC 5322 length limit.
+func addressListHeader(addresses []string) string {
+	encoded := make([]string, len(addresses))
+	for i, addr := range addresses {
+		encoded[i] = encodeAddressHeader(addr)
+	}
+	return strings.Join(encoded, ",\r\n ")
+}
+
+func encodeAddressHeader(value string) string {
+	if !hasNonASCII(value) {
+		return value
+	}
+	if parsed, err := mail.ParseAddress(value); err == nil {
+		return parsed.String()
+	}
+	return mime.QEncoding.Encode("utf-8", value)
+}
+
+func hasNonASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Client) composeMail(

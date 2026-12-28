@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime
@@ -9,12 +9,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // connectionTokenLabel keys a step's connection token among the values its
@@ -35,6 +37,19 @@ func stepConnection(ctx context.Context, step ir.Step) string {
 	return name(dag, step)
 }
 
+// usesModelConnection reports whether step, of the DAG that ctx runs, is a
+// harness.run step whose CLI uses a model connection, its own or, under
+// ai.require_connections, llm.connection, and so gets a relay secret while
+// it runs (Spec 093 "Adapters").
+func usesModelConnection(ctx context.Context, step ir.Step) bool {
+	var defs ir.HarnessDefinitions
+	var llm *ir.LLMConfig
+	if rCtx, ok := LookupDAGContext(ctx); ok && rCtx.DAG != nil {
+		defs, llm = rCtx.DAG.Harnesses, rCtx.DAG.LLM
+	}
+	return len(agentcli.ModelConnections(step, defs, llm, config.GetConfig(ctx).AI.RequireConnections)) > 0
+}
+
 // withConnectionToken gets the token of the connection that step uses
 // before the step's output is set up, so that its logs and outputs mask the
 // token from the start (Spec 107 §Masking). The run's connections keep the
@@ -48,6 +63,12 @@ func withConnectionToken(ctx context.Context, step ir.Step) context.Context {
 	}
 	conn, err := rCtx.Connections.Connection(ctx, name)
 	if err != nil {
+		return ctx
+	}
+	// A step fails before it sends the token of a connection it refuses,
+	// so getting one would only cost a refresh or a coordinator request.
+	accepts := registry.ExecutorCapabilitiesFor(step.ExecutorConfig.Type).AcceptsConnection
+	if accepts != nil && !accepts(conn.Provider) {
 		return ctx
 	}
 	// A step's token is for the connection's only resource.

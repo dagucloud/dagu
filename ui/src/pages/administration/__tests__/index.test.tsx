@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
@@ -58,8 +58,18 @@ describe('AdministrationPage', () => {
     ).toBeVisible();
     expect(screen.getByText('Open a server-side shell.')).toBeVisible();
     expect(
-      screen.getByText('License, Dagu Console connection, and monitoring.')
+      screen.getByText(
+        'License, Dagu Cloud connection, monitoring, and remote MCP.'
+      )
     ).toBeVisible();
     expect(setTitle).toHaveBeenCalledWith('Administration');
+  });
+
+  it('links the namespaces page', () => {
+    renderPage();
+    expect(screen.getByRole('link', { name: /^namespaces/i })).toHaveAttribute(
+      'href',
+      '/namespaces'
+    );
   });
 });

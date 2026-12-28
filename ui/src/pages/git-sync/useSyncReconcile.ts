@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useClient } from '@/hooks/api';
@@ -85,7 +85,7 @@ export function useSyncReconcile({
         showError(response.error.message || 'Move failed');
         return false;
       }
-      showToast(`Moved ${itemId} to ${newItemId}`);
+      showToast(response.data?.message || `Moved ${itemId} to ${newItemId}`);
       onSuccess();
       return true;
     } catch (err) {

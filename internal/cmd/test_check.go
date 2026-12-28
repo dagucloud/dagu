@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -12,13 +12,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
-	"github.com/dagucloud/dagu/v2/internal/dagtest"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/dagtest"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/runtime/stepmock"
 )
 
 // notStartedToken is the status of a step or handler that never started.
@@ -52,8 +52,8 @@ func (c *testCase) check(expect dagtest.Expect, status *ir.DAGRunStatus) []caseF
 	if expect.Notifications != nil && !pairNotifications(expect.Notifications, c.notifications) {
 		failures = append(failures, caseFailure{
 			field:    failureNotifications,
-			expected: expectedNotifications(c.dag, expect.Notifications),
-			actual:   sentNotifications(c.dag, c.notifications),
+			expected: expectedNotifications(c.dag, expect.Notifications, c.maskSecrets),
+			actual:   sentNotifications(c.dag, c.notifications, c.maskSecrets),
 		})
 	}
 	return failures
@@ -147,7 +147,7 @@ func (c *testCase) checkStep(s dagtest.StepExpect, status *ir.DAGRunStatus) []ca
 		failures = append(failures, caseFailure{step: s.Key, field: failureAttempts, expected: *s.Attempts, actual: actual})
 	}
 	published := publishedOutputs(node)
-	masker := masking.NewValueMasker(c.host.values)
+	masker := c.valueMasker(nil)
 	mask := func(v any) json.RawMessage { return c.host.mask(masker, v) }
 	for _, o := range s.Outputs {
 		if failure, ok := checkOutput(s.Key, o, published, mask); !ok {
@@ -180,9 +180,8 @@ func (c *testCase) lastCall(s dagtest.StepExpect, node *ir.Node) (stepmock.Call,
 // checkCall returns the failed parts of a called_with assertion: run, its
 // text, contains, then matches; with inputs in the order listed; then env
 // in the order listed. A step with no execution fails it once. Both values
-// of a failure are compact JSON with the call's secrets and the host values
-// masked, and a failure has no actual value for an input or variable the
-// call lacks.
+// of a failure are compact JSON with the secrets and the host values masked,
+// and a failure has no actual value for an input or variable the call lacks.
 func (c *testCase) checkCall(s dagtest.StepExpect, node *ir.Node) []caseFailure {
 	expect := s.CalledWith
 	if expect == nil {
@@ -192,7 +191,7 @@ func (c *testCase) checkCall(s dagtest.StepExpect, node *ir.Node) []caseFailure 
 	if !ok {
 		return []caseFailure{{step: s.Key, field: failureCall}}
 	}
-	masker := masking.NewValueMasker(append(slices.Clone(call.Secrets), c.host.values...))
+	masker := c.valueMasker(call.Secrets)
 	var failures []caseFailure
 	// fail adds a failed part. A part the call lacks has no actual value.
 	fail := func(field string, expected, actual any, present bool) {
@@ -226,6 +225,17 @@ func (c *testCase) checkCall(s dagtest.StepExpect, node *ir.Node) []caseFailure 
 		}
 	}
 	return failures
+}
+
+// maskSecrets returns text with the values of the case's secrets masked.
+func (c *testCase) maskSecrets(text string) string {
+	return masking.NewValueMasker(c.secrets).MaskString(text)
+}
+
+// valueMasker masks the values of the case's secrets, the secrets that a step
+// got, and the host values.
+func (c *testCase) valueMasker(stepSecrets []string) *masking.Masker {
+	return masking.NewValueMasker(slices.Concat(c.secrets, stepSecrets, c.host.values))
 }
 
 // maskedJSON returns v as compact JSON with masker's values masked. Masked
@@ -499,10 +509,10 @@ func (c *testCase) checkStream(key, stream string, expect *dagtest.StreamExpect,
 	ran := path != ""
 	var failures []caseFailure
 	if expect.Contains != nil && (!ran || !strings.Contains(text, *expect.Contains)) {
-		failures = append(failures, caseFailure{step: key, field: stream + failureContains, expected: *expect.Contains})
+		failures = append(failures, caseFailure{step: key, field: stream + failureContains, expected: c.maskSecrets(*expect.Contains)})
 	}
 	if expect.Matches != nil && (!ran || !expect.Matches.MatchString(text)) {
-		failures = append(failures, caseFailure{step: key, field: stream + failureMatches, expected: expect.Matches.String()})
+		failures = append(failures, caseFailure{step: key, field: stream + failureMatches, expected: c.maskSecrets(expect.Matches.String())})
 	}
 	return failures
 }

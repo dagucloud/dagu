@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package upgrade
@@ -20,6 +20,17 @@ type UpgradeCheckCache struct {
 	LatestVersion   string    `json:"latestVersion"`
 	CurrentVersion  string    `json:"currentVersion"`
 	UpdateAvailable bool      `json:"updateAvailable"`
+}
+
+// MajorUpgrade reports whether the latest version has a later major version
+// than the current one.
+func (c *UpgradeCheckCache) MajorUpgrade() bool {
+	current, err := ParseVersion(c.CurrentVersion)
+	if err != nil {
+		return false
+	}
+	latest, err := ParseVersion(c.LatestVersion)
+	return err == nil && latest.Major() > current.Major()
 }
 
 // IsCacheValid checks if the cache is still valid (not expired).

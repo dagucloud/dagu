@@ -1,97 +1,96 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import {
+  BookOpen,
+  CalendarDays,
+  FileCode2,
+  Library,
+  Network,
+  Paperclip,
+  Share2,
+  type LucideIcon,
+} from 'lucide-react';
 import { SyncItemKind } from '@/api/v1/schema';
 
-export type SyncKind = 'dag' | 'calendar' | 'doc' | 'doc-asset' | 'file';
+export type SyncKind =
+  | 'dag'
+  | 'calendar'
+  | 'a2a-publishing'
+  | 'doc'
+  | 'doc-asset'
+  | 'skill'
+  | 'file';
 
 export const syncKindFilters: SyncKind[] = [
   'dag',
   'calendar',
+  'a2a-publishing',
   'doc',
   'doc-asset',
+  'skill',
   'file',
 ];
 
+/** The name of one item of each kind, and of the kind's items. */
 export const syncKindLabels: Record<
   SyncKind,
-  {
-    singular: string;
-    plural: string;
-    selectionSingular: string;
-    selectionPlural: string;
-    badge: string;
-  }
+  { singular: string; plural: string }
 > = {
-  dag: {
-    singular: 'DAG',
-    plural: 'DAGs',
-    selectionSingular: 'DAG',
-    selectionPlural: 'DAGs',
-    badge: 'dag',
+  dag: { singular: 'DAG', plural: 'DAGs' },
+  calendar: { singular: 'Calendar', plural: 'Calendars' },
+  'a2a-publishing': {
+    singular: 'A2A publishing file',
+    plural: 'A2A publishing files',
   },
-  calendar: {
-    singular: 'calendar',
-    plural: 'Calendars',
-    selectionSingular: 'calendar',
-    selectionPlural: 'calendars',
-    badge: 'calendar',
-  },
-  doc: {
-    singular: 'Wiki page',
-    plural: 'Wiki pages',
-    selectionSingular: 'Wiki page',
-    selectionPlural: 'Wiki pages',
-    badge: 'wiki',
-  },
-  'doc-asset': {
-    singular: 'attachment',
-    plural: 'Attachments',
-    selectionSingular: 'attachment',
-    selectionPlural: 'attachments',
-    badge: 'file',
-  },
-  file: {
-    singular: 'supporting file',
-    plural: 'Supporting files',
-    selectionSingular: 'supporting file',
-    selectionPlural: 'supporting files',
-    badge: 'file',
-  },
+  doc: { singular: 'Wiki page', plural: 'Wiki pages' },
+  'doc-asset': { singular: 'Attachment', plural: 'Attachments' },
+  skill: { singular: 'Skill file', plural: 'Skills' },
+  file: { singular: 'Supporting file', plural: 'Supporting files' },
 };
 
-export const syncKindBadgeClass: Partial<Record<SyncKind, string>> = {
-  calendar: 'bg-muted text-foreground',
-  doc: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-  'doc-asset': 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
-  file: 'bg-violet-500/10 text-violet-600 dark:text-violet-400',
+/** The icon of each kind, as the navigation shows its pages. */
+export const syncKindIcons: Record<SyncKind, LucideIcon> = {
+  dag: Network,
+  calendar: CalendarDays,
+  'a2a-publishing': Share2,
+  doc: BookOpen,
+  'doc-asset': Paperclip,
+  skill: Library,
+  file: FileCode2,
 };
 
 export function createSyncKindCounts(): Record<SyncKind, number> {
   return {
     dag: 0,
     calendar: 0,
+    'a2a-publishing': 0,
     doc: 0,
     'doc-asset': 0,
+    skill: 0,
     file: 0,
   };
 }
 
-export function parseSyncKind(value: string | null): SyncKind {
-  if (value && syncKindFilters.includes(value as SyncKind)) {
-    return value as SyncKind;
-  }
-  return 'dag';
+/** The kind that a URL names, or null for every kind. */
+export function parseSyncKind(value: string | null): SyncKind | null {
+  return value && syncKindFilters.includes(value as SyncKind)
+    ? (value as SyncKind)
+    : null;
 }
 
 export function normalizeSyncItemKind(kind: SyncItemKind): SyncKind {
   switch (kind) {
     case SyncItemKind.calendar:
       return 'calendar';
+    case SyncItemKind.a2a_publishing:
+      return 'a2a-publishing';
     case SyncItemKind.doc:
       return 'doc';
     case SyncItemKind.doc_asset:
       return 'doc-asset';
+    case SyncItemKind.skill:
+      return 'skill';
     case SyncItemKind.file:
       return 'file';
     default:

@@ -1,20 +1,19 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dag
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 var _ executor.NodesExecutor = (*parallelExecutor)(nil)
@@ -99,7 +98,7 @@ func newNodesExecutor(ctx context.Context, step ir.Step) (executor.Executor, err
 		results:       make(map[string]*ir.RunStatus),
 		children:      make(map[string]*executor.SubDAGExecutor),
 		cancel:        make(chan struct{}),
-		workspace:     runCauseWorkspace(ctx),
+		runDone:       make(chan struct{}),
 		nodes: &nodeDispatch{
 			keepGoing:     step.Nodes.KeepGoing,
 			started:       make(map[string]time.Time),
@@ -325,7 +324,7 @@ func (e *parallelExecutor) outputNodeResults() error {
 		Outputs []map[string]string `json:"outputs"`
 	}{summary, entries, outputs}
 
-	data, err := json.MarshalIndent(aggregate, "", "  ")
+	data, err := marshalOutput(aggregate)
 	if err != nil {
 		return fmt.Errorf("failed to marshal outputs: %w", err)
 	}
@@ -334,7 +333,7 @@ func (e *parallelExecutor) outputNodeResults() error {
 			aggregate.Results[i].Outputs, aggregate.Results[i].OutputValues = nil, nil
 		}
 		aggregate.Outputs = []map[string]string{}
-		if data, err = json.MarshalIndent(aggregate, "", "  "); err != nil {
+		if data, err = marshalOutput(aggregate); err != nil {
 			return fmt.Errorf("failed to marshal outputs: %w", err)
 		}
 	}

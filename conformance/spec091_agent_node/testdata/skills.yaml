@@ -1,0 +1,10 @@
+working_dir: .
+steps:
+  - id: review
+    action: agent.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: quiet
+      skills: [review-guide]

@@ -1,16 +1,17 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package intg_test
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/require"
 )
 
@@ -70,6 +71,42 @@ steps:
 	stdout, err := os.ReadFile(status.Nodes[0].Stdout)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"RESULT":"action says hello"}`, string(stdout))
+}
+
+// An action ships its whole folder. Its inline children read it from a
+// temporary copy, and their kept runs do not each hold one.
+func TestDaguActionChildKeepsNoCopy(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	th := test.Setup(t, test.WithBuiltExecutable())
+
+	actionDir := t.TempDir()
+	for name, content := range map[string]string{
+		"dagu-action.yaml": "apiVersion: v1alpha1\nname: folder\ndag: workflow.yaml\n",
+		"vendor.txt":       "vendor",
+		"workflow.yaml": `name: folder
+steps:
+  - action: dag.run
+    with: {dag: reader}
+---
+name: reader
+steps:
+  - action: file.read
+    with: {path: vendor.txt}
+`,
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(actionDir, name), []byte(content), 0o600))
+	}
+	dag := th.DAG(t, `
+steps:
+  - action: `+strconv.Quote("source:"+actionDir+"@local")+`
+`)
+
+	dag.Agent().RunSuccess(t)
+	require.NoError(t, filepath.WalkDir(th.Config.Paths.DAGRunWorkDir, func(path string, _ fs.DirEntry, err error) error {
+		require.NotEqual(t, "vendor.txt", filepath.Base(path))
+		return err
+	}))
 }
 
 func TestDaguActionPublishesCallerOutputs(t *testing.T) {

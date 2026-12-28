@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { components } from '@/api/v1/schema';
@@ -295,7 +295,7 @@ export function DaguInfoBlock({ source }: Props) {
       </div>
       {result.state === 'not-found' && (
         <div className="mt-1 text-xs text-muted-foreground">
-          <I18nText text={'DAG not found in this workspace.'} />
+          <I18nText text={'DAG not found in this namespace.'} />
         </div>
       )}
       {result.state === 'found' && (

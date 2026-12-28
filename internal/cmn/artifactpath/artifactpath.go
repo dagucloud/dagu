@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package artifactpath builds and parses the on-disk layout of DAG-run
@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
 )
 
 // MetaSuffix is appended to a run directory name to address its sidecar.

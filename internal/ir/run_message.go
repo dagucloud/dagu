@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -43,6 +43,11 @@ type LLMMessageMetadata struct {
 	CompletionTokens int     `json:"completionTokens,omitempty"`
 	TotalTokens      int     `json:"totalTokens,omitempty"`
 	Cost             float64 `json:"cost,omitempty"`
+	// SentBy names the person who sent a user message to a chat step.
+	SentBy string `json:"sentBy,omitempty"`
+	// Step names the step that ran the turn of an agent conversation that
+	// holds the message.
+	Step string `json:"step,omitempty"`
 }
 
 // ToolDefinition represents a tool that was available to the LLM.
@@ -50,6 +55,10 @@ type ToolDefinition struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
 	Parameters  map[string]any `json:"parameters,omitempty"`
+	// Source tells where a tool of the catalog of a chat step comes from:
+	// dag:<name> for a DAG tool, or skills for load_skill. It is empty for a
+	// tool outside that catalog, such as respond, and for an older run.
+	Source string `json:"source,omitempty"`
 }
 
 // DeduplicateSystemMessages keeps only the first system message.

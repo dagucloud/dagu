@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -15,8 +15,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 )
 
 const (
@@ -286,6 +286,25 @@ func (s *cliContextStore) Use(_ context.Context, name string) error {
 		return err
 	}
 	return s.writeCurrentLocked(name)
+}
+
+// hasStoredContexts reports whether dir, a context store directory, holds a
+// stored context, whose API key the store key encrypts.
+func hasStoredContexts(dir string) (bool, error) {
+	entries, err := fileutil.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() && filepath.Ext(name) == fileExtension && name != currentFileName+fileExtension {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // validateStoredName reports whether name may address a context file in the

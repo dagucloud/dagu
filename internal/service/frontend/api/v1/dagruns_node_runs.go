@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -11,10 +11,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/noderuns"
-	"github.com/dagucloud/dagu/v2/internal/pagination"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/noderuns"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
 )
 
 // Node runs are read from the records a step with nodes keeps beside its log
@@ -173,7 +173,7 @@ func nodeRunCounts(node *ir.Node) *api.NodeRunCounts {
 // aborted step and failed otherwise.
 func endedNodeRunStatus(step *ir.Node) ir.NodeRunStatus {
 	switch step.Status {
-	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting:
+	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting, ir.NodeOnHold:
 		return ""
 	case ir.NodeAborted:
 		return ir.NodeRunAborted

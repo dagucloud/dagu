@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package convert
@@ -10,9 +10,9 @@ import (
 	"math"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 const maxCoordinatorPort = 65535
@@ -42,6 +42,7 @@ func DispatchTaskToProto(task *dispatch.DispatchTask) (*coordinatorv1.Task, erro
 		Params:                     task.Params,
 		ParallelItem:               task.ParallelItem,
 		PassedEnvs:                 append([]string(nil), task.PassedEnv...),
+		ParentSecrets:              append([]string(nil), task.ParentSecrets...),
 		TargetNodes:                append([]string(nil), task.TargetNodes...),
 		QueueName:                  task.QueueName,
 		ProfileName:                task.ProfileName,
@@ -49,24 +50,30 @@ func DispatchTaskToProto(task *dispatch.DispatchTask) (*coordinatorv1.Task, erro
 		TriggerActor:               task.TriggerActor,
 		TriggerType:                task.TriggerType.String(),
 		BaseConfig:                 task.BaseConfig,
-		BaseConfigWorkspace:        task.BaseConfigWorkspace,
 		Labels:                     task.Labels,
 		ScheduleTime:               task.ScheduleTime,
 		IntervalStart:              formatWindowInstant(task.ScheduleWindow.Start),
 		NextScheduledAt:            formatWindowInstant(task.ScheduleWindow.Next),
 		ScheduleTimezone:           task.ScheduleWindow.Timezone,
 		DatesJson:                  datesJSON(task.Dates),
+		SkillsJson:                 skillsJSON(task.Skills),
 		SourceFile:                 task.SourceFile,
+		IdentityFile:               task.IdentityFile,
+		NamespaceName:              task.NamespaceName,
 		WorkerSelector:             maps.Clone(task.WorkerSelector),
 		TargetWorkerId:             task.TargetWorkerID,
 		BoundNode:                  task.BoundNode,
 		NodeStep:                   task.NodeStep,
+		Calls:                      DAGCallsToProto(task.CallPath.Calls),
+		CalledFrom:                 task.CallPath.From,
 		NeedsConnectionTokens:      task.NeedsConnectionTokens,
 		ConnectionConsumers:        append([]string(nil), task.ConnectionConsumers...),
 		ExternalStepRetry:          task.ExternalStepRetry,
 		IncludeDownstream:          task.IncludeDownstream,
 		BypassPreconditions:        task.BypassPreconditions,
 		RetryPath:                  task.RetryPath,
+		LiveRetry:                  task.LiveRetry,
+		LiveRetryActor:             task.LiveRetryActor,
 		WorkspaceBundleDigest:      task.WorkspaceBundleDigest,
 		WorkspaceBundleSize:        task.WorkspaceBundleSize,
 		WorkspaceBundleDagPath:     task.WorkspaceBundleDAGPath,
@@ -76,7 +83,7 @@ func DispatchTaskToProto(task *dispatch.DispatchTask) (*coordinatorv1.Task, erro
 		OwnerCoordinatorHost:       task.Owner.Host,
 		OwnerCoordinatorPort:       int32(task.Owner.Port), //nolint:gosec // Port is range-checked above before narrowing to proto int32.
 		ClaimToken:                 task.ClaimToken,
-		Project:                    ProjectScopeToProto(task.Project),
+		Namespace:                  NamespaceScopeToProto(task.Namespace),
 	}
 	if task.PreviousStatus != nil {
 		protoStatus, err := DAGRunStatusToProto(task.PreviousStatus)
@@ -113,6 +120,7 @@ func ProtoToDispatchTask(task *coordinatorv1.Task) (*dispatch.DispatchTask, erro
 		Params:                     task.Params,
 		ParallelItem:               task.ParallelItem,
 		PassedEnv:                  append([]string(nil), task.PassedEnvs...),
+		ParentSecrets:              append([]string(nil), task.ParentSecrets...),
 		TargetNodes:                append([]string(nil), task.TargetNodes...),
 		QueueName:                  task.QueueName,
 		ProfileName:                task.ProfileName,
@@ -120,22 +128,27 @@ func ProtoToDispatchTask(task *coordinatorv1.Task) (*dispatch.DispatchTask, erro
 		TriggerActor:               task.TriggerActor,
 		TriggerType:                ir.ParseTriggerType(task.TriggerType),
 		BaseConfig:                 task.BaseConfig,
-		BaseConfigWorkspace:        task.BaseConfigWorkspace,
 		Labels:                     task.Labels,
 		ScheduleTime:               task.ScheduleTime,
 		ScheduleWindow:             ScheduleWindowFromTask(task),
 		Dates:                      DatesFromTask(task),
+		Skills:                     SkillsFromTask(task),
 		SourceFile:                 task.SourceFile,
+		IdentityFile:               task.IdentityFile,
+		NamespaceName:              task.NamespaceName,
 		WorkerSelector:             maps.Clone(task.WorkerSelector),
 		TargetWorkerID:             task.TargetWorkerId,
 		BoundNode:                  task.BoundNode,
 		NodeStep:                   task.NodeStep,
+		CallPath:                   ir.CallPath{From: task.CalledFrom, Calls: ProtoToDAGCalls(task.Calls)},
 		NeedsConnectionTokens:      task.NeedsConnectionTokens,
 		ConnectionConsumers:        append([]string(nil), task.ConnectionConsumers...),
 		ExternalStepRetry:          task.ExternalStepRetry,
 		IncludeDownstream:          task.IncludeDownstream,
 		BypassPreconditions:        task.BypassPreconditions,
 		RetryPath:                  task.RetryPath,
+		LiveRetry:                  task.LiveRetry,
+		LiveRetryActor:             task.LiveRetryActor,
 		WorkspaceBundleDigest:      task.WorkspaceBundleDigest,
 		WorkspaceBundleSize:        task.WorkspaceBundleSize,
 		WorkspaceBundleDAGPath:     task.WorkspaceBundleDagPath,
@@ -147,7 +160,7 @@ func ProtoToDispatchTask(task *coordinatorv1.Task) (*dispatch.DispatchTask, erro
 			Port: int(task.OwnerCoordinatorPort),
 		},
 		ClaimToken: task.ClaimToken,
-		Project:    ProtoToProjectScope(task.GetProject()),
+		Namespace:  ProtoToNamespaceScope(task.GetNamespace()),
 	}
 	if task.PreviousStatus != nil {
 		status, err := ProtoToDAGRunStatus(task.PreviousStatus)
@@ -159,19 +172,19 @@ func ProtoToDispatchTask(task *coordinatorv1.Task) (*dispatch.DispatchTask, erro
 	return dispatchTask, nil
 }
 
-// ProjectScopeToProto converts a project scope to the coordinator wire
-// shape, which leaves the default project's own DAGs unset.
-func ProjectScopeToProto(scope dispatch.ProjectScope) *coordinatorv1.ProjectScope {
-	if scope == (dispatch.ProjectScope{}) {
+// NamespaceScopeToProto converts a namespace scope to the coordinator wire
+// shape, which leaves the default namespace's own DAGs unset.
+func NamespaceScopeToProto(scope dispatch.NamespaceScope) *coordinatorv1.NamespaceScope {
+	if scope == (dispatch.NamespaceScope{}) {
 		return nil
 	}
-	return &coordinatorv1.ProjectScope{ProjectId: scope.ID, Library: scope.Library}
+	return &coordinatorv1.NamespaceScope{NamespaceId: scope.ID, Library: scope.Library}
 }
 
-// ProtoToProjectScope converts a coordinator wire project scope, unset for
-// the default project's own DAGs, to the domain shape.
-func ProtoToProjectScope(scope *coordinatorv1.ProjectScope) dispatch.ProjectScope {
-	return dispatch.ProjectScope{ID: scope.GetProjectId(), Library: scope.GetLibrary()}
+// ProtoToNamespaceScope converts a coordinator wire namespace scope, unset for
+// the default namespace's own DAGs, to the domain shape.
+func ProtoToNamespaceScope(scope *coordinatorv1.NamespaceScope) dispatch.NamespaceScope {
+	return dispatch.NamespaceScope{ID: scope.GetNamespaceId(), Library: scope.GetLibrary()}
 }
 
 // WorkerStatsToProto converts worker stats to the coordinator wire shape.
@@ -267,6 +280,22 @@ func MachineSampleToProto(sample *dispatch.MachineSample) *coordinatorv1.Machine
 	return out
 }
 
+// ProtoToSandboxHost converts a worker's sandbox host to the domain shape.
+func ProtoToSandboxHost(host *coordinatorv1.SandboxHost) *dispatch.SandboxHost {
+	if host == nil {
+		return nil
+	}
+	return &dispatch.SandboxHost{ID: host.Id, Name: host.Name, Ready: host.Ready}
+}
+
+// SandboxHostToProto converts a worker's sandbox host to the wire shape.
+func SandboxHostToProto(host *dispatch.SandboxHost) *coordinatorv1.SandboxHost {
+	if host == nil {
+		return nil
+	}
+	return &coordinatorv1.SandboxHost{Id: host.ID, Name: host.Name, Ready: host.Ready}
+}
+
 // ProtoToMachineSample converts a worker's machine sample to the domain
 // shape.
 func ProtoToMachineSample(sample *coordinatorv1.MachineSample) *dispatch.MachineSample {
@@ -318,6 +347,7 @@ func RunningTaskToProto(task *dispatch.RunningTask) *coordinatorv1.RunningTask {
 		ParentDagRunName: task.ParentDAGRunName,
 		ParentDagRunId:   task.ParentDAGRunID,
 		AttemptKey:       task.AttemptKey,
+		Namespace:        NamespaceScopeToProto(task.Namespace),
 	}
 }
 
@@ -335,6 +365,7 @@ func ProtoToRunningTask(task *coordinatorv1.RunningTask) *dispatch.RunningTask {
 		ParentDAGRunName: task.ParentDagRunName,
 		ParentDAGRunID:   task.ParentDagRunId,
 		AttemptKey:       task.AttemptKey,
+		Namespace:        ProtoToNamespaceScope(task.GetNamespace()),
 	}
 }
 
@@ -374,6 +405,31 @@ func datesJSON(dates []ir.DateValue) string {
 	return string(data)
 }
 
+// SkillsFromTask returns the skills a task carries, or nil when it carries
+// none or they do not decode. A load with nil skills refuses each skill that
+// the definition lists.
+func SkillsFromTask(task *coordinatorv1.Task) []ir.SkillEntry {
+	if task == nil || task.SkillsJson == "" {
+		return nil
+	}
+	var skills []ir.SkillEntry
+	if err := json.Unmarshal([]byte(task.SkillsJson), &skills); err != nil {
+		return nil
+	}
+	return skills
+}
+
+func skillsJSON(skills []ir.SkillEntry) string {
+	if len(skills) == 0 {
+		return ""
+	}
+	data, err := json.Marshal(skills)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
 func formatWindowInstant(t time.Time) string {
 	if t.IsZero() {
 		return ""
@@ -387,4 +443,22 @@ func parseWindowInstant(value string) time.Time {
 		return time.Time{}
 	}
 	return t.UTC()
+}
+
+// DAGCallsToProto converts the calls that lead to a child run.
+func DAGCallsToProto(calls []ir.DAGCall) []*coordinatorv1.DAGCall {
+	var converted []*coordinatorv1.DAGCall
+	for _, call := range calls {
+		converted = append(converted, &coordinatorv1.DAGCall{Name: call.Name, NodeStep: call.NodeStep, DefinitionSha256: call.Digest})
+	}
+	return converted
+}
+
+// ProtoToDAGCalls converts the calls that lead to a child run.
+func ProtoToDAGCalls(calls []*coordinatorv1.DAGCall) []ir.DAGCall {
+	var converted []ir.DAGCall
+	for _, call := range calls {
+		converted = append(converted, ir.DAGCall{Name: call.GetName(), NodeStep: call.GetNodeStep(), Digest: call.GetDefinitionSha256()})
+	}
+	return converted
 }

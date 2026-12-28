@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { renderHook } from '@testing-library/react';
@@ -16,6 +16,7 @@ function makeActions() {
     openSubRun: vi.fn(),
     setStatus: vi.fn(),
     retryStep: vi.fn(),
+    changeHold: vi.fn(),
     runStep: vi.fn(),
     runUpstream: vi.fn(),
     openLogs: vi.fn(),
@@ -45,6 +46,8 @@ describe('useStepCommandHost', () => {
     expect(actions.setStatus).toHaveBeenCalledWith('b');
     onStepCommand({ kind: 'retryStep', step: 'c' });
     expect(actions.retryStep).toHaveBeenCalledWith('c');
+    onStepCommand({ kind: 'changeHold', step: 'g' });
+    expect(actions.changeHold).toHaveBeenCalledWith('g');
     onStepCommand({ kind: 'runStep', step: 'd' });
     expect(actions.runStep).toHaveBeenCalledWith('d');
     onStepCommand({ kind: 'runUpstream', step: 'e' });
@@ -104,6 +107,22 @@ describe('runStepGates', () => {
     expect([g.canRetry('a'), g.canRetry('b')]).toEqual([true, false]);
     expect([g.canSetStatus('a'), g.canSetStatus('b')]).toEqual([false, true]);
     expect([g.hasSubRuns('a'), g.hasSubRuns('c')]).toEqual([false, true]);
+  });
+
+  it('explains a disabled retry and rejects its stale command', () => {
+    const actions = makeActions();
+    const disabled = runStepGates(
+      {
+        can: (step) => ({ ...can(step), retryDisabled: true, reason: 'busy' }),
+      },
+      { canExecute: true }
+    );
+    expect(disabled.canRetry('a')).toBe(false);
+    expect(disabled.retryDisabledReason?.('a')).toBe('busy');
+    expect(disabled.retryDisabledReason?.('b')).toBeUndefined();
+    const { result } = renderHook(() => useStepCommandHost(actions, disabled));
+    result.current.onStepCommand({ kind: 'retryStep', step: 'a' });
+    expect(actions.retryStep).not.toHaveBeenCalled();
   });
 
   it('hides Run step without the right to execute', () => {

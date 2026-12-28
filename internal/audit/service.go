@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package audit
@@ -36,22 +36,39 @@ func (s *Service) Query(ctx context.Context, filter QueryFilter) (*QueryResult, 
 	return s.store.Query(ctx, filter)
 }
 
-// LogTerminalConnectionStart logs the start of a terminal connection.
-func (s *Service) LogTerminalConnectionStart(ctx context.Context, userID, username, connectionID, ipAddress string) error {
-	details, _ := json.Marshal(map[string]string{"connection_id": connectionID})
-	entry := NewEntry(CategoryTerminal, "connection_start", userID, username).
-		WithDetails(string(details)).
-		WithIPAddress(ipAddress)
-	return s.Log(ctx, entry)
+// TerminalSandbox is the sandbox that a terminal runs its shell in: a named
+// one, or one of its own for the sign-in of an agent CLI.
+type TerminalSandbox struct {
+	Namespace string
+	// Name is the name of a named sandbox, and SignIn the agent CLI of a
+	// sign-in; one of them is set.
+	Name   string
+	SignIn string
+	// Image is what the sandbox is made from if there is none, or empty.
+	Image string
+	// Host is the ID of the host of a worker that has the sandbox, and
+	// Worker the worker that answers for it. Both are empty for the host of
+	// the server.
+	Host   string
+	Worker string
 }
 
-// LogTerminalCommand logs a command executed in a terminal connection.
-func (s *Service) LogTerminalCommand(ctx context.Context, userID, username, connectionID, command, ipAddress string) error {
-	details, _ := json.Marshal(map[string]string{
-		"connection_id": connectionID,
-		"command":       command,
-	})
-	entry := NewEntry(CategoryTerminal, "command", userID, username).
+// LogTerminalConnectionStart logs the start of a terminal connection: to a
+// shell of the host, or, when sandbox is set, to one in that sandbox.
+func (s *Service) LogTerminalConnectionStart(ctx context.Context, userID, username, connectionID, ipAddress string, sandbox *TerminalSandbox) error {
+	fields := map[string]string{"connection_id": connectionID}
+	if sandbox != nil {
+		fields["namespace"] = sandbox.Namespace
+		for key, value := range map[string]string{
+			"sandbox": sandbox.Name, "sign_in": sandbox.SignIn, "image": sandbox.Image, "host": sandbox.Host, "worker": sandbox.Worker,
+		} {
+			if value != "" {
+				fields[key] = value
+			}
+		}
+	}
+	details, _ := json.Marshal(fields)
+	entry := NewEntry(CategoryTerminal, "connection_start", userID, username).
 		WithDetails(string(details)).
 		WithIPAddress(ipAddress)
 	return s.Log(ctx, entry)

@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dag
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -18,16 +19,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/dag/dagindex"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
-	indexv1 "github.com/dagucloud/dagu/v2/proto/index/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/dag/dagindex"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	indexv1 "github.com/dagucloud/dagu/v3/proto/index/v1"
 )
 
 var _ persis.DAGDefinitionStore = (*Store)(nil)
@@ -44,22 +44,25 @@ type Option func(*Options)
 
 // Options contains filesystem DAG definition storage settings.
 type Options struct {
-	FlagsBaseDir           string                   // Base directory for flag store
-	FileCache              *fileutil.Cache[*ir.DAG] // Optional cache for DAG objects
-	SearchPaths            []string                 // Additional search paths for DAG files
-	BaseConfigPath         string                   // Optional base config file applied when loading DAGs
-	WorkspaceBaseConfigDir string                   // Optional directory containing workspace base configs
-	Calendars              *spec.CalendarSource     // Optional source of the calendar files schedules name
-	SkipExamples           bool                     // Skip creating example DAGs
-	Recursive              bool                     // Discover DAG definitions in subdirectories
-	Symlinks               bool                     // Include recursive file symlinks and external targets
-	SkipDirs               []string                 // Root-level directories recursive discovery omits
-	SkipRoots              []string                 // Directories discovery and lookups omit wherever they lie
-	SkipDirectoryCreation  bool                     // Skip creating base directory for execution-scoped stores
-	legacyFlagsBaseDir     string
-	indexDir               string
-	dagRecords             persis.Collection
-	project                *projectScope
+	FlagsBaseDir          string                   // Base directory for flag store
+	FileCache             *fileutil.Cache[*ir.DAG] // Optional cache for DAG objects
+	SearchPaths           []string                 // Additional search paths for DAG files
+	BaseConfigPath        string                   // Optional base config file applied when loading DAGs
+	BaseConfigFallback    []string                 // Base config files applied while BaseConfigPath does not exist
+	Calendars             *spec.CalendarSource     // Optional source of the calendar files schedules name
+	SkipExamples          bool                     // Skip creating example DAGs
+	Recursive             bool                     // Discover DAG definitions in subdirectories
+	Symlinks              bool                     // Include recursive file symlinks and external targets
+	SkipDirs              []string                 // Root-level directories recursive discovery omits
+	SkipRoots             []string                 // Directories discovery and lookups omit wherever they lie
+	SkipDirectoryCreation bool                     // Skip creating base directory for execution-scoped stores
+	legacyFlagsBaseDir    string
+	indexDir              string
+	specLockDir           string
+	dagData               persis.DAGData
+	dagRecords            persis.Collection
+	namespace             *namespaceScope
+	confineSymlinks       bool
 }
 
 // WithRecursiveDiscovery controls whether DAG files are discovered recursively.
@@ -92,18 +95,27 @@ func WithSkipRoots(dirs []string) Option {
 	}
 }
 
-// WithProject makes lookups resolve as the project called name does: in
+// WithNamespace makes lookups resolve as the namespace called name does: in
 // its DAG directory and the other search paths, then in its files that run
 // in place, then in the library. A file that owners place in another
-// project, or in no project and not in the library, is not found, and the
-// error names the projects. Discovery and lookups follow no file symlink
+// namespace, or in no namespace and not in the library, is not found, and the
+// error names the namespaces. Discovery and lookups follow no file symlink
 // out of the directory that holds it, whatever WithSymlinks says. Nil
 // owners leave lookups as they are.
-func WithProject(name string, owners *Owners) Option {
+func WithNamespace(name string, owners *Owners) Option {
 	return func(o *Options) {
 		if owners != nil {
-			o.project = &projectScope{name: name, owners: owners}
+			o.namespace = &namespaceScope{name: name, owners: owners}
 		}
+	}
+}
+
+// WithConfinedSymlinks makes discovery and lookups follow no file symlink
+// out of the directory that holds it, whatever WithSymlinks says, as
+// WithNamespace does. Discovery reports each link it does not follow.
+func WithConfinedSymlinks() Option {
+	return func(o *Options) {
+		o.confineSymlinks = true
 	}
 }
 
@@ -121,9 +133,15 @@ func WithFlagsBaseDir(dir string) Option {
 	}
 }
 
+// WithDAGData moves the data of a DAG when the DAG is renamed.
+func WithDAGData(data persis.DAGData) Option {
+	return func(o *Options) {
+		o.dagData = data
+	}
+}
+
 // WithDAGRecords sets the scheduler state collection whose record of a DAG,
-// the periods its slots could not run, moves with the DAG on a rename and
-// goes with it on a delete.
+// the periods its slots could not run, goes with the DAG on a delete.
 func WithDAGRecords(col persis.Collection) Option {
 	return func(o *Options) {
 		o.dagRecords = col
@@ -145,6 +163,21 @@ func WithIndexDir(dir string) Option {
 	}
 }
 
+// SpecLockDir returns the directory of the locks that order the writes of
+// DAG files, for a store with the index directory indexDir.
+func SpecLockDir(indexDir string) string {
+	return filepath.Join(indexDir, specLockDirName)
+}
+
+// WithSpecLockDir sets the directory of the locks that order the writes of
+// DAG files, which defaults to the one of the store's index directory.
+// Stores that reach the same files share it.
+func WithSpecLockDir(dir string) Option {
+	return func(o *Options) {
+		o.specLockDir = dir
+	}
+}
+
 // WithSearchPaths sets additional search paths for DAG files.
 func WithSearchPaths(paths []string) Option {
 	return func(o *Options) {
@@ -159,10 +192,11 @@ func WithBaseConfig(path string) Option {
 	}
 }
 
-// WithWorkspaceBaseConfigDir sets the directory containing workspace base configs.
-func WithWorkspaceBaseConfigDir(dir string) Option {
+// WithBaseConfigFallback sets the base config files that apply while the
+// base config file does not exist; see spec.WithBaseConfigFallback.
+func WithBaseConfigFallback(files ...string) Option {
 	return func(o *Options) {
-		o.WorkspaceBaseConfigDir = dir
+		o.BaseConfigFallback = files
 	}
 }
 
@@ -207,60 +241,68 @@ func NewStore(baseDir string, opts ...Option) *Store {
 		searchPaths = append(searchPaths, p)
 	}
 
+	indexPath := resolveIndexPath(baseDir, options.indexDir)
 	return &Store{
-		baseDir:                baseDir,
-		indexPath:              resolveIndexPath(baseDir, options.indexDir),
-		changeMarker:           NewChangeMarker(ChangeMarkerPath(options.indexDir, baseDir)),
-		flagsBaseDir:           options.FlagsBaseDir,
-		legacyFlagsBaseDir:     options.legacyFlagsBaseDir,
-		dagRecords:             options.dagRecords,
-		fileCache:              options.FileCache,
-		searchPaths:            searchPaths,
-		baseConfigPath:         options.BaseConfigPath,
-		workspaceBaseConfigDir: options.WorkspaceBaseConfigDir,
-		calendars:              options.Calendars,
-		skipExamples:           options.SkipExamples,
-		recursive:              options.Recursive,
-		symlinks:               options.Symlinks,
-		skipDirs:               options.SkipDirs,
-		skipRoots:              options.SkipRoots,
-		skipDirectoryCreation:  options.SkipDirectoryCreation,
-		project:                options.project,
+		baseDir:               baseDir,
+		indexPath:             indexPath,
+		specLockDir:           cmp.Or(options.specLockDir, SpecLockDir(filepath.Dir(indexPath))),
+		changeMarker:          NewChangeMarker(ChangeMarkerPath(options.indexDir, baseDir)),
+		flagsBaseDir:          options.FlagsBaseDir,
+		legacyFlagsBaseDir:    options.legacyFlagsBaseDir,
+		dagData:               options.dagData,
+		dagRecords:            options.dagRecords,
+		fileCache:             options.FileCache,
+		searchPaths:           searchPaths,
+		baseConfigPath:        options.BaseConfigPath,
+		baseConfigFallback:    options.BaseConfigFallback,
+		calendars:             options.Calendars,
+		skipExamples:          options.SkipExamples,
+		recursive:             options.Recursive,
+		symlinks:              options.Symlinks,
+		skipDirs:              options.SkipDirs,
+		skipRoots:             options.SkipRoots,
+		skipDirectoryCreation: options.SkipDirectoryCreation,
+		namespace:             options.namespace,
+		confineSymlinks:       options.confineSymlinks || options.namespace != nil,
 	}
 }
 
 // Store persists DAG definitions in local files.
 type Store struct {
-	baseDir                string        // Base directory for DAG storage
-	indexPath              string        // DAG definition index file
-	changeMarker           *ChangeMarker // Signals DAG definition changes to other hosts
-	flagsBaseDir           string        // Base directory for flag store
-	legacyFlagsBaseDir     string
-	dagRecords             persis.Collection        // Optional records that move and go with a DAG
-	fileCache              *fileutil.Cache[*ir.DAG] // Optional cache for DAG objects
-	searchPaths            []string                 // Additional search paths for DAG files
-	baseConfigPath         string                   // Optional base config file applied when loading DAGs
-	workspaceBaseConfigDir string                   // Optional directory containing workspace base configs
-	calendars              *spec.CalendarSource     // Optional source of the calendar files schedules name
-	baseConfigState        string                   // Empty until first load so indexes from previous processes are invalidated
-	calendarsState         string                   // Calendar files as of the last index check
-	skipExamples           bool                     // Skip creating example DAGs
-	recursive              bool                     // Discover DAG definitions in subdirectories
-	symlinks               bool                     // Include recursive file symlinks and external targets
-	skipDirs               []string                 // Root-level directories recursive discovery omits
-	skipRoots              []string                 // Directories discovery and lookups omit wherever they lie
-	skipDirectoryCreation  bool                     // Skip creating base directory for execution-scoped stores
-	project                *projectScope            // Project whose lookups the store resolves, or nil
-	baseConfigMu           sync.Mutex               // Protects base config state refresh and invalidation
-	indexMu                sync.Mutex               // Protects index load/rebuild/invalidate and indexCopy
-	indexCopy              []byte                   // Index loaded last, to rebuild a removed index from
-	savedIndex             savedIndexCache          // Catalog of the last saved index read
+	baseDir               string        // Base directory for DAG storage
+	indexPath             string        // DAG definition index file
+	specLockDir           string        // Directory of the locks that order the writes of DAG files
+	changeMarker          *ChangeMarker // Signals DAG definition changes to other hosts
+	flagsBaseDir          string        // Base directory for flag store
+	legacyFlagsBaseDir    string
+	dagData               persis.DAGData           // Optional data that moves with a DAG
+	dagRecords            persis.Collection        // Optional records that go with a DAG
+	fileCache             *fileutil.Cache[*ir.DAG] // Optional cache for DAG objects
+	searchPaths           []string                 // Additional search paths for DAG files
+	baseConfigPath        string                   // Optional base config file applied when loading DAGs
+	baseConfigFallback    []string                 // Base config files applied while baseConfigPath does not exist
+	calendars             *spec.CalendarSource     // Optional source of the calendar files schedules name
+	baseConfigState       string                   // Base configs as of the last metadata cache check
+	indexBaseConfigState  string                   // Empty until first index check so indexes from previous processes are invalidated
+	calendarsState        string                   // Calendar files as of the last index check
+	skipExamples          bool                     // Skip creating example DAGs
+	recursive             bool                     // Discover DAG definitions in subdirectories
+	symlinks              bool                     // Include recursive file symlinks and external targets
+	skipDirs              []string                 // Root-level directories recursive discovery omits
+	skipRoots             []string                 // Directories discovery and lookups omit wherever they lie
+	skipDirectoryCreation bool                     // Skip creating base directory for execution-scoped stores
+	namespace             *namespaceScope          // Namespace whose lookups the store resolves, or nil
+	confineSymlinks       bool                     // Follow no file symlink out of the directory that holds it
+	baseConfigMu          sync.Mutex               // Protects base config state refresh and invalidation
+	indexMu               sync.Mutex               // Protects index load/rebuild/invalidate and indexCopy
+	indexCopy             []byte                   // Index loaded last, to rebuild a removed index from
+	savedIndex            savedIndexCache          // Catalog of the last saved index read
 }
 
 func (store *Store) Get(ctx context.Context, id string) (persis.DAGDefinition, error) {
 	resolved, err := store.locateDAG(ctx, id)
 	if err != nil {
-		if store.project != nil && errors.Is(err, persis.ErrDAGNotFound) {
+		if store.namespace != nil && errors.Is(err, persis.ErrDAGNotFound) {
 			return persis.DAGDefinition{}, err
 		}
 		if errors.Is(err, os.ErrNotExist) {
@@ -276,7 +318,30 @@ func (store *Store) Get(ctx context.Context, id string) (persis.DAGDefinition, e
 		return persis.DAGDefinition{}, err
 	}
 	entryName := fileutil.TrimYAMLFileExtension(filepath.Base(resolved.EntryPath))
-	return persis.DAGDefinition{ID: entryName, Source: source, SourcePath: resolved.ResolvedPath}, nil
+	return persis.DAGDefinition{ID: entryName, Source: source, SourcePath: resolved.ResolvedPath, EntryPath: resolved.EntryPath}, nil
+}
+
+// GetSaved is Get that never scans the DAG directories or writes the index:
+// a store that discovers DAGs recursively finds a name in its saved index,
+// and looks for one that the index lacks as a file of its directories.
+func (store *Store) GetSaved(ctx context.Context, id string) (persis.DAGDefinition, error) {
+	return store.Get(context.WithValue(ctx, savedIndexLookupKey{}, true), id)
+}
+
+// savedIndexLookupKey marks the context of a lookup of GetSaved.
+type savedIndexLookupKey struct{}
+
+// lookupCatalog returns the catalog that a lookup by name reads: that of
+// the saved index when saved, empty when there is none, and otherwise a
+// current one.
+func (store *Store) lookupCatalog(ctx context.Context, saved bool) (*catalog, error) {
+	if !saved {
+		return store.loadCatalog(ctx, false)
+	}
+	if current, ok := store.savedCatalog(); ok {
+		return current, nil
+	}
+	return newCatalog(nil, nil, store.recursive), nil
 }
 
 func (store *Store) Catalog(ctx context.Context) (persis.DAGCatalog, error) {
@@ -317,18 +382,28 @@ func (store *Store) SavedServiceDAGNames() ([]string, bool) {
 
 // SavedServiceDAGs is SavedServiceDAGNames with the listing item of each DAG.
 // It builds the items of the service DAGs alone, so its cost does not grow
-// with the other DAGs.
-func (store *Store) SavedServiceDAGs() ([]persis.DAGListItem, bool) {
+// with the other DAGs. It reports false when the unsettled-label records
+// cannot be read, so the caller builds a full listing.
+func (store *Store) SavedServiceDAGs(ctx context.Context) ([]persis.DAGListItem, bool) {
 	current, ok := store.savedCatalog()
 	if !ok {
 		return nil, false
 	}
 	items := make([]persis.DAGListItem, 0)
+	unsettled := unsettledFilter{store: store}
 	for _, entry := range current.entries {
 		if entry.RestartPolicy == "" {
 			continue
 		}
-		if item := store.listItem(entry); item.RestartPolicy.Enabled() {
+		item := store.listItem(entry)
+		if !item.RestartPolicy.Enabled() {
+			continue
+		}
+		leftOut, _, err := unsettled.check(ctx, item.DAG)
+		if err != nil {
+			return nil, false
+		}
+		if !leftOut {
 			items = append(items, item)
 		}
 	}
@@ -406,8 +481,19 @@ func (store *Store) catalog(ctx context.Context, includeSearchPaths bool) (persi
 		Items:  make([]persis.DAGListItem, 0, len(catalog.entries)),
 		Issues: append([]string(nil), catalog.errors...),
 	}
+	unsettled := unsettledFilter{store: store}
 	for _, entry := range catalog.entries {
-		result.Items = append(result.Items, store.listItem(entry))
+		item := store.listItem(entry)
+		leftOut, issue, err := unsettled.check(ctx, item.DAG)
+		if err != nil {
+			return persis.DAGCatalog{}, err
+		}
+		if issue != "" {
+			result.Issues = append(result.Issues, issue)
+		}
+		if !leftOut {
+			result.Items = append(result.Items, item)
+		}
 	}
 	return result, nil
 }
@@ -428,8 +514,8 @@ func (store *Store) defaultLoadOptions(opts ...spec.LoadOption) []spec.LoadOptio
 	if store.baseConfigPath != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfig(store.baseConfigPath))
 	}
-	if store.workspaceBaseConfigDir != "" {
-		loadOpts = append(loadOpts, spec.WithWorkspaceBaseConfigDir(store.workspaceBaseConfigDir))
+	if len(store.baseConfigFallback) > 0 {
+		loadOpts = append(loadOpts, spec.WithBaseConfigFallback(store.baseConfigFallback...))
 	}
 	if store.calendars != nil {
 		loadOpts = append(loadOpts, spec.WithCalendars(store.calendars))
@@ -442,18 +528,33 @@ func (store *Store) refreshBaseConfigState() string {
 	store.baseConfigMu.Lock()
 	defer store.baseConfigMu.Unlock()
 
-	if store.baseConfigPath == "" && store.workspaceBaseConfigDir == "" {
+	if store.baseConfigPath == "" {
 		return store.baseConfigState
 	}
-	state := describeBaseConfigStateSet(store.baseConfigPath, store.workspaceBaseConfigDir)
+	state := describeBaseConfigStateSet(store.baseConfigPath) +
+		describeBaseConfigFallbackState(store.baseConfigPath, store.baseConfigFallback)
 	if state != store.baseConfigState {
 		if store.fileCache != nil {
 			store.fileCache.InvalidateAll()
 		}
-		store.resetIndex()
 		store.baseConfigState = state
 	}
 	return store.baseConfigState
+}
+
+// refreshIndexBaseConfigState removes the saved index when the base configs
+// changed since the last index check, the first check in a process included:
+// the index records no base configs, and another process may have saved it
+// under others. A metadata read does not use the index, so it leaves the
+// index alone.
+func (store *Store) refreshIndexBaseConfigState() {
+	state := store.refreshBaseConfigState()
+	store.baseConfigMu.Lock()
+	defer store.baseConfigMu.Unlock()
+	if state != store.indexBaseConfigState {
+		store.resetIndex()
+		store.indexBaseConfigState = state
+	}
 }
 
 // refreshCalendarsState rebuilds the index after the calendar files change,
@@ -507,8 +608,8 @@ func (store *Store) calendarsDir() string {
 
 // describeDefinitionInputState describes the files besides a DAG's own that
 // its loaded definition depends on: base configs and calendar files.
-func describeDefinitionInputState(basePath, workspaceDir, calendarsDir string) string {
-	state := describeBaseConfigStateSet(basePath, workspaceDir)
+func describeDefinitionInputState(basePath, calendarsDir string) string {
+	state := describeBaseConfigStateSet(basePath)
 	if calendarsDir == "" {
 		return state
 	}
@@ -544,15 +645,44 @@ func describeCalendarsState(dir string) string {
 	return strings.Join(states, ",")
 }
 
-func describeBaseConfigStateSet(basePath, workspaceDir string) string {
-	parts := make([]string, 0, 2)
-	if basePath != "" {
-		parts = append(parts, "global="+describeBaseConfigState(basePath))
+// describeCalendarsStamps describes the calendar files in dir by size and
+// modification time, without reading them.
+func describeCalendarsStamps(dir string) string {
+	if dir == "" {
+		return ""
 	}
-	if workspaceDir != "" {
-		parts = append(parts, "workspaces="+describeWorkspaceBaseConfigState(workspaceDir))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "error:" + err.Error()
 	}
-	return strings.Join(parts, "|")
+	states := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".yaml") {
+			states = append(states, entry.Name()+":"+describeBaseConfigState(filepath.Join(dir, entry.Name())))
+		}
+	}
+	return strings.Join(states, ",")
+}
+
+func describeBaseConfigStateSet(basePath string) string {
+	if basePath == "" {
+		return ""
+	}
+	return "global=" + describeBaseConfigState(basePath)
+}
+
+// describeBaseConfigFallbackState describes the base config files that
+// apply while the file at basePath does not exist. It is empty while that
+// file exists, since the files do not apply then, and without any files.
+func describeBaseConfigFallbackState(basePath string, files []string) string {
+	if len(files) == 0 || describeBaseConfigState(basePath) != "missing" {
+		return ""
+	}
+	var state strings.Builder
+	for _, file := range files {
+		state.WriteString("|fallback=" + describeBaseConfigState(file))
+	}
+	return state.String()
 }
 
 func describeBaseConfigState(path string) string {
@@ -569,41 +699,6 @@ func describeBaseConfigState(path string) string {
 	}
 
 	return fmt.Sprintf("%d:%d", fi.Size(), fi.ModTime().UnixNano())
-}
-
-func describeWorkspaceBaseConfigState(dir string) string {
-	if dir == "" {
-		return ""
-	}
-
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "missing"
-		}
-		return "error:" + err.Error()
-	}
-
-	states := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		// Workspace base configs are also read through symlinked directories.
-		if !entry.IsDir() && (!fileutil.IsSymlinkDirEntry(entry) || !fileutil.IsDir(filepath.Join(dir, entry.Name()))) {
-			continue
-		}
-
-		configPath := filepath.Join(dir, entry.Name(), workspace.BaseConfigFileName)
-		fi, err := os.Stat(configPath)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			states = append(states, entry.Name()+":error:"+err.Error())
-			continue
-		}
-		states = append(states, fmt.Sprintf("%s:%d:%d", entry.Name(), fi.Size(), fi.ModTime().UnixNano()))
-	}
-	sort.Strings(states)
-	return strings.Join(states, ",")
 }
 
 // Initialize ensures the storage is ready and creates example DAGs if needed
@@ -627,9 +722,13 @@ func (store *Store) MetadataByIDs(ctx context.Context, ids []string) (map[string
 		if err != nil {
 			return nil, fmt.Errorf("failed to read DAGs directory %s: %w", store.baseDir, err)
 		}
+		unsettled := unsettledFilter{store: store}
 		for _, id := range ids {
 			if entry, ok := catalog.byStem[id]; ok {
 				dag := dagindex.DAGFromEntry(entry, store.baseDir)
+				if leftOut, _, err := unsettled.check(ctx, dag); err != nil || leftOut {
+					continue
+				}
 				spec.BindScheduleCalendars(dag.Schedule, store.calendars)
 				dags[id] = dag
 			}
@@ -665,6 +764,7 @@ func (store *Store) metadata(ctx context.Context, name, baseState string) (*ir.D
 	}
 	loadOpts := store.defaultLoadOptions(
 		spec.WithDefaultName(fileutil.TrimYAMLFileExtension(filepath.Base(resolved.EntryPath))),
+		spec.WithEntryFile(resolved.EntryPath),
 		spec.OnlyMetadata(),
 		spec.WithoutEval(),
 		spec.SkipSchemaValidation(),
@@ -686,46 +786,27 @@ func (store *Store) metadata(ctx context.Context, name, baseState string) (*ir.D
 
 // Cache keys include base state so an older in-flight load cannot replace current metadata.
 func (store *Store) metadataCacheKey(resolved ResolvedFile, baseState string) string {
-	return fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s", store.baseConfigPath,
-		store.workspaceBaseConfigDir, resolved.EntryPath, resolved.ResolvedPath, baseState)
+	return fmt.Sprintf("%s\x00%s\x00%s\x00%s", store.baseConfigPath,
+		resolved.EntryPath, resolved.ResolvedPath, baseState)
 }
 
 // FileMode used for newly created DAG files
 const defaultPerm os.FileMode = 0600
 
 func (store *Store) Update(ctx context.Context, name string, yamlSpec []byte) error {
-	resolved, err := store.locateDAG(ctx, name)
+	resolved, unlock, err := store.locateLocked(ctx, name, store.lockSpecsIfAvailable, nil)
 	if err != nil {
-		return fmt.Errorf("failed to locate DAG %s: %w", name, err)
-	}
-	if resolved.ExternalSymlink {
-		return fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
-	}
-	switch unlock, err := store.lockSpec(ctx, name, resolved); {
-	case err == nil:
-		defer unlock()
-	case ctx.Err() != nil:
 		return err
-	default:
-		// A lock directory that cannot hold the lock fails every conditional
-		// write as well, so no write can race with this one.
-		logger.Warn(ctx, "Writing DAG file without the spec lock", tag.Name(name), tag.Error(err))
 	}
+	defer unlock()
 	return store.write(ctx, resolved, yamlSpec)
 }
 
 // UpdateIfMatch replaces the DAG file when it still has the SHA-256
 // expectedSHA256. The check and the write hold the lock of the file that
-// Update takes too, so no other write lands between them.
+// every other write of it takes too, so none lands between them.
 func (store *Store) UpdateIfMatch(ctx context.Context, name, expectedSHA256 string, yamlSpec []byte) error {
-	resolved, err := store.locateDAG(ctx, name)
-	if err != nil {
-		return fmt.Errorf("failed to locate DAG %s: %w", name, err)
-	}
-	if resolved.ExternalSymlink {
-		return fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
-	}
-	unlock, err := store.lockSpec(ctx, name, resolved)
+	resolved, unlock, err := store.locateLocked(ctx, name, store.lockSpecs, nil)
 	if err != nil {
 		return err
 	}
@@ -742,19 +823,145 @@ func (store *Store) UpdateIfMatch(ctx context.Context, name, expectedSHA256 stri
 	return store.write(ctx, resolved, yamlSpec)
 }
 
-// lockSpec takes the lock that orders the writes of a located DAG file. The
-// lock lives in the directory of the index, which every process that shares
-// the store uses. The returned function releases it.
-func (store *Store) lockSpec(ctx context.Context, name string, resolved ResolvedFile) (func(), error) {
-	key := sha256.Sum256([]byte(resolved.ResolvedPath))
-	lock := dirlock.New(filepath.Join(filepath.Dir(store.indexPath), specLockDirName, hex.EncodeToString(key[:8])), &dirlock.LockOptions{
-		StaleThreshold: specLockStaleThreshold,
-		RetryInterval:  specLockRetryInterval,
-	})
-	if err := lock.Lock(ctx); err != nil {
-		return nil, fmt.Errorf("failed to lock DAG %s: %w", name, err)
+// WithFileLocks runs fn while holding the lock of each DAG file at paths,
+// which a file that does not exist yet has too. Create, Update,
+// UpdateIfMatch, Delete and Rename hold the lock of each file they write, so
+// none of them lands between a check and a write that fn makes of the files
+// itself. fn returns soon: a lock held too long is taken over, as one left
+// by a process that died is.
+func (store *Store) WithFileLocks(ctx context.Context, paths []string, fn func() error) error {
+	lockPaths := make([]string, 0, len(paths))
+	for _, path := range paths {
+		lockPath, err := specLockPath(path)
+		if err != nil {
+			return fmt.Errorf("failed to resolve DAG file %s: %w", path, err)
+		}
+		lockPaths = append(lockPaths, lockPath)
 	}
-	return func() { _ = lock.Unlock() }, nil
+	unlock, err := store.lockSpecs(ctx, lockPaths...)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return fn()
+}
+
+// specLockFunc takes the locks of the DAG files at paths, each as
+// specLockPath returns it, and returns the function that releases them.
+type specLockFunc func(ctx context.Context, paths ...string) (func(), error)
+
+// relocateAttempts bounds how often a write locates its DAG file again
+// because the file moved while the write waited for the lock.
+const relocateAttempts = 3
+
+// locateLocked locates the file of the DAG called name for a write and takes
+// its lock with lock. When target is not nil, it names a second file that the
+// write makes, whose lock is taken too. A rename or a Git sync pull may move
+// the file while the write waits for the lock, so the file is located again
+// under the lock, and the write starts over when it is elsewhere. The
+// returned function releases the locks.
+func (store *Store) locateLocked(
+	ctx context.Context,
+	name string,
+	lock specLockFunc,
+	target func(ResolvedFile) (string, error),
+) (ResolvedFile, func(), error) {
+	for range relocateAttempts {
+		resolved, err := store.locateWritable(ctx, name)
+		if err != nil {
+			return ResolvedFile{}, nil, err
+		}
+		paths := []string{resolved.ResolvedPath}
+		if target != nil {
+			targetPath, err := target(resolved)
+			if err != nil {
+				return ResolvedFile{}, nil, err
+			}
+			paths = append(paths, targetPath)
+		}
+		unlock, err := lock(ctx, paths...)
+		if err != nil {
+			return ResolvedFile{}, nil, err
+		}
+		current, err := store.locateWritable(ctx, name)
+		if err != nil {
+			unlock()
+			return ResolvedFile{}, nil, err
+		}
+		if current.EntryPath == resolved.EntryPath && current.ResolvedPath == resolved.ResolvedPath {
+			return current, unlock, nil
+		}
+		unlock()
+	}
+	return ResolvedFile{}, nil, fmt.Errorf("%w: DAG %s moved while a write waited for its lock", persis.ErrConflict, name)
+}
+
+// locateWritable locates the file of the DAG called name, which a write
+// replaces or removes.
+func (store *Store) locateWritable(ctx context.Context, name string) (ResolvedFile, error) {
+	resolved, err := store.locateDAG(ctx, name)
+	if err != nil {
+		return ResolvedFile{}, fmt.Errorf("failed to locate DAG %s: %w", name, err)
+	}
+	if resolved.ExternalSymlink {
+		return ResolvedFile{}, fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
+	}
+	return resolved, nil
+}
+
+// specLockPath returns the path that keys the lock of the DAG file at path:
+// the one locateDAG resolves the file to, or will once the file exists.
+func specLockPath(path string) (string, error) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return fileutil.ResolveExistingAncestor(absPath)
+}
+
+// lockSpecs takes the locks that order the writes of the DAG files at paths,
+// each as specLockPath returns it. It takes them in one order, so two writers
+// of the same files never wait for each other. The locks live in one
+// directory, which every process and store that reaches the files uses. The
+// returned function releases them.
+func (store *Store) lockSpecs(ctx context.Context, paths ...string) (func(), error) {
+	paths = slices.Compact(slices.Sorted(slices.Values(paths)))
+	locks := make([]dirlock.DirLock, 0, len(paths))
+	unlock := func() {
+		for _, lock := range slices.Backward(locks) {
+			_ = lock.Unlock()
+		}
+	}
+	for _, path := range paths {
+		key := sha256.Sum256([]byte(path))
+		lock := dirlock.New(filepath.Join(store.specLockDir, hex.EncodeToString(key[:8])), &dirlock.LockOptions{
+			StaleThreshold: specLockStaleThreshold,
+			RetryInterval:  specLockRetryInterval,
+		})
+		if err := lock.Lock(ctx); err != nil {
+			unlock()
+			return nil, fmt.Errorf("failed to lock DAG file %s: %w", path, err)
+		}
+		locks = append(locks, lock)
+	}
+	return unlock, nil
+}
+
+// lockSpecsIfAvailable is lockSpecs for a write that checks nothing first. It
+// goes on without the locks when they cannot be taken: a lock directory that
+// cannot hold a lock fails every write that checks a file first, so no such
+// write can race with this one.
+func (store *Store) lockSpecsIfAvailable(ctx context.Context, paths ...string) (func(), error) {
+	unlock, err := store.lockSpecs(ctx, paths...)
+	switch {
+	case err == nil:
+		return unlock, nil
+	case ctx.Err() != nil:
+		return nil, err
+	default:
+		logger.Warn(ctx, "Writing DAG file without the spec lock", tag.Error(err))
+		return func() {}, nil
+	}
 }
 
 // write replaces a located DAG file and announces the change.
@@ -779,7 +986,16 @@ func (store *Store) Create(ctx context.Context, name string, spec []byte) error 
 		return fmt.Errorf("failed to create DAGs directory %s: %w", store.baseDir, err)
 	}
 	filePath := store.generateFilePath(name)
-	if fileExists(filePath) || store.recursive && store.stemExists(name, "") {
+	lockPath, err := specLockPath(filePath)
+	if err != nil {
+		return fmt.Errorf("failed to resolve DAG file %s: %w", filePath, err)
+	}
+	unlock, err := store.lockSpecsIfAvailable(ctx, lockPath)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if fileExists(filePath) || store.recursive && store.stemExists(name) {
 		return persis.ErrDAGAlreadyExists
 	}
 	if err := fileutil.WriteFileAtomic(filePath, spec, defaultPerm); err != nil {
@@ -792,16 +1008,14 @@ func (store *Store) Create(ctx context.Context, name string, spec []byte) error 
 
 // Delete deletes a DAG by its name.
 func (store *Store) Delete(ctx context.Context, name string) error {
-	resolved, err := store.locateDAG(ctx, name)
+	resolved, unlock, err := store.locateLocked(ctx, name, store.lockSpecsIfAvailable, nil)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
-		return fmt.Errorf("failed to locate DAG %s: %w", name, err)
+		return err
 	}
-	if resolved.ExternalSymlink {
-		return fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
-	}
+	defer unlock()
 	if err := fileutil.Remove(resolved.EntryPath); err != nil {
 		return err
 	}
@@ -837,7 +1051,7 @@ func (store *Store) ensureDirExist() error {
 // loadIndex returns the index entries of the DAG files, which a scan begun at
 // scannedAt found, and saves them when they differ from the saved index.
 func (store *Store) loadIndex(ctx context.Context, files []DiscoveredFile, scannedAt time.Time) ([]*indexv1.DAGIndexEntry, error) {
-	store.refreshBaseConfigState()
+	store.refreshIndexBaseConfigState()
 	store.refreshCalendarsState()
 
 	store.indexMu.Lock()
@@ -949,68 +1163,104 @@ func (store *Store) Rename(ctx context.Context, oldID, newID string) error {
 	if err := persis.ValidateNewDAGName(newID); err != nil {
 		return err
 	}
-	resolved, err := store.locateDAG(ctx, oldID)
+	resolved, unlock, err := store.locateLocked(ctx, oldID, store.lockSpecsIfAvailable, func(located ResolvedFile) (string, error) {
+		return specLockPath(store.renameTarget(located, newID))
+	})
 	if err != nil {
-		return fmt.Errorf("failed to locate DAG %s: %w", oldID, err)
-	}
-	if resolved.ExternalSymlink {
-		return fmt.Errorf("%w: external DAG file symlink", persis.ErrDAGReadOnly)
-	}
-	oldFilePath := resolved.EntryPath
-	newFilePath := store.generateFilePath(newID)
-	exceptPath := ""
-	if store.recursive {
-		if relPath, ok := relativeToBase(store.baseDir, oldFilePath); ok {
-			newFilePath = fileutil.EnsureYAMLExtension(filepath.Join(filepath.Dir(oldFilePath), filepath.Base(newID)))
-			exceptPath = relPath
-		}
-	}
-	if fileExists(newFilePath) || store.recursive && store.stemExists(newID, exceptPath) {
-		return persis.ErrDAGAlreadyExists
-	}
-	if err := fileutil.Rename(oldFilePath, newFilePath); err != nil {
 		return err
 	}
-	store.moveDAGRecord(ctx, oldID, newID)
+	defer unlock()
+	newFilePath := store.renameTarget(resolved, newID)
+	oldName := fileutil.TrimYAMLFileExtension(filepath.Base(resolved.EntryPath))
+	newName := fileutil.TrimYAMLFileExtension(filepath.Base(newFilePath))
+	uses, err := store.NamesInUse(ctx, []string{newName}, resolved.EntryPath)
+	if err != nil {
+		return err
+	}
+	if uses[newName] != persis.DAGNameFree || fileExists(newFilePath) {
+		return persis.ErrDAGAlreadyExists
+	}
+	rename := func() error {
+		// The flag comes first, so that a suspended DAG is never seen active
+		// under its new name.
+		return store.withSuspensionOf(ctx, oldName, newName, func() error {
+			return fileutil.Rename(resolved.EntryPath, newFilePath)
+		})
+	}
+	if store.dagData != nil && oldName != newName {
+		err = store.dagData.Rename(ctx, oldName, newName, rename)
+	} else {
+		err = rename()
+	}
+	if err != nil {
+		return err
+	}
 	store.invalidateIndex()
 	store.changeMarker.Bump(ctx)
 	return nil
 }
 
-// moveDAGRecord moves a renamed DAG's record to its new name, replacing one
-// a deleted DAG of that name left. A write to the old record while it moves
-// is moved too. A failure is logged and leaves the rename made.
-func (store *Store) moveDAGRecord(ctx context.Context, oldID, newID string) {
-	from, to := persis.SchedulerDAGRecordID(oldID), persis.SchedulerDAGRecordID(newID)
-	if store.dagRecords == nil || from == to {
-		return
-	}
-	err := func() error {
-		for {
-			rec, err := store.dagRecords.Get(ctx, from)
-			if errors.Is(err, persis.ErrNotFound) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if err := store.dagRecords.Put(ctx, &persis.Record{ID: to, Data: rec.Data, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt}); err != nil {
-				return err
-			}
-			// The old record is removed only as it was read; one changed
-			// since is read and moved again.
-			err = store.dagRecords.CompareAndDelete(ctx, rec)
-			if errors.Is(err, persis.ErrNotFound) {
-				return nil
-			}
-			if !errors.Is(err, persis.ErrConflict) {
-				return err
-			}
+// renameTarget returns the path that a rename to newID moves the located
+// file to.
+func (store *Store) renameTarget(located ResolvedFile, newID string) string {
+	if store.recursive {
+		if _, ok := relativeToBase(store.baseDir, located.EntryPath); ok {
+			return fileutil.EnsureYAMLExtension(filepath.Join(filepath.Dir(located.EntryPath), filepath.Base(newID)))
 		}
-	}()
-	if err != nil {
-		logger.Warn(ctx, "Failed to move the record of a renamed DAG", tag.Error(err), tag.Name(oldID))
 	}
+	return store.generateFilePath(newID)
+}
+
+// CarryData gives the DAG newID a copy of the data of the DAG oldID, as the
+// store's DAGData does.
+func (store *Store) CarryData(ctx context.Context, oldID, newID string, keep, webhook bool) (drop func(context.Context) (webhookLeft bool), err error) {
+	if store.dagData == nil {
+		return func(context.Context) bool { return false }, nil
+	}
+	return store.dagData.Carry(ctx, oldID, newID, keep, webhook)
+}
+
+// NamesInUse implements [persis.DAGDefinitionStore].
+func (store *Store) NamesInUse(ctx context.Context, ids []string, except string) (map[string]persis.DAGNameUse, error) {
+	// The saved index may lack a file that was made since.
+	scan, err := Discover(store.baseDir, store.discoveryOptions(store.recursive))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("failed to discover DAGs: %w", err)
+	}
+	recorded, err := store.recordedInPlace(ctx)
+	if err != nil {
+		return nil, err
+	}
+	inPlace, _ := store.filesInPlace(recorded)
+	here := make(map[string]bool, len(scan.Files))
+	for _, file := range slices.Concat(scan.Files, inPlace) {
+		entryPath := filepath.Join(store.baseDir, filepath.FromSlash(file.RelPath))
+		if !sameEntry(entryPath, except) {
+			here[fileutil.TrimYAMLFileExtension(filepath.Base(entryPath))] = true
+		}
+	}
+	uses := make(map[string]persis.DAGNameUse, len(ids))
+	for _, id := range ids {
+		name := path.Base(id)
+		if here[name] {
+			uses[id] = persis.DAGNameTaken
+			continue
+		}
+		// A search path or the library can have the name. A file at id hides
+		// that DAG, unless DAGs are not read from the folder of id.
+		found, err := store.locateDAG(context.WithValue(ctx, savedIndexLookupKey{}, true), name)
+		switch {
+		case err == nil && sameEntry(found.EntryPath, except):
+			uses[id] = persis.DAGNameFree
+		case err == nil && (store.recursive || name == id):
+			uses[id] = persis.DAGNameHiding
+		case err == nil || errors.Is(err, persis.ErrDAGBlocked):
+			uses[id] = persis.DAGNameTaken
+		case !errors.Is(err, os.ErrNotExist) && !errors.Is(err, persis.ErrDAGNotFound):
+			return nil, fmt.Errorf("failed to look up DAG %s: %w", name, err)
+		}
+	}
+	return uses, nil
 }
 
 // removeDAGRecord removes a deleted DAG's record. A failure is logged and
@@ -1041,8 +1291,8 @@ func (store *Store) generateFilePath(name string) string {
 
 // locateDAG resolves a DAG beneath the configured DAG directories.
 func (store *Store) locateDAG(ctx context.Context, nameOrPath string) (ResolvedFile, error) {
-	if store.project != nil {
-		return store.locateInProject(ctx, nameOrPath)
+	if store.namespace != nil {
+		return store.locateInNamespace(ctx, nameOrPath)
 	}
 	return store.locateInDirs(ctx, nameOrPath, store.searchPaths)
 }
@@ -1052,12 +1302,13 @@ func (store *Store) locateDAG(ctx context.Context, nameOrPath string) (ResolvedF
 // looked up there in the catalog.
 func (store *Store) locateInDirs(ctx context.Context, nameOrPath string, dirs []string) (ResolvedFile, error) {
 	if store.recursive && !isExplicitPath(nameOrPath) && len(dirs) > 0 && dirs[0] == store.baseDir {
-		catalog, err := store.loadCatalog(ctx, false)
+		saved, _ := ctx.Value(savedIndexLookupKey{}).(bool)
+		current, err := store.lookupCatalog(ctx, saved)
 		if err != nil {
 			return ResolvedFile{}, fmt.Errorf("failed to discover DAGs: %w", err)
 		}
 		fileName := fileutil.TrimYAMLFileExtension(filepath.Base(filepath.FromSlash(nameOrPath)))
-		if entry, ok := catalog.byStem[fileName]; ok {
+		if entry, ok := current.byStem[fileName]; ok {
 			resolved, err := ResolveFile(
 				store.baseDir,
 				filepath.FromSlash(entry.FilePath),
@@ -1066,22 +1317,28 @@ func (store *Store) locateInDirs(ctx context.Context, nameOrPath string, dirs []
 				return resolved, nil
 			}
 		}
+		// A saved index may predate the DAG, so a lookup of GetSaved looks
+		// for a name the index lacks as a file at the top of each directory.
+		_, indexed := current.byStem[fileName]
+		if saved && !indexed && !current.conflicted(fileName) {
+			return locateDAGInDirectories(nameOrPath, dirs, store.symlinks, store.confineSymlinks, store.skipRoots)
+		}
 		dirs = dirs[1:]
 		if len(dirs) == 0 {
-			if _, skipped := catalog.skippedLinks[fileName]; skipped && store.project != nil {
+			if _, skipped := current.skippedLinks[fileName]; skipped && store.confineSymlinks {
 				return ResolvedFile{}, externalSymlinkLookupError(nameOrPath, true)
 			}
 			return ResolvedFile{}, fmt.Errorf("DAG %s not found: %w", nameOrPath, os.ErrNotExist)
 		}
 	}
 
-	return locateDAGInDirectories(nameOrPath, dirs, store.symlinks, store.project != nil, store.skipRoots)
+	return locateDAGInDirectories(nameOrPath, dirs, store.symlinks, store.confineSymlinks, store.skipRoots)
 }
 
 // followsExternalSymlinks reports whether a lookup follows a file symlink
 // out of the directory that holds it.
 func (store *Store) followsExternalSymlinks() bool {
-	return store.symlinks && store.project == nil
+	return store.symlinks && !store.confineSymlinks
 }
 
 // discoveryOptions returns the options of a discovery that lists what the
@@ -1092,7 +1349,7 @@ func (store *Store) discoveryOptions(recursive bool) DiscoveryOptions {
 		Symlinks:        store.symlinks,
 		SkipDirs:        store.skipDirs,
 		SkipRoots:       store.skipRoots,
-		ConfineSymlinks: store.project != nil,
+		ConfineSymlinks: store.confineSymlinks,
 	}
 }
 
@@ -1140,6 +1397,11 @@ func locateDAGInDirectories(
 				externalSymlinkDisabled = true
 				continue
 			}
+			// As discovery does, leave out a link into a skip root outside
+			// the directory, such as the publishing directory.
+			if resolved.Symlink && resolved.ExternalSymlink && underAnySkipRoot(skipRoots, resolved.ResolvedPath) {
+				continue
+			}
 			return resolved, nil
 		}
 	}
@@ -1157,7 +1419,7 @@ func locateDAGInDirectories(
 func externalSymlinkLookupError(nameOrPath string, confined bool) error {
 	hint := "enable dag_discovery.symlinks"
 	if confined {
-		hint = "a project never follows a symbolic link out of its DAG directory"
+		hint = "a namespace never follows a symbolic link out of its DAG directory"
 	}
 	return fmt.Errorf(
 		"DAG %s uses an external file symlink; %s: %w",
@@ -1167,7 +1429,7 @@ func externalSymlinkLookupError(nameOrPath string, confined bool) error {
 	)
 }
 
-func (store *Store) stemExists(name, exceptPath string) bool {
+func (store *Store) stemExists(name string) bool {
 	scan, err := Discover(store.baseDir, store.discoveryOptions(true))
 	if err != nil {
 		return false
@@ -1175,9 +1437,6 @@ func (store *Store) stemExists(name, exceptPath string) bool {
 	base := filepath.Base(filepath.FromSlash(name))
 	target := fileutil.TrimYAMLFileExtension(base)
 	for _, file := range scan.Files {
-		if exceptPath != "" && file.RelPath == exceptPath {
-			continue
-		}
 		fileBase := filepath.Base(filepath.FromSlash(file.RelPath))
 		if fileutil.TrimYAMLFileExtension(fileBase) == target {
 			return true

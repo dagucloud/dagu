@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec_test
@@ -12,10 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/buildenv"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,12 +26,11 @@ func TestRefreshBaseSMTP(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	basePath := filepath.Join(root, "base.yaml")
-	workspaceDir := filepath.Join(root, "workspaces")
-	workspacePath := filepath.Join(workspaceDir, "ops", "base.yaml")
+	workspacePath := filepath.Join(root, "workspaces", "ops", "base.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(workspacePath), 0750))
 	require.NoError(t, os.WriteFile(basePath, []byte("smtp:\n  host: old.example\n  password: old-secret\nenv:\n  ORIGINAL: original\n"), 0600))
-	definition := []byte("name: parent\nlabels: [workspace=ops]\nsteps:\n  - run: echo parent\n---\nname: child\nsteps:\n  - run: echo child\n")
-	opts := []spec.LoadOption{spec.WithBaseConfig(basePath), spec.WithWorkspaceBaseConfigDir(workspaceDir)}
+	definition := []byte("name: parent\nsteps:\n  - run: echo parent\n---\nname: child\nsteps:\n  - run: echo child\n")
+	opts := []spec.LoadOption{spec.WithBaseConfigFallback(basePath, workspacePath)}
 	dag, err := spec.LoadYAML(ctx, definition, opts...)
 	require.NoError(t, err)
 	snapshot, err := spec.PrepareDAGSnapshot(dag)
@@ -52,9 +51,7 @@ func TestRefreshBaseSMTP(t *testing.T) {
 			input := snapshot.Clone()
 			if legacy {
 				input.BaseConfigData = dag.BaseConfigData
-				input.BaseConfigWorkspace = nil
 				input.LocalDAGs = map[string]*ir.DAG{"child": dag.LocalDAGs["child"].Clone()}
-				input.LocalDAGs["child"].BaseConfigWorkspace = nil
 			}
 			refreshed, err := spec.RefreshBaseSMTP(input, opts...)
 			require.NoError(t, err)
@@ -69,7 +66,7 @@ func TestRefreshBaseSMTP(t *testing.T) {
 			assert.Equal(t, definition, refreshed.YamlData)
 		})
 	}
-	// The child's workspace remains known when retried independently of its file.
+	// A child refreshed apart from its parent reads the same base config.
 	child, err := spec.RefreshBaseSMTP(snapshot.LocalDAGs["child"], opts...)
 	require.NoError(t, err)
 	child, err = spec.RebuildFromYAML(ctx, child)
@@ -165,6 +162,21 @@ func TestRebuildFromYAML_EmptyYAML(t *testing.T) {
 
 	assert.Same(t, dag, result)
 	assert.Equal(t, "Default", result.Queue)
+}
+
+// A run admitted with a queue override is rebuilt when it starts. The queue
+// template it bypassed, which its params cannot resolve, must not fail it.
+func TestRebuildFromYAML_KeepsAdmittedQueue(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	yaml := []byte("params:\n  DEVICE_ID: dev-1\nqueue: \"bench-${params.DEVICE_ID}\"\nsteps:\n  - run: echo ok\n")
+	dag, err := spec.LoadYAML(ctx, yaml, spec.WithParams("DEVICE_ID=usb/1"), spec.WithQueue("manual"))
+	require.NoError(t, err)
+
+	restored, err := spec.RebuildFromYAML(ctx, dag, spec.QuoteRuntimeParams(dag.Params, dag.ParamDefs))
+	require.NoError(t, err)
+	assert.Equal(t, "manual", restored.Queue)
 }
 
 func TestRebuildFromYAML_ParamsOverrideReplacesSnapshotParams(t *testing.T) {
@@ -427,6 +439,74 @@ steps:
 	assert.Contains(t, restored.Env, "SNAPSHOT_ONLY=kept")
 }
 
+// The captured env is stored with a run, so it holds no value of a variable that
+// an env secret reads, whichever entry takes it. The other entries stay.
+func TestCapturedEnvHoldsNoEnvSecret(t *testing.T) {
+	const value = "s3cret-value"
+	t.Setenv("DB_PW", value)
+	t.Setenv("DB_HOST", "db1")
+
+	const secret = "secrets: [{name: PW, provider: env, key: DB_PW}]\n"
+	const steps = "steps: [{run: 'true'}]\n"
+	for name, tc := range map[string]struct {
+		base     string
+		dag      string
+		buildEnv map[string]string
+		want     map[string]string
+	}{
+		"Copy":       {dag: secret + "env: [{COPY: '${DB_PW}'}, {HOST: '${DB_HOST}'}]\n", want: map[string]string{"HOST": "db1"}},
+		"Part":       {dag: secret + "env: [{URL: 'u:${env.DB_PW}@${DB_HOST}'}, {CHAIN: 'x-${URL}'}]\n"},
+		"BaseEntry":  {base: secret + "env: [{COPY: '${DB_PW}'}, {HOST: '${DB_HOST}'}]\n", want: map[string]string{"HOST": "db1"}},
+		"BaseSecret": {base: secret, dag: "env: [{COPY: '${DB_PW}'}]\n"},
+		"DAGSecret":  {base: "env: [{COPY: '${DB_PW}'}]\n", dag: secret},
+		// The secret can read an entry of the DAG.
+		"KeyEntry": {
+			dag:  "secrets: [{name: PW, provider: env, key: KEY}]\nenv: [{KEY: '${DB_PW}'}, {HOST: '${DB_HOST}'}]\n",
+			want: map[string]string{"HOST": "db1"},
+		},
+		// A process hands its env to the one that it starts.
+		"HandedOn": {dag: secret, buildEnv: map[string]string{"COPY": value, "HOST": "db1"}, want: map[string]string{"HOST": "db1"}},
+		"NoSecret": {dag: "env: [{HOST: '${DB_HOST}'}]\n", want: map[string]string{"HOST": "db1"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			opts := []spec.LoadOption{spec.WithBaseConfigContent([]byte(tc.base))}
+			if tc.buildEnv != nil {
+				opts = append(opts, spec.WithBuildEnvSnapshot(buildenv.Snapshot{Env: tc.buildEnv}))
+			}
+			dag, err := spec.LoadYAML(t.Context(), []byte(tc.dag+steps), opts...)
+			require.NoError(t, err)
+
+			assert.Equal(t, len(tc.want), len(dag.PresolvedBuildEnv))
+			for key, want := range tc.want {
+				assert.Equal(t, want, dag.PresolvedBuildEnv[key])
+			}
+			stored, err := json.Marshal(dag)
+			require.NoError(t, err)
+			assert.NotContains(t, string(stored), value)
+		})
+	}
+}
+
+// A rebuild resolves an entry with a secret again, and drops the value that an
+// older version stored.
+func TestRebuildFromYAMLDropsCapturedEnvSecret(t *testing.T) {
+	t.Setenv("DB_PW", "s3cret-value")
+
+	dag := &ir.DAG{
+		Name: "stored-secret",
+		YamlData: []byte(`
+secrets: [{name: PW, provider: env, key: DB_PW}]
+env: [{COPY: "${DB_PW}"}, {HOST: "${DB_HOST}"}]
+steps: [{run: "true"}]
+`),
+		PresolvedBuildEnv: map[string]string{"COPY": "s3cret-value", "HOST": "db1"},
+	}
+	restored, err := spec.RebuildFromYAML(t.Context(), dag)
+	require.NoError(t, err)
+	assert.Subset(t, restored.Env, []string{"COPY=s3cret-value", "HOST=db1"})
+	assert.Equal(t, map[string]string{"HOST": "db1"}, restored.PresolvedBuildEnv)
+}
+
 // The params whose eval waits for the run get their values from its dates
 // and context, and so do the env entries and later params that read them.
 func TestEvaluateDeferredParams(t *testing.T) {
@@ -459,6 +539,112 @@ steps:
 	assert.Empty(t, evaluated.DeferredParams)
 }
 
+// The env entries of the DAG and of its base config that read a param get its
+// value as the run evaluates it, and a retry of the run rebuilds the same env.
+func TestEvaluateDeferredParams_Env(t *testing.T) {
+	t.Parallel()
+
+	base := []byte(`
+params:
+  - name: region
+    eval: us-east
+env:
+  - REGION: ${params.region}
+`)
+	yaml := []byte(`
+params:
+  - name: service
+    eval: api
+env:
+  - SERVICE: ${params.service}
+steps:
+  - run: echo $SERVICE
+`)
+	dag, err := spec.LoadYAML(context.Background(), yaml, spec.WithBaseConfigContent(base), spec.WithParams(""))
+	require.NoError(t, err)
+
+	evaluated, err := spec.EvaluateDeferredParams(context.Background(), dag, nil, cmnvalue.BuiltinContext{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"REGION=us-east", "SERVICE=api"}, evaluated.Env)
+
+	data, err := json.Marshal(evaluated)
+	require.NoError(t, err)
+	var snapshot ir.DAG
+	require.NoError(t, json.Unmarshal(data, &snapshot))
+	retried, err := spec.RebuildFromYAML(context.Background(), &snapshot, evaluated.Params)
+	require.NoError(t, err)
+	assert.Contains(t, retried.Env, "SERVICE=api")
+}
+
+// An eval reads the process env, and no env entry of the DAG and no dotenv
+// value, also when the process that queued the run resolved them.
+func TestEvaluateDeferredParams_ReadsNoRunEnv(t *testing.T) {
+	t.Setenv("DECLARED", "process")
+	t.Setenv("FROM_DOTENV", "process")
+
+	yaml := []byte(`
+params:
+  - name: service
+    eval: api-$DECLARED-$FROM_DOTENV
+env:
+  - DECLARED: value
+steps:
+  - run: echo ${params.service}
+`)
+	dag, err := spec.LoadYAML(context.Background(), yaml, spec.WithParams(""))
+	require.NoError(t, err)
+	dag.Env = append(dag.Env, "FROM_DOTENV=value")
+
+	evaluated, err := spec.EvaluateDeferredParams(context.Background(), dag, nil, cmnvalue.BuiltinContext{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"service=api-process-process"}, evaluated.Params)
+	assert.Contains(t, evaluated.Env, "FROM_DOTENV=value")
+}
+
+// The run binds and types the params as its caller gave them: a value without a
+// name goes to the param at its position, and a JSON payload stays as written.
+// A queued run binds the values that it recorded to the same params.
+func TestEvaluateDeferredParams_KeepsGivenParams(t *testing.T) {
+	t.Parallel()
+
+	const positional = "params:\n  - name: x\n    eval: computed\n  - bee\n  - cee\nsteps:\n  - run: echo\n"
+	const typed = "params:\n  - name: id\n    eval: computed\n  - name: count\n    type: integer\n    default: 1\nsteps:\n  - run: echo\n"
+	for _, tt := range []struct {
+		name, yaml string
+		params     []string
+		want       []string
+		wantJSON   string
+	}{
+		{name: "PositionalDefault", yaml: positional, want: []string{"x=computed", "2=bee", "3=cee"}, wantJSON: `{"2":"bee","3":"cee","x":"computed"}`},
+		{name: "PositionalValues", yaml: positional, params: []string{"foo bar"}, want: []string{"x=foo", "2=bar", "3=cee"}, wantJSON: `{"2":"bar","3":"cee","x":"foo"}`},
+		{name: "JSONObject", yaml: typed, params: []string{`{"count": 3}`}, want: []string{"id=computed", "count=3"}, wantJSON: `{"count": 3}`},
+		{name: "JSONArray", yaml: typed, params: []string{`[{"count": 3}]`}, want: []string{"id=computed", "count=3"}, wantJSON: `[{"count": 3}]`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			loaded, err := spec.LoadYAML(context.Background(), []byte(tt.yaml), spec.WithParams(tt.params))
+			require.NoError(t, err)
+			data, err := json.Marshal(loaded)
+			require.NoError(t, err)
+			recorded := loaded.Params
+
+			started, err := spec.EvaluateDeferredParams(context.Background(), loaded, nil, cmnvalue.BuiltinContext{})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, started.Params)
+			assert.Equal(t, tt.wantJSON, started.ParamsJSON)
+
+			var snapshot ir.DAG
+			require.NoError(t, json.Unmarshal(data, &snapshot))
+			queued, err := spec.RebuildFromYAML(context.Background(), &snapshot, spec.QuoteRuntimeParams(recorded, snapshot.ParamDefs))
+			require.NoError(t, err)
+			queued, err = spec.EvaluateDeferredParams(context.Background(), queued, nil, cmnvalue.BuiltinContext{})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, queued.Params)
+		})
+	}
+}
+
 // A param given an empty value keeps it, and its eval does not run, when the
 // params that wait for the run get their values.
 func TestEvaluateDeferredParams_EmptyValue(t *testing.T) {
@@ -487,10 +673,83 @@ steps:
 	assert.NoFileExists(t, marker)
 }
 
-// A snapshot queued before its params were evaluated, as the scheduler
-// queues one, gets them when the run rebuilds it, and so does the env that
-// reads them.
-func TestRebuildFromYAML_EvaluatesParamsQueuedUnevaluated(t *testing.T) {
+// A param evaluated to place the run keeps its value when the params that wait
+// for the run get theirs, and the given params keep their JSON types.
+func TestEvaluateDeferredParams_KeepsPlacementValues(t *testing.T) {
+	t.Setenv("PLACEMENT_ZONE", "at-load")
+	yaml := []byte(`
+worker_selector:
+  zone: "${params.zone}"
+params:
+  - name: zone
+    eval: "$PLACEMENT_ZONE"
+  - name: count
+    type: integer
+    default: 1
+  - name: run
+    eval: "${context.run.id}"
+steps:
+  - run: echo
+`)
+	dag, err := spec.LoadYAML(context.Background(), yaml, spec.WithParams(`{"count": 3}`))
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"zone": "at-load"}, dag.WorkerSelector)
+	require.Equal(t, []string{"run"}, dag.DeferredParams)
+
+	// A second eval would read this value.
+	t.Setenv("PLACEMENT_ZONE", "at-run")
+	runContext := cmnvalue.NewBuiltinContext(map[string]string{"context.run.id": "run-1"})
+	evaluated, err := spec.EvaluateDeferredParams(context.Background(), dag, nil, runContext)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"zone=at-load", "count=3", "run=run-1"}, evaluated.Params)
+	assert.JSONEq(t, `{"count":3,"zone":"at-load"}`, evaluated.ParamsJSON)
+}
+
+// The run keeps the working directory that its load gave it: the directory of
+// its file, which relative build paths read, or the caller's default.
+func TestEvaluateDeferredParams_KeepsWorkingDir(t *testing.T) {
+	t.Parallel()
+
+	const params = "params:\n  - name: a\n    eval: \"`echo 1`\"\n"
+	t.Run("FileDirectory", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		file := filepath.Join(dir, "build.yaml")
+		require.NoError(t, os.WriteFile(file, []byte("type: build\n"+params+`steps:
+  - id: s
+    outputs:
+      - name: o
+        path: o.txt
+    run: echo hi > "${outputs.o}"
+`), 0o600))
+		dag, err := spec.Load(context.Background(), file)
+		require.NoError(t, err)
+
+		evaluated, err := spec.EvaluateDeferredParams(context.Background(), dag, nil, cmnvalue.BuiltinContext{})
+		require.NoError(t, err)
+		assert.Equal(t, dir, evaluated.WorkingDir)
+		assert.False(t, evaluated.WorkingDirExplicit)
+	})
+	t.Run("DefaultWorkingDir", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		dag, err := spec.LoadYAML(context.Background(), []byte(params+"steps:\n  - run: pwd\n"), spec.WithDefaultWorkingDir(dir))
+		require.NoError(t, err)
+
+		evaluated, err := spec.EvaluateDeferredParams(context.Background(), dag, nil, cmnvalue.BuiltinContext{})
+		require.NoError(t, err)
+		assert.Equal(t, dir, evaluated.WorkingDir)
+		assert.True(t, evaluated.WorkingDirExplicit)
+	})
+}
+
+// A queued run's snapshot has no value for a param with an eval. A rebuild of
+// it evaluates nothing, and the run then gives the param its value, and the
+// env that reads it.
+func TestRebuildFromYAML_LeavesParamEvalToTheRun(t *testing.T) {
 	t.Parallel()
 
 	yaml := []byte(`
@@ -504,7 +763,7 @@ env:
 steps:
   - run: echo ${params.stamp}
 `)
-	queued, err := spec.LoadYAML(context.Background(), yaml, spec.WithParams(""), spec.DeferParamEvals())
+	queued, err := spec.LoadYAML(context.Background(), yaml, spec.WithParams(""))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"mode=full"}, queued.Params)
 	require.Equal(t, []string{"stamp"}, queued.DeferredParams)
@@ -517,7 +776,12 @@ steps:
 
 	rebuilt, err := spec.RebuildFromYAML(context.Background(), &snapshot, queued.Params)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"mode=full", "stamp=full-x"}, rebuilt.Params)
-	assert.Contains(t, rebuilt.Env, "DERIVED=full-x")
-	assert.Empty(t, rebuilt.DeferredParams)
+	assert.Equal(t, []string{"mode=full"}, rebuilt.Params)
+	assert.Equal(t, []string{"stamp"}, rebuilt.DeferredParams)
+
+	evaluated, err := spec.EvaluateDeferredParams(context.Background(), rebuilt, nil, cmnvalue.BuiltinContext{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"mode=full", "stamp=full-x"}, evaluated.Params)
+	assert.Contains(t, evaluated.Env, "DERIVED=full-x")
+	assert.Empty(t, evaluated.DeferredParams)
 }

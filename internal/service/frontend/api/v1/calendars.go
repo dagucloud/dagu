@@ -1,26 +1,30 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/pagination"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/service/namespaceaccess"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	openapitypes "github.com/oapi-codegen/runtime/types"
 )
 
@@ -55,7 +59,7 @@ func (a *API) ListCalendars(ctx context.Context, request api.ListCalendarsReques
 	}
 	var usage calendarUsage
 	if request.Params.IncludeUsage != nil && *request.Params.IncludeUsage {
-		if usage, err = a.calendarUsage(ctx, summaries, a.workspaceFilterForContext(ctx)); err != nil {
+		if usage, err = a.calendarUsage(ctx, summaries, false); err != nil {
 			return nil, err
 		}
 	}
@@ -97,7 +101,7 @@ func (a *API) GetCalendar(ctx context.Context, request api.GetCalendarRequestObj
 	if err != nil {
 		return nil, err
 	}
-	usage, err := a.calendarUsage(ctx, summaries, a.workspaceFilterForContext(ctx))
+	usage, err := a.calendarUsage(ctx, summaries, false)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +111,7 @@ func (a *API) GetCalendar(ctx context.Context, request api.GetCalendarRequestObj
 		Warnings:   []string{},
 		Includes:   []string{},
 		IncludedBy: nonNil(usage.dependents(request.Name)),
-		UsedBy:     nonNil(usage.users(request.Name)),
+		UsedBy:     toAPICalendarUsers(usage.users(request.Name)),
 	}
 
 	if builtin, ok := ir.BuiltinCalendar(request.Name); ok {
@@ -208,11 +212,11 @@ func (a *API) DeleteCalendar(ctx context.Context, request api.DeleteCalendarRequ
 	}
 	// Every DAG counts, so a calendar is not deleted from under DAGs the
 	// caller cannot see; only the visible ones are named.
-	usage, err := a.calendarUsage(ctx, summaries, nil)
+	usage, err := a.calendarUsage(ctx, summaries, true)
 	if err != nil {
 		return nil, err
 	}
-	if reason := usage.inUse(request.Name, a.workspaceFilterForContext(ctx)); reason != "" {
+	if reason := usage.inUse(request.Name); reason != "" {
 		return nil, &Error{
 			HTTPStatus: http.StatusConflict,
 			Code:       api.ErrorCodeConflict,
@@ -306,7 +310,7 @@ func (a *API) requireCalendarWrite(ctx context.Context) error {
 	if err := a.requireDeveloperOrAbove(ctx); err != nil {
 		return err
 	}
-	if a.dagWritesDisabled {
+	if a.dagWritesDisabled.Load() {
 		return errCalendarWritesDisabled
 	}
 	if a.calendarStore == nil {
@@ -374,12 +378,29 @@ type calendarUse struct {
 	// includes are the calendars whose holidays this one adds.
 	includes []string
 	// dags name the calendar in a start schedule.
-	dags []persis.DAGListItem
+	dags []calendarDAG
 }
 
-// calendarUsage reads the DAG catalog, with the DAGs of the extra search
-// directories and limited by filter, and the include lists of summaries.
-func (a *API) calendarUsage(ctx context.Context, summaries []spec.CalendarSummary, filter *workspace.WorkspaceFilter) (calendarUsage, error) {
+// calendarDAG is a DAG that calendar usage counts.
+type calendarDAG struct {
+	persis.DAGListItem
+	// namespace names the DAG's namespace.
+	namespace string
+	// visible reports whether the caller can see the DAG.
+	visible bool
+}
+
+// calendarUser is a DAG that uses a calendar, through the including
+// calendar via when via is set.
+type calendarUser struct {
+	calendarDAG
+	via string
+}
+
+// calendarUsage reads which DAGs use which calendars, and the include lists
+// of summaries. It counts the DAGs the caller can see, or every DAG when
+// every is set.
+func (a *API) calendarUsage(ctx context.Context, summaries []spec.CalendarSummary, every bool) (calendarUsage, error) {
 	usage := calendarUsage{}
 	use := func(name string) *calendarUse {
 		if usage[name] == nil {
@@ -390,21 +411,84 @@ func (a *API) calendarUsage(ctx context.Context, summaries []spec.CalendarSummar
 	for _, summary := range summaries {
 		use(summary.Name).includes = summary.Includes
 	}
-	paginator := pagination.NewPaginator(1, math.MaxInt)
-	result, _, err := a.dagRepository.ListIncludingSearchPaths(ctx, persis.DAGListOptions{Paginator: &paginator, WorkspaceFilter: filter})
+	dags, err := a.calendarDAGs(ctx, every)
 	if err != nil {
 		return nil, err
 	}
-	for _, item := range result.Items {
+	for _, dag := range dags {
 		var named []string
-		for _, schedule := range item.Schedule {
+		for _, schedule := range dag.Schedule {
 			if schedule.HasCalendar() && !slices.Contains(named, schedule.Calendar) {
 				named = append(named, schedule.Calendar)
-				use(schedule.Calendar).dags = append(use(schedule.Calendar).dags, item)
+				use(schedule.Calendar).dags = append(use(schedule.Calendar).dags, dag)
 			}
 		}
 	}
 	return usage, nil
+}
+
+// calendarDAGs returns the DAGs the caller can see, or every DAG when every
+// is set, each marked whether the caller can see it. The default namespace's
+// DAGs include those of the extra search directories. Calendars are
+// server-wide, so the DAGs of every namespace count, read through each
+// namespace's DAG index.
+func (a *API) calendarDAGs(ctx context.Context, every bool) ([]calendarDAG, error) {
+
+	user, err := a.namespaceCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	visible, err := a.namespaceRequests.List(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	namespaces := visible
+	if every {
+		if namespaces, err = a.namespaceRequests.List(ctx, &auth.User{Role: auth.RoleAdmin}); err != nil {
+			return nil, err
+		}
+	}
+	var dags []calendarDAG
+	for _, access := range namespaces {
+		p := access.Namespace
+		repo, ok := a.namespaceDAGs(p)
+		if !ok {
+			// A count for display leaves out a namespace whose stores are
+			// not open, but a delete cannot tell that its DAGs do not use
+			// the calendar.
+			if !every {
+				continue
+			}
+			return nil, &Error{
+				HTTPStatus: http.StatusServiceUnavailable,
+				Code:       api.ErrorCodeInternalError,
+				Message:    fmt.Sprintf("namespace %s: its DAGs cannot be read yet; retry in a few seconds", p.Name),
+			}
+		}
+		isDefault := strings.EqualFold(p.Name, namespace.DefaultName)
+		items, err := listCalendarDAGs(ctx, repo, isDefault)
+		// A missing namespace, whose DAG directory is gone, has no DAGs.
+		if err != nil && (isDefault || !errors.Is(err, fs.ErrNotExist)) {
+			return nil, fmt.Errorf("namespace %s: %w", p.Name, err)
+		}
+		seen := slices.ContainsFunc(visible, func(v namespaceaccess.Access) bool { return v.Namespace.ID == p.ID })
+		for _, item := range items {
+			dags = append(dags, calendarDAG{DAGListItem: item, namespace: p.Name, visible: seen})
+		}
+	}
+	return dags, nil
+}
+
+// listCalendarDAGs returns every DAG of repo, with the DAGs of its extra
+// search directories when includeSearchPaths is set.
+func listCalendarDAGs(ctx context.Context, repo *persis.DAGRepository, includeSearchPaths bool) ([]persis.DAGListItem, error) {
+	paginator := pagination.NewPaginator(1, math.MaxInt)
+	list := repo.List
+	if includeSearchPaths {
+		list = repo.ListIncludingSearchPaths
+	}
+	result, _, err := list(ctx, persis.DAGListOptions{Paginator: &paginator})
+	return result.Items, err
 }
 
 // dependents returns, sorted, the calendars that add name's holidays,
@@ -425,43 +509,52 @@ func (u calendarUsage) dependents(name string) []string {
 	return dependents
 }
 
-// users returns the DAGs that use calendar name, sorted by file name. A
-// DAG that uses it only through an including calendar names that calendar
-// as via.
-func (u calendarUsage) users(name string) []api.CalendarUser {
-	seen := map[string]bool{}
-	var users []api.CalendarUser
+// users returns the DAGs that use calendar name, sorted by namespace and file
+// name. A DAG that uses it only through an including calendar names that
+// calendar as via.
+func (u calendarUsage) users(name string) []calendarUser {
+	type dagKey struct{ namespace, id string }
+	seen := map[dagKey]bool{}
+	var users []calendarUser
 	add := func(calendar, via string) {
 		use := u[calendar]
 		if use == nil {
 			return
 		}
 		for _, dag := range use.dags {
-			if seen[dag.ID] {
+			key := dagKey{dag.namespace, dag.ID}
+			if seen[key] {
 				continue
 			}
-			seen[dag.ID] = true
-			user := api.CalendarUser{FileName: dag.ID, Name: dag.Name}
-			if ws := dagWorkspaceName(dag.DAG); ws != "" {
-				user.Workspace = ptrOf(ws)
-			}
-			if via != "" {
-				user.Via = ptrOf(via)
-			}
-			users = append(users, user)
+			seen[key] = true
+			users = append(users, calendarUser{calendarDAG: dag, via: via})
 		}
 	}
 	add(name, "")
 	for _, dependent := range u.dependents(name) {
 		add(dependent, dependent)
 	}
-	slices.SortFunc(users, func(a, b api.CalendarUser) int { return strings.Compare(a.FileName, b.FileName) })
+	slices.SortFunc(users, func(a, b calendarUser) int {
+		return cmp.Or(strings.Compare(a.namespace, b.namespace), strings.Compare(a.ID, b.ID))
+	})
 	return users
 }
 
+func toAPICalendarUsers(users []calendarUser) []api.CalendarUser {
+	out := make([]api.CalendarUser, 0, len(users))
+	for _, user := range users {
+		item := api.CalendarUser{FileName: user.ID, Name: user.Name, Namespace: ptrOf(user.namespace)}
+		if user.via != "" {
+			item.Via = ptrOf(user.via)
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
 // inUse explains why calendar name cannot be deleted, naming only the DAGs
-// that visible matches, or returns "".
-func (u calendarUsage) inUse(name string, visible *workspace.WorkspaceFilter) string {
+// the caller can see, or returns "".
+func (u calendarUsage) inUse(name string) string {
 	var reasons []string
 	if dependents := u.dependents(name); len(dependents) > 0 {
 		reasons = append(reasons, "included by calendar "+strings.Join(dependents, ", "))
@@ -471,11 +564,15 @@ func (u calendarUsage) inUse(name string, visible *workspace.WorkspaceFilter) st
 		var names []string
 		hidden := 0
 		for _, user := range users {
-			if !visible.MatchesLabels(u.labels(user.FileName)) || len(names) == calendarInUseListLimit {
+			if !user.visible || len(names) == calendarInUseListLimit {
 				hidden++
 				continue
 			}
-			names = append(names, user.FileName)
+			if user.namespace != "" {
+				names = append(names, fmt.Sprintf("%s (namespace %s)", user.ID, user.namespace))
+			} else {
+				names = append(names, user.ID)
+			}
 		}
 		reason := "used by DAG " + strings.Join(names, ", ")
 		switch {
@@ -487,17 +584,6 @@ func (u calendarUsage) inUse(name string, visible *workspace.WorkspaceFilter) st
 		reasons = append(reasons, reason)
 	}
 	return strings.Join(reasons, "; ")
-}
-
-func (u calendarUsage) labels(fileName string) ir.Labels {
-	for _, use := range u {
-		for _, dag := range use.dags {
-			if dag.ID == fileName {
-				return dag.Labels
-			}
-		}
-	}
-	return nil
 }
 
 func sameCalendarDay(a, b ir.CalendarDay) bool {

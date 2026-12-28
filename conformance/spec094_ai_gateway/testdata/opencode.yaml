@@ -1,0 +1,11 @@
+working_dir: .
+steps:
+  - name: review
+    action: harness.run
+    stdout: answer.txt
+    with:
+      provider: opencode
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      effort: high
+      prompt: Review the change.

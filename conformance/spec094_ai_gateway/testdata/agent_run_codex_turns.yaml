@@ -1,0 +1,12 @@
+working_dir: .
+params: [TURNS]
+steps:
+  - name: review
+    action: agent.run
+    stdout: answer.txt
+    with:
+      provider: codex
+      connection: openai-team
+      model: gpt-5
+      prompt: turns:${TURNS}
+      max_tool_iterations: 2

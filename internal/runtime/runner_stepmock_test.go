@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime_test
@@ -14,15 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/dag"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/dag"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/stepmock"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -651,7 +651,7 @@ func TestStepMockReplacesChildRuns(t *testing.T) {
 	t.Parallel()
 
 	localDAGs := map[string]*ir.DAG{
-		"deploy":     {Name: "deploy", YamlData: []byte("name: deploy\nsteps:\n  - run: ./deploy.sh\n")},
+		"deploy":     {Name: "deploy", YamlData: []byte("name: deploy\nparams:\n  - ENV\nsteps:\n  - run: ./deploy.sh\n")},
 		"deploy-one": deployOneDAG(),
 	}
 	parallel := func(step *ir.Step) {
@@ -803,7 +803,7 @@ func TestStepMockCollectsOutputsAsRealRun(t *testing.T) {
 	t.Parallel()
 
 	localDAGs := map[string]*ir.DAG{
-		"deploy": {Name: "deploy", YamlData: []byte("name: deploy\nsteps:\n  - run: ./deploy.sh\n")},
+		"deploy": {Name: "deploy", YamlData: []byte("name: deploy\nparams:\n  - ENV\nsteps:\n  - run: ./deploy.sh\n")},
 	}
 	outputs := map[string]any{"version": "v1.2.3"}
 	// collected runs step and returns the outputs the run collects from it. A

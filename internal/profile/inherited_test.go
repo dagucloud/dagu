@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package profile_test
@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/profile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestInheritedRefNamesAndSecretRefs(t *testing.T) {
 	globalRef := profile.GlobalInheritedRef()
-	assert.Equal(t, "_global", globalRef.PublicName())
+	assert.Equal(t, "_defaults", globalRef.PublicName())
 	assert.Equal(t, "_global", globalRef.StorageName())
 	assert.Equal(t, "runtime-profile-defaults/global/key-4150495f544f4b454e", globalRef.SecretRef("API_TOKEN"))
 

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package distr_test
@@ -12,20 +12,20 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
-	"github.com/dagucloud/dagu/v2/internal/noderuns"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persiststore "github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/noderuns"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persiststore "github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/test"
 )
 
-// workerNodes is a project of fixed worker nodes, matched as the store
+// workerNodes is a namespace of fixed worker nodes, matched as the store
 // matches.
 type workerNodes []inventory.ResolvedNode
 
@@ -154,7 +154,7 @@ steps:
 		f.coord.Backend.Lock(persis.CollectionInventories), nil)
 	require.NoError(t, err)
 
-	dagAgent := f.dagWrapper.Agent(test.WithAgentOptions(agent.Options{NodeSelector: inventory.NewProjectNodes(inventories, workers)}))
+	dagAgent := f.dagWrapper.Agent(test.WithAgentOptions(agent.Options{NodeSelector: inventory.NewNamespaceNodes(inventories, workers)}))
 	dagAgent.RunSuccess(t)
 
 	status := dagAgent.Status(f.coord.Context)
@@ -403,10 +403,7 @@ steps:
 	})))
 	f.waitForQueued()
 
-	inventories, err := persiststore.NewInventoryStore(f.coord.Backend.Collection(persis.CollectionInventories),
-		f.coord.Backend.Lock(persis.CollectionInventories), nil)
-	require.NoError(t, err)
-	_, err = inventories.Create(f.coord.Context, inventory.Inventory{Name: "fleet", Nodes: []inventory.Node{{
+	_, err = f.inventories().Create(f.coord.Context, inventory.Inventory{Name: "fleet", Nodes: []inventory.Node{{
 		Name: "gw-1", Host: "127.0.0.1", Connection: inventory.Connection{User: "deploy"},
 	}}})
 	require.NoError(t, err)

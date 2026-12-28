@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -57,6 +57,28 @@ describe('OverlayResizeHandle', () => {
       fireEvent.keyDown(separator(), { key: 'ArrowRight' });
     }
     expect(width()).toBe('640');
+  });
+
+  // Chrome on Linux can give the moves of a mouse drag another pointer ID
+  // than its press: the drag follows the mouse events across the page.
+  it('follows a mouse drag across the page and keeps the width', () => {
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(2000);
+    render(<Harness />);
+
+    fireEvent.pointerDown(separator(), {
+      pointerType: 'mouse',
+      pointerId: 1,
+      button: 0,
+      clientX: 500,
+    });
+    fireEvent.pointerMove(separator(), { pointerId: 9, clientX: 100 });
+    fireEvent.mouseMove(document.body, { clientX: 450 });
+    expect(width()).toBe('1050');
+    expect(localStorage.getItem(OVERLAY_WIDTH_KEY)).toBeNull();
+
+    fireEvent.mouseUp(document.body, { button: 0, clientX: 440 });
+    expect(width()).toBe('1060');
+    expect(localStorage.getItem(OVERLAY_WIDTH_KEY)).toBe('1060');
   });
 
   it('gives the default width back on a double click', () => {

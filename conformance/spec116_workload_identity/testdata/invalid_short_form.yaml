@@ -1,0 +1,4 @@
+steps:
+  - id: load
+    identity: {azure: contoso.example}
+    run: ./load.sh

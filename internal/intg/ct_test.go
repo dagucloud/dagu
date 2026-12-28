@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package intg_test
@@ -15,8 +15,8 @@ import (
 	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	specs "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
@@ -285,6 +285,29 @@ steps:
 			},
 		},
 		{
+			// The quotes of a command are for the shell. Without them, the
+			// shell runs the text after a semicolon as another command.
+			name: "ShellFieldKeepsQuotes",
+			dagConfigFunc: func(_ string) string {
+				return fmt.Sprintf(`
+container:
+  image: %s
+  shell: ["/bin/sh"]
+steps:
+  - run: echo "a  b; echo c"
+    output: SHELL_QUOTES_OUT
+  - run:
+      - echo "a  b; echo c"
+      - echo 'd  e'
+    output: SHELL_LIST_QUOTES_OUT
+`, testImage)
+			},
+			expectedOutputs: map[string]any{
+				"SHELL_QUOTES_OUT":      "a  b; echo c",
+				"SHELL_LIST_QUOTES_OUT": "a  b; echo c\nd  e",
+			},
+		},
+		{
 			// Test shell field without -c flag (auto-added)
 			name: "ShellFieldAutoAddsFlag",
 			dagConfigFunc: func(_ string) string {
@@ -317,6 +340,31 @@ steps:
 			},
 			expectedOutputs: map[string]any{
 				"STRICT_MODE_OUT1": "strict mode enabled",
+			},
+		},
+		{
+			// A harness in the shared container gets its prompt on stdin:
+			// cat prints it.
+			name: "HarnessStdinPrompt",
+			dagConfigFunc: func(_ string) string {
+				return fmt.Sprintf(`
+container:
+  image: %s
+harnesses:
+  passthrough:
+    binary: cat
+    prompt_mode: stdin
+steps:
+  - name: review
+    action: harness.run
+    with:
+      provider: passthrough
+      prompt: prompt from stdin
+    output: DAG_HSP_OUT
+`, testImage)
+			},
+			expectedOutputs: map[string]any{
+				"DAG_HSP_OUT": "prompt from stdin",
 			},
 		},
 	}
@@ -843,6 +891,27 @@ steps:
 			},
 		},
 		{
+			// Each command of a list reaches the shell with its quotes, as a
+			// single command does.
+			name: "StepContainerShellListKeepsQuotes",
+			dagConfigFunc: func(_ string) string {
+				return fmt.Sprintf(`
+steps:
+  - name: shell-list-quotes
+    container:
+      image: %s
+      shell: ["/bin/sh"]
+    run:
+      - echo "a  b; echo c"
+      - echo 'd  e'
+    output: STEP_SHELL_LIST_QUOTES_OUT
+`, testImage)
+			},
+			expectedOutputs: map[string]any{
+				"STEP_SHELL_LIST_QUOTES_OUT": "a  b; echo c\nd  e",
+			},
+		},
+		{
 			// Regression test for: https://github.com/dagucloud/dagu/issues/1709
 			// Step-level container with shell field should support && operators.
 			// Without shell wrapping, && is passed as a literal argument.
@@ -966,6 +1035,56 @@ steps:
 			},
 			expectedOutputs: map[string]any{
 				"CETR_OUT": "first_val_extended",
+			},
+		},
+		{
+			// A harness in a step container gets its prompt on stdin: cat
+			// prints it.
+			name: "HarnessStdinPrompt",
+			dagConfigFunc: func(_ string) string {
+				return fmt.Sprintf(`
+harnesses:
+  passthrough:
+    binary: cat
+    prompt_mode: stdin
+steps:
+  - name: review
+    action: harness.run
+    container:
+      image: %s
+    with:
+      provider: passthrough
+      prompt: prompt from stdin
+    output: HSP_OUT
+`, testImage)
+			},
+			expectedOutputs: map[string]any{
+				"HSP_OUT": "prompt from stdin",
+			},
+		},
+		{
+			// The prompt "-" makes the harness run `cat -`, which prints with.stdin.
+			name: "HarnessWithStdin",
+			dagConfigFunc: func(_ string) string {
+				return fmt.Sprintf(`
+harnesses:
+  stdin_reader:
+    binary: cat
+    prompt_mode: arg
+steps:
+  - name: review
+    action: harness.run
+    container:
+      image: %s
+    with:
+      provider: stdin_reader
+      prompt: "-"
+      stdin: input from with.stdin
+    output: HWS_OUT
+`, testImage)
+			},
+			expectedOutputs: map[string]any{
+				"HWS_OUT": "input from with.stdin",
 			},
 		},
 	}

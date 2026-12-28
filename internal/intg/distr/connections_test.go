@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package distr_test
@@ -16,19 +16,18 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
 )
 
 // connectionDAG runs, on a worker, a child in process that calls Gmail
-// through the connection work-google of workspace ops. Only the child
-// declares the connection, so the child's own check decides.
+// through the connection work-google of the default namespace. Only the
+// child declares the connection, so the child's own check decides.
 const connectionDAG = `
 worker_selector:
   test: "true"
-labels:
-  - workspace=ops
 steps:
   - name: child
     action: dag.run
@@ -36,8 +35,6 @@ steps:
       dag: mail-child
 ---
 name: mail-child
-labels:
-  - workspace=ops
 steps:
   - name: read
     action: mcp.call
@@ -45,8 +42,8 @@ steps:
 `
 
 // An in-process child of a run on a worker checks its connections through
-// the coordinator before its first step. A connection its workspace lacks
-// fails the child with no step started. Once the workspace has it, the step
+// the coordinator before its first step. A connection its namespace lacks
+// fails the child with no step started. Once the namespace has it, the step
 // starts, and fails without a token: the connection was never connected.
 // While connections are off, the coordinator refuses the check, and the
 // child fails with no step started and says why.
@@ -61,7 +58,7 @@ func TestConnections_CheckedOnWorker(t *testing.T) {
 		// error when no step started.
 		wantError string
 	}{
-		{name: "Missing"},
+		{name: "Missing", wantError: `connection not found: "work-google" in namespace "default"`},
 		{name: "Present", create: true, wantStarted: true, wantError: `connection "work-google": the connection was never connected`},
 		{name: "Off", off: true, create: true, wantError: `connection "work-google": connections are not enabled on the coordinator`},
 	}
@@ -69,8 +66,8 @@ func TestConnections_CheckedOnWorker(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			var opts []fixtureOption
-			if !tt.off {
-				opts = append(opts, withConnections())
+			if tt.off {
+				opts = append(opts, withConnectionsOff())
 			}
 			f := newTestFixture(t, connectionDAG, opts...)
 			if tt.create {
@@ -96,14 +93,65 @@ func TestConnections_CheckedOnWorker(t *testing.T) {
 	}
 }
 
+// docsChildDAG is a child DAG, stored in a file of its own, whose chat step
+// names the mcp connection docs in mcp_servers. Its parent does not walk
+// it, so the parent goes to a worker, which runs it in process.
+const docsChildDAG = `
+name: docs-child
+steps:
+  - name: ask
+    action: chat.completion
+    with:
+      provider: openai
+      model: gpt-5
+      prompt: Find the release notes.
+      mcp_servers: [docs]
+`
+
+// A step with mcp_servers in a child DAG that runs in the process of its
+// parent on a worker fails when it starts with connection_forbidden, and
+// says to dispatch the child to a worker of its own (Spec 095 "On a
+// Worker"). The coordinator admits the connection, so the step starts.
+func TestConnections_MCPServersInProcessChild(t *testing.T) {
+	t.Parallel()
+	f := newTestFixture(t, `
+worker_selector:
+  test: "true"
+steps:
+  - name: child
+    action: dag.run
+    with:
+      dag: docs-child
+`)
+	f.coord.CreateDAGFile(t, f.coord.Config.Paths.DAGsDir, "docs-child", []byte(docsChildDAG))
+	store, err := persisfile.NewServerStores(f.coord.Config).ConnectionStore()
+	require.NoError(t, err)
+	_, err = store.Create(f.coord.Context, &connection.Connection{
+		Namespace: namespace.DefaultName, Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Resource: "https://docs.example.com",
+	})
+	require.NoError(t, err)
+
+	_, err = f.dispatchDirect()
+	require.NoError(t, err)
+	status := f.waitForStatus(ir.Failed, executionStatusTimeout())
+	require.Len(t, status.Nodes, 1)
+	require.Len(t, status.Nodes[0].SubRuns, 1)
+
+	rootRef := ir.NewDAGRunRef(status.Name, status.DAGRunID)
+	child := readDistributedSubAttemptStatus(t, f, rootRef, status.Nodes[0].SubRuns[0].DAGRunID)
+	require.Equal(t, ir.Failed, child.Status)
+	require.Len(t, child.Nodes, 1, "child error: %s", child.Error)
+	require.Contains(t, child.Nodes[0].Error, "connection_forbidden")
+	require.Contains(t, child.Nodes[0].Error, "worker_selector")
+}
+
 // exportDAG puts work-google's token in the environment of a step on a
 // worker. The step prints the token in hex, which no mask hides, and as
 // it is.
 const exportDAG = `
 worker_selector:
   test: "true"
-labels:
-  - workspace=ops
 secrets:
   - name: GOOGLE_TOKEN
     provider: connection
@@ -137,10 +185,10 @@ func TestConnections_ExportOnWorker(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			f := newTestFixture(t, exportDAG, withConnections(), withLogPersistence())
+			f := newTestFixture(t, exportDAG, withLogPersistence())
 			store, conn := createWorkGoogle(t, f)
 			ctx := f.coord.Context
-			_, err := store.Update(ctx, connection.Key{Workspace: "ops", Name: "work-google"}, func(c *connection.Connection) error {
+			_, err := store.Update(ctx, conn.Key(), func(c *connection.Connection) error {
 				c.AllowTokenExport = tt.export
 				return nil
 			})
@@ -196,9 +244,9 @@ func TestConnections_ExportOnWorker(t *testing.T) {
 	}
 }
 
-// createWorkGoogle adds work-google to workspace ops on the coordinator,
-// with an app set up for Google's MCP servers, and returns the
-// coordinator's store and the connection.
+// createWorkGoogle adds work-google to the default namespace on the
+// coordinator, with an app set up for Google's MCP servers, and returns
+// the coordinator's store and the connection.
 func createWorkGoogle(t *testing.T, f *testFixture) (connection.Store, *connection.Connection) {
 	t.Helper()
 	ctx := f.coord.Context
@@ -210,7 +258,7 @@ func createWorkGoogle(t *testing.T, f *testFixture) (connection.Store, *connecti
 	})
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "work-google", Provider: connection.ProviderGoogle, App: app.ID,
+		Namespace: namespace.DefaultName, Name: "work-google", Provider: connection.ProviderGoogle, App: app.ID,
 		Grant:    connection.GrantAuthorizationCode,
 		Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 	})

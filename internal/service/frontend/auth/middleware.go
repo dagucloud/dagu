@@ -1,35 +1,18 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package auth
 
 import (
-	"context"
 	"crypto/subtle"
 	"fmt"
-	"net"
 	"net/http"
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/api/pathutil"
 )
-
-// rawRemoteAddrKey is the context key for the unmodified remote address.
-type rawRemoteAddrKey struct{}
-
-// PreserveRawRemoteAddr stores r.RemoteAddr in the request context before any
-// later middleware can overwrite it. It must be registered first in the
-// middleware chain so that LoginRateLimitMiddleware can derive the rate-limit
-// key from the true TCP source address rather than an attacker-controlled
-// forwarded header.
-func PreserveRawRemoteAddr(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := context.WithValue(r.Context(), rawRemoteAddrKey{}, r.RemoteAddr)
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
-}
 
 // Options configures the authentication middleware.
 type Options struct {
@@ -54,6 +37,10 @@ type Options struct {
 	// When false (e.g., auth mode "none"), credentials are validated if provided
 	// but unauthenticated requests are allowed through.
 	AuthRequired bool
+	// SocketUser, when set, gives the user that a request on the local socket
+	// without a credential acts as. Such a request gets 401 when it fails,
+	// and while it stays open, its context ends once that user changes.
+	SocketUser SocketUser
 }
 
 const (
@@ -87,14 +74,39 @@ func QueryTokenMiddleware() func(next http.Handler) http.Handler {
 	}
 }
 
-// ClientIPMiddleware creates an HTTP middleware that adds the client IP to the request context.
-// This should be applied before authentication middleware to ensure IP is available for audit logging.
-func ClientIPMiddleware() func(next http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx := auth.WithClientIP(r.Context(), GetClientIP(r))
-			next.ServeHTTP(w, r.WithContext(ctx))
-		})
+// PublicPathMatcher returns a function that reports whether a request path
+// bypasses authentication under opts: it equals one of opts.PublicPaths or
+// starts with one of opts.PublicPathPrefixes.
+func PublicPathMatcher(opts Options) func(path string) bool {
+	paths := make(map[string]struct{}, len(opts.PublicPaths))
+	for _, p := range opts.PublicPaths {
+		paths[pathutil.NormalizePath(p)] = struct{}{}
+	}
+
+	// A prefix keeps its trailing slash: "/api/v1/webhooks/" matches
+	// "/api/v1/webhooks/foo" but not "/api/v1/webhooks" itself.
+	prefixes := make([]string, 0, len(opts.PublicPathPrefixes))
+	for _, p := range opts.PublicPathPrefixes {
+		if p == "" {
+			continue
+		}
+		if !strings.HasPrefix(p, "/") {
+			p = "/" + p
+		}
+		prefixes = append(prefixes, p)
+	}
+
+	return func(path string) bool {
+		normalized := pathutil.NormalizePath(path)
+		if _, ok := paths[normalized]; ok {
+			return true
+		}
+		for _, prefix := range prefixes {
+			if strings.HasPrefix(normalized, prefix) {
+				return true
+			}
+		}
+		return false
 	}
 }
 
@@ -105,50 +117,29 @@ func ClientIPMiddleware() func(next http.Handler) http.Handler {
 // - HTTP Basic Auth (if BasicAuthEnabled)
 // All configured methods work at the same time.
 func Middleware(opts Options) func(next http.Handler) http.Handler {
-	publicPaths := make(map[string]struct{}, len(opts.PublicPaths))
-	for _, p := range opts.PublicPaths {
-		publicPaths[pathutil.NormalizePath(p)] = struct{}{}
-	}
-
-	// Process public path prefixes - ensure they have leading slash but preserve trailing slash
-	// The trailing slash is important for prefixes: "/api/v1/webhooks/" should only match
-	// paths like "/api/v1/webhooks/foo", not "/api/v1/webhooks" itself
-	publicPrefixes := make([]string, 0, len(opts.PublicPathPrefixes))
-	for _, p := range opts.PublicPathPrefixes {
-		if p == "" {
-			continue
-		}
-		if !strings.HasPrefix(p, "/") {
-			p = "/" + p
-		}
-		publicPrefixes = append(publicPrefixes, p)
-	}
-
+	isPublic := PublicPathMatcher(opts)
 	jwtEnabled := opts.JWTValidator != nil
 	apiKeyEnabled := opts.APIKeyValidator != nil
 	anyAuthEnabled := opts.BasicAuthEnabled || jwtEnabled || apiKeyEnabled
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			normalizedPath := pathutil.NormalizePath(r.URL.Path)
-
-			// Allow unauthenticated access to explicitly configured public paths.
-			if _, ok := publicPaths[normalizedPath]; ok {
+			if isPublic(r.URL.Path) {
 				next.ServeHTTP(w, r)
 				return
-			}
-
-			// Allow unauthenticated access to paths matching public prefixes.
-			for _, prefix := range publicPrefixes {
-				if strings.HasPrefix(normalizedPath, prefix) {
-					next.ServeHTTP(w, r)
-					return
-				}
 			}
 
 			// If no auth is enabled, skip authentication
 			if !anyAuthEnabled {
 				next.ServeHTTP(w, r)
+				return
+			}
+
+			if ActsAsSocketUser(r, opts.SocketUser) {
+				serveSocketUser(w, r, opts.SocketUser, next, func() {
+					callDenied(opts, r, DenialReasonAuthFailed, nil)
+					requireBearerAuth(w, opts.Realm)
+				})
 				return
 			}
 
@@ -189,7 +180,7 @@ func Middleware(opts Options) func(next http.Handler) http.Handler {
 						Username:        "apikey:" + apiKey.Name,
 						Role:            apiKey.Role,
 						WorkspaceAccess: auth.CloneWorkspaceAccess(apiKey.WorkspaceAccess),
-						ProjectGrants:   slices.Clone(apiKey.ProjectGrants),
+						NamespaceGrants: slices.Clone(apiKey.NamespaceGrants),
 					}
 					ctx := auth.WithAPIKey(auth.WithUser(r.Context(), syntheticUser), apiKey)
 					next.ServeHTTP(w, r.WithContext(ctx))
@@ -269,42 +260,15 @@ func requireBearerAuth(w http.ResponseWriter, realm string) {
 	w.WriteHeader(http.StatusUnauthorized)
 }
 
-// GetClientIP extracts the client IP address from the request.
-// It checks X-Forwarded-For and X-Real-IP headers for proxied requests.
-// Port suffixes (e.g. from HAProxy source-port annotation) are stripped so
-// that all connections from the same client IP share one rate-limit bucket.
-func GetClientIP(r *http.Request) string {
-	// Check X-Forwarded-For header first (for proxies)
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		// Take the first IP in the chain
-		raw := xff
-		if before, _, ok := strings.Cut(xff, ","); ok {
-			raw = before
-		}
-		return stripPort(strings.TrimSpace(raw))
-	}
+// forwardingHeaders, and every header that starts with forwardingPrefix,
+// pass on what a proxy knows of the client of a request. Keys are in
+// canonical form.
+var forwardingHeaders = []string{"Forwarded", "X-Real-Ip", "True-Client-Ip"}
 
-	// Check X-Real-IP header
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		return stripPort(strings.TrimSpace(xri))
-	}
+const forwardingPrefix = "X-Forwarded-"
 
-	// Fall back to RemoteAddr - use net.SplitHostPort for proper IPv6 handling
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		// Return as-is if parsing fails (e.g., no port present)
-		return r.RemoteAddr
-	}
-	return host
-}
-
-// stripPort removes a trailing ":port" from an IP string.
-// It handles bare IPv4 ("1.2.3.4:1234"), bracketed IPv6 ("[::1]:1234"),
-// and plain addresses without a port.
-func stripPort(addr string) string {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return addr // no port present; return unchanged
-	}
-	return host
+// IsForwardingHeader reports whether key, in canonical form, names a header
+// by which a proxy passes on what it knows of the client of a request.
+func IsForwardingHeader(key string) bool {
+	return strings.HasPrefix(key, forwardingPrefix) || slices.Contains(forwardingHeaders, key)
 }

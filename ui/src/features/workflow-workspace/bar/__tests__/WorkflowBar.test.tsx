@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -57,7 +57,6 @@ function slotStub(testId: string) {
       data-testid={testId}
       data-file-name={p.fileName}
       data-dag-name={p.dag.name}
-      data-workspace={p.workspaceName ?? ''}
       data-pinned={String(p.pinned)}
     />
   );
@@ -98,7 +97,7 @@ function renderBar(url = '/dags/etl', data: DAGPageData = dagData) {
   const element = (
     <>
       <Probe />
-      <WorkflowBar fileName="etl" dagData={data} workspaceName="ops" />
+      <WorkflowBar fileName="etl" dagData={data} />
     </>
   );
   return render(
@@ -155,7 +154,6 @@ describe('WorkflowBar', () => {
       const slot = screen.getByTestId(id);
       expect(slot).toHaveAttribute('data-file-name', 'etl');
       expect(slot).toHaveAttribute('data-dag-name', 'etl');
-      expect(slot).toHaveAttribute('data-workspace', 'ops');
     }
     expect(screen.getByTestId('identity')).toHaveAttribute(
       'data-pinned',

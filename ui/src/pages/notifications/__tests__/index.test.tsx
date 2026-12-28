@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -16,6 +16,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { NotificationEventType } from '@/api/v1/schema';
+import { hasUnsavedEdits } from '@/lib/unsavedEdits';
 
 vi.hoisted(() => {
   vi.stubGlobal('getConfig', () => ({
@@ -29,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   commandChannelsEnabled: true,
   connectionsEnabled: false,
   isAdmin: false,
+  canChangeChannels: true,
   useQuery: vi.fn(),
   client: {
     PUT: vi.fn(),
@@ -45,6 +47,7 @@ vi.mock('@/hooks/api', () => ({
 vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/contexts/AuthContext')>()),
   useCanManageCommandChannels: () => mocks.canManageCommandChannels,
+  useCanChangeNotificationChannels: () => mocks.canChangeChannels,
   useCommandChannelsEnabled: () => mocks.commandChannelsEnabled,
   useIsAdmin: () => mocks.isAdmin,
 }));
@@ -53,12 +56,12 @@ vi.mock('@/hooks/useConnectionAttention', () => ({
   useConnectionAttention: () => ({
     needsReconnect: 0,
     refreshTokenExpiring: 0,
-    workspaces: [],
+    signedIn: 0,
   }),
 }));
 
-vi.mock('@/components/MonitoringOffer', () => ({
-  MonitoringOffer: () => <p>Monitoring offer</p>,
+vi.mock('@/components/CloudAlerts', () => ({
+  CloudAlerts: () => <p>Dagu Cloud alerts</p>,
 }));
 
 import NotificationsPage, {
@@ -142,8 +145,7 @@ function renderRulesPage(
   events = [
     NotificationEventType.dag_run_aborted,
     NotificationEventType.dag_run_rejected,
-  ],
-  workspaceName?: string
+  ]
 ) {
   const queries: Record<string, object> = {
     '/notification-channels': {
@@ -152,14 +154,8 @@ function renderRulesPage(
         ...extraChannels,
       ],
     },
-    '/notification-routes/workspaces/{workspaceName}': {
+    '/notification-routes/namespace': {
       enabled: true,
-      inheritGlobal: true,
-      routes: [],
-    },
-    '/notification-routes/global': {
-      enabled: true,
-      inheritGlobal: true,
       routes: [
         {
           id: 'route',
@@ -180,7 +176,7 @@ function renderRulesPage(
     };
   });
 
-  const page = (workspaceName?: string, remoteNode = 'local') => (
+  const page = (remoteNode = 'local') => (
     <MemoryRouter>
       <ConfigContext.Provider
         value={{ connectionsEnabled: mocks.connectionsEnabled } as Config}
@@ -190,9 +186,6 @@ function renderRulesPage(
             {
               setTitle: vi.fn(),
               selectedRemoteNode: remoteNode,
-              workspaceSelection: workspaceName
-                ? { kind: 'workspace', workspace: workspaceName }
-                : { kind: 'all' },
             } as never
           }
         >
@@ -201,10 +194,9 @@ function renderRulesPage(
       </ConfigContext.Provider>
     </MemoryRouter>
   );
-  const view = render(page(workspaceName));
+  const view = render(page());
   return {
-    changeScope: (workspaceName?: string, remoteNode = 'local') =>
-      view.rerender(page(workspaceName, remoteNode)),
+    changeNode: (remoteNode: string) => view.rerender(page(remoteNode)),
   };
 }
 
@@ -213,6 +205,7 @@ beforeEach(() => {
   mocks.canManageCommandChannels = true;
   mocks.commandChannelsEnabled = true;
   mocks.connectionsEnabled = false;
+  mocks.canChangeChannels = true;
   mocks.client.PUT.mockImplementation(
     async (_path: string, { body }: { body: object }) => ({ data: body })
   );
@@ -234,7 +227,7 @@ describe('NotificationsPage', () => {
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
     expect(
-      screen.getByText('Set Global defaults and workspace overrides.')
+      screen.getByText('Set the rules of the selected namespace.')
     ).toBeVisible();
     expect(
       screen.getByText(
@@ -783,7 +776,7 @@ describe('Notification connection', () => {
   };
   const connection = {
     name: 'notifications',
-    workspace: '',
+    namespace: '',
     provider: 'oauth2',
     app: 'app-1',
     grant: 'authorization_code',
@@ -1061,50 +1054,48 @@ describe('Notification connection', () => {
 });
 
 describe('NotificationRulesPage', () => {
-  it.each(['remote node', 'workspace'])(
-    'keeps pending rule saves on their original %s',
-    async (scope) => {
-      const user = userEvent.setup();
-      let completeSave!: () => void;
-      mocks.client.PUT.mockImplementationOnce(
-        (_path: string, { body }: { body: object }) =>
-          new Promise((resolve) => {
-            completeSave = () => resolve({ data: body });
-          })
-      );
-      const { changeScope } = renderRulesPage(
-        [],
-        [NotificationEventType.dag_run_failed],
-        'ops'
-      );
-      if (scope === 'workspace') {
-        await user.click(screen.getByLabelText('Applies to'));
-        await user.click(screen.getByRole('option', { name: 'ops workspace' }));
-        await user.click(
-          screen.getByRole('button', { name: 'Configure workspace' })
-        );
-      }
-      await user.click(screen.getByRole('checkbox', { name: 'Succeeded' }));
-      await user.click(screen.getByRole('button', { name: 'Save changes' }));
-      changeScope(
-        scope === 'workspace' ? 'other' : 'ops',
-        scope === 'remote node' ? 'remote' : 'local'
-      );
-      await act(async () => {
-        completeSave();
-      });
-      if (scope === 'workspace') {
-        await user.click(screen.getByLabelText('Applies to'));
-        await user.click(
-          screen.getByRole('option', { name: 'other workspace' })
-        );
-      }
-      expect(screen.getByRole('checkbox', { name: 'Failed' })).toBeChecked();
-      expect(
-        screen.getByRole('checkbox', { name: 'Succeeded' })
-      ).not.toBeChecked();
-    }
-  );
+  it('keeps pending rule saves on their original remote node', async () => {
+    const user = userEvent.setup();
+    let completeSave!: () => void;
+    mocks.client.PUT.mockImplementationOnce(
+      (_path: string, { body }: { body: object }) =>
+        new Promise((resolve) => {
+          completeSave = () => resolve({ data: body });
+        })
+    );
+    const { changeNode } = renderRulesPage(
+      [],
+      [NotificationEventType.dag_run_failed]
+    );
+    await user.click(screen.getByRole('checkbox', { name: 'Succeeded' }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    changeNode('remote');
+    await act(async () => {
+      completeSave();
+    });
+    expect(screen.getByRole('checkbox', { name: 'Failed' })).toBeChecked();
+    expect(
+      screen.getByRole('checkbox', { name: 'Succeeded' })
+    ).not.toBeChecked();
+  });
+
+  // A refetch that fails replaces the rules with its error, and one that
+  // succeeds brings them back.
+  it('shows a load error after the rules loaded and recovers', () => {
+    const { changeNode } = renderRulesPage();
+    const loaded = mocks.useQuery.getMockImplementation()!;
+    mocks.useQuery.mockImplementation((path: string, init: object) =>
+      path === '/notification-routes/namespace'
+        ? { error: { message: 'Rules are unavailable' }, isLoading: false }
+        : loaded(path, init)
+    );
+    changeNode('local');
+    expect(screen.getByText('Rules are unavailable')).toBeInTheDocument();
+
+    mocks.useQuery.mockImplementation(loaded);
+    changeNode('local');
+    expect(screen.getByRole('checkbox', { name: 'Aborted' })).toBeChecked();
+  });
 
   it('loads operational defaults for saved routes without events', () => {
     renderRulesPage([], []);
@@ -1151,6 +1142,45 @@ describe('NotificationRulesPage', () => {
       'href',
       '/notification-channels'
     );
+  });
+
+  // Only admins change channels, which serve every namespace, so a namespace
+  // developer edits rules without channel controls.
+  it('leaves channel controls to admins', async () => {
+    mocks.canChangeChannels = false;
+    const user = userEvent.setup();
+    renderRulesPage();
+
+    expect(screen.getByRole('checkbox', { name: 'Aborted' })).toBeChecked();
+    expect(
+      screen.queryByRole('link', { name: 'Manage channels' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: 'Channels' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Test channel' })
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Add rule' }));
+    expect(
+      within(screen.getByRole('dialog')).queryByRole('link', {
+        name: 'Add channel',
+      })
+    ).not.toBeInTheDocument();
+  });
+
+  it('reports the namespace rules saved', async () => {
+    const user = userEvent.setup();
+    renderRulesPage();
+
+    expect(
+      screen.getByText(
+        'Choose where the default namespace sends workflow updates, and when.'
+      )
+    ).toBeVisible();
+    await user.click(screen.getByRole('checkbox', { name: 'Failed' }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('Namespace rules saved')).toBeVisible();
   });
 
   it('adds a route for an unused channel', async () => {
@@ -1250,12 +1280,11 @@ describe('NotificationRulesPage', () => {
 
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(mocks.client.PUT).toHaveBeenCalledWith(
-      '/notification-routes/global',
+      '/notification-routes/namespace',
       {
         params: { query: { remoteNode: 'local' } },
         body: {
           enabled: true,
-          inheritGlobal: true,
           routes: [
             {
               id: 'route',
@@ -1283,6 +1312,19 @@ describe('NotificationRulesPage', () => {
     expect(mocks.client.PUT).not.toHaveBeenCalled();
   });
 
+  // A desktop session does not reload by itself while a rule edit is unsaved.
+  it('holds an unsaved rule edit until it is cancelled', async () => {
+    const user = userEvent.setup();
+    renderRulesPage();
+    expect(hasUnsavedEdits()).toBe(false);
+
+    await user.click(screen.getByRole('checkbox', { name: 'Failed' }));
+    expect(hasUnsavedEdits()).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(hasUnsavedEdits()).toBe(false);
+  });
+
   it('deletes a rule through its menu and can undo the deletion', async () => {
     const user = userEvent.setup();
     renderRulesPage();
@@ -1297,18 +1339,19 @@ describe('NotificationRulesPage', () => {
     ).toBeChecked();
   });
 
-  // Rules deliver nothing once the server itself is down.
-  it('offers external monitoring while no rule exists', async () => {
-    const user = userEvent.setup();
+  // Rules deliver nothing once the server itself is down, so both tabs show
+  // what Dagu Cloud emails about, with or without rules.
+  it('shows Dagu Cloud alerts beside the rules and channels', () => {
+    renderPage();
+    expect(screen.getByText('Dagu Cloud alerts')).toBeVisible();
+    cleanup();
+
     renderRulesPage();
-    expect(screen.queryByText('Monitoring offer')).not.toBeInTheDocument();
+    expect(screen.getByText('Dagu Cloud alerts')).toBeVisible();
+    cleanup();
 
-    await user.click(
-      screen.getByRole('button', { name: 'Rule actions for slack-test' })
-    );
-    await user.click(screen.getByRole('menuitem', { name: 'Delete rule' }));
-
-    expect(screen.getByText('Monitoring offer')).toBeVisible();
+    renderChannelsPage({});
+    expect(screen.getByText('Dagu Cloud alerts')).toBeVisible();
   });
 
   it('retains edits when saving fails', async () => {
@@ -1356,49 +1399,6 @@ describe('NotificationRulesPage', () => {
     await user.click(screen.getByRole('button', { name: 'Test channel' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Destination unavailable'
-    );
-  });
-
-  it('configures workspace overrides independently and restores inheritance', async () => {
-    const user = userEvent.setup();
-    renderRulesPage([], [NotificationEventType.dag_run_failed], 'ops');
-    await user.click(screen.getByLabelText('Applies to'));
-    await user.click(screen.getByRole('option', { name: 'ops workspace' }));
-    expect(screen.getByText('Inheriting Global rules')).toBeVisible();
-    expect(screen.getByRole('checkbox', { name: 'Failed' })).toBeDisabled();
-    await user.click(
-      screen.getByRole('button', { name: 'Configure workspace' })
-    );
-    await user.click(screen.getByRole('checkbox', { name: 'Succeeded' }));
-    await user.click(screen.getByRole('button', { name: 'Save changes' }));
-    expect(mocks.client.PUT).toHaveBeenLastCalledWith(
-      '/notification-routes/workspaces/{workspaceName}',
-      expect.objectContaining({
-        params: {
-          path: { workspaceName: 'ops' },
-          query: { remoteNode: 'local' },
-        },
-        body: expect.objectContaining({
-          inheritGlobal: false,
-          routes: [
-            expect.objectContaining({
-              events: ['dag.run.failed', 'dag.run.succeeded'],
-            }),
-          ],
-        }),
-      })
-    );
-    expect(await screen.findByText('All changes saved')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Use Global rules' }));
-    expect(
-      screen.getByRole('checkbox', { name: 'Succeeded' })
-    ).not.toBeChecked();
-    await user.click(screen.getByRole('button', { name: 'Save changes' }));
-    expect(mocks.client.PUT).toHaveBeenLastCalledWith(
-      '/notification-routes/workspaces/{workspaceName}',
-      expect.objectContaining({
-        body: expect.objectContaining({ inheritGlobal: true }),
-      })
     );
   });
 });

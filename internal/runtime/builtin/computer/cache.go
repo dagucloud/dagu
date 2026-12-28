@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package computer
@@ -13,10 +13,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/replaycache"
-	"github.com/dagucloud/dagu/v2/internal/desktop"
-	"github.com/dagucloud/dagu/v2/internal/llm/computeruse"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
+	"github.com/dagucloud/dagu/v3/internal/desktop"
+	"github.com/dagucloud/dagu/v3/internal/llm/computeruse"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 )
 
 const (
@@ -87,7 +87,7 @@ type recording struct {
 	// actions never use, such as an item its list already showed, so the
 	// recording replays only where they still hold; see unfit.
 	Assumed *agentstep.Assumed `json:"assumed,omitempty"`
-	// System is the system the recording was made on, windows or macos,
+	// System is the system the recording was made on, windows, macos, or linux,
 	// which keys its pinned form. SavedAt is when the run that made it ran.
 	System  string    `json:"system,omitempty"`
 	SavedAt time.Time `json:"saved_at,omitzero"`
@@ -227,6 +227,10 @@ type replayOutcome struct {
 	// succeeded, in order, for the model that takes over.
 	actions int
 	carried []recordedAction
+	// unsure is the recorded action the replay stopped on when the
+	// application did not say whether it ran, which nothing repeats
+	// without first seeing that it did not.
+	unsure *recordedAction
 	// complete reports that every turn replayed and the final screen
 	// matched.
 	complete bool

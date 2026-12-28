@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //go:build !windows
@@ -6,6 +6,7 @@
 package cmdutil
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -42,18 +43,22 @@ func (unixManagedProcess) stop(cmd *exec.Cmd, req StopRequest) (StopOutcome, err
 		outcome.Mechanism = StopMechanismNone
 		return outcome, nil
 	}
-	if req.Intent.IsForce() {
-		return outcome, syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	sysSig := syscall.SIGKILL
+	if !req.Intent.IsForce() {
+		sig := req.Intent.Signal
+		if sig == nil {
+			sig = syscall.SIGTERM
+		}
+		var ok bool
+		if sysSig, ok = sig.(syscall.Signal); !ok {
+			return outcome, fmt.Errorf("unsupported process signal %T", sig)
+		}
 	}
-	sig := req.Intent.Signal
-	if sig == nil {
-		sig = syscall.SIGTERM
+	// A group that no longer exists has already stopped.
+	if err := syscall.Kill(-cmd.Process.Pid, sysSig); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return outcome, err
 	}
-	sysSig, ok := sig.(syscall.Signal)
-	if !ok {
-		return outcome, fmt.Errorf("unsupported process signal %T", sig)
-	}
-	return outcome, syscall.Kill(-cmd.Process.Pid, sysSig)
+	return outcome, nil
 }
 
 // TerminateProcessGroup stops the process group on Unix systems according to

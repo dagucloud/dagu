@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package distr_test
@@ -17,16 +17,17 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	persiststore "github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	persiststore "github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	secretpkg "github.com/dagucloud/dagu/v3/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/test"
 )
 
 const (
@@ -199,6 +200,82 @@ steps:
 		require.Zero(t, server.AuthAttempts(), "%s was sent a credential", name)
 		require.Empty(t, server.Commands(), "%s ran a command", name)
 	}
+}
+
+// A run on a worker, a child run included, loads the base config's handlers,
+// so a command handler with nodes from there runs on each node at any depth.
+func TestNodes_BaseConfigHandlerInChildOnWorker(t *testing.T) {
+	t.Parallel()
+
+	journal := filepath.Join(t.TempDir(), "journal")
+	baseConfig := fmt.Sprintf(`
+handler_on:
+  success:
+    run: echo handled ${DAG_NAME} ${node.name} >> %s
+    nodes: role=web
+`, test.ShellQuote(journal))
+	basePath := filepath.Join(t.TempDir(), "base.yaml")
+	require.NoError(t, os.WriteFile(basePath, []byte(baseConfig), 0o600))
+	f := newTestFixture(t, `
+name: parent
+worker_selector:
+  test: "true"
+steps:
+  - action: dag.run
+    with:
+      dag: child
+---
+name: child
+worker_selector:
+  test: "true"
+steps:
+  - run: "true"
+`, withBaseConfigPath(basePath))
+	startFleet(t, f, fleetNode{name: "web01", label: "role=web"})
+
+	// A start sends the base config with the run, as the CLI and API do.
+	_, err := f.dispatchDirect(executor.WithBaseConfig(baseConfig))
+	require.NoError(t, err)
+	f.waitForStatus(ir.Succeeded, executionStatusTimeout())
+	require.Equal(t, []string{"handled child web01", "handled parent web01"}, journalLines(t, journal))
+}
+
+// A step with nodes of an inline child that has file dependencies runs on
+// each node. On a worker, the DAG file of the child's workspace is that of its
+// parent.
+func TestNodes_InlineChildWithFilesOnWorker(t *testing.T) {
+	t.Parallel()
+
+	journal := filepath.Join(t.TempDir(), "journal")
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "message.txt"), []byte("hello"), 0o600))
+	f := newTestFixture(t, fmt.Sprintf(`
+working_dir: %q
+worker_selector:
+  test: "true"
+steps:
+  - action: dag.run
+    with:
+      dag: child
+---
+name: child
+worker_selector:
+  test: "true"
+steps:
+  - id: read
+    run: cat message.txt
+    dependencies: message.txt
+  - id: check
+    depends: [read]
+    run: echo checked ${node.name} >> %s
+    nodes: role=web
+`, root, test.ShellQuote(journal)), withCoordinatorEnabled())
+	startFleet(t, f, fleetNode{name: "web01", label: "role=web"})
+
+	start := launcher.NewSubCmdBuilder(f.coord.Config).Start(f.dagWrapper.DAG, launcher.StartOptions{Quiet: true})
+	require.NoError(t, f.runCommand(asUser(start)))
+	f.requireRanOn(ir.Succeeded, "worker-1")
+	require.Equal(t, []string{"checked web01"}, journalLines(t, journal))
 }
 
 // A narrowed run dispatched to a worker keeps its node list there, for its

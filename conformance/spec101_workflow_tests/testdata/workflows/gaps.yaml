@@ -1,0 +1,9 @@
+steps:
+  - id: build
+    run: touch build.ran
+  - id: publish
+    depends: build
+    run: touch publish.ran
+handler_on:
+  failure:
+    run: touch failure.ran

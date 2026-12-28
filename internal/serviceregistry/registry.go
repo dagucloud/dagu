@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package serviceregistry
@@ -26,6 +26,27 @@ type ServiceRegistry interface {
 	UpdateStatus(ctx context.Context, serviceName ServiceName, status ServiceStatus) error
 }
 
+// Running reports whether an instance of the service name in registry is
+// active, and whether that can be told at all. A member in an unknown state
+// may be active, so it leaves the answer unknown unless another member is.
+func Running(ctx context.Context, registry ServiceRegistry, name ServiceName) (running, known bool, err error) {
+	members, err := registry.GetServiceMembers(ctx, name)
+	if err != nil {
+		return false, false, err
+	}
+	known = true
+	for _, member := range members {
+		switch member.Status {
+		case ServiceStatusActive:
+			return true, true, nil
+		case ServiceStatusUnknown:
+			known = false
+		case ServiceStatusInactive:
+		}
+	}
+	return false, known, nil
+}
+
 // ServiceName represents the name of a service in the service registry system
 type ServiceName string
 
@@ -34,6 +55,9 @@ const (
 	ServiceNameCoordinator ServiceName = "coordinator"
 	// ServiceNameScheduler is the name of the scheduler service
 	ServiceNameScheduler ServiceName = "scheduler"
+	// ServiceNameServer is the name of the web server, which registers so
+	// that a namespace delete waits for it to release the namespace.
+	ServiceNameServer ServiceName = "server"
 )
 
 // ServiceStatus represents the operational status of a service instance
@@ -74,9 +98,9 @@ type HostInfo struct {
 	Status ServiceStatus
 	// StartedAt is when the service instance was started
 	StartedAt time.Time
-	// ReleasedProjects lists the IDs of the projects whose stores the
-	// instance has released.
-	ReleasedProjects []string
+	// ReleasedNamespaces lists the delete marks (namespace.Namespace.DeleteMark)
+	// of the namespaces whose stores the instance has released.
+	ReleasedNamespaces []string
 	// TLS is TLSBuiltin for a coordinator that serves built-in TLS, and empty
 	// otherwise.
 	TLS string
@@ -93,11 +117,12 @@ type RefreshObserver interface {
 	OnRefresh(serviceName ServiceName, fn func(context.Context))
 }
 
-// ProjectReleaseRecorder records which projects' stores a process has
+// NamespaceReleaseRecorder records which namespaces' stores a process has
 // released.
-type ProjectReleaseRecorder interface {
-	// SetReleasedProjects records projectIDs, the projects whose stores this
-	// process has released, in the entry of each service it registers, now
-	// or later. Each call replaces the IDs the last one recorded.
-	SetReleasedProjects(ctx context.Context, projectIDs []string) error
+type NamespaceReleaseRecorder interface {
+	// SetReleasedNamespaces records marks, the delete marks of the namespaces
+	// whose stores this process has released, in the entry of each service
+	// it registers, now or later. Each call replaces the marks the last one
+	// recorded.
+	SetReleasedNamespaces(ctx context.Context, marks []string) error
 }

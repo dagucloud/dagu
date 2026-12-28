@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -13,12 +13,12 @@ import (
 	"strings"
 	"testing"
 
-	apiv1 "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/humantask"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	apiv1 "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/humantask"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -135,7 +135,7 @@ func TestHumanTaskInputMiddlewareParsesPushBackInput(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, response.Code)
 
 	rejected := humanTaskInputMiddleware("/api/v1")(
-		WithRemoteNode(nil, "/api/v1")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})),
+		withRemoteNode(nil, "/api/v1", nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})),
 	)
 	request = httptest.NewRequest(
 		http.MethodPost,
@@ -232,7 +232,7 @@ func TestHumanTaskInputMiddlewareRejectsOversizedBody(t *testing.T) {
 func TestHumanTaskInputMiddlewareValidatesBeforeRemoteProxy(t *testing.T) {
 	t.Parallel()
 	handler := humanTaskInputMiddleware("/api/v1")(
-		WithRemoteNode(nil, "/api/v1")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})),
+		withRemoteNode(nil, "/api/v1", nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})),
 	)
 	request := httptest.NewRequest(
 		http.MethodPost,

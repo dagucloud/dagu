@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -9,12 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
 )
 
 const (
@@ -69,6 +70,7 @@ func InitialStatus(dag *DAG) DAGRunStatus {
 		FinishedAt:           stringutil.FormatTime(time.Time{}),
 		Preconditions:        conditionResults(dag.Preconditions),
 		Labels:               dag.Labels.Strings(),
+		DAGOutputs:           dag.Outputs,
 	}
 }
 
@@ -113,6 +115,84 @@ func NoConnectionWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	}
 }
 
+// NoNamespaceWorkerConditions are the conditions a run of a namespace other
+// than the default one waits under when every matching worker runs a Dagu
+// version without namespaces. The scheduler's queue and
+// the coordinator write the same pair.
+func NoNamespaceWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+	return []DAGRunCondition{
+		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoNamespaceWorkerRunnableMessage, checkedAt),
+		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoNamespaceWorkerReadyMessage, checkedAt),
+	}
+}
+
+// NoAgentRunWorkerConditions are the conditions a run of a DAG with an
+// agent.run step on a model connection waits under when its matching workers
+// run every other consumer of its connections but not agent.run, as a worker
+// of an older release does. The scheduler's queue and the coordinator write
+// the same pair.
+func NoAgentRunWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+	return []DAGRunCondition{
+		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoAgentRunWorkerRunnableMessage, checkedAt),
+		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoAgentRunWorkerReadyMessage, checkedAt),
+	}
+}
+
+// NoChatWorkerConditions are the conditions a run of a DAG with a chat step
+// waits under when its matching workers run every other consumer of the DAG
+// but not chat steps, as a worker of an older release does. The scheduler's
+// queue and the coordinator write the same pair.
+func NoChatWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+	return []DAGRunCondition{
+		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoChatWorkerRunnableMessage, checkedAt),
+		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoChatWorkerReadyMessage, checkedAt),
+	}
+}
+
+// NoSandboxWorkerConditions are the conditions a run of a DAG with a
+// sandboxed step waits under when its matching workers run every other
+// consumer of the DAG but cannot run a sandbox, as a worker on a host that
+// lacks what a sandbox needs, or of an older release. The scheduler's queue
+// and the coordinator write the same pair.
+func NoSandboxWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+	return []DAGRunCondition{
+		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoSandboxWorkerRunnableMessage, checkedAt),
+		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoSandboxWorkerReadyMessage, checkedAt),
+	}
+}
+
+// Messages of NoSandboxWorkerConditions.
+const (
+	NoSandboxWorkerRunnableMessage = `The DAG-run cannot start because it has a sandboxed step, and no healthy matching worker can run a sandbox. "dagu sandbox check" on the host of a worker tells what it lacks.`
+	NoSandboxWorkerReadyMessage    = `No healthy matching worker can run a sandbox. "dagu sandbox check" on the host of a worker tells what it lacks.`
+)
+
+// Messages of NoChatWorkerConditions.
+const (
+	NoChatWorkerRunnableMessage = "The DAG-run cannot start because it has a chat step, and no healthy matching worker runs chat steps. Upgrade the matching workers."
+	NoChatWorkerReadyMessage    = "No healthy matching worker runs chat steps. Upgrade the matching workers."
+)
+
+// Messages of NoAgentRunWorkerConditions.
+const (
+	NoAgentRunWorkerRunnableMessage = "The DAG-run cannot start because it has an agent.run step, and no healthy matching worker runs agent.run. Upgrade the matching workers."
+	NoAgentRunWorkerReadyMessage    = "No healthy matching worker runs agent.run. Upgrade the matching workers."
+)
+
+// Messages of NoNamespaceWorkerConditions.
+const (
+	NoNamespaceWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another namespace than the default one, and every healthy matching worker runs a Dagu version without namespaces. Upgrade the matching workers."
+	NoNamespaceWorkerReadyMessage    = "No healthy matching worker runs other namespaces' runs. Upgrade the matching workers."
+)
+
 // Messages of NoConnectionWorkerConditions.
 const (
 	NoConnectionWorkerRunnableMessage = "The DAG-run cannot start because it declares connections, which no healthy matching worker supports. Upgrade the matching workers."
@@ -137,6 +217,44 @@ type DAGRunCondition struct {
 	Reason    string `json:"reason"`
 	Message   string `json:"message"`
 	CheckedAt string `json:"checkedAt"`
+	// WorkerSelector is set on a WorkerReady condition: the labels of the
+	// worker that the DAG-run waits for.
+	WorkerSelector map[string]string `json:"workerSelector,omitempty"`
+}
+
+// WithWorkerSelector returns conditions with selector set on the WorkerReady
+// one.
+func WithWorkerSelector(conditions []DAGRunCondition, selector map[string]string) []DAGRunCondition {
+	conditions = slices.Clone(conditions)
+	for i := range conditions {
+		if conditions[i].Type == DAGRunConditionWorkerReady {
+			conditions[i].WorkerSelector = selector
+		}
+	}
+	return conditions
+}
+
+// SameDAGRunConditions reports whether a and b tell the same, whenever each
+// was checked.
+func SameDAGRunConditions(a, b []DAGRunCondition) bool {
+	return slices.EqualFunc(a, b, func(x, y DAGRunCondition) bool {
+		return x.Type == y.Type && x.Status == y.Status && x.Reason == y.Reason && x.Message == y.Message &&
+			maps.Equal(x.WorkerSelector, y.WorkerSelector)
+	})
+}
+
+// WorkerWait returns the condition that tells why no worker can take the
+// DAG-run of st, or nil when the DAG-run does not wait for a worker.
+func (st *DAGRunStatus) WorkerWait() *DAGRunCondition {
+	if !holdsConditions(st.Status) {
+		return nil
+	}
+	for i := range st.Conditions {
+		if st.Conditions[i].Type == DAGRunConditionWorkerReady && st.Conditions[i].Status == DAGRunConditionStatusFalse {
+			return &st.Conditions[i]
+		}
+	}
+	return nil
 }
 
 // NewDAGRunCondition creates a runtime condition for a DAG-run.
@@ -226,13 +344,17 @@ type DAGRunStatus struct {
 	TriggerActor string            `json:"triggerActor,omitempty"`
 	// Resume marks a queued checkpoint resume. Retry planning honors it only
 	// while the attempt is queued, so retries of finished runs reset as usual.
-	Resume          bool                   `json:"resume,omitempty"`
-	ResumeAdmission *ResumeAdmission       `json:"resumeAdmission,omitempty"`
-	WorkerID        string                 `json:"workerId,omitempty"`
-	PID             PID                    `json:"pid,omitempty"`
-	PIDStartedAt    int64                  `json:"pidStartedAt,omitempty"`
-	Nodes           []*Node                `json:"nodes,omitempty"`
-	AgentSessions   []AgentSessionResource `json:"agentSessions,omitempty"`
+	Resume          bool             `json:"resume,omitempty"`
+	ResumeAdmission *ResumeAdmission `json:"resumeAdmission,omitempty"`
+	// Retried is the outcome that queuing a retry on this attempt replaced, so
+	// a dequeue can put it back. It means nothing once the attempt has left the
+	// queue.
+	Retried       *RetriedOutcome        `json:"retried,omitempty"`
+	WorkerID      string                 `json:"workerId,omitempty"`
+	PID           PID                    `json:"pid,omitempty"`
+	PIDStartedAt  int64                  `json:"pidStartedAt,omitempty"`
+	Nodes         []*Node                `json:"nodes,omitempty"`
+	AgentSessions []AgentSessionResource `json:"agentSessions,omitempty"`
 	// ModelUsageRecorded marks a status written by an engine that records
 	// each step's model usage, so a run that shows none used no model
 	// rather than ran before the engine recorded it.
@@ -262,6 +384,14 @@ type DAGRunStatus struct {
 	// TriggerSubject names the external subject that owns the run, such as an
 	// A2A task. Later attempts keep it.
 	TriggerSubject *TriggerSubject `json:"triggerSubject,omitempty"`
+	// A2AContextID is the contextId of the run's A2A task: the one the client
+	// sent, else the run ID. Later attempts keep it.
+	A2AContextID string `json:"a2aContextId,omitempty"`
+	// A2AContextKey identifies the authenticated A2A context. Later attempts keep it.
+	A2AContextKey string `json:"a2aContextKey,omitempty"`
+	// Incomplete marks an aborted run that nothing stopped: a retry left steps
+	// aborted. Error then starts with IncompleteRunError of those steps.
+	Incomplete bool `json:"incomplete,omitempty"`
 	// RetryDisabled refuses any retry of the run once it is terminal.
 	// Later attempts keep it.
 	RetryDisabled  bool   `json:"retryDisabled,omitempty"`
@@ -314,6 +444,9 @@ type DAGRunStatus struct {
 	// for a run that is not narrowed, and for a child run.
 	NodeList *NodeListRecord `json:"nodeList,omitempty"`
 
+	// Answers holds the answers to the commands sent to the run.
+	Answers []CommandAnswer `json:"answers,omitempty"`
+
 	// Ephemeral marks a run that leaves no trace: it is stored apart from the
 	// history, is not listed, emits no events, and is removed after it ends.
 	Ephemeral bool `json:"ephemeral,omitempty"`
@@ -326,6 +459,46 @@ type DAGRunStatus struct {
 	// ReusedInputs records, for each skipped step of a selected-steps run,
 	// where its carried outputs come from. The order is the DAG step order.
 	ReusedInputs []ReusedInput `json:"reusedInputs,omitempty"`
+
+	// DAGOutputs is the root outputs declaration of the DAG that the run ran
+	// (Spec 106), from which Results builds the results of the run.
+	DAGOutputs map[string]DAGOutput `json:"dagOutputs,omitempty"`
+}
+
+// CommandVerdict is what became of a command sent to a DAG-run.
+type CommandVerdict string
+
+const (
+	// CommandApplied marks a command whose effect the same status holds.
+	CommandApplied CommandVerdict = "applied"
+	// CommandRefused marks a command that changed nothing.
+	CommandRefused CommandVerdict = "refused"
+)
+
+// CommandAnswer is the answer to one command sent to a DAG-run.
+type CommandAnswer struct {
+	ID      string         `json:"id"`
+	Verdict CommandVerdict `json:"verdict"`
+	// Reason tells why the command was refused.
+	Reason string `json:"reason,omitempty"`
+	// Blocker names the step in the way: the later step that used the result which
+	// the command would replace, or the call that cannot run again now.
+	Blocker string `json:"blocker,omitempty"`
+}
+
+// FailureID names the failure of a step: its execution epoch in the attempt
+// attemptID. A step that runs again gets another one.
+func FailureID(attemptID string, epoch int) string {
+	return fmt.Sprintf("%s.%d", attemptID, max(epoch, 1))
+}
+
+// FailureID returns the name of the failure of node, a step of the run, or ""
+// when the step has not failed.
+func (st *DAGRunStatus) FailureID(node *Node) string {
+	if node.Status != NodeFailed {
+		return ""
+	}
+	return FailureID(st.AttemptID, node.Epoch)
 }
 
 // NodeListRecord is what the steps with nodes of a narrowed run did with its
@@ -369,13 +542,68 @@ type ReusedInput struct {
 	Changes []StepChange `json:"changes,omitempty"`
 }
 
-// ResumeAdmission identifies one checkpoint's queue publication. Admitted
-// means its item was durably published, not that execution has started or
-// succeeded. It is retained after dequeue so a repeated completion cannot
-// recreate an item already accepted by a dispatcher.
+// ResumeAdmission identifies one checkpoint's queue publication. The publisher
+// records ID when marking the run Queued, before the queue item becomes
+// visible, and writes nothing further to the run's status after hand-off.
+// Admitted is set by the dispatcher before dispatching or removing the item
+// (or by older publishers before this change); it records acknowledgement, not
+// that execution has started or succeeded, and is retained after dequeue so a
+// repeated completion cannot recreate an item already accepted by a dispatcher.
 type ResumeAdmission struct {
 	ID       string `json:"id"`
 	Admitted bool   `json:"admitted,omitempty"`
+}
+
+// RetriedOutcome is the outcome of an attempt that queuing a retry on it
+// replaced. It leaves out the process that ran the attempt, which has ended,
+// and the steps, which the queuing leaves as they are.
+type RetriedOutcome struct {
+	Status         Status            `json:"status"`
+	Conditions     []DAGRunCondition `json:"conditions,omitempty"`
+	TriggerType    TriggerType       `json:"triggerType,omitempty"`
+	TriggerActor   string            `json:"triggerActor,omitempty"`
+	WorkerID       string            `json:"workerId,omitempty"`
+	QueuedAt       string            `json:"queuedAt,omitempty"`
+	Incomplete     bool              `json:"incomplete,omitempty"`
+	AutoRetryCount int               `json:"autoRetryCount,omitempty"`
+	Error          string            `json:"error,omitempty"`
+}
+
+// KeepRetriedOutcome records in Retried what queuing a retry on st is about to
+// replace.
+func (st *DAGRunStatus) KeepRetriedOutcome() {
+	st.Retried = &RetriedOutcome{
+		Status:         st.Status,
+		Conditions:     st.Conditions,
+		TriggerType:    st.TriggerType,
+		TriggerActor:   st.TriggerActor,
+		WorkerID:       st.WorkerID,
+		QueuedAt:       st.QueuedAt,
+		Incomplete:     st.Incomplete,
+		AutoRetryCount: st.AutoRetryCount,
+		Error:          st.Error,
+	}
+}
+
+// RestoreRetriedOutcome undoes the queuing of a retry on st. It changes
+// nothing when Retried is not set.
+func (st *DAGRunStatus) RestoreRetriedOutcome() {
+	outcome := st.Retried
+	if outcome == nil {
+		return
+	}
+	st.Retried = nil
+	st.Status = outcome.Status
+	st.Conditions = outcome.Conditions
+	st.TriggerType = outcome.TriggerType
+	st.TriggerActor = outcome.TriggerActor
+	st.WorkerID = outcome.WorkerID
+	st.QueuedAt = outcome.QueuedAt
+	st.Incomplete = outcome.Incomplete
+	st.AutoRetryCount = outcome.AutoRetryCount
+	st.Error = outcome.Error
+	st.Resume = false
+	st.ResumeAdmission = nil
 }
 
 // StepChange names what changed for a step since a run that it carries
@@ -414,18 +642,39 @@ func (s DAGRunStatus) EffectiveClaimKey() string {
 	return s.AttemptKey
 }
 
-// NormalizeDAGRunConditions clears runtime conditions from non-queued statuses.
+// holdsConditions reports whether a DAG-run of status can wait for something
+// that its conditions tell: a queued one, and a waiting one whose resume
+// finds no worker.
+func holdsConditions(status Status) bool {
+	return status == Queued || status == Waiting
+}
+
+// NormalizeDAGRunConditions clears the runtime conditions of a DAG-run that
+// neither is queued nor waits.
 func NormalizeDAGRunConditions(status *DAGRunStatus) {
 	if status == nil {
 		return
 	}
-	if status.Status == Queued {
+	if holdsConditions(status.Status) {
 		if len(status.Conditions) > 0 {
 			status.Conditions = MergeDAGRunConditions(nil, status.Conditions...)
 		}
 		return
 	}
 	status.Conditions = nil
+}
+
+// AbortHeld shows the steps that a DAG-run left on hold as aborted once the run
+// is over. They keep their hold for a retry of the run.
+func AbortHeld(status *DAGRunStatus) {
+	if !status.Status.IsTerminal() {
+		return
+	}
+	for _, node := range status.Nodes {
+		if node != nil && node.Status == NodeOnHold {
+			node.Status = NodeAborted
+		}
+	}
 }
 
 // ScheduleWindow returns the window the run's schedule slot owns.
@@ -524,6 +773,16 @@ func (st *DAGRunStatus) ErrorText() string {
 	return stringutil.StripANSI(text)
 }
 
+// IncompleteRunError returns the error of an incomplete run, given the names of
+// its aborted steps. It is empty when there are none.
+func IncompleteRunError(steps []string) string {
+	if len(steps) == 0 {
+		return ""
+	}
+	return "the run is incomplete, steps not completed: " + strings.Join(steps, ", ") +
+		"; to run them, retry the run, or retry a step together with its downstream steps (--downstream)"
+}
+
 // ConnectionCause returns the connections that caused a failed run: the
 // connections of its failed steps, when each of them failed on a connection
 // that needs attention or ran sub-DAG runs that such connections failed
@@ -538,9 +797,14 @@ func (st *DAGRunStatus) ConnectionCause() []string {
 		if node == nil || node.Status != NodeFailed {
 			continue
 		}
-		cause := node.ConnectionCause
+		cause := slices.Clone(node.ConnectionCause)
 		if node.Connection != nil && node.Connection.Failure == ConnectionNeedsAttention {
-			cause = append(slices.Clone(cause), node.Connection.Name)
+			cause = append(cause, node.Connection.Name)
+		}
+		for _, conn := range node.MCPConnections {
+			if conn.Failure == ConnectionNeedsAttention {
+				cause = append(cause, conn.Name)
+			}
 		}
 		if len(cause) == 0 {
 			return nil
@@ -697,6 +961,37 @@ func (st *DAGRunStatus) handlerNodes() []handlerNode {
 		{canonicalAbortHandlerName, st.OnAbort},
 		{"onWait", st.OnWait},
 	}
+}
+
+// HasUnsettledFailure reports whether any failed or aborted node in the run
+// recorded an unsettled failure. Automatic DAG-level retries skip such runs so
+// an unconfirmed action or a rejected child run is not repeated unless a person
+// asks for it.
+func (st *DAGRunStatus) HasUnsettledFailure() bool {
+	if st == nil {
+		return false
+	}
+	if slices.ContainsFunc(st.Nodes, isUnsettledFailureNode) {
+		return true
+	}
+	for _, h := range st.handlerNodes() {
+		if isUnsettledFailureNode(h.node) {
+			return true
+		}
+	}
+	return false
+}
+
+// AwaitsAutoRetry reports whether the failed run has DAG-level automatic
+// retries left that will still run: a run with an unsettled failure has
+// none, whatever its retry count.
+func (st *DAGRunStatus) AwaitsAutoRetry() bool {
+	return st != nil && st.Status == Failed &&
+		st.AutoRetryCount < st.AutoRetryLimit && !st.HasUnsettledFailure()
+}
+
+func isUnsettledFailureNode(node *Node) bool {
+	return node != nil && node.Unsettled && (node.Status == NodeFailed || node.Status == NodeAborted)
 }
 
 func normalizeAbortHandlerLookup(name string) string {

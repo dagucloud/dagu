@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Dagu Desktop
+Comment=Run Dagu workflows on this computer
+Exec=dagu-desktop
+Icon=dagu-desktop
+Terminal=false
+Categories=Development;
+StartupWMClass=dagu-desktop

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -9,14 +9,15 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/runtime/transform"
 )
 
 type runOptions struct {
@@ -80,6 +81,30 @@ type runOptions struct {
 	keepWaits []string
 }
 
+// resetRetriedSteps resets, in the status of a run of dag, the steps that a
+// step retry runs again, as its agent resets them. It changes nothing for other
+// executions, or for a retry that its agent refuses.
+func (o runOptions) resetRetriedSteps(dag *ir.DAG) ir.StatusOption {
+	return func(status *ir.DAGRunStatus) {
+		if o.step == "" {
+			return
+		}
+		nodes, err := transform.RetryNodes(dag, status.Nodes)
+		if err != nil {
+			return
+		}
+		plan, err := runtime.CreateStepRetryPlanWithOptions(dag, nodes, o.step, runtime.StepRetryPlanOptions{
+			// In a retry of a child run's step, the steps after it are the child's.
+			IncludeDownstream: o.includeDownstream && len(o.retryPath.Hops) == 0,
+			ContinuesCall:     o.retryPath.ContinuesRuns(),
+		})
+		if err != nil {
+			return
+		}
+		transform.WithNodes(plan.NodeData())(status)
+	}
+}
+
 // prepareTools prepares the tools of dag for one attempt of the run. A
 // workflow-test case installs them only when it has a real step.
 func (o runOptions) prepareTools(ctx *Context, dag *ir.DAG) ([]string, error) {
@@ -102,10 +127,6 @@ func (o runOptions) withTestOptions(agentOpts agent.Options) agent.Options {
 	return agentOpts
 }
 
-func dagDefinitionIDFromEnv() string {
-	return os.Getenv(runenv.EnvKeyDAGDefinitionID)
-}
-
 func parallelItemFromEnv(env []string) string {
 	prefix := runenv.EnvKeyParallelItem + "="
 	for _, e := range slices.Backward(env) {
@@ -124,7 +145,8 @@ func withPreparedLocalExecution(
 	buildAttempt func(context.Context) (dagrun.Attempt, error),
 	run func(dagrun.Attempt) error,
 ) error {
-	prepared, err := intake.PrepareLocalExecution(ctx.Context, intake.LocalRequest{
+	sweepAgentTurns(ctx, 0)
+	prepared, recordFailure, err := intake.PrepareLocalExecution(ctx.Context, intake.LocalRequest{
 		ProcRepository:   ctx.Persistence.ProcRepository,
 		DAGRunRepository: ctx.Persistence.DAGRunRepository,
 		DAG:              dag,
@@ -137,19 +159,39 @@ func withPreparedLocalExecution(
 		ScheduleTime:     opts.scheduleTime,
 		ScheduleWindow:   opts.scheduleWindow,
 		ProfileName:      opts.profileName,
-		LogBaseDir:       ctx.projectPaths().LogDir,
-		ArtifactBaseDir:  ctx.projectPaths().ArtifactDir,
+		LogBaseDir:       ctx.namespacePaths().LogDir,
+		ArtifactBaseDir:  ctx.namespacePaths().ArtifactDir,
 		BuildAttempt:     buildAttempt,
-	})
+	}, opts.resetRetriedSteps(dag))
 	if err != nil {
 		logger.Debug(ctx, "Failed to prepare local execution", tag.Error(err))
 		return err
 	}
 
-	prevProc := ctx.Proc
+	prevProc, prevRecordFailure := ctx.Proc, ctx.recordFailure
 	ctx.Proc = prepared.Proc
+	ctx.recordFailure = nil
+	// A workflow test reports the error of a case that could not run itself.
+	if opts.testSideEffects == nil {
+		ctx.recordFailure = func(cause error, statusOpts ...ir.StatusOption) {
+			statusOpts = append(statusOpts,
+				ir.WithParallelItem(opts.parallelItem),
+				ir.WithTargetNodes(opts.targetNodes),
+				ir.WithDates(opts.dates),
+				ir.WithDefaultSlot(opts.defaultSlot),
+				ir.WithNoReuse(opts.noReuse),
+			)
+			if err := recordFailure(cause, statusOpts...); err != nil {
+				logger.Warn(ctx, "Failed to record the failure of the dag-run",
+					tag.DAG(dag.Name),
+					tag.RunID(dagRunID),
+					tag.Error(err),
+				)
+			}
+		}
+	}
 	defer func() {
-		ctx.Proc = prevProc
+		ctx.Proc, ctx.recordFailure = prevProc, prevRecordFailure
 		// A record left behind makes the run look alive until it goes stale,
 		// so the failure is logged. It does not change the run's result.
 		if err := prepared.Proc.Stop(ctx); err != nil {
@@ -161,5 +203,24 @@ func withPreparedLocalExecution(
 		}
 	}()
 
-	return run(prepared.Attempt)
+	err = run(prepared.Attempt)
+	ctx.runFailed(err, nil)
+	return err
+}
+
+// runFailed records that the run that the command prepared failed with err,
+// unless err is nil or the run has a status, which the agent writes once it has
+// set up the run. Only the first failure counts, as its callers pass it on.
+// logFile is the log of the run, or nil when it has none.
+func (c *Context) runFailed(err error, logFile *os.File) {
+	record := c.recordFailure
+	if err == nil || record == nil {
+		return
+	}
+	c.recordFailure = nil
+	var opts []ir.StatusOption
+	if logFile != nil {
+		opts = append(opts, ir.WithLogFilePath(logFile.Name()))
+	}
+	record(err, opts...)
 }

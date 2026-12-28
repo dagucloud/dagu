@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package sql provides SQL executor capabilities for PostgreSQL and SQLite databases.
@@ -17,15 +17,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/workpath"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/workpath"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 // File system constants
@@ -40,6 +40,7 @@ var (
 type sqlExecutor struct {
 	mu              sync.Mutex
 	step            ir.Step
+	workDir         string // base for a relative script file
 	cfg             *Config
 	driver          Driver
 	connMgr         *ConnectionManager
@@ -115,6 +116,7 @@ func newSQLExecutor(ctx context.Context, step ir.Step, driverName string) (execu
 
 	return &sqlExecutor{
 		step:          step,
+		workDir:       workDir,
 		cfg:           cfg,
 		driver:        driver,
 		connMgr:       connMgr,
@@ -371,7 +373,7 @@ func (e *sqlExecutor) getQuery() (string, error) {
 	if e.step.Script != "" {
 		// Handle file:// prefix for external SQL files
 		if after, ok := strings.CutPrefix(e.step.Script, "file://"); ok {
-			filePath := after
+			filePath := workpath.Resolve(e.workDir, after)
 			content, err := fileutil.ReadFile(filePath)
 			if err != nil {
 				return "", fmt.Errorf("failed to read sql file %q: %w", filePath, err)
@@ -438,7 +440,7 @@ func (e *sqlExecutor) executeQuery(ctx context.Context, query string) error {
 	qe := GetQueryExecutor(db, tx)
 
 	// Determine if query returns rows
-	if isSelectQuery(convertedQuery, e.commentSyntax()) {
+	if isSelectQuery(convertedQuery, e.syntax()) {
 		rowCount, err := e.executeSelectQuery(ctx, qe, convertedQuery, params)
 		if err != nil {
 			metrics.Status = "error"
@@ -472,7 +474,7 @@ func (e *sqlExecutor) executeQuery(ctx context.Context, query string) error {
 
 // executeScript executes a SQL script with multiple statements.
 func (e *sqlExecutor) executeScript(ctx context.Context, script string) error {
-	statements := splitStatements(script)
+	statements := splitStatements(script, syntaxFor(e.driver.PlaceholderFormat()))
 	if len(statements) == 0 {
 		return nil
 	}
@@ -533,7 +535,7 @@ func (e *sqlExecutor) executeStatement(ctx context.Context, qe QueryExecutor, st
 		return err
 	}
 
-	if isSelectQuery(convertedStmt, e.commentSyntax()) {
+	if isSelectQuery(convertedStmt, e.syntax()) {
 		rowCount, err := e.executeSelectQuery(ctx, qe, convertedStmt, params)
 		if err != nil {
 			metrics.Status = "error"
@@ -593,20 +595,20 @@ func (e *sqlExecutor) executeSelectQuery(ctx context.Context, qe QueryExecutor, 
 		defer func() {
 			// Close the file first
 			closeErr := outputFile.Close()
+			if err != nil {
+				// Discard partial temp file when the query or write failed
+				_ = fileutil.Remove(tmpFile)
+				return
+			}
 			if closeErr != nil {
-				// Only set error if no previous error
-				if err == nil {
-					err = fmt.Errorf("failed to close output file: %w", closeErr)
-				}
+				err = fmt.Errorf("failed to close output file: %w", closeErr)
 				// Try to remove temp file on close failure
 				_ = fileutil.Remove(tmpFile)
 				return
 			}
-			// Atomic rename only if close succeeded
+			// Atomic rename only if query and close succeeded
 			if renameErr := fileutil.ReplaceFile(tmpFile, e.cfg.OutputFile); renameErr != nil {
-				if err == nil {
-					err = fmt.Errorf("failed to rename output file: %w", renameErr)
-				}
+				err = fmt.Errorf("failed to rename output file: %w", renameErr)
 				// Try to remove temp file on rename failure
 				_ = fileutil.Remove(tmpFile)
 			}
@@ -653,6 +655,11 @@ func (e *sqlExecutor) executeSelectQuery(ctx context.Context, qe QueryExecutor, 
 
 // executeExecQuery executes a non-SELECT query (INSERT, UPDATE, DELETE, etc.).
 func (e *sqlExecutor) executeExecQuery(ctx context.Context, qe QueryExecutor, query string, params []any) (int64, error) {
+	// The SQLite driver returns no result for a query without a statement,
+	// and RowsAffected on that result panics.
+	if !hasStatement(query, e.syntax().commentSyntax) {
+		return 0, nil
+	}
 	result, err := qe.ExecContext(ctx, query, params...)
 	if err != nil {
 		return 0, err
@@ -677,21 +684,127 @@ func (e *sqlExecutor) writeMetrics(metrics *ExecutionMetrics) {
 }
 
 // isSelectQuery determines if a query is a SELECT statement.
-func isSelectQuery(query string, syntax commentSyntax) bool {
-	trimmed := strings.ToUpper(trimLeadingComments(query, syntax))
+func isSelectQuery(query string, syntax sqlSyntax) bool {
+	statement := trimLeadingComments(query, syntax.commentSyntax)
+
+	// A WITH statement is decided by what follows its CTE list, so this comes
+	// before the RETURNING check, which would also match inside a CTE body.
+	if strings.HasPrefix(strings.ToUpper(statement), "WITH") {
+		return withReturnsRows(statement, syntax)
+	}
 
 	// Check for RETURNING clause (PostgreSQL/SQLite)
 	// INSERT/UPDATE/DELETE with RETURNING returns rows like SELECT
-	if strings.Contains(trimmed, " RETURNING ") || strings.HasSuffix(trimmed, " RETURNING") {
+	if hasReturning(query, syntax) {
 		return true
 	}
 
+	trimmed := strings.ToUpper(trimLeadingComments(query, syntax.commentSyntax))
+
 	// Standard select-like statements
 	return strings.HasPrefix(trimmed, "SELECT") ||
-		strings.HasPrefix(trimmed, "WITH") ||
 		strings.HasPrefix(trimmed, "TABLE") ||
 		strings.HasPrefix(trimmed, "VALUES") ||
 		strings.HasPrefix(trimmed, "PRAGMA")
+}
+
+// hasReturning reports whether query has the keyword RETURNING, next to any
+// whitespace or punctuation, outside string literals, quoted identifiers, and
+// comments.
+func hasReturning(query string, syntax sqlSyntax) bool {
+	found := false
+	scanSQLCode(query, syntax, func(i int) int {
+		if !isParamStart(query[i]) {
+			return i + 1
+		}
+		end := i + 1
+		for end < len(query) && followsIdentChar(query, end+1) {
+			end++
+		}
+		if !followsIdentChar(query, i) && strings.EqualFold(query[i:end], "RETURNING") {
+			found = true
+			return len(query)
+		}
+		return end
+	})
+	return found
+}
+
+// withReturnsRows reports whether a statement that starts with WITH returns
+// rows: its main statement is not INSERT, UPDATE, DELETE, REPLACE, or MERGE,
+// or has a RETURNING clause. Only code outside parentheses is read, which
+// leaves out the CTE bodies.
+func withReturnsRows(query string, syntax sqlSyntax) bool {
+	var (
+		depth           int
+		previous        string // last word or symbol outside parentheses
+		main            string // keyword that starts the main statement
+		returningClause bool
+	)
+	// readWord takes a word outside parentheses. DELETE and the like are also
+	// valid CTE names, and so are the columns that SEARCH ... SET and
+	// CYCLE ... SET ... USING name.
+	readWord := func(word string) {
+		setsColumn := previous == "SET" || previous == "USING"
+		isName := previous == "WITH" || previous == "RECURSIVE" || previous == "," || setsColumn
+		switch word {
+		case "SELECT", "VALUES", "TABLE", "INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE":
+			if main == "" && !isName {
+				main = word
+			}
+		case "RETURNING":
+			if !isName {
+				returningClause = true
+			}
+		}
+		previous = word
+		if setsColumn {
+			previous = "name"
+		}
+	}
+	for i := 0; i < len(query); {
+		if end := nonCodeEnd(query, i, syntax); end > i {
+			// A quoted identifier is a word that matches no keyword. String
+			// literals and comments are skipped.
+			if depth == 0 && strings.IndexByte("\"`[", query[i]) >= 0 {
+				readWord(query[i:end])
+			}
+			i = end
+			continue
+		}
+		next := i + 1
+		switch c := query[i]; {
+		case c == '(':
+			// A parenthesized main query: it follows the last CTE, or the
+			// column a SEARCH or CYCLE clause sets.
+			if depth == 0 && main == "" && (previous == ")" || previous == "name") {
+				main = "("
+			}
+			depth++
+		case c == ')':
+			depth--
+			if depth == 0 {
+				previous = ")"
+			}
+		case depth != 0 || strings.IndexByte(" \t\r\n\f", c) >= 0:
+		case isParamStart(c) && !followsIdentChar(query, i):
+			// A word ends where hasReturning's does, so returning$col is one word.
+			for next < len(query) && followsIdentChar(query, next+1) {
+				next++
+			}
+			readWord(strings.ToUpper(query[i:next]))
+		default:
+			previous = string(c)
+		}
+		i = next
+	}
+	switch main {
+	case "INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE":
+		return returningClause
+	default:
+		// Includes a main statement in parentheses, which is a query.
+		return true
+	}
 }
 
 // commentSyntax is how a SQL dialect ends its comments.
@@ -700,22 +813,37 @@ type commentSyntax struct {
 	lineEndsAtCR bool
 	// nestedBlocks lets /* */ comments nest.
 	nestedBlocks bool
+	// blockNeedsClose makes a /* comment without its */ a syntax error
+	// instead of a comment to the end of the input.
+	blockNeedsClose bool
 }
 
 // postgresComments follows the PostgreSQL lexer. The zero commentSyntax
-// follows SQLite, which ends a line comment only at a newline and does not
-// nest block comments.
-var postgresComments = commentSyntax{lineEndsAtCR: true, nestedBlocks: true}
+// follows SQLite, which ends a line comment only at a newline, does not nest
+// block comments, and ends an unclosed block comment at the end of the input.
+var postgresComments = commentSyntax{lineEndsAtCR: true, nestedBlocks: true, blockNeedsClose: true}
 
-func (e *sqlExecutor) commentSyntax() commentSyntax {
-	if e.driver.Name() == "postgres" {
-		return postgresComments
+// syntax returns the lexical rules of the executor's dialect.
+func (e *sqlExecutor) syntax() sqlSyntax {
+	return syntaxFor(e.driver.PlaceholderFormat())
+}
+
+// hasStatement reports whether query holds a statement, not only whitespace,
+// comments, and empty statements.
+func hasStatement(query string, syntax commentSyntax) bool {
+	for {
+		query = trimLeadingComments(query, syntax)
+		rest, empty := strings.CutPrefix(query, ";")
+		if !empty {
+			return query != ""
+		}
+		query = rest
 	}
-	return commentSyntax{}
 }
 
 // trimLeadingComments returns query without the whitespace, line comments,
-// and block comments before its first keyword.
+// and block comments before its first keyword. A block comment that the
+// dialect requires to be closed stays when it is not.
 func trimLeadingComments(query string, syntax commentSyntax) string {
 	for {
 		query = strings.TrimSpace(query)
@@ -732,6 +860,9 @@ func trimLeadingComments(query string, syntax commentSyntax) string {
 		case strings.HasPrefix(query, "/*"):
 			end := blockCommentEnd(query, syntax.nestedBlocks)
 			if end < 0 {
+				if syntax.blockNeedsClose {
+					return query
+				}
 				return ""
 			}
 			query = query[end:]
@@ -768,82 +899,24 @@ func blockCommentEnd(query string, nested bool) int {
 	return -1
 }
 
-// splitStatements splits a SQL script into individual statements.
-func splitStatements(script string) []string {
+// splitStatements splits a SQL script at the semicolons that syntax reads
+// as code. Segments that hold only whitespace and comments are dropped.
+func splitStatements(script string, syntax sqlSyntax) []string {
 	var statements []string
-	var current strings.Builder
-	inString := false
-	stringChar := rune(0)
-	inDollarQuote := false
-	dollarTag := ""
-
-	runes := []rune(script)
-	for i := 0; i < len(runes); i++ {
-		r := runes[i]
-
-		// Handle dollar-quoted strings (PostgreSQL specific)
-		if !inString && r == '$' {
-			tagEnd := i + 1
-			for tagEnd < len(runes) && (runes[tagEnd] == '_' || (runes[tagEnd] >= 'a' && runes[tagEnd] <= 'z') || (runes[tagEnd] >= 'A' && runes[tagEnd] <= 'Z') || (runes[tagEnd] >= '0' && runes[tagEnd] <= '9')) {
-				tagEnd++
-			}
-			if tagEnd < len(runes) && runes[tagEnd] == '$' {
-				tag := string(runes[i : tagEnd+1])
-				if inDollarQuote && tag == dollarTag {
-					inDollarQuote = false
-					dollarTag = ""
-				} else if !inDollarQuote {
-					inDollarQuote = true
-					dollarTag = tag
-				}
-				current.WriteString(tag)
-				i = tagEnd
-				continue
-			}
+	start := 0
+	add := func(seg string) {
+		if hasStatement(seg, syntax.commentSyntax) {
+			statements = append(statements, strings.TrimSpace(seg))
 		}
-
-		if inDollarQuote {
-			current.WriteRune(r)
-			continue
-		}
-
-		if (r == '\'' || r == '"') && !inString {
-			inString = true
-			stringChar = r
-			current.WriteRune(r)
-			continue
-		}
-
-		if inString {
-			current.WriteRune(r)
-			if r == stringChar {
-				if i+1 < len(runes) && runes[i+1] == stringChar {
-					current.WriteRune(runes[i+1])
-					i++
-				} else {
-					inString = false
-				}
-			}
-			continue
-		}
-
-		if r == ';' {
-			stmt := strings.TrimSpace(current.String())
-			if stmt != "" {
-				statements = append(statements, stmt)
-			}
-			current.Reset()
-			continue
-		}
-
-		current.WriteRune(r)
 	}
-
-	stmt := strings.TrimSpace(current.String())
-	if stmt != "" {
-		statements = append(statements, stmt)
-	}
-
+	scanSQLCode(script, syntax, func(i int) int {
+		if script[i] == ';' {
+			add(script[start:i])
+			start = i + 1
+		}
+		return i + 1
+	})
+	add(script[start:])
 	return statements
 }
 

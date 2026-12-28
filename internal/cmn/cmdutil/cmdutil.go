@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmdutil
@@ -175,7 +175,7 @@ func ParsePipedCommand(cmdString string) ([][]string, error) {
 		case inEscape:
 			current = append(current, r)
 			inEscape = false
-		case r == '\\':
+		case r == '\\' && !inSingleQuote:
 			current = append(current, r)
 			inEscape = true
 		case r == '"' && !inBacktick && !inSingleQuote:

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connect
@@ -11,7 +11,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 )
 
 // ClientMetadataPath is the path, under the server's public URL, of its
@@ -76,6 +76,9 @@ type MCPClientOptions struct {
 	Name string
 	// PublicURL is the server's usable public URL, or empty.
 	PublicURL string
+	// CallbackURI is the localhost callback that a web client registered
+	// at PublicURL records, or empty.
+	CallbackURI string
 	// ClientMetadataURL is the URL of the server's Client ID Metadata
 	// Document, or empty when the server has no public HTTPS URL.
 	ClientMetadataURL string
@@ -207,6 +210,9 @@ func (e *Engine) dcrApp(ctx context.Context, registrar Registrar, d *Discovery, 
 		return nil, err
 	}
 	app.Name = opts.Name
+	if app.ClientType == connection.ClientTypeWeb {
+		app.CallbackURI = opts.CallbackURI
+	}
 	return e.store.CreateApp(ctx, app)
 }
 

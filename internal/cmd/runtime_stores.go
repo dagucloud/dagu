@@ -1,35 +1,36 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
 
 import (
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/build"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
-	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	"github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/secret/providers"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/build"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/connection/mailauth"
+	"github.com/dagucloud/dagu/v3/internal/connection/statusevent"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	fileaudit "github.com/dagucloud/dagu/v3/internal/persis/file/audit"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/secret/providers"
 )
 
 type executionStores struct {
 	SecretStore  secret.Store
 	ProfileStore profile.Store
 	// SecretResolver and ProfileResolver resolve a run's secrets and
-	// profiles in the command's project alone while projects are on. Both
-	// are nil while projects are off, and a run then adds the layers of the
-	// workspace its DAG's label names.
+	// profiles in the command's namespace alone. Each is nil while its store
+	// is.
 	SecretResolver       providers.ReferenceResolver
 	ProfileResolver      profile.RuntimeResolver
 	Connections          agent.ConnectionChecker
@@ -39,6 +40,8 @@ type executionStores struct {
 	// the worker nodes. It is nil without inventories.
 	Nodes    runtime.NodeSelector
 	HostKeys inventory.HostKeyStore
+	// NewIdentitySource makes the source of a run's identity tokens.
+	NewIdentitySource func(identity.Run) identity.Source
 }
 
 // runtimeStores creates the runtime store bundle for this command context.
@@ -47,27 +50,29 @@ func (c *Context) runtimeStores() executionStores {
 	stores := executionStores{
 		SecretStore:          c.settings.SecretStore(c),
 		ProfileStore:         c.settings.ProfileStore(c),
-		MaterializationStore: c.projectStores.MaterializationStore,
+		MaterializationStore: c.namespaceStores.MaterializationStore,
 		Inventory:            inventories,
 		HostKeys:             c.runtimeHostKeyStore(),
 	}
 	if inventories != nil {
-		stores.Nodes = inventory.NewProjectNodes(inventories, c.runtimeWorkerNodeStore())
+		stores.Nodes = inventory.NewNamespaceNodes(inventories, c.runtimeWorkerNodeStore())
 	}
 	switch {
 	case !c.Config.ConnectionsEnabled:
 		stores.Connections = agent.NewDisabledConnectionChecker()
 	case c.serverStores != nil:
 		recorder := c.connectionStatusRecorder(eventstore.SourceServiceCLI)
-		stores.Connections = agent.NewStoreConnectionChecker(c.serverStores.ConnectionStore, c.serverStores.ConnectionLocks(), recorder.Record)
+		stores.Connections = agent.NewStoreConnectionChecker(c.serverStores.ConnectionStore, c.serverStores.ConnectionLocks(),
+			c.serverStores.ConnectionCatalogLocks(), recorder.Record)
 	}
-	if c.Config.ProjectsEnabled {
-		if stores.SecretStore != nil {
-			stores.SecretResolver = secret.NewProjectReferenceResolver(stores.SecretStore)
-		}
-		if stores.ProfileStore != nil {
-			stores.ProfileResolver = profile.NewProjectResolver(stores.ProfileStore, stores.SecretStore)
-		}
+	if c.namespaceStores != nil {
+		stores.NewIdentitySource = c.namespaceStores.IdentitySigner().Source
+	}
+	if stores.SecretStore != nil {
+		stores.SecretResolver = secret.NewNamespaceReferenceResolver(stores.SecretStore)
+	}
+	if stores.ProfileStore != nil {
+		stores.ProfileResolver = profile.NewNamespaceResolver(stores.ProfileStore, stores.SecretStore)
 	}
 	return stores
 }
@@ -78,7 +83,7 @@ func (c *Context) runtimeStores() executionStores {
 func (c *Context) connectionStatusRecorder(service string) *statusevent.Recorder {
 	cfg := statusevent.Config{
 		Store:  c.serverStores.ConnectionStore,
-		Events: c.event,
+		Events: c.connectionEventsOf,
 		Source: eventstore.Source{Service: service, Instance: c.EventSourceInstance},
 	}
 	if c.Config.Server.Audit.Enabled {
@@ -133,6 +138,26 @@ func (s executionStores) subDAGConnections(workerID string) func(*ir.DAG) agent.
 		return nil
 	}
 	return func(*ir.DAG) agent.ConnectionChecker { return checker }
+}
+
+// newIdentitySourceFor returns what makes the source of the identity tokens of
+// a run that workerID executes, or nil for a run on a worker, which signs no
+// token.
+func (s executionStores) newIdentitySourceFor(workerID string) func(identity.Run) identity.Source {
+	if workerID != "local" {
+		return nil
+	}
+	return s.NewIdentitySource
+}
+
+// identitySource returns the source of the identity tokens of run, which
+// workerID executes, or nil when it has none.
+func (s executionStores) identitySource(workerID string, run identity.Run) identity.Source {
+	newSource := s.newIdentitySourceFor(workerID)
+	if newSource == nil {
+		return nil
+	}
+	return newSource(run)
 }
 
 // subDAGSecretResolver returns the resolver a sub-DAG run uses for its
@@ -190,6 +215,17 @@ func (c *Context) hostKeyStore() (*store.HostKeyStore, error) {
 // workerNodeStore opens the worker nodes of this installation.
 func (c *Context) workerNodeStore() (*store.WorkerNodeStore, error) {
 	return c.serverStores.WorkerNodeStore()
+}
+
+// workerCertificateStore returns the records of worker certificates, or nil
+// when the backend cannot hold them.
+func (c *Context) workerCertificateStore() persis.WorkerCertificateStore {
+	certificates, err := c.serverStores.WorkerCertificateStore()
+	if err != nil {
+		logger.Warn(c, "Worker certificates are unavailable", tag.Error(err))
+		return nil
+	}
+	return certificates
 }
 
 // runtimeWorkerNodeStore returns the worker nodes for runs, or nil when the

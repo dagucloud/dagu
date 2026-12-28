@@ -1,0 +1,10 @@
+harnesses:
+  my-cli:
+    binary: my-agent
+steps:
+  - id: review
+    action: agent.run
+    with:
+      provider: my-cli
+      prompt: hi
+      max_tool_iterations: 3

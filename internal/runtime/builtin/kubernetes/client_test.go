@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package kubernetes
@@ -6,6 +6,7 @@ package kubernetes
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -388,4 +389,11 @@ func TestBuildJobAppliesExtendedKubernetesConfig(t *testing.T) {
 	assert.Equal(t, []int32{42}, job.Spec.PodFailurePolicy.Rules[0].OnExitCodes.Values)
 	require.Len(t, job.Spec.PodFailurePolicy.Rules[1].OnPodConditions, 1)
 	assert.Equal(t, corev1.ConditionTrue, job.Spec.PodFailurePolicy.Rules[1].OnPodConditions[0].Status)
+}
+
+// Truncating to 50 characters leaves the hyphen at index 49 at the end.
+func TestSanitizeNameTruncation(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, strings.Repeat("a", 49), sanitizeName(strings.Repeat("a", 49)+"-step"))
 }

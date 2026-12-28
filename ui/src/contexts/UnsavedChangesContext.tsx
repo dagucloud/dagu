@@ -6,6 +6,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
 
 /** Saves the edits. Resolves true only when the server has them. */
 type SaveHandler = () => Promise<boolean>;
@@ -55,6 +56,8 @@ export function UnsavedChangesProvider({
   const setHasUnsavedChanges = useCallback((value: boolean) => {
     setHasUnsavedChangesState(value);
   }, []);
+
+  useHoldUnsavedEdits(hasUnsavedChanges);
 
   const save = useCallback<SaveHandler>(async () => {
     try {

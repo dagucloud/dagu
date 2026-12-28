@@ -1,22 +1,24 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package computer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/computerhost"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/computerhost"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 )
 
 const (
@@ -32,6 +34,8 @@ const (
 	workAppFile = "work-app"
 	// appLocksDir holds a lock for each application a step works in.
 	appLocksDir = "apps"
+	// displaysDir holds a directory for each X display.
+	displaysDir = "displays"
 )
 
 // desktopLease holds a lock steps on one host share. The desktop lock
@@ -47,13 +51,24 @@ type desktopLease struct {
 
 // userDesktopLock returns the lock shared by every Dagu process of the user,
 // whatever its data directory, since they all operate the same desktop. It
-// is empty when the user has no cache directory.
+// is empty when the user has no cache directory. An X display is a desktop
+// of its own, so each has its own lock.
 func userDesktopLock() string {
 	dir, err := os.UserCacheDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, "dagu", computerhost.DataDirName, desktopLockName)
+	dir = filepath.Join(dir, "dagu", computerhost.DataDirName)
+	if display := os.Getenv("DISPLAY"); runtime.GOOS == "linux" && display != "" {
+		dir = filepath.Join(dir, displaysDir, displayName(display))
+	}
+	return filepath.Join(dir, desktopLockName)
+}
+
+// displayName names an X display's directory. A display's first screen may
+// be named or left out, as :1.0 and :1, and is one desktop either way.
+func displayName(display string) string {
+	return appLockName(strings.TrimSuffix(display, ".0"))
 }
 
 // acquireDesktop waits for the desktop lock in lockDir.
@@ -206,6 +221,9 @@ func (r *run) takeDesktop(ctx context.Context, app string) error {
 		}
 		r.releaseDesktop()
 	}
+	if r.wantsScreen() {
+		return errScreenWanted
+	}
 	if err := r.takeApp(ctx, app); err != nil {
 		return err
 	}
@@ -221,10 +239,25 @@ func (r *run) takeDesktop(ctx context.Context, app string) error {
 	return nil
 }
 
-// tryDesktop takes the desktop unless another step holds it, waiting for
-// nothing, and reports whether the step holds it.
+// errScreenWanted stops an operation that needs the desktop in a step that
+// takes it only once a person lets it; the step then pauses to ask. See
+// waitForScreen.
+var errScreenWanted = errors.New("the step waits to be let use the screen")
+
+// wantsScreen reports a step that must ask before it takes the desktop:
+// one set to ask that no person has let yet. An operation in which an
+// element already acted cannot start over once the person answers, so it
+// takes the desktop as a step set to when_away does, unless a model drives
+// it, which goes on from what it carried out.
+func (r *run) wantsScreen() bool {
+	return r.cfg.Screen == screenAsk && !r.granted && (!r.acted || r.driving)
+}
+
+// tryDesktop takes the desktop unless another step holds it or the step
+// has yet to be let use the screen, waiting for nothing, and reports
+// whether the step holds it.
 func (r *run) tryDesktop(ctx context.Context) bool {
-	if r.lease == nil {
+	if r.lease == nil && !r.wantsScreen() {
 		r.lease, _ = tryLock(ctx, r.lockDir)
 	}
 	return r.lease != nil

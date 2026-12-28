@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mcp
@@ -11,11 +11,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/workbook"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/workbook"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
@@ -39,7 +39,6 @@ func TestValidateWorkbookReadInput(t *testing.T) {
 		{"wrong extension", readInput{Target: readTargetWorkbook, Path: "book.xls"}, readFieldPath},
 		{"name forbidden", readInput{Target: readTargetWorkbook, Path: "a.xlsx", Name: "x"}, readFieldName},
 		{"query forbidden", readInput{Target: readTargetWorkbook, Path: "a.xlsx", Query: "x"}, readFieldQuery},
-		{"workspace forbidden", readInput{Target: readTargetWorkbook, Path: "a.xlsx", Workspace: "default"}, readFieldWorkspace},
 		{"path forbidden on dags", readInput{Target: readTargetDAGs, Path: "a.xlsx"}, readFieldPath},
 		{"password forbidden on dags", readInput{Target: readTargetDAGs, Password: "secret"}, readFieldPassword},
 	} {
@@ -113,7 +112,7 @@ func TestReadAuditMetadataWorkbookPath(t *testing.T) {
 		assert.NotContains(t, value, "pw-not-logged")
 	}
 
-	wiki := readAuditMetadata(readInput{Target: readTargetWikiPage, Workspace: "default", Path: "guides/intro"})
+	wiki := readAuditMetadata(readInput{Target: readTargetWikiPage, Path: "guides/intro"})
 	assert.Equal(t, "guides/intro", wiki.Attributes["doc_path"])
 	assert.NotContains(t, wiki.Attributes, "workbook_path")
 }

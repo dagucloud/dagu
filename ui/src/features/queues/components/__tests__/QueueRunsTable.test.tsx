@@ -1,7 +1,7 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -10,6 +10,10 @@ import {
   Status,
   StatusLabel,
 } from '@/api/v1/schema';
+import {
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
 import QueueRunsTable from '../QueueRunsTable';
 
 vi.mock('@/contexts/ConfigContext', () => ({
@@ -235,5 +239,120 @@ describe('QueueRunsTable', () => {
     const marks = screen.getAllByText('Backfill');
     expect(marks).toHaveLength(1);
     expect(marks[0]).toHaveAttribute('title', 'Backfill bf123456');
+  });
+
+  // A shared queue lists the runs of other namespaces too; the page cannot open
+  // them, so their rows name the namespace instead.
+  it('names the namespace of a run of another namespace and does not open it', () => {
+    const run = (
+      dagRunId: string,
+      namespace?: string
+    ): components['schemas']['DAGRunSummary'] => ({
+      dagRunId,
+      name: 'etl',
+      status: Status.Queued,
+      statusLabel: StatusLabel.queued,
+      startedAt: '-',
+      finishedAt: '-',
+      artifactsAvailable: false,
+      autoRetryCount: 0,
+      queuedAt: '2026-05-19T01:00:00Z',
+      namespace,
+    });
+    const onDAGRunClick = vi.fn();
+
+    render(
+      <QueueRunsTable
+        items={[run('own-run', 'default'), run('other-run', 'payments')]}
+        onDAGRunClick={onDAGRunClick}
+        showQueuedAt
+      />
+    );
+
+    const other = screen.getByText('other-run').closest('tr')!;
+    expect(other).toHaveAttribute(
+      'title',
+      'This run belongs to namespace payments'
+    );
+    expect(screen.getByText('payments')).toBeInTheDocument();
+    expect(screen.queryByText('default')).not.toBeInTheDocument();
+    fireEvent.click(other);
+    expect(onDAGRunClick).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('own-run').closest('tr')!);
+    expect(onDAGRunClick).toHaveBeenCalledWith(
+      expect.objectContaining({ dagRunId: 'own-run' }),
+      expect.anything()
+    );
+  });
+
+  // A remote node of a release with projects names the namespace project.
+  it('names the namespace of a run of a remote node with projects', () => {
+    const run = {
+      dagRunId: 'other-run',
+      name: 'etl',
+      status: Status.Queued,
+      statusLabel: StatusLabel.queued,
+      startedAt: '-',
+      finishedAt: '-',
+      artifactsAvailable: false,
+      autoRetryCount: 0,
+      queuedAt: '2026-05-19T01:00:00Z',
+      project: 'payments',
+    } as components['schemas']['DAGRunSummary'];
+
+    render(
+      <QueueRunsTable items={[run]} onDAGRunClick={vi.fn()} showQueuedAt />
+    );
+
+    expect(screen.getByText('other-run').closest('tr')).toHaveAttribute(
+      'title',
+      'This run belongs to namespace payments'
+    );
+  });
+
+  it('opens the runs of the selected namespace and names the default one', () => {
+    const run = (dagRunId: string, namespace: string) =>
+      ({
+        dagRunId,
+        name: 'etl',
+        status: Status.Queued,
+        statusLabel: StatusLabel.queued,
+        startedAt: '-',
+        finishedAt: '-',
+        artifactsAvailable: false,
+        autoRetryCount: 0,
+        queuedAt: '2026-05-19T01:00:00Z',
+        namespace,
+      }) satisfies components['schemas']['DAGRunSummary'];
+    const onDAGRunClick = vi.fn();
+    const namespaces = {
+      namespaces: [],
+      loaded: true,
+      error: null,
+      namespace: 'payments',
+      selectNamespace: () => undefined,
+      refresh: () => undefined,
+    } satisfies NamespaceContextValue;
+
+    render(
+      <NamespaceContext.Provider value={namespaces}>
+        <QueueRunsTable
+          items={[run('own-run', 'payments'), run('other-run', 'default')]}
+          onDAGRunClick={onDAGRunClick}
+          showQueuedAt
+        />
+      </NamespaceContext.Provider>
+    );
+
+    expect(screen.getByText('other-run').closest('tr')).toHaveAttribute(
+      'title',
+      'This run belongs to namespace default'
+    );
+    fireEvent.click(screen.getByText('own-run').closest('tr')!);
+    expect(onDAGRunClick).toHaveBeenCalledWith(
+      expect.objectContaining({ dagRunId: 'own-run' }),
+      expect.anything()
+    );
   });
 });

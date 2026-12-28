@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package memstore provides an in-memory runtime run-state store.
@@ -13,9 +13,9 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/runstate"
 )
 
 // Store records run attempts in memory.
@@ -201,14 +201,18 @@ func (a attempt) RequestCancel(_ context.Context) error {
 	return nil
 }
 
-func (a attempt) CancelRequested(_ context.Context) (bool, error) {
+func (a attempt) Commands(_ context.Context) (bool, []dagrun.Command, error) {
 	a.store.mu.RLock()
 	defer a.store.mu.RUnlock()
 	state, err := a.stateRLocked()
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
-	return state.cancelled, nil
+	return state.cancelled, nil, nil
+}
+
+func (attempt) RemoveCommands(context.Context, []dagrun.Command) error {
+	return nil
 }
 
 func (a attempt) ReadStepMessages(_ context.Context, stepName string) ([]ir.LLMMessage, error) {

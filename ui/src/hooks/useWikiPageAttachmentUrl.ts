@@ -1,10 +1,9 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useContext, useEffect, useState } from 'react';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useClient } from '@/hooks/api';
-import { workspaceWikiQueryForWorkspace } from '@/lib/workspace';
 
 // Blob MIME types by extension. Unknown extensions download as opaque data;
 // SVG served through a blob URL in an <img> cannot execute scripts.
@@ -25,29 +24,31 @@ export function attachmentMimeType(name: string): string {
 }
 
 /**
- * Fetch a page attachment and expose it as a typed blob object URL. The URL is
- * revoked when inputs change or the consumer unmounts.
+ * Fetch a page attachment and expose it as a typed blob and its object URL.
+ * The URL is revoked when inputs change or the consumer unmounts.
  */
 export function useWikiPageAttachmentUrl(
   wikiPagePath: string | null,
-  workspace: string | null,
   name: string | null
-): { url: string | null; error: boolean } {
+): { url: string | null; blob: Blob | null; error: boolean } {
   const client = useClient();
   const appBarContext = useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
   const [url, setUrl] = useState<string | null>(null);
+  const [blob, setBlob] = useState<Blob | null>(null);
   const [error, setError] = useState(false);
 
   useEffect(() => {
     if (!wikiPagePath || !name) {
       setUrl(null);
+      setBlob(null);
       setError(false);
       return;
     }
     let objectUrl: string | null = null;
     let cancelled = false;
     setUrl(null);
+    setBlob(null);
     setError(false);
 
     const load = async () => {
@@ -59,7 +60,6 @@ export function useWikiPageAttachmentUrl(
               remoteNode,
               path: wikiPagePath,
               name,
-              ...workspaceWikiQueryForWorkspace(workspace),
             },
           },
           parseAs: 'blob',
@@ -73,6 +73,7 @@ export function useWikiPageAttachmentUrl(
       const typed = new Blob([data], { type: attachmentMimeType(name) });
       objectUrl = URL.createObjectURL(typed);
       setUrl(objectUrl);
+      setBlob(typed);
     };
 
     void load().catch(() => {
@@ -83,7 +84,7 @@ export function useWikiPageAttachmentUrl(
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [client, remoteNode, wikiPagePath, workspace, name]);
+  }, [client, remoteNode, wikiPagePath, name]);
 
-  return { url, error };
+  return { url, blob, error };
 }

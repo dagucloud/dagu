@@ -1,12 +1,5 @@
 # Spec 075: Repeat Policy
 
-## Status
-
-Implemented.
-
-This spec defines conformance behavior for the step `repeat_policy` repeat
-decision and its status effects.
-
 ## Scope
 
 This spec covers:
@@ -63,6 +56,11 @@ Rules:
   the default (`succeed`, or an unset field) keeps the step's last result,
   while `fail` marks an exhausted `until` loop failed. `on_limit: fail`
   requires `repeat: until`, a condition, and a `limit`.
+- An attempt whose sub DAG-run waits has not ended: the step is `waiting` and
+  does not repeat yet. Once a person lets the sub DAG-run end, the step takes
+  its result, and the policy decides whether another one runs. The attempt
+  counts once toward `limit`, however often its sub DAG-run waits. An
+  `agent.run` step that waits for an answer counts again when it goes on.
 - With `repeat: while`, the step repeats when the repeat condition is met and
   stops when it is not met.
 - With `repeat: until`, the step repeats when the repeat condition is not met
@@ -71,6 +69,17 @@ Rules:
   succeeded and `until` repeats until the attempt succeeds.
 - Without `limit`, an `until` step whose condition stays not met repeats until
   the run is aborted or times out.
+
+### Policy That Never Repeats
+
+Rules:
+
+- A policy with settings but no `repeat`, `condition`, or `exit_code` never
+  repeats the step. `dagu validate` accepts it with a warning that names the
+  step and the missing keys.
+- Such a policy with `repeat: false` gives no warning, since it asks for no
+  repetition. An empty policy gives none either, since it clears the one of
+  `defaults`.
 
 ### Repeat Condition Checking
 
@@ -181,8 +190,3 @@ steps:
 Expected behavior: while `make test` fails, the agent runs again, and its
 prompt names the attempt, such as `2 of 5`, and the file holding the end of
 the failed run's output.
-
-## Conformance
-
-`conformance/spec075_repeat_policy/` checks the status effects of the repeat
-decision and the failed check output a harness step gets.

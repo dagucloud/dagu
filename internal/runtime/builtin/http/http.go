@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package http
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -18,12 +19,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 	"github.com/go-resty/resty/v2"
 	"github.com/go-viper/mapstructure/v2"
 )
@@ -249,7 +253,7 @@ func (e *http) writeJSONResult(rsp *resty.Response, body []byte) error {
 	} else if noContentStatus(rsp.StatusCode()) && len(body) == 0 {
 		// 204 and 205 have no message body, so there is no JSON value to parse.
 	} else {
-		if err = json.Unmarshal(body, &httpJSONResultData.Body); err != nil {
+		if httpJSONResultData.Body, err = value.DecodeJSON(body); err != nil {
 			// Only a successful response must carry JSON; a failed one keeps
 			// its body as text so the step reports the status failure.
 			if e.succeeded(rsp) {
@@ -262,9 +266,14 @@ func (e *http) writeJSONResult(rsp *resty.Response, body []byte) error {
 		}
 	}
 
-	if httpJSONResultBytes, err = json.MarshalIndent(httpJSONResultData, "", " "); err != nil {
+	if httpJSONResultBytes, err = jsonutil.MarshalUnescaped(httpJSONResultData); err != nil {
 		return err
 	}
+	var indented bytes.Buffer
+	if err = json.Indent(&indented, httpJSONResultBytes, "", " "); err != nil {
+		return err
+	}
+	httpJSONResultBytes = indented.Bytes()
 
 	if _, err = e.stdout.Write(httpJSONResultBytes); err != nil {
 		return err
@@ -361,6 +370,19 @@ func (e *http) hasFileOutput() bool {
 }
 
 func (e *http) Run(ctx context.Context) error {
+	defer e.reqCancel()
+
+	// Kill and the context passed to newHTTP also cancel the request. A Kill
+	// before Run sends no request.
+	killCtx := e.req.Context()
+	if err := killCtx.Err(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(killCtx, cancel)()
+	e.req.SetContext(ctx)
+
 	rsp, err := e.send(ctx)
 	if err != nil {
 		return err
@@ -421,7 +443,7 @@ func (e *http) send(ctx context.Context) (*resty.Response, error) {
 	if err := auth.renew(ctx); err != nil {
 		return nil, fmt.Errorf("http.request: %w", err)
 	}
-	rsp, err = newRequest(e.req.Context(), e.client, e.cfg).Execute(method, e.url)
+	rsp, err = newRequest(ctx, e.client, e.cfg).Execute(method, e.url)
 	return rsp, originOnly(err)
 }
 
@@ -600,18 +622,20 @@ func decodeHTTPConfigFromString(_ context.Context, source string, target *httpCo
 
 // splitMethodURL splits "METHOD URL" into method and URL parts.
 func splitMethodURL(cmdWithArgs string) (string, string) {
-	parts := strings.SplitN(strings.TrimSpace(cmdWithArgs), " ", 2)
-	if len(parts) == 1 {
-		return parts[0], ""
+	trimmed := strings.TrimSpace(cmdWithArgs)
+	idx := strings.IndexFunc(trimmed, unicode.IsSpace)
+	if idx < 0 {
+		return trimmed, ""
 	}
-	return parts[0], strings.TrimSpace(parts[1])
+	return trimmed[:idx], strings.TrimSpace(trimmed[idx:])
 }
 
 func init() {
 	executor.RegisterExecutor(executorType, newHTTP, validateStep, registry.ExecutorCapabilities{
-		Command:    true,
-		Script:     true,
-		PathInputs: []string{"output", "files"},
-		Connection: func(_ *ir.DAG, step ir.Step) string { return stepConnection(step) },
+		Command:           true,
+		Script:            true,
+		PathInputs:        []string{"output", "files"},
+		Connection:        func(_ *ir.DAG, step ir.Step) string { return stepConnection(step) },
+		AcceptsConnection: acceptsProvider,
 	})
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { components } from '@/api/v1/schema';
@@ -108,12 +108,16 @@ export function InventoriesView({
       setError(records.failure || ts("Couldn't read the inventory."));
       return;
     }
-    downloadBlob(
-      new Blob([`${JSON.stringify(records, null, 2)}\n`], {
-        type: 'application/json',
-      }),
-      filename
-    );
+    try {
+      await downloadBlob(
+        new Blob([`${JSON.stringify(records, null, 2)}\n`], {
+          type: 'application/json',
+        }),
+        filename
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   return (

@@ -1,23 +1,20 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
 
 import (
 	"context"
-	"net"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/egress"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/spf13/cobra"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	filemonitor "github.com/dagucloud/dagu/v3/internal/persis/file/monitor"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 )
 
 func RestoreDAGFromStatusForTest(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus) (*ir.DAG, error) {
-	return restoreDAGFromStatus(ctx, dag, status, nil, baseConfigOptions(config.GetConfig(ctx)))
+	return restoreDAGFromStatus(ctx, dag, status, baseConfigOptions(config.GetConfig(ctx)))
 }
 
 var WorkerFlagsForTest = workerFlags
@@ -29,12 +26,6 @@ func SetInviteRegistryForTest(t *testing.T, registry serviceregistry.ServiceRegi
 	previous := inviteRegistry
 	inviteRegistry = func(*Context) (serviceregistry.ServiceRegistry, error) { return registry, nil }
 	t.Cleanup(func() { inviteRegistry = previous })
-}
-
-// EgressProxyForTest returns the egress-proxy command on the given listen and
-// dial functions.
-func EgressProxyForTest(listen func(network, address string) (net.Listener, error), dial egress.DialFunc) *cobra.Command {
-	return egressProxy(listen, dial)
 }
 
 // CloudReportLeaseForTest returns the lease a server holds while it reports

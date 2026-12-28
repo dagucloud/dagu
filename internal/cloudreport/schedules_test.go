@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cloudreport
@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,9 +16,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	filemonitor "github.com/dagucloud/dagu/v3/internal/persis/file/monitor"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
 )
 
 type fakeSchedulerState struct {
@@ -55,6 +58,12 @@ func (p fakePause) Get(context.Context) (schedulerstate.Pause, error) {
 func (fakePause) Set(context.Context, bool, string, string) error { return nil }
 
 func (fakePause) SetHold(context.Context, bool, string) (bool, error) { return false, nil }
+
+// schedulesOf lists the DAGs of state that the scheduler will start as of
+// now, as reports order and limit them.
+func schedulesOf(state *schedulerstate.State, now time.Time) ([]schedule, int) {
+	return listSchedules(scheduledIn(state, reportedNamespace{}, now))
+}
 
 // scheduled is a DAG's watermark with its next run and, unless outcome is
 // empty, its latest slot.
@@ -166,7 +175,8 @@ func TestSchedulesStayWithinTheirLimits(t *testing.T) {
 
 // Every report says when it was built and how the scheduler is. Only a
 // report at runs, from the process that holds the event lease, lists the
-// schedules; an unreadable state leaves both out.
+// schedules; an unreadable state leaves both out. The scheduler's state is
+// the default namespace's, as on a server.
 func TestReportCarriesTheSchedules(t *testing.T) {
 	t.Parallel()
 
@@ -179,8 +189,11 @@ func TestReportCarriesTheSchedules(t *testing.T) {
 		dir := newEventDir(t)
 		console := newFakeConsole(t)
 		r := newReporter(console.credentials, nil, fixedLevel(level))
+		proj := testNamespace(namespace.DefaultName, dir)
+		proj.Schedules = scheduler.State
+		r.namespaces = listedNamespaces(proj)
 		if events {
-			r.events = newEventFeed(dir.events())
+			r.events = newEventFeed(dir.events(), r.namespaces)
 		}
 		r.scheduler = scheduler
 		clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
@@ -195,8 +208,8 @@ func TestReportCarriesTheSchedules(t *testing.T) {
 		assert.NotEmpty(t, got.SentAt)
 		assert.Equal(t, &schedulerHealth{LastTick: "2026-10-10T09:29:00Z", Paused: true}, got.Health.Scheduler)
 		require.NotNil(t, got.Schedules)
-		assert.Equal(t, []schedule{{Workflow: "etl", NextRun: "2026-10-10T10:30:00Z", LastSlot: "2026-10-10T09:29:00Z",
-			LastOutcome: "dispatched"}}, *got.Schedules)
+		assert.Equal(t, []schedule{{Namespace: inDefault, Workflow: "etl", NextRun: "2026-10-10T10:30:00Z",
+			LastSlot: "2026-10-10T09:29:00Z", LastOutcome: "dispatched"}}, *got.Schedules)
 		assert.Equal(t, 1, *got.SchedulesTotal)
 	})
 	t.Run("none scheduled", func(t *testing.T) {
@@ -228,7 +241,8 @@ func TestReportCarriesTheSchedules(t *testing.T) {
 		t.Parallel()
 		got := report(t, config.ReportRuns, true, Scheduler{})
 		assert.Nil(t, got.Health.Scheduler)
-		assert.Nil(t, got.Schedules)
+		require.NotNil(t, got.Schedules, "a namespace without its scheduler's state lists none")
+		assert.Empty(t, *got.Schedules)
 	})
 }
 
@@ -243,10 +257,107 @@ func TestReportLeavesSchedulesToTheLeaseHolder(t *testing.T) {
 	t.Cleanup(func() { _ = holder.Unlock() })
 	console := newFakeConsole(t)
 	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-	r.events = newEventFeed(dir.events())
+	r.events = dir.feed()
 	r.scheduler = Scheduler{State: fakeSchedulerState{state: &schedulerstate.State{}}}
 	clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
 	clock.wait()
 
 	assert.Nil(t, decodeSchedules(t, nextReport(t, clock, console)).Schedules)
+}
+
+// Every namespace's schedules are listed in one order, each with its
+// namespace, up to the limits across namespaces, and the total counts them
+// all. A namespace without its stores lists none, and one whose state cannot
+// be read leaves the schedules out.
+func TestSchedulesAcrossNamespaces(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)
+	next := now.Add(time.Hour)
+	at := func(h, m int) time.Time { return time.Date(2026, 10, 21, h, m, 0, 0, time.UTC) }
+	state := func(dags map[string]schedulerstate.DAGWatermark) fakeSchedulerState {
+		return fakeSchedulerState{state: &schedulerstate.State{LastTick: now, DAGs: dags}}
+	}
+	namespaces := []Namespace{
+		{ID: "id-default", Name: "default", DisplayName: "Default", Schedules: state(map[string]schedulerstate.DAGWatermark{
+			"etl": scheduled(next, at(11, 0), schedulerstate.SlotDispatched),
+		})},
+		{ID: "id-sales", Name: "sales", DisplayName: "Sales", Schedules: state(map[string]schedulerstate.DAGWatermark{
+			"etl":  scheduled(next, at(10, 0), schedulerstate.SlotPlanned),
+			"load": scheduled(next, at(11, 30), schedulerstate.SlotDispatched),
+		})},
+		{ID: "id-closed", Name: "closed"},
+	}
+
+	read, ok := readNamespaceSchedules(ctx, namespaces, now)
+
+	require.True(t, ok)
+	inDefault := reportedNamespace{ID: "id-default", Name: "default", DisplayName: "Default"}
+	inSales := reportedNamespace{ID: "id-sales", Name: "sales", DisplayName: "Sales"}
+	assert.Equal(t, []schedule{
+		{Namespace: inSales, Workflow: "etl", NextRun: "2026-10-21T13:00:00Z", LastSlot: "2026-10-21T10:00:00Z", LastOutcome: "planned"},
+		{Namespace: inSales, Workflow: "load", NextRun: "2026-10-21T13:00:00Z", LastSlot: "2026-10-21T11:30:00Z", LastOutcome: "dispatched"},
+		{Namespace: inDefault, Workflow: "etl", NextRun: "2026-10-21T13:00:00Z", LastSlot: "2026-10-21T11:00:00Z", LastOutcome: "dispatched"},
+	}, read.schedules)
+	assert.Equal(t, 3, read.total)
+
+	many := func(n int, outcome schedulerstate.SlotOutcome) fakeSchedulerState {
+		dags := make(map[string]schedulerstate.DAGWatermark, n)
+		for i := range n {
+			dags[fmt.Sprintf("dag-%04d", i)] = scheduled(next, at(11, 0), outcome)
+		}
+		return state(dags)
+	}
+	half := maxSchedules/2 + 50
+	read, ok = readNamespaceSchedules(ctx, []Namespace{
+		{ID: "id-a", Name: "a", Schedules: many(half, schedulerstate.SlotDispatched)},
+		{ID: "id-b", Name: "b", Schedules: many(half, schedulerstate.SlotPlanned)},
+	}, now)
+	require.True(t, ok)
+	assert.Len(t, read.schedules, maxSchedules)
+	assert.Equal(t, 2*half, read.total)
+	inB := slices.IndexFunc(read.schedules, func(s schedule) bool { return s.Namespace.Name != "b" })
+	assert.Equal(t, half, inB, "the unsettled slots of b come first, though a sorts first by name")
+
+	_, ok = readNamespaceSchedules(ctx, []Namespace{{ID: "id-a", Name: "a", Schedules: fakeSchedulerState{err: errors.New("unreadable")}}}, now)
+	assert.False(t, ok)
+}
+
+// countedSchedulerState counts how often its state is read.
+type countedSchedulerState struct {
+	fakeSchedulerState
+	loads *int
+}
+
+func (s countedSchedulerState) Load(ctx context.Context) (*schedulerstate.State, error) {
+	*s.loads++
+	return s.fakeSchedulerState.Load(ctx)
+}
+
+// Reports sent within a minute of a read of the namespaces' schedules and
+// queues reuse it.
+func TestReportReadsNamespacesAtMostEveryMinute(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	loads := 0
+	queues := &fakeQueueStore{queues: []queue.Summary{etlQueue}}
+	r := newReporter(nil, nil, fixedLevel(config.ReportRuns))
+	r.namespaces = listedNamespaces(Namespace{ID: "id-sales", Name: "sales", DisplayName: "Sales",
+		Schedules: countedSchedulerState{fakeSchedulerState{state: &schedulerstate.State{}}, &loads}, Queues: queues})
+	r.queues = Queues{Store: &fakeQueueStore{}}
+
+	_, schedules := r.readSchedules(ctx, testClockStart)
+	listed, _ := r.readQueues(ctx, testClockStart)
+	r.readSchedules(ctx, testClockStart.Add(time.Minute/2))
+	r.readQueues(ctx, testClockStart.Add(time.Minute/2))
+	assert.Equal(t, 0, *schedules)
+	assert.Equal(t, []string{"sales"}, []string{listed[0].Namespace.Name})
+	assert.Equal(t, 1, loads)
+	assert.Equal(t, 1, queues.reads)
+
+	r.readSchedules(ctx, testClockStart.Add(time.Minute))
+	r.readQueues(ctx, testClockStart.Add(time.Minute))
+	assert.Equal(t, 2, loads)
+	assert.Equal(t, 2, queues.reads)
 }

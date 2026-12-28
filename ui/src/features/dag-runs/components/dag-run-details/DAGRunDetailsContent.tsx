@@ -62,7 +62,7 @@ const DAGRunDetailsContent: React.FC<DAGRunDetailsContentProps> = ({
         refresh,
         name: name || '',
         dagRunId: dagRunId || '',
-        rootStatus: rootDAGRun?.status,
+        rootRun: rootDAGRun ?? undefined,
       }}
     >
       <div

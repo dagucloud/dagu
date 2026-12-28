@@ -27,8 +27,14 @@ CONFIG_DIR=$(SCRIPT_DIR)/config
 
 # Local build settings
 BIN_DIR=$(SCRIPT_DIR)/.local/bin
-BUILD_VERSION=$(shell git describe --tags)
+# The nearest release tag, without its v, as releases stamp it; the chart's
+# tags are left out.
+BUILD_VERSION=$(shell git describe --tags --match 'v[0-9]*' | sed 's/^v//')
 LDFLAGS=-X 'main.version=$(BUILD_VERSION)'
+# GO_BUILD_TAGS are the build tags of the binary. The conformance suite needs
+# the test hooks of CONFORMANCE_BUILD_TAGS, which releases leave out.
+GO_BUILD_TAGS?=
+CONFORMANCE_BUILD_TAGS=dagu_desktop_test
 
 # Application name
 APP_NAME=dagu
@@ -173,6 +179,7 @@ test: bin
 # conformance runs binary-level conformance tests.
 .PHONY: conformance
 conformance: export DAGU_BIN := ${DAGU_BIN}
+conformance: GO_BUILD_TAGS=${CONFORMANCE_BUILD_TAGS}
 conformance: bin
 	@printf '%b\n' "${COLOR_GREEN}Running conformance tests...${COLOR_RESET}"
 	@GOBIN=${LOCAL_BIN_DIR} go install ${PKG_gotestsum}
@@ -197,11 +204,18 @@ api: api-validate
 	@GOBIN=${LOCAL_BIN_DIR} go install ${PKG_oapi_codegen}
 	@${LOCAL_BIN_DIR}/oapi-codegen --config=${OAPI_CONFIG_FILE_V1} ${OAPI_SPEC_FILE_V1}
 
-# llms generates the AI-agent reference file.
+# llms generates the AI-agent index and full reference files.
 .PHONY: llms
 llms:
-	@printf '%b\n' "${COLOR_GREEN}Generating llms.txt...${COLOR_RESET}"
-	@go run ./internal/tools/llmsgen/cmd -source skills/dagu -source-prefix skills/dagu -output llms.txt
+	@printf '%b\n' "${COLOR_GREEN}Generating llms.txt and llms-full.txt...${COLOR_RESET}"
+	@go run ./internal/tools/llmsgen/cmd -source skills/dagu -source-prefix skills/dagu -output llms.txt -full-output llms-full.txt
+
+# schema generates the parts of the DAG schema and of the skill reference
+# that derive from the built-in agent CLIs.
+.PHONY: schema
+schema:
+	@printf '%b\n' "${COLOR_GREEN}Generating the CLI parts of dag.schema.json and steptypes.md...${COLOR_RESET}"
+	@go run ./internal/tools/schemagen/cmd -schema internal/cmn/schema/dag.schema.json -reference skills/dagu/references/steptypes.md
 
 # api-validate validates the OpenAPI specification.
 .PHONY: api-validate
@@ -296,7 +310,7 @@ addlicense:
 		-ignore "bin/*" \
 		-ignore "local/*" \
 		-ignore "docs/**" \
-		-ignore "**/examples/*" \
+		-ignore "**/examples/**" \
 		-ignore ".github/*" \
 		-ignore ".github/**/*" \
 		-ignore ".*" \
@@ -304,7 +318,7 @@ addlicense:
 		-ignore "**/*.yaml" \
 		-ignore "**/filenotify/*" \
 		-ignore "**/testdata/**" \
-		-c "Yota Hamada" \
+		-c "The Dagu Authors" \
 		-f scripts/header.txt \
 		.
 
@@ -336,7 +350,94 @@ cpuprof:
 bin:
 	@printf '%b\n' "${COLOR_GREEN}Building the binary...${COLOR_RESET}"
 	@mkdir -p ${BIN_DIR}
-	@go build -ldflags="$(LDFLAGS)" -o ${BIN_DIR}/${APP_BIN_NAME} ./cmd
+	@go build -tags "$(GO_BUILD_TAGS)" -ldflags="$(LDFLAGS)" -o ${BIN_DIR}/${APP_BIN_NAME} ./cmd
+
+# sandbox-init builds the init of sandboxes, a static Linux program, for each
+# CPU architecture that sandboxes run on.
+.PHONY: sandbox-init
+sandbox-init:
+	@printf '%b\n' "${COLOR_GREEN}Building the init of sandboxes...${COLOR_RESET}"
+	@mkdir -p ${BIN_DIR}
+	@for arch in amd64 arm64; do \
+		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -o ${BIN_DIR}/dagu-sandbox-init-linux-$$arch ./internal/sandbox/init || exit 1; \
+	done
+
+# sandbox builds dagu with the programs of sandboxes beside it, in
+# dagu-sandbox, and pins their digests in the build of dagu. For Linux, they
+# are the files of the gVisor release that dagu pins, checked against their
+# digests, and init. For macOS, they are the parts of the VM that sandbox-vm
+# builds. Set GOOS and GOARCH to build for another host, such as GOOS=linux
+# on a Mac.
+SANDBOX_DIR=${BIN_DIR}/dagu-sandbox
+SANDBOX_INIT_DIGEST=github.com/dagucloud/dagu/v3/internal/sandbox/gvisor.initSHA256
+SANDBOX_VM_PKG=github.com/dagucloud/dagu/v3/internal/sandbox/vm
+SANDBOX_PROGRAMS=GOOS=$$(go env GOHOSTOS) GOARCH=$$(go env GOHOSTARCH) go run ./internal/sandbox/gvisor/fetch -arch $$(go env GOARCH) -dir ${SANDBOX_DIR}
+# SANDBOX_GOOS is the system of the build: GOOS of the command line or of the
+# environment, or else of this host. The make of macOS does not give the
+# variables of its command line to $(shell).
+SANDBOX_GOOS=$(or $(GOOS),$(shell go env GOOS))
+ifeq ($(SANDBOX_GOOS),darwin)
+SANDBOX_PROGRAM_TARGETS=sandbox-vm
+# SANDBOX_PINS sets flags to the flags of the linker that pin the digests.
+SANDBOX_PINS=helper=$$(shasum -a 256 ${SANDBOX_DIR}/dagu-sandbox-vm | cut -d' ' -f1) && \
+	initrd=$$(shasum -a 256 ${SANDBOX_DIR}/vm-initrd | cut -d' ' -f1) && \
+	flags="-X '$(SANDBOX_VM_PKG).helperSHA256=$$helper' -X '$(SANDBOX_VM_PKG).initrdSHA256=$$initrd'"
+# The cases that run a program of the test in the VM need a build of the
+# tests for Linux.
+SANDBOX_TEST_GUEST=GOOS=linux GOARCH=arm64 go test -c -o ${BIN_DIR}/sandbox-owner-linux-arm64.test ./internal/sandbox/owner
+else
+SANDBOX_PROGRAM_TARGETS=
+SANDBOX_PINS=digest=$$(${SANDBOX_PROGRAMS}) && flags="-X '$(SANDBOX_INIT_DIGEST)=$$digest'"
+SANDBOX_TEST_GUEST=true
+endif
+.PHONY: sandbox
+sandbox: ${SANDBOX_PROGRAM_TARGETS}
+	@printf '%b\n' "${COLOR_GREEN}Building dagu with the programs of sandboxes...${COLOR_RESET}"
+	@mkdir -p ${SANDBOX_DIR}
+	@${SANDBOX_PINS} && \
+		go build -tags "$(GO_BUILD_TAGS)" -ldflags="$(LDFLAGS) $$flags" -o ${BIN_DIR}/${APP_BIN_NAME} ./cmd
+
+# sandbox-test builds the tests of real sandboxes, of package owner, as
+# sandbox-owner.test beside the programs of sandboxes, and on macOS also as
+# sandbox-owner-linux-arm64.test. The documentation of the package tells how
+# to run them. It builds the tests of package platform, which start no
+# sandbox but need the digests of the programs, as sandbox-platform.test.
+.PHONY: sandbox-test
+sandbox-test: ${SANDBOX_PROGRAM_TARGETS}
+	@printf '%b\n' "${COLOR_GREEN}Building the tests of sandboxes...${COLOR_RESET}"
+	@mkdir -p ${SANDBOX_DIR}
+	@${SANDBOX_PINS} && \
+		go test -c -ldflags="$$flags" -o ${BIN_DIR}/sandbox-owner.test ./internal/sandbox/owner && \
+		go test -c -ldflags="$$flags" -o ${BIN_DIR}/sandbox-platform.test ./internal/sandbox/platform
+	@${SANDBOX_TEST_GUEST}
+
+# sandbox-vm builds the programs of the VM of a sandbox on a Mac, in
+# dagu-sandbox: the helper that starts it, the guest kernel, and the initial
+# RAM disk with init and mke2fs. internal/sandbox/vm/README.md describes
+# them.
+SANDBOX_VM_DIR=${LOCAL_DIR}/sandbox-vm
+.PHONY: sandbox-vm
+sandbox-vm: sandbox-vm-helper sandbox-init
+	@printf '%b\n' "${COLOR_GREEN}Building the VM of sandboxes...${COLOR_RESET}"
+	@internal/sandbox/vm/kernel/fetch.sh ${SANDBOX_VM_DIR}
+	@cp ${SANDBOX_VM_DIR}/kernel ${SANDBOX_DIR}/vm-kernel
+	@go run ./internal/sandbox/vm/initrd -init ${BIN_DIR}/dagu-sandbox-init-linux-arm64 \
+		-mke2fs ${SANDBOX_VM_DIR}/mke2fs -o ${SANDBOX_DIR}/vm-initrd
+
+# sandbox-vm-helper builds the helper that starts the VM of a sandbox, signed
+# with the entitlement that the Virtualization framework requires, by the
+# identity APPLE_SIGNING_IDENTITY, as a release is, or else ad hoc.
+SANDBOX_VM_HELPER_BUILD=swift build -c release --package-path internal/sandbox/vm/helper \
+	--scratch-path ${LOCAL_DIR}/sandbox-vm-helper
+SANDBOX_VM_HELPER_SIGN=$(if $(APPLE_SIGNING_IDENTITY),--sign "$(APPLE_SIGNING_IDENTITY)" --timestamp,--sign -)
+.PHONY: sandbox-vm-helper
+sandbox-vm-helper:
+	@printf '%b\n' "${COLOR_GREEN}Building the helper of sandbox VMs...${COLOR_RESET}"
+	@mkdir -p ${SANDBOX_DIR}
+	@${SANDBOX_VM_HELPER_BUILD}
+	@cp "$$(${SANDBOX_VM_HELPER_BUILD} --show-bin-path)/dagu-sandbox-vm" ${SANDBOX_DIR}/dagu-sandbox-vm
+	@codesign --force ${SANDBOX_VM_HELPER_SIGN} --options runtime \
+		--entitlements internal/sandbox/vm/helper/entitlements.plist ${SANDBOX_DIR}/dagu-sandbox-vm
 
 # bin-e2e builds the go application for browser E2E tests.
 .PHONY: bin-e2e

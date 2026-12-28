@@ -1,0 +1,16 @@
+harnesses:
+  remote:
+    protocol: acp
+    transport: websocket
+    url: wss://agent.example.com/acp
+    cwd: /work
+sandbox: { image: node:22 }
+steps:
+  - id: a
+    description: Its fallback would leave the sandbox otherwise.
+    action: harness.run
+    with:
+      provider: claude
+      prompt: Fix it.
+      fallback:
+        - provider: remote

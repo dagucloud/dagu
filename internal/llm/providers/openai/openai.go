@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package openai provides an LLM provider implementation for OpenAI's API.
@@ -10,17 +10,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
+	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/llm/providers/chatcontent"
-	"github.com/dagucloud/dagu/v2/internal/llm/providers/chatusage"
+	"github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/llm/providers/chatcontent"
+	"github.com/dagucloud/dagu/v3/internal/llm/providers/chatusage"
 )
 
 const (
 	providerName        = "openai"
 	defaultChatEndpoint = "/chat/completions"
-	streamPrefix        = "data: "
 	streamDoneMarker    = "[DONE]"
 )
 
@@ -39,7 +40,7 @@ type Provider struct {
 
 // New creates a new OpenAI provider.
 func New(cfg llm.Config) (llm.Provider, error) {
-	if cfg.APIKey == "" {
+	if cfg.APIKey == "" && cfg.MissingKey == nil {
 		return nil, llm.ErrNoAPIKey
 	}
 
@@ -77,6 +78,11 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 	}
 
 	choice := resp.Choices[0]
+	if choice.Message.Content == "" && choice.Message.Refusal != "" {
+		// The call is billed even though its answer cannot be used.
+		llm.RecordUsage(ctx, llm.UsageRecord{Provider: providerName, Model: req.Model, Usage: resp.Usage.LLM()})
+		return nil, declined(choice.Message.Refusal)
+	}
 	// Some providers (e.g. Moonshot/KIMI) return reasoning in "reasoning" rather than
 	// "reasoning_content". Prefer "reasoning_content" if both are present.
 	reasoningContent := choice.Message.ReasoningContent
@@ -162,14 +168,16 @@ func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, 
 		Stream:   stream,
 	}
 
-	if req.Temperature != nil {
+	if samplingSupported(req) {
 		chatReq.Temperature = req.Temperature
+		chatReq.TopP = req.TopP
 	}
 	if req.MaxTokens != nil {
-		chatReq.MaxTokens = req.MaxTokens
-	}
-	if req.TopP != nil {
-		chatReq.TopP = req.TopP
+		if usesMaxCompletionTokens(req.Model) {
+			chatReq.MaxCompletionTokens = req.MaxTokens
+		} else {
+			chatReq.MaxTokens = req.MaxTokens
+		}
 	}
 	if len(req.Stop) > 0 {
 		chatReq.Stop = req.Stop
@@ -197,17 +205,13 @@ func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, 
 
 	// Add reasoning configuration if enabled
 	if req.Thinking != nil && req.Thinking.Enabled {
-		chatReq.Reasoning = &reasoningRequest{Effort: string(reasoningEffort(req.Thinking.Effort))}
+		chatReq.ReasoningEffort = string(reasoningEffort(req.Thinking.Effort))
 
-		// For reasoning models, use max_completion_tokens instead of max_tokens
+		// Thinking requests always use max_completion_tokens instead of max_tokens
 		if req.MaxTokens != nil {
 			chatReq.MaxCompletionTokens = req.MaxTokens
 			chatReq.MaxTokens = nil
 		}
-
-		// Reasoning models don't support temperature and topP
-		chatReq.Temperature = nil
-		chatReq.TopP = nil
 	}
 
 	// Include usage in stream for final event
@@ -237,6 +241,9 @@ func (p *Provider) doRequest(ctx context.Context, body []byte) (io.ReadCloser, e
 }
 
 func (p *Provider) authHeaders() map[string]string {
+	if p.config.APIKey == "" {
+		return nil
+	}
 	return map[string]string{
 		"Authorization": "Bearer " + p.config.APIKey,
 	}
@@ -249,6 +256,17 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	var usage *llm.Usage
+	var finishReason string
+	// A stream that sends only refusal text ends with that refusal as its
+	// error.
+	var refusal strings.Builder
+	answered := false
+	end := func() llm.StreamEvent {
+		if !answered && refusal.Len() > 0 {
+			return llm.StreamEvent{Error: declined(refusal.String()), Done: true, Usage: usage, FinishReason: finishReason}
+		}
+		return llm.StreamEvent{Done: true, Usage: usage, FinishReason: finishReason}
+	}
 
 	for scanner.Scan() {
 		select {
@@ -263,13 +281,12 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			continue
 		}
 
-		if !strings.HasPrefix(line, streamPrefix) {
+		data, ok := llm.ParseSSEDataLine(line)
+		if !ok {
 			continue
 		}
-
-		data := strings.TrimPrefix(line, streamPrefix)
 		if data == streamDoneMarker {
-			events <- llm.StreamEvent{Done: true, Usage: usage}
+			events <- end()
 			return
 		}
 
@@ -291,8 +308,16 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			usage = &chunkUsage
 		}
 
-		if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
-			events <- llm.StreamEvent{Delta: chunk.Choices[0].Delta.Content}
+		if len(chunk.Choices) > 0 {
+			if chunk.Choices[0].FinishReason != "" {
+				finishReason = chunk.Choices[0].FinishReason
+			}
+			if delta := chunk.Choices[0].Delta; delta.Content != "" {
+				answered = true
+				events <- llm.StreamEvent{Delta: delta.Content}
+			} else {
+				refusal.WriteString(delta.Refusal)
+			}
 		}
 	}
 
@@ -301,8 +326,17 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 		return
 	}
 
-	// If we get here without [DONE], still signal completion
-	events <- llm.StreamEvent{Done: true, Usage: usage}
+	if finishReason == "" {
+		events <- llm.StreamEvent{Error: llm.WrapError(providerName, llm.ErrStreamClosed), Done: true, Usage: usage}
+		return
+	}
+
+	events <- end()
+}
+
+// declined is the error for a request the model refused to answer.
+func declined(refusal string) error {
+	return fmt.Errorf("%s: the model declined the request: %s", providerName, refusal)
 }
 
 // API request/response types
@@ -344,23 +378,18 @@ type streamOptions struct {
 }
 
 type chatCompletionRequest struct {
-	Model               string            `json:"model"`
-	Messages            []message         `json:"messages"`
-	Temperature         *float64          `json:"temperature,omitempty"`
-	MaxTokens           *int              `json:"max_tokens,omitempty"`
-	MaxCompletionTokens *int              `json:"max_completion_tokens,omitempty"`
-	TopP                *float64          `json:"top_p,omitempty"`
-	Stop                []string          `json:"stop,omitempty"`
-	Stream              bool              `json:"stream,omitempty"`
-	StreamOptions       *streamOptions    `json:"stream_options,omitempty"`
-	Reasoning           *reasoningRequest `json:"reasoning,omitempty"`
-	Tools               []tool            `json:"tools,omitempty"`
-	ToolChoice          any               `json:"tool_choice,omitempty"` // "auto", "required", "none", or object
-}
-
-// reasoningRequest represents OpenAI's reasoning configuration for o1/o3/GPT-5 models.
-type reasoningRequest struct {
-	Effort string `json:"effort"`
+	Model               string         `json:"model"`
+	Messages            []message      `json:"messages"`
+	Temperature         *float64       `json:"temperature,omitempty"`
+	MaxTokens           *int           `json:"max_tokens,omitempty"`
+	MaxCompletionTokens *int           `json:"max_completion_tokens,omitempty"`
+	TopP                *float64       `json:"top_p,omitempty"`
+	Stop                []string       `json:"stop,omitempty"`
+	Stream              bool           `json:"stream,omitempty"`
+	StreamOptions       *streamOptions `json:"stream_options,omitempty"`
+	ReasoningEffort     string         `json:"reasoning_effort,omitempty"`
+	Tools               []tool         `json:"tools,omitempty"`
+	ToolChoice          any            `json:"tool_choice,omitempty"` // "auto", "required", "none", or object
 }
 
 type chatCompletionResponse struct {
@@ -379,6 +408,7 @@ type chatCompletionResponse struct {
 type responseMessage struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
+	Refusal string `json:"refusal,omitempty"`
 	// Reasoning is the field name used by some providers (e.g. Moonshot/KIMI via OpenCode)
 	// in their response. We capture it and echo it back as reasoning_content on the next turn.
 	Reasoning        string     `json:"reasoning,omitempty"`
@@ -398,8 +428,42 @@ type streamChunk struct {
 		Delta struct {
 			Role    string `json:"role,omitempty"`
 			Content string `json:"content,omitempty"`
+			Refusal string `json:"refusal,omitempty"`
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason,omitempty"`
 	} `json:"choices"`
 	Usage *chatusage.Usage `json:"usage,omitempty"`
+}
+
+// gpt5BaseReasoningPattern matches the original GPT-5 reasoning models
+// (gpt-5, gpt-5-mini, gpt-5-nano, with optional YYYY-MM-DD snapshot suffix)
+// that always run with reasoning enabled and reject temperature/top_p.
+// Newer GPT-5.1+ models default to reasoning effort "none" and accept
+// sampling parameters when thinking is not enabled, as do *-chat-latest models.
+var gpt5BaseReasoningPattern = regexp.MustCompile(`^gpt-5(?:-(?:mini|nano))?(?:-\d{4}-\d{2}-\d{2})?$`)
+
+// samplingSupported reports whether a request may include custom temperature
+// and top_p parameters. Requests with thinking enabled, OpenAI's o-series,
+// and base GPT-5 reasoning models (gpt-5, gpt-5-mini, gpt-5-nano) reject
+// custom sampling parameters on chat completions.
+func samplingSupported(req *llm.ChatRequest) bool {
+	if req.Thinking != nil && req.Thinking.Enabled {
+		return false
+	}
+	return !reasoningModelPattern.MatchString(req.Model) && !gpt5BaseReasoningPattern.MatchString(req.Model)
+}
+
+// usesMaxCompletionTokens reports whether the model rejects max_tokens on
+// chat completions and needs max_completion_tokens: the o-series and GPT-5
+// or later. Other IDs, such as custom deployments, keep max_tokens.
+func usesMaxCompletionTokens(model string) bool {
+	if reasoningModelPattern.MatchString(model) {
+		return true
+	}
+	match := gptVersionPattern.FindStringSubmatch(model)
+	if match == nil {
+		return false
+	}
+	major, _ := strconv.Atoi(match[1])
+	return major >= 5
 }

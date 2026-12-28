@@ -1,0 +1,8 @@
+steps:
+  - name: summarize
+    action: chat.completion
+    with:
+      connection: anthropic-main
+      provider: anthropic
+      model: claude-sonnet-4-6
+      prompt: Summarize the release notes.

@@ -1,0 +1,59 @@
+{{define "account" -}}
+lifecycle {
+    postcondition {
+      condition     = self.account_id == {{hcl .}}
+      error_message = "The AWS provider uses another account than that of the role."
+    }
+  }
+{{- end -}}
+{{tfNotes "The role trusts one sub of one Dagu server. It gets no permission. Attach its policies separately." "AWS fetches the keys from the issuer, which must answer on the internet."}}
+
+# Once per server: IAM accepts the tokens of this Dagu server.
+
+data "aws_caller_identity" {{hcl .ServerName}} {
+  {{template "account" .Account}}
+}
+
+resource "aws_iam_openid_connect_provider" {{hcl .ServerName}} {
+  url            = {{hcl .Issuer}}
+  client_id_list = [{{hcl .Audience}}]
+
+  depends_on = [data.aws_caller_identity.{{.ServerName}}]
+}
+
+# Per {{.Per}}: the role trusts its sub. To let another DAG use this role, add the
+# sub of that DAG to the list.
+
+data "aws_caller_identity" {{hcl .RoleBlock}} {
+  {{template "account" .Account}}
+}
+
+resource "aws_iam_role" {{hcl .RoleBlock}} {
+  name = {{hcl .RoleName}}
+  path = {{hcl .RolePath}}
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Principal = {
+        Federated = {{hcl .ProviderARN}}
+      }
+      Action = "sts:AssumeRoleWithWebIdentity"
+      Condition = {
+        StringEquals = {
+          {{hcl (print .IssuerID ":aud")}} = {{hcl .Audience}}
+          {{hcl (print .IssuerID ":sub")}} = [
+            {{hcl .Subject}},
+          ]
+        }
+      }
+    }]
+  })
+
+  depends_on = [
+    data.aws_caller_identity.{{.RoleBlock}},
+    # Remove this line when another configuration holds the part per server.
+    aws_iam_openid_connect_provider.{{.ServerName}},
+  ]
+}

@@ -1,11 +1,15 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
-import type { ApiDAGDetails } from '../../contracts';
+import type { ApiDAGDetails, DAGPageData } from '../../contracts';
+import {
+  WorkspaceDataContext,
+  type WorkspaceDataValue,
+} from '../../data/context';
 import { DAGIdentity } from '../DAGIdentity';
 
 const mocks = vi.hoisted(() => ({
@@ -20,10 +24,11 @@ vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ basePath: '/base' }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => mocks.canWrite,
+  useCanWrite: () => mocks.canWrite,
 }));
 vi.mock('@/hooks/api', () => ({
   useClient: () => ({ PUT: mocks.put, DELETE: mocks.put }),
+  useQuery: () => ({}),
 }));
 vi.mock('@/components/ui/error-modal', () => ({
   useErrorModal: () => ({ showError: vi.fn() }),
@@ -51,6 +56,7 @@ function renderIdentity({
   pinned?: boolean;
   dag?: ApiDAGDetails;
 } = {}) {
+  const dagData = { dag, localDags: [] } as unknown as DAGPageData;
   return render(
     <MemoryRouter initialEntries={[url]}>
       <RemoteNodeProvider remoteNode={remoteNode}>
@@ -58,12 +64,11 @@ function renderIdentity({
           <Route
             path="/dags/:fileName/:tab?"
             element={
-              <DAGIdentity
-                fileName="etl"
-                dag={dag}
-                workspaceName="ops"
-                pinned={pinned}
-              />
+              <WorkspaceDataContext.Provider
+                value={{ dagData } as WorkspaceDataValue}
+              >
+                <DAGIdentity fileName="etl" dag={dag} pinned={pinned} />
+              </WorkspaceDataContext.Provider>
             }
           />
         </Routes>
@@ -213,19 +218,15 @@ describe('DAGIdentity copy link', () => {
     ).toBeInTheDocument();
   });
 
-  it('keeps the remote node and the workspace of a scoped page', async () => {
+  // The ?workspace of an old link scopes nothing, so the copy leaves it out.
+  it('keeps the remote node of a scoped page', async () => {
     renderIdentity({
       url: '/dags/etl?run=r1&remoteNode=remote-a&workspace=ops',
       remoteNode: 'remote-a',
     });
     expect(await copyLink()).toBe(
-      origin + '/base/dags/etl?remoteNode=remote-a&workspace=ops'
+      origin + '/base/dags/etl?remoteNode=remote-a'
     );
-  });
-
-  it('drops a workspace name that the page does not accept', async () => {
-    renderIdentity({ url: '/dags/etl?workspace=all' });
-    expect(await copyLink()).toBe(origin + '/base/dags/etl');
   });
 
   it('keeps a remote node chosen in the app bar', async () => {

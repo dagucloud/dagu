@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -8,9 +8,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	authmodel "github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
 	"github.com/google/uuid"
 )
 
@@ -24,9 +24,6 @@ func (srv *Server) mcpAuditSeedMiddleware() func(http.Handler) http.Handler {
 				CorrelationID: uuid.NewString(),
 				Transport:     "streamable_http",
 			}
-			requestedWorkspace := strings.TrimSpace(r.URL.Query().Get("workspace"))
-			source.RequestedWorkspace = canonicalMCPWorkspace(requestedWorkspace)
-			source.ResolvedWorkspace = canonicalMCPWorkspace(requestedWorkspace)
 			next.ServeHTTP(w, r.WithContext(audit.WithSourceContext(r.Context(), source)))
 		})
 	}
@@ -114,12 +111,10 @@ func credentialTypeFromRequest(r *http.Request) string {
 	if _, _, ok := r.BasicAuth(); ok {
 		return "basic"
 	}
-	authHeader := r.Header.Get("Authorization")
-	const prefix = "Bearer "
-	if !strings.HasPrefix(authHeader, prefix) {
+	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !strings.EqualFold(scheme, "Bearer") {
 		return "none"
 	}
-	token := strings.TrimPrefix(authHeader, prefix)
 	if strings.HasPrefix(token, "dagu_") {
 		return "api_key"
 	}
@@ -127,11 +122,4 @@ func credentialTypeFromRequest(r *http.Request) string {
 		return "jwt"
 	}
 	return "none"
-}
-
-func canonicalMCPWorkspace(workspace string) string {
-	if workspace == "" {
-		return "default"
-	}
-	return workspace
 }

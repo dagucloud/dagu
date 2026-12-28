@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -9,13 +9,13 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 type attemptOwnershipConfig struct {
@@ -76,17 +76,28 @@ func (o *attemptOwnership) statusDecision(
 		return false, remoteAttemptRejectedLeaseInactive
 	}
 	if !sameAttemptStatus(latest, incoming) {
-		return false, remoteAttemptRejectedSuperseded
-	}
-	if !latest.Status.IsTerminal() {
-		return true, ""
+		return o.retryDecision(ctx, latest, incoming, opts)
 	}
 	claimKey := opts.ClaimKey
 	if claimKey == "" {
 		claimKey = latest.EffectiveClaimKey()
 	}
-	if o.leaseInactive(ctx, claimKey) && (incoming.Status.IsActive() || incoming.Status == ir.NotStarted) {
+	// An older worker keeps the attempt ID of a sub DAG-run in its process when
+	// a later attempt of the caller, which holds another claim, runs it again.
+	laterClaim := claimKey != latest.EffectiveClaimKey()
+	if !opts.ContinuesSubRuns && isSubDAGStatus(incoming) && claimKey != incoming.AttemptKey &&
+		(incoming.Status == ir.Waiting || latest.Status == ir.Waiting || latest.Status == ir.Queued) {
+		return false, remoteAttemptRejectedSubRun
+	}
+	if !latest.Status.IsTerminal() {
+		return true, ""
+	}
+	leaseInactive := o.leaseInactive(ctx, claimKey)
+	if leaseInactive && (incoming.Status.IsActive() || incoming.Status == ir.NotStarted) {
 		return false, remoteAttemptRejectedLeaseInactive
+	}
+	if !leaseInactive && laterClaim && opts.ContinuesSubRuns {
+		return true, ""
 	}
 	if latest.Status == incoming.Status {
 		return true, ""
@@ -95,6 +106,24 @@ func (o *attemptOwnership) statusDecision(
 		return true, ""
 	}
 	return false, remoteAttemptRejectedTerminal
+}
+
+// retryDecision accepts incoming when it starts the attempt that follows latest:
+// a worker runs a sub DAG-run again in the process of its caller, whose claim is
+// live. The late report of an attempt before latest follows another one.
+func (o *attemptOwnership) retryDecision(
+	ctx context.Context,
+	latest *ir.DAGRunStatus,
+	incoming *ir.DAGRunStatus,
+	opts statusDecisionOptions,
+) (accepted bool, rejectionReason string) {
+	if opts.RetriesAttemptID == "" || opts.RetriesAttemptID != latest.AttemptID || !isSubDAGStatus(incoming) {
+		return false, remoteAttemptRejectedSuperseded
+	}
+	if o.leaseInactive(ctx, opts.ClaimKey) {
+		return false, remoteAttemptRejectedLeaseInactive
+	}
+	return true, ""
 }
 
 func (h *Handler) reconcileStatusProfile(
@@ -194,6 +223,13 @@ func (h *Handler) pinLeaseProfile(ctx context.Context, lease *dispatch.DAGRunLea
 type statusDecisionOptions struct {
 	CancellationRequested bool
 	ClaimKey              string
+	// ContinuesSubRuns reports that the worker continues a sub DAG-run in the
+	// process of its caller. The report of a worker that would start it again
+	// from its first step is refused, so that no step with an effect repeats.
+	ContinuesSubRuns bool
+	// RetriesAttemptID names the attempt that the reported one follows, for a
+	// sub DAG-run that the worker runs again in the process of its caller.
+	RetriesAttemptID string
 }
 
 func (o *attemptOwnership) leaseInactive(ctx context.Context, attemptKey string) bool {
@@ -306,7 +342,7 @@ func (o *attemptOwnership) upsertLeaseFromStatus(
 		Owner:           o.owner,
 		ClaimedAt:       now.UnixMilli(),
 		LastHeartbeatAt: now.UnixMilli(),
-		Project:         scopeOf(ctx),
+		Namespace:       scopeOf(ctx),
 	}
 	// A lease written again names the certificate that accepted the run, so
 	// the worker's later calls for the run pass: the reporting worker's, or
@@ -421,7 +457,7 @@ func (o *attemptOwnership) upsertActiveFromStatus(
 		WorkerID:   workerID,
 		Status:     runStatus.Status,
 		UpdatedAt:  o.now().UnixMilli(),
-		Project:    scopeOf(ctx),
+		Namespace:  scopeOf(ctx),
 	}
 	if err := o.activeRunStore.Upsert(ctx, record); err != nil {
 		logger.Warn(ctx, "Failed to upsert active distributed run",
@@ -437,10 +473,11 @@ func (o *attemptOwnership) recordTaskClaim(
 	task *coordinatorv1.Task,
 	workerID string,
 	certificateID string,
+	starter *dispatch.RunStarter,
 ) error {
 	now := o.now()
 	lease := o.leaseFromTask(task, workerID, now)
-	lease.CertificateID = certificateID
+	lease.CertificateID, lease.Starter = certificateID, starter
 	if err := o.leaseStore.Upsert(ctx, lease); err != nil {
 		return err
 	}
@@ -477,7 +514,7 @@ func (o *attemptOwnership) upsertActiveFromTask(
 		WorkerID:  workerID,
 		Status:    ir.Queued,
 		UpdatedAt: now.UnixMilli(),
-		Project:   convert.ProtoToProjectScope(task.GetProject()),
+		Namespace: convert.ProtoToNamespaceScope(task.GetNamespace()),
 	}
 	if err := o.activeRunStore.Upsert(ctx, record); err != nil {
 		logger.Warn(ctx, "Failed to upsert active distributed run from task claim",
@@ -525,7 +562,7 @@ func (o *attemptOwnership) leaseFromTask(
 		WorkspaceBundleDigest: task.WorkspaceBundleDigest,
 		ClaimedAt:             now.UnixMilli(),
 		LastHeartbeatAt:       now.UnixMilli(),
-		Project:               convert.ProtoToProjectScope(task.GetProject()),
+		Namespace:             convert.ProtoToNamespaceScope(task.GetNamespace()),
 	}
 }
 
@@ -537,8 +574,10 @@ func (o *attemptOwnership) deleteTracking(
 	leaseMessage string,
 	activeRunMessage string,
 ) {
-	o.deleteLease(ctx, storeCtx, dagRun, attemptKey, leaseMessage)
+	// Removing the lease wakes the scheduler, and the active-run record
+	// keeps the attempt's admission slot, so the record goes first.
 	o.deleteActiveRun(ctx, storeCtx, dagRun, attemptKey, activeRunMessage)
+	o.deleteLease(ctx, storeCtx, dagRun, attemptKey, leaseMessage)
 }
 
 func (o *attemptOwnership) deleteLease(

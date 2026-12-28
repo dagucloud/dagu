@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store_test
@@ -13,12 +13,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
 )
 
 func newInventoryStore(t *testing.T, backend persis.Backend) *store.InventoryStore {
@@ -341,6 +341,35 @@ func TestInventoryStore_Import(t *testing.T) {
 		assert.Equal(t, "Osaka", nodes[0].InventoryName)
 	})
 
+	// tokyo01 moves from Tokyo, which the import leaves out, to Osaka.
+	t.Run("PruneDeletesUnnamed", func(t *testing.T) {
+		t.Parallel()
+		s, _ := setup(t)
+		_, err := s.Create(ctx, testInventory("Osaka", "osaka01"))
+		require.NoError(t, err)
+
+		next := []inventory.Inventory{testInventory("osaka", "osaka01", "tokyo01"), testInventory("Nagoya", "nagoya01")}
+		preview, err := s.Import(ctx, next, inventory.ImportOptions{Prune: true, DryRun: true})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"Tokyo"}, preview.Deleted)
+
+		result, err := s.Import(ctx, next, inventory.ImportOptions{Prune: true})
+		require.NoError(t, err)
+		assert.Equal(t, inventory.ImportResult{
+			Created:  []string{"Nagoya"},
+			Replaced: []string{"osaka"},
+			Deleted:  []string{"Tokyo"},
+		}, result)
+
+		list, err := s.List(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"Nagoya", "osaka"}, storedNames(list))
+		nodes, err := s.Named(ctx, []string{"tokyo01"})
+		require.NoError(t, err)
+		require.Len(t, nodes, 1)
+		assert.Equal(t, "osaka", nodes[0].InventoryName)
+	})
+
 	t.Run("DryRunStoresNothing", func(t *testing.T) {
 		t.Parallel()
 		s, tokyo := setup(t)
@@ -533,7 +562,7 @@ func TestInventoryStore_ImportStoppedPartway(t *testing.T) {
 }
 
 // A record written by a newer Dagu may hold fields this one does not know.
-// Reading or changing the project would drop them, so both are refused.
+// Reading or changing the namespace would drop them, so both are refused.
 func TestInventoryStore_NewerSchemaRefused(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

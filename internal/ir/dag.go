@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -16,9 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer/oauthconfig"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 	"github.com/robfig/cron/v3"
 )
 
@@ -95,6 +96,10 @@ type DAG struct {
 	// Can be overridden at the step level.
 	// Supports environment variable templates (e.g., ${MY_SHELL}).
 	Shell string `json:"shell,omitempty"`
+	// ShellDefaulted reports that no shell was chosen, so that Shell is the
+	// default shell of the host that loaded the DAG. A sandboxed step does
+	// not use that shell (Spec 117).
+	ShellDefaulted bool `json:"shellDefaulted,omitempty"`
 	// ShellArgs contains additional arguments to pass to the shell.
 	// These are populated when Shell is specified as a string with arguments
 	// (e.g., "bash -e") or as an array (e.g., ["bash", "-e"]).
@@ -120,6 +125,9 @@ type DAG struct {
 	// SkipIfSuccessful indicates whether to skip the DAG if it was successful previously.
 	// E.g., when the DAG has already been executed manually before the scheduled time.
 	SkipIfSuccessful bool `json:"skipIfSuccessful,omitempty"`
+	// Disabled is true when the DAG sets disabled: true. It then gets no new
+	// run, not even as a sub-DAG.
+	Disabled bool `json:"disabled,omitempty"`
 	// CatchupWindow is the lookback horizon for missed cron intervals.
 	// If set, enables catch-up on scheduler restart. If omitted, no catch-up.
 	CatchupWindow time.Duration `json:"catchupWindow,omitempty"`
@@ -138,6 +146,10 @@ type DAG struct {
 	// resolved them. Base-config entries come before it, and entries added for
 	// a run, such as dotenv values, come after it.
 	RootEnvSpan EnvSpan `json:"-"`
+	// Unplaced reports whether the load left the queue or worker selector as
+	// written. A DAG loaded so shows what the file says; a run needs the DAG
+	// loaded with its params.
+	Unplaced bool `json:"-"`
 	// RuntimeResolved reports whether dotenv resolution is complete for Env.
 	RuntimeResolved bool `json:"-"`
 	// PresolvedBuildEnv stores resolved DAG/base-config env entries needed to
@@ -171,11 +183,21 @@ type DAG struct {
 	// Note: This field is evaluated at build time and may contain secrets.
 	// It is excluded from JSON serialization to prevent secret leakage.
 	ParamsJSON string `json:"-"`
-	// DeferredParams names the params whose eval waits for the run: an eval
-	// that reads the run's dates or context, every eval after it, or every
-	// eval of a DAG the scheduler queued. A load without the run's values
-	// leaves them unset, and so the env built with it may lack them.
+	// DeferredParams names the params whose eval waits for the run, which
+	// evaluates them as it starts. They have no value until then, and so the
+	// env built with the DAG may lack them.
 	DeferredParams []string `json:"deferredParams,omitempty"`
+	// GivenParams holds the params that the DAG was loaded with, as the caller
+	// wrote them: without defaults, evals, or the names of positional values.
+	GivenParams []string `json:"-"`
+	// EvaluatedParams names the params whose eval the load ran. A load runs
+	// one before the run only for a queue or worker selector that reads params.
+	EvaluatedParams []string `json:"-"`
+	// AcceptedParams lists the named params that the DAG and its base config
+	// declare, sorted, when a run can pass no other name but those Dagu passes
+	// itself. It is nil when the DAG declares no named param or leaves the set
+	// of names open.
+	AcceptedParams []string `json:"-"`
 	// Steps contains the list of steps in the DAG.
 	Steps []Step `json:"steps,omitempty"`
 	// HandlerOn contains the steps to be executed on different events.
@@ -198,7 +220,7 @@ type DAG struct {
 	MailOn *MailOn `json:"mailOn,omitempty"`
 	// Timeout specifies the maximum execution time of the DAG task.
 	Timeout time.Duration `json:"timeout,omitempty"`
-	// Delay is the delay before starting the DAG.
+	// Delay is the wait after the start of each step before the next one starts.
 	Delay time.Duration `json:"delay,omitempty"`
 	// RestartWait is the time to wait before restarting the DAG.
 	RestartWait time.Duration `json:"restartWait,omitempty"`
@@ -252,9 +274,12 @@ type DAG struct {
 	// This is used to propagate base config through distributed execution
 	// and sub-DAG chains, so workers don't need local base config files.
 	BaseConfigData []byte `json:"baseConfigData,omitempty"`
-	// BaseConfigWorkspace identifies the workspace supplying base configuration.
-	// An empty name selects global configuration; nil denotes unknown provenance.
-	BaseConfigWorkspace *string `json:"baseConfigWorkspace,omitempty"`
+	// IdentityFile is the file that names the DAG in the subject of its
+	// workload identities when SourceFile does not hold it: the path in the
+	// DAG directory of a file that was loaded from where its links lead, or
+	// the file of the text that a backfill pinned. It changes nothing else of
+	// a run.
+	IdentityFile string `json:"identityFile,omitempty"`
 	// Container contains the container definition for the DAG.
 	Container *Container `json:"container,omitempty"`
 	// RunConfig contains configuration for controlling user interactions during DAG runs.
@@ -295,17 +320,39 @@ type DAG struct {
 	Kubernetes KubernetesConfig `json:"-"`
 	// Secrets contains references to external secrets to be resolved at runtime.
 	Secrets []secretref.Ref `json:"secrets,omitempty"`
-	// CredentialRefs lists the registry refs that SSH connections read their
-	// credentials from, each named by field path. They resolve at run start
-	// and never become environment variables.
+	// CredentialRefs lists the secret refs that SSH connections and the logins
+	// of container registries read their credentials from, each named by field
+	// path. They resolve at run start and never become environment variables.
 	CredentialRefs []secretref.Ref `json:"credentialRefs,omitempty"`
-	// SecretStepScope is true when a step is untrusted or has the key secrets.
+	// SecretStepScope is true when a step has the key secrets.
 	// A step then gets only the secrets that its list names (Spec 103).
 	SecretStepScope bool `json:"secretStepScope,omitempty"`
-	// Connections lists the connections that the DAG's steps and mail
+	// RunStartSecrets names the secrets that a DAG-level field that only Dagu
+	// reads refers to, such as the SSH login or smtp, and the model key of an
+	// agent DAG. In a DAG with step scope they resolve when the run starts,
+	// also on a worker (Spec 103).
+	RunStartSecrets []string `json:"runStartSecrets,omitempty"`
+	// Connections lists the connections that the DAG, its steps, and its mail
 	// accounts name, each once. A run checks each before its first step,
 	// except those marked CheckAtUse.
 	Connections []ConnectionRef `json:"connections,omitempty"`
+	// MCPConnections lists the connections that steps name in mcp_servers
+	// and that Connections does not check before the first step, each once
+	// with the consumer mcp_servers. A run checks each before its first
+	// step. One that Connections lacks serves the MCP gateway alone, so no
+	// token request answers it (Spec 107 "Workers").
+	MCPConnections []ConnectionRef `json:"mcpConnections,omitempty"`
+	// InheritedConnections lists llm.connection, each with the CLIs of the
+	// harness.run attempts that name no connection and so can take it,
+	// which they do only under ai.require_connections (Spec 093 "Keys").
+	// Admission and the model relay accept it; no token request does.
+	InheritedConnections []ConnectionRef `json:"inheritedConnections,omitempty"`
+	// Identities are the workload identities of the DAG (Spec 116), which
+	// every step with InheritsIdentity gets. See IdentitiesOf.
+	Identities []Identity `json:"identities,omitempty"`
+	// Sandbox is the sandbox of the DAG (Spec 117), which every step with
+	// InheritsSandbox runs in.
+	Sandbox *Sandbox `json:"sandbox,omitempty"`
 	// Tools declares external CLI tools that must be installed before the DAG runs.
 	Tools *ToolConfig `json:"tools,omitempty"`
 }
@@ -313,7 +360,7 @@ type DAG struct {
 // DeclaresConnections reports whether d or one of its local DAGs declares
 // a connection.
 func (d *DAG) DeclaresConnections() bool {
-	if len(d.Connections) > 0 {
+	if len(d.Connections) > 0 || len(d.MCPConnections) > 0 {
 		return true
 	}
 	for _, child := range d.LocalDAGs {
@@ -327,6 +374,9 @@ func (d *DAG) DeclaresConnections() bool {
 // ConnectionRef is a connection that a DAG names.
 type ConnectionRef struct {
 	Name string `json:"name"`
+	// Consumers are the consumers that name the connection, each once,
+	// such as http.request or a model step.
+	Consumers []string `json:"consumers,omitempty"`
 	// Servers are the services that steps call through the connection as
 	// MCP servers, each once.
 	Servers []string `json:"servers,omitempty"`
@@ -446,6 +496,29 @@ func (d *DAG) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// LocalDAG returns a copy of the DAG named name that is defined in d's file. Its
+// SourceFile is d's when d has one: d may run from a copy of its file, and its
+// local DAGs were then loaded from that copy. Its IdentityFile is d's.
+func (d *DAG) LocalDAG(name string) (*DAG, bool) {
+	if d == nil {
+		return nil, false
+	}
+	local, ok := d.LocalDAGs[name]
+	if !ok {
+		return nil, false
+	}
+	local = local.Clone()
+	local.SourceFile = cmp.Or(d.SourceFile, local.SourceFile)
+	local.IdentityFile = d.IdentityFile
+	return local, true
+}
+
+// SubjectFile returns the file that names the DAG in the subject of its
+// workload identities, or "" for a DAG of no file.
+func (d *DAG) SubjectFile() string {
+	return cmp.Or(d.IdentityFile, d.SourceFile)
+}
+
 // ChildFile returns the file that child, a DAG that d calls, was written in.
 // A DAG defined in d's file runs from a temporary copy, so its file is d's.
 // A nil d calls only DAGs of other files.
@@ -456,6 +529,16 @@ func (d *DAG) ChildFile(child *DAG) string {
 		}
 	}
 	return cmp.Or(child.SourceFile, child.Location)
+}
+
+// ChildDirs returns the directories, besides the DAG directory, where the DAGs
+// that d calls are looked up: that of d's own file. A DAG of no file has none.
+func (d *DAG) ChildDirs() []string {
+	file := cmp.Or(d.SourceFile, d.Location)
+	if file == "" {
+		return nil
+	}
+	return []string{filepath.Dir(file)}
 }
 
 // HasLabel checks if the DAG has a label matching the given filter.
@@ -520,6 +603,9 @@ func (d *DAG) Clone() *DAG {
 	if d.SSH != nil {
 		clone.SSH = d.SSH.clone()
 	}
+	if d.RegistryAuths != nil {
+		clone.RegistryAuths = cloneRegistryAuths(d.RegistryAuths)
+	}
 	return &clone
 }
 
@@ -533,6 +619,12 @@ func (d *DAG) HasApprovalSteps() bool {
 		}
 	}
 	return false
+}
+
+// HasChatSteps reports whether Dagu keeps the conversation of any step of
+// the DAG.
+func (d *DAG) HasChatSteps() bool {
+	return slices.ContainsFunc(d.Steps, Step.HoldsConversation)
 }
 
 // ErrWorkerSelectorApproval is returned when a worker selector is set on a DAG
@@ -857,16 +949,29 @@ func appendHolidays(dst, holidays []Holiday) []Holiday {
 	return dst
 }
 
+// HistRetention returns the retention of a DAG that declares days and runs.
+// A DAG that declares neither keeps the default: a number of runs when it is
+// a service DAG, which adds a run at each restart, and days otherwise.
+func HistRetention(days, runs int, service bool) (int, int) {
+	const (
+		defaultHistRetentionDays           = 30
+		defaultServiceDAGHistRetentionRuns = 100
+	)
+	if days != 0 || runs != 0 {
+		return days, runs
+	}
+	if service {
+		return 0, defaultServiceDAGHistRetentionRuns
+	}
+	return defaultHistRetentionDays, 0
+}
+
 // initializeDefaults sets the default values for the DAG.
 func (d *DAG) initializeDefaults() {
 	const (
-		defaultHistRetentionDays = 30
 		defaultSlotRetentionDays = 730
-		// A service DAG adds a run at each restart, so it keeps a number of
-		// runs rather than days of them.
-		defaultServiceDAGHistRetentionRuns = 100
-		defaultMaxCleanUpTime              = 5 * time.Second
-		defaultMaxActiveRuns               = 1
+		defaultMaxCleanUpTime    = 5 * time.Second
+		defaultMaxActiveRuns     = 1
 	)
 
 	if d.Type == "" {
@@ -875,13 +980,7 @@ func (d *DAG) initializeDefaults() {
 	if d.LogOutput == "" {
 		d.LogOutput = LogOutputSeparate
 	}
-	if d.HistRetentionDays == 0 && d.HistRetentionRuns == 0 {
-		if d.RestartPolicy.Enabled() {
-			d.HistRetentionRuns = defaultServiceDAGHistRetentionRuns
-		} else {
-			d.HistRetentionDays = defaultHistRetentionDays
-		}
-	}
+	d.HistRetentionDays, d.HistRetentionRuns = HistRetention(d.HistRetentionDays, d.HistRetentionRuns, d.RestartPolicy.Enabled())
 	if d.SlotRetentionDays == 0 {
 		d.SlotRetentionDays = defaultSlotRetentionDays
 	}
@@ -1009,6 +1108,29 @@ func (d *DAG) ProcGroup() string {
 	return d.Name
 }
 
+// QueuePerRun reports whether the queue still reads values, as the queue of a
+// definition loaded without them does. Each run then resolves its own queue,
+// and ProcGroup names none of them.
+func (d *DAG) QueuePerRun() bool {
+	return cmnvalue.HasAnyReference(d.Queue)
+}
+
+// ErrDAGDisabled refuses a new run of a DAG that sets disabled: true.
+var ErrDAGDisabled = errors.New("the DAG is disabled")
+
+// DisabledError returns an error wrapping ErrDAGDisabled when the DAG sets
+// disabled: true, and nil otherwise.
+func (d *DAG) DisabledError() error {
+	if d == nil || !d.Disabled {
+		return nil
+	}
+	return fmt.Errorf("%w: %s sets disabled: true", ErrDAGDisabled, d.Name)
+}
+
+// ErrDAGUnplaced refuses to record a run of a DAG whose queue or worker selector
+// is not resolved.
+var ErrDAGUnplaced = errors.New("the queue or worker_selector of the DAG is not resolved")
+
 // SuspendFlagName returns the filename stem used by the file-based suspend
 // flag system. This intentionally follows DAG file naming, not dag.Name.
 func (d *DAG) SuspendFlagName() string {
@@ -1028,19 +1150,6 @@ func (d *DAG) FileName() string {
 		return ""
 	}
 	return fileutil.TrimYAMLFileExtension(filepath.Base(d.Location))
-}
-
-// AuthConfig represents Docker registry authentication configuration.
-// This is a simplified structure for user convenience that will be
-// converted to Docker's registry.AuthConfig format when needed.
-type AuthConfig struct {
-	// Username for registry authentication
-	Username string `json:"username,omitempty"`
-	// Password for registry authentication
-	Password string `json:"password,omitempty"`
-	// Auth can be used instead of username/password for pre-encoded credentials
-	// This should be base64(username:password)
-	Auth string `json:"auth,omitempty"`
 }
 
 // RunConfig contains configuration for controlling user interactions during DAG runs.
@@ -1065,10 +1174,10 @@ type SSHConfig struct {
 	StrictHostKey bool `json:"strictHostKey,omitempty"`
 	// KnownHostFile is the path to the known_hosts file. Defaults to ~/.ssh/known_hosts.
 	KnownHostFile string `json:"knownHostFile,omitempty"`
-	// Shell is the shell to use for remote command execution.
-	// If not specified, commands are executed directly without shell wrapping.
+	// Shell is the command line that starts the remote shell, sent to the
+	// server as written.
 	Shell string `json:"shell,omitempty"`
-	// ShellArgs contains additional arguments that should be passed to the shell executable.
+	// ShellArgs are arguments after Shell, each passed as one argument.
 	ShellArgs []string `json:"shellArgs,omitempty"`
 	// Timeout is the connection timeout duration (e.g., "30s", "1m"). Defaults to 30s.
 	Timeout string `json:"timeout,omitempty"`

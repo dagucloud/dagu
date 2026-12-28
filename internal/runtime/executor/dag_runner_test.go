@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package executor
@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
-	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
-	"github.com/dagucloud/dagu/v2/internal/runtime/runstate/memstore"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime/modelusage"
+	"github.com/dagucloud/dagu/v3/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v3/internal/runtime/runstate/memstore"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -84,6 +84,32 @@ func TestNewSubDAGExecutor_LocalDAG(t *testing.T) {
 	err = executor.Cleanup(ctx)
 	assert.NoError(t, err)
 	assert.NoFileExists(t, executor.tempFile)
+}
+
+// A parent that runs from a copy of its file keeps the file as its source, but
+// its local DAGs were loaded from the copy. The child came from the file too.
+func TestNewSubDAGExecutor_LocalDAGSource(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct{ parent, want string }{
+		"File":   {"/dags/etl/daily.yaml", "/dags/etl/daily.yaml"},
+		"Inline": {"", "/tmp/copy/daily.yaml"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := runctx.WithContext(t.Context(), runctx.Context{DAG: &ir.DAG{
+				Name:       "daily",
+				SourceFile: tt.parent,
+				LocalDAGs: map[string]*ir.DAG{
+					"child": {Name: "child", SourceFile: "/tmp/copy/daily.yaml", YamlData: []byte("name: child\nsteps:\n  - run: ls")},
+				},
+			}})
+			executor, err := NewSubDAGExecutor(ctx, "child")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = executor.Cleanup(ctx) })
+			assert.Equal(t, tt.want, executor.DAG.SourceFile)
+		})
+	}
 }
 
 func TestNewSubDAGExecutor_RegularDAG(t *testing.T) {
@@ -370,6 +396,63 @@ func TestRetry_Distributed(t *testing.T) {
 	assert.Equal(t, 0, runner.cancelCalled)
 }
 
+// A step that calls a disabled DAG fails, whether it starts or retries the
+// child, and the child gets no run. Reusing a result the child gave before
+// starts none, so it is not refused.
+func TestSubDAGExecutor_DisabledChild(t *testing.T) {
+	t.Parallel()
+
+	dagCtx := runctx.Context{
+		DAG:        &ir.DAG{Name: "parent"},
+		RootDAGRun: ir.NewDAGRunRef("parent", "root-123"),
+		DAGRunID:   "parent-456",
+	}
+	ctx := runctx.WithContext(context.Background(), dagCtx)
+	runner := &mockSubWorkflowRunner{shouldRun: true, runResult: &ir.RunStatus{Status: ir.Succeeded}}
+	executor := &SubDAGExecutor{
+		DAG:               &ir.DAG{Name: "child", Disabled: true},
+		subWorkflowRunner: runner,
+		activeRuns:        make(map[string]context.CancelFunc),
+		dagCtx:            dagCtx,
+		killed:            make(chan struct{}),
+	}
+
+	_, err := executor.Execute(ctx, RunParams{RunID: "child-1"}, "")
+	require.ErrorIs(t, err, ir.ErrDAGDisabled)
+	_, err = executor.Retry(ctx, RunParams{RunID: "child-1"}, "step", "", dagrun.RetryPath{})
+	require.ErrorIs(t, err, ir.ErrDAGDisabled)
+	assert.Empty(t, runner.runRequests)
+	assert.Empty(t, runner.retryRequests)
+
+	_, err = executor.Reuse(ctx, RunParams{RunID: "child-1"}, "")
+	require.NoError(t, err)
+}
+
+// The child of a node step runs within the run of its DAG, which was already
+// admitted. It starts even when that DAG reads as disabled, as a local DAG
+// does in its own child run under a base config that sets disabled: true.
+func TestNodeStepExecutor_DisabledRunDAG(t *testing.T) {
+	t.Parallel()
+
+	dagCtx := runctx.Context{
+		DAG: &ir.DAG{Name: "deploy", Disabled: true, Steps: []ir.Step{{
+			Name:     "restart",
+			Commands: []ir.CommandEntry{{CmdWithArgs: "systemctl restart app"}},
+			Nodes:    &ir.NodeTargets{Selector: "web", MaxConcurrent: 1},
+		}}},
+		RootDAGRun: ir.NewDAGRunRef("deploy", "root-123"),
+		DAGRunID:   "root-123",
+	}
+	runner := &mockSubWorkflowRunner{shouldRun: true, runResult: &ir.RunStatus{Status: ir.Succeeded}}
+	ctx := WithSubWorkflowRunner(runctx.WithContext(context.Background(), dagCtx), runner)
+
+	executor, err := NewNodeStepExecutor(ctx, "restart")
+	require.NoError(t, err)
+	_, err = executor.Execute(ctx, RunParams{RunID: "child-1"}, "")
+	require.NoError(t, err)
+	assert.Len(t, runner.runRequests, 1)
+}
+
 // A child run's model usage counts toward the step that ran it, as the
 // child's latest total: a retry of the same child replaces it rather than
 // adding to it, since the child's total already covers its earlier attempts.
@@ -616,7 +699,7 @@ func TestSubDAGExecutor_Kill_FallbackRunStateStore(t *testing.T) {
 	err = executor.Kill(os.Interrupt)
 
 	assert.NoError(t, err)
-	cancelled, err := attempt.CancelRequested(context.Background())
+	cancelled, _, err := attempt.Commands(context.Background())
 	require.NoError(t, err)
 	assert.True(t, cancelled)
 }

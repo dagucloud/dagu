@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package chatbridge
@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 const (
@@ -548,7 +548,7 @@ func (m *NotificationMonitor) pollSource(ctx context.Context) {
 		eventType := event.Type
 		if eventType == eventstore.TypeDAGRunUpdated && status.Status == ir.Waiting &&
 			slices.ContainsFunc(status.Nodes, func(node *ir.Node) bool {
-				return node != nil && node.Status == ir.NodeWaiting
+				return node != nil && node.Status.IsWaiting()
 			}) {
 			eventType = eventstore.TypeDAGRunWaiting
 		}

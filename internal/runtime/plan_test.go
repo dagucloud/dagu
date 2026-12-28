@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime_test
@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/stretchr/testify/require"
 )
 
@@ -199,6 +199,10 @@ func TestRetryPlanResume(t *testing.T) {
 		{Name: "approve", Depends: []string{"partial"}, Approval: &ir.ApprovalConfig{}},
 		{Name: "after", Depends: []string{"review", "approve"}},
 		{Name: "independent"},
+		{Name: "failed"},
+		{Name: "blocked", Depends: []string{"failed"}},
+		{Name: "rejected"},
+		{Name: "interrupted"},
 	}}
 	partial := makeNode("partial", ir.NodePartiallySucceeded)
 	review := runtime.NodeWithData(runtime.NodeData{
@@ -215,8 +219,20 @@ func TestRetryPlanResume(t *testing.T) {
 	after := makeNode("after", ir.NodeNotStarted, "review", "approve")
 	independent := makeNode("independent", ir.NodeSucceeded)
 
-	plan, err := runtime.CreateRetryPlanWithOptions(context.Background(), dag, runtime.RetryPlanOptions{Resume: true}, partial, review, approve, after, independent)
+	// Only a retry runs these again.
+	failed := makeNode("failed", ir.NodeFailed)
+	blocked := makeNode("blocked", ir.NodeAborted, "failed")
+	rejected := makeNode("rejected", ir.NodeRejected)
+	// Its process died before the run's status was repaired.
+	interrupted := makeNode("interrupted", ir.NodeRunning)
+
+	plan, err := runtime.CreateRetryPlanWithOptions(context.Background(), dag, runtime.RetryPlanOptions{Resume: true},
+		partial, review, approve, after, independent, failed, blocked, rejected, interrupted)
 	require.NoError(t, err)
+	require.Equal(t, ir.NodeFailed, failed.State().Status)
+	require.Equal(t, ir.NodeAborted, blocked.State().Status)
+	require.Equal(t, ir.NodeRejected, rejected.State().Status)
+	require.Equal(t, ir.NodeNotStarted, interrupted.State().Status)
 	require.Equal(t, ir.NodePartiallySucceeded, partial.State().Status)
 	require.Equal(t, ir.NodeSucceeded, review.State().Status)
 	require.Equal(t, map[string]string{"environment": "production"}, plan.GetNodeByName("approve").State().ApprovalInputs)
@@ -401,6 +417,34 @@ func TestStepRetryPlan_KeepsPushBackContext(t *testing.T) {
 	require.Equal(t, 2, retried.ApprovalIteration)
 	require.Equal(t, state.PushBackInputs, retried.PushBackInputs)
 	require.Equal(t, state.PushBackHistory, retried.PushBackHistory)
+}
+
+// Only the retry of a held step itself removes its hold.
+func TestRetryKeepsHolds(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{Steps: []ir.Step{{Name: "A"}, {Name: "B", Depends: []string{"A"}}, {Name: "C", Depends: []string{"B"}}}}
+	for step, want := range map[string][]string{"": {"B", "C"}, "A": {"B", "C"}, "B": {"C"}} {
+		held := runtime.NodeState{Status: ir.NodeAborted, Hold: &ir.StepHold{By: "alice"}}
+		nodes := []*runtime.Node{
+			runtime.NodeWithData(runtime.NodeData{Step: dag.Steps[0], State: runtime.NodeState{Status: ir.NodeFailed}}),
+			runtime.NodeWithData(runtime.NodeData{Step: dag.Steps[1], State: held}),
+			runtime.NodeWithData(runtime.NodeData{Step: dag.Steps[2], State: held}),
+		}
+		var err error
+		if step == "" {
+			_, err = runtime.CreateRetryPlan(t.Context(), dag, nodes...)
+		} else {
+			_, err = runtime.CreateStepRetryPlanWithOptions(dag, nodes, step, runtime.StepRetryPlanOptions{IncludeDownstream: true})
+		}
+		require.NoError(t, err)
+		var got []string
+		for _, node := range nodes {
+			if node.State().Hold != nil {
+				got = append(got, node.Name())
+			}
+		}
+		require.Equal(t, want, got, "retry of %q", step)
+	}
 }
 
 func TestRetryPlan_ResetHumanTaskUsesTemplate(t *testing.T) {
@@ -890,6 +934,7 @@ func TestPlan_NodeStates(t *testing.T) {
 		wantHasWaiting    bool
 		wantHasNotStarted bool
 		wantHasRejected   bool
+		wantHasFailed     bool
 	}{
 		{
 			name: "all succeeded",
@@ -925,6 +970,14 @@ func TestPlan_NodeStates(t *testing.T) {
 			wantHasNotStarted: true,
 		},
 		{
+			name: "one failed",
+			nodes: []*runtime.Node{
+				makeNode("a", ir.NodeFailed),
+				makeNode("b", ir.NodeSucceeded),
+			},
+			wantHasFailed: true,
+		},
+		{
 			name: "rejected and waiting together",
 			nodes: []*runtime.Node{
 				makeNode("a", ir.NodeRejected),
@@ -957,11 +1010,12 @@ func TestPlan_NodeStates(t *testing.T) {
 			require.Equal(t, tt.wantHasWaiting, states.HasWaiting, "hasWaiting")
 			require.Equal(t, tt.wantHasNotStarted, states.HasNotStarted, "hasNotStarted")
 			require.Equal(t, tt.wantHasRejected, states.HasRejected, "hasRejected")
+			require.Equal(t, tt.wantHasFailed, states.HasFailed, "hasFailed")
 		})
 	}
 }
 
-func TestPlan_WaitingStepNames(t *testing.T) {
+func TestPlan_StepNames(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name      string
@@ -998,7 +1052,7 @@ func TestPlan_WaitingStepNames(t *testing.T) {
 			p, err := runtime.NewPlanFromNodes(tt.nodes...)
 			require.NoError(t, err)
 
-			names := p.WaitingStepNames()
+			names := p.StepNames(ir.NodeWaiting)
 			require.Equal(t, tt.wantNames, names)
 		})
 	}

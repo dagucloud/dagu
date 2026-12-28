@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package browser
@@ -15,7 +15,7 @@ import (
 	"time"
 
 	stagehand "github.com/browserbase/stagehand/packages/sdk-go/v4"
-	"github.com/dagucloud/dagu/v2/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
 )
 
 // filePickerWait is how long an upload waits, after it clicks an element,

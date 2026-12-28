@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -6,16 +6,17 @@ package coordinator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/service/healthcheck"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -203,4 +204,55 @@ func requireHealthServerStopped(t *testing.T, baseURL string) {
 		}
 		return true
 	}, 5*time.Second, 10*time.Millisecond, "health server still responded after stop")
+}
+
+// The coordinator stays listed in the service registry until it accepts no
+// call, so a namespace delete waits for it while it may still take work.
+func TestServiceUnregistersOnceItStopsServing(t *testing.T) {
+	t.Parallel()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	grpcServer := grpc.NewServer()
+	grpcHealthServer := health.NewServer()
+	grpc_health_v1.RegisterHealthServer(grpcServer, grpcHealthServer)
+	registry := &listenerOnUnregister{listener: listener.(*net.TCPListener)}
+	srv := NewService(
+		grpcServer,
+		NewHandler(HandlerConfig{}),
+		listener,
+		grpcHealthServer,
+		healthcheck.NewServerWithAddr("coordinator", "127.0.0.1:0"),
+		registry,
+		&config.Config{},
+		"test-coordinator",
+		"127.0.0.1",
+	)
+
+	ctx := context.Background()
+	require.NoError(t, srv.Start(ctx))
+	requireCoordinatorServing(t, listener.Addr().String())
+	require.NoError(t, srv.Stop(ctx))
+	require.True(t, registry.unregistered)
+	require.False(t, registry.accepting, "the coordinator still accepted calls once unlisted")
+}
+
+// listenerOnUnregister is a service registry that, as the coordinator
+// leaves it, records whether the coordinator's listener is still open. It
+// looks at the listener itself, since a dial could reach another test's
+// listener on a port reused at once.
+type listenerOnUnregister struct {
+	serviceregistry.ServiceRegistry
+	listener     *net.TCPListener
+	unregistered bool
+	accepting    bool
+}
+
+func (*listenerOnUnregister) Register(context.Context, serviceregistry.ServiceName, serviceregistry.HostInfo) error {
+	return nil
+}
+
+func (r *listenerOnUnregister) Unregister(context.Context) {
+	r.unregistered = true
+	r.accepting = !errors.Is(r.listener.SetDeadline(time.Now()), net.ErrClosed)
 }

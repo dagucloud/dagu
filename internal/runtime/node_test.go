@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime_test
@@ -18,16 +18,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -881,6 +881,38 @@ func TestNodeBuildSubDAGRuns(t *testing.T) {
 	}
 }
 
+func TestBuildSubDAGRunsPreservesLargeJSONIntegers(t *testing.T) {
+	t.Parallel()
+
+	for _, params := range []string{"", "ID=${ITEM}"} {
+		t.Run(params, func(t *testing.T) {
+			ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "test-run", "test.log")
+			env := runtime.GetEnv(ctx)
+			env.Scope = env.Scope.WithEntry("IDS", `[9007199254740992,9007199254740993]`, cmnvalue.EnvSourceStepEnv)
+			ctx = runtime.WithEnv(ctx, env)
+
+			subDAG := &ir.SubDAG{Name: "sub-dag", Params: params}
+			step := ir.Step{
+				Name:     "process-ids",
+				Parallel: &ir.ParallelConfig{Variable: "${IDS}"},
+				SubDAG:   subDAG,
+			}
+			runs, err := runtime.NewNode(step, runtime.NodeState{}).BuildSubDAGRuns(ctx, subDAG)
+			require.NoError(t, err)
+			require.Len(t, runs, 2, "distinct integer IDs must not coalesce into one child run")
+			assert.NotEqual(t, runs[0].DAGRunID, runs[1].DAGRunID)
+			for i, id := range []string{"9007199254740992", "9007199254740993"} {
+				if params == "" {
+					assert.Equal(t, id, runs[i].Params)
+				} else {
+					assert.Equal(t, "ID="+id, runs[i].Params)
+					assert.Equal(t, id, runs[i].ParallelItem)
+				}
+			}
+		})
+	}
+}
+
 // A single pipe-delimited line is split into fragments by automatic separator
 // detection. An explicit newline separator must keep it as one item.
 func TestBuildSubDAGRunsParallelSeparator(t *testing.T) {
@@ -1008,6 +1040,26 @@ func TestNodePrepareResolvesRetryRepeatStringsFromRuntimeEnv(t *testing.T) {
 	assert.Equal(t, 7*time.Second, got.RepeatPolicy.MaxInterval)
 }
 
+func TestNodePrepareRejectsRetryIntervalPastMaxDuration(t *testing.T) {
+	step := ir.Step{
+		Name:        "dynamic-retry",
+		RetryPolicy: ir.RetryPolicy{IntervalSecStr: "$RETRY_INTERVAL"},
+	}
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "test-dag"}, "run-1", "dag.log")
+	env := runtime.NewEnv(ctx, step)
+	env.Scope = env.Scope.WithEntry("RETRY_INTERVAL", "10000000000", cmnvalue.EnvSourceStepEnv)
+	ctx = runtime.WithEnv(ctx, env)
+
+	// Created before the cleanup below, so that it is removed after the node
+	// closes its log files.
+	logDir := t.TempDir()
+	node := runtime.NewNode(step, runtime.NodeState{})
+	t.Cleanup(func() {
+		require.NoError(t, node.Teardown())
+	})
+	require.ErrorContains(t, node.Prepare(ctx, logDir, "run-1"), "exceeds the maximum of 9223372036 seconds")
+}
+
 func TestNodeItemToParam(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -1113,13 +1165,14 @@ func TestRetryPolicyShouldRetry(t *testing.T) {
 			shouldRetry: true,
 		},
 		{
-			name: "NoRetryOnZeroWhenNoExitCodesSpecified",
+			// A step failed by fail_on keeps the exit code 0 of its command.
+			name: "RetryOnZeroWhenNoExitCodesSpecified",
 			policy: runtime.RetryPolicy{
 				Limit:    3,
 				Interval: time.Second,
 			},
 			exitCode:    0,
-			shouldRetry: false,
+			shouldRetry: true,
 		},
 		{
 			name: "RetryOnlyOnSpecificExitCodes",
@@ -1541,7 +1594,8 @@ func TestNodeShouldContinue(t *testing.T) {
 func TestNodeShouldContinueKeepsDecisionOutOfOutputs(t *testing.T) {
 	t.Parallel()
 
-	node := runtime.NewNode(ir.Step{Name: "check"}, runtime.NodeState{
+	step := ir.Step{Name: "check", ContinueOn: ir.ContinueOn{ExitCode: []int{2}}}
+	node := runtime.NewNode(step, runtime.NodeState{
 		Status:   ir.NodeFailed,
 		ExitCode: 1,
 	})

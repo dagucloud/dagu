@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
 )
 
 // RuntimeProfileEntry is non-secret metadata about a profile key injected into a run.
@@ -21,9 +23,10 @@ type PendingStepRetry struct {
 	Interval time.Duration `json:"interval"`
 }
 
-// MarshalJSON emits Interval as a Go duration string.
+// MarshalJSON emits Interval as a Go duration string and leaves &, < and >
+// in StepName unescaped.
 func (p PendingStepRetry) MarshalJSON() ([]byte, error) {
-	return json.Marshal(struct {
+	return jsonutil.MarshalUnescaped(struct {
 		StepName string `json:"stepName"`
 		Interval string `json:"interval"`
 	}{
@@ -70,6 +73,9 @@ type RunStatus struct {
 	Status             Status
 	PreconditionNotMet bool `json:"-"`
 	PendingStepRetries []PendingStepRetry
+	// Incomplete is the run's DAGRunStatus.Incomplete, for the parent step that
+	// ran it. It is not part of the step's output.
+	Incomplete bool `json:"-"`
 	// ModelUsage is what every step of the run used on models, for the
 	// parent step that ran it. It is not part of the step's output.
 	ModelUsage []ModelUsage `json:"-"`
@@ -81,17 +87,22 @@ type RunStatus struct {
 	StartedAt  string        `json:"-"`
 	FinishedAt string        `json:"-"`
 	// ConnectionCause is the run's DAGRunStatus.ConnectionCause, for the
-	// parent step that ran it, and CauseWorkspace is the run's workspace
-	// label value, whose routes deliver those connections' messages. A run
-	// whose workspace labels name no single workspace has no cause. They
-	// are not part of the step's output.
+	// parent step that ran it. It is not part of the step's output.
 	ConnectionCause []string `json:"-"`
-	CauseWorkspace  string   `json:"-"`
+	// AttemptID is the attempt of the run whose status the run lookup reads
+	// back after the run. It is empty when the runner reads no status of
+	// the run, also when it does not check. It is not part of the step's
+	// output.
+	AttemptID string `json:"-"`
+	// Unsettled reports that the run has an unsettled failure, for the
+	// parent step that ran it. It is not part of the step's output.
+	Unsettled bool `json:"-"`
 }
 
-// MarshalJSON implements json.Marshaler.
+// MarshalJSON implements json.Marshaler. It leaves &, < and > unescaped so
+// an encoder that disables HTML escaping writes them as they are.
 func (r *RunStatus) MarshalJSON() ([]byte, error) {
-	return json.MarshalIndent(struct {
+	return jsonutil.MarshalUnescaped(struct {
 		Name               string             `json:"name,omitempty"`
 		DAGRunID           string             `json:"dagRunId,omitempty"`
 		Params             string             `json:"params,omitempty"`
@@ -107,5 +118,5 @@ func (r *RunStatus) MarshalJSON() ([]byte, error) {
 		OutputValues:       r.OutputValues,
 		Status:             r.Status.String(),
 		PendingStepRetries: r.PendingStepRetries,
-	}, "", "  ")
+	})
 }

@@ -1,0 +1,12 @@
+working_dir: .
+llm:
+  connection: anthropic-main
+  model: gpt-5
+steps:
+  - name: first
+    run: echo executed > executed.txt
+  - name: review
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Review the change.

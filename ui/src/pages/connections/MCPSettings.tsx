@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { OAuthAppKind } from '@/api/v1/schema';
@@ -41,7 +41,7 @@ export function MCPSettings({
     [OAuthAppKind.byo]: ts('An MCP app an admin added'),
   };
   // A kind that a newer server adds shows as it is named.
-  const kind = app ? (kinds[app.kind] ?? app.kind) : undefined;
+  const kind = app?.kind ? (kinds[app.kind] ?? app.kind) : undefined;
 
   return (
     <section className="card-obsidian space-y-3 p-3 text-sm">

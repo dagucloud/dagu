@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package docker
@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
 )
 
 type volumeSource struct {
@@ -45,7 +47,7 @@ func expandHostEnv(source, fieldPath string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("%s: %w in volume source %q", fieldPath, err, source)
 		}
-		value, ok := os.LookupEnv(name)
+		value, ok := cmnvalue.LookupProcessEnv(name)
 		if !ok {
 			return "", fmt.Errorf("%s: unresolved environment variable %q in volume source %q", fieldPath, name, source)
 		}

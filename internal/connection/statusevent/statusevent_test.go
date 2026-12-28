@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package statusevent_test
@@ -13,16 +13,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
-	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection/statusevent"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	fileaudit "github.com/dagucloud/dagu/v3/internal/persis/file/audit"
+	fileeventstore "github.com/dagucloud/dagu/v3/internal/persis/file/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 )
 
 // Each status change records one event and one audit entry. An app's
@@ -33,6 +34,8 @@ func TestRecord(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 
+	_, err := namespaceregistry.New(dir).Create(ctx, namespace.CreateInput{Name: "ops"})
+	require.NoError(t, err)
 	store, err := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dir}}).ConnectionStore()
 	require.NoError(t, err)
 	newApp := func(name string) *connection.App {
@@ -48,9 +51,9 @@ func TestRecord(t *testing.T) {
 		require.NoError(t, err)
 		return app
 	}
-	newConnection := func(workspace, name, app string) *connection.Connection {
+	newConnection := func(owner, name, app string) *connection.Connection {
 		conn, err := store.Create(ctx, &connection.Connection{
-			Workspace: workspace,
+			Namespace: owner,
 			Name:      name,
 			Provider:  connection.ProviderOAuth2,
 			App:       app,
@@ -61,7 +64,7 @@ func TestRecord(t *testing.T) {
 	}
 	google, other := newApp("Google"), newApp("Other")
 	work := newConnection("ops", "work", google.ID)
-	newConnection(secret.GlobalWorkspace, "shared", google.ID)
+	newConnection(namespace.DefaultName, "shared", google.ID)
 	newConnection("", connection.NotificationName, google.ID)
 	newConnection("ops", "unrelated", other.ID)
 
@@ -72,7 +75,7 @@ func TestRecord(t *testing.T) {
 	require.NoError(t, err)
 	recorder := statusevent.New(statusevent.Config{
 		Store:  func() (connection.Store, error) { return store, nil },
-		Events: eventService,
+		Events: func(string) *eventstore.Service { return eventService },
 		Audit:  func() (audit.Store, error) { return auditStore, nil },
 		Source: eventstore.Source{Service: eventstore.SourceServiceCLI, Instance: "test"},
 	})
@@ -105,14 +108,14 @@ func TestRecord(t *testing.T) {
 	assert.Equal(t, "invalid", appChange.Status)
 	assert.Equal(t, "invalid_client", appChange.Reason)
 	assert.ElementsMatch(t, []eventstore.ConnectionName{
-		{Workspace: "ops", Name: "work"},
-		{Name: "shared"},
+		{Namespace: "ops", Name: "work"},
+		{Namespace: namespace.DefaultName, Name: "shared"},
 		{Name: connection.NotificationName, Notification: true},
 	}, appChange.Connections)
 
 	connChange, err := eventstore.ConnectionChangeFromEvent(byType[eventstore.TypeConnectionRestored])
 	require.NoError(t, err)
-	assert.Equal(t, []eventstore.ConnectionName{{Workspace: "ops", Name: "work"}}, connChange.Connections)
+	assert.Equal(t, []eventstore.ConnectionName{{Namespace: "ops", Name: "work"}}, connChange.Connections)
 	assert.Equal(t, "connected", connChange.Status)
 
 	entries, err := auditStore.Query(ctx, audit.QueryFilter{Category: audit.CategoryConnection})
@@ -144,12 +147,12 @@ func TestRecordWithoutStore(t *testing.T) {
 	require.NoError(t, err)
 	recorder := statusevent.New(statusevent.Config{
 		Store:  func() (connection.Store, error) { return nil, errors.New("store unavailable") },
-		Events: eventService,
+		Events: func(string) *eventstore.Service { return eventService },
 		Audit:  func() (audit.Store, error) { return auditStore, nil },
 	})
 
 	recorder.Record(ctx, broker.StatusChange{
-		Connection: connection.Key{Workspace: "ops", Name: "work"}, ConnectionID: "conn-1", App: "app-1",
+		Connection: connection.Key{Namespace: "ops", Name: "work"}, ConnectionID: "conn-1", App: "app-1",
 		AppFrom: connection.AppStatusOK, AppTo: connection.AppStatusInvalid,
 	})
 
@@ -159,8 +162,57 @@ func TestRecordWithoutStore(t *testing.T) {
 	change, err := eventstore.ConnectionChangeFromEvent(recorded[0])
 	require.NoError(t, err)
 	assert.Equal(t, "app-1", change.AppName)
-	assert.Equal(t, []eventstore.ConnectionName{{Workspace: "ops", Name: "work"}}, change.Connections)
+	assert.Equal(t, []eventstore.ConnectionName{{Namespace: "ops", Name: "work"}}, change.Connections)
 	entries, err := auditStore.Query(ctx, audit.QueryFilter{Category: audit.CategoryConnection})
 	require.NoError(t, err)
 	assert.Len(t, entries.Entries, 1)
+}
+
+// A rejected model key records one connection.needs_attention event that
+// marks the key as rejected, so its message points to Rotate.
+func TestRecordKeyRejected(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	events, err := fileeventstore.New(filepath.Join(t.TempDir(), "events"))
+	require.NoError(t, err)
+	eventService := eventstore.New(events)
+	recorder := statusevent.New(statusevent.Config{Events: func(string) *eventstore.Service { return eventService }})
+
+	recorder.Record(ctx, broker.StatusChange{
+		Connection: connection.Key{Namespace: "ops", Name: "anthropic-main"}, ConnectionID: "conn-1",
+		ConnectionFrom: connection.TokenStatusConnected, ConnectionTo: connection.TokenStatusNeedsReconnect,
+		Reason: "the provider rejected the key (401)", KeyRejected: true,
+	})
+
+	recorded, _, err := eventService.ReadNotificationEvents(ctx, eventstore.DAGRunCursor{})
+	require.NoError(t, err)
+	require.Len(t, recorded, 1)
+	assert.Equal(t, eventstore.TypeConnectionNeedsAttention, recorded[0].Type)
+	change, err := eventstore.ConnectionChangeFromEvent(recorded[0])
+	require.NoError(t, err)
+	assert.Equal(t, &eventstore.ConnectionChange{
+		Connections: []eventstore.ConnectionName{{Namespace: "ops", Name: "anthropic-main"}},
+		Status:      "needs_reconnect", Reason: "the provider rejected the key (401)", KeyRejected: true,
+	}, change)
+}
+
+// A connect that ends a rejection through a rotation's pending status
+// records one connection.restored event.
+func TestRecordRestored(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	events, err := fileeventstore.New(filepath.Join(t.TempDir(), "events"))
+	require.NoError(t, err)
+	eventService := eventstore.New(events)
+	recorder := statusevent.New(statusevent.Config{Events: func(string) *eventstore.Service { return eventService }})
+
+	recorder.Record(ctx, broker.StatusChange{
+		Connection: connection.Key{Namespace: "ops", Name: "docs"}, ConnectionID: "conn-1",
+		ConnectionFrom: connection.TokenStatusPending, ConnectionTo: connection.TokenStatusConnected, Restored: true,
+	})
+
+	recorded, _, err := eventService.ReadNotificationEvents(ctx, eventstore.DAGRunCursor{})
+	require.NoError(t, err)
+	require.Len(t, recorded, 1)
+	assert.Equal(t, eventstore.TypeConnectionRestored, recorded[0].Type)
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config_test
@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/stretchr/testify/require"
 )
 
@@ -45,6 +45,16 @@ func TestLoadBaseEnv(t *testing.T) {
 		{"DOCKER_TLS_VERIFY", true},
 		{"DOCKER_CERT_PATH", true},
 		{"DOCKER_API_VERSION", true},
+
+		// The ssh-agent socket passes through on every platform, so ssh and
+		// git in a step use the agent's keys.
+		{"SSH_AUTH_SOCK", true},
+
+		// The desktop session that computer steps operate.
+		{"DISPLAY", unixExpected},
+		{"XAUTHORITY", unixExpected},
+		{"XDG_RUNTIME_DIR", unixExpected},
+		{"DBUS_SESSION_BUS_ADDRESS", unixExpected},
 
 		// Docker credentials must NOT leak through the global env.
 		{"DOCKER_AUTH_CONFIG", false},
@@ -152,6 +162,7 @@ func TestBaseEnvWithoutCredentials(t *testing.T) {
 		"DAGU_GITSYNC_AUTH_SSH_PASSPHRASE",
 		"DAGU_ENCRYPTION_KEY",
 		"DAGU_XLSX_PASSWORD",
+		"DAGU_MCP_API_KEY",
 		"DAGU_PEER_TOKEN",
 		"DAGU_PEER.TOKEN",
 		"DAGU_WORKER_INVITE",

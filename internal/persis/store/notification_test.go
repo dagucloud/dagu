@@ -1,23 +1,24 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/notification"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer/oauthconfig"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/notification"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
 )
 
 // newMemoryNotificationStore returns a notification store, the collection
@@ -39,9 +40,9 @@ func newMemoryNotificationStore(t *testing.T, encrypted bool) (*store.Notificati
 	return s, routes, channels
 }
 
-// Two projects' stores share the server's channels and notification
+// Two namespaces' stores share the server's channels and notification
 // settings and keep their own DAG routes and route sets.
-func TestNotificationStoreSharesChannelsAcrossProjects(t *testing.T) {
+func TestNotificationStoreSharesChannelsAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	enc := newTestEncryptor(t)
@@ -50,12 +51,12 @@ func TestNotificationStoreSharesChannelsAcrossProjects(t *testing.T) {
 		enc,
 	)
 	require.NoError(t, err)
-	newProjectStore := func() *store.NotificationStore {
+	newNamespaceStore := func() *store.NotificationStore {
 		s, err := store.NewNotificationStore(testutil.NewMemoryBackend().Collection(persis.CollectionNotifications), channels, enc)
 		require.NoError(t, err)
 		return s
 	}
-	weather, billing := newProjectStore(), newProjectStore()
+	weather, billing := newNamespaceStore(), newNamespaceStore()
 
 	channel, err := notification.NormalizeChannel(&notification.Channel{
 		ID: "ops", Name: "Ops", Type: notification.ProviderSlack, Enabled: true,
@@ -412,4 +413,28 @@ func TestNotificationStoreMissingRecords(t *testing.T) {
 	assert.ErrorIs(t, s.DeleteByDAGName(ctx, "missing"), notification.ErrSettingsNotFound)
 	assert.ErrorIs(t, s.DeleteChannel(ctx, "missing"), notification.ErrChannelNotFound)
 	assert.ErrorIs(t, s.DeleteRouteSet(ctx, notification.RouteScopeGlobal, ""), notification.ErrRouteSetNotFound)
+}
+
+// A list leaves out a record it cannot read, and fails on it under strict
+// reads, so a check of what the records name never misses one.
+func TestNotificationStoreStrictReads(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, id := range []string{"routes/global", "routes/workspaces/ops", "dags/etl"} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			s, routes, _ := newMemoryNotificationStore(t, false)
+			require.NoError(t, routes.Put(ctx, &persis.Record{ID: id, Data: []byte("{not json")}))
+
+			_, err := s.ListRouteSets(ctx)
+			require.NoError(t, err)
+			_, err = s.List(ctx)
+			require.NoError(t, err)
+
+			strict := persis.WithStrictReads(ctx)
+			_, routeErr := s.ListRouteSets(strict)
+			_, settingsErr := s.List(strict)
+			assert.Error(t, errors.Join(routeErr, settingsErr))
+		})
+	}
 }

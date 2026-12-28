@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 syntax = "proto3";
@@ -6,7 +6,7 @@ syntax = "proto3";
 package coordinator.v1;
 
 // protolint:disable:next MAX_LINE_LENGTH
-option go_package = "github.com/dagucloud/dagu/v2/proto/coordinator/v1;coordinatorv1";
+option go_package = "github.com/dagucloud/dagu/v3/proto/coordinator/v1;coordinatorv1";
 
 
 // Service definition for Coordinator Service.
@@ -56,6 +56,11 @@ service CoordinatorService {
   // Used by parent DAGs to poll status of remote sub-DAGs.
   rpc GetDAGRunStatus (GetDAGRunStatusRequest) returns (GetDAGRunStatusResponse);
 
+  // ChangeChildRun applies a command of a running DAG run to the child run that
+  // waits below it (RFC 046). Only the worker that runs the DAG run may call it.
+  // The same call again changes nothing and gets the same answer.
+  rpc ChangeChildRun (ChangeChildRunRequest) returns (ChangeChildRunResponse);
+
   // RequestCancel is called to request cancellation of a DAG run.
   // Used for sub-DAG cancellation where the parent cannot directly access the
   // sub-DAG's attempt.
@@ -70,7 +75,7 @@ service CoordinatorService {
   // DeleteState removes persistent DAG state.
   rpc DeleteState (DeleteStateRequest) returns (DeleteStateResponse);
 
-  // ListState lists persistent DAG state entries by scope, namespace, and key prefix.
+  // ListState lists persistent DAG state entries by scope, store, and key prefix.
   rpc ListState (ListStateRequest) returns (ListStateResponse);
 
   // GetDAG retrieves a DAG definition (raw YAML spec) from the coordinator's DAG store.
@@ -95,6 +100,21 @@ service CoordinatorService {
   // check_only the binding alone. Used by workers that cannot read the
   // coordinator's connection store.
   rpc ResolveConnectionToken (ResolveConnectionTokenRequest) returns (ResolveConnectionTokenResponse);
+
+  // AdmitIdentities fails when a run on a worker cannot get a token of an
+  // identity that its DAG uses (Spec 116). It comes before the run's first
+  // secret and step, and readies the server's keys for the verifiers.
+  rpc AdmitIdentities (AdmitIdentitiesRequest) returns (AdmitIdentitiesResponse);
+
+  // MintIdentityToken answers a new token of an identity that the DAG of a
+  // run on a worker names (Spec 116), with the identity's settings. Every
+  // claim comes from the coordinator's records of the run.
+  rpc MintIdentityToken (MintIdentityTokenRequest) returns (MintIdentityTokenResponse);
+
+  // RelayModelRequest carries one HTTP request that a step on a worker
+  // sends to a model connection, and its answer (Spec 094). The coordinator
+  // adds the connection's key. No message carries a key.
+  rpc RelayModelRequest (stream RelayClientMessage) returns (stream RelayServerMessage);
 
   // GetJoinReadiness reports, from the coordinator's own host, whether a
   // worker on another host can join it. It takes the peer token.
@@ -126,6 +146,56 @@ service CoordinatorService {
   // invite: at once when the worker is not connected, and once the runs it
   // holds end when it is. It takes the peer token.
   rpc RemoveWorker (RemoveWorkerRequest) returns (RemoveWorkerResponse);
+
+  // FetchSkillFiles sends every file of a skill that a step of the caller's
+  // attempt names, as the skills directory of the run's namespace holds it
+  // now (Spec 091). It sends no file when the skill has a version that the
+  // request names.
+  rpc FetchSkillFiles (FetchSkillFilesRequest) returns (stream SkillFileChunk);
+
+  // ListMCPTools answers one page of the tools of an mcp connection that a
+  // step of the caller's attempt names in mcp_servers: those that every step
+  // of the name offers, with every stored value removed (Spec 095 "On a
+  // Worker").
+  rpc ListMCPTools (ListMCPToolsRequest) returns (ListMCPToolsResponse);
+
+  // CallMCPTool sends one tool call of such a step to the connection's MCP
+  // server and answers the result, with every stored value removed, or
+  // only checks the connection. No message carries a credential.
+  rpc CallMCPTool (CallMCPToolRequest) returns (CallMCPToolResponse);
+
+  // FetchConversation starts a turn of a conversation of the root DAG-run
+  // of the caller's attempt, or reads the conversation at its head (RFC 040
+  // "Turns"). With files, the chunks hold the files of the head before the
+  // head.
+  rpc FetchConversation (FetchConversationRequest) returns (stream ConversationChunk);
+
+  // KeepConversationTurn keeps the active turn of a conversation of the
+  // root DAG-run of the caller's attempt, with the bytes that the turn
+  // wrote and its record, or releases the turn and keeps nothing.
+  rpc KeepConversationTurn (stream KeepConversationTurnChunk) returns (KeepConversationTurnResponse);
+
+  // SendScreen carries a worker's screen while someone watches it. The
+  // coordinator ends the call when the watchers leave or want another width.
+  rpc SendScreen (stream ScreenFrame) returns (SendScreenResponse);
+
+  // WatchScreens streams the screens of workers that share theirs, for the
+  // server. A slow reader gets the latest of each screen, not every frame.
+  rpc WatchScreens (WatchScreensRequest) returns (stream ScreenFrame);
+
+  // CallSandbox carries a call of the server to the named sandboxes of the
+  // host of a worker (Spec 117, "Workers"). Its first message is the call.
+  // The coordinator hands the call to the worker in the answer of a
+  // heartbeat, and then joins this stream to the AnswerSandbox of the
+  // worker, whose messages it passes on both ways, the join first. A call
+  // that the worker did not take within 5 seconds ends with
+  // DEADLINE_EXCEEDED.
+  rpc CallSandbox (stream SandboxRequest) returns (stream SandboxReply);
+
+  // AnswerSandbox is the side of the worker of a call that a heartbeat
+  // handed it. Its first message is the join; the first that it gets is
+  // the action.
+  rpc AnswerSandbox (stream SandboxReply) returns (stream SandboxRequest);
 }
 
 // Request message for polling a task.
@@ -141,11 +211,20 @@ message PollRequest {
   // "http.request", and "secret". The worker claims only a task whose
   // connection_consumers it all runs.
   repeated string connection_consumers = 5;
+  // The worker runs the tasks of every namespace. A worker that sends none
+  // claims only tasks of the default namespace's own DAGs.
+  bool namespaces = 6;
+  reserved 7;
+  reserved "sandbox_mode";
 }
 
 // Response message for polling a task.
 message PollResponse {
   Task task = 1; // The task to process.
+  // The coordinator serves the tasks of every namespace. A worker that runs
+  // the tasks of every namespace takes no task from a coordinator that sends
+  // none.
+  bool namespaces = 2;
 }
 
 // Request message for dispatching a task.
@@ -249,25 +328,75 @@ message Task {
   // Connection consumers the definition uses, set by the coordinator, so
   // only a worker that runs each of them claims the task.
   repeated string connection_consumers = 51;
-  // Project whose run this is. Unset for the default project's own DAGs.
-  ProjectScope project = 52;
+  // Namespace whose run this is. Unset for the default namespace's own DAGs.
+  NamespaceScope namespace = 52;
+  // Skills that the steps of the definition list, as JSON: the snapshot the
+  // run received when it was admitted. Empty when no step lists a skill.
+  string skills_json = 53;
+  reserved 54;
+  reserved "needs_sandbox";
+  // Values of the secrets of the parent run that params, passed_envs or
+  // previous_status carry. The child masks each, and its agent.run steps
+  // never get one.
+  repeated string parent_secrets = 55;
+  // Set by a coordinator that runs agent.run on a worker (Spec 091) on each
+  // task that it hands to a worker. A worker refuses the agent.run steps of
+  // a task without it.
+  bool agent_run = 56;
+  // Set by a coordinator that serves the MCP gateway of steps on workers
+  // (Spec 095) on each task that it hands to a worker. A worker fails the
+  // steps with mcp_servers of a task without it when they start.
+  bool mcp_gateway = 57;
+  // The calls that lead to the run from the run called_from, which the process
+  // that dispatches the task was started for. Empty for a root run.
+  repeated DAGCall calls = 58;
+  string called_from = 59;
+  // Path of source_file in its DAG directory when links on it lead to
+  // source_file, or empty. It names the DAG in the subject of identity tokens.
+  string identity_file = 60;
+  // Name of the namespace that namespace addresses, which a coordinator sets
+  // on each task that it hands to a worker. The worker's sandboxes of the run
+  // take it, and the worker runs no sandboxed step of another namespace's
+  // task without it.
+  string namespace_name = 61;
+  // Set when a person asked for the retry of step while the root run was running. In
+  // each run on retry_path, the steps that the failure blocked follow. Only a worker
+  // with the connection consumer live_retry claims the task.
+  bool live_retry = 62;
+  // Who asked for a live retry, for the run that holds the step.
+  string live_retry_actor = 63;
 }
 
-// ProjectScope addresses the runs of one project: those of its own DAGs, or
+// DAGCall is how a step of a run starts a child run.
+message DAGCall {
+  // Name that the step gives for the DAG, once evaluated. Empty when no name
+  // found the DAG.
+  string name = 1;
+  // The step when it is a command step with nodes, whose child runs that step
+  // of the caller's own DAG.
+  string node_step = 2;
+  // Hexadecimal SHA-256 of the definition that name found.
+  string definition_sha256 = 3;
+}
+
+// NamespaceScope addresses the runs of one namespace: those of its own DAGs, or
 // those of the library DAGs that run in it. A call that carries none
-// addresses the runs of the default project's own DAGs.
-message ProjectScope {
-  string project_id = 1; // Empty for the default project
-  bool library = 2;      // The runs of the library DAGs that run in the project
+// addresses the runs of the default namespace's own DAGs.
+message NamespaceScope {
+  string namespace_id = 1; // Empty for the default namespace
+  bool library = 2;        // The runs of the library DAGs that run in the namespace
 }
 
 // CallerAttempt names the distributed attempt a worker's call acts for. A
-// call for another project than the default one must name it, and the
-// worker must hold the attempt's lease in that project.
+// call for another namespace than the default one must name it, and the
+// worker must hold the attempt's lease in that namespace.
 message CallerAttempt {
   string worker_id = 1;
   string attempt_key = 2;
   string attempt_id = 3;
+  // Sent only to read chat messages and to change a child run, as in
+  // ConversationCaller.
+  string claim_token = 4;
 }
 
 enum Operation {
@@ -292,6 +421,7 @@ message GetWorkersRequest {
 // Response message for getting workers.
 message GetWorkersResponse {
   repeated WorkerInfo workers = 1;
+  bool namespaces = 2; // As PollResponse.namespaces
 }
 
 // Information about a worker and its pollers.
@@ -320,6 +450,12 @@ message WorkerInfo {
   string invite_id = 15;
   // True while the worker's certificate is removing.
   bool removing = 16;
+  // True when the coordinator serves every namespace and the worker's last
+  // heartbeat did not say it runs every namespace's tasks, so it gets only
+  // tasks of the default namespace's own DAGs.
+  bool default_namespace_only = 17;
+  bool shares_screen = 18; // As HeartbeatRequest.shares_screen
+  SandboxHost sandbox_host = 19; // As HeartbeatRequest.sandbox_host
 }
 
 // How a worker's heartbeat reaches the coordinator.
@@ -355,6 +491,25 @@ message HeartbeatRequest {
   bool connection_tokens = 7; // As PollRequest.connection_tokens
   HostEnvironment environment = 8;  // Where the worker runs; unset by an older worker
   repeated string connection_consumers = 9; // As PollRequest.connection_consumers
+  bool namespaces = 10; // As PollRequest.namespaces
+  reserved 11;
+  reserved "sandbox_mode";
+  bool shares_screen = 12; // The worker sends its screen when asked to
+  // The named sandboxes of the host of the worker, which it manages when the
+  // server asks; unset by a worker that does not.
+  SandboxHost sandbox_host = 13;
+}
+
+// SandboxHost is the folder of the named sandboxes of the host of a worker.
+message SandboxHost {
+  // The ID of the folder, which every process that shares it reports, also
+  // after a restart.
+  string id = 1;
+  // What people know the host by: the worker ID that was set, or the name
+  // of the machine.
+  string name = 2;
+  // The host passed its check, so that the worker runs sandboxed steps.
+  bool ready = 3;
 }
 
 // A reading of the resources of the machine a worker runs on, or of its
@@ -393,6 +548,311 @@ message HeartbeatResponse {
   // List of DAG runs that should be cancelled by the worker.
   // Workers check this on each heartbeat and cancel matching running tasks.
   repeated CancelledRun cancelled_runs = 1;
+  bool namespaces = 2; // As PollResponse.namespaces
+  ScreenWatch screen_watch = 3; // Set while someone watches the worker's screen
+  // The calls of CallSandbox that wait for the worker, for a worker that
+  // reports a sandbox host.
+  repeated SandboxTicket sandbox_calls = 4;
+}
+
+// SandboxTicket asks a worker to answer a call of CallSandbox, with
+// AnswerSandbox to the coordinator that holds the call.
+message SandboxTicket {
+  string call_id = 1;
+  string owner_coordinator_id = 2;
+  string owner_coordinator_host = 3;
+  int32 owner_coordinator_port = 4;
+}
+
+// ScreenWatch asks a worker for its screen.
+message ScreenWatch {
+  int32 width = 1; // Pixels the widest watcher shows; the screen is not enlarged to it
+  // The coordinator to send it to.
+  string owner_coordinator_id = 2;
+  string owner_coordinator_host = 3;
+  int32 owner_coordinator_port = 4;
+}
+
+// ScreenFrame is what changed on a worker's screen.
+message ScreenFrame {
+  string worker_id = 1;
+  bytes image = 2; // JPEG; empty when only the pointer moved
+  // The size of the screen, and the pointer's place on it, in its own pixels.
+  int32 width = 3;
+  int32 height = 4;
+  int32 pointer_x = 5;
+  int32 pointer_y = 6;
+}
+
+message SendScreenResponse {
+  int32 width = 1; // The width now wanted; 0 when nobody watches
+}
+
+message WatchScreensRequest {
+  repeated string worker_ids = 1;
+  int32 width = 2; // As ScreenWatch.width
+}
+
+// SandboxRequest is a message of the server to a worker about the named
+// sandboxes of its host.
+message SandboxRequest {
+  oneof kind {
+    // The first message, which the coordinator keeps: the call that waits
+    // for its worker.
+    SandboxCall call = 1;
+    // What the worker does, which the server sends once the worker took the
+    // call, and so never once the server gave up waiting.
+    SandboxAction action = 2;
+    SandboxShellStart start = 3;     // Starts the shell once its sandbox opened
+    bytes input = 4;                 // Input of the shell, within the credit of the worker
+    SandboxTerminalSize resize = 5;  // The new size of the terminal of the shell
+    SandboxSignal signal = 6;        // A signal for the shell
+  }
+}
+
+// SandboxSignal is a signal that the web terminal sends its shell.
+enum SandboxSignal {
+  SANDBOX_SIGNAL_UNSPECIFIED = 0;
+  SANDBOX_SIGNAL_HANGUP = 1;  // SIGHUP: the terminal closed
+  SANDBOX_SIGNAL_KILL = 2;    // SIGKILL
+}
+
+message SandboxCall {
+  string id = 1;         // The same on each coordinator that holds the call
+  string worker_id = 2;  // The worker that answers
+  // The ID of the host of the sandboxes. Workers of two hosts can have the
+  // same ID, and only one that reports this host gets the call.
+  string host_id = 3;
+}
+
+// SandboxAction is what the server asks of the sandboxes of a worker.
+message SandboxAction {
+  SandboxOperation operation = 1;
+  // The namespace of the sandbox, for stop, delete, and shell, or of the
+  // sign-ins; and the name of the sandbox, for stop, delete, and shell.
+  SandboxNamespace namespace = 2;
+  string name = 3;
+  string image = 4;      // The image of a sandbox that a shell makes; empty for the default
+  string cli = 5;        // The agent CLI of a sign-in or a sign-out
+  SandboxHostSettings settings = 6;  // What a person sets, for set_settings
+}
+
+enum SandboxOperation {
+  SANDBOX_OPERATION_UNSPECIFIED = 0;
+  SANDBOX_OPERATION_LIST = 1;    // Answered with list
+  SANDBOX_OPERATION_CHECK = 2;   // Answered with check
+  SANDBOX_OPERATION_STOP = 3;    // Answered with stopping, then done
+  SANDBOX_OPERATION_DELETE = 4;  // Answered with stopping, then done
+  // Opens the sandbox, makes it when there is none, and runs a shell in it
+  // until it exits or the call ends.
+  SANDBOX_OPERATION_SHELL = 5;
+  SANDBOX_OPERATION_SIGN_INS = 6;  // Answered with sign_ins
+  // Opens a sandbox of its own and runs the sign-in of the CLI in it, as
+  // shell runs a shell, and deletes it once the call ends.
+  SANDBOX_OPERATION_SIGN_IN = 7;
+  SANDBOX_OPERATION_SIGN_OUT = 8;  // Answered with done
+  SANDBOX_OPERATION_SETTINGS = 9;  // Answered with settings
+  // Makes settings of the action what a person set on the host, in place
+  // of all set before. Answered with settings.
+  SANDBOX_OPERATION_SET_SETTINGS = 10;
+}
+
+// SandboxNamespace is the namespace of a named sandbox, by the ID with
+// which the server registered it.
+message SandboxNamespace {
+  string id = 1;  // Empty for the default namespace
+  string name = 2;
+  // Set in a list for a namespace that came with a run on the worker, and
+  // that the registry of the host of the worker does not hold.
+  bool remote = 3;
+}
+
+message SandboxShellStart {
+  SandboxTerminalSize size = 1;
+  repeated string variables = 2;  // NAME=value, added to those of the shell
+}
+
+message SandboxTerminalSize {
+  uint32 rows = 1;
+  uint32 cols = 2;
+}
+
+// SandboxReply is a message of a worker to the server about the named
+// sandboxes of its host. An error, done, list, check, exit, sign_ins, and
+// settings end a call.
+message SandboxReply {
+  oneof kind {
+    SandboxJoin join = 1;       // The first message: the worker took the call
+    SandboxError error = 2;
+    SandboxDone done = 3;       // A stop or a deletion succeeded
+    SandboxList list = 4;
+    SandboxCheck check = 5;
+    bytes note = 6;             // A line of what the shell or the open of its sandbox does
+    SandboxDone opened = 7;     // The sandbox of the shell opened
+    SandboxDone started = 8;    // The shell started
+    bytes output = 9;           // Output of the shell
+    uint32 credit = 10;         // Bytes of input that the server may send more
+    SandboxExit exit = 11;      // The shell exited
+    SandboxSignIns sign_ins = 12;
+    // The owner agreed to a stop or a deletion, which goes on whatever the
+    // call does
+    SandboxDone stopping = 13;
+    SandboxSettings settings = 14;
+  }
+}
+
+// SandboxSignIns tells, for each agent CLI that a person can sign in,
+// whether it has a sign-in for the namespace of the action.
+message SandboxSignIns {
+  repeated SandboxSignIn sign_ins = 1;
+}
+
+message SandboxSignIn {
+  string cli = 1;
+  bool signed_in = 2;
+}
+
+message SandboxJoin {
+  string worker_id = 1;
+  string call_id = 2;
+}
+
+message SandboxDone {
+}
+
+message SandboxError {
+  SandboxErrorKind kind = 1;
+  string message = 2;
+}
+
+enum SandboxErrorKind {
+  SANDBOX_ERROR_KIND_UNSPECIFIED = 0;
+  SANDBOX_ERROR_KIND_IN_USE = 1;     // A step or a shell uses the sandbox, or waits for it
+  // The namespace has no sandbox of the name, or the CLI no sign-in, or no
+  // agent CLI of the name signs in
+  SANDBOX_ERROR_KIND_NOT_FOUND = 2;
+  // The configuration of the host sets a setting that a person set
+  SANDBOX_ERROR_KIND_SET_BY_CONFIGURATION = 3;
+  SANDBOX_ERROR_KIND_INVALID_SETTING = 4;  // A value that its setting does not take
+}
+
+message SandboxList {
+  repeated SandboxInfo sandboxes = 1;
+}
+
+// SandboxInfo describes a named sandbox, as dagu sandbox ls does.
+message SandboxInfo {
+  SandboxNamespace namespace = 1;
+  string name = 2;
+  SandboxState state = 3;
+  string image = 4;
+  string digest = 5;
+  int64 size = 6;       // Bytes, as measured last; 0 before the first measure
+  int64 last_used = 7;  // Unix milliseconds; 0 before the first use
+  reserved 8;
+  reserved "kept";
+  repeated SandboxUse uses = 9;
+  // Why the kept files of a stopped sandbox may lack changes of steps, or
+  // empty
+  string unsaved = 10;
+  // The sizes with which it started last, memory and disk in bytes; 0
+  // before its first start
+  int64 cpus = 11;
+  int64 memory = 12;
+  int64 disk = 13;
+}
+
+enum SandboxState {
+  SANDBOX_STATE_UNSPECIFIED = 0;
+  SANDBOX_STATE_RUNNING = 1;
+  SANDBOX_STATE_STOPPING = 2;  // It saves its files and stops
+  SANDBOX_STATE_STOPPED = 3;
+}
+
+// SandboxUse is a step that uses a sandbox now.
+message SandboxUse {
+  string dag_name = 1;
+  string dag_run_name = 2;  // The root DAG run of the run of the step
+  string dag_run_id = 3;
+  string step_name = 4;
+}
+
+message SandboxCheck {
+  repeated SandboxNeed needs = 1;  // What the host lacks; empty when it can run a sandbox
+}
+
+// SandboxHostSettings are the settings of the sandboxes of a host that a
+// person sets, each absent where not set (Spec 117, "Settings of a Host").
+message SandboxHostSettings {
+  optional int64 max_memory = 1;      // Bytes
+  optional int64 max_cpus = 2;        // 0 for no limit
+  optional int64 max_disk = 3;        // Bytes
+  optional int64 keep_unused = 4;     // Seconds; 0 for never
+  optional string default_image = 5;
+  optional int64 default_cpus = 6;
+  optional int64 default_memory = 7;  // Bytes
+  optional int64 default_disk = 8;    // Bytes
+}
+
+// SandboxSettings tells the settings of the sandboxes of a host, in the
+// units of SandboxHostSettings.
+message SandboxSettings {
+  SandboxLimit max_memory = 1;
+  SandboxLimit max_cpus = 2;
+  SandboxLimit max_disk = 3;
+  SandboxSetting keep_unused = 4;
+  SandboxImageSetting default_image = 5;
+  SandboxSetting default_cpus = 6;
+  SandboxSetting default_memory = 7;
+  SandboxSetting default_disk = 8;
+}
+
+// SandboxSetting is a setting of a host: the value that applies, the
+// built-in one, and where the value comes from.
+message SandboxSetting {
+  int64 value = 1;
+  int64 built_in = 2;
+  SandboxSettingSource source = 3;
+}
+
+// SandboxLimit is a limit of all sandboxes of a host together, with what
+// they use of it now and what the host has.
+message SandboxLimit {
+  SandboxSetting setting = 1;
+  int64 used = 2;
+  int64 total = 3;
+}
+
+message SandboxImageSetting {
+  string value = 1;
+  string built_in = 2;
+  SandboxSettingSource source = 3;
+}
+
+message SandboxSettingSource {
+  SandboxSettingSourceKind kind = 1;
+  string name = 2;  // The variable or the config file; empty otherwise
+}
+
+enum SandboxSettingSourceKind {
+  SANDBOX_SETTING_SOURCE_KIND_UNSPECIFIED = 0;
+  SANDBOX_SETTING_SOURCE_KIND_DEFAULT = 1;  // The built-in value
+  SANDBOX_SETTING_SOURCE_KIND_UI = 2;       // A person set it
+  SANDBOX_SETTING_SOURCE_KIND_FILE = 3;     // The config file
+  SANDBOX_SETTING_SOURCE_KIND_ENV = 4;      // A variable
+}
+
+message SandboxNeed {
+  string what = 1;
+  string fix = 2;  // Empty when nothing on the host adds it
+}
+
+// SandboxExit tells how a shell ended, as guest.ExitError does.
+message SandboxExit {
+  int32 code = 1;           // -1 when a signal killed it
+  string signal = 2;        // The name of that signal, such as SIGKILL
+  int32 signal_number = 3;  // Its number in Linux
+  string limit = 4;         // The limit of the sandbox at which Dagu killed it, or empty
 }
 
 message AckTaskClaimRequest {
@@ -420,7 +880,7 @@ message ClaimAgentSessionCleanupResponse {
   string owner_coordinator_id = 7;
   string owner_coordinator_host = 8;
   int32 owner_coordinator_port = 9;
-  ProjectScope project = 10; // Project whose removed run the cleanup follows
+  NamespaceScope namespace = 10; // Namespace whose removed run the cleanup follows
 }
 
 message CompleteAgentSessionCleanupRequest {
@@ -428,7 +888,7 @@ message CompleteAgentSessionCleanupRequest {
   string job_id = 2;
   string claim_token = 3;
   string error = 4;
-  ProjectScope project = 5; // The project the claim named
+  NamespaceScope namespace = 5; // The namespace the claim named
 }
 
 message CompleteAgentSessionCleanupResponse {
@@ -439,10 +899,23 @@ message RunHeartbeatRequest {
   string worker_id = 1;
   string owner_coordinator_id = 2;
   repeated RunningTask running_tasks = 3;
+  // The operations of the commands that running DAG runs of the worker take,
+  // such as "set". A worker that sends none gets cancelled_runs only.
+  repeated string command_ops = 4;
 }
 
 message RunHeartbeatResponse {
   repeated CancelledRun cancelled_runs = 1;
+  // Commands for the running tasks and the child runs in their process. Each
+  // comes again until the coordinator has saved a status with its answer.
+  repeated RunCommand commands = 2;
+}
+
+// A command for a running DAG run (RFC 046). It can hold the message of a
+// person, so no log may show it.
+message RunCommand {
+  string attempt_key = 1; // The attempt of the DAG run that takes it
+  string json_data = 2;   // JSON-serialized dagrun.Command
 }
 
 // Information about a cancelled DAG run.
@@ -467,7 +940,7 @@ message RunningTask {
   string parent_dag_run_name = 6;
   string parent_dag_run_id = 7;
   string attempt_key = 8;       // Globally unique attempt identifier
-  ProjectScope project = 9;     // Unset for the default project's own DAGs
+  NamespaceScope namespace = 9; // Unset for the default namespace's own DAGs
 }
 
 // Request message for reporting DAG run status.
@@ -477,13 +950,33 @@ message ReportStatusRequest {
   string owner_coordinator_id = 3;
   string source_file = 4;
   string labels = 5;
-  ProjectScope project = 6;
+  NamespaceScope namespace = 6;
+  // The worker continues a sub DAG run of its own process, one that waits or
+  // ended, from the status that the coordinator holds. A worker that sends
+  // false starts it again from its first step.
+  bool continues_sub_runs = 7;
+  // The worker answers the commands of a response that refuses its last
+  // status, and sends the status again.
+  bool answers_commands = 8;
+  // The attempt after which the worker runs the sub DAG run again, as the
+  // reported attempt. Every report of that attempt names it.
+  string retries_attempt_id = 9;
 }
 
 // Response message for reporting DAG run status.
 message ReportStatusResponse {
   bool accepted = 1;
   string error = 2;
+  // The attempt ID of the status the coordinator saved, when accepted.
+  // Coordinators that predate it leave it empty.
+  string saved_attempt_id = 3;
+  // Set only when the status would park the DAG run but lacks the answers to
+  // these commands. The coordinator saved nothing, and the worker goes on.
+  repeated RunCommand commands = 4;
+  // The coordinator stores the attempt of a report that names
+  // retries_attempt_id. One that sends false knows a sub DAG run in the
+  // process of its caller only by the attempt it stored first.
+  bool stores_retries = 5;
 }
 
 // Full DAG run status (JSON-serialized execution.DAGRunStatus).
@@ -514,7 +1007,7 @@ message LogChunk {
   string attempt_key = 13;
   // When present, data is written at this absolute byte position; otherwise it is appended.
   optional uint64 byte_offset = 14;
-  ProjectScope project = 15;
+  NamespaceScope namespace = 15;
 }
 
 // Type of log stream.
@@ -523,6 +1016,8 @@ enum LogStreamType {
   LOG_STREAM_TYPE_STDOUT = 1;
   LOG_STREAM_TYPE_STDERR = 2;
   LOG_STREAM_TYPE_SCHEDULER = 3;  // Scheduler/DAG run log
+  // Stream file of an agent.run step, kept next to its stdout log.
+  LOG_STREAM_TYPE_AGENT_STREAM = 4;
 }
 
 // Response message for log streaming.
@@ -552,7 +1047,7 @@ message ArtifactChunk {
   string owner_coordinator_id = 11;
   // Durable attempt identity used to fence artifact writes.
   string attempt_key = 12;
-  ProjectScope project = 13;
+  NamespaceScope namespace = 13;
 }
 
 // Response message for artifact streaming.
@@ -608,7 +1103,29 @@ message GetDAGRunStatusRequest {
   // When set, the coordinator looks up the status as a sub-DAG.
   string root_dag_run_name = 3;
   string root_dag_run_id = 4;
-  ProjectScope project = 5;
+  NamespaceScope namespace = 5;
+  // The attempt the call acts for; unset on a call that acts for none.
+  CallerAttempt caller = 6;
+  // Whether the status holds the messages of its chat and ask_user steps, as
+  // the status that a retry sends to a worker does. The caller must hold an
+  // attempt of the same root DAG run, by the rule of ConversationCaller.
+  bool with_chat_messages = 7;
+  // The operation of a command that the caller added to the control log of the
+  // DAG run. The coordinator then passes the log on to the worker of the run,
+  // and the response tells command_support in place of the status.
+  string command_op = 8;
+}
+
+// Whether a command reaches the worker of a DAG run.
+enum CommandSupport {
+  // The coordinator predates commands.
+  COMMAND_SUPPORT_UNSPECIFIED = 0;
+  // No worker that sends its run heartbeats to this coordinator runs the DAG
+  // run now.
+  COMMAND_SUPPORT_UNKNOWN = 1;
+  COMMAND_SUPPORT_TAKEN = 2;
+  // The worker takes no command with this operation, as an older one.
+  COMMAND_SUPPORT_NOT_TAKEN = 3;
 }
 
 // Response message for getting DAG run status.
@@ -616,6 +1133,29 @@ message GetDAGRunStatusResponse {
   bool found = 1;                   // Whether the DAG run was found
   DAGRunStatusProto status = 2;     // The status (only set if found)
   string error = 3;                 // Error message if any
+  CommandSupport command_support = 4; // The reply to command_op
+}
+
+// Request message for changing a waiting child run, or for checking whether a step of
+// an ended one can be retried. The coordinator takes the command, and the child runs
+// that it is about, from its own records.
+message ChangeChildRunRequest {
+  CallerAttempt caller = 1; // The task whose process runs the DAG run
+  string dag_run_id = 2;    // The DAG run that got the command
+  string command_id = 3;
+  bool check_only = 4;      // Only tell whether something refuses the command
+  // The command itself when it retries a step. The coordinator then only checks it.
+  // The retry can start long after the answer, which removes the command from the
+  // records.
+  RunCommand retry = 5;
+}
+
+message ChangeChildRunResponse {
+  string refusal = 1; // Why the command is refused, empty when it is not
+  string blocker = 2; // The step that is in the way, if one is
+  // The steps that call the child run have to run again to take it, since it
+  // continues or has ended.
+  bool goes_on = 3;
 }
 
 // Request message for cancelling a DAG run.
@@ -625,7 +1165,7 @@ message RequestCancelRequest {
   // Root DAG run info for sub-DAG cancellation
   string root_dag_run_name = 3;
   string root_dag_run_id = 4;
-  ProjectScope project = 5;
+  NamespaceScope namespace = 5;
 }
 
 // Response message for cancelling a DAG run.
@@ -636,7 +1176,7 @@ message RequestCancelResponse {
 
 message StateRef {
   string scope = 1;
-  string namespace = 2;
+  string store = 2;
   string key = 3;
 }
 
@@ -659,7 +1199,7 @@ message StateEntry {
 
 message GetStateRequest {
   StateRef ref = 1;
-  ProjectScope project = 2;
+  NamespaceScope namespace = 2;
   CallerAttempt caller = 3;
 }
 
@@ -675,7 +1215,7 @@ message PutStateRequest {
   int64 expected_version = 4;
   bool create_only = 5;
   StateUpdateSource updated_by = 6;
-  ProjectScope project = 7;
+  NamespaceScope namespace = 7;
   CallerAttempt caller = 8;
 }
 
@@ -685,7 +1225,7 @@ message PutStateResponse {
 
 message DeleteStateRequest {
   StateRef ref = 1;
-  ProjectScope project = 2;
+  NamespaceScope namespace = 2;
   CallerAttempt caller = 3;
 }
 
@@ -695,10 +1235,10 @@ message DeleteStateResponse {
 
 message ListStateRequest {
   string scope = 1;
-  string namespace = 2;
+  string store = 2;
   string key_prefix = 3;
   int32 limit = 4;
-  ProjectScope project = 5;
+  NamespaceScope namespace = 5;
   CallerAttempt caller = 6;
 }
 
@@ -712,7 +1252,7 @@ message ListStateResponse {
 // a new DAG YAML may not yet be present on the worker.
 message GetDAGRequest {
   string name = 1;  // DAG name to look up
-  ProjectScope project = 2;
+  NamespaceScope namespace = 2;
   CallerAttempt caller = 3;
 }
 
@@ -734,7 +1274,8 @@ message ResolveSecretReferenceRequest {
   // Node whose connection uses ref, set in place of name. The ref is served
   // only to an attempt that targets nodes.
   string node = 9;
-  ProjectScope project = 10;
+  NamespaceScope namespace = 10;
+  string step_name = 11;  // Step that lists the secret; required for a value in a DAG with step scope
 }
 
 message ResolveSecretReferenceResponse {
@@ -748,7 +1289,7 @@ message ResolveRuntimeProfileRequest {
   string profile_name = 4;
   string workspace = 5;
   string dag_name = 6;
-  ProjectScope project = 7;
+  NamespaceScope namespace = 7;
 }
 
 message RuntimeProfileEntry {
@@ -786,6 +1327,12 @@ message ResolveConnectionTokenRequest {
   // Task.claim_token of the attempt, which only the worker the attempt was
   // dispatched to received. A worker on the peer token must send it.
   string claim_token = 10;
+  // With check_only, answer the binding of the DAG's llm.connection that
+  // harness.run attempts naming no connection can take, without admitting
+  // the DAG's other uses of it. A check without it answers that binding
+  // only when the DAG declares the connection for no other use. No token
+  // request is answered for that use.
+  bool inherited = 11;
 }
 
 message ResolveConnectionTokenResponse {
@@ -804,6 +1351,164 @@ message ConnectionBinding {
   string resource = 4;             // Canonical server URL of an MCP connection
   bool allow_token_export = 5;     // A connection secret may export the token
   string account = 6;              // Account the connection acts as; empty before its first connect and in a check-only answer
+  repeated string model_protocols = 7; // Protocols a model connection serves; empty for other providers
+  string grant = 8;                    // Grant of a connection that the DAG names only in mcp_servers; empty otherwise
+  IdentityTarget identity = 9;         // Settings of an identity connection; unset for other providers
+}
+
+// AdmitIdentitiesRequest names a run that the worker holds, which may not have
+// reported a status yet. The fields are those of MintIdentityTokenRequest.
+message AdmitIdentitiesRequest {
+  string worker_id = 1;
+  string attempt_key = 2;
+  string attempt_id = 3;
+  string claim_token = 4;
+  string dag_name = 5;
+  string dag_run_id = 6;
+  repeated DAGCall calls = 7;
+}
+
+message AdmitIdentitiesResponse {
+}
+
+// MintIdentityTokenRequest names an identity of a run that the worker holds,
+// and what uses it. It selects among the coordinator's records and gives no
+// claim.
+message MintIdentityTokenRequest {
+  string worker_id = 1;   // Worker currently owning the dispatched attempt
+  string attempt_key = 2; // Active distributed attempt lease key
+  string attempt_id = 3;  // Attempt ID created by the coordinator
+  // Task.claim_token of the attempt, which only the worker the attempt was
+  // dispatched to received. A worker on the peer token must send it.
+  string claim_token = 4;
+  string dag_name = 5; // DAG of the run that asks; empty selects the attempt's DAG
+  // ID of the run that asks: the attempt's run, or a run of a child DAG in the
+  // process of the attempt. Empty selects the attempt's run.
+  string dag_run_id = 6;
+  string connection = 7; // Name of an identity connection; empty for an inline identity
+  string provider = 8;   // Provider of an inline identity; ignored with connection
+  string step_name = 9;  // Step that gets the token; empty for a secret
+  int32 step_retry = 10; // Retry count of the step
+  // The calls that lead from the attempt's run to dag_run_id, for a child run
+  // in the process of the attempt.
+  repeated DAGCall calls = 11;
+}
+
+message MintIdentityTokenResponse {
+  string token = 1;
+  int64 lifetime_seconds = 2; // Lifetime left, rounded down
+  string token_id = 3;        // The token's jti
+  string issuer = 4;
+  string subject = 5;
+  IdentityTarget target = 6;  // Settings of the identity, with every default filled in
+}
+
+// IdentityTarget is what a workload identity reaches. It holds no secret.
+message IdentityTarget {
+  string provider = 1;
+  string scope = 2;
+  string audience = 3;
+  // The settings of the provider. The provider oidc has none.
+  oneof settings {
+    AWSIdentity aws = 4;
+    GCPIdentity gcp = 5;
+    AzureIdentity azure = 6;
+    VaultIdentity vault = 7;
+  }
+}
+
+message AWSIdentity {
+  string role_arn = 1;
+  string region = 2;
+}
+
+message GCPIdentity {
+  string pool_provider = 1;
+  string service_account = 2;
+  string project = 3;
+}
+
+message AzureIdentity {
+  string tenant_id = 1;
+  string client_id = 2;
+  string authority_host = 3;
+}
+
+message VaultIdentity {
+  string address = 1;
+  string role = 2;
+  string mount = 3;
+  string namespace = 4;
+  string ca_cert = 5;
+}
+
+message RelayClientMessage {
+  oneof kind {
+    RelayOpen open = 1;     // The first message
+    RelayBody body = 2;     // Chunks of the request body
+    RelayCancel cancel = 3; // The client went away
+  }
+}
+
+message RelayOpen {
+  string worker_id = 1;
+  string attempt_key = 2;    // The attempt whose lease the coordinator checks
+  string attempt_id = 3;
+  string claim_token = 4;    // Empty when the worker certificate proves the dispatch
+  string dag_name = 5;       // The attempt's DAG or a child DAG of it
+  string step_name = 6;
+  string connection = 7;     // The name of the model connection
+  string protocol = 8;       // The protocol that the step chose
+  string method = 9;
+  string path = 10;
+  string query = 11;
+  repeated RelayHeader headers = 12;
+  int64 content_length = 13; // -1 when unknown
+}
+
+message RelayHeader {
+  string name = 1;
+  string value = 2;
+}
+
+message RelayBody {
+  bytes data = 1; // At most 65536 bytes
+  bool end = 2;   // The last chunk of the request body. The coordinator never sets it
+}
+
+message RelayCancel {
+}
+
+message RelayServerMessage {
+  oneof kind {
+    RelayAccepted accepted = 1; // The checks passed. It holds the limits
+    RelayResponseHead head = 2;
+    RelayBody body = 3;
+    RelayError error = 4;       // A refusal, or a failed call
+    RelayEnd end = 5;           // The last message of a whole answer
+  }
+}
+
+message RelayAccepted {
+  int64 max_request_bytes = 1;
+  int64 max_response_bytes = 2;
+  int32 idle_timeout_sec = 3;
+}
+
+message RelayResponseHead {
+  int32 status = 1;
+  repeated RelayHeader headers = 2;
+}
+
+message RelayError {
+  string reason = 1;  // A reason of Spec 094, "Failure Reasons"
+  string message = 2; // No key, no header value
+}
+
+message RelayEnd {
+  // The reason that the provider's answer gives the attempt, such as
+  // key_rejected; empty when it gives none.
+  string reason = 1;
 }
 
 message ConnectionService {
@@ -820,7 +1525,7 @@ message ResolveNodesRequest {
   string dag_name = 4;    // Current DAG definition; empty selects the attempt's DAG
   string selector = 5;    // Label selector, such as "role=web,!canary"
   repeated string names = 6; // Exact node names, compared without case
-  ProjectScope project = 7;
+  NamespaceScope namespace = 7;
 }
 
 message ResolveNodesResponse {
@@ -849,7 +1554,7 @@ message ResolvedNode {
   string inventory_id = 3;
   string inventory_name = 4;
   string host = 5;
-  int32 port = 6;
+  int64 port = 6;               // Up to 4294967294 for a vsock host
   string user = 7;
   string key_path = 8;
   string key_secret = 9;
@@ -1036,4 +1741,206 @@ enum WorkerRemovalState {
   // runs it holds end.
   WORKER_REMOVAL_STATE_REMOVING = 1;
   WORKER_REMOVAL_STATE_REMOVED = 2;  // The certificate is revoked
+}
+
+// Request message for the files of a skill. The identity fields are those
+// of RelayOpen.
+message FetchSkillFilesRequest {
+  string worker_id = 1;
+  string attempt_key = 2;
+  string attempt_id = 3;
+  string claim_token = 4;  // Empty when the worker certificate proves the dispatch
+  string dag_name = 5;     // The attempt's DAG or a local DAG of its file
+  string step_name = 6;    // The step that names the skill
+  string skill_name = 7;
+  // The versions that the worker holds: raw SHA-256 digests, concatenated,
+  // at most 64.
+  bytes skill_hashes = 8;
+  // The versions of skill_hashes also name the files with an execute bit.
+  // A worker without it names a version by the hash of the skill alone.
+  bool execute_bit_versions = 9;
+}
+
+// One part of the files of a skill. A chunk with a path starts the file of
+// that path and size; its data and that of the chunks without a path that
+// follow are the content of the file, in order, until it has its size. When
+// the skill has a version that the worker holds, the stream is one chunk
+// with held_hash alone.
+message SkillFileChunk {
+  string path = 1;  // Relative to the skill folder, with / separators
+  int64 size = 2;
+  bytes data = 3;   // At most 65536 bytes
+  string held_hash = 4;  // The version that the worker holds and the skill has now
+  bool executable = 5;   // The file has an execute bit; set with path
+}
+
+// MCPCaller names the step of an attempt dispatched to the calling worker
+// that uses the MCP gateway.
+message MCPCaller {
+  string worker_id = 1;
+  string attempt_key = 2;
+  string attempt_id = 3;
+  string claim_token = 4;  // Empty when the worker certificate proves the dispatch
+  string dag_name = 5;     // The attempt's DAG
+  string step_name = 6;
+}
+
+// MCPGatewayError is an outcome of Spec 095 Errors that refused or failed a
+// listing or a call. Its message names no endpoint and holds no stored
+// value.
+message MCPGatewayError {
+  string outcome = 1;
+  string message = 2;
+  // The valid Retry-After of a rate_limited answer, masked, as the agent may
+  // see it; empty otherwise.
+  string retry_after = 3;
+  // Time from the answer until that Retry-After passes, at least 0.
+  int64 retry_after_ms = 4;
+  // Set when the server may have received the tools/call of a failed call.
+  bool dispatched = 5;
+}
+
+message ListMCPToolsRequest {
+  MCPCaller caller = 1;
+  string connection = 2;
+  string cursor = 3;  // next_cursor of the previous page; empty for the first
+}
+
+// ListMCPToolsResponse is one page of at most 4 MiB, all fields included.
+// Every page of a listing comes from one catalog of one credential
+// generation.
+message ListMCPToolsResponse {
+  MCPGatewayError error = 1;  // Set alone when the listing failed
+  repeated MCPTool tools = 2;
+  string next_cursor = 3;     // Empty on the last page
+  // Set alone when the catalog changed since the cursor's page: the listing
+  // starts again from the first page.
+  bool restart = 4;
+  string connection_id = 5;   // ID of the connection that the catalog belongs to
+  int64 generation = 6;       // Credential generation of the catalog
+  int64 age_ms = 7;           // Age of the catalog when the page was answered
+  string account = 8;         // Account the connection acts as
+}
+
+message MCPTool {
+  string name = 1;
+  string description = 2;
+  bytes input_schema = 3;  // JSON
+  bytes annotations = 4;   // JSON; empty for none
+  string hash = 5;         // Of the description, input schema, and annotations
+  bool unattended = 6;     // Every step of the name lets it run unattended
+}
+
+// CallMCPToolRequest is at most 1 MiB.
+message CallMCPToolRequest {
+  MCPCaller caller = 1;
+  string connection = 2;
+  string connection_id = 3;  // From the listing that the attempt started with
+  int64 generation = 4;      // From the listing that the attempt started with
+  string tool = 5;           // The tool's name on the server
+  bytes arguments = 6;       // A JSON object
+  // Set to check only that the connection and its generation still hold, as
+  // before a call; tool and arguments are then empty, and nothing is sent.
+  bool check_only = 7;
+}
+
+// CallMCPToolResponse is at most 8 MiB.
+message CallMCPToolResponse {
+  MCPGatewayError error = 1;    // Set alone when the call was refused or failed
+  string text = 2;              // Text content, and a line for each other item
+  bytes structured_content = 3; // JSON; empty for none
+  bool is_error = 4;            // The server answered with a tool error
+}
+
+// ConversationCaller names a conversation of the root DAG-run of an attempt
+// dispatched to the calling worker. The coordinator accepts the call only
+// while the worker holds the attempt's fresh lease, and reaches only the
+// conversations of the lease's root DAG-run.
+message ConversationCaller {
+  string worker_id = 1;
+  string attempt_key = 2;
+  string attempt_id = 3;
+  string claim_token = 4;   // Empty when the worker certificate proves the dispatch
+  string conversation = 5;  // The conversation's name within the root DAG-run
+}
+
+message FetchConversationRequest {
+  ConversationCaller caller = 1;
+  // Set to start a turn, which the head names as active.
+  ConversationTurnStart start = 2;
+  // Send the files of the head. Not with start.
+  bool files = 3;
+}
+
+// ConversationTurnStart describes a turn to start. The coordinator decides
+// whether the active turn that blocks the start is stale, so that the rule
+// is the same wherever a turn runs.
+message ConversationTurnStart {
+  // The DAG-run of the step that runs the turn: the root DAG-run of the
+  // attempt or one of its child DAG-runs, and its attempt.
+  string dag_run_name = 1;
+  string dag_run_id = 2;
+  string attempt_id = 3;
+  string step = 4;
+}
+
+// One part of a conversation. A chunk with file starts that file of the
+// head; its data and that of the chunks without file that follow are the
+// file's bytes, until the file has its size. The last chunk holds the head
+// alone, the head whose files the chunks before it held.
+message ConversationChunk {
+  ConversationFileInfo file = 1;
+  bytes data = 2;  // At most 65536 bytes
+  ConversationHead head = 3;
+}
+
+// The state of a conversation that readers see.
+message ConversationHead {
+  int32 turns = 1;                       // The number of kept turns
+  ConversationActiveTurn active = 2;     // Unset when no turn is active
+  repeated ConversationFileInfo files = 3;  // Ordered by name
+  string last_turn_id = 4;               // The ID of the last kept turn
+}
+
+message ConversationActiveTurn {
+  string id = 1;
+  string dag_run_name = 2;
+  string dag_run_id = 3;
+  string attempt_id = 4;
+  string step = 5;
+  int64 started_at = 6;  // Unix nanoseconds
+}
+
+message ConversationFileInfo {
+  string name = 1;    // Slash-separated path within the conversation's files
+  int64 size = 2;
+  string sha256 = 3;  // Hex-encoded hash of the file's bytes
+}
+
+// One part of a kept turn. The first chunk holds the caller, the turn, and
+// either release or the turn's record and the files that it kept. The
+// chunks that follow hold the bytes of the files in their order: a chunk's
+// data belongs to the file at index file. A file with no chunk is empty.
+message KeepConversationTurnChunk {
+  ConversationCaller caller = 1;
+  string turn_id = 2;
+  bool release = 3;  // End the turn and keep nothing; no file follows
+  // The turn's record as JSON, as turns.jsonl holds it, with its prompt and
+  // reply masked.
+  bytes turn = 4;
+  repeated ConversationFileUpdate files = 5;
+  int32 file = 6;
+  bytes data = 7;  // At most 65536 bytes
+}
+
+// A file that a turn wrote.
+message ConversationFileUpdate {
+  string name = 1;
+  // The bytes follow the file's bytes at the head. Otherwise they are the
+  // whole file.
+  bool append = 2;
+}
+
+message KeepConversationTurnResponse {
+  ConversationHead head = 1;  // The head after the turn; unset for a release
 }

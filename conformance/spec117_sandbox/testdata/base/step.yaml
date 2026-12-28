@@ -1,0 +1,4 @@
+steps:
+  - id: setup
+    sandbox: { image: node:22 }
+    run: npm ci

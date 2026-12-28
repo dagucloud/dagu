@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -12,35 +12,36 @@ import (
 	"os/signal"
 	"runtime/pprof"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"golang.org/x/term"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/signalctx"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	fileartifact "github.com/dagucloud/dagu/v2/internal/persis/file/artifact"
-	filebaseconfig "github.com/dagucloud/dagu/v2/internal/persis/file/baseconfig"
-	"github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/dagucloud/dagu/v2/internal/project"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/cmn/artifactpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/buildenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/signalctx"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	fileartifact "github.com/dagucloud/dagu/v3/internal/persis/file/artifact"
+	filebaseconfig "github.com/dagucloud/dagu/v3/internal/persis/file/baseconfig"
+	"github.com/dagucloud/dagu/v3/internal/proc"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -62,20 +63,46 @@ type Context struct {
 	EventSourceInstance string
 	Persistence         Persistence
 	DAGRunMgr           runtime.Manager
-	// serverStores are the stores every project shares.
+	// serverStores are the stores every namespace shares.
 	serverStores *file.ServerStores
-	// project is the project the command addresses. projectStores are its
+	// namespace is the namespace the command addresses. namespaceStores are its
 	// stores, and settings the stores of its settings. A worker opens only
-	// the default project's settings.
-	project       project.Project
-	projectStores *file.ProjectStores
-	settings      *file.ProjectSettings
-	// storeOptions opens every project's stores with the process's caches.
-	storeOptions file.ProjectStoreOptions
+	// the default namespace's settings.
+	namespace       namespace.Namespace
+	namespaceStores *file.NamespaceStores
+	settings        *file.NamespaceSettings
+	// storeOptions opens every namespace's stores with the process's caches.
+	storeOptions file.NamespaceStoreOptions
 	event        *eventstore.Service
-	// runPlaced is set for a run that a Dagu process launched after it
-	// placed the run on this host (runenv.EnvKeyRunPlaced).
-	runPlaced bool
+	// connectionEvents records the server-wide connection status changes
+	// in the default namespace's store, where the server reads them (see
+	// connectionEventsOf). It is nil when that store is off or cannot open.
+	connectionEvents *eventstore.Service
+	// launch is what the Dagu process that launched this command passed to
+	// it through the environment.
+	launch launchEnv
+	// instance identifies a server process; profile is what it holds on its
+	// profile, and records are its discovery records.
+	instance serverInstance
+	profile  *profileHold
+	records  *serverRecords
+	// desktopCoordinator is the coordinator of the Dagu Desktop service
+	// that clients of this process reach, or nil.
+	desktopCoordinator *desktopCoordinator
+	// stopping ends the desktop service, when its lifeline closes or a
+	// stopping signal arrives, and unwatchStop stops watching for both.
+	// Both are nil for any other command.
+	stopping    context.Context
+	unwatchStop context.CancelFunc
+	// report is the pipe on which the desktop service reports how its
+	// listeners came up, or nil.
+	report *reportPipe
+	// recordFailure records the failure of the run that the command prepared,
+	// unless the run has a status. It is nil while there is no such run.
+	recordFailure func(cause error, opts ...ir.StatusOption)
+	// localChildren runs every child DAG of a run in this process, as a
+	// workflow test case does.
+	localChildren bool
 
 	Caches         []fileutil.CacheMetrics
 	Proc           proc.ProcHandle
@@ -129,6 +156,8 @@ func (c *Context) withRunRegistry(ctx context.Context) context.Context {
 func (c *Context) withEvent(service *eventstore.Service) *Context {
 	clone := *c
 	clone.event = service
+	// Every event, connection changes included, goes to service.
+	clone.connectionEvents = service
 	if service != nil {
 		clone.Context = eventstore.WithContext(clone.Context, service, eventstore.Source{
 			Service:  eventSourceServiceForCommand(clone.Command.Name()),
@@ -163,6 +192,14 @@ func (c *Context) LogToFile(f *os.File) {
 // Returns an initialized Context or an error if flag retrieval, configuration loading,
 // or other initialization steps fail.
 func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
+	return newContext(cmd, flags, false)
+}
+
+func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*Context, error) {
+	// Before this process starts any other.
+	launcher.KeepRunBinaryLease()
+	launcher.KeepCoordinator()
+	launcher.KeepLocalCoordinator()
 	ctx := cmd.Context()
 	commandName := commandFamilyName(cmd)
 	scope := scopeForCommand(commandName)
@@ -175,18 +212,35 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The desktop service takes its report pipe before it starts any process,
+	// such as a login shell, so that none inherits it.
+	var launch desktopLaunch
+	if isDesktopService(cfg) {
+		if launch, err = readDesktopLaunch(cmd); err != nil {
+			return nil, err
+		}
+	}
 	// Refuse before any store creates a directory.
-	if err := cfg.CheckProjectPaths(); err != nil {
+	if err := cfg.CheckNamespacePaths(); err != nil {
 		return nil, err
 	}
-	if err := checkProjectFlag(cmd, cfg); err != nil {
+	if err := checkNamespaceFlag(cmd, cfg); err != nil {
 		return nil, err
 	}
 	ctx = config.WithConfig(ctx, cfg)
+	// Before any store creates a file, and before the profile lock, which a
+	// socket server takes.
+	if err := applyDesktopService(ctx, cfg); err != nil {
+		return nil, err
+	}
 
 	requestedContextName, err := requestedCLIContextName(cmd)
 	if err != nil {
 		return nil, err
+	}
+	// A run a Dagu process placed on this host ignores the saved context.
+	if runPlaced {
+		requestedContextName = localContextName
 	}
 	selectedContextName := localContextName
 	selectedContext := &cliContext{Name: localContextName}
@@ -195,7 +249,15 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		contextStoreWarning error
 	)
 
-	if isContextCommand(cmd) || scope != commandScopeStatic {
+	noState := opensNoState(commandName)
+	if noState {
+		if err := requireLocalContext(cmd, cfg); err != nil {
+			return nil, err
+		}
+	} else if isContextCommand(cmd) || scope != commandScopeStatic {
+		if err := checkStoreKey(ctx, cfg); err != nil {
+			return nil, err
+		}
 		contextStore, err = newCLIContextStore(cfg.Paths.DataDir, cfg.Paths.ContextsDir)
 		if err != nil {
 			if shouldFailForContextStoreError(cmd, scope, requestedContextName) {
@@ -243,8 +305,8 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	for _, warning := range cfg.Warnings {
 		logger.Warn(ctx, warning)
 	}
-	if servesProjects(cmd.Name()) {
-		for _, warning := range cfg.ProjectWarnings() {
+	if servesNamespaces(cmd.Name()) {
+		for _, warning := range cfg.NamespaceWarnings() {
 			logger.Warn(ctx, warning)
 		}
 	}
@@ -255,11 +317,27 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		applyLoginShellPath(ctx, cfg)
 	}
 
+	// Before anything creates or migrates state.
+	if noState {
+		return &Context{
+			Context:      ctx,
+			Command:      cmd,
+			Config:       cfg,
+			Quiet:        quiet,
+			Flags:        flags,
+			configLoader: loader,
+			CLIContext:   selectedContext,
+			ContextName:  selectedContextName,
+			Scope:        scope,
+			serverStores: file.NewServerStores(cfg),
+		}, nil
+	}
+
 	baseCtx := ctx
 	eventSourceInstance := eventstore.DefaultSourceInstance()
 	if scope == commandScopeContextAware && selectedContextName != localContextName {
-		if flag := cmd.Flags().Lookup(projectFlag.name); flag != nil && flag.Changed {
-			return nil, fmt.Errorf("--%s is only supported in the local context", projectFlag.name)
+		if flag, _ := givenNamespaceFlag(cmd); flag != nil {
+			return nil, fmt.Errorf("--%s is only supported in the local context", flag.Name)
 		}
 		remote, err := newRemoteClient(selectedContext)
 		if err != nil {
@@ -280,40 +358,96 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 			Scope:               scope,
 		}, nil
 	}
+	// dagu config and the static commands read no state, so they neither
+	// migrate nor open a store that would create a namespace's state before
+	// the first start moves it.
+	if commandName == "config" || scope == commandScopeStatic {
+		return &Context{
+			Context:             ctx,
+			Command:             cmd,
+			Config:              cfg,
+			Quiet:               quiet,
+			Flags:               flags,
+			configLoader:        loader,
+			EventSourceInstance: eventSourceInstance,
+			ContextStore:        contextStore,
+			CLIContext:          selectedContext,
+			ContextName:         selectedContextName,
+			Scope:               scope,
+		}, nil
+	}
+	// A run that the desktop service launched reaches its coordinator, and
+	// the desktop CLI the one its private discovery record names.
+	desktopCoord, err := desktopCoordinatorAt(launcher.Coordinator())
+	if err != nil {
+		return nil, err
+	}
+	if desktopCoord == nil {
+		desktopCoord = recordedDesktopCoordinator(ctx, cmd, cfg)
+	}
 	// Only a local context calls the coordinator. start-all logs the line
 	// once its coordinator has published the CA certificate, dagu worker
 	// once it knows its credential, and dagu worker --check prints the line
 	// itself. dagu worker invite logs none, since its output is for the
 	// operator to copy.
 	if commandName != "start-all" && !isWorkerCommand(commandName) {
-		logPeerTransport(ctx, commandName, cfg)
+		logPeerTransport(ctx, commandName, desktopCoord.clientConfig(cfg))
+	}
+	// The desktop service watches its lifeline and the stopping signals from
+	// here, so that a stop also ends a wait for the profile's locks or for a
+	// migration, and none is lost before its services start.
+	var (
+		stopping    context.Context
+		unwatchStop context.CancelFunc
+	)
+	startCtx := ctx
+	if isDesktopService(cfg) {
+		stopping, unwatchStop = watchStop(ctx, watchLifeline(os.Stdin))
+		startCtx = stopping
+	}
+	// Before any listener opens, the migration gate included, and before the
+	// scheduler takes its lock.
+	if commandName == "start-all" {
+		// A refused coordinator setting changes nothing.
+		if desktopCoord, err = prepareDesktopCoordinator(cfg); err != nil {
+			return nil, err
+		}
+	}
+	var (
+		instance serverInstance
+		profile  *profileHold
+		records  *serverRecords
+		// built is set once the Context, which takes over the hold, is made.
+		built bool
+	)
+	if commandName == "start-all" || commandName == "server" {
+		locks := locksProfile(commandName, cfg)
+		if instance, err = newServerInstance(ctx, cfg, locks); err != nil {
+			return nil, err
+		}
+		if profile, err = holdProfile(startCtx, cfg, instance.profileID, locks, launch.id); err != nil {
+			return nil, startError(startCtx, err)
+		}
+		defer func() {
+			if !built {
+				profile.release()
+			}
+		}()
+		if records, err = openServerRecords(ctx, cfg, instance, profile); err != nil {
+			return nil, err
+		}
 	}
 	// Before any store opens v2 state. Worker commands open none.
 	workerCommand := isWorkerCommand(commandName)
 	if !workerCommand {
-		if err := migrateState(ctx, cmd.Name(), scope, cfg); err != nil {
-			return nil, err
+		if err := migrateState(startCtx, cmd.Name(), scope, cfg, migrationServer{instance: instance, hold: profile, records: records, report: launch.report}); err != nil {
+			return nil, startError(startCtx, err)
 		}
 	}
 	serverStores := file.NewServerStores(cfg)
-	settings, err := file.NewProjectSettings(cfg, serverStores, project.DefaultName)
+	settings, err := file.NewNamespaceSettings(cfg, serverStores, namespace.DefaultName)
 	if err != nil {
 		return nil, err
-	}
-
-	var eventService *eventstore.Service
-	switch cmd.Name() {
-	case "server", "scheduler", "start-all":
-	default:
-		if !workerCommand {
-			eventService = newEventService(ctx, cfg, settings.Paths.EventStoreDir)
-		}
-	}
-	if eventService != nil {
-		ctx = eventstore.WithContext(ctx, eventService, eventstore.Source{
-			Service:  eventSourceServiceForCommand(cmd.Name()),
-			Instance: eventSourceInstance,
-		})
 	}
 
 	// Workers run DAGs through the remote task handler and push runtime state
@@ -336,6 +470,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 			Scope:               scope,
 			serverStores:        serverStores,
 			settings:            settings,
+			desktopCoordinator:  desktopCoord,
 			// Run stores are nil; worker execution reports runtime state to the coordinator.
 			// Status is pushed to coordinator, DAG definitions come from task payload
 		}, nil
@@ -364,24 +499,42 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		caches = append(caches, dagCache, hc, ac)
 	}
 
-	storeOptions := file.ProjectStoreOptions{
+	storeOptions := file.NamespaceStoreOptions{
 		DAGCache:            dagCache,
 		DAGRunStatusCache:   dagRunStatusCache,
 		ArtifactRecordCache: artifactRecordCache,
 	}
-	addressed := defaultProject()
-	if cfg.ProjectsEnabled && !servesProjects(cmd.Name()) && !managesProjects(commandName) {
-		if addressed, err = addressedProject(ctx, cmd, cfg, serverStores.DAGOwners()); err != nil {
+	addressed := defaultNamespace()
+	if !servesNamespaces(cmd.Name()) && !managesNamespaces(commandName) && !findsSandboxNamespace(commandName) {
+		if addressed, err = addressedNamespace(ctx, cmd, cfg, serverStores.DAGOwners()); err != nil {
 			return nil, err
 		}
 	}
-	projectStores, err := openProject(ctx, cfg, serverStores, addressed, storeOptions)
+	namespaceStores, err := openNamespace(ctx, cfg, serverStores, addressed, storeOptions)
 	if err != nil {
 		return nil, err
 	}
-	persistence := newPersistence(serverStores, projectStores)
-	drm := runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, cfg,
-		projectManagerOptions(cfg, addressed)...)
+
+	// A run records its events in the store of the namespace it runs in,
+	// where that namespace's notifications and live updates read them.
+	var eventService, connectionEvents *eventstore.Service
+	switch cmd.Name() {
+	case "server", "scheduler", "start-all":
+	default:
+		eventService, connectionEvents = newRunEventServices(ctx, cfg, namespaceStores.Paths.EventStoreDir, settings.Paths.EventStoreDir)
+	}
+	if eventService != nil {
+		ctx = eventstore.WithContext(ctx, eventService, eventstore.Source{
+			Service:  eventSourceServiceForCommand(cmd.Name()),
+			Instance: eventSourceInstance,
+		})
+	}
+	persistence := desktopCoord.persistence(newPersistence(serverStores, namespaceStores))
+	managerOpts, err := namespaceManagerOptions(cfg, addressed)
+	if err != nil {
+		return nil, err
+	}
+	drm := runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, cfg, managerOpts...)
 
 	// Initialize license manager for server commands
 	var licMgr *license.Manager
@@ -431,6 +584,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		}
 	}
 
+	built = true
 	return &Context{
 		Context:             ctx,
 		Command:             cmd,
@@ -440,11 +594,12 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		Persistence:         persistence,
 		DAGRunMgr:           drm,
 		serverStores:        serverStores,
-		project:             addressed,
-		projectStores:       projectStores,
-		settings:            projectStores.ProjectSettings,
+		namespace:           addressed,
+		namespaceStores:     namespaceStores,
+		settings:            namespaceStores.NamespaceSettings,
 		storeOptions:        storeOptions,
 		event:               eventService,
+		connectionEvents:    connectionEvents,
 		Flags:               flags,
 		configLoader:        loader,
 		Caches:              caches,
@@ -453,12 +608,20 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		CLIContext:          selectedContext,
 		ContextName:         selectedContextName,
 		Scope:               scope,
+		instance:            instance,
+		profile:             profile,
+		records:             records,
+		desktopCoordinator:  desktopCoord,
+		stopping:            stopping,
+		unwatchStop:         unwatchStop,
+		report:              launch.report,
 	}, nil
 }
 
 // loadCommandConfig loads the configuration that cmd runs with, from its
-// --dagu-home and --config flags and the flags bound to configuration keys.
-func loadCommandConfig(cmd *cobra.Command, flags []commandLineFlag) (*config.Config, *config.ConfigLoader, error) {
+// --dagu-home and --config flags and the flags bound to configuration keys,
+// with the loader options opts.
+func loadCommandConfig(cmd *cobra.Command, flags []commandLineFlag, opts ...config.ConfigLoaderOption) (*config.Config, *config.ConfigLoader, error) {
 	v := viper.New()
 	bindFlags(v, cmd, flags...)
 
@@ -484,13 +647,25 @@ func loadCommandConfig(cmd *cobra.Command, flags []commandLineFlag) (*config.Con
 	}
 
 	configLoaderOpts = append(configLoaderOpts, config.WithFlags(setFlags(cmd, flags)))
+	service, err := runsDesktopService(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
+	if service {
+		configLoaderOpts = append(configLoaderOpts, config.WithDesktopService())
+	}
 
 	// Set service type based on command to load only necessary config sections
 	configLoaderOpts = append(configLoaderOpts, config.WithService(serviceForCommand(commandFamilyName(cmd))))
+	configLoaderOpts = append(configLoaderOpts, opts...)
 
 	loader := config.NewConfigLoader(v, configLoaderOpts...)
 	cfg, err := loader.Load()
 	if err != nil {
+		return nil, nil, err
+	}
+	// Before the command creates any state.
+	if err := runAsServiceUser(cmd, cfg.Paths.DataDir); err != nil {
 		return nil, nil, err
 	}
 	return cfg, loader, nil
@@ -611,14 +786,21 @@ func serviceForCommand(cmdName string) config.Service {
 
 // isWorkerCommand reports whether the command family runs on a worker
 // host. Such a command loads the worker's configuration and opens no run
-// or project stores, so it works on a host that only runs workers.
+// or namespace stores, so it works on a host that only runs workers.
 func isWorkerCommand(name string) bool {
 	return name == "worker" || name == workerInviteCommandName
 }
 
-// servesProjects reports whether the command starts a process that serves
-// every project.
-func servesProjects(cmdName string) bool {
+// opensNoState reports whether the command family needs only the
+// configuration, so that starting it neither creates nor migrates state. Its
+// Context has no run or namespace stores.
+func opensNoState(name string) bool {
+	return name == "upgrade"
+}
+
+// servesNamespaces reports whether the command starts a process that serves
+// every namespace.
+func servesNamespaces(cmdName string) bool {
 	switch cmdName {
 	case "server", "scheduler", "coordinator", "start-all":
 		return true
@@ -658,8 +840,13 @@ func (c *Context) NewCoordinatorClient() (coordinator.Client, error) {
 }
 
 // coordinatorEnabled reports the key coordinator.enabled, which run
-// commands read from the loader since they load no coordinator section.
+// commands read from the loader since they load no coordinator section. A
+// process that reaches the coordinator of the desktop service has one
+// while that coordinator is known, as the service runs none by default.
 func (c *Context) coordinatorEnabled() bool {
+	if c.desktopCoordinator != nil {
+		return c.desktopCoordinator.current() != nil
+	}
 	if c.configLoader == nil {
 		return c.Config.Coordinator.Enabled
 	}
@@ -669,13 +856,43 @@ func (c *Context) coordinatorEnabled() bool {
 // coordinatorClient creates a coordinator client using the global peer
 // configuration, whether or not this host enables a coordinator.
 func (c *Context) coordinatorClient() (coordinator.Client, error) {
-	clientConfig := coordinator.ConfigFromPeer(c.Config.Core.Peer)
+	clientConfig := coordinator.ConfigFromPeer(c.clientPeer())
 	clientConfig.WorkspaceBundleDir = workspacebundle.StoreDir(c.Config.Paths.DataDir)
 	clientConfig.LocalRegistry = c.Persistence.ServiceRegistry
+	clientConfig.LocalAddress = launcher.LocalCoordinatorAddress
 	if err := clientConfig.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid coordinator client configuration: %w", err)
 	}
-	return coordinator.InProject(coordinator.New(c.Persistence.ServiceRegistry, clientConfig), c.dispatchProject()), nil
+	return coordinator.InNamespace(coordinator.New(c.Persistence.ServiceRegistry, clientConfig), c.dispatchNamespace()), nil
+}
+
+// runOwner reaches the running DAG-runs of c, on this host and on workers.
+func (c *Context) runOwner() *runtime.Manager {
+	manager := c.DAGRunMgr.WithWorkerBell(c.workerBell())
+	return &manager
+}
+
+// workerBell returns a bell for runtime.Manager.WithWorkerBell. A command rings
+// until its run answers, so all rings share a client, which lives as long as the
+// command.
+func (c *Context) workerBell() func(ctx context.Context, run *ir.DAGRunStatus, op string) error {
+	coordinatorClient := sync.OnceValues(c.coordinatorClient)
+	return func(ctx context.Context, run *ir.DAGRunStatus, op string) error {
+		client, err := coordinatorClient()
+		if err != nil {
+			return err
+		}
+		return coordinator.RingRun(ctx, client, run, op)
+	}
+}
+
+// clientPeer returns the peer settings of this process's clients of a
+// coordinator.
+func (c *Context) clientPeer() config.Peer {
+	if c.desktopCoordinator != nil {
+		return desktopClientPeer(c.Config.Core.Peer)
+	}
+	return c.Config.Core.Peer
 }
 
 // SubWorkflowRunnerFactory returns the runners of the sub-DAGs of a run that
@@ -691,18 +908,21 @@ func (c *Context) SubWorkflowRunnerFactory(stores executionStores, workerID stri
 		SecretStore:        stores.SecretStore,
 		SecretResolver:     stores.subDAGSecretResolver(),
 		ConnectionChecker:  stores.subDAGConnections(workerID),
+		NewIdentitySource:  stores.newIdentitySourceFor(workerID),
 		ProfileStore:       stores.ProfileStore,
 		ProfileResolver:    stores.subDAGProfileResolver(),
 		ServiceRegistry:    c.Persistence.ServiceRegistry,
-		PeerConfig:         c.Config.Core.Peer,
+		PeerConfig:         c.clientPeer(),
+		LocalAddress:       launcher.LocalCoordinatorAddress,
 		WorkspaceBundleDir: workspacebundle.StoreDir(c.Config.Paths.DataDir),
 		DefaultExecMode:    c.Config.DefaultExecMode,
 		WorkerID:           "local",
-		DAGRunLogDir:       c.projectPaths().LogDir,
-		DAGRunArtifactDir:  c.projectPaths().ArtifactDir,
+		DAGRunLogDir:       c.namespacePaths().LogDir,
+		DAGRunArtifactDir:  c.namespacePaths().ArtifactDir,
 		StateStoreFor:      c.subDAGStateStore(),
 		EnqueueStoresFor:   c.enqueueStores(),
-		Project:            c.dispatchProject(),
+		Namespace:          c.dispatchNamespace(),
+		LocalOnly:          c.localChildren,
 	})
 }
 
@@ -739,9 +959,9 @@ type dagRepositoryConfig struct {
 	SkipDirectoryCreation bool                     // Skip directory creation (for distributed worker execution)
 }
 
-// dagRepository opens another repository of the default project's DAGs.
+// dagRepository opens another repository of the default namespace's DAGs.
 func (c *Context) dagRepository(cfg dagRepositoryConfig) (*persis.DAGRepository, error) {
-	return c.projectStores.OpenDAGRepository(
+	return c.namespaceStores.OpenDAGRepository(
 		file.WithDAGFileCache(cfg.Cache),
 		file.WithDAGSearchPaths(cfg.SearchPaths),
 		file.WithDAGSkipDirectoryCreation(cfg.SkipDirectoryCreation),
@@ -764,7 +984,7 @@ func (c *Context) OpenLogFile(
 
 // GenLogFileName generates a log file name based on the DAG and dag-run ID.
 func (c *Context) GenLogFileName(dag *ir.DAG, dagRunID string) (string, error) {
-	return logpath.Generate(c, c.projectPaths().LogDir, dag.LogDir, dag.Name, dagRunID)
+	return logpath.Generate(c, c.namespacePaths().LogDir, dag.LogDir, dag.Name, dagRunID)
 }
 
 // GenArtifactDir generates an artifact directory path for the DAG run when artifacts are enabled.
@@ -778,7 +998,7 @@ func (c *Context) GenArtifactDir(dag *ir.DAG, dagRunID string) (string, error) {
 		dagArtifactDir = dag.Artifacts.Dir
 	}
 
-	return artifactpath.NewRunDir(c, c.projectPaths().ArtifactDir, dagArtifactDir, dag.Name, dagRunID, time.Now())
+	return artifactpath.NewRunDir(c, c.namespacePaths().ArtifactDir, dagArtifactDir, dag.Name, dagRunID, time.Now())
 }
 
 // NewCommand creates a new command instance with the given cobra command and run function.
@@ -810,12 +1030,13 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 			}()
 		}
 
-		// The marker leaves the environment before the configuration copies
-		// it, so no step of the run inherits it.
-		runPlaced := claimRunPlaced()
-		ctx, err := NewContext(cmd, flags)
-		if errors.Is(err, errProjectFlagUnknown) {
-			return cmd.FlagErrorFunc()(cmd, err)
+		// The launch values leave the environment before the configuration
+		// copies it, so no step of the run inherits them.
+		launch := claimLaunchEnv()
+		ctx, err := newContext(cmd, flags, launch.runPlaced)
+		if errors.Is(err, errStoppedStarting) {
+			// The desktop service stopped before it started.
+			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("initialization error: %w", err)
@@ -826,10 +1047,28 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 		if ctx, err = ctx.inLibraryOf(args); err != nil {
 			return err
 		}
-		ctx.runPlaced = runPlaced
-		return runFunc(ctx, args)
+		ctx.launch = launch
+		err = runFunc(ctx, args)
+		// That a DAG does not exist is the whole error, whatever the command
+		// wanted it for.
+		if missing, ok := errors.AsType[*dagNotFoundError](err); ok {
+			return ctx.withHint(missing)
+		}
+		return err
 	}
 
+	return cmd
+}
+
+// newCommandGroup returns cmd, a group of subcommands, which run without
+// one prints its help. It takes the base flags and reads no configuration
+// or state, so printing help never migrates state.
+func newCommandGroup(cmd *cobra.Command) *cobra.Command {
+	initFlags(cmd)
+	cmd.SilenceUsage = true
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		return cmd.Help()
+	}
 	return cmd
 }
 

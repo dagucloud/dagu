@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -14,7 +14,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 var (
@@ -43,11 +44,9 @@ var (
 )
 
 func connectionAddCommand() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "add",
 		Short: "Add a connection and sign in its account",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 	cmd.AddCommand(connectionCommand(&cobra.Command{
 		Use:   "google [name]",
@@ -67,12 +66,12 @@ client and the client ID that a Workspace admin may have to trust. After
 consent, it asks to confirm the account and checks each service.`,
 		Example: `  dagu connection add google work-google --services gmail,calendar --agent \
       --client-file ~/Downloads/client_secret_123.json
-  dagu connection add google team-google --workspace ops --services gmail \
+  dagu connection add google team-google --namespace ops --services gmail \
       --agent --app google-agent --no-browser`,
 		Args: cobra.MaximumNArgs(1),
 	}, []commandLineFlag{
 		connectionServicesFlag, connectionAgentFlag, connectionAppFlag, connectionClientFileFlag,
-		connectionNoBrowserFlag, connectionWorkspaceFlag,
+		connectionNoBrowserFlag,
 	}, func(ctx *Context, c *connectionCLI, args []string) error {
 		req, err := googleAddRequestOf(ctx, args)
 		if err != nil {
@@ -82,6 +81,10 @@ consent, it asks to confirm the account and checks each service.`,
 	}))
 	cmd.AddCommand(connectionAddOAuth2Command())
 	cmd.AddCommand(connectionAddMCPCommand())
+	cmd.AddCommand(connectionAddModelCommand())
+	for _, provider := range ir.IdentityProviders() {
+		cmd.AddCommand(connectionAddIdentityCommand(provider))
+	}
 	return cmd
 }
 
@@ -94,7 +97,7 @@ or gains a service. The previous tokens stay live until the account is
 confirmed. When the same account signs in, it is confirmed without asking.
 A client_credentials connection fetches the client's token again instead.`,
 		Args: cobra.ExactArgs(1),
-	}, []commandLineFlag{connectionNoBrowserFlag, connectionWorkspaceFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
+	}, []commandLineFlag{connectionNoBrowserFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
 		noBrowser, err := ctx.Command.Flags().GetBool(connectionNoBrowserFlag.name)
 		if err != nil {
 			return err
@@ -107,12 +110,19 @@ A client_credentials connection fetches the client's token again instead.`,
 // the account it holds, so that the same account is confirmed without
 // asking.
 func (c *connectionCLI) reconnect(ctx context.Context, name string, noBrowser bool) error {
-	conn, err := c.client.connection(ctx, c.workspace, name)
+	conn, err := c.client.connection(ctx, c.owner, name)
 	if err != nil {
 		return err
 	}
+	if conn.Provider == api.ConnectionProviderNameModel {
+		return fmt.Errorf("connection %s is a model connection, which signs in no account; replace its key with '%s'",
+			conn.Name, c.command("rotate", conn.Name))
+	}
+	if conn.Grant == api.ConnectionGrantWorkloadIdentity {
+		return c.identityHasNoAccount(conn)
+	}
 	if conn.Grant == api.ConnectionGrantClientCredentials {
-		fetched, err := c.client.fetchConnectionToken(ctx, c.workspace, name)
+		fetched, err := c.client.fetchConnectionToken(ctx, c.owner, name)
 		if isRemoteStatus(err, http.StatusBadGateway) {
 			// The message holds the token endpoint's text.
 			return errors.New(printable(err.Error()))
@@ -127,6 +137,13 @@ func (c *connectionCLI) reconnect(ctx context.Context, name string, noBrowser bo
 		return fmt.Errorf("failed to read the OAuth app of connection %s: %w", conn.Name, err)
 	}
 	return c.connect(ctx, conn, app, connectOptions{noBrowser: noBrowser, expectedAccount: derefString(conn.Account)})
+}
+
+// identityHasNoAccount refuses to sign in or rotate conn, an identity
+// connection, and says what checks it instead.
+func (c *connectionCLI) identityHasNoAccount(conn *api.Connection) error {
+	return fmt.Errorf("connection %s is an identity connection, which has no account and no key; check it with 'dagu identity test <dag> --identity %s%s'",
+		conn.Name, conn.Name, c.ownerFlags())
 }
 
 // googleAddRequest is what 'connection add google' was given. The wizard
@@ -211,7 +228,7 @@ func (c *connectionCLI) addGoogle(ctx context.Context, req googleAddRequest) err
 	if err != nil {
 		return err
 	}
-	conn, err := c.client.createConnection(ctx, c.workspace, api.CreateConnectionRequest{
+	conn, err := c.client.createConnection(ctx, c.owner, api.CreateConnectionRequest{
 		Name:     req.name,
 		App:      &app.Id,
 		Services: req.services,
@@ -348,7 +365,7 @@ func (c *connectionCLI) pickApp(ctx context.Context, req *googleAddRequest, apps
 	} else {
 		c.term.printf("OAuth apps:\n")
 		for i, app := range apps {
-			c.term.printf("  %d) %s (%s client)\n", i+1, app.Name, app.ClientType)
+			c.term.printf("  %d) %s (%s client)\n", i+1, app.Name, clientTypeOf(&app))
 		}
 		c.term.printf("  %d) Register a client JSON file (needs admin)\n", len(apps)+1)
 		answer, err := c.term.ask(ctx, "Choose", "1")

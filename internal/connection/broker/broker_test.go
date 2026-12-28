@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package broker_test
@@ -18,10 +18,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 )
 
 const (
@@ -120,6 +123,17 @@ func TestConcurrentRefresh(t *testing.T) {
 				assert.ErrorContains(t, err, "status 503")
 			},
 		},
+		{
+			// A provider that limits its rate fails the waiting callers
+			// the same way, and leaves the status.
+			name:              "RateLimited",
+			callersPerProcess: 1,
+			respond:           func(w http.ResponseWriter) { w.WriteHeader(http.StatusTooManyRequests) },
+			check: func(t *testing.T, _ string, err error) {
+				assert.ErrorIs(t, err, broker.ErrRefreshFailed)
+				assert.ErrorContains(t, err, "status 429")
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -157,6 +171,54 @@ func TestConcurrentRefresh(t *testing.T) {
 	}
 }
 
+// A token endpoint that hangs holds up only its connection's callers.
+// Another connection refreshes meanwhile, and the hanging call ends with
+// one token call's timeout, failing with its error and leaving the status.
+func TestHangingEndpoint(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OthersUnaffected", func(t *testing.T) {
+		t.Parallel()
+		release := make(chan struct{})
+		f := newFixture(t, func(w http.ResponseWriter, r tokenRequest) {
+			select {
+			case <-release:
+				grantToken(w, "at-3", "rt-3")
+			case <-r.ctx.Done():
+			}
+		})
+		conn := f.otherConnection(t, newTokenEndpoint(t, func(w http.ResponseWriter, _ tokenRequest) {
+			grantToken(w, "at-2", "rt-2")
+		}))
+
+		b := f.process(t)
+		hung := make(chan error, 1)
+		go func() {
+			_, _, err := b.Token(f.ctx(t), f.conn, "", minTTL)
+			hung <- err
+		}()
+		require.Eventually(t, func() bool { return f.endpoint.calls() == 1 }, tokenTimeout, 10*time.Millisecond)
+
+		token, _, err := b.Token(f.ctx(t), conn, "", minTTL)
+		require.NoError(t, err)
+		assert.Equal(t, "at-2", token)
+		// The hanging endpoint answers only once released, so its caller
+		// is still waiting.
+		assert.Empty(t, hung)
+		close(release)
+		require.NoError(t, <-hung)
+	})
+
+	t.Run("TimesOut", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, func(_ http.ResponseWriter, r tokenRequest) { <-r.ctx.Done() })
+
+		_, _, err := f.process(t, shortTokenCalls).Token(f.ctx(t), f.conn, "", minTTL)
+		assert.ErrorIs(t, err, broker.ErrRefreshFailed)
+		assert.Equal(t, connection.TokenStatusConnected, f.state(t).Status)
+	})
+}
+
 func TestUnknownResource(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, func(w http.ResponseWriter, _ tokenRequest) {
@@ -167,6 +229,293 @@ func TestUnknownResource(t *testing.T) {
 	assert.ErrorContains(t, err, "does not serve resource")
 	assert.Zero(t, f.endpoint.calls())
 	assert.Len(t, f.state(t).AccessTokens, 1)
+}
+
+// A stored connection of a provider this build does not have, such as
+// microsoft, which an earlier build accepted, gets no token, even one it
+// holds.
+func TestUnknownProviderHasNoToken(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, func(w http.ResponseWriter, _ tokenRequest) {
+		grantToken(w, "at-2", "rt-1")
+	})
+	conn := *f.conn
+	conn.Provider = "microsoft"
+
+	token, _, err := f.process(t).Token(f.ctx(t), &conn, "", minTTL)
+	require.ErrorContains(t, err, `provider "microsoft" is not supported`)
+	assert.Empty(t, token)
+	assert.Zero(t, f.endpoint.calls())
+}
+
+// A model connection has no token: neither a token nor a rejection of one
+// reads its key, whatever its credential holds.
+func TestModelConnectionHasNoToken(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, func(w http.ResponseWriter, _ tokenRequest) {
+		grantToken(w, "at-2", "rt-1")
+	})
+	ctx := context.Background()
+	conn, err := f.store.Create(ctx, &connection.Connection{
+		Namespace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
+			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+		}},
+	})
+	require.NoError(t, err)
+	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.ModelCredential = &connection.ModelCredential{Key: "sk-ant-key", Endpoints: map[connection.Protocol]connection.ModelEndpoint{
+			connection.ProtocolAnthropicMessages: {BaseURL: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+		}}
+		return nil
+	})
+	require.NoError(t, err)
+
+	b := f.process(t, func(cfg *broker.Config) { cfg.CacheTokens = true })
+	token, _, err := b.Token(f.ctx(t), conn, "", minTTL)
+	require.ErrorIs(t, err, connection.ErrModelConnection)
+	assert.Empty(t, token)
+	token, _, err = b.Rejected(f.ctx(t), conn, "", "sk-ant-key", minTTL)
+	require.ErrorIs(t, err, connection.ErrModelConnection)
+	assert.Empty(t, token)
+	assert.NotContains(t, err.Error(), "sk-ant-key")
+}
+
+// An identity connection has no token, and neither a token nor a rejection
+// of one gets one.
+func TestIdentityConnectionHasNoToken(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, func(w http.ResponseWriter, _ tokenRequest) {
+		grantToken(w, "at-2", "rt-1")
+	})
+	conn, err := f.store.Create(context.Background(), &connection.Connection{
+		Namespace: "ops", Name: "vendor-api", Provider: connection.ProviderOIDC, Grant: connection.GrantWorkloadIdentity,
+		Identity: &ir.IdentityTarget{Provider: ir.IdentityProviderOIDC, Audience: "https://api.example"},
+	})
+	require.NoError(t, err)
+
+	b := f.process(t)
+	token, _, err := b.Token(f.ctx(t), conn, "", minTTL)
+	require.ErrorIs(t, err, connection.ErrIdentityConnection)
+	assert.Empty(t, token)
+	token, _, err = b.Rejected(f.ctx(t), conn, "", "at-1", minTTL)
+	require.ErrorIs(t, err, connection.ErrIdentityConnection)
+	assert.Empty(t, token)
+	assert.Zero(t, f.endpoint.calls())
+}
+
+// ModelKey hands the gateway the stored key with the base URLs and auth
+// forms saved with it, and the generation that a rejection names.
+func TestModelKey(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil)
+	conn := f.modelConnection(t, connection.GrantAPIKey, "sk-ant-key")
+
+	got, err := f.process(t).ModelKey(f.ctx(t), conn)
+	require.NoError(t, err)
+	assert.Equal(t, broker.ModelKey{Credential: connection.ModelCredential{Key: "sk-ant-key", Endpoints: anthropicEndpoints}, Generation: 1}, got)
+}
+
+// ModelKey fails without a key to send: while the connection is pending or
+// needs a reconnect, without a key, with a base URL off its bound hosts,
+// and for a connection of another provider.
+func TestModelKeyFails(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		// update changes the stored token state of the model connection.
+		update  func(*connection.TokenState)
+		wantIs  []error
+		wantNot error
+		wantErr string
+	}{
+		{
+			name:    "Pending",
+			update:  func(st *connection.TokenState) { st.Status = connection.TokenStatusPending },
+			wantIs:  []error{broker.ErrReconnectRequired},
+			wantNot: broker.ErrNeedsAttention,
+		},
+		{
+			name: "NeedsReconnect",
+			update: func(st *connection.TokenState) {
+				st.Status, st.StatusReason = connection.TokenStatusNeedsReconnect, "key_rejected"
+			},
+			wantIs:  []error{broker.ErrReconnectRequired, broker.ErrNeedsAttention},
+			wantErr: "key_rejected",
+		},
+		{
+			// A status of a newer binary, read after a downgrade.
+			name:    "UnknownStatus",
+			update:  func(st *connection.TokenState) { st.Status = "suspended" },
+			wantErr: `connection "model": unknown status "suspended"`,
+		},
+		{
+			name:    "KeyMissing",
+			update:  func(st *connection.TokenState) { st.ModelCredential.Key = "" },
+			wantIs:  []error{broker.ErrKeyMissing},
+			wantErr: `connection "model": the connection has no key`,
+		},
+		{
+			name: "BaseURLOffBoundHosts",
+			update: func(st *connection.TokenState) {
+				st.ModelCredential.Endpoints = map[connection.Protocol]connection.ModelEndpoint{
+					connection.ProtocolAnthropicMessages: {BaseURL: "https://proxy.example.com/v1", Auth: connection.AuthXAPIKey},
+				}
+			},
+			wantErr: `connection "model": the base URL of anthropic-messages is not on one of its bound hosts (api.anthropic.com)`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, nil)
+			conn := f.modelConnection(t, connection.GrantAPIKey, "sk-ant-key")
+			_, err := f.store.UpdateTokenState(context.Background(), conn, func(st *connection.TokenState) error {
+				tt.update(st)
+				return nil
+			})
+			require.NoError(t, err)
+
+			_, err = f.process(t).ModelKey(f.ctx(t), conn)
+			require.Error(t, err)
+			for _, target := range tt.wantIs {
+				assert.ErrorIs(t, err, target)
+			}
+			if tt.wantNot != nil {
+				assert.NotErrorIs(t, err, tt.wantNot)
+			}
+			assert.ErrorContains(t, err, tt.wantErr)
+			assert.NotContains(t, err.Error(), "sk-ant-key")
+			assert.NotContains(t, err.Error(), "/v1")
+		})
+	}
+	t.Run("NotModel", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, nil)
+		_, err := f.process(t).ModelKey(f.ctx(t), f.conn)
+		assert.ErrorIs(t, err, connection.ErrNotModelConnection)
+	})
+}
+
+// However many requests see the key rejected, the status changes once, to
+// the one fixed reason, and one change is reported with it; the connection
+// then hands out no key.
+func TestModelKeyRejected(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil)
+	conn := f.modelConnection(t, connection.GrantAPIKey, "sk-ant-key")
+	changes := newStatusChanges(f)
+
+	for range 2 {
+		require.NoError(t, f.process(t, changes.record).ModelKeyRejected(f.ctx(t), conn, 1))
+	}
+	state, err := f.store.TokenState(context.Background(), conn)
+	require.NoError(t, err)
+	assert.Equal(t, connection.TokenStatusNeedsReconnect, state.Status)
+	assert.Equal(t, "the provider rejected the key", state.StatusReason)
+	assert.Equal(t, []broker.StatusChange{{
+		Connection: conn.Key(), ConnectionID: conn.ID,
+		ConnectionFrom: connection.TokenStatusConnected, ConnectionTo: connection.TokenStatusNeedsReconnect,
+		Reason: "the provider rejected the key", KeyRejected: true,
+	}}, changes.all())
+
+	_, err = f.process(t).ModelKey(f.ctx(t), conn)
+	assert.ErrorIs(t, err, broker.ErrNeedsAttention)
+}
+
+// A rejection of a key that a rotation replaced since, named by its older
+// generation, leaves the new key's status alone.
+func TestModelKeyRejectedAfterRotation(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil)
+	conn := f.modelConnection(t, connection.GrantAPIKey, "sk-ant-old")
+	b := f.process(t)
+	changes := newStatusChanges(f)
+
+	old, err := b.ModelKey(f.ctx(t), conn)
+	require.NoError(t, err)
+	_, err = f.store.UpdateTokenState(context.Background(), conn, func(st *connection.TokenState) error {
+		st.ModelCredential.Key = "sk-ant-new"
+		st.Generation++
+		return nil
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, f.process(t, changes.record).ModelKeyRejected(f.ctx(t), conn, old.Generation))
+	got, err := b.ModelKey(f.ctx(t), conn)
+	require.NoError(t, err)
+	assert.Equal(t, "sk-ant-new", got.Credential.Key)
+	assert.Empty(t, changes.all())
+}
+
+// A connection on a shared key gets the key's own key and generation, and
+// a rotation of the key reaches it without a change of the connection.
+func TestSharedModelKey(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil)
+	app, conn := f.sharedKeyConnection(t, "sk-ant-old")
+	b := f.process(t)
+
+	got, err := b.ModelKey(f.ctx(t), conn)
+	require.NoError(t, err)
+	assert.Equal(t, broker.ModelKey{Credential: connection.ModelCredential{Key: "sk-ant-old", Endpoints: anthropicEndpoints}, Generation: app.Generation}, got)
+
+	rotated, err := f.store.UpdateApp(context.Background(), app.ID, func(a *connection.App) error {
+		a.ModelCredential.Key = "sk-ant-new"
+		return nil
+	})
+	require.NoError(t, err)
+	got, err = b.ModelKey(f.ctx(t), conn)
+	require.NoError(t, err)
+	assert.Equal(t, broker.ModelKey{Credential: connection.ModelCredential{Key: "sk-ant-new", Endpoints: anthropicEndpoints}, Generation: rotated.Generation}, got)
+}
+
+// A 401 to a shared key sets the key invalid, once, in place of the
+// connection's status: every connection on the key then gets no key. A
+// rejection of a key that a rotation replaced changes nothing.
+func TestSharedModelKeyRejected(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil)
+	app, conn := f.sharedKeyConnection(t, "sk-ant-key")
+	changes := newStatusChanges(f)
+
+	require.NoError(t, f.process(t, changes.record).ModelKeyRejected(f.ctx(t), conn, app.Generation-1))
+	assert.Empty(t, changes.all(), "a rejection of an earlier key changes nothing")
+	for range 2 {
+		require.NoError(t, f.process(t, changes.record).ModelKeyRejected(f.ctx(t), conn, app.Generation))
+	}
+	stored, err := f.store.GetApp(context.Background(), app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, connection.AppStatusInvalid, stored.Status)
+	assert.Equal(t, []broker.StatusChange{{
+		Connection: conn.Key(), ConnectionID: conn.ID, App: app.ID,
+		AppFrom: connection.AppStatusOK, AppTo: connection.AppStatusInvalid,
+		Reason: "the provider rejected the key", KeyRejected: true,
+	}}, changes.all())
+	state, err := f.store.TokenState(context.Background(), conn)
+	require.NoError(t, err)
+	assert.NotEqual(t, connection.TokenStatusNeedsReconnect, state.Status)
+
+	_, err = f.process(t).ModelKey(f.ctx(t), conn)
+	assert.ErrorIs(t, err, broker.ErrNeedsAttention)
+	assert.NotContains(t, err.Error(), "sk-ant-key")
+}
+
+// A connection of the none grant holds no key, so a 401 never changes its
+// status, and ModelKey hands out its base URLs alone.
+func TestModelKeyRejectedNoKey(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil)
+	conn := f.modelConnection(t, connection.GrantNone, "")
+	changes := newStatusChanges(f)
+
+	require.NoError(t, f.process(t, changes.record).ModelKeyRejected(f.ctx(t), conn, 1))
+	got, err := f.process(t).ModelKey(f.ctx(t), conn)
+	require.NoError(t, err)
+	assert.Empty(t, got.Credential.Key)
+	assert.Equal(t, anthropicEndpoints, got.Credential.Endpoints)
+	assert.Empty(t, changes.all())
 }
 
 func TestInvalidGrantNeedsReconnect(t *testing.T) {
@@ -592,16 +941,23 @@ func TestFailsAtOnce(t *testing.T) {
 	}
 }
 
+// A rejection of the stored token refreshes it, unless the token was
+// obtained under a minute ago.
 func TestRejected(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name      string
-		rejected  string
+		name     string
+		rejected string
+		// age is how long ago the stored token was obtained, zero when
+		// unknown.
+		age       time.Duration
 		wantToken string
 		wantCalls int
 	}{
 		{name: "Stored", rejected: "at-1", wantToken: "at-2", wantCalls: 1},
 		{name: "Older", rejected: "at-0", wantToken: "at-1"},
+		{name: "Recent", rejected: "at-1", age: 10 * time.Second, wantToken: "at-1"},
+		{name: "PastFloor", rejected: "at-1", age: 2 * time.Minute, wantToken: "at-2", wantCalls: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -610,7 +966,12 @@ func TestRejected(t *testing.T) {
 				grantToken(w, "at-2", "rt-1")
 			})
 			f.update(t, func(st *connection.TokenState) {
-				st.AccessTokens[""] = connection.AccessToken{Token: "at-1", ExpiresAt: time.Now().Add(time.Hour)}
+				now := time.Now()
+				at := connection.AccessToken{Token: "at-1", ExpiresAt: now.Add(time.Hour)}
+				if tt.age > 0 {
+					at.IssuedAt = now.Add(-tt.age)
+				}
+				st.AccessTokens[""] = at
 			})
 			b := f.process(t, cacheTokens)
 			token, _, err := b.Token(f.ctx(t), f.conn, "", minTTL)
@@ -623,6 +984,56 @@ func TestRejected(t *testing.T) {
 			assert.Equal(t, tt.wantCalls, f.endpoint.calls())
 		})
 	}
+}
+
+// A server that refuses every token causes one refresh, and another only
+// once the refreshed token is a minute old.
+func TestRejectedRefreshFloor(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, func(w http.ResponseWriter, _ tokenRequest) {
+		grantToken(w, "at-2", "rt-1")
+	})
+	b := f.process(t, cacheTokens)
+	token, _, err := b.Token(f.ctx(t), f.conn, "", minTTL)
+	require.NoError(t, err)
+	require.Equal(t, "at-2", token)
+	require.Equal(t, 1, f.endpoint.calls())
+
+	for range 3 {
+		token, _, err = b.Rejected(f.ctx(t), f.conn, "", "at-2", minTTL)
+		require.NoError(t, err)
+		assert.Equal(t, "at-2", token)
+	}
+	assert.Equal(t, 1, f.endpoint.calls())
+
+	f.update(t, func(st *connection.TokenState) {
+		at := st.AccessTokens[""]
+		at.IssuedAt = time.Now().Add(-2 * time.Minute)
+		st.AccessTokens[""] = at
+	})
+	// The refresh returns the rejected token again, which is new now, so
+	// the call hands it out rather than failing the refresh.
+	token, _, err = b.Rejected(f.ctx(t), f.conn, "", "at-2", minTTL)
+	require.NoError(t, err)
+	assert.Equal(t, "at-2", token)
+	assert.Equal(t, 2, f.endpoint.calls())
+}
+
+// A rejected token obtained under a minute ago that runs low refreshes, as
+// it does on any request.
+func TestRejectedRecentExpiring(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, func(w http.ResponseWriter, _ tokenRequest) {
+		grantToken(w, "at-2", "rt-1")
+	})
+	f.update(t, func(st *connection.TokenState) {
+		now := time.Now()
+		st.AccessTokens[""] = connection.AccessToken{Token: "at-1", ExpiresAt: now.Add(10 * time.Second), IssuedAt: now.Add(-30 * time.Second)}
+	})
+	token, _, err := f.process(t).Rejected(f.ctx(t), f.conn, "", "at-1", minTTL)
+	require.NoError(t, err)
+	assert.Equal(t, "at-2", token)
+	assert.Equal(t, 1, f.endpoint.calls())
 }
 
 // A run process stops serving a cached token once a resource rejected it.
@@ -733,9 +1144,9 @@ type fixture struct {
 	conn  *connection.Connection
 }
 
-// newFixture returns a connected connection whose access token expired,
-// with refresh token rt-1, on an app whose token endpoint answers with
-// respond.
+// newFixture returns a connected connection of namespace ops whose access
+// token expired, with refresh token rt-1, on an app whose token endpoint
+// answers with respond.
 func newFixture(t *testing.T, respond func(http.ResponseWriter, tokenRequest)) *fixture {
 	t.Helper()
 	ctx := context.Background()
@@ -743,6 +1154,8 @@ func newFixture(t *testing.T, respond func(http.ResponseWriter, tokenRequest)) *
 		cfg:      &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}},
 		endpoint: newTokenEndpoint(t, respond),
 	}
+	_, err := namespaceregistry.New(f.cfg.Paths.DataDir).Create(ctx, namespace.CreateInput{Name: "ops"})
+	require.NoError(t, err)
 	stores := file.NewServerStores(f.cfg)
 	s, err := stores.ConnectionStore()
 	require.NoError(t, err)
@@ -761,7 +1174,7 @@ func newFixture(t *testing.T, respond func(http.ResponseWriter, tokenRequest)) *
 	})
 	require.NoError(t, err)
 	f.conn, err = f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops",
+		Namespace: "ops",
 		Name:      "work",
 		Provider:  connection.ProviderOAuth2,
 		App:       app.ID,
@@ -778,6 +1191,53 @@ func newFixture(t *testing.T, respond func(http.ResponseWriter, tokenRequest)) *
 		}
 	})
 	return f
+}
+
+// anthropicEndpoints is where the fixture's model connection sends its key.
+var anthropicEndpoints = map[connection.Protocol]connection.ModelEndpoint{
+	connection.ProtocolAnthropicMessages: {BaseURL: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+}
+
+// modelConnection adds a connected model connection of grant on the
+// anthropic preset, with key and generation 1. A none connection is on
+// the vllm preset, which a local model serves.
+func (f *fixture) modelConnection(t *testing.T, grant connection.Grant, key string) *connection.Connection {
+	t.Helper()
+	ctx := context.Background()
+	preset := "anthropic"
+	if grant == connection.GrantNone {
+		preset = "vllm"
+	}
+	conn, err := f.store.Create(ctx, &connection.Connection{
+		Namespace: "ops", Name: "model", Provider: connection.ProviderModel, Grant: grant,
+		Model: &connection.ModelSettings{Preset: preset, Protocols: connection.ModelProtocols(anthropicEndpoints)},
+	})
+	require.NoError(t, err)
+	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status, st.Generation = connection.TokenStatusConnected, 1
+		st.ModelCredential = &connection.ModelCredential{Key: key, Endpoints: anthropicEndpoints}
+		return nil
+	})
+	require.NoError(t, err)
+	return conn
+}
+
+// sharedKeyConnection adds a shared key with key on the anthropic preset,
+// and a connection on it in ops.
+func (f *fixture) sharedKeyConnection(t *testing.T, key string) (*connection.App, *connection.Connection) {
+	t.Helper()
+	ctx := context.Background()
+	app, err := f.store.CreateApp(ctx, &connection.App{
+		Name: "anthropic-team", Provider: connection.ProviderModel,
+		Model:           &connection.ModelSettings{Preset: "anthropic", Protocols: connection.ModelProtocols(anthropicEndpoints)},
+		ModelCredential: &connection.ModelCredential{Key: key, Endpoints: anthropicEndpoints},
+	})
+	require.NoError(t, err)
+	conn := &connection.Connection{Namespace: "ops", Name: app.Name, Provider: connection.ProviderModel, App: app.ID, Grant: connection.GrantAPIKey}
+	conn.UseSharedKey(app)
+	conn, err = f.store.Create(ctx, conn)
+	require.NoError(t, err)
+	return app, conn
 }
 
 // process returns a broker as another process on the host has it, with
@@ -825,6 +1285,32 @@ func (f *fixture) app(t *testing.T) *connection.App {
 	app, err := f.store.GetApp(context.Background(), f.conn.App)
 	require.NoError(t, err)
 	return app
+}
+
+// otherConnection adds connection other to the fixture's store, on its own
+// app that refreshes at endpoint, connected with an expired token.
+func (f *fixture) otherConnection(t *testing.T, endpoint *tokenEndpoint) *connection.Connection {
+	t.Helper()
+	ctx := context.Background()
+	app, err := f.store.CreateApp(ctx, &connection.App{
+		Name: "Other", Provider: connection.ProviderOAuth2, Kind: connection.AppKindBYO, ClientID: "client",
+		ClientSecret: "secret", ClientType: connection.ClientTypeWeb,
+		Endpoints: &connection.Endpoints{Token: endpoint.url}, TokenAuth: connection.TokenAuthPost,
+	})
+	require.NoError(t, err)
+	conn, err := f.store.Create(ctx, &connection.Connection{
+		Namespace: "ops", Name: "other", Provider: connection.ProviderOAuth2, App: app.ID, Grant: connection.GrantAuthorizationCode,
+	})
+	require.NoError(t, err)
+	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.Generation = 1
+		st.RefreshToken = "rt-1"
+		st.AccessTokens = map[string]connection.AccessToken{"": {Token: "at-1", ExpiresAt: time.Now().Add(-time.Minute)}}
+		return nil
+	})
+	require.NoError(t, err)
+	return conn
 }
 
 func cacheTokens(cfg *broker.Config) {
@@ -937,6 +1423,18 @@ func (l observedLocks) WaitUnlocked(ctx context.Context, key connection.Key) err
 	}
 	return l.Locks.WaitUnlocked(ctx, key)
 }
+
+// shortTokenCalls gives a process locks whose stale threshold bounds each
+// of its token calls at one second.
+func shortTokenCalls(cfg *broker.Config) {
+	cfg.Locks = shortLocks{Locks: cfg.Locks}
+}
+
+type shortLocks struct {
+	connection.Locks
+}
+
+func (shortLocks) StaleThreshold() time.Duration { return 2 * time.Second }
 
 var errLockLost = errors.New("lock lost")
 

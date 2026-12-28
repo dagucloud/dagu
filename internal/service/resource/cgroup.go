@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package resource
@@ -168,7 +168,10 @@ func (c cgroup) workingSet(dir, usageFile, inactiveKey string) (uint64, bool) {
 	if err != nil {
 		return 0, false
 	}
-	if inactive, ok := c.stat(dir, "memory.stat", inactiveKey); ok && inactive < used {
+	if inactive, ok := c.stat(dir, "memory.stat", inactiveKey); ok {
+		if inactive >= used {
+			return 0, true
+		}
 		used -= inactive
 	}
 	return used, true

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package browser
@@ -15,17 +15,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/browserhost"
-	"github.com/dagucloud/dagu/v2/internal/browserhost/certproxy"
-	"github.com/dagucloud/dagu/v2/internal/browserhost/writegate"
-	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
-	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/certproxy"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
+	cmnconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 )
 
 const (
@@ -39,7 +39,10 @@ const (
 	// conditionPollInterval spaces the retries of a fixed expect check.
 	conditionPollInterval = 250 * time.Millisecond
 	sweepBudget           = 5 * time.Second
-	shutdownTimeout       = 30 * time.Second
+	// shutdownTimeout bounds closing a browser. A launched browser gets
+	// browserExitTimeout to exit on request, and on Windows its processes
+	// can take about half a minute more to be torn down on a loaded host.
+	shutdownTimeout       = time.Minute
 	finalShotLabel        = "final"
 	failureShotLabel      = "failure"
 	foundNothingShotLabel = "found-nothing"
@@ -65,8 +68,11 @@ type run struct {
 	cfg       config
 	dagName   string
 	dagRunID  string
+	root      ir.DAGRunRef
 	stepName  string
 	workerID  string
+	namespace string
+	library   bool
 	store     *browserhost.Store
 	browser   string
 	secrets   map[string]string
@@ -128,8 +134,13 @@ type run struct {
 	opKey     string
 	opPage    string
 	opActions []recordedAction
-	allowing  bool
-	stepKey   string
+	// lastAct is the recording of the act that ran last, nil when it has
+	// none or a goto ran since, and lastActDownloads the downloads saved
+	// before it.
+	lastAct          *keptRecording
+	lastActDownloads int
+	allowing         bool
+	stepKey          string
 	// commitDecisions are the answers, by operation, a person gave before
 	// a commit operation in ask mode: once, session, or skip.
 	commitDecisions map[int]string
@@ -174,7 +185,7 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 	if variables == nil {
 		variables = map[string]string{}
 	}
-	artifacts := agentstep.NewArtifactStore(artifactsDir, artifactsSubdir, stepKey)
+	artifacts := browserArtifacts(artifactsDir, stepKey, env.ForeachItem)
 	r := &run{
 		operator: operator{
 			bridge:         bridge,
@@ -188,8 +199,11 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 		cfg:       e.cfg,
 		dagName:   dagName,
 		dagRunID:  env.DAGRunID,
+		root:      env.RootDAGRun,
 		stepName:  e.step.Name,
 		workerID:  env.WorkerID,
+		namespace: env.Namespace,
+		library:   env.Library,
 		store:     browserhost.NewStore(browserDir),
 		browser:   browserDir,
 		secrets:   secrets,
@@ -306,6 +320,9 @@ func (r *run) execute(ctx context.Context) error {
 		}
 		ran = i
 		r.beginWrites(ctx, i, op)
+		if op.Act != nil || op.Goto != "" {
+			r.lastAct, r.lastActDownloads = nil, len(r.downloads)
+		}
 		result, err := r.runOperation(ctx, i, op)
 		r.opActions = result.Actions
 		if err == nil {
@@ -318,6 +335,9 @@ func (r *run) execute(ctx context.Context) error {
 			return r.fail(ctx, i, op.kind(), err)
 		}
 		r.reportRefusal(ctx, i)
+		if op.Act != nil {
+			r.lastAct = result.Kept
+		}
 		if op.Act != nil || op.Goto != "" {
 			r.downloadWindow = max(r.downloadWindow, op.timeout())
 		}
@@ -790,13 +810,14 @@ func (r *run) reportRefusal(ctx context.Context, index int) *refusal {
 // finished ones. index is the operation that ran last. Downloads get the
 // longest timeout of the acts and gotos that could have started them.
 // Before the step ends or pauses, it also allows a download that an act or
-// goto just triggered a moment to begin.
+// goto just triggered a moment to begin, unless a replayed act ran last and
+// the step that recorded it saw none begin.
 func (r *run) settleDownloads(ctx context.Context, index int, final bool) error {
 	if r.downloadWindow == 0 {
 		return nil
 	}
 	grace := time.Duration(0)
-	if final {
+	if final && !r.replayStartsNoDownload() {
 		grace = downloadGrace
 	}
 	names, err := r.eng.WaitForDownloads(ctx, grace, r.downloadWindow)
@@ -808,7 +829,27 @@ func (r *run) settleDownloads(ctx context.Context, index int, final bool) error 
 			Detail: rel, Files: []string{rel},
 		})
 	}
+	if final && err == nil {
+		r.noteDownloads()
+	}
 	return err
+}
+
+// replayStartsNoDownload reports whether the act that ran last was replayed
+// from a recording known to start no download.
+func (r *run) replayStartsNoDownload() bool {
+	return r.lastAct != nil && r.lastAct.replayed && r.lastAct.rec.NoDownload
+}
+
+// noteDownloads keeps, with the recording the act that ran last made, that
+// no download began after it. A replayed recording stays as it is, since
+// another run may have replaced it meanwhile.
+func (r *run) noteDownloads() {
+	if r.lastAct == nil || r.lastAct.replayed || len(r.downloads) > r.lastActDownloads {
+		return
+	}
+	r.lastAct.rec.NoDownload = true
+	r.recorder.stage(r.lastAct.key, r.lastAct.rec)
 }
 
 // publishDownloads adds the files the step saved to its outputs. A step
@@ -922,6 +963,10 @@ func (r *run) launch(ctx context.Context, recordID string, generation int) error
 		DAGName:          r.dagName,
 		DAGRunID:         r.dagRunID,
 		StepName:         r.stepName,
+		RootDAGName:      r.root.Name,
+		RootDAGRunID:     r.root.ID,
+		Namespace:        r.namespace,
+		Library:          r.library,
 		Generation:       generation,
 		State:            browserhost.StateRunning,
 		CDPURL:           handle.CDPURL,
@@ -963,6 +1008,7 @@ func (r *run) launchOptions(ctx context.Context, recordID string) (launchOptions
 		return launchOptions{}, err
 	}
 	opts := launchOptions{
+		Shared:         r.shared != nil,
 		Executable:     r.cfg.Browser.Executable,
 		Headless:       r.cfg.headless(),
 		Viewport:       r.cfg.Browser.Viewport,
@@ -1271,4 +1317,14 @@ func describeActions(actions []recordedAction) string {
 		parts = append(parts, part)
 	}
 	return strings.Join(parts, "; ")
+}
+
+// browserArtifacts isolates every item, including nested items with the
+// same innermost index. The full item path is encoded as a single key.
+func browserArtifacts(root, stepKey, item string) *agentstep.ArtifactStore {
+	step := agentstep.NewArtifactStore(root, artifactsSubdir, stepKey)
+	if item == "" {
+		return step
+	}
+	return agentstep.NewArtifactStore(root, step.RelPath("items"), item)
 }

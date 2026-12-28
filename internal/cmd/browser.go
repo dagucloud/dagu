@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -7,10 +7,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/dagucloud/dagu/v2/internal/browserhost"
-	"github.com/dagucloud/dagu/v2/internal/browserhost/certproxy"
-	"github.com/dagucloud/dagu/v2/internal/browserhost/writegate"
-	"github.com/dagucloud/dagu/v2/internal/cmn/replaycache"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/certproxy"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
+	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
 	"github.com/spf13/cobra"
 )
 
@@ -22,11 +22,9 @@ var replayCacheStepFlag = commandLineFlag{
 // Browser returns the command group for browser sessions and browser step
 // state.
 func Browser() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "browser",
 		Short: "Work sites in browser sessions and manage state kept by browser steps",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 
 	cmd.AddCommand(browserCacheCommand(), browserSessionCommand(), browserWritesCommand(), browserCertProxyCommand(), browserWriteGateCommand())
@@ -70,11 +68,9 @@ func browserCertProxyCommand() *cobra.Command {
 }
 
 func browserCacheCommand() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "cache",
 		Short: "Manage the replay cache of browser steps",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 
 	cmd.AddCommand(browserCacheClearCommand())

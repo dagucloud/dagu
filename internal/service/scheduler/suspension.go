@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -6,8 +6,9 @@ package scheduler
 import (
 	"context"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 func isSchedulerManagedTriggerType(triggerType ir.TriggerType) bool {
@@ -15,7 +16,7 @@ func isSchedulerManagedTriggerType(triggerType ir.TriggerType) bool {
 	case ir.TriggerTypeScheduler, ir.TriggerTypeCatchUp, ir.TriggerTypeRetry, ir.TriggerTypeRestart:
 		return true
 	case ir.TriggerTypeUnknown, ir.TriggerTypeManual, ir.TriggerTypeWebhook, ir.TriggerTypeSubDAG, ir.TriggerTypeFile,
-		ir.TriggerTypeBackfill:
+		ir.TriggerTypeBackfill, ir.TriggerTypeA2A:
 		return false
 	}
 	return false
@@ -39,21 +40,51 @@ func suspendFlagName(status *ir.DAGRunStatus, dag *ir.DAG, definitionID string) 
 	return ""
 }
 
-func isSuspendedDAG(
-	ctx context.Context,
-	isSuspended IsSuspendedFunc,
-	status *ir.DAGRunStatus,
-	dag *ir.DAG,
-	definitionID string,
-) (bool, error) {
-	if isSuspended == nil {
-		return false, nil
+// isSuspendedDAG reports whether the scheduler starts no run of dag, the
+// DAG's current definition: it sets disabled: true, it is suspended, or the
+// scheduler is paused.
+func isSuspendedDAG(ctx context.Context, isSuspended IsSuspendedFunc, dag *ir.DAG, definitionID string) (bool, error) {
+	if dag != nil && dag.Disabled {
+		return true, nil
 	}
-	name := suspendFlagName(status, dag, definitionID)
-	if name == "" {
+	return isFlagSuspended(ctx, isSuspended, suspendFlagName(nil, dag, definitionID))
+}
+
+// isSuspendedRun reports whether the scheduler holds back a queued or retried
+// run: its DAG is suspended or the scheduler is paused. Whether the DAG is
+// disabled now is for an IsDisabledFunc to say, not the snapshot saved with
+// the run.
+func isSuspendedRun(ctx context.Context, isSuspended IsSuspendedFunc, status *ir.DAGRunStatus, snapshot *ir.DAG) (bool, error) {
+	return isFlagSuspended(ctx, isSuspended, suspendFlagName(status, snapshot, ""))
+}
+
+func isFlagSuspended(ctx context.Context, isSuspended IsSuspendedFunc, name string) (bool, error) {
+	if isSuspended == nil || name == "" {
 		return false, nil
 	}
 	return isSuspended(ctx, name)
+}
+
+// IsDisabledFunc reports whether the DAG of a run sets disabled: true in its
+// current definition, which the scheduler follows rather than snapshot, the
+// DAG saved with the run. The current definition is the one in the file the
+// run came from. The snapshot decides when the run records no file, or once
+// the file is gone or cannot be read.
+type IsDisabledFunc func(ctx context.Context, snapshot *ir.DAG) bool
+
+// newDisabledChecker reads a run's current definition with loadOptions, which
+// give the base configs of the scheduler's namespace.
+func newDisabledChecker(loadOptions []spec.LoadOption) IsDisabledFunc {
+	return func(ctx context.Context, snapshot *ir.DAG) bool {
+		if snapshot == nil {
+			return false
+		}
+		current, err := spec.LoadRunMetadata(ctx, snapshot, loadOptions...)
+		if err != nil {
+			return snapshot.Disabled
+		}
+		return current.Disabled
+	}
 }
 
 // newSuspensionChecker composes the cluster-wide scheduler pause with the
@@ -98,5 +129,21 @@ func newSuspensionChecker(pauseStore schedulerstate.PauseStore, isSuspended IsSu
 			return true, nil
 		}
 		return isSuspended(ctx, dagName)
+	}
+}
+
+// newSuspensionSnapshot is newSuspensionChecker over one read of the pause
+// and of the suspend flags.
+func newSuspensionSnapshot(pauseStore schedulerstate.PauseStore, flags SuspensionSnapshotFunc) SuspensionSnapshotFunc {
+	isPaused := newPauseChecker(pauseStore)
+	return func(ctx context.Context) (IsSuspendedFunc, error) {
+		paused, err := isPaused(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if paused {
+			return func(context.Context, string) (bool, error) { return true, nil }, nil
+		}
+		return flags(ctx)
 	}
 }

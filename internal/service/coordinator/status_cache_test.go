@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // The file store's cache hands every reader the same status object. A
@@ -76,7 +76,7 @@ func TestHandlerWriteLeavesCachedStatusAlone(t *testing.T) {
 		attempt.sharedReads = true
 		attempt.writeError = errWrite
 
-		h.failHeldDispatch(t.Context(), &dispatch.DispatchTask{Target: "routed", DAGRunID: "run-expired"}, time.Now())
+		h.failHeldDispatch(t.Context(), &dispatch.DispatchTask{Target: "routed", DAGRunID: "run-expired"}, h.healthyWorkersOnce(t.Context()), time.Now())
 
 		stored, err := attempt.ReadStatus(t.Context())
 		require.NoError(t, err)

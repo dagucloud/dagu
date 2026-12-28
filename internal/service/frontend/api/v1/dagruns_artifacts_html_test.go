@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	openapiv1 "github.com/dagucloud/dagu/v3/api/v1"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

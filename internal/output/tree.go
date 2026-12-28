@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package output
@@ -10,8 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // Tree drawing characters using Unicode box-drawing characters.
@@ -208,7 +208,7 @@ func (r *Renderer) renderStepHeader(node *ir.Node, isLast bool, prefix string) s
 		}
 	}
 
-	if label := r.getStatusLabel(node.Status); label != "" {
+	if label := r.getStatusLabel(node); label != "" {
 		lineParts = append(lineParts, r.text(label))
 	}
 
@@ -404,12 +404,23 @@ func shouldShowDuration(status ir.NodeStatus) bool {
 		status == ir.NodePartiallySucceeded
 }
 
-// getStatusLabel returns a text label for the node status.
-func (r *Renderer) getStatusLabel(status ir.NodeStatus) string {
-	if status == ir.NodeNotStarted {
+// getStatusLabel returns a text label for the node status and its hold.
+func (r *Renderer) getStatusLabel(node *ir.Node) string {
+	var labels []string
+	if node.Status != ir.NodeNotStarted {
+		labels = append(labels, node.Status.String())
+	}
+	if node.Hold != nil && node.Status != ir.NodeOnHold {
+		labels = append(labels, "hold set")
+	}
+	if len(labels) == 0 {
 		return ""
 	}
-	return "[" + status.String() + "]"
+	label := strings.Join(labels, ", ")
+	if node.Hold != nil && node.Hold.By != "" {
+		label += " by " + node.Hold.By
+	}
+	return "[" + label + "]"
 }
 
 // hasOutput checks if the node has any stdout or stderr content.
@@ -778,7 +789,11 @@ func (r *Renderer) renderFinalStatus(status *ir.DAGRunStatus) string {
 	if status.Status == ir.Running {
 		label = "Status"
 	}
-	return fmt.Sprintf("\n%s: %s\n", label, StatusText(status.Status))
+	result := fmt.Sprintf("\n%s: %s\n", label, StatusText(status.Status))
+	if status.Error != "" {
+		result += "Error: " + r.text(status.Error) + "\n"
+	}
+	return result
 }
 
 // renderSchedulerLog renders the DAG-level scheduler log path.
@@ -833,7 +848,7 @@ func nodeStatusToStatus(ns ir.NodeStatus) ir.Status {
 		return ir.Aborted
 	case ir.NodePartiallySucceeded:
 		return ir.PartiallySucceeded
-	case ir.NodeWaiting:
+	case ir.NodeWaiting, ir.NodeOnHold:
 		return ir.Waiting
 	case ir.NodeRejected:
 		return ir.Rejected

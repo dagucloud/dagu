@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagrun
@@ -22,20 +22,30 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/dagrunindex"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/dagrun/dagrunindex"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/runpath"
 )
 
 // LockStaleThreshold is how long the lock shared by every run of a DAG
 // outlives a holder that stopped renewing it, such as an interrupted command.
 const LockStaleThreshold = 30 * time.Second
+
+// lockRetryInterval is how often a waiter tries to take that lock.
+const lockRetryInterval = 50 * time.Millisecond
+
+// lockTimeout is how long a waiter tries to take that lock before it fails.
+const lockTimeout = 10 * time.Second
+
+// dagRunDirsPattern matches the run directories in a dag-runs directory,
+// kept by year, month, and day.
+const dagRunDirsPattern = "*/*/*/" + DAGRunDirPrefix + "*"
 
 // DataRoot manages the directory structure for run history data.
 // It handles the organization of run data in a hierarchical structure
@@ -48,7 +58,6 @@ type DataRoot struct {
 	paths       runpath.Mapper // How run records store their paths
 	prefix      string         // Sanitized prefix for directory names
 	dagRunsDir  string         // Path to the dag-runs directory
-	globPattern string         // Pattern for finding run directories
 }
 
 // NewDataRoot creates a new DataRoot instance for managing a DAG's run history.
@@ -66,13 +75,16 @@ func NewDataRoot(baseDir, dagName string) DataRoot {
 
 // NewDataRootWithArtifactDir creates a new DataRoot with an explicit trusted artifact root.
 func NewDataRootWithArtifactDir(baseDir, dagName, artifactDir string) DataRoot {
-	root := DataRoot{baseDir: baseDir, artifactDir: artifactDir}
-	root.prefix = existingDAGDirName(baseDir, dagName)
+	return newDataRoot(baseDir, existingDAGDirName(baseDir, dagName), artifactDir)
+}
+
+// newDataRoot opens the run history kept in the directory dirName of baseDir.
+func newDataRoot(baseDir, dirName, artifactDir string) DataRoot {
+	root := DataRoot{baseDir: baseDir, artifactDir: artifactDir, prefix: dirName}
 	root.dagRunsDir = filepath.Join(baseDir, root.prefix, "dag-runs")
-	root.globPattern = filepath.Join(root.dagRunsDir, "*", "*", "*", DAGRunDirPrefix+"*")
 	root.DirLock = dirlock.New(root.dagRunsDir, &dirlock.LockOptions{
 		StaleThreshold: LockStaleThreshold,
-		RetryInterval:  50 * time.Millisecond, // Default retry interval
+		RetryInterval:  lockRetryInterval,
 	})
 
 	return root
@@ -253,27 +265,23 @@ func isDAGRunTimestamp(ts string) bool {
 
 // Latest returns the most recent dag-runs up to the specified limit.
 // It searches through the dag-run directories and returns them sorted by timestamp (newest first).
-func (dr *DataRoot) Latest(ctx context.Context, itemLimit int) []*DAGRun {
+func (dr *DataRoot) Latest(ctx context.Context, itemLimit int) ([]*DAGRun, error) {
 	dagRuns, err := dr.listRecentDAGRuns(ctx, itemLimit)
 	if err != nil {
-		logger.Error(ctx, "Failed to list recent runs", tag.Error(err))
-		return nil
+		return nil, fmt.Errorf("failed to list recent runs: %w", err)
 	}
-	return dagRuns
+	return dagRuns, nil
 }
 
 // LatestAfter returns the most recent dag-run that occurred after the specified cutoff time.
-// Returns ErrNoStatusData if no dag-run is found or if the latest run is before the cutoff.
+// Returns ErrDAGRunIDNotFound if no dag-run is found or if the latest run is before the cutoff.
 func (dr *DataRoot) LatestAfter(ctx context.Context, cutoff persis.TimeInUTC) (*DAGRun, error) {
 	runs, err := dr.listRecentDAGRuns(ctx, 1)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list recent runs: %w", err)
 	}
-	if len(runs) == 0 {
-		return nil, dagrun.ErrNoStatusData
-	}
-	if runs[0].timestamp.Before(cutoff.Time) {
-		return nil, dagrun.ErrNoStatusData
+	if len(runs) == 0 || runs[0].timestamp.Before(cutoff.Time) {
+		return nil, dagrun.ErrDAGRunIDNotFound
 	}
 	return runs[0], nil
 }
@@ -287,7 +295,7 @@ func (dr *DataRoot) CreateDAGRun(ts persis.TimeInUTC, dagRunID string) (*DAGRun,
 	dirName := DAGRunDirPrefix + formatDAGRunTimestamp(ts) + "_" + dagRunID
 	dir := filepath.Join(dr.dagRunsDir, ts.Format("2006"), ts.Format("01"), ts.Format("02"), dirName)
 
-	if err := os.MkdirAll(dir, 0750); err != nil {
+	if err := fileutil.MkdirAllDurable(dir, 0750); err != nil {
 		return nil, fmt.Errorf("failed to create directory %s: %w", dir, err)
 	}
 
@@ -307,7 +315,7 @@ func (dr DataRoot) IsEmpty() bool {
 	if err != nil && os.IsNotExist(err) {
 		return true
 	}
-	matches, err := filepath.Glob(dr.globPattern)
+	matches, err := fileutil.GlobIn(dr.dagRunsDir, dagRunDirsPattern)
 	if err != nil {
 		return false
 	}
@@ -326,7 +334,7 @@ func (dr DataRoot) Remove() error {
 	return nil
 }
 
-// removeOldBefore removes dag-runs whose recorded time is strictly before keepTime.
+// removeOldBefore removes dag-runs created and last updated before keepTime.
 // Active (non-final) runs are never removed. If dryRun is true, it returns the run
 // IDs that would be removed without actually deleting them.
 func (dr DataRoot) removeOldBefore(ctx context.Context, keepTime persis.TimeInUTC, dryRun bool) ([]string, error) {
@@ -334,29 +342,14 @@ func (dr DataRoot) removeOldBefore(ctx context.Context, keepTime persis.TimeInUT
 		return nil, nil
 	}
 
-	dagRuns := dr.listDAGRunsInRange(ctx, persis.TimeInUTC{}, keepTime, &listDAGRunsInRangeOpts{})
-
-	var (
-		removedRunIDs []string
-		removeErrs    []error
-	)
-
-	for _, r := range dagRuns {
-		removable, err := dr.canRemoveDAGRun(ctx, r, keepTime.Time)
-		if err != nil {
-			removeErrs = append(removeErrs, err)
-			continue
-		}
-		if !removable {
-			continue
-		}
-		if err := dr.removeDAGRun(ctx, r, dryRun); err != nil {
-			removeErrs = append(removeErrs, err)
-			continue
-		}
-		removedRunIDs = append(removedRunIDs, r.dagRunID)
-	}
-	return removedRunIDs, errors.Join(removeErrs...)
+	var removedRunIDs []string
+	_, err := dr.removeExpired(ctx, keepTime.Time, 0, dryRun, persis.DAGRunRemovalHooks{
+		Removed: func(_ context.Context, removal persis.DAGRunRemoval) error {
+			removedRunIDs = append(removedRunIDs, removal.DAGRun.ID)
+			return nil
+		},
+	})
+	return removedRunIDs, err
 }
 
 // RemoveOldByRuns removes dag-runs beyond the most recent retentionRuns.
@@ -602,7 +595,7 @@ SCAN:
 					}
 				} else {
 					// Fallback: direct filesystem scan.
-					files, err := filepath.Glob(filepath.Join(dayPath, DAGRunDirPrefix+"*"))
+					files, err := fileutil.GlobIn(dayPath, DAGRunDirPrefix+"*")
 					if err != nil {
 						continue
 					}
@@ -682,11 +675,15 @@ YEAR_LOOP:
 			}
 			for _, day := range days {
 				dayPath := filepath.Join(monthPath, day)
-				runs, err := filepath.Glob(filepath.Join(dayPath, DAGRunDirPrefix+"*"))
+				// A day that cannot be read fails the listing, so its runs
+				// are not taken as absent.
+				runs, err := listDirsSorted(dayPath, true, reDAGRunDir)
 				if err != nil {
-					return nil, fmt.Errorf("failed to find matches for pattern %s: %w", dayPath, err)
+					return nil, fmt.Errorf("failed to list runs: %w", err)
 				}
-				founds = append(founds, runs...)
+				for _, run := range runs {
+					founds = append(founds, filepath.Join(dayPath, run))
+				}
 				if len(founds) >= itemLimit {
 					break YEAR_LOOP
 				}

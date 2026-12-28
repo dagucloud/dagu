@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
@@ -22,6 +22,7 @@ const codes: EditErrorCode[] = [
   'handlerStep',
   'restartConflict',
   'invalidValue',
+  'anchoredKey',
 ];
 
 describe('editErrorMessage', () => {

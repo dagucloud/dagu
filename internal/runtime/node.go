@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime
@@ -21,24 +21,25 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 
 	"syscall"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/datapath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/signal"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
-	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/datapath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/signal"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
+	dagutools "github.com/dagucloud/dagu/v3/internal/tools"
 	"github.com/goccy/go-yaml"
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -55,12 +56,21 @@ type Node struct {
 	done         atomic.Bool
 	retryPolicy  RetryPolicy
 	cmdEvaluated atomic.Bool
-	// continueOnDecision caches ShouldContinue's answer for the current attempt,
-	// because matching continue_on.output reads the step's log. Guarded by mu.
-	continueOnDecision *bool
+	// continueOnStart excludes diagnostic history kept across step retries.
+	continueOnStart int64
+	// retryOf is the earlier end of a node that waits to run again, which stays
+	// visible until dispatch, or NodeNotStarted. Guarded by the plan lock.
+	retryOf ir.NodeStatus
+	// inBackoff reports that the node waits for its retry_policy to run it again.
+	inBackoff atomic.Bool
+	// retryLog keeps the original log files for a step retry.
+	retryLog string
 	// bypassPreconditions skips step precondition evaluation for this node.
 	// Step-retry plans set it when the retry asks to bypass preconditions.
 	bypassPreconditions bool
+	// resumesRetry reports that the node runs a retry its policy scheduled in an
+	// earlier attempt of this run. Step-retry plans set it.
+	resumesRetry bool
 	// preconditionCancel interrupts the running precondition check.
 	preconditionCancel context.CancelFunc
 	// cmdReturned reports that the command of the latest attempt returned.
@@ -80,6 +90,9 @@ type Node struct {
 	// readsRepeatCheck reports whether the executor of the latest execution
 	// reads a failed check, so that only such a step keeps the check's output.
 	readsRepeatCheck atomic.Bool
+	// askedQuestion reports whether the latest turn of an ask_user step put
+	// a question to the person.
+	askedQuestion atomic.Bool
 }
 
 func NewNode(step ir.Step, state NodeState) *Node {
@@ -88,8 +101,20 @@ func NewNode(step ir.Step, state NodeState) *Node {
 
 func NodeWithData(data NodeData) *Node { return &Node{Data: newSafeData(data)} }
 
+// NodeData returns a snapshot of the node for the run's records. A resolved
+// field of its step can hold a token of the step's identities, which is masked.
 func (n *Node) NodeData() NodeData {
-	return n.Data.Data()
+	data := n.Data.Data()
+	if len(data.State.Identities) > 0 {
+		data.Step = ir.MaskStep(data.Step, n.outputs.maskCaptured)
+	}
+	return data
+}
+
+// recordChatMessages stores the step's transcript, which the run persists and
+// shows, masked as any output of the step is.
+func (n *Node) recordChatMessages(msgs []ir.LLMMessage) {
+	n.SetChatMessages(n.outputs.maskChatMessages(msgs))
 }
 
 // OutputVariablesMap returns output variables as key->value map.
@@ -167,7 +192,7 @@ func (n *Node) ShouldContinue(ctx context.Context) bool {
 		// Rejected nodes should not allow dependents to continue
 		return false
 
-	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting:
+	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting, ir.NodeOnHold:
 		// Unexpected state
 		logger.Error(ctx, "Unexpected node status",
 			tag.Status(s.String()),
@@ -176,16 +201,20 @@ func (n *Node) ShouldContinue(ctx context.Context) bool {
 
 	}
 
-	if n.continueOnDecision != nil {
-		return *n.continueOnDecision
+	if len(continueOn.ExitCode) == 0 && len(continueOn.Output) == 0 {
+		return false
+	}
+
+	if matched := n.State().ContinueOnMatched; matched != nil {
+		return *matched
 	}
 
 	if n.MatchExitCode(continueOn.ExitCode) {
 		return n.cacheContinueOnDecision(true)
 	}
 
-	if len(continueOn.Output) > 0 {
-		ok, err := n.LogContainsPattern(ctx, continueOn.Output)
+	if len(continueOn.Output) > 0 && n.continueOnStart >= 0 {
+		ok, err := n.logContainsPattern(ctx, continueOn.Output, n.continueOnStart)
 		if err != nil {
 			logger.Error(ctx, "Failed to check log for pattern", tag.Error(err))
 			// Not cached: a failed read says nothing about the log, and the next
@@ -200,11 +229,44 @@ func (n *Node) ShouldContinue(ctx context.Context) bool {
 	return n.cacheContinueOnDecision(false)
 }
 
-// cacheContinueOnDecision records decision for the current attempt and returns
-// it. The caller holds mu.
-func (n *Node) cacheContinueOnDecision(decision bool) bool {
-	n.continueOnDecision = &decision
-	return decision
+// errFailOn marks the error of an attempt whose command succeeded but matched
+// fail_on.
+var errFailOn = errors.New("step failed")
+
+// failOnError returns the error that fails an attempt whose command cmd
+// succeeded with exitCode but matched the step's fail_on, or nil.
+func (n *Node) failOnError(cmd executor.Executor, exitCode int) error {
+	step := n.Step()
+	failOn := step.FailOn
+	if len(failOn.ExitCode) == 0 && len(failOn.Output) == 0 {
+		return nil
+	}
+	// A step with nodes leaves fail_on to the child run of each node, which
+	// runs its command.
+	if runsOnEachNode(step) {
+		return nil
+	}
+	// fail_on judges only a result that its executor reports as a success,
+	// or leaves to the runner by reporting the step still running, as
+	// agent.run does. A step that it reports waiting, skipped, or failed, as
+	// dag.run does for its child run, keeps that status and error.
+	if determiner, ok := cmd.(executor.NodeStatusDeterminer); ok {
+		status, err := determiner.DetermineNodeStatus()
+		if err != nil || (status != ir.NodeRunning && !status.IsSuccess()) {
+			return nil
+		}
+	}
+	if slices.Contains(failOn.ExitCode, exitCode) {
+		return fmt.Errorf("%w: exit code %d matched fail_on.exit_code", errFailOn, exitCode)
+	}
+	matched, err := n.outputs.failOnOutputMatched()
+	if err != nil {
+		return fmt.Errorf("failed to check fail_on.output: %w", err)
+	}
+	if matched {
+		return fmt.Errorf("%w: output matched fail_on.output", errFailOn)
+	}
+	return nil
 }
 
 func (n *Node) Execute(ctx context.Context, onSetup ...func()) error {
@@ -336,8 +398,10 @@ func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeou
 		// Check if this is a timeout error
 		if stepTimeout > 0 && (errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded || elapsed >= stepTimeout) {
 			exitCode, timeoutErr := n.handleTimeout(ctx, step, stepTimeout, elapsed)
-			if errors.Is(err, untrusted.ErrRunAborted) {
-				// The run still stops.
+			if executor.IsUnsettled(err) || errors.Is(err, dagrun.ErrConversationBusy) || errors.Is(err, ErrSandboxSetup) {
+				// Keep the unsettled marker when the step also timed out, the
+				// name of the conversation that the step waited for, and the
+				// setup of the sandbox that it ran or waited for.
 				timeoutErr = errors.Join(timeoutErr, err)
 				n.SetError(timeoutErr)
 			}
@@ -378,6 +442,37 @@ func (n *Node) handleCommandError(cmd executor.Executor, err error) (int, error)
 
 	// Default error exit code
 	return 1, err
+}
+
+// SetError records err as the step's error, with the step's connection
+// tokens masked in its text.
+func (n *Node) SetError(err error) {
+	n.Data.SetError(n.outputs.maskError(err))
+}
+
+// MarkError records err as the step's error and marks the step failed, with
+// the step's connection tokens masked in the error's text.
+func (n *Node) MarkError(err error) {
+	n.Data.MarkError(n.outputs.maskError(err))
+}
+
+// setVariable records an output of the step. Like the three setters below, it
+// masks the step's connection and identity tokens, whatever the source of the
+// output is.
+func (n *Node) setVariable(key, value string) {
+	n.Data.setVariable(key, n.outputs.maskCaptured(value))
+}
+
+func (n *Node) setOutputValue(value string) {
+	n.Data.setOutputValue(n.outputs.maskCaptured(value))
+}
+
+func (n *Node) setOutputsValue(document string) {
+	n.Data.setOutputsValue(n.outputs.maskCapturedJSON(document))
+}
+
+func (n *Node) setStepOutputsValue(document string) {
+	n.Data.setStepOutputsValue(n.outputs.maskCapturedJSON(document))
 }
 
 // captureOutput captures and stores the command output to a variable if configured.
@@ -732,11 +827,11 @@ func (n *Node) readStructuredOutputSource(ctx context.Context, key string, entry
 		}
 		path = filepath.Clean(path)
 
-		data, err := readStructuredOutputFile(ctx, path, maxOutputSize(ctx))
+		data, err := readStructuredOutputFile(ctx, path, n.Step().Sandboxed(), maxOutputSize(ctx))
 		if err != nil {
 			return "", fmt.Errorf("%s: failed to read file %q: %w", key, path, err)
 		}
-		return data, nil
+		return n.outputs.maskCaptured(data), nil
 	default:
 		return "", fmt.Errorf("%s: unsupported output source %q", key, entry.From)
 	}
@@ -788,8 +883,8 @@ func decodeStructuredOutputValue(ctx context.Context, key, raw, selectPath, deco
 	return selected, nil
 }
 
-func readStructuredOutputFile(ctx context.Context, path string, limit int64) (string, error) {
-	file, err := OpenStepFile(ctx, path, os.O_RDONLY, 0)
+func readStructuredOutputFile(ctx context.Context, path string, sandboxed bool, limit int64) (string, error) {
+	file, err := openStepFile(ctx, path, sandboxed)
 	if err != nil {
 		return "", err
 	}
@@ -890,23 +985,32 @@ func (n *Node) determineNodeStatus(cmd executor.Executor) error {
 	return nil
 }
 
-func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (context.Context, executor.Executor, error) {
+// beginExecution clears what an earlier execution of the node left.
+func (n *Node) beginExecution() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	// A new attempt decides again.
-	n.continueOnDecision = nil
-	// Its command has not run yet, so a forced stop stops it.
+	// Its command has not run yet, so a forced stop stops it. Until it has
+	// one, a stop ends its context, not the command of the last attempt.
 	n.cmdReturned = false
+	n.cmd = nil
 
-	// Reset the state
+	// Reset the state. A new attempt also decides again on continue_on.
 	n.ResetError()
+	n.clearOutputValue()
+	n.clearOutputsValue()
+	n.clearStepOutputsValue()
 
 	// Reset the done flag
 	n.done.Store(false)
 
 	// The execution's output starts where the step's logs end now.
 	n.setExecutionStart(n.outputs.logSizes())
+}
+
+func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (context.Context, executor.Executor, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 
 	var err error
 	ctx, err = n.setupStepOutputFile(ctx)
@@ -1012,6 +1116,17 @@ func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (co
 			_ = executor.CloseExecutor(cmd)
 			return ctx, nil, err
 		}
+		// The child runs of a repeat have random IDs. An execution that goes on
+		// after its child run waited keeps them, by position.
+		if n.IsRepeated() && inChildRerun(ctx, n) {
+			runs := n.State().SubRuns
+			if len(runs) != len(runParams) {
+				return ctx, nil, fmt.Errorf("the step waits on %d child DAG runs, but its items now make %d", len(runs), len(runParams))
+			}
+			for i, run := range runs {
+				runParams[i].RunID = run.DAGRunID
+			}
+		}
 		n.SetSubRuns(subRunsFromParams(runParams))
 
 		if err := n.configureSubDAGExecutor(cmd, runParams); err != nil {
@@ -1022,10 +1137,19 @@ func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (co
 	return ctx, cmd, nil
 }
 
+// errAgentRunReplaced refuses an executor that override supplies in place of
+// an agent.run step: the replacement would not start the agent's CLI through
+// the rules of the agent step (Spec 103). The step fails as its action would,
+// with exit code 1.
+var errAgentRunReplaced = errors.New("a mock cannot run in place of an agent.run step")
+
 // newExecutor builds the step's executor, unless override supplies one in
 // place of the step's action. It reports whether override supplied it.
 func newExecutor(ctx context.Context, override ExecutorOverride, step ir.Step) (executor.Executor, bool, error) {
 	if cmd, ok := replacementExecutor(ctx, override, step); ok {
+		if step.AgentRun != nil {
+			return nil, true, fmt.Errorf("agent.run step %q: %w", step.Name, errAgentRunReplaced)
+		}
 		return cmd, true, nil
 	}
 	cmd, err := executor.NewExecutor(ctx, step)
@@ -1042,9 +1166,6 @@ func replacementExecutor(ctx context.Context, override ExecutorOverride, step ir
 }
 
 func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error) {
-	n.clearOutputValue()
-	n.clearOutputsValue()
-	n.clearStepOutputsValue()
 	n.setStepOutputFile("")
 
 	logDir := filepath.Dir(n.GetStdout())
@@ -1059,7 +1180,7 @@ func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error)
 		fileutil.SafeName(n.Name()),
 		n.GetRetryCount(),
 	)
-	file, err := os.CreateTemp(logDir, pattern)
+	file, err := createStepOutputFile(logDir, pattern, n.Step().Sandboxed())
 	if err != nil {
 		return ctx, fmt.Errorf("failed to create step output file: %w", err)
 	}
@@ -1070,11 +1191,31 @@ func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error)
 	}
 
 	env := GetEnv(ctx)
-	// The process of an isolated untrusted step writes a file of the restricted
-	// user, which Dagu copies to path at the end of the step (Spec 103).
-	processPath := untrusted.FromContext(ctx).OutputFile(path)
-	env.Scope = env.Scope.WithEntry(runenv.EnvKeyDAGUOutputFile, processPath, cmnvalue.EnvSourceStepEnv)
+	env.Scope = env.Scope.WithEntry(runenv.EnvKeyDAGUOutputFile, path, cmnvalue.EnvSourceStepEnv)
+	env.OutputFile = path
 	return WithEnv(ctx, env), nil
+}
+
+// sandboxOutputFile is the name of the output file of a sandboxed step in
+// its folder.
+const sandboxOutputFile = "output"
+
+// createStepOutputFile creates the output file of a step in dir, with a name
+// of pattern. A sandbox shares folders rather than files, so the file of a
+// sandboxed step is alone in a folder of that name.
+func createStepOutputFile(dir, pattern string, sandboxed bool) (*os.File, error) {
+	if !sandboxed {
+		return os.CreateTemp(dir, pattern)
+	}
+	folder, err := os.MkdirTemp(dir, pattern)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(filepath.Join(folder, sandboxOutputFile), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // in a folder that MkdirTemp made
+	if err != nil {
+		return nil, errors.Join(err, fileutil.RemoveAll(folder))
+	}
+	return file, nil
 }
 
 func (n *Node) cleanupStepOutputFile() error {
@@ -1083,6 +1224,11 @@ func (n *Node) cleanupStepOutputFile() error {
 		return nil
 	}
 	n.setStepOutputFile("")
+	if n.Step().Sandboxed() {
+		// A program of the sandbox can have added files and symbolic links
+		// to the folder.
+		return sandbox.RemoveAll(filepath.Dir(path))
+	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -1166,7 +1312,17 @@ func objectAsConfig(obj any) (map[string]any, error) {
 	return config, nil
 }
 
+// retriedByPolicy reports whether the step's retry policy runs the step again
+// after an attempt of the step failed, in this process or, for a retry that the
+// parent of the run schedules, in an earlier one.
+func (n *Node) retriedByPolicy() bool {
+	return n.resumesRetry || !n.State().RetriedAt.IsZero()
+}
+
 func (n *Node) configureSubDAGExecutor(cmd executor.Executor, runParams []executor.RunParams) error {
+	for i := range runParams {
+		runParams[i].Retried = n.retriedByPolicy()
+	}
 	if n.Step().Parallel == nil {
 		dagExecutor, ok := cmd.(executor.DAGExecutor)
 		if !ok {
@@ -1214,6 +1370,37 @@ func (n *Node) evaluateCommandArgs(ctx context.Context) error {
 }
 
 func resolveStepCommandArgs(ctx context.Context, step ir.Step) (ir.Step, error) {
+	if len(step.HarnessPromptFiles) > 0 {
+		if step.ExecutorConfig.Type != "harness" || len(step.Commands) > 0 {
+			return ir.Step{}, fmt.Errorf("with.prompt_files requires a harness step without an inline prompt")
+		}
+		var folders *sandbox.Folders
+		if step.Sandboxed() {
+			shared := SandboxFolders(ctx)
+			folders = &shared
+		}
+		prompt, err := loadHarnessPromptFiles(ctx, step.HarnessPromptFiles, folders)
+		if err != nil {
+			return ir.Step{}, err
+		}
+		field := cmnvalue.ShellCommandField("with.prompt_files", registry.CommandResolution(ctx, step))
+		if step.AgentRun != nil {
+			field = cmnvalue.WorkflowField("with.prompt_files")
+		}
+		if err := validateHarnessPromptDependencies(ctx, GetEnv(ctx), field, prompt); err != nil {
+			return ir.Step{}, err
+		}
+		if step.AgentRun != nil {
+			// The prompt of an agent.run step is a template that its
+			// executor resolves, with no command substitution.
+			run := *step.AgentRun
+			run.Prompt = prompt
+			step.AgentRun = &run
+		} else {
+			step.Commands = []ir.CommandEntry{{CmdWithArgs: prompt}}
+		}
+		step.HarnessPromptFiles = nil
+	}
 	// Explicit jq arguments keep filter source literal; config values resolve separately.
 	if _, hasArgs := step.ExecutorConfig.Config["args"]; step.ExecutorConfig.Type == "jq" && hasArgs {
 		return step, nil
@@ -1371,7 +1558,7 @@ func (n *Node) Cancel() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	status := n.Status()
-	if status == ir.NodeRunning || status == ir.NodeWaiting {
+	if status == ir.NodeRunning || status.IsWaiting() {
 		n.SetStatus(ir.NodeAborted)
 	}
 }
@@ -1408,11 +1595,20 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 	}
 
 	logFile := filepath.Join(logDir, logFilename)
+	retrying := n.retryLog != ""
+	if retrying {
+		logFile = n.retryLog
+		n.retryLog = ""
+	}
 	if err := n.Setup(ctx, logFile, startedAt); err != nil {
 		return fmt.Errorf("failed to setup node data: %w", err)
 	}
 	if err := n.outputs.setup(outputCtx, n.NodeData()); err != nil {
 		return fmt.Errorf("failed to setup outputs: %w", err)
+	}
+	n.continueOnStart = 0
+	if retrying {
+		n.continueOnStart, _ = n.outputs.logSizes()
 	}
 	if err := n.setupRetryPolicy(ctx); err != nil {
 		return fmt.Errorf("failed to setup retry policy: %w", err)
@@ -1421,6 +1617,65 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 		return fmt.Errorf("failed to setup repeat policy: %w", err)
 	}
 	return nil
+}
+
+// keepChildRuns records the child runs of previous, the state of the node in an
+// earlier attempt, until the node starts or ends without starting. Repeated ones
+// alone are not kept, since dropEarlierChildRuns could not tell them from those
+// of an agent action that runs again.
+func (n *Node) keepChildRuns(previous NodeState) {
+	if len(previous.SubRuns) == 0 {
+		return
+	}
+	n.SetSubRuns(previous.SubRuns)
+	n.AddSubRunsRepeated(previous.SubRunsRepeated...)
+}
+
+// showBlocked shows in the status of the node why the run graph keeps it from
+// starting. The graph does not read it back.
+func (n *Node) showBlocked(state stepState) {
+	switch state.blockedBy {
+	case outcomeNone, outcomeWaiting, outcomePassed:
+		if state.held {
+			n.SetStatus(ir.NodeOnHold)
+		} else if n.Status() == ir.NodeOnHold {
+			n.SetStatus(ir.NodeNotStarted)
+		}
+		return
+	case outcomeFailed:
+		n.SetStatus(ir.NodeAborted)
+		n.SetError(ErrUpstreamFailed)
+	case outcomeAborted:
+		n.SetStatus(ir.NodeAborted)
+		n.SetError(ErrUpstreamAborted)
+	case outcomeRejected:
+		n.SetStatus(ir.NodeAborted)
+		n.SetError(ErrUpstreamRejected)
+	case outcomeSkipped:
+		n.SetStatus(ir.NodeSkipped)
+		n.SetError(ErrUpstreamSkipped)
+	case outcomeNotRouted:
+		n.markNotRouted(state.notRoutedBy)
+	}
+	n.dropEarlierChildRuns()
+}
+
+// start marks the node as running, without the child runs of an earlier attempt
+// unless it only runs one of them again.
+func (n *Node) start(keepChildRuns bool) {
+	if !keepChildRuns {
+		n.dropEarlierChildRuns()
+	}
+	n.SetStatus(ir.NodeRunning)
+}
+
+// dropEarlierChildRuns drops the child runs of an earlier attempt. A node
+// records child runs only after it gets a start time, so child runs on a node
+// without one are from an earlier attempt, also after a reload from the store.
+func (n *Node) dropEarlierChildRuns() {
+	if state := n.State(); state.StartedAt.IsZero() && len(state.SubRuns) > 0 {
+		n.clearSubRuns()
+	}
 }
 
 // ResetForRerun returns the node to its declared definition so it can execute
@@ -1432,6 +1687,19 @@ func (n *Node) ResetForRerun(step ir.Step) {
 	n.ClearState(step)
 	n.cmdEvaluated.Store(false)
 	n.setRepeatCheck(nil)
+}
+
+// forgetExecution drops what the latest execution left on the node besides its
+// state, so that the next one evaluates and runs the step anew.
+func (n *Node) forgetExecution() {
+	n.cmdEvaluated.Store(false)
+	n.setRepeatCheck(nil)
+	n.done.Store(false)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.continueOnStart = -1
+	n.cmd = nil
+	n.cmdReturned = false
 }
 
 // resetForAttempt restores the declared step so that the next execution
@@ -1464,6 +1732,10 @@ func (n *Node) Teardown() error {
 // Returns false if no log file exists or no pattern is found.
 // Returns error if there are issues reading the file or invalid regex pattern.
 func (n *Node) LogContainsPattern(ctx context.Context, patterns []string) (bool, error) {
+	return n.logContainsPattern(ctx, patterns, 0)
+}
+
+func (n *Node) logContainsPattern(ctx context.Context, patterns []string, start int64) (bool, error) {
 	if len(patterns) == 0 {
 		return false, nil
 	}
@@ -1485,6 +1757,12 @@ func (n *Node) LogContainsPattern(ctx context.Context, patterns []string) (bool,
 	defer func() {
 		_ = file.Close()
 	}()
+
+	if start > 0 {
+		if _, err := file.Seek(start, io.SeekStart); err != nil {
+			return false, fmt.Errorf("seek to step retry output: %w", err)
+		}
+	}
 
 	// Get maxOutputSize from DAG configuration
 	var maxOutputSize = defaultMaxOutputSizeBytes
@@ -1552,13 +1830,13 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 
 	// Single sub DAG execution (non-parallel)
 	if parallel == nil {
-		params, err := resolveRuntimeString(ctx, subDAG.Params, cmnvalue.SubDAGParamsField("sub_dag.params"))
+		params, identity, err := resolveSubDAGParams(ctx, GetEnv(ctx).Scope, subDAG.Params, cmnvalue.SubDAGParamsField("sub_dag.params"))
 		if err != nil {
 			return nil, fmt.Errorf("failed to eval sub dag params: %w", err)
 		}
 		dagName := subDAG.Name
 		repeated := n.IsRepeated()
-		if repeated && len(n.State().SubRuns) > 0 {
+		if repeated && !inChildRerun(ctx, n) && len(n.State().SubRuns) > 0 {
 			n.AddSubRunsRepeated(n.State().SubRuns[0])
 		}
 		workerSelector, err := resolveWorkerSelector(
@@ -1569,7 +1847,7 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 		if err != nil {
 			return nil, err
 		}
-		dagRunID := GenerateSubDAGRunIDForTarget(ctx, dagName, params, repeated)
+		dagRunID := GenerateSubDAGRunIDForTarget(ctx, dagName, identity, repeated)
 		return []executor.RunParams{{
 			RunID:          dagRunID,
 			Params:         params,
@@ -1655,7 +1933,7 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 	indexByID := make(map[string]int)
 	repeated := n.IsRepeated()
 
-	if repeated {
+	if repeated && !inChildRerun(ctx, n) {
 		n.AddSubRunsRepeated(n.State().SubRuns...)
 	}
 
@@ -1682,15 +1960,13 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 		}
 
 		// Merge the item param with the step's params if they exist
-		finalParams := param
+		finalParams, identity := param, param
 		parallelItem := ""
 		if subDAG.Params != "" {
-			params := subDAG.Params
-			evaluatedStepParams, err := resolveWithEnvScope(ctx, env, scope, params, cmnvalue.ParallelSubDAGField("parallel.sub_dag.params"))
+			finalParams, identity, err = resolveSubDAGParams(ctx, scope, subDAG.Params, cmnvalue.ParallelSubDAGField("parallel.sub_dag.params"))
 			if err != nil {
 				return nil, fmt.Errorf("failed to eval step params: %w", err)
 			}
-			finalParams = evaluatedStepParams
 			parallelItem = param
 		}
 
@@ -1702,9 +1978,9 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 		// Items that resolve to the same child run but carry different item
 		// values are separate runs, so give them separate ids before asking
 		// whether anything actually coalesces.
-		dagRunID := GenerateSubDAGRunIDForTarget(ctx, dagName, finalParams, repeated)
+		dagRunID := GenerateSubDAGRunIDForTarget(ctx, dagName, identity, repeated)
 		if idx, ok := indexByID[dagRunID]; ok && runParams[idx].ParallelItem != parallelItem {
-			dagRunID = GenerateSubDAGRunIDForTarget(ctx, dagName, finalParams+"\x00"+parallelItem, repeated)
+			dagRunID = GenerateSubDAGRunIDForTarget(ctx, dagName, identity+"\x00"+parallelItem, repeated)
 		}
 		if idx, ok := indexByID[dagRunID]; ok &&
 			!maps.Equal(runParams[idx].WorkerSelector, workerSelector) {
@@ -1879,14 +2155,11 @@ type RetryPolicy struct {
 	ExitCodes []int
 }
 
-// ShouldRetry determines if a node should be retried based on the exit code and retry policy
+// ShouldRetry reports whether a failed attempt whose command exited with
+// exitCode is retried: any failed attempt when the policy lists no exit codes,
+// and otherwise one whose exit code it lists.
 func (r *RetryPolicy) ShouldRetry(exitCode int) bool {
-	if len(r.ExitCodes) > 0 {
-		// If exit codes are specified, only retry for those codes
-		return slices.Contains(r.ExitCodes, exitCode)
-	}
-	// If no exit codes specified, retry for any non-zero exit code
-	return exitCode != 0
+	return len(r.ExitCodes) == 0 || slices.Contains(r.ExitCodes, exitCode)
 }
 
 func (n *Node) setupRetryPolicy(ctx context.Context) error {
@@ -1927,7 +2200,10 @@ func (n *Node) setupRetryPolicy(ctx context.Context) error {
 			return fmt.Errorf("failed to substitute retry interval %q: %w", step.RetryPolicy.IntervalSecStr, err)
 		}
 
-		interval = time.Duration(v) * time.Second
+		interval, err = ir.DurationFromSeconds(int64(v))
+		if err != nil {
+			return fmt.Errorf("invalid retry interval %q (%d): %w", step.RetryPolicy.IntervalSecStr, v, err)
+		}
 	}
 
 	n.retryPolicy = RetryPolicy{
@@ -1996,6 +2272,47 @@ func (n *Node) BypassPreconditions() bool {
 	return n.bypassPreconditions
 }
 
+// notRoutedError reports the routers that did not route a step (Spec 040).
+type notRoutedError struct {
+	routers []string
+}
+
+func (e *notRoutedError) Error() string {
+	return "not routed by " + strings.Join(e.routers, ", ")
+}
+
+func (e *notRoutedError) Unwrap() error { return ErrConditionNotMet }
+
+// evalRoutes checks that each router in routes picks the node. When one does
+// not, it returns a *notRoutedError naming every router that does not.
+func (n *Node) evalRoutes(ctx context.Context, routes []stepRoute) error {
+	if len(routes) == 0 || n.BypassPreconditions() {
+		return nil
+	}
+	shell := GetEnv(ctx).Shell(ctx)
+	checkCtx, stopCheck := n.watchPreconditionStop(ctx)
+	defer stopCheck()
+	var routers []string
+	for _, route := range routes {
+		err := EvalCondition(checkCtx, shell, route.condition)
+		switch {
+		case err == nil:
+		case checkCtx.Err() != nil:
+			return fmt.Errorf("%w: %w", errConditionInterrupted, checkCtx.Err())
+		case errors.Is(err, ErrConditionNotMet):
+			routers = append(routers, route.router)
+		default:
+			return fmt.Errorf("failed to evaluate the route of router %q: %w", route.router, err)
+		}
+	}
+	if len(routers) > 0 {
+		err := &notRoutedError{routers: routers}
+		logger.Infof(ctx, "Skipping \"%s\": %v", n.Name(), err)
+		return err
+	}
+	return nil
+}
+
 // evalPreconditions checks the node's preconditions. A non-nil scripted is
 // the outcome of each one that runs a command, which then does not run.
 func (node *Node) evalPreconditions(ctx context.Context, scripted *bool) error {
@@ -2011,18 +2328,7 @@ func (node *Node) evalPreconditions(ctx context.Context, scripted *bool) error {
 	env := GetEnv(ctx)
 	shell := env.Shell(ctx)
 	checkCtx, stopCheck := node.watchPreconditionStop(ctx)
-	leaveGate, err := enterTrustedGate(checkCtx, node)
-	if err != nil {
-		if checkCtx.Err() != nil {
-			// A stop or a timeout that ends the wait for the gate interrupts
-			// the check, as it interrupts a running one.
-			err = fmt.Errorf("%w: %w", errConditionInterrupted, err)
-		}
-		stopCheck()
-		return err
-	}
 	results, err := evaluateConditions(checkCtx, shell, conditions, scripted)
-	leaveGate()
 	stopCheck()
 	node.SetPreconditionResults(results)
 	if err != nil {

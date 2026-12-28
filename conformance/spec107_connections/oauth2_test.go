@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec107_connections_test
@@ -10,19 +10,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/test/oauth2test"
 )
 
 const (
@@ -86,6 +88,70 @@ func TestOAuth2AuthorizationCode(t *testing.T) {
 	result.ExpectStderrNotContains(oauth2ClientSecret)
 }
 
+// A web client added from a request at localhost, on a server without a
+// public URL, records the callback at that origin. After the server moves
+// to another port, a connect still redirects there: the server listens at
+// that address only while the session waits, and closes it once the
+// callback arrives. While another program holds the address, the app's
+// connect is refused with a message that names the callback.
+func TestLocalhostCallback(t *testing.T) {
+	t.Parallel()
+	provider := oauth2test.New(t, oauth2test.Options{
+		ClientID: oauth2ClientID, ClientSecret: oauth2ClientSecret, ExpiresIn: 3600,
+		IDClaims: map[string]any{"sub": "sub-1", "email": "user@example.com", "email_verified": true},
+	})
+	_, home, store := newHome(t)
+	first := serveHome(t, home, store)
+	origin := strings.TrimSuffix(string(first.api), "/api/v1")
+	var app struct {
+		ID          string
+		CallbackURI string `json:"callbackUri"`
+	}
+	first.api.call(t, http.MethodPost, "/oauth-apps", map[string]any{
+		"name": "example", "provider": "oauth2", "clientId": oauth2ClientID, "clientSecret": oauth2ClientSecret,
+		"clientType": "web",
+		"endpoints":  map[string]string{"authorizeUrl": provider.AuthorizeURL(), "tokenUrl": provider.TokenURL()},
+	}, &app)
+	require.Equal(t, origin+"/oauth/callback", app.CallbackURI)
+	first.api.call(t, http.MethodPost, "/connections", map[string]any{
+		"name": "work-api", "app": app.ID, "services": []any{}, "scopes": []string{"openid"}, "boundHosts": []string{"api.example.com"},
+	}, nil)
+	first.server.Stop()
+
+	second := serveHome(t, home, store)
+	var start struct {
+		Session          string
+		AuthorizationURL string `json:"authorizationUrl"`
+		Mode             string
+		RedirectURI      string `json:"redirectUri"`
+	}
+	second.api.call(t, http.MethodPost, "/connections/work-api/authorization", map[string]any{}, &start)
+	require.Equal(t, "server_callback", start.Mode)
+	require.Equal(t, app.CallbackURI, start.RedirectURI)
+	landed := provider.Consent(t, start.AuthorizationURL)
+	require.True(t, strings.HasPrefix(landed, app.CallbackURI+"?"), landed)
+	callback, err := http.NewRequestWithContext(t.Context(), http.MethodGet, landed, nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(callback)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var session struct{ Phase string }
+	second.api.call(t, http.MethodGet, "/connections/work-api/authorization?session="+start.Session, nil, &session)
+	require.Equal(t, "confirm", session.Phase)
+
+	address := strings.TrimPrefix(origin, "http://")
+	var other net.Listener
+	require.Eventually(t, func() bool {
+		other, err = net.Listen("tcp", address)
+		return err == nil
+	}, harness.WaitTimeout(t), 50*time.Millisecond, "the callback's address stays held after the callback")
+	t.Cleanup(func() { _ = other.Close() })
+	status, body := second.api.send(t, http.MethodPost, "/connections/work-api/authorization", map[string]any{})
+	require.Equal(t, http.StatusBadRequest, status, body)
+	require.Contains(t, body, app.CallbackURI)
+}
+
 // A client_credentials connection, added from the CLI with its app's
 // secret on stdin, holds the client's own token at once. When the token
 // expires, the step that exports it gets a new one from the server's
@@ -107,7 +173,7 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 	add.ExpectStdoutNotContains(oauth2ClientSecret)
 
 	ctx := context.Background()
-	key := connection.Key{Workspace: secret.GlobalWorkspace, Name: "work-api"}
+	key := connection.Key{Namespace: namespace.DefaultName, Name: "work-api"}
 	_, err := store.Update(ctx, key, func(c *connection.Connection) error {
 		c.AllowTokenExport = true
 		return nil
@@ -169,16 +235,17 @@ func TestOAuth2Import(t *testing.T) {
 	again.ExpectNonZeroExitCode()
 	again.ExpectStderrContains("another connection holds this refresh token")
 	again.ExpectStderrNotContains(refreshToken)
-	_, err := store.Get(context.Background(), connection.Key{Workspace: secret.GlobalWorkspace, Name: "copy"})
+	_, err := store.Get(context.Background(), connection.Key{Namespace: namespace.DefaultName, Name: "copy"})
 	require.ErrorIs(t, err, connection.ErrNotFound)
 }
 
 // serverHome is a dagu home with connections on, and its server.
 type serverHome struct {
-	dagu  *harness.Runner
-	env   []string
-	store connection.Store
-	api   restAPI
+	dagu   *harness.Runner
+	server *harness.Process
+	env    []string
+	store  connection.Store
+	api    restAPI
 }
 
 // startServer starts a server without authentication in a new home whose
@@ -186,20 +253,28 @@ type serverHome struct {
 func startServer(t *testing.T, extra ...string) serverHome {
 	t.Helper()
 	_, home, store := newHome(t)
+	return serveHome(t, home, store, extra...)
+}
+
+// serveHome starts a server without authentication on a free port of
+// 127.0.0.1, in the home that the environment home names, with extra
+// added to it.
+func serveHome(t *testing.T, home []string, store connection.Store, extra ...string) serverHome {
+	t.Helper()
 	dagu := harness.NewRunner(t)
 	port := harness.FreePort(t)
-	env := append(home, "DAGU_AUTH_MODE=none", "DAGU_HOST=127.0.0.1", fmt.Sprintf("DAGU_PORT=%d", port))
+	env := append(slices.Clone(home), "DAGU_AUTH_MODE=none", "DAGU_HOST=127.0.0.1", fmt.Sprintf("DAGU_PORT=%d", port))
 	env = append(env, extra...)
 	server := dagu.StartWithEnv(env, "server")
 	t.Cleanup(server.Stop)
-	waitForListener(t, server, fmt.Sprintf("127.0.0.1:%d", port))
-	return serverHome{dagu: dagu, env: env, store: store, api: restAPI(fmt.Sprintf("http://127.0.0.1:%d/api/v1", port))}
+	waitForHealthy(t, server, fmt.Sprintf("127.0.0.1:%d", port))
+	return serverHome{dagu: dagu, server: server, env: env, store: store, api: restAPI(fmt.Sprintf("http://127.0.0.1:%d/api/v1", port))}
 }
 
 // liveToken returns the access token that work-api holds.
 func liveToken(t *testing.T, store connection.Store) string {
 	t.Helper()
-	conn, err := store.Get(context.Background(), connection.Key{Workspace: secret.GlobalWorkspace, Name: "work-api"})
+	conn, err := store.Get(context.Background(), connection.Key{Namespace: namespace.DefaultName, Name: "work-api"})
 	require.NoError(t, err)
 	st, err := store.TokenState(context.Background(), conn)
 	require.NoError(t, err)

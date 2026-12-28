@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import Title from '@/components/ui/title';
@@ -61,8 +61,13 @@ export default function AdministrationPage(): React.ReactElement {
   const sections: AdminSection[] = [
     {
       title: t('navigation.access'),
-      links:
-        config.authMode === 'builtin'
+      links: [
+        {
+          to: '/namespaces',
+          label: t('navigation.namespaces'),
+          description: t('administration.namespacesDescription'),
+        },
+        ...(config.authMode === 'builtin'
           ? [
               {
                 to: '/users',
@@ -74,8 +79,14 @@ export default function AdministrationPage(): React.ReactElement {
                 label: t('navigation.apiKeys'),
                 description: t('administration.apiKeysDescription'),
               },
+              {
+                to: '/service-accounts',
+                label: t('navigation.serviceAccounts'),
+                description: t('administration.serviceAccountsDescription'),
+              },
             ]
-          : [],
+          : []),
+      ],
     },
     {
       title: t('administration.security'),

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package persis
@@ -198,6 +198,12 @@ const (
 	// WorkerCertificateRevoked is a certificate no coordinator accepts.
 	WorkerCertificateRevoked WorkerCertificateState = "revoked"
 )
+
+// TakesTasks reports whether a coordinator gives new tasks to a worker whose
+// certificate is in state s.
+func (s WorkerCertificateState) TakesTasks() bool {
+	return s != WorkerCertificateRemoving && s != WorkerCertificateRevoked
+}
 
 // WorkerEnvironment is where a worker runs, as its heartbeat reports.
 type WorkerEnvironment string

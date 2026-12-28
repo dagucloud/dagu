@@ -1,0 +1,12 @@
+[Unit]
+Description=Dagu Desktop service
+
+[Service]
+ExecStart="/usr/lib/dagu-desktop/dagu-desktop" --service
+# A stop ends only the host, which closes the lifeline of Dagu; runs keep
+# running.
+KillMode=process
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

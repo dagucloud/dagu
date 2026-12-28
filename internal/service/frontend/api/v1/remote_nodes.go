@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/remotenode"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/remotenode"
 )
 
 // ListRemoteNodes returns all remote nodes from both config and store sources.
@@ -320,7 +320,16 @@ func testNodeConnection(ctx context.Context, node *remotenode.RemoteNode) api.Te
 		},
 	}
 
-	probeURL := fmt.Sprintf("%s/dags?limit=1", node.APIBaseURL)
+	// Normalize the stored base URL as the request proxy does, so the probe
+	// requests the path that real requests use.
+	baseURL, err := remotenode.ParseAPIBaseURL(node.APIBaseURL)
+	if err != nil {
+		return api.TestRemoteNodeConnectionResponse{
+			Success: false,
+			Error:   ptrOf(fmt.Sprintf("Connection failed: %s", err.Error())),
+		}
+	}
+	probeURL := baseURL.String() + "/dags?limit=1"
 
 	status, err := probeRemoteNode(ctx, client, probeURL, node)
 	if err != nil {

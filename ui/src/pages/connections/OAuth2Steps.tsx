@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import {
   Select,
   SelectContent,
@@ -31,10 +32,12 @@ import { ScopeList } from './ConnectDialog';
 import {
   EndpointProblem,
   canSignIn,
+  canUseDeviceCode,
   endpointProblem,
   fitsOAuth2,
   invalidBoundHosts,
   invalidScopes,
+  parseAuthorizationParams,
   scopesWithComma,
   splitList,
   splitScopes,
@@ -86,21 +89,30 @@ function grantUsable(
   app: OAuthApp,
   providers: ProviderList
 ): boolean {
-  return grant === CreateConnectionRequestGrant.client_credentials
-    ? app.clientSecretConfigured
-    : canSignIn(app, providers.redirects);
+  switch (grant) {
+    case CreateConnectionRequestGrant.client_credentials:
+      return app.clientSecretConfigured;
+    case CreateConnectionRequestGrant.device_code:
+      return canUseDeviceCode(app);
+    default:
+      return canSignIn(app, providers.redirects);
+  }
 }
 
 /**
  * The grant a new connection on app starts with: signing in an account
- * when the app allows it, else the client credentials it was listed for.
+ * through a redirect when the app allows it, else with a device code, else
+ * the client credentials it was listed for.
  */
 export function defaultGrant(
   app: OAuthApp,
   providers: ProviderList
 ): CreateConnectionRequestGrant {
-  return canSignIn(app, providers.redirects)
-    ? CreateConnectionRequestGrant.authorization_code
+  if (canSignIn(app, providers.redirects)) {
+    return CreateConnectionRequestGrant.authorization_code;
+  }
+  return canUseDeviceCode(app)
+    ? CreateConnectionRequestGrant.device_code
     : CreateConnectionRequestGrant.client_credentials;
 }
 
@@ -127,7 +139,7 @@ export function OAuth2AppStep({
   const { ts } = useI18n();
   const isAdmin = useIsAdmin();
   const apps = (listed ?? []).filter((app) =>
-    fitsOAuth2(app, isAdmin, providers.redirects)
+    fitsOAuth2(app, isAdmin, providers.redirects, { deviceCode: true })
   );
   const [registering, setRegistering] = useState(false);
   const mounted = useRef(true);
@@ -258,7 +270,7 @@ const ENDPOINT_FIELDS = [
   {
     key: 'deviceUrl',
     label: 'Device authorization URL',
-    hint: 'Optional.',
+    hint: 'Needed for a public client, which signs in with a code. Optional otherwise.',
   },
 ] as const;
 
@@ -297,6 +309,7 @@ function RegisterOAuth2App({
   const [tokenAuth, setTokenAuth] = useState(
     OAuthTokenAuth.client_secret_basic
   );
+  const [authParams, setAuthParams] = useState('');
   const [registering, setRegistering] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
@@ -312,17 +325,24 @@ function RegisterOAuth2App({
       endpoints[key].trim() === '' ? null : endpointProblem(endpoints[key]),
     ])
   ) as Record<EndpointKey, EndpointProblem | null>;
+  const isPublic = clientType === OAuthClientType.public;
   const redirect = signInRedirect(clientType, providers.redirects);
+  // A public client has no secret.
+  const trimmedSecret = isPublic ? '' : secret.trim();
   // The step lists only apps a connection can use, so the form registers
   // no app it would then hide.
-  const usable =
-    (endpoints.authorizeUrl.trim() !== '' && !!redirect) ||
-    secret.trim() !== '';
+  const usable = isPublic
+    ? endpoints.deviceUrl.trim() !== ''
+    : (endpoints.authorizeUrl.trim() !== '' && !!redirect) ||
+      trimmedSecret !== '';
+  // A public client signs in with a device code, which sends none.
+  const parsedAuthParams = isPublic ? {} : parseAuthorizationParams(authParams);
   const ready =
     appName.trim() !== '' &&
     endpoints.tokenUrl.trim() !== '' &&
     clientId.trim() !== '' &&
     usable &&
+    parsedAuthParams !== null &&
     Object.values(problems).every((problem) => problem === null);
 
   const problemText: Record<EndpointProblem, string> = {
@@ -347,7 +367,6 @@ function RegisterOAuth2App({
     setRegistering(true);
     setError(null);
     const failed = ts('Could not register the app.');
-    const trimmed = secret.trim();
     try {
       const { data, error: apiError } = await client.POST('/oauth-apps', {
         params: { query: { remoteNode: LOCAL_NODE } },
@@ -355,7 +374,7 @@ function RegisterOAuth2App({
           name: appName.trim(),
           provider: CreateOAuthAppRequestProvider.oauth2,
           clientId: clientId.trim(),
-          clientSecret: trimmed || undefined,
+          clientSecret: trimmedSecret || undefined,
           clientType,
           endpoints: Object.fromEntries(
             ENDPOINT_FIELDS.filter(({ key }) => endpoints[key].trim()).map(
@@ -363,12 +382,18 @@ function RegisterOAuth2App({
             )
           ),
           pkce,
-          tokenAuth: trimmed ? tokenAuth : undefined,
+          tokenAuth: trimmedSecret ? tokenAuth : undefined,
+          authorizationParams:
+            parsedAuthParams && Object.keys(parsedAuthParams).length > 0
+              ? parsedAuthParams
+              : undefined,
         },
       });
       if (!mounted.current) return;
       if (apiError || !data) throw new Error(apiError?.message || failed);
-      if (!fitsOAuth2(data, isAdmin, providers.redirects)) {
+      if (
+        !fitsOAuth2(data, isAdmin, providers.redirects, { deviceCode: true })
+      ) {
         throw new Error(
           ts('The app was registered, but this server cannot sign in with it.')
         );
@@ -439,22 +464,24 @@ function RegisterOAuth2App({
           className="h-8"
         />
       </Field>
-      <Field
-        id="oauth2-client-secret"
-        label={ts('Client secret')}
-        hint={ts(
-          'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.'
-        )}
-      >
-        <Input
+      {!isPublic && (
+        <Field
           id="oauth2-client-secret"
-          type="password"
-          value={secret}
-          onChange={(event) => setSecret(event.target.value)}
-          autoComplete="new-password"
-          className="h-8"
-        />
-      </Field>
+          label={ts('Client secret')}
+          hint={ts(
+            'Optional. Leave it empty for a client without a secret, such as a desktop app that uses PKCE. Dagu stores the secret encrypted and never shows it again.'
+          )}
+        >
+          <Input
+            id="oauth2-client-secret"
+            type="password"
+            value={secret}
+            onChange={(event) => setSecret(event.target.value)}
+            autoComplete="new-password"
+            className="h-8"
+          />
+        </Field>
+      )}
       <Field id="oauth2-client-type" label={ts('Client type')}>
         <Select
           value={clientType}
@@ -470,6 +497,9 @@ function RegisterOAuth2App({
             <SelectItem value={OAuthClientType.desktop}>
               {ts('Desktop app')}
             </SelectItem>
+            <SelectItem value={OAuthClientType.public}>
+              {ts('Public client (device code)')}
+            </SelectItem>
           </SelectContent>
         </Select>
       </Field>
@@ -479,7 +509,8 @@ function RegisterOAuth2App({
           value={redirect.redirectUri}
         />
       ) : (
-        !redirect && (
+        !redirect &&
+        !isPublic && (
           <p className="rounded-md bg-warning/10 p-2 text-xs">
             {ts(
               "This server has no public URL, so a web client can't receive the sign-in. Set public_url, or use an app with a desktop client."
@@ -501,7 +532,7 @@ function RegisterOAuth2App({
           </p>
         </div>
       </div>
-      {secret.trim() !== '' && (
+      {trimmedSecret !== '' && (
         <Field
           id="oauth2-token-auth"
           label={ts('How the client sends its secret')}
@@ -524,11 +555,43 @@ function RegisterOAuth2App({
           </Select>
         </Field>
       )}
+      {!isPublic && (
+        <Field
+          id="oauth2-auth-params"
+          label={ts('Authorization parameters')}
+          error={
+            parsedAuthParams === null
+              ? ts('Write one key=value per line, each key once.')
+              : undefined
+          }
+          hint={ts(
+            'Optional. Parameters that the sign-in URL carries, such as access_type=offline. For accounts.google.com, Dagu sends access_type=offline and prompt=consent unless you set them.'
+          )}
+        >
+          <Textarea
+            id="oauth2-auth-params"
+            value={authParams}
+            onChange={(event) => setAuthParams(event.target.value)}
+            placeholder={'access_type=offline\nprompt=consent'}
+            autoComplete="off"
+            rows={3}
+            className="min-h-0 overflow-auto font-mono text-xs"
+            aria-invalid={parsedAuthParams === null}
+            aria-describedby={
+              parsedAuthParams === null ? 'oauth2-auth-params-error' : undefined
+            }
+          />
+        </Field>
+      )}
       {!usable && (
         <p className="text-xs text-muted-foreground">
-          {ts(
-            'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.'
-          )}
+          {isPublic
+            ? ts(
+                'A public client needs a device authorization URL, where an account signs in with a code.'
+              )
+            : ts(
+                'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.'
+              )}
         </p>
       )}
       <div className="flex gap-2">
@@ -562,7 +625,6 @@ function RegisterOAuth2App({
 export function OAuth2ConnectionStep({
   app,
   providers,
-  workspace,
   name,
   nameValid,
   taken,
@@ -572,7 +634,6 @@ export function OAuth2ConnectionStep({
 }: {
   app: OAuthApp;
   providers: ProviderList;
-  workspace: string;
   name: string;
   nameValid: boolean;
   taken: boolean;
@@ -598,6 +659,16 @@ export function OAuth2ConnectionStep({
           ),
     },
     {
+      value: CreateConnectionRequestGrant.device_code,
+      label: ts('Sign in with a code'),
+      description: ts(
+        'Steps act as the account that signs in by entering a code on any device.'
+      ),
+      unusable: canUseDeviceCode(app)
+        ? undefined
+        : ts('The app is not a public client with a device authorization URL.'),
+    },
+    {
       value: CreateConnectionRequestGrant.client_credentials,
       label: ts('Client credentials'),
       description: ts(
@@ -612,7 +683,6 @@ export function OAuth2ConnectionStep({
   return (
     <div className="space-y-3">
       <NameField
-        workspace={workspace}
         name={name}
         nameValid={nameValid}
         taken={taken}
@@ -689,7 +759,7 @@ export function OAuth2ConnectionStep({
           }
         />
       </Field>
-      {/* The client credentials grant needs admin, so a manager signs in. */}
+      {/* Client credentials need admin; a manager signs in as the app allows. */}
       {isAdmin && (
         <fieldset className="space-y-2">
           <legend className="mb-1 font-medium">{ts('Grant')}</legend>

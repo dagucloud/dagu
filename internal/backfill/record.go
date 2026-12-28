@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package backfill
@@ -11,7 +11,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // OnFailure is what a backfill does after a slot fails.
@@ -72,6 +72,10 @@ type Record struct {
 	// Definition is the DAG's YAML pinned at submit; later slots run it
 	// whatever edits follow.
 	Definition []byte `json:"definition"`
+	// SourceFile is the file that Definition was read from, which names the
+	// DAG in the workload identities of its runs. A backfill that an earlier
+	// version recorded has none.
+	SourceFile string `json:"sourceFile,omitempty"`
 	// Labels are the DAG's labels with its definition. They place the
 	// backfill in the DAG's workspace, also once the DAG is gone.
 	Labels    ir.Labels `json:"labels,omitempty"`
@@ -92,7 +96,19 @@ type Record struct {
 	Status Status `json:"status,omitempty"`
 	// EndedAt is set when the backfill has ended.
 	EndedAt time.Time `json:"endedAt,omitzero"`
+	// Dismissal is set once the failure's notice is dismissed, and cleared
+	// when the backfill opens again.
+	Dismissal Dismissal `json:"dismissal,omitzero"`
 }
+
+// Dismissal records who hid a failed backfill's notice and when.
+type Dismissal struct {
+	At time.Time `json:"at"`
+	By string    `json:"by,omitempty"`
+}
+
+// Dismissed reports whether the failure notice was dismissed.
+func (r *Record) Dismissed() bool { return !r.Dismissal.At.IsZero() }
 
 // Status is how a backfill ended.
 type Status string

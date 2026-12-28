@@ -1,0 +1,48 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "enabledManagers": [
+    "custom.regex"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Track Dagu application releases in the Helm chart",
+      "managerFilePatterns": [
+        "/^charts\\/dagu\\/Chart\\.yaml$/"
+      ],
+      "matchStrings": [
+        "appVersion:\\s*[\"']?(?<currentValue>[^\"'\\s]+)[\"']?"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "dagucloud/dagu",
+      "extractVersionTemplate": "^v(?<version>.*)$"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Follow stable Dagu releases and bump the Helm chart patch version with them",
+      "matchPackageNames": [
+        "dagucloud/dagu"
+      ],
+      "matchFileNames": [
+        "charts/dagu/Chart.yaml"
+      ],
+      "allowedVersions": "/^\\d+\\.\\d+\\.\\d+$/",
+      "bumpVersions": [
+        {
+          "name": "Bump Helm chart version",
+          "filePatterns": [
+            "{{packageFileDir}}/Chart.yaml"
+          ],
+          "matchStrings": [
+            "(?:^|\\n)version:\\s*[\"']?(?<version>[^\"'\\s]+)[\"']?(?:$|\\n)"
+          ],
+          "bumpType": "patch"
+        }
+      ]
+    }
+  ]
+}

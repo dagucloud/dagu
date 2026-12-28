@@ -1,23 +1,25 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -322,6 +324,45 @@ func TestEnvResolveShellResolvesStepShellArgsWithInheritedDAGShell(t *testing.T)
 	got, err := env.ResolveShell(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"/bin/sh", "-ec"}, got)
+}
+
+// A sandboxed step that chooses no shell gets /bin/sh, not the default shell
+// of the host that loaded the DAG, also after the DAG is stored and read
+// again, as for a retry. A shell that the DAG chooses applies.
+func TestSandboxShell(t *testing.T) {
+	t.Setenv("SHELL", "/usr/local/bin/zsh")
+	t.Setenv("DAGU_DEFAULT_SHELL", "")
+
+	for _, tc := range []struct {
+		name, base, yaml string
+		want             []string
+	}{
+		{name: "NoShell", yaml: "steps:\n  - run: echo ok\n", want: []string{runtime.SandboxDefaultShell}},
+		{name: "ShellArgs", yaml: "shell_args: [-e]\nsteps:\n  - run: echo ok\n", want: []string{runtime.SandboxDefaultShell, "-e"}},
+		{name: "DAGShell", yaml: "shell: bash -e\nsteps:\n  - run: echo ok\n", want: []string{"bash", "-e"}},
+		{name: "BaseShell", base: "shell: bash -e\n", yaml: "steps:\n  - run: echo ok\n", want: []string{"bash", "-e"}},
+		{name: "DAGShellWithBase", base: "env: [{ A: b }]\n", yaml: "shell: bash -e\nsteps:\n  - run: echo ok\n", want: []string{"bash", "-e"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var opts []spec.LoadOption
+			if tc.base != "" {
+				opts = append(opts, spec.WithBaseConfigContent([]byte(tc.base)))
+			}
+			loaded, err := spec.LoadYAML(context.Background(), []byte(tc.yaml), opts...)
+			require.NoError(t, err)
+			data, err := json.Marshal(loaded)
+			require.NoError(t, err)
+			var stored ir.DAG
+			require.NoError(t, json.Unmarshal(data, &stored))
+
+			for _, dag := range []*ir.DAG{loaded, &stored} {
+				ctx := runtime.NewContext(context.Background(), dag, "run-1", "run.log")
+				got, err := runtime.NewEnv(ctx, dag.Steps[0]).SandboxShell(ctx)
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, got)
+			}
+		})
+	}
 }
 
 func TestEnvResolveShellClearsDAGShellArgsFromYAML(t *testing.T) {
@@ -780,6 +821,43 @@ func TestNewEnvUsesDAGScopeWhenContextHasInheritedEnv(t *testing.T) {
 	assert.Equal(t, cmnvalue.Values{"item": "one"}, env.Foreach)
 }
 
+// The foreach item a step runs in belongs to the step's run. A child run that
+// starts in process has the context of that step, but its steps are not in the
+// item.
+func TestForeachItemStaysInRun(t *testing.T) {
+	t.Parallel()
+
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "parent"}, "parent-run", "")
+	body := runtime.NewEnv(ctx, ir.Step{Name: "body"})
+	body.Foreach = cmnvalue.Values{"item": "one"}
+	body.ForeachItem = `"each"[0]`
+	body.ForeachItemKey = `"each"["0"]`
+	body.ForeachLane = `"each"[1]`
+	body.ForeachParentEntries = []cmnvalue.EnvEntry{{Key: "REGION", Value: "eu", Source: cmnvalue.EnvSourceStepEnv}}
+	ctx = runtime.WithEnv(ctx, body)
+
+	dir := t.TempDir()
+	step := ir.Step{Name: "step", Dir: filepath.Join(dir, "${foreach.item}")}
+
+	inBody := runtime.NewEnv(ctx, step)
+	assert.Equal(t, body.Foreach, inBody.Foreach)
+	assert.Equal(t, body.ForeachItem, inBody.ForeachItem)
+	assert.Equal(t, body.ForeachItemKey, inBody.ForeachItemKey)
+	assert.Equal(t, body.ForeachLane, inBody.ForeachLane)
+	region, _ := inBody.Scope.Get("REGION")
+	assert.Equal(t, "eu", region)
+	assert.Equal(t, filepath.Join(dir, "one"), inBody.WorkingDir)
+
+	inChild := runtime.NewEnv(runtime.NewContext(ctx, &ir.DAG{Name: "child"}, "child-run", ""), step)
+	assert.Empty(t, inChild.Foreach)
+	assert.Empty(t, inChild.ForeachItem)
+	assert.Empty(t, inChild.ForeachItemKey)
+	assert.Empty(t, inChild.ForeachLane)
+	_, ok := inChild.Scope.Get("REGION")
+	assert.False(t, ok)
+	assert.NotEqual(t, inBody.WorkingDir, inChild.WorkingDir)
+}
+
 func TestNewEnvForStep_WorkingDirectory_DAGEnvExpansion(t *testing.T) {
 	t.Parallel()
 
@@ -1093,4 +1171,128 @@ func TestMailConfigReadsEverySecret(t *testing.T) {
 	account, err := env.MailAccount(ctx, "bot@example.com")
 	require.NoError(t, err)
 	assert.Equal(t, "smtp-value", account.Password)
+}
+
+func TestInferredSkillToolsAreScopedToHostHarnessStep(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{
+		WorkingDir: t.TempDir(),
+		Env:        []string{"PATH=/image/bin", "USER_VAR=user"},
+		Tools: &ir.ToolConfig{Packages: []ir.ToolPackage{{
+			Package: "nodejs/node", InferredForHarnessSkills: true,
+		}}},
+	}
+	ctx := runtime.NewContext(t.Context(), dag, "run", "run.log",
+		runtime.WithToolEnvs("PATH=/worker/bin", "DAGU_TOOLS_MANIFEST=/worker/manifest.json"))
+	skills := ir.Step{
+		Name: "local",
+		ExecutorConfig: ir.ExecutorConfig{
+			Type: "harness",
+			Config: map[string]any{"skills": []map[string]any{
+				{"source": "owner/repo", "name": "implement"},
+			}},
+		},
+	}
+	local := runtime.NewEnv(ctx, skills)
+	require.Equal(t, "/worker/bin"+string(os.PathListSeparator)+"/image/bin", local.UserEnvsMap()["PATH"])
+	require.Equal(t, "/worker/manifest.json", local.UserEnvsMap()["DAGU_TOOLS_MANIFEST"])
+
+	for _, step := range []ir.Step{
+		{Name: "other-harness", ExecutorConfig: ir.ExecutorConfig{Type: "harness"}, Container: &ir.Container{}},
+		{Name: "docker", ExecutorConfig: ir.ExecutorConfig{Type: "docker"}},
+		{Name: "ssh", ExecutorConfig: ir.ExecutorConfig{Type: "ssh"}},
+		{Name: "command", ExecutorConfig: ir.ExecutorConfig{Type: "command"}},
+	} {
+		env := runtime.NewEnv(ctx, step)
+		require.Equal(t, "/image/bin", env.UserEnvsMap()["PATH"], step.Name)
+		require.NotContains(t, env.UserEnvsMap(), "DAGU_TOOLS_MANIFEST", step.Name)
+		require.Equal(t, "user", env.UserEnvsMap()["USER_VAR"], step.Name)
+	}
+}
+
+func TestInferredSkillToolsPreserveSecretPath(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{
+		WorkingDir: t.TempDir(),
+		Env:        []string{"PATH=/dag/bin"},
+		Tools: &ir.ToolConfig{Packages: []ir.ToolPackage{{
+			Package: "nodejs/node", InferredForHarnessSkills: true,
+		}}},
+	}
+	ctx := runtime.NewContext(t.Context(), dag, "run", "run.log",
+		runtime.WithToolEnvs("PATH=/worker/bin"+string(os.PathListSeparator)+"/base/bin", "DAGU_TOOLS_MANIFEST=/worker/manifest.json"),
+		runtime.WithSecrets([]string{"PATH=/secret/bin", "inferred_skill_original_path=existing-secret", "inferred_skill_original_path_=another-secret"}))
+	step := ir.Step{ExecutorConfig: ir.ExecutorConfig{
+		Type: "harness",
+		Config: map[string]any{"skills": []map[string]any{
+			{"source": "owner/repo", "name": "implement"},
+		}},
+	}}
+	env := runtime.NewEnv(ctx, step)
+	combined := "/worker/bin" + string(os.PathListSeparator) + "/secret/bin"
+	require.Equal(t, combined, env.UserEnvsMap()["PATH"])
+	require.Equal(t, combined, env.Scope.AllSecrets()["PATH"])
+	require.Equal(t, "existing-secret", env.Scope.AllSecrets()["inferred_skill_original_path"])
+	require.Equal(t, "another-secret", env.Scope.AllSecrets()["inferred_skill_original_path_"])
+	require.Equal(t, "/secret/bin", env.Scope.AllSecrets()["inferred_skill_original_path__"])
+	other := runtime.NewEnv(ctx, ir.Step{})
+	require.Equal(t, "/secret/bin", other.UserEnvsMap()["PATH"])
+}
+
+func TestInferredSkillToolsUseEffectiveWindowsPath(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS != "windows" {
+		t.Skip("Windows environment keys are case-insensitive")
+	}
+	base := cmnvalue.NewEnvScope(nil, false).WithEntry("PATH", "C:\\base", cmnvalue.EnvSourceOS)
+	scope := base.WithEntry("Path", "C:\\project\\bin", cmnvalue.EnvSourceSecret)
+	ctx := runtime.WithDAGContext(t.Context(), runctx.Context{
+		DAG:      &ir.DAG{WorkingDir: t.TempDir()},
+		EnvScope: scope,
+		HarnessSkillToolEnvs: map[string]string{
+			"PATH": "C:\\worker\\bin;C:\\base",
+		},
+	})
+	step := ir.Step{ExecutorConfig: ir.ExecutorConfig{
+		Type: "harness",
+		Config: map[string]any{"skills": []map[string]any{
+			{"source": "owner/repo", "name": "implement"},
+		}},
+	}}
+	env := runtime.NewEnv(ctx, step)
+	require.Equal(t, "C:\\worker\\bin;C:\\project\\bin", env.UserEnvsMap()["PATH"])
+	require.Equal(t, "C:\\worker\\bin;C:\\project\\bin", env.Scope.AllSecrets()["PATH"])
+	require.Equal(t, "C:\\project\\bin", env.Scope.AllSecrets()["inferred_skill_original_path"])
+}
+
+func TestMixedSkillToolsAreScopedToHostHarnessStep(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{
+		WorkingDir: t.TempDir(),
+		Tools: &ir.ToolConfig{Packages: []ir.ToolPackage{
+			{Package: "jqlang/jq"},
+			{Package: "nodejs/node", InferredForHarnessSkills: true},
+		}},
+	}
+	explicitPath := "/explicit/bin" + string(os.PathListSeparator) + "/ambient"
+	ctx := runtime.NewContext(t.Context(), dag, "run", "run.log",
+		runtime.WithToolEnvs("PATH="+explicitPath, tools.EnvManifest+"=/explicit/manifest.json",
+			tools.HarnessSkillEnvPrefix+"PATH=/combined/bin"+string(os.PathListSeparator)+"/ambient",
+			tools.HarnessSkillEnvPrefix+tools.EnvManifest+"=/combined/manifest.json"))
+	step := ir.Step{ExecutorConfig: ir.ExecutorConfig{
+		Type: "harness",
+		Config: map[string]any{"skills": []map[string]any{
+			{"source": "owner/repo", "name": "implement"},
+		}},
+	}}
+	local := runtime.NewEnv(ctx, step)
+	require.Equal(t, "/combined/bin"+string(os.PathListSeparator)+explicitPath, local.UserEnvsMap()["PATH"])
+	require.Equal(t, "/combined/manifest.json", local.UserEnvsMap()[tools.EnvManifest])
+	other := runtime.NewEnv(ctx, ir.Step{})
+	require.Equal(t, explicitPath, other.UserEnvsMap()["PATH"])
+	require.Equal(t, "/explicit/manifest.json", other.UserEnvsMap()[tools.EnvManifest])
+	for _, env := range []runtime.Env{local, other} {
+		require.NotContains(t, env.UserEnvsMap(), tools.HarnessSkillEnvPrefix+"PATH")
+		require.NotContains(t, env.UserEnvsMap(), tools.HarnessSkillEnvPrefix+tools.EnvManifest)
+	}
 }

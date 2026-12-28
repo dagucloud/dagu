@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -114,11 +114,7 @@ const definition = { service: false };
 function chip() {
   return (
     <div data-testid="ww-bar">
-      <RunChip
-        fileName="demo"
-        dag={definition.service ? serviceDag : dag}
-        workspaceName={null}
-      />
+      <RunChip fileName="demo" dag={definition.service ? serviceDag : dag} />
     </div>
   );
 }

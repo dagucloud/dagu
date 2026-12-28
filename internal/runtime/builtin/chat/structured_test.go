@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package chat
@@ -11,10 +11,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agenttools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -87,6 +87,26 @@ func TestValidateStep(t *testing.T) {
 				{Kind: ir.ToolEntryDAG, Name: "respond", DAG: "respond"},
 			}},
 			wantErr: "field 'llm.dags[1]': the tool name \"respond\" is reserved",
+		},
+		{
+			name: "LoadSkillTool",
+			llm: &ir.LLMConfig{
+				ToolEntries: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "load_skill", DAG: "load_skill"}},
+				Skills:      []ir.SkillEntry{{Name: "tone", Description: "d"}},
+			},
+			wantErr: "reserved for the tool that loads a skill",
+		},
+		{
+			name: "ReadSkillFileTool",
+			llm: &ir.LLMConfig{
+				ToolEntries: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "read_skill_file", DAG: "read_skill_file"}},
+				Skills:      []ir.SkillEntry{{Name: "tone", Description: "d"}},
+			},
+			wantErr: "field 'llm.dags[0]': the tool name \"read_skill_file\" is reserved for the tool that reads a file of a skill",
+		},
+		{
+			name: "LoadSkillToolWithoutSkill",
+			llm:  &ir.LLMConfig{ToolEntries: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "load_skill", DAG: "load_skill"}}},
 		},
 	}
 	for _, tt := range tests {
@@ -197,7 +217,12 @@ type structuredRun struct {
 
 func newStructuredRun(t *testing.T, step ir.Step, providers map[string]*scriptedProvider) *structuredRun {
 	t.Helper()
-	ctx := chatRuntimeContext(t, nil)
+	return newStructuredRunIn(t, chatRuntimeContext(t, nil), step, providers)
+}
+
+// newStructuredRunIn is newStructuredRun with the executor built in ctx.
+func newStructuredRunIn(t *testing.T, ctx context.Context, step ir.Step, providers map[string]*scriptedProvider) *structuredRun {
+	t.Helper()
 	exec, err := newChatExecutor(ctx, step)
 	require.NoError(t, err)
 	run := &structuredRun{executor: exec.(*Executor)}

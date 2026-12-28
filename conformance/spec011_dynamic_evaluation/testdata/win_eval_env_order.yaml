@@ -6,7 +6,7 @@ params:
     default: prod
   - name: combined
     type: string
-    eval: $(Write-Output '${SPEC011_DYNAMIC_VALUE}-${params.environment}')
+    eval: $(Write-Output "$env:SPEC011_DYNAMIC_VALUE-${params.environment}")
 steps:
   - name: write
     run: echo(${params.combined}>windows-env-order.txt

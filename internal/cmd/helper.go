@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -7,21 +7,20 @@ import (
 	"context"
 	"fmt"
 	"os/user"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/rundates"
-	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/rundates"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtimeenv"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // parseTriggerTypeParam parses and validates the trigger-type flag from the command context.
@@ -230,19 +229,19 @@ func boundStartSchedules(ctx *Context, dag *ir.DAG) []ir.Schedule {
 	return schedules
 }
 
-// restoreRunDAG restores a DAG of the addressed project from a previous run's
+// restoreRunDAG restores a DAG of the addressed namespace from a previous run's
 // status and YAML, as restoreDAGFromStatus does, with SMTP from the
-// project's base config.
+// namespace's base config.
 func (c *Context) restoreRunDAG(dag *ir.DAG, status *ir.DAGRunStatus) (*ir.DAG, error) {
-	return restoreDAGFromStatus(c.Context, dag, status, c.Persistence.DAGRunRepository, c.projectBaseConfigOptions())
+	return restoreDAGFromStatus(c.Context, dag, status, c.namespaceBaseConfigOptions())
 }
 
 // restoreDAGFromStatus restores a DAG from a previous run's status and YAML.
 // It restores params from the status, loads dotenv, and rebuilds fields excluded
 // from JSON serialization (env, params JSON, registryAuths, etc.). SMTP is
 // refreshed from the base config that baseOpts apply.
-func restoreDAGFromStatus(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, repository *persis.DAGRunRepository, baseOpts []spec.LoadOption) (*ir.DAG, error) {
-	dag, err := refreshRunBaseSMTP(ctx, dag, status, repository, baseOpts)
+func restoreDAGFromStatus(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, baseOpts []spec.LoadOption) (*ir.DAG, error) {
+	dag, err := spec.RefreshBaseSMTP(dag, baseOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +249,7 @@ func restoreDAGFromStatus(ctx context.Context, dag *ir.DAG, status *ir.DAGRunSta
 	dag.Params = runtimeParams
 	resolvedEnv, err := runtimeenv.Resolve(ctx, dag)
 	dag.Env = resolvedEnv.Env
-	dag.RuntimeResolved = true
+	dag.RuntimeResolved = resolvedEnv.Complete
 	for _, warning := range resolvedEnv.Warnings {
 		logger.Warn(ctx, warning)
 	}
@@ -271,34 +270,11 @@ func restoreDAGFromStatus(ctx context.Context, dag *ir.DAG, status *ir.DAGRunSta
 	return restored, nil
 }
 
-func refreshRunBaseSMTP(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, repository *persis.DAGRunRepository, opts []spec.LoadOption) (*ir.DAG, error) {
-	if dag.BaseConfigWorkspace == nil && repository != nil && !status.Parent.Zero() {
-		attempt, err := findRetryAttempt(ctx, repository, status.Parent, status.Root)
-		if err != nil {
-			return nil, err
-		}
-		parent, err := attempt.ReadDAG(ctx)
-		if err != nil {
-			return nil, err
-		}
-		parentStatus, err := attempt.ReadStatus(ctx)
-		if err != nil {
-			return nil, err
-		}
-		// Legacy child snapshots may omit the workspace inherited from their file.
-		parentCopy := *parent
-		parentCopy.LocalDAGs = map[string]*ir.DAG{dag.Name: dag}
-		parent, err = refreshRunBaseSMTP(ctx, &parentCopy, parentStatus, repository, opts)
-		if err != nil {
-			return nil, err
-		}
-		return parent.LocalDAGs[dag.Name], nil
-	}
-	return spec.RefreshBaseSMTP(dag, opts...)
-}
-
+// applyPersistedRunWorkingDir makes dag run in the directory that the run of
+// status recorded. For a DAG with file dependencies, that is the run's copy of
+// the files, so dag keeps its own directory, from which a retry copies them.
 func applyPersistedRunWorkingDir(dag *ir.DAG, status *ir.DAGRunStatus) {
-	if dag == nil || status == nil || status.WorkingDir == "" {
+	if dag == nil || status == nil || status.WorkingDir == "" || executor.HasDAGFileDependencies(dag) {
 		return
 	}
 	dag.WorkingDir = status.WorkingDir
@@ -316,25 +292,29 @@ func extractDAGName(ctx *Context, name string) (string, error) {
 	if spec.IsTestFile(name) {
 		return "", fmt.Errorf("%s: %w", name, spec.ErrTestFile)
 	}
-
-	absolutePath, err := filepath.Abs(name)
-	if err != nil {
-		return "", fmt.Errorf("failed to resolve DAG file path %s: %w", name, err)
-	}
-
-	dagRepository, err := ctx.dagRepository(dagRepositoryConfig{
-		SearchPaths: []string{filepath.Dir(absolutePath)},
-	})
-	if err != nil {
-		return "", fmt.Errorf("failed to initialize DAG store: %w", err)
-	}
-
-	dag, err := dagRepository.GetMetadata(ctx, absolutePath)
+	dag, err := ctx.loadDAGArg(name, spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
 	if err != nil {
 		return "", fmt.Errorf("failed to read DAG metadata from file %s: %w", name, err)
 	}
-
 	return dag.Name, nil
+}
+
+// loadDAGArg loads the DAG that arg names, by DAG name or by the path of its
+// file, with the addressed namespace's load options and then opts. Every
+// command given a DAG loads it so, so each finds the file that dagu start
+// runs and gives it the name its runs are stored under.
+func (c *Context) loadDAGArg(arg string, opts ...spec.LoadOption) (*ir.DAG, error) {
+	target, err := c.dagTarget(arg)
+	if err != nil {
+		return nil, err
+	}
+	dag, err := spec.Load(c, target, append(c.namespaceLoadOptions(), opts...)...)
+	if err != nil {
+		if missing := c.dagNotFound(target); missing != nil {
+			return nil, missing
+		}
+	}
+	return dag, err
 }
 
 // localOSSubject returns the local OS account running the command as an actor

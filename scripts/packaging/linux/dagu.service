@@ -1,0 +1,25 @@
+# Runs the Dagu server of the dagu package. Upgrades replace this file, so
+# change settings with `systemctl edit dagu` instead.
+[Unit]
+Description=Dagu Workflow Engine
+Documentation=https://docs.dagu.sh
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dagu
+Group=dagu
+ExecStart=/usr/bin/dagu start-all
+WorkingDirectory=/var/lib/dagu
+Environment=DAGU_HOME=/var/lib/dagu
+# Optional, so the service starts even when the file was deleted.
+EnvironmentFile=-/etc/dagu/dagu.env
+Restart=always
+RestartSec=10
+# Stop only Dagu itself, so runs in progress keep going across restarts and
+# package upgrades.
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

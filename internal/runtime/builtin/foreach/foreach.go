@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package foreach
@@ -12,23 +12,25 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	cmnconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/browser"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/modelusage"
 )
 
 var (
@@ -71,7 +73,8 @@ type itemResult struct {
 	Error   string            `json:"error,omitempty"`
 	// err is the body run's error behind Error, so the step's error keeps
 	// what kind of failure it was.
-	err error
+	err       error
+	unsettled bool
 }
 
 type aggregateOutput struct {
@@ -132,8 +135,8 @@ func (e *foreachExecutor) Run(ctx context.Context) error {
 	e.statusDetails = foreachStatusDetails(items, results, e.step.Foreach.Key != "")
 	e.outcome = summarize(results, dispatchErr)
 	if err := e.writeAggregate(results); err != nil {
-		if errors.Is(e.outcome.err, untrusted.ErrRunAborted) {
-			// The run still stops.
+		if executor.IsUnsettled(e.outcome.err) {
+			// An unsettled step is not retried.
 			err = errors.Join(e.outcome.err, err)
 		}
 		e.outcome.err = err
@@ -145,12 +148,12 @@ func (e *foreachExecutor) Run(ctx context.Context) error {
 // summarize decides what a run reports. A run every item body failed, or
 // one cut short, is an error; a run some item bodies failed is not, since
 // the work of the others is done and published, and DetermineNodeStatus
-// reports it as partially succeeded. A body that stopped its run (Spec 103)
-// stops the run of the step too.
+// reports it as partially succeeded.
 func summarize(results []itemResult, dispatchErr error) runOutcome {
 	outcome := runOutcome{total: len(results)}
 	var first string
-	var read, runAborted error
+	var read error
+	var unsettled bool
 	for _, result := range results {
 		// An item a cancellation kept from starting neither succeeded nor
 		// failed; the cancellation itself decides the outcome.
@@ -161,8 +164,8 @@ func summarize(results []itemResult, dispatchErr error) runOutcome {
 		if found, ok := errors.AsType[*cmnvalue.MaskedReadError](result.err); ok && read == nil {
 			read = found
 		}
-		if runAborted == nil && errors.Is(result.err, untrusted.ErrRunAborted) {
-			runAborted = fmt.Errorf("item %q: %w", result.Key, result.err)
+		if result.unsettled || executor.IsUnsettled(result.err) {
+			unsettled = true
 		}
 		if first == "" {
 			first = result.Error
@@ -172,33 +175,48 @@ func summarize(results []itemResult, dispatchErr error) runOutcome {
 		}
 	}
 	switch {
-	case runAborted != nil:
-		// The stop of the other items is not a cancellation of the step.
-		outcome.err = runAborted
 	case dispatchErr != nil:
 		// A cancelled run is aborted; a run that hit its deadline failed.
 		outcome.cancelled = errors.Is(dispatchErr, context.Canceled)
 		outcome.err = dispatchErr
+		if unsettled {
+			outcome.err = errors.Join(dispatchErr, errUnsettledBody)
+		}
 	case outcome.total > 0 && outcome.failed == outcome.total:
 		outcome.err = &bodiesError{
-			msg:  fmt.Sprintf("all %d item bodies failed; first error: %s", outcome.total, first),
-			read: read,
+			msg:       fmt.Sprintf("all %d item bodies failed; first error: %s", outcome.total, first),
+			read:      read,
+			unsettled: unsettled,
 		}
 	}
 	return outcome
 }
 
-// bodiesError reports that every item body failed. It wraps a masked read
-// in any body, which fails the step the same way on every attempt, but no
-// other body error: a body's timeout or cancellation is not the step's.
+// errUnsettledBody marks a foreach failure whose item body failed unsettled,
+// without leaking any body timeout or cancellation into the step's error.
+var errUnsettledBody = executor.Unsettled(errors.New("foreach item body failed unsettled"))
+
+// bodiesError reports that every item body failed. It wraps a masked read or
+// unsettled failure in any body, which must not be retried automatically,
+// but no other body error: a body's timeout or cancellation is not the step's.
 type bodiesError struct {
-	msg  string
-	read error
+	msg       string
+	read      error
+	unsettled bool
 }
 
 func (e *bodiesError) Error() string { return e.msg }
 
-func (e *bodiesError) Unwrap() error { return e.read }
+func (e *bodiesError) Unwrap() []error {
+	var errs []error
+	if e.read != nil {
+		errs = append(errs, e.read)
+	}
+	if e.unsettled {
+		errs = append(errs, errUnsettledBody)
+	}
+	return errs
+}
 
 // DetermineNodeStatus implements NodeStatusDeterminer: a run some item
 // bodies failed is partially succeeded, so the steps after the loop run
@@ -307,8 +325,8 @@ func resolveItems(ctx context.Context, cfg *ir.ForeachConfig) ([]any, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to resolve foreach.items: %w", err)
 		}
-		var items []any
-		if err := json.Unmarshal([]byte(resolved), &items); err != nil {
+		items, err := cmnvalue.DecodeJSONArray([]byte(resolved))
+		if err != nil {
 			return nil, fmt.Errorf("foreach.items string must resolve to a JSON array: %w", err)
 		}
 		return items, nil
@@ -330,8 +348,8 @@ func normalizeJSONItems(items []any) ([]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("foreach.items must contain JSON-compatible values: %w", err)
 	}
-	var normalized []any
-	if err := json.Unmarshal(data, &normalized); err != nil {
+	normalized, err := cmnvalue.DecodeJSONArray(data)
+	if err != nil {
 		return nil, fmt.Errorf("foreach.items must contain JSON-compatible values: %w", err)
 	}
 	return normalized, nil
@@ -355,29 +373,44 @@ func (e *foreachExecutor) runItems(ctx context.Context, items []expandedItem) ([
 		maxConcurrent = ir.DefaultMaxConcurrent
 	}
 
-	ctx, stop := context.WithCancel(ctx)
-	defer stop()
+	if keepsBrowserPerLane(e.step.Foreach.Steps) {
+		if limit := laneBrowserLimit(ctx); limit > 0 {
+			if limit < maxConcurrent {
+				_, _ = fmt.Fprintf(e.stderr, "running %d items at a time instead of %d, since browser.max_open limits the open browsers\n", limit, maxConcurrent)
+				maxConcurrent = limit
+			}
+			// The loops within the body divide what the limit leaves a lane.
+			ctx = context.WithValue(ctx, laneBrowserLimitKey{}, limit/min(maxConcurrent, len(items)))
+		}
+		defer func() {
+			if err := browser.CloseLanes(ctx, lanePrefix(ctx, e.step.Name)); err != nil {
+				_, _ = fmt.Fprintf(e.stderr, "warning: close the lanes' browsers: %s\n", err)
+			}
+		}()
+	}
+
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, maxConcurrent)
+	// lanes holds the lanes no item runs in.
+	lanes := make(chan int, maxConcurrent)
+	for lane := range min(maxConcurrent, len(items)) {
+		lanes <- lane
+	}
 	var dispatchErr error
 dispatch:
 	for _, item := range items {
+		var lane int
 		select {
 		case <-ctx.Done():
 			dispatchErr = ctx.Err()
 			break dispatch
-		case sem <- struct{}{}:
+		case lane = <-lanes:
 		}
 
 		wg.Add(1)
 		go func(item expandedItem) {
 			defer wg.Done()
-			defer func() { <-sem }()
-			results[item.index] = e.runItem(ctx, item)
-			if errors.Is(results[item.index].err, untrusted.ErrRunAborted) {
-				// The body stopped its run, so no other item body runs.
-				stop()
-			}
+			defer func() { lanes <- lane }()
+			results[item.index] = e.runItem(contextWithLane(ctx, e.step.Name, lane), item)
 		}(item)
 	}
 	wg.Wait()
@@ -387,6 +420,43 @@ dispatch:
 		dispatchErr = ctx.Err()
 	}
 	return results, dispatchErr
+}
+
+// contextWithLane returns ctx for the items the foreach step named stepName
+// runs in lane, within the lane ctx already runs in.
+func contextWithLane(ctx context.Context, stepName string, lane int) context.Context {
+	env := runtime.GetEnv(ctx)
+	env.ForeachLane = fmt.Sprintf("%s%d]", lanePrefix(ctx, stepName), lane+1)
+	return runtime.WithEnv(ctx, env)
+}
+
+// lanePrefix is what the names of the lanes of the foreach step named
+// stepName start with, and those of no other step.
+func lanePrefix(ctx context.Context, stepName string) string {
+	return fmt.Sprintf("%s%q[", runtime.GetEnv(ctx).ForeachLane, stepName)
+}
+
+type laneBrowserLimitKey struct{}
+
+// laneBrowserLimit is how many browsers the lanes of a foreach step may keep
+// open together, or 0 when nothing limits them.
+func laneBrowserLimit(ctx context.Context) int {
+	if limit, ok := ctx.Value(laneBrowserLimitKey{}).(int); ok {
+		return limit
+	}
+	return cmnconfig.GetConfig(ctx).Browser.MaxOpen
+}
+
+// keepsBrowserPerLane reports whether one of steps, those of a nested
+// foreach included, keeps a browser open for each lane.
+func keepsBrowserPerLane(steps []ir.Step) bool {
+	return slices.ContainsFunc(steps, func(step ir.Step) bool {
+		if step.Foreach != nil {
+			return keepsBrowserPerLane(step.Foreach.Steps)
+		}
+		settings, _ := step.ExecutorConfig.Config["browser"].(map[string]any)
+		return settings["share_scope"] == ir.BrowserShareScopeLane
+	})
 }
 
 func (e *foreachExecutor) runItem(ctx context.Context, item expandedItem) itemResult {
@@ -448,7 +518,14 @@ func (e *foreachExecutor) itemResult(ctx context.Context, plan *runtime.Plan, it
 		if runErr != nil {
 			message = runErr.Error()
 		}
-		return itemResult{Index: item.index, Key: item.key, Status: ir.NodeFailed.String(), Error: message, err: runErr}
+		return itemResult{
+			Index:     item.index,
+			Key:       item.key,
+			Status:    ir.NodeFailed.String(),
+			Error:     message,
+			err:       runErr,
+			unsettled: executor.IsUnsettled(runErr) || planHasUnsettledFailure(plan),
+		}
 	}
 
 	outputs, err := e.collectOutputs(ctx, plan)
@@ -461,6 +538,20 @@ func (e *foreachExecutor) itemResult(ctx context.Context, plan *runtime.Plan, it
 		Status:  ir.NodeSucceeded.String(),
 		Outputs: outputs,
 	}
+}
+
+func planHasUnsettledFailure(plan *runtime.Plan) bool {
+	if plan == nil {
+		return false
+	}
+	for _, node := range plan.Nodes() {
+		state := node.State()
+		if (state.Status == ir.NodeFailed || state.Status == ir.NodeAborted) &&
+			(state.Unsettled || executor.IsUnsettled(state.Error)) {
+			return true
+		}
+	}
+	return false
 }
 
 // recordedItemStatus is the status an item's record keeps. The aggregate
@@ -548,6 +639,7 @@ func contextWithItemScope(ctx context.Context, stepName, alias string, index int
 	// name keeps one step's item apart from another's whose name holds
 	// brackets.
 	env.ForeachItem += fmt.Sprintf("%q[%d]", stepName, index)
+	env.ForeachItemKey += fmt.Sprintf("%q[%q]", stepName, key)
 	return runtime.WithEnv(ctx, env), nil
 }
 

@@ -1,0 +1,14 @@
+working_dir: .
+steps:
+  - id: prepare
+    run: echo prepared
+  - id: review
+    depends: [prepare]
+    action: agent.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: quiet
+      dags:
+        - name: tool

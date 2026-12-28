@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package testutil
@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 // CollectionFactory returns two handles to the same isolated collection.
@@ -71,6 +71,25 @@ func RunCollectionContract(t *testing.T, factory CollectionFactory) {
 
 		require.NoError(t, col.Delete(ctx, rec.ID))
 		require.NoError(t, col.Create(ctx, &duplicate))
+	})
+
+	// A write guard runs at the write itself: a writer whose lease lapsed
+	// after it took the record writes nothing, by Create or by
+	// CompareAndSwap.
+	t.Run("write_guard", func(t *testing.T) {
+		col, _ := factory(t)
+		lapsed := errors.New("lease lapsed")
+		guarded := persis.WithWriteGuard(ctx, func() error { return lapsed })
+		rec := newRecord("guarded", `{"v":1}`, now)
+		assert.ErrorIs(t, col.Create(guarded, rec), lapsed)
+		_, err := col.Get(ctx, rec.ID)
+		assert.ErrorIs(t, err, persis.ErrNotFound)
+
+		require.NoError(t, col.Create(persis.WithWriteGuard(ctx, func() error { return nil }), rec))
+		assert.ErrorIs(t, col.CompareAndSwap(guarded, rec.ID, rec.Data, []byte(`{"v":2}`)), lapsed)
+		got, err := col.Get(ctx, rec.ID)
+		require.NoError(t, err)
+		assert.Equal(t, rec.Data, got.Data)
 	})
 
 	t.Run("conditional_mutations", func(t *testing.T) {

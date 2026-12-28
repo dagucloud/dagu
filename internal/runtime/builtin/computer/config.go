@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package computer
@@ -13,13 +13,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/desktop"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/llm/computeruse"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/desktop"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/llm/computeruse"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -64,6 +64,10 @@ const (
 const (
 	confirmationFail  = "fail"
 	confirmationAllow = "allow"
+	// screenWhenAway takes the screen once nobody has used the desktop
+	// for idle, and screenAsk only once a person lets the step.
+	screenWhenAway = "when_away"
+	screenAsk      = "ask"
 )
 
 const (
@@ -109,6 +113,9 @@ type config struct {
 	MaxActions     int      `json:"max_actions,omitempty"`
 	OnConfirmation string   `json:"on_confirmation,omitempty"`
 	Idle           string   `json:"idle,omitempty"`
+	// Screen is how the step comes to take the pointer, the keyboard, and
+	// the window in front: when_away, the default, or ask.
+	Screen string `json:"screen,omitempty"`
 	// FindWithin is how long a replayed action waits for its element, or a
 	// replayed turn for its screen, before it is a miss.
 	FindWithin string `json:"find_within,omitempty"`
@@ -803,7 +810,7 @@ func pinnedBySystem(value func() *jsonschema.Schema) *jsonschema.Schema {
 	return &jsonschema.Schema{
 		Type:                 "object",
 		AdditionalProperties: agentstep.NoExtraProperties(),
-		Properties:           map[string]*jsonschema.Schema{systemWindows: value(), systemMacOS: value()},
+		Properties:           map[string]*jsonschema.Schema{systemWindows: value(), systemMacOS: value(), systemLinux: value()},
 	}
 }
 
@@ -1053,6 +1060,7 @@ var configSchema = &jsonschema.Schema{
 		"cache":           {Type: "boolean"},
 		"max_actions":     positiveInteger(),
 		"on_confirmation": {Type: "string", Enum: []any{confirmationFail, confirmationAllow}},
+		"screen":          {Type: "string", Enum: []any{screenWhenAway, screenAsk}},
 		"idle":            agentstep.StringSchema(),
 		"find_within":     agentstep.StringSchema(),
 		"input":           inputSchema(),

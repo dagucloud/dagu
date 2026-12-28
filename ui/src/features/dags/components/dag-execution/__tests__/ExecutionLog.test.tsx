@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -8,8 +8,9 @@ import { ActivityLine } from '../ActivityLine';
 import StepLog from '../StepLog';
 import ExecutionLog from '../ExecutionLog';
 import LogPageSizeSelect from '../LogPageSizeSelect';
-import { downloadFromUrl, downloadFromForm } from '@/lib/download';
+import { downloadFile } from '@/lib/download';
 import { NodeStatus, Status, Stream } from '@/api/v1/schema';
+import type { DAGRunLogsSSEResponse } from '@/hooks/useDAGRunLogsSSE';
 import type { StepLogSSEResponse } from '@/hooks/useStepLogSSE';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 
@@ -29,6 +30,8 @@ const logs = vi.hoisted(() => ({
   head: undefined as { content: string } | undefined,
   sse: null as StepLogSSEResponse | null,
   connected: false,
+  runSSE: null as DAGRunLogsSSEResponse | null,
+  runRenders: 0,
   queries: [] as Array<{
     tail?: number;
     head?: number;
@@ -41,19 +44,24 @@ vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ apiURL: '/api/v1' }),
 }));
 vi.mock('@/lib/download', () => ({
-  downloadFromUrl: vi.fn(),
-  downloadFromForm: vi.fn(),
+  downloadFile: vi.fn(),
   downloadBlob: vi.fn(),
 }));
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'edge',
 }));
 vi.mock('@/hooks/useDAGRunLogsSSE', () => ({
-  useDAGRunLogsSSE: () => ({
-    data: null,
-    isConnected: false,
-    shouldUseFallback: true,
-  }),
+  useDAGRunLogsSSE: () => {
+    logs.runRenders += 1;
+    // Fail the test if it loops, instead of hanging.
+    if (logs.runRenders > 100)
+      throw new Error('ExecutionLog renders in a loop');
+    return {
+      data: logs.runSSE,
+      isConnected: logs.runSSE !== null,
+      shouldUseFallback: logs.runSSE === null,
+    };
+  },
 }));
 vi.mock('@/hooks/api', () => ({
   useQuery: (
@@ -91,8 +99,7 @@ vi.mock('@/hooks/useStepLogSSE', () => ({
 }));
 
 beforeEach(() => {
-  vi.mocked(downloadFromUrl).mockReset().mockResolvedValue(undefined);
-  vi.mocked(downloadFromForm).mockReset();
+  vi.mocked(downloadFile).mockReset().mockResolvedValue('started');
   showToast.mockReset();
   logs.data = {
     content: 'first output',
@@ -104,6 +111,8 @@ beforeEach(() => {
   logs.head = undefined;
   logs.sse = null;
   logs.connected = false;
+  logs.runSSE = null;
+  logs.runRenders = 0;
   logs.queries = [];
   logs.paths = [];
 });
@@ -240,8 +249,8 @@ describe('StepLog', () => {
     expect(screen.getByText('first output')).toBeVisible();
 
     fireEvent.click(screen.getByTitle('Download full log'));
-    await vi.waitFor(() => expect(downloadFromUrl).toHaveBeenCalled());
-    const [url, filename] = vi.mocked(downloadFromUrl).mock.calls[0]!;
+    await vi.waitFor(() => expect(downloadFile).toHaveBeenCalled());
+    const [url, filename] = vi.mocked(downloadFile).mock.calls[0]!;
     expect(url).toContain(
       '/api/v1/dag-runs/example/run/steps/each/foreach/2.inner.0/steps/body/log/download'
     );
@@ -347,14 +356,8 @@ describe('StepLog', () => {
   it('shows line counts for the selected stream', () => {
     logs.connected = true;
     logs.sse = {
-      stdoutContent: 'streamed output',
+      stdoutContent: '',
       stderrContent: 'error output',
-      lineCount: 1000,
-      totalLines: 2000,
-      hasMore: true,
-    };
-    logs.data = {
-      content: 'error output',
       lineCount: 1,
       totalLines: 1,
       hasMore: false,
@@ -371,7 +374,30 @@ describe('StepLog', () => {
         wrapper: UserPreferencesProvider,
       }
     );
+    expect(screen.getByText('error output')).toBeVisible();
     expect(screen.getByText('Showing 1 of 1 lines')).toBeVisible();
+  });
+
+  it('keeps a total one past the shown lines when more are available', () => {
+    logs.data = {
+      content: 'one\ntwo',
+      lineCount: 2,
+      totalLines: 3,
+      hasMore: true,
+    };
+    render(
+      <StepLog
+        dagName="example"
+        dagRunId="run"
+        stepName="build"
+        node={{ status: NodeStatus.Running } as never}
+        stream={Stream.stderr}
+      />,
+      {
+        wrapper: UserPreferencesProvider,
+      }
+    );
+    expect(screen.getByText(/^Showing 2 of 3 lines/)).toBeVisible();
   });
 
   it('retains streamed output while reconnecting and accepts fresh REST output', () => {
@@ -508,6 +534,26 @@ describe('ExecutionLog line count', () => {
     expect(count.closest('.sr-only')).toBeInTheDocument();
     // A live run changes the count often: it is no live region.
     expect(count.closest('[role="status"]')).toBeNull();
+  });
+
+  // With more lines behind the page, a total one past the shown lines is
+  // real, not a trailing-newline artifact.
+  it('keeps a total one past the shown lines when more are available', () => {
+    logs.data = {
+      content: 'one\ntwo',
+      totalLines: 3,
+      lineCount: 2,
+      hasMore: true,
+    };
+    render(
+      <ExecutionLog
+        name="example"
+        dagRunId="run"
+        dagRun={{ name: 'example', dagRunId: 'run' } as never}
+      />,
+      { wrapper: UserPreferencesProvider }
+    );
+    expect(screen.getByText('3 lines')).toBeInTheDocument();
   });
 });
 
@@ -725,6 +771,39 @@ describe('ExecutionLog follow', () => {
   });
 });
 
+describe('ExecutionLog live stream', () => {
+  // This used to re-render forever, which stopped the step log from opening
+  // when you clicked a step during a run.
+  it('does not re-render forever', () => {
+    logs.runSSE = {
+      schedulerLog: {
+        content: 'streamed line',
+        lineCount: 1,
+        totalLines: 1,
+        hasMore: false,
+      },
+      stepLogs: [],
+    };
+    render(
+      <ExecutionLog
+        name="example"
+        dagRunId="run"
+        dagRun={
+          {
+            name: 'example',
+            dagRunId: 'run',
+            status: Status.Running,
+          } as never
+        }
+      />,
+      { wrapper: UserPreferencesProvider }
+    );
+
+    expect(screen.getByText('streamed line')).toBeInTheDocument();
+    expect(logs.runRenders).toBeLessThan(10);
+  });
+});
+
 describe('ExecutionLog ZIP download', () => {
   it.each([
     {
@@ -743,22 +822,44 @@ describe('ExecutionLog ZIP download', () => {
     },
   ])(
     'downloads the selected $label from its remote node',
-    ({ dagRun, path }) => {
+    async ({ dagRun, path }) => {
       render(<ExecutionLog name="example" dagRunId="run" dagRun={dagRun} />, {
         wrapper: UserPreferencesProvider,
       });
       fireEvent.click(
         screen.getByRole('button', { name: 'Download step logs (ZIP)' })
       );
-      expect(downloadFromForm).toHaveBeenCalledWith(
-        `${window.location.origin}/api/v1${path}?remoteNode=edge`
+      expect(downloadFile).toHaveBeenCalledWith(
+        `${window.location.origin}/api/v1${path}?remoteNode=edge`,
+        'example-run-steps.zip',
+        'form'
       );
-      expect(showToast).toHaveBeenCalledWith(
-        'Download requested. Check your browser downloads.',
-        { variant: 'info' }
+      await vi.waitFor(() =>
+        expect(showToast).toHaveBeenCalledWith(
+          'Download requested. Check your browser downloads.',
+          { variant: 'info' }
+        )
       );
     }
   );
+
+  // Dagu Desktop asked where to save the file, so no toast points to the
+  // browser's downloads.
+  it('says nothing more once Dagu Desktop saved the file', async () => {
+    vi.mocked(downloadFile).mockResolvedValue('saved');
+    render(<ExecutionLog name="example" dagRunId="run" />, {
+      wrapper: UserPreferencesProvider,
+    });
+    const button = screen.getByRole('button', {
+      name: 'Download step logs (ZIP)',
+    });
+
+    fireEvent.click(button);
+
+    await vi.waitFor(() => expect(button).toBeEnabled());
+    expect(downloadFile).toHaveBeenCalledTimes(1);
+    expect(showToast).not.toHaveBeenCalled();
+  });
 });
 
 describe('log pagination controls', () => {
@@ -1021,31 +1122,55 @@ describe('log pagination controls', () => {
   });
 });
 
+describe('log download failure', () => {
+  it.each([
+    ['run', <ExecutionLog key="run" name="example" dagRunId="run" />],
+    [
+      'step',
+      <StepLog key="step" dagName="example" dagRunId="run" stepName="a" />,
+    ],
+  ])('says why the %s log was not downloaded', async (_, viewer) => {
+    vi.mocked(downloadFile).mockRejectedValue(
+      new Error('Download failed: Forbidden')
+    );
+    render(viewer, { wrapper: UserPreferencesProvider });
+
+    fireEvent.click(screen.getByTitle('Download full log'));
+
+    await vi.waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith('Download failed: Forbidden', {
+        variant: 'error',
+      })
+    );
+  });
+});
+
 describe('ExecutionLog download feedback', () => {
   it.each([false, true])(
-    'releases the button after submitting (failure: %s)',
-    (fail) => {
+    'releases the button after the download (failure: %s)',
+    async (fail) => {
       render(<ExecutionLog name="example" dagRunId="run" />, {
         wrapper: UserPreferencesProvider,
       });
       const button = screen.getByRole('button', {
         name: 'Download step logs (ZIP)',
       });
-      vi.mocked(downloadFromForm).mockImplementation(() => {
+      vi.mocked(downloadFile).mockImplementation(async () => {
         expect(button).toBeDisabled();
         if (fail) {
           throw new Error('Cannot submit');
         }
+        return 'started';
       });
       fireEvent.click(button);
-      expect(button).toBeEnabled();
+      await vi.waitFor(() => expect(button).toBeEnabled());
       if (fail) {
         expect(showToast).toHaveBeenCalledWith('Cannot submit', {
           variant: 'error',
         });
       }
       fireEvent.click(button);
-      expect(downloadFromForm).toHaveBeenCalledTimes(2);
+      expect(downloadFile).toHaveBeenCalledTimes(2);
     }
   );
 });

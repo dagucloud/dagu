@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime_test
@@ -12,13 +12,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	procctrl "github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	procctrl "github.com/dagucloud/dagu/v3/internal/proc"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 )
 
 // freshProcesses answers that its entries, newest first, are every DAG's
@@ -28,6 +28,9 @@ import (
 type freshProcesses []procctrl.ProcEntry
 
 func (freshProcesses) ListAlive(context.Context, string) ([]ir.DAGRunRef, error) { return nil, nil }
+func (freshProcesses) ListAllAlive(context.Context) (map[string][]ir.DAGRunRef, error) {
+	return nil, nil
+}
 func (p freshProcesses) IsRunAlive(_ context.Context, _ string, run ir.DAGRunRef) (bool, error) {
 	return slices.ContainsFunc(p, func(entry procctrl.ProcEntry) bool {
 		return entry.Meta.DAGRunID == run.ID
@@ -142,10 +145,23 @@ func TestLatestStatusSkipsARunningBackfillRun(t *testing.T) {
 	}
 }
 
+// A DAG that sets disabled: true gets no new run.
+func TestCheckNewRunRefusesADisabledDAG(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dag, err := spec.LoadYAML(ctx, []byte("name: off\ndisabled: true\nsteps:\n  - run: echo hi\n"))
+	require.NoError(t, err)
+	repo := testutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{})
+
+	mgr := runtime.NewManager(repo, freshProcesses{}, &config.Config{})
+	require.ErrorIs(t, mgr.CheckNewRun(ctx, dag, "new-run"), ir.ErrDAGDisabled)
+}
+
 // A service DAG has one active run at a time, a backfill run included: a
 // new run is refused while a backfill run runs, though that run is not the
 // DAG's latest run.
-func TestCheckServiceRunCountsARunningBackfillRun(t *testing.T) {
+func TestCheckNewRunCountsARunningBackfillRun(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -157,5 +173,5 @@ func TestCheckServiceRunCountsARunningBackfillRun(t *testing.T) {
 	running := writeBackfillTestRun(t, repo, dag, "backfill-run", ir.Running, "bf123456", now)
 
 	mgr := runtime.NewManager(repo, freshProcesses{running}, &config.Config{})
-	require.ErrorIs(t, mgr.CheckServiceRun(ctx, dag, "new-run"), runtime.ErrServiceRunActive)
+	require.ErrorIs(t, mgr.CheckNewRun(ctx, dag, "new-run"), runtime.ErrServiceRunActive)
 }

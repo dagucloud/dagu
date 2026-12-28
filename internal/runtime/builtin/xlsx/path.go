@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package xlsx
@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
 )
 
 // resolvePath resolves a with.path the way the file actions do: absolute
@@ -20,7 +20,7 @@ func resolvePath(workDir, raw string) (string, error) {
 		return "", fmt.Errorf("%w: path must not be empty", errConfig)
 	}
 	if filepath.IsAbs(raw) || strings.HasPrefix(raw, "~") {
-		return fileutil.ResolvePath(raw)
+		return cmnvalue.ResolvePath(raw)
 	}
 	if strings.TrimSpace(workDir) == "" {
 		var err error

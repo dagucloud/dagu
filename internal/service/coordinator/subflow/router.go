@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package subflow
@@ -8,9 +8,9 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 var errNoMatchingRunner = errors.New("no child workflow runner matched request")
@@ -125,10 +125,10 @@ func (r *Router) Cleanup(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// runProject returns the project of the run that ctx carries, or "".
-func runProject(ctx context.Context) string {
+// runNamespace returns the namespace of the run that ctx carries, or "".
+func runNamespace(ctx context.Context) string {
 	if rCtx, ok := runctx.LookupContext(ctx); ok {
-		return rCtx.Project
+		return rCtx.Namespace
 	}
 	return ""
 }

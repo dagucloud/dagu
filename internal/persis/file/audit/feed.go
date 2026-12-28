@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package audit
@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 )
 
 const (
@@ -401,7 +401,7 @@ func parseEntry(line []byte) (*audit.Entry, bool) {
 		return nil, false
 	}
 	var entry audit.Entry
-	if json.Unmarshal(line, &entry) != nil || entry.ID == "" || entry.Timestamp.IsZero() {
+	if decodeEntry(line, &entry) != nil || entry.ID == "" || entry.Timestamp.IsZero() {
 		return nil, false
 	}
 	return &entry, true

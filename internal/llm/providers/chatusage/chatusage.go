@@ -1,11 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package chatusage reads the usage objects of OpenAI's chat completions and
 // Responses APIs, and of the APIs compatible with them.
 package chatusage
 
-import "github.com/dagucloud/dagu/v2/internal/llm"
+import "github.com/dagucloud/dagu/v3/internal/llm"
 
 // Usage is the usage object of a chat completion or of a stream's final
 // chunk. A provider reports the details it supports and leaves out the rest.
@@ -68,6 +68,7 @@ func (u Responses) LLM() llm.Usage {
 	}
 	if u.InputTokensDetails != nil {
 		usage.CachedPromptTokens = u.InputTokensDetails.CachedTokens
+		usage.CacheWritePromptTokens = u.InputTokensDetails.CacheWriteTokens
 	}
 	if u.OutputTokensDetails != nil {
 		usage.ReasoningTokens = u.OutputTokensDetails.ReasoningTokens

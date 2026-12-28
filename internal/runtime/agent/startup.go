@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agent
@@ -10,9 +10,10 @@ import (
 	"runtime/debug"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
-	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v3/internal/runtimeenv"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 )
 
 type startupResolution struct {
@@ -20,6 +21,7 @@ type startupResolution struct {
 	envErr            error
 	secrets           []string
 	credentials       map[string]string
+	deferredSecrets   []secretref.Ref
 	secretErr         error
 	binding           *nodeBinding
 	nodeErr           error
@@ -46,6 +48,9 @@ func (a *Agent) resolveStartup(ctx context.Context) (startupResolution, error) {
 		secretStore:             a.secretStore,
 		secretReferenceResolver: a.secretReferenceResolver,
 		connectionChecker:       a.connectionChecker,
+		identitySource:          a.identitySource,
+		attemptID:               a.attemptID,
+		dagRunMgr:               a.dagRunMgr,
 		boundNode:               a.boundNode,
 		workerID:                a.workerID,
 		nodeSelector:            a.nodeSelector,
@@ -68,6 +73,12 @@ func (a *Agent) resolveStartup(ctx context.Context) (startupResolution, error) {
 		if ctx.Err() != nil {
 			return
 		}
+		result.profileName = snapshot.profileName
+		// Identities are checked first: a profile may hold secrets, and a
+		// secret may be read with a checked identity.
+		if result.connectionErr = snapshot.admitIdentities(ctx); result.connectionErr != nil || ctx.Err() != nil {
+			return
+		}
 		result.profileValues, result.profileErr = snapshot.resolveProfile(ctx)
 		result.profileName = snapshot.profileName
 		result.profileResolvedAt = snapshot.profileResolvedAt
@@ -83,7 +94,7 @@ func (a *Agent) resolveStartup(ctx context.Context) (startupResolution, error) {
 		if result.connectionErr != nil || ctx.Err() != nil {
 			return
 		}
-		result.secrets, result.secretErr = snapshot.resolveSecrets(ctx, result.profileValues)
+		result.secrets, result.deferredSecrets, result.secretErr = snapshot.resolveSecrets(ctx, result.profileValues)
 		if result.secretErr != nil || ctx.Err() != nil {
 			return
 		}

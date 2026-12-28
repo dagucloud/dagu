@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package backfill
@@ -7,13 +7,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 // runIDSlotLayout writes a slot into a run ID.
@@ -42,6 +45,18 @@ type Target struct {
 	Schedule SlotSchedule
 }
 
+// DAGState is what has become of a backfill's DAG since it was submitted.
+type DAGState int
+
+const (
+	// DAGPresent is a DAG whose file still defines it.
+	DAGPresent DAGState = iota
+	// DAGDisabled is a DAG whose file still defines it, with disabled: true.
+	DAGDisabled
+	// DAGGone is a DAG whose file was deleted or defines another DAG.
+	DAGGone
+)
+
 // Dispatcher queues the runs of open backfills, oldest slot first.
 type Dispatcher struct {
 	Store   Store
@@ -54,10 +69,9 @@ type Dispatcher struct {
 	// Enqueue queues the run of a slot. It returns an error wrapping
 	// dagrun.ErrDAGRunAlreadyExists when the run is already queued.
 	Enqueue func(ctx context.Context, record *Record, target Target, slot RecordSlot, runID string) error
-	// DAGExists reports whether a backfill's DAG still has its definition.
-	// A backfill whose DAG was renamed or deleted is cancelled. Nil assumes
-	// it has.
-	DAGExists func(ctx context.Context, record *Record) (bool, error)
+	// ReadDAGState reports what has become of a backfill's DAG. A backfill
+	// whose DAG is gone or disabled is cancelled. Nil assumes it is present.
+	ReadDAGState func(ctx context.Context, record *Record) (DAGState, error)
 	// RetryWindow is how long after a run's creation the scheduler retries
 	// it under its DAG's retry policy. Zero retries no run.
 	RetryWindow time.Duration
@@ -71,18 +85,83 @@ type Dispatcher struct {
 	// failed backfills, and summaryChecks when it next checks each.
 	summariesCheckedAt time.Time
 	summaryChecks      map[string]summaryCheck
+
+	// openDAGs holds the DAGs that had an open backfill when a tick last read
+	// the backfills. HasOpen reads it from other goroutines.
+	openMu   sync.Mutex
+	openDAGs map[string]struct{}
+	// seen holds the backfills that a tick has read, so a tick of some DAGs
+	// still advances a backfill submitted since.
+	seen map[string]struct{}
+}
+
+// HasOpen reports whether a DAG had an open backfill when a tick last read
+// the backfills. A backfill queues its first run in a tick, so every DAG with
+// a backfill run in progress is reported.
+func (d *Dispatcher) HasOpen(dagName string) bool {
+	d.openMu.Lock()
+	defer d.openMu.Unlock()
+	_, ok := d.openDAGs[dagName]
+	return ok
+}
+
+// OpenDAGs returns, sorted, the DAGs that had an open backfill when a tick
+// last read the backfills.
+func (d *Dispatcher) OpenDAGs() []string {
+	d.openMu.Lock()
+	defer d.openMu.Unlock()
+	return slices.Sorted(maps.Keys(d.openDAGs))
 }
 
 // Tick advances every open backfill: it queues the next slots while fewer
 // runs than the backfill's concurrency are active, and ends the backfill
 // once every slot has settled.
 func (d *Dispatcher) Tick(ctx context.Context) error {
+	return d.tick(ctx, nil)
+}
+
+// TickDAGs advances the open backfills of the named DAGs, as Tick does, and
+// any backfill no tick has read before, so a backfill submitted since the
+// last Tick does not wait for the next one. It leaves the summaries of
+// failed backfills to Tick.
+func (d *Dispatcher) TickDAGs(ctx context.Context, dagNames []string) error {
+	if len(dagNames) == 0 {
+		return nil
+	}
+	only := make(map[string]struct{}, len(dagNames))
+	for _, name := range dagNames {
+		only[name] = struct{}{}
+	}
+	return d.tick(ctx, only)
+}
+
+// tick advances the open backfills of the DAGs in only and those no tick has
+// read before, or every open backfill when only is nil.
+func (d *Dispatcher) tick(ctx context.Context, only map[string]struct{}) error {
 	records, err := d.Store.Open(ctx)
 	if err != nil {
 		return err
 	}
+	open := make(map[string]struct{}, len(records))
+	seen := make(map[string]struct{}, len(records))
+	for _, record := range records {
+		open[record.DAGName] = struct{}{}
+		seen[record.ID] = struct{}{}
+	}
+	d.openMu.Lock()
+	d.openDAGs = open
+	d.openMu.Unlock()
+	previous := d.seen
+	d.seen = seen
 	var errs []error
 	for _, record := range records {
+		if only != nil {
+			_, named := only[record.DAGName]
+			_, read := previous[record.ID]
+			if !named && read {
+				continue
+			}
+		}
 		ended, err := d.advanceLocked(ctx, record.ID, record.DAGName)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("backfill %s: %w", record.ID, err))
@@ -91,8 +170,10 @@ func (d *Dispatcher) Tick(ctx context.Context) error {
 			d.Ended(ctx, ended)
 		}
 	}
-	if err := d.clearResolved(ctx); err != nil {
-		errs = append(errs, err)
+	if only == nil {
+		if err := d.clearResolved(ctx); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -214,12 +295,12 @@ func (d *Dispatcher) advance(ctx context.Context, record *Record) error {
 		return err
 	}
 
-	if d.DAGExists != nil && len(pending) > 0 {
-		exists, err := d.DAGExists(ctx, record)
+	if d.ReadDAGState != nil && len(pending) > 0 {
+		state, err := d.ReadDAGState(ctx, record)
 		if err != nil {
 			return err
 		}
-		if !exists {
+		if state != DAGPresent {
 			return d.cancelRemaining(ctx, record, pending)
 		}
 	}
@@ -317,7 +398,7 @@ const retryStartGrace = time.Minute
 // run: it has retries left, and the scheduler still scans it. The DAG's
 // retry policy applies to a backfill run before the backfill counts it.
 func awaitsAutoRetry(status *ir.DAGRunStatus, now time.Time, window time.Duration) bool {
-	if window <= 0 || status.Status != ir.Failed || status.AutoRetryCount >= status.AutoRetryLimit {
+	if window <= 0 || !status.AwaitsAutoRetry() {
 		return false
 	}
 	return status.CreatedAt > 0 && now.Sub(time.UnixMilli(status.CreatedAt)) < window

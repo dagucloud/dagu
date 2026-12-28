@@ -1,0 +1,8 @@
+llm:
+  provider: local
+  model: test-model
+  chat: true
+steps:
+  - action: chat.completion
+    with:
+      prompt: Propose a plan.

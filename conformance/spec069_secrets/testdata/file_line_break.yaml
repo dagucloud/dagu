@@ -1,0 +1,6 @@
+secrets:
+  - name: MY_SECRET
+    provider: file
+    key: file_line_break.txt
+steps:
+  - command: printf 'value is %s.\n' "$(printf %s "$MY_SECRET")"

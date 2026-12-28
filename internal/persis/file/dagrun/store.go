@@ -1,23 +1,26 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagrun
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/runpath"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 var _ persis.DAGRunStore = (*Store)(nil)
@@ -244,7 +247,7 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 	isSubDAG := rootRef.ID != dagRun.ID || rootRef.Name != dagRun.Name
 
 	root := store.dataRoot(rootRef.Name)
-	lockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	lockCtx, cancel := context.WithTimeout(ctx, lockTimeout)
 	defer cancel()
 
 	if err := root.Lock(lockCtx); err != nil {
@@ -291,13 +294,40 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 		return status, false, nil
 	}
 
-	if err := attempt.Open(ctx); err != nil {
-		return nil, false, fmt.Errorf("open attempt: %w", err)
+	// Keep the encoded status from before Mutate, so a Mutate that changes
+	// nothing can be told apart from one that does.
+	unchanged, err := json.Marshal(status)
+	if err != nil {
+		return nil, false, fmt.Errorf("encode status: %w", err)
 	}
-	defer func() { _ = attempt.Close(ctx) }()
-
-	if err := req.Mutate(status); err != nil {
-		return nil, false, err
+	var left []dagrun.Command
+	readLeft := func() {
+		if left, err = attempt.ControlLog().Commands(); err != nil {
+			logger.Warn(ctx, "Failed to read commands of a parked dag-run", tag.RunID(dagRun.ID), tag.Error(err))
+		}
+	}
+	if req.Answer != nil && dagrun.StopEndsParked(status) {
+		readLeft()
+	}
+	answered := len(left) > 0 && req.Answer(status, left)
+	if !answered {
+		if err := req.Mutate(status); err != nil {
+			return nil, false, err
+		}
+		if req.Answer != nil && req.ExpectedStatus == ir.Running && status.Status != ir.Running {
+			// The run ends without its owner, as when its worker died.
+			readLeft()
+			req.Answer(status, left)
+		}
+	}
+	mutated, err := json.Marshal(status)
+	if err != nil {
+		return nil, false, fmt.Errorf("encode status: %w", err)
+	}
+	if bytes.Equal(unchanged, mutated) {
+		// The stored status already is the requested one: report the swap,
+		// but leave the file as it was.
+		return status, true, nil
 	}
 	// Mutate may wait on side effects, such as a queue publication, and nothing
 	// renews the lock meanwhile. Past the stale threshold a contender can take
@@ -306,10 +336,21 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 	if err := root.Heartbeat(ctx); err != nil {
 		return nil, false, fmt.Errorf("lock for dag-run %s was lost before the status write: %w", dagRun.ID, err)
 	}
+
+	// Open only once there is a status to write: Close compacts the file, and
+	// a swap that writes nothing must leave it as it was.
+	if err := attempt.Open(ctx); err != nil {
+		return nil, false, fmt.Errorf("open attempt: %w", err)
+	}
+	defer func() { _ = attempt.Close(ctx) }()
+
 	if err := attempt.Write(ctx, *status); err != nil {
 		return nil, false, err
 	}
-	return status, true, nil
+	if err := attempt.ControlLog().Remove(left); err != nil {
+		logger.Warn(ctx, "Failed to remove answered commands of a dag-run", tag.RunID(dagRun.ID), tag.Error(err))
+	}
+	return status, !answered, nil
 }
 
 func formatUnixToRFC3339(unix int64) string {
@@ -317,6 +358,27 @@ func formatUnixToRFC3339(unix int64) string {
 		return ""
 	}
 	return time.Unix(unix, 0).UTC().Format(time.RFC3339)
+}
+
+// rootCreationLockDirName is the directory of the lock of the creation of
+// the new root runs of a DAG, beside its dag-runs directory.
+const rootCreationLockDirName = ".root-creation.lock"
+
+// LockRootCreation takes the lock that serializes, across processes, the
+// creation of the new root runs of the DAG called dagName, and returns the
+// function that releases it. It is taken before any other lock of a store.
+func (store *Store) LockRootCreation(ctx context.Context, dagName string) (func() error, error) {
+	dir := filepath.Join(store.baseDir, existingDAGDirName(store.baseDir, dagName), rootCreationLockDirName)
+	lock := dirlock.New(dir, &dirlock.LockOptions{
+		StaleThreshold: LockStaleThreshold,
+		RetryInterval:  lockRetryInterval,
+	})
+	lockCtx, cancel := context.WithTimeout(ctx, lockTimeout)
+	defer cancel()
+	if err := lock.Lock(lockCtx); err != nil {
+		return nil, fmt.Errorf("failed to acquire root creation lock for DAG %s: %w", dagName, err)
+	}
+	return lock.Unlock, nil
 }
 
 // CreateAttempt creates an attempt within a root or child DAG run.
@@ -328,7 +390,7 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 	dataRoot := store.dataRoot(req.DAG.Name)
 	ts := persis.NewUTC(req.Timestamp)
 
-	lockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	lockCtx, cancel := context.WithTimeout(ctx, lockTimeout)
 	defer cancel()
 
 	if err := dataRoot.Lock(lockCtx); err != nil {
@@ -379,7 +441,7 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 
 func (store *Store) newChildAttempt(ctx context.Context, req persis.DAGRunCreateAttemptRequest) (dagrun.Attempt, error) {
 	dataRoot := store.dataRoot(req.RootDAGRun.Name)
-	lockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	lockCtx, cancel := context.WithTimeout(ctx, lockTimeout)
 	defer cancel()
 	if err := dataRoot.Lock(lockCtx); err != nil {
 		return nil, fmt.Errorf("failed to acquire lock for sub dag-run %s: %w", req.DAGRunID, err)
@@ -471,9 +533,16 @@ func (store *Store) LatestAttempt(ctx context.Context, query persis.DAGRunLatest
 		return attempt, nil
 	}
 
+	runs, err := root.Latest(ctx, latestAttemptLookback)
+	if err != nil {
+		return nil, err
+	}
+	if len(runs) == 0 {
+		return nil, dagrun.ErrDAGRunIDNotFound
+	}
 	// A run without a visible attempt, such as one whose creation was cut
 	// short, does not hide the runs before it.
-	for _, run := range root.Latest(ctx, latestAttemptLookback) {
+	for _, run := range runs {
 		attempt, err := run.LatestAttempt(ctx, store.cache)
 		if errors.Is(err, dagrun.ErrNoStatusData) {
 			continue
@@ -516,6 +585,17 @@ func (store *Store) FindAttempt(ctx context.Context, ref ir.DAGRunRef) (dagrun.A
 	}
 
 	return run.LatestAttempt(ctx, store.cache)
+}
+
+// ListAttempts returns the visible attempts of a DAG run, newest first,
+// including attempts that hold no status yet.
+func (store *Store) ListAttempts(ctx context.Context, ref ir.DAGRunRef) ([]dagrun.Attempt, error) {
+	root := store.dataRoot(ref.Name)
+	run, err := root.FindByDAGRunID(ctx, ref.ID)
+	if err != nil {
+		return nil, err
+	}
+	return run.listAttempts(ctx, store.cache)
 }
 
 // FindSubAttempt finds a sub dag-run by its ID.
@@ -618,10 +698,7 @@ func (store *Store) listRoot(_ context.Context, include string) ([]DataRoot, err
 		if include != "" && dir != include {
 			continue
 		}
-		if fileutil.IsDir(filepath.Join(store.baseDir, dir)) {
-			root := store.dataRoot(dir)
-			roots = append(roots, root)
-		}
+		roots = append(roots, store.dataRoot(dir))
 	}
 
 	return roots, nil

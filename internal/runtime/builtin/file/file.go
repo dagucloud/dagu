@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file
@@ -21,11 +21,12 @@ import (
 	"time"
 
 	"github.com/bmatcuk/doublestar/v4"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 const (
@@ -490,7 +491,13 @@ func (e *executorImpl) listEntries(root string) ([]pathInfo, error) {
 	}
 
 	if e.cfg.Recursive {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+		// WalkDir does not descend into a root that is a symbolic link.
+		resolved, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return nil, err
+		}
+		root = resolved
+		err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
@@ -740,7 +747,7 @@ func resolveFilePath(workDir, raw string) (string, error) {
 		return "", fmt.Errorf("%w: path must not be empty", errConfig)
 	}
 	if filepath.IsAbs(raw) || strings.HasPrefix(raw, "~") {
-		resolved, err := fileutil.ResolvePath(raw)
+		resolved, err := cmnvalue.ResolvePath(raw)
 		if err != nil {
 			return "", err
 		}

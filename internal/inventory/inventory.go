@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package inventory holds node inventories: named lists of SSH hosts with
@@ -13,14 +13,14 @@ import (
 	"io"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // Inventory is a named list of SSH nodes and the defaults they share.
 type Inventory struct {
 	// ID is set by Dagu when the inventory is created and never changes.
 	ID string `json:"id,omitempty"`
-	// Name is the display name, unique in a project without regard to case.
+	// Name is the display name, unique in a namespace without regard to case.
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	// Defaults fill the connection fields a node leaves unset, and add labels.
@@ -117,11 +117,14 @@ func DecodeNode(data []byte) (Node, error) {
 }
 
 // DecodeList reads a JSON array of inventories, as an export holds. An unknown
-// field is an error.
+// field is an error, and so is any value but an array.
 func DecodeList(data []byte) ([]Inventory, error) {
 	var list []Inventory
 	if err := decodeStrict(data, &list); err != nil {
 		return nil, err
+	}
+	if list == nil {
+		return nil, errors.New("invalid inventory JSON: expected an array")
 	}
 	return list, nil
 }

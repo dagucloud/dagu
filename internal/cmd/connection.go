@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -24,44 +24,36 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
 )
 
 // connectionTimeLayout prints the times that connections report.
 const connectionTimeLayout = "2006-01-02 15:04 MST"
 
-var (
-	connectionWorkspaceFlag = commandLineFlag{
-		name:  "workspace",
-		usage: "Workspace that owns the connection (default: global, the connections of DAGs without a workspace label)",
-	}
-	connectionYesFlag = commandLineFlag{
-		name:      "yes",
-		shorthand: "y",
-		usage:     "Remove without asking",
-		isBool:    true,
-	}
-)
+var connectionYesFlag = commandLineFlag{
+	name:      "yes",
+	shorthand: "y",
+	usage:     "Remove without asking",
+	isBool:    true,
+}
 
-// Connection returns the command group for connections (Spec 107 §CLI). It
-// stays hidden while connections are experimental.
+// Connection returns the command group for connections (Spec 107 §CLI).
 func Connection() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:     "connection",
 		Aliases: []string{"connections"},
-		Hidden:  true,
 		Short:   "Add, list, test, reconnect, and remove connections",
 		Long: `Work with connections: named OAuth sign-ins, such as a Google Workspace
-account, that a workspace's DAGs name from steps such as mcp.call.
+account, that a namespace's DAGs name from steps such as mcp.call, model
+connections, which hold a model provider's API key, and identity connections,
+which hold the settings of a target that trusts the server's workload identity.
 
 Every subcommand calls the server's REST API. With a remote context it
 acts on that server; with the local context it calls the server that this
 host's configuration describes, which must be running. No command prints
-a client secret, refresh token, or access token.`,
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
+a client secret, API key, refresh token, or access token.`,
 	})
 
 	cmd.AddCommand(connectionProvidersCommand())
@@ -71,6 +63,7 @@ a client secret, refresh token, or access token.`,
 	cmd.AddCommand(connectionShowCommand())
 	cmd.AddCommand(connectionTestCommand())
 	cmd.AddCommand(connectionReconnectCommand())
+	cmd.AddCommand(connectionRotateCommand())
 	cmd.AddCommand(connectionRemoveCommand())
 	cmd.AddCommand(connectionToolsCommand())
 	cmd.AddCommand(connectionCallCommand())
@@ -79,11 +72,12 @@ a client secret, refresh token, or access token.`,
 }
 
 // connectionCLI is what a connection subcommand works with: the API of the
-// context's server, the workspace it acts in, and the terminal.
+// context's server, the owner of the connections it acts on, and the
+// terminal.
 type connectionCLI struct {
-	client    *remoteClient
-	workspace string
-	term      *connectionTerm
+	client *remoteClient
+	owner  connectionOwner
+	term   *connectionTerm
 	// localServer is the API base URL of this host's server when the local
 	// context is selected, or empty for a remote context.
 	localServer string
@@ -125,10 +119,10 @@ func connectionCommand(cmd *cobra.Command, flags []commandLineFlag, run func(ctx
 }
 
 func newConnectionCLI(ctx *Context) (*connectionCLI, error) {
-	c := &connectionCLI{term: stdConnectionTerm(), sessionLifetime: sessionLifetime}
-	if flag := ctx.Command.Flags().Lookup(connectionWorkspaceFlag.name); flag != nil {
-		c.workspace = strings.TrimSpace(flag.Value.String())
-	}
+	// A namespace owns connections, and a local command acts in the namespace
+	// that --namespace, $DAGU_NAMESPACE, or the current directory addresses. A
+	// remote context names none, so its server's default namespace serves.
+	c := &connectionCLI{term: stdConnectionTerm(), sessionLifetime: sessionLifetime, owner: connectionOwner{namespace: ctx.namespace.Name}}
 	if ctx.IsRemote() {
 		c.client, c.remoteContext = ctx.Remote, ctx.ContextName
 		return c, nil
@@ -307,25 +301,34 @@ func (c *connectionCLI) explain(err error) error {
 	}
 	// 'dagu context add' asks for the API key, so it stays off the command
 	// line.
-	const addContext = "Add a context for it with 'dagu context add <name> --server <url>', which asks for its API key, and select it with --context"
+	const addContext = "Add a context for it with 'dagu context add <name> --server %s', which asks for its API key, and select it with --context"
 	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
-		return fmt.Errorf("%w\nThe certificate of the server at %s does not verify for that address. %s, with the URL of the host the certificate names", err, c.localServer, addContext)
+		return fmt.Errorf("%w\nThe certificate of the server at %s does not verify for that address. "+addContext+", with the URL of the host the certificate names", err, c.localServer, "<url>")
 	}
 	if opErr, ok := errors.AsType[*net.OpError](err); ok && opErr.Op == "dial" {
 		return fmt.Errorf("%w\nNo Dagu server answers at %s. Start it with 'dagu start-all' or 'dagu server', or select a remote context with --context", err, c.localServer)
 	}
 	if rerr, ok := errors.AsType[*remoteError](err); ok && rerr.StatusCode == http.StatusUnauthorized {
-		return fmt.Errorf("%w\nThe server at %s needs an API key. %s", err, c.localServer, addContext)
+		return fmt.Errorf("%w\nThe server needs an API key. "+addContext, err, c.localServer)
 	}
 	return err
 }
 
 // command returns the dagu connection command that runs sub on the
-// connection named name in this CLI's workspace, on this CLI's server.
+// connection named name of this CLI's owner, on this CLI's server.
 func (c *connectionCLI) command(sub, name string) string {
-	s := "dagu connection " + sub + " " + name
-	if c.workspace != "" {
-		s += " --workspace " + c.workspace
+	return "dagu connection " + sub + " " + name + c.ownerFlags()
+}
+
+// ownerFlags returns the flags, each after a space, that name this CLI's owner
+// and server to another command.
+func (c *connectionCLI) ownerFlags() string {
+	s := ""
+	// The namespace is named even when it is the default one, since
+	// $DAGU_NAMESPACE or the directory may address another where the command
+	// runs.
+	if c.owner.namespace != "" {
+		s += " --" + namespaceFlag.name + " " + c.owner.namespace
 	}
 	return s + c.contextFlag()
 }
@@ -398,6 +401,61 @@ func (t *connectionTerm) ask(ctx context.Context, question, def string) (string,
 	return answer, nil
 }
 
+// secretInput names a secret that a command reads, and the flag that reads
+// it from stdin.
+type secretInput struct {
+	// prompt asks for the secret on a terminal.
+	prompt string
+	// name names the secret in errors.
+	name      string
+	stdinFlag commandLineFlag
+}
+
+// readSecretInput reads in: from stdin with its flag, or without echo on a
+// terminal, which asks for it either way. An empty secret fails.
+func (c *connectionCLI) readSecretInput(ctx context.Context, in secretInput, fromStdin bool) (string, error) {
+	switch {
+	case c.term.interactive:
+		c.term.printf("%s, not shown: ", in.prompt)
+	case !fromStdin:
+		return "", fmt.Errorf("pass --%s with the %s on stdin, or run the command on a terminal to be asked for it", in.stdinFlag.name, in.name)
+	}
+	secret, err := c.term.readSecret(ctx)
+	if errors.Is(err, errSignInCancelled) {
+		// Ctrl-C at the prompt, which is no sign-in.
+		return "", fmt.Errorf("%s entry cancelled", in.name)
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to read the %s: %w", in.name, err)
+	}
+	secret = strings.TrimSpace(secret)
+	if secret == "" {
+		return "", fmt.Errorf("the %s is empty", in.name)
+	}
+	return secret, nil
+}
+
+// askMissing asks on the terminal each question whose answer is empty,
+// until it gets one.
+func (c *connectionCLI) askMissing(ctx context.Context, questions []missingAnswer) error {
+	for _, q := range questions {
+		for *q.dst == "" {
+			v, err := c.term.ask(ctx, q.question, "")
+			if err != nil {
+				return err
+			}
+			*q.dst = strings.TrimSpace(v)
+		}
+	}
+	return nil
+}
+
+// missingAnswer is a question that askMissing asks while dst is empty.
+type missingAnswer struct {
+	dst      *string
+	question string
+}
+
 // confirm asks a yes or no question, whose empty answer is def.
 func (t *connectionTerm) confirm(ctx context.Context, question string, def bool) (bool, error) {
 	hint := "[y/N]"
@@ -430,16 +488,16 @@ has the agent flag, each service with an MCP server lists its tools, which
 refreshes its tool catalog; any other service reads its REST profile.
 Fails when any service fails.`,
 		Args: cobra.ExactArgs(1),
-	}, []commandLineFlag{connectionWorkspaceFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
-		conn, err := c.client.connection(ctx, c.workspace, args[0])
+	}, nil, func(ctx *Context, c *connectionCLI, args []string) error {
+		conn, err := c.client.connection(ctx, c.owner, args[0])
 		if err != nil {
 			return err
 		}
-		probes, err := c.client.testConnection(ctx, c.workspace, conn.Name)
+		tested, err := c.client.testConnection(ctx, c.owner, conn.Name)
 		if err != nil {
 			return err
 		}
-		return reportProbes(c.term.out, conn.Services, probes, nil)
+		return reportProbes(c.term.out, conn.Services, tested.Services, nil)
 	})
 }
 
@@ -479,7 +537,7 @@ refresh token where the provider supports it, unless another connection on
 this server holds the same account on the same client. Connections on
 other servers that use the same client can lose access.`,
 		Args: cobra.ExactArgs(1),
-	}, []commandLineFlag{connectionWorkspaceFlag, connectionYesFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
+	}, []commandLineFlag{connectionYesFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
 		yes, err := ctx.Command.Flags().GetBool(connectionYesFlag.name)
 		if err != nil {
 			return err
@@ -491,7 +549,7 @@ other servers that use the same client can lose access.`,
 // remove removes the connection named name after saying who else may lose
 // access, and asks first unless yes.
 func (c *connectionCLI) remove(ctx context.Context, name string, yes bool) error {
-	conn, err := c.client.connection(ctx, c.workspace, name)
+	conn, err := c.client.connection(ctx, c.owner, name)
 	if err != nil {
 		return err
 	}
@@ -499,8 +557,15 @@ func (c *connectionCLI) remove(ctx context.Context, name string, yes bool) error
 	if conn.Provider == api.ConnectionProviderNameGoogle {
 		same = "any OAuth client in the same Google Cloud project"
 	}
-	c.term.printf("Removing %s revokes its refresh token, unless another connection on this server holds the same account on the same client. Connections on other servers that use %s may lose access.\n",
-		conn.Name, same)
+	switch {
+	case conn.Provider == api.ConnectionProviderNameModel:
+		c.term.printf("Removing %s deletes its key from this server. The key stays valid at the provider.\n", conn.Name)
+	case conn.Grant == api.ConnectionGrantWorkloadIdentity:
+		c.term.printf("Removing %s makes the steps that name it fail. The trust at the provider stays, and accepts this server's tokens until you remove it there.\n", conn.Name)
+	default:
+		c.term.printf("Removing %s revokes its refresh token, unless another connection on this server holds the same account on the same client. Connections on other servers that use %s may lose access.\n",
+			conn.Name, same)
+	}
 	if !yes {
 		if !c.term.interactive {
 			return errors.New("pass --yes to remove a connection without a terminal")
@@ -513,7 +578,7 @@ func (c *connectionCLI) remove(ctx context.Context, name string, yes bool) error
 			return errors.New("nothing removed")
 		}
 	}
-	if err := c.client.deleteConnection(ctx, c.workspace, conn.Name); err != nil {
+	if err := c.client.deleteConnection(ctx, c.owner, conn.Name); err != nil {
 		return err
 	}
 	c.term.printf("Connection %s was removed.\n", conn.Name)

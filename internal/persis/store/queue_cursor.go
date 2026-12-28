@@ -1,9 +1,9 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
 
-import "github.com/dagucloud/dagu/v2/internal/pagination"
+import "github.com/dagucloud/dagu/v3/internal/pagination"
 
 type queueReadCursor struct {
 	Version     int    `json:"version"`

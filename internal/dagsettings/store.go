@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagsettings
@@ -13,9 +13,6 @@ type BaseConfigStore interface {
 	// UpdateSpec writes the raw YAML content.
 	UpdateSpec(ctx context.Context, spec []byte) error
 }
-
-// BaseConfigProvider returns the base configuration store for a workspace.
-type BaseConfigProvider func(workspaceName string) (BaseConfigStore, error)
 
 type Store interface {
 	Get(ctx context.Context, dagName string) (*Settings, error)

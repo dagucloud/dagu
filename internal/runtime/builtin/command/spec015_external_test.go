@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package command_test
@@ -11,11 +11,11 @@ import (
 	"strings"
 	"testing"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	daguruntime "github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/command"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	daguruntime "github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/command"
 	"github.com/stretchr/testify/require"
 )
 
@@ -163,8 +163,6 @@ func TestSpec015BareShebangInterpreterUsesStepPATHEXT(t *testing.T) {
 }
 
 func TestSpec015ShellBuilderScriptCarrierValidation(t *testing.T) {
-	ctx := context.Background()
-
 	tests := []struct {
 		name    string
 		builder command.ShellCommandBuilderForTest
@@ -313,7 +311,7 @@ func TestSpec015ShellBuilderScriptCarrierValidation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := command.BuildShellCommandForTest(ctx, tt.builder)
+			got, err := command.BuildShellCommandForTest(tt.builder)
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				return

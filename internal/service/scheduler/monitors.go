@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -7,17 +7,17 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
-	incidentservice "github.com/dagucloud/dagu/v2/internal/service/incident"
-	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	notificationmodel "github.com/dagucloud/dagu/v3/internal/notification"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/service/chatbridge"
+	incidentservice "github.com/dagucloud/dagu/v3/internal/service/incident"
+	notificationservice "github.com/dagucloud/dagu/v3/internal/service/notification"
 )
 
-func newNotificationMonitor(cfg *config.Config, deps Dependencies) *chatbridge.NotificationMonitor {
+func newNotificationMonitor(cfg *config.Config, deps Dependencies, namespaceName string, displayName func() string) *chatbridge.NotificationMonitor {
 	if deps.NotificationStore == nil || deps.NotificationState == nil {
 		return nil
 	}
@@ -26,7 +26,9 @@ func newNotificationMonitor(cfg *config.Config, deps Dependencies) *chatbridge.N
 		lease = deps.NewNotificationLease()
 	}
 	service := newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository,
-		notificationservice.WithConnections(deps.NotificationConnections))
+		notificationservice.WithConnections(deps.NotificationConnections),
+		notificationservice.WithNamespace(namespaceName),
+		notificationservice.WithNamespaceDisplayName(displayName))
 	return chatbridge.NewNotificationMonitor(
 		deps.EventService,
 		deps.NotificationState,
@@ -46,7 +48,6 @@ func newNotificationService(
 ) *notificationservice.Service {
 	base := []notificationservice.Option{
 		notificationservice.WithPublicURL(cfg.Server.PublicURL),
-		notificationservice.WithProjectsEnabled(cfg.ProjectsEnabled),
 	}
 	// Command channels run shell commands, so they need the same server
 	// permissions as writing and running DAGs.
@@ -56,7 +57,7 @@ func newNotificationService(
 	return notificationservice.New(store, dagRepository, append(base, opts...)...)
 }
 
-func newIncidentMonitor(cfg *config.Config, deps Dependencies) *chatbridge.NotificationMonitor {
+func newIncidentMonitor(cfg *config.Config, deps Dependencies, namespaceID, namespaceName string) *chatbridge.NotificationMonitor {
 	if deps.IncidentStore == nil || deps.IncidentState == nil {
 		return nil
 	}
@@ -74,7 +75,7 @@ func newIncidentMonitor(cfg *config.Config, deps Dependencies) *chatbridge.Notif
 			return license.HasActiveLicense(checker)
 		}),
 		incidentservice.WithPublicURL(cfg.Server.PublicURL),
-		incidentservice.WithProjectsEnabled(cfg.ProjectsEnabled),
+		incidentservice.WithNamespace(namespaceID, namespaceName),
 	)
 	monitorConfig := chatbridge.DefaultNotificationMonitorConfig()
 	monitorConfig.UrgentWindow = time.Second

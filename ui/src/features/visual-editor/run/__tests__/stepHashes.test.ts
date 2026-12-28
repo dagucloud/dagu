@@ -1,8 +1,9 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import { hashText, stepHashes } from '../stepHashes';
+import { hashText } from '@/lib/hashText';
+import { stepHashes } from '../stepHashes';
 
 const SPEC = `type: graph
 steps:

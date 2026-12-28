@@ -6,5 +6,5 @@
   "license": "GPL-3.0",
   "os": ["linux"],
   "cpu": ["arm"],
-  "files": ["bin/dagu"]
+  "files": ["bin/dagu", "THIRD-PARTY-NOTICES.txt"]
 }

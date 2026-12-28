@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -7,14 +7,15 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
 )
 
 // Only the scheduler that holds the scheduler lock runs the scanner. A DAG gets
@@ -90,10 +91,6 @@ const (
 	// restartNotStartedTimeout is how long a run may stay queued or not started
 	// before the scanner checks whether anything will still start it.
 	restartNotStartedTimeout = runtime.ServiceRunStartTimeout
-
-	// restartRecentRuns is how many recent runs of a DAG are searched for the run
-	// that ended last.
-	restartRecentRuns = 10
 )
 
 // errRestartQueuesDisabled says a service DAG gets no run: its runs go through
@@ -172,6 +169,12 @@ type RestartScanner struct {
 	// cursor is where events are read from, once tailing is set.
 	cursor  eventstore.DAGRunCursor
 	tailing bool
+	// onRunEnd, when set, learns the DAG of each run end the scanner reads,
+	// so another loop can follow run ends without reading the events again.
+	onRunEnd func(dagName string)
+	// followed, when set, returns the DAGs whose run ends that loop
+	// follows now.
+	followed func() []string
 
 	lastErrorLog      map[string]time.Time
 	lastEventErrorLog time.Time
@@ -259,13 +262,40 @@ func (s *RestartScanner) Start(ctx context.Context) {
 
 func (s *RestartScanner) scan(ctx context.Context) {
 	now := s.cfg.Clock()
-	s.readEvents(ctx, now)
+	entries := s.cfg.Entries()
+	// The events are read while a DAG has a restart policy, or while the
+	// backfill dispatcher follows the run ends of some DAG through
+	// onRunEnd. Otherwise none are read, and the next scan that reads them
+	// starts at the head of the event store and checks every DAG, as the
+	// first scan does.
+	var followed []string
+	if s.followed != nil {
+		followed = s.followed()
+	}
+	if slices.ContainsFunc(entries, isService) || len(followed) > 0 {
+		resumed := !s.tailing
+		s.readEvents(ctx, now)
+		// The DAGs may have changed during the read.
+		entries = s.cfg.Entries()
+		// A run may have ended while no event was read, so onRunEnd hears
+		// once, when the reads resume, of every DAG followed by then.
+		if resumed && s.tailing && s.onRunEnd != nil {
+			if s.followed != nil {
+				followed = s.followed()
+			}
+			for _, name := range followed {
+				s.onRunEnd(name)
+			}
+		}
+	} else {
+		s.tailing = false
+	}
 	services := make(map[string]struct{})
-	for _, entry := range s.cfg.Entries() {
+	for _, entry := range entries {
 		if ctx.Err() != nil {
 			return
 		}
-		if entry.DAG == nil || !entry.DAG.RestartPolicy.Enabled() {
+		if !isService(entry) {
 			continue
 		}
 		services[entry.DAG.Name] = struct{}{}
@@ -275,6 +305,11 @@ func (s *RestartScanner) scan(ctx context.Context) {
 	}
 	s.forgetOthers(ctx, services)
 	s.shareBackoff(ctx, now)
+}
+
+// isService reports whether entry is a DAG with a restart policy.
+func isService(entry DAGEntry) bool {
+	return entry.DAG != nil && entry.DAG.RestartPolicy.Enabled()
 }
 
 // shareBackoff saves the backoff of the DAGs whose runs fail, when it changed.
@@ -325,6 +360,9 @@ func (s *RestartScanner) readEvents(ctx context.Context, now time.Time) {
 		if runEnded(event.Status) {
 			delete(s.nextCheck, event.DAGName)
 			delete(s.observeAt, event.DAGName)
+			if s.onRunEnd != nil {
+				s.onRunEnd(event.DAGName)
+			}
 		}
 	}
 }
@@ -362,7 +400,7 @@ func (s *RestartScanner) process(ctx context.Context, entry DAGEntry, now time.T
 		read = true
 	}
 
-	suspended, err := isSuspendedDAG(ctx, s.cfg.IsSuspended, nil, dag, entry.DefinitionID)
+	suspended, err := isSuspendedDAG(ctx, s.cfg.IsSuspended, dag, entry.DefinitionID)
 	if err != nil {
 		return err
 	}

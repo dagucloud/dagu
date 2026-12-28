@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -23,13 +23,26 @@ type DAGOutput struct {
 // Each value is a JSON document: the parsed value of a json output, or a JSON
 // string for a string output.
 func ProjectDAGOutputs(dag *DAG, status *DAGRunStatus) map[string]json.RawMessage {
-	if dag == nil || status == nil || len(dag.Outputs) == 0 || !status.Status.IsSuccess() {
+	if dag == nil || status == nil {
 		return nil
 	}
-	results := make(map[string]json.RawMessage, len(dag.Outputs))
-	for name, out := range dag.Outputs {
+	return projectOutputs(dag.Outputs, status)
+}
+
+// Results builds the results of the run as ProjectDAGOutputs does, from the
+// declaration that the status holds.
+func (st *DAGRunStatus) Results() map[string]json.RawMessage {
+	return projectOutputs(st.DAGOutputs, st)
+}
+
+func projectOutputs(declared map[string]DAGOutput, status *DAGRunStatus) map[string]json.RawMessage {
+	if len(declared) == 0 || !status.Status.IsSuccess() {
+		return nil
+	}
+	results := make(map[string]json.RawMessage, len(declared))
+	for name, out := range declared {
 		node := nodeByStepID(status.Nodes, out.Step)
-		if node == nil || node.StepOutputsValue == nil || node.MaskedOutputs.hidesPublished(out.Output) {
+		if node == nil || node.StepOutputsValue == nil || node.MaskedOutputs.HasPublished(out.Output) {
 			continue
 		}
 		if node.Status == NodeFailed || node.Status == NodeAborted || node.Status == NodeRejected {
@@ -43,7 +56,7 @@ func ProjectDAGOutputs(dag *DAG, status *DAGRunStatus) map[string]json.RawMessag
 		if !ok {
 			continue
 		}
-		if value, ok := projectValue(declaredOutput(dag, out), raw); ok {
+		if value, ok := projectValue(declaredOutput(node.Step, out.Output), raw); ok {
 			results[name] = value
 		}
 	}
@@ -51,6 +64,36 @@ func ProjectDAGOutputs(dag *DAG, status *DAGRunStatus) map[string]json.RawMessag
 		return nil
 	}
 	return results
+}
+
+// IsStringDAGOutput reports whether the DAG output name reads a step output
+// declared as a string: a value output (Spec 012) of type string or of no
+// type, or a captured output of type string, such as a string property of an
+// output_schema.
+func IsStringDAGOutput(dag *DAG, name string) bool {
+	out, ok := dag.Outputs[name]
+	if !ok {
+		return false
+	}
+	for _, step := range dag.Steps {
+		if step.ID != out.Step {
+			continue
+		}
+		i := slices.IndexFunc(step.Outputs, func(d StepOutputDeclaration) bool { return d.Name == out.Output })
+		if i < 0 {
+			return false
+		}
+		decl := step.Outputs[i]
+		switch decl.Source {
+		case "":
+			return decl.Path == "" && (decl.Type == "" || decl.Type == StepDeclaredOutputTypeString)
+		case StepDeclaredOutputSourceCapture:
+			return decl.Type == StepDeclaredOutputTypeString
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // nodeByStepID finds a top-level step's node; top-level step IDs are unique.
@@ -64,17 +107,12 @@ func nodeByStepID(nodes []*Node, id string) *Node {
 }
 
 // declaredOutput returns the step's outputs contract entry (Spec 012) for the
-// referenced output, or nil for any other published output, such as a captured
-// one or one whose name is known only at run time.
-func declaredOutput(dag *DAG, out DAGOutput) *StepOutputDeclaration {
-	for _, step := range dag.Steps {
-		if step.ID != out.Step {
-			continue
-		}
-		declared := step.ValueOutputs()
-		if i := slices.IndexFunc(declared, func(d StepOutputDeclaration) bool { return d.Name == out.Output }); i >= 0 {
-			return &declared[i]
-		}
+// output name, or nil for any other published output, such as a captured one or
+// one whose name is known only at run time.
+func declaredOutput(step Step, name string) *StepOutputDeclaration {
+	declared := step.ValueOutputs()
+	if i := slices.IndexFunc(declared, func(d StepOutputDeclaration) bool { return d.Name == name }); i >= 0 {
+		return &declared[i]
 	}
 	return nil
 }
@@ -104,8 +142,4 @@ func projectValue(decl *StepOutputDeclaration, raw json.RawMessage) (json.RawMes
 	}
 	quoted, err := json.Marshal(string(raw))
 	return quoted, err == nil
-}
-
-func (m *MaskedOutputs) hidesPublished(name string) bool {
-	return m != nil && (m.AllPublished || slices.Contains(m.Published, name))
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package browser
@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/filerefs"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/filerefs"
 )
 
 // An upload gives local files to a file input of the page. Without into, the

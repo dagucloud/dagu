@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd_test
@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -125,5 +125,21 @@ func TestExampleCommand(t *testing.T) {
 		require.Error(t, err)
 		_, err = runExampleCmd("example", "1", "--connection", "ops-mail")
 		require.ErrorContains(t, err, "unknown flag: --connection")
+	})
+
+	// Shell completion offers the examples that the command lists, so the
+	// starter DAGs complete only while connections are on.
+	t.Run("Completion", func(t *testing.T) {
+		out, err := runExampleCmd("__complete", "example", "")
+		require.NoError(t, err)
+		assert.Contains(t, out, "parallel-steps\n")
+		assert.NotContains(t, out, "connection-mcp-call")
+
+		t.Setenv("DAGU_EXPERIMENTAL_CONNECTIONS", "true")
+		out, err = runExampleCmd("__complete", "example", "")
+		require.NoError(t, err)
+		assert.Contains(t, out, "parallel-steps\n")
+		assert.Contains(t, out, "connection-mcp-call\n")
+		assert.Contains(t, out, fmt.Sprintf("%d\n", cmd.ExampleCount()+1))
 	})
 }

@@ -1,10 +1,9 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
  * Prefix under which user-defined Wiki page templates live. Any Wiki page
- * under this folder (per workspace or at the root) appears in the create
- * dialog's template picker.
+ * under this folder appears in the create dialog's template picker.
  */
 export const WIKI_TEMPLATES_PREFIX = '_templates';
 
@@ -18,8 +17,6 @@ export type WikiPageTemplate = {
   content: string;
   /** Wiki page path backing a user template; undefined for built-ins. */
   path?: string;
-  /** Workspace holding a user template; undefined for built-ins. */
-  workspace?: string | null;
   builtIn: boolean;
 };
 

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package executor
@@ -7,11 +7,11 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
 )
 
 // CreateTask creates a dispatch task from this DAG for distributed execution.
@@ -79,10 +79,11 @@ func WithParallelItem(item string) TaskOption {
 	}
 }
 
-// WithSourceFile sets the original DAG source file path for provenance-aware flows.
-func WithSourceFile(sourceFile string) TaskOption {
+// WithSourceFile sets the original DAG source file path for provenance-aware
+// flows, and the DAG's IdentityFile, which is empty when that path names the DAG.
+func WithSourceFile(sourceFile, identityFile string) TaskOption {
 	return func(task *dispatch.DispatchTask) {
-		task.SourceFile = sourceFile
+		task.SourceFile, task.IdentityFile = sourceFile, identityFile
 	}
 }
 
@@ -113,6 +114,13 @@ func WithBoundNode(node, nodeStep string) TaskOption {
 	return func(task *dispatch.DispatchTask) {
 		task.BoundNode = node
 		task.NodeStep = nodeStep
+	}
+}
+
+// WithCallPath sets how the run comes about, for a child run.
+func WithCallPath(path ir.CallPath) TaskOption {
+	return func(task *dispatch.DispatchTask) {
+		task.CallPath = path
 	}
 }
 
@@ -173,6 +181,14 @@ func WithDates(dates []ir.DateValue) TaskOption {
 	}
 }
 
+// WithSkills sets the skills of the run, as the DAG that the run received
+// holds them, so the worker runs each step with those skills.
+func WithSkills(skills []ir.SkillEntry) TaskOption {
+	return func(task *dispatch.DispatchTask) {
+		task.Skills = skills
+	}
+}
+
 // WithProfileName sets the runtime profile name for a dispatched task.
 func WithProfileName(profileName string) TaskOption {
 	return func(task *dispatch.DispatchTask) {
@@ -201,12 +217,11 @@ func WithTriggerType(triggerType ir.TriggerType) TaskOption {
 	}
 }
 
-// WithBaseConfig sets the effective base configuration and optional workspace provenance.
+// WithBaseConfig sets the effective base configuration.
 // This allows workers to apply base config without needing local base config files.
-func WithBaseConfig(content string, workspace *string) TaskOption {
+func WithBaseConfig(content string) TaskOption {
 	return func(task *dispatch.DispatchTask) {
 		task.BaseConfig = content
-		task.BaseConfigWorkspace = workspace
 	}
 }
 
@@ -247,6 +262,9 @@ func WithTargetNodes(names []string) TaskOption {
 func WithRetryPath(path dagrun.RetryPath) TaskOption {
 	return func(task *dispatch.DispatchTask) {
 		task.RetryPath = path.Encode()
+		if path.Live && !path.ContinuesRuns() {
+			task.LiveRetry, task.LiveRetryActor = true, path.Actor
+		}
 	}
 }
 

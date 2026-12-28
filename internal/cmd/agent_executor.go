@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/cmn/buildenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
 	"golang.org/x/term"
 )
 
@@ -37,6 +37,8 @@ func ExecuteAgent(ctx *Context, agentInstance *agent.Agent, dag *ir.DAG, dagRunI
 		logger.Error(logCtx, "Failed to execute dag-run",
 			tag.Error(err),
 		)
+		// The process may end here, before its caller sees the error.
+		ctx.runFailed(err, logFile)
 		if ctx.Proc != nil {
 			_ = ctx.Proc.Stop(ctx)
 		}

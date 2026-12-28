@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -77,10 +77,12 @@ import { MINIMAP_RESERVE } from './engine/overlays';
 import type { Viewport } from './engine/types';
 import { useFlowStore, type ViewMotion } from './engine/store';
 
+import { subNodeKeys, withAiSlots, withFollowers } from './aiSlots';
 import { buildExportSvg, downloadPng, downloadSvg } from './exportCanvas';
 import {
   ghostFlowEdges,
   launcherFlowEdges,
+  subLinkFlowEdges,
   toFlowEdges,
   withBundles,
   withWaypoints,
@@ -413,8 +415,15 @@ function CanvasView({
     () => withLaunchers(ghostPlan?.graph ?? graph, launchers),
     [graph, ghostPlan, launchers]
   );
+  // The sub-nodes of the chat and agent steps join the layout and the
+  // drawing, never the edits. A view that only reads has no "+".
+  const drawn = useMemo(
+    () => withAiSlots(launched.graph, !readOnly),
+    [launched, readOnly]
+  );
+  const subKeys = useMemo(() => subNodeKeys(drawn), [drawn]);
   const { positions, waypoints, bundles, moveNodes, realign } = useCanvasLayout(
-    launched.graph,
+    drawn,
     direction,
     columns,
     compact
@@ -425,7 +434,7 @@ function CanvasView({
     () =>
       withLauncherStates(
         toFlowNodes(
-          launched.graph,
+          drawn,
           positions,
           selected,
           highlighted,
@@ -437,7 +446,7 @@ function CanvasView({
         activeLauncher ? launcherKey(activeLauncher) : null
       ),
     [
-      launched,
+      drawn,
       positions,
       selected,
       highlighted,
@@ -491,13 +500,25 @@ function CanvasView({
             (edge) => !hidden.has(edge.id)
           ),
           ...launcherFlowEdges(launched, launchers),
+          ...subLinkFlowEdges(drawn, compact, direction),
           ...ghostFlowEdges(ghostPlan),
         ],
         waypoints
       ),
       bundles
     );
-  }, [graph, editable, launched, launchers, ghostPlan, waypoints, bundles]);
+  }, [
+    graph,
+    editable,
+    launched,
+    drawn,
+    compact,
+    direction,
+    launchers,
+    ghostPlan,
+    waypoints,
+    bundles,
+  ]);
 
   const selectStep = useCallback(
     (step: StepKey | null) => {
@@ -1270,6 +1291,7 @@ function CanvasView({
       direction,
       editable,
       readOnly,
+      frozen,
       compact,
       onCommand,
       onDeleteStep: (step) => emit(stepDeleteOp(step)),
@@ -1282,6 +1304,7 @@ function CanvasView({
       direction,
       editable,
       readOnly,
+      frozen,
       compact,
       onCommand,
       emit,
@@ -1572,11 +1595,14 @@ function CanvasView({
               edges={edges}
               nodeTypes={nodeTypes}
               edgeTypes={edgeTypes}
-              onNodesMove={moveNodes}
+              onNodesMove={(moved) =>
+                moveNodes(withFollowers(drawn, positions, moved))
+              }
               onNodeClick={(key, event) => {
                 const launcher = launcherIdOf(key);
                 if (launcher) onLauncher?.(launcher);
-                else if (!isGhostKey(key)) {
+                // A sub-node opens the form of its step with its own button.
+                else if (!isGhostKey(key) && !subKeys.has(key)) {
                   selectStep(key);
                   if (isCardClick(event)) {
                     const { clientX, clientY } = event;
@@ -1585,13 +1611,17 @@ function CanvasView({
                 }
               }}
               onNodeDoubleClick={(id) => {
-                if (!isLauncherKey(id) && !isGhostKey(id)) {
+                if (!isLauncherKey(id) && !isGhostKey(id) && !subKeys.has(id)) {
                   onCommand({ kind: 'openInspector', step: id });
                 }
               }}
               onPaneClick={() => selectStep(null)}
               onNodeContextMenu={(key, point) => {
-                if (!isLauncherKey(key) && !isGhostKey(key)) {
+                if (
+                  !isLauncherKey(key) &&
+                  !isGhostKey(key) &&
+                  !subKeys.has(key)
+                ) {
                   setMenu({ kind: 'node', key, point });
                 }
               }}

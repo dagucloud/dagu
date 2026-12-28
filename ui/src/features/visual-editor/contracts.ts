@@ -1,14 +1,20 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { KeyboardEvent, ReactNode, Ref } from 'react';
 import type { components, Status } from '@/api/v1/schema';
+import type { StepHoldAction } from '@/features/dags/lib/stepStatusGate';
+import type { CliProvider } from '@/lib/cliProviders';
 import type { RepeatPolicyView } from '@/components/ui/repeat-summary';
 import type { JSONSchema } from '@/lib/schema-utils';
 import type { AliveState } from './launchers/alive';
 import type { LauncherId, LauncherState } from './launchers/model';
 import type { InputProvenance } from './run/inputProvenance';
 import type { SourceOption } from './run/runSourceOptions';
+import type {
+  EditorConnectionHint,
+  EditorConnections,
+} from '@/features/dags/components/dag-editor/connectionSchema';
 import type { EditorCustomActionHint } from '@/features/dags/components/dag-editor/customActionSchema';
 
 export type ApiDAGDetails = components['schemas']['DAGDetails'];
@@ -16,9 +22,16 @@ export type ApiStep = components['schemas']['Step'];
 export type ApiDAGRunDetails = components['schemas']['DAGRunDetails'];
 export type ValidationIssue = components['schemas']['ValidationIssue'];
 export type ReferenceScope = components['schemas']['ReferenceScope'];
+/** The value of the key `sandbox` that the server gives a new step (Spec 117). */
+export type NewStepSandbox = components['schemas']['NewStepSandbox'];
 export type StepOutputs = components['schemas']['StepOutputs'];
 export type NodeStatus = components['schemas']['NodeStatus'];
-export type { JSONSchema, EditorCustomActionHint };
+export type {
+  JSONSchema,
+  EditorConnectionHint,
+  EditorConnections,
+  EditorCustomActionHint,
+};
 
 /** "steps[3]" (normalized top-level order, as the server numbers steps) or "handler_on.failure". */
 export type StepKey = string;
@@ -92,6 +105,8 @@ export interface DagDocModel {
   dagType: DagType;
   /** True when document 0 has a DAG-level `llm` block, which steps inherit. */
   hasLLM: boolean;
+  /** The DAG-level keys that model steps inherit, when document 0 has any. */
+  modelDefaults?: ModelDefaults;
   stepsForm: StepsForm;
   steps: StepView[];
   handlers: StepView[];
@@ -103,12 +118,38 @@ export interface DagDocModel {
   sanitizedText?: string;
 }
 
+/**
+ * The DAG-level keys of a document that its model steps take when they name
+ * none (Spec 093 Keys).
+ */
+export interface ModelDefaults {
+  /**
+   * The `llm` block: its literal `connection` and single `model`, and
+   * whether it sets `provider` or a model list, which replace a connection
+   * of the base config. `block` is the whole block as plain values.
+   */
+  llm?: {
+    connection?: string;
+    model?: string;
+    replacesConnection: boolean;
+    block?: Record<string, unknown>;
+  };
+  /** The literal `provider`, `connection`, and `model` of the `harness` block. */
+  harness?: { provider?: string; connection?: string; model?: string };
+  /**
+   * The names of the custom harnesses of `harnesses`, without those set to
+   * null, which restore a built-in CLI.
+   */
+  harnesses?: string[];
+}
+
 export interface NewStep {
   name?: string;
   id?: string;
   run?: string;
   action?: string;
   with?: Record<string, unknown>;
+  sandbox?: NewStepSandbox;
 }
 
 export type DagEditOp =
@@ -132,7 +173,45 @@ export type DagEditOp =
       path: (string | number)[];
       value: unknown;
     } // value undefined removes the key
+  /**
+   * Sets or removes several fields of a step as one edit, as `setStepField`
+   * does each: the text changes only when every field applies. A removed
+   * field that the step lacks is skipped.
+   */
+  | {
+      kind: 'setStepFields';
+      step: StepKey;
+      fields: { path: (string | number)[]; value: unknown }[];
+    }
+  /** Renames the map key at the end of `path`; its value, place and comments stay. */
+  | {
+      kind: 'renameStepField';
+      step: StepKey;
+      path: (string | number)[];
+      name: string;
+      /** A new value, set in the same edit as the rename. */
+      value?: unknown;
+    }
   | { kind: 'replaceStepYaml'; step: StepKey; yaml: string }
+  /** Sets one field of a step to the node of `yaml`, with its comments. */
+  | {
+      kind: 'setStepFieldYaml';
+      step: StepKey;
+      path: (string | number)[];
+      yaml: string;
+    }
+  /**
+   * Rewrites the deprecated list form of `with.tools`, a list of DAG names,
+   * to entries of `with.dags` in the same order, in front of the entries
+   * that `dags` holds, then sets or removes `fields` as `setStepFields`
+   * does, in one edit. Each name keeps its node, with its quotes and
+   * comments.
+   */
+  | {
+      kind: 'convertToolsListForm';
+      step: StepKey;
+      fields: { path: (string | number)[]; value: unknown }[];
+    }
   | {
       kind: 'setRouteTargets';
       step: StepKey;
@@ -155,7 +234,23 @@ export type DagEditOp =
       policy?: 'no' | 'always' | 'unless-stopped';
       waitSec?: number | null;
       histRetentionRuns?: number | null;
-    };
+    }
+  /**
+   * Adds `entry` to the key `network` of the sandbox at each place, in one
+   * edit (Spec 117, "Network"). A sandbox without the key, also `true`,
+   * reaches every public address, so it gets `["*", entry]`. A list that
+   * has an equal entry stays as it is.
+   */
+  | { kind: 'addSandboxNetworkEntry'; places: SandboxPlace[]; entry: string };
+
+/**
+ * A place of document 0 that holds the key `sandbox`: the DAG, or the
+ * entry of a step or handler, or an entry of its foreach body at path from
+ * there.
+ */
+export type SandboxPlace =
+  | { kind: 'dag' }
+  | { kind: 'step'; key: StepKey; path: (string | number)[] };
 
 export interface StepNameMap {
   byKey: Record<StepKey, string>;
@@ -181,6 +276,7 @@ export type EditErrorCode =
   | 'handlerStep'
   | 'restartConflict'
   | 'invalidValue'
+  | 'anchoredKey'
   | 'noop';
 export type EditResult =
   | { ok: true; text: string; edits: TextEdit[]; select?: StepKey }
@@ -217,6 +313,8 @@ export interface StepRunState {
    * the run skipped without carrying outputs.
    */
   reuseFailed?: { runId: string };
+  /** A person keeps the step from starting. */
+  hold?: components['schemas']['StepHold'];
   /** The node runs of a step with nodes, by status. */
   nodeRuns?: components['schemas']['NodeRunCounts'];
 }
@@ -279,6 +377,7 @@ export interface ReferenceInputProps {
   id?: string;
   'aria-label'?: string;
   'aria-invalid'?: boolean;
+  'aria-describedby'?: string;
   onBlur?(): void;
   /** Called for a key that the open list does not use. */
   onKeyDown?(event: KeyboardEvent): void;
@@ -297,6 +396,15 @@ export interface ContinueOnView {
   exitCodes?: number[];
   output?: true;
   markSuccess?: true;
+}
+
+/**
+ * What `fail_on` of a step fails it on, though its command succeeded: that
+ * success itself (`exit_code: 0`), or a matching output.
+ */
+export interface FailOnView {
+  success?: true;
+  output?: true;
 }
 
 /**
@@ -337,6 +445,8 @@ export interface CanvasNode {
   routeValue?: string;
   /** The `continue_on` of the step, when it has one. */
   continueOn?: ContinueOnView;
+  /** The `fail_on` of the step, when it has one. */
+  failOn?: FailOnView;
   /** The preconditions of the step, one line each, when it has some. */
   preconditions?: string[];
   /** The number of tasks of an agent DAG, on its agent node. */
@@ -374,9 +484,13 @@ export interface CanvasGraphInput {
   details?: ApiDAGDetails;
   issues: IssueGroups;
   overlay?: RunOverlay;
+  /** The built-in CLIs, which the slots of agent steps read; undefined while unknown. */
+  clis?: CliProvider[];
 }
 export type CanvasCommand =
-  | { kind: 'openInspector'; step: StepKey }
+  // `focus` is a field path relative to the step (`with.model`): the form
+  // opens on it in place of the YAML.
+  | { kind: 'openInspector'; step: StepKey; focus?: string }
   | { kind: 'runStep'; step: StepKey }
   | { kind: 'showRun'; step: StepKey }
   | { kind: 'rename'; step: StepKey }
@@ -499,6 +613,7 @@ export type StepCommand =
   | { kind: 'openSubRun'; step: string; newTab?: boolean }
   | { kind: 'setStatus'; step: string }
   | { kind: 'retryStep'; step: string }
+  | { kind: 'changeHold'; step: string }
   | { kind: 'viewLogs'; step: string; stream?: 'stdout' | 'stderr' }
   /** 'Run step' of a node and of the step view: asks the host to run the step; the host confirms. */
   | { kind: 'runStep'; step: string }
@@ -579,7 +694,10 @@ export interface InputRunPicker {
 export interface StepCommandGates {
   canRunStep: boolean;
   canRetry(step: string): boolean;
+  retryDisabledReason?(step: string): string | undefined;
   canSetStatus(step: string): boolean;
+  /** Whether the step can be held or released now. */
+  holdAction?(step: string): StepHoldAction | undefined;
   hasSubRuns(step: string): boolean;
 }
 
@@ -628,11 +746,18 @@ export interface VisualEditorHandle {
   /** Closes the panel of a launcher, through the guard of its draft. */
   closeLauncher?(): void;
   toggleYaml(open?: boolean): void;
-  openForm(serverStepName: string): boolean;
+  /**
+   * Selects the step and shows its form, on the field `field`, a path
+   * relative to the step (`with.connection`), when given. False when no
+   * node has this server name.
+   */
+  openForm(serverStepName: string, field?: string): boolean;
   /** Selects the step and shows its own YAML in the node view. False when no node has this server name. */
   openYaml(serverStepName: string): boolean;
   copySelection(): string | null; // copyStepsYaml of the selected steps
   paste(text: string): EditResult; // pasteStepsOp after the selection, through the edit session (undoable)
+  /** Applies op as the form does, through the edit session (undoable). Refused when !editable or frozen. */
+  edit(op: DagEditOp): EditResult;
   duplicateSelection(): EditResult;
   undo(): void;
   redo(): void;
@@ -733,6 +858,8 @@ export interface StepInspectorProps {
   schema: JSONSchema; // dereferenced DAG schema from SchemaContext
   catalog: ActionCatalogEntry[];
   customActions: EditorCustomActionHint[];
+  /** The connections that the connection fields offer. Absent: they take text. */
+  connections?: EditorConnections;
   candidates: ReferenceCandidate[];
   /** The references of a field of the step YAML, by its path below the step entry. */
   candidatesAtPath?(path: string[]): ReferenceCandidate[];

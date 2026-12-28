@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -18,13 +18,12 @@ import (
 	"sync"
 	"text/template"
 
-	apiv1 "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
-	workspacepkg "github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/api/pathutil"
 )
 
 //go:embed templates/* assets/*
@@ -73,7 +72,7 @@ func currentAssetVersion() string {
 	return formatAssetVersion(config.Version, currentBundleHash())
 }
 
-func (srv *Server) useTemplate(ctx context.Context, layout, name string) func(http.ResponseWriter, any) {
+func (srv *Server) useTemplate(ctx context.Context, layout, name string, cfg *funcsConfig) func(http.ResponseWriter, any) {
 	if srv.config.Server.Headless {
 		return func(w http.ResponseWriter, _ any) {
 			http.Error(w, "Web UI is disabled in headless mode", http.StatusForbidden)
@@ -84,7 +83,7 @@ func (srv *Server) useTemplate(ctx context.Context, layout, name string) func(ht
 		path.Join(templatePath, baseTemplateFile),
 		path.Join(templatePath, layout),
 	}
-	tmpl, err := template.New(name).Funcs(defaultFunctions(&srv.funcsConfig)).ParseFS(assetsFS, files...)
+	tmpl, err := template.New(name).Funcs(defaultFunctions(cfg)).ParseFS(assetsFS, files...)
 	if err != nil {
 		panic(err)
 	}
@@ -160,10 +159,11 @@ type funcsConfig struct {
 	OIDCButtonLabel       string
 	ProxyEnabled          bool
 	ProxyButtonLabel      string
-	TerminalEnabled       bool
-	GitSyncEnabled        bool
+	TerminalEnabled       bool // the page opens the shell of the host
+	TunnelBlocksTerminal  bool // the tunnel keeps that shell, on at the server, closed to the page
+	GitSyncEnabled        func() bool
 	ConnectionsEnabled    bool
-	WorkspaceStore        workspacepkg.Store
+	SandboxSupported      bool
 
 	SetupRequiredChecker SetupRequiredChecker
 	UpdateChecker        UpdateChecker
@@ -195,41 +195,6 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 		"authMode":              func() string { return string(cfg.AuthMode) },
 		"oidcButtonLabel":       func() string { return cfg.OIDCButtonLabel },
 		"proxyButtonLabel":      func() string { return cfg.ProxyButtonLabel },
-		"initialWorkspacesJSON": func() string {
-			if cfg.WorkspaceStore == nil {
-				return "[]"
-			}
-			workspaces, err := cfg.WorkspaceStore.List(context.Background())
-			if err != nil {
-				return "[]"
-			}
-			response := make([]apiv1.WorkspaceResponse, 0, len(workspaces))
-			for _, ws := range workspaces {
-				if ws == nil {
-					continue
-				}
-				item := apiv1.WorkspaceResponse{
-					Id:   ws.ID,
-					Name: ws.Name,
-				}
-				if ws.Description != "" {
-					item.Description = &ws.Description
-				}
-				if !ws.CreatedAt.IsZero() {
-					item.CreatedAt = &ws.CreatedAt
-				}
-				if !ws.UpdatedAt.IsZero() {
-					item.UpdatedAt = &ws.UpdatedAt
-				}
-				response = append(response, item)
-			}
-			data, err := json.Marshal(response)
-			if err != nil {
-				return "[]"
-			}
-			return string(data)
-		},
-
 		// Permission functions
 		"permissionsWriteDags": func() string { return boolStr(cfg.Permissions[config.PermissionWriteDAGs]) },
 		"permissionsRunDags":   func() string { return boolStr(cfg.Permissions[config.PermissionRunDAGs]) },
@@ -253,11 +218,15 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 			}
 			return "true"
 		},
-		"terminalEnabled": func() string { return boolStr(cfg.TerminalEnabled) },
-		"gitSyncEnabled":  func() string { return boolStr(cfg.GitSyncEnabled) },
+		"terminalEnabled":      func() string { return boolStr(cfg.TerminalEnabled) },
+		"tunnelBlocksTerminal": func() string { return boolStr(cfg.TunnelBlocksTerminal) },
+		"gitSyncEnabled": func() string {
+			return boolStr(cfg.GitSyncEnabled != nil && cfg.GitSyncEnabled())
+		},
 		"connectionsEnabled": func() string {
 			return boolStr(cfg.ConnectionsEnabled)
 		},
+		"sandboxSupported": func() string { return boolStr(cfg.SandboxSupported) },
 
 		"setupRequired": func() string {
 			if cfg.SetupRequiredChecker == nil {
@@ -280,11 +249,7 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 			return licenseStatus().Plan
 		},
 		"licenseExpiry": func() string {
-			status := licenseStatus()
-			if status.Expiry.IsZero() {
-				return ""
-			}
-			return status.Expiry.Format("2006-01-02T15:04:05Z")
+			return stringutil.FormatTimeSeconds(licenseStatus().Expiry)
 		},
 		"licenseFeatures": func() string {
 			features := licenseStatus().Features
@@ -301,11 +266,7 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 			return boolStr(licenseStatus().GracePeriod)
 		},
 		"licenseGraceEndsAt": func() string {
-			status := licenseStatus()
-			if status.GraceEndsAt.IsZero() {
-				return ""
-			}
-			return status.GraceEndsAt.Format("2006-01-02T15:04:05Z")
+			return stringutil.FormatTimeSeconds(licenseStatus().GraceEndsAt)
 		},
 		"licenseCommunity": func() string {
 			return boolStr(licenseStatus().Community)

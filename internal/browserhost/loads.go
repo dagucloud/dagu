@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package browserhost
@@ -110,6 +110,19 @@ func (w *FrameLoadWatcher) Loading() bool {
 	defer w.mu.Unlock()
 	for _, frames := range w.loading {
 		if len(frames) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// BegunSince reports whether a frame of any open page began loading a
+// document at or after t, or is loading one.
+func (w *FrameLoadWatcher) BegunSince(t time.Time) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, page := range w.pages {
+		if !page.began.Before(t) || w.pageLoading(page) {
 			return true
 		}
 	}

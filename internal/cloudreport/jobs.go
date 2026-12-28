@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cloudreport
@@ -16,12 +16,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/runtime/runstate"
 )
 
 const (
@@ -93,7 +93,8 @@ type JobReports struct {
 	Getenv   func(string) string
 	Hostname func() (string, error)
 	// Client sends the reports; nil uses Go's default transport, which
-	// honors HTTPS_PROXY, NO_PROXY, and the system's certificates.
+	// honors HTTPS_PROXY, NO_PROXY, and the system's certificates, and
+	// follows no redirect.
 	Client *http.Client
 	// ServerReports reports whether a server sends the run to Dagu Console
 	// instead; nil is never. It is asked before each report, and the report
@@ -231,7 +232,7 @@ type jobReporter struct {
 func newJobReporter(ctx context.Context, reports *JobReports) *jobReporter {
 	client := reports.Client
 	if client == nil {
-		client = &http.Client{}
+		client = license.NewHTTPClient(0)
 	}
 	r := &jobReporter{
 		reports: reports,
@@ -331,12 +332,12 @@ func (r *jobReporter) activeRequest(status *ir.DAGRunStatus) *jobRequest {
 		run.TriggerType = ""
 	}
 	entry := activeEntry{activeRun: run}
-	entry.reportedSteps = runSteps(status)
+	entry.reportedSteps = runSteps(status, false)
 	return &jobRequest{Protocol: jobProtocol, Active: &jobActive{activeEntry: entry, jobPlace: r.place}}
 }
 
 func (r *jobReporter) finishedRequest(status *ir.DAGRunStatus) *jobRequest {
-	run := newFinishedRun(status, r.now())
+	run := newFinishedRun(status, status.ModelUsageTotal(), r.now())
 	if !r.reports.KeepTrigger {
 		run.TriggerType = ""
 	}

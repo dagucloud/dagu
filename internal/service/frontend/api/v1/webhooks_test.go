@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -17,13 +17,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
-	apiimpl "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
+	apiimpl "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -222,20 +223,20 @@ func TestWebhooks_RequiresDeveloperOrAbove(t *testing.T) {
 	server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username: "operator-user",
 		Password: "operator1",
-		Role:     api.UserRoleOperator,
+		Role:     new(api.UserRoleOperator),
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
 	server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username: "viewer-user",
 		Password: "viewerpass1",
-		Role:     api.UserRoleViewer,
+		Role:     new(api.UserRoleViewer),
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
 	// Create developer user.
 	server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username: "developer-user",
 		Password: "developer1",
-		Role:     api.UserRoleDeveloper,
+		Role:     new(api.UserRoleDeveloper),
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
 	// Login as operator.
@@ -914,13 +915,12 @@ func TestWebhooks_EnableHMAC_StrictRequiresSignature(t *testing.T) {
 func TestWebhooks_EnableHMAC_NotSupportedReturnsNotImplemented(t *testing.T) {
 	t.Parallel()
 
-	tmpDir := t.TempDir()
-	brokenDataDir := filepath.Join(tmpDir, "broken-data-dir")
-	require.NoError(t, os.WriteFile(brokenDataDir, []byte("not-a-directory"), 0600))
-
+	// A file where the encryption key's directory goes leaves the server
+	// no key to read or make.
 	server := setupWebhookTestServer(t, func(cfg *config.Config) {
-		cfg.Paths.DataDir = brokenDataDir
-		cfg.Paths.WebhooksDir = filepath.Join(tmpDir, "webhooks")
+		keyDir := filepath.Dir(crypto.KeyFile(cfg.Paths.DataDir))
+		require.NoError(t, os.MkdirAll(filepath.Dir(keyDir), 0o750))
+		require.NoError(t, os.WriteFile(keyDir, []byte("not-a-directory"), 0o600))
 	})
 	token := getWebhookAdminToken(t, server)
 
@@ -1219,6 +1219,25 @@ func mapsKeys[M ~map[string]V, V any](m M) []string {
 		keys = append(keys, key)
 	}
 	return keys
+}
+
+// A webhook starts no run of a DAG that sets disabled: true.
+func TestWebhooks_DisabledDAG(t *testing.T) {
+	t.Parallel()
+	server := setupWebhookTestServer(t)
+	token := getWebhookAdminToken(t, server)
+
+	const dagName = "webhook-disabled"
+	createTestDAGWithSpec(t, server, token, dagName, `disabled: true
+steps:
+  - run: echo ok
+`)
+	var created api.WebhookCreateResponse
+	server.Client().Post("/api/v1/dags/"+dagName+"/webhook", nil).
+		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &created)
+
+	server.Client().Post("/api/v1/webhooks/"+dagName, api.WebhookRequest{}).
+		WithBearerToken(created.Token).ExpectStatus(http.StatusConflict).Send(t)
 }
 
 // A webhook starts no run next to the active run of a DAG with a restart_policy.

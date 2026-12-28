@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package upgrade
@@ -18,15 +18,44 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/go-resty/resty/v2"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 var _ CacheStore = (*mockCacheStore)(nil)
+
+// fakeDaguEnv makes the test binary act as a dagu whose "version" prints
+// the value of the variable.
+const fakeDaguEnv = "DAGU_UPGRADE_TEST_VERSION"
+
+func TestMain(m *testing.M) {
+	if version, ok := os.LookupEnv(fakeDaguEnv); ok {
+		fmt.Println("dagu version", version)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// fakeDagu returns the content of a dagu binary whose "version" prints
+// version. It is the test binary, which TestMain turns into that dagu, as
+// Windows runs no script as dagu.exe.
+func fakeDagu(t *testing.T, version string) string {
+	t.Helper()
+	t.Setenv(fakeDaguEnv, version)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	content, err := os.ReadFile(exe)
+	require.NoError(t, err)
+	return string(content)
+}
 
 func testBinaryName(base string) string {
 	if runtime.GOOS == "windows" {
@@ -505,6 +534,79 @@ func TestDetectInstallMethodInKubernetes(t *testing.T) {
 	require.Equal(t, InstallMethodContainer, DetectInstallMethod())
 }
 
+// Without the variable of Kubernetes, a marker file that Docker or Podman
+// puts in each container tells a container: any of the two that Spec 108
+// names. The test points the markers at files of its own.
+func TestRunningInContainerMarkers(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	require.Equal(t, []string{"/.dockerenv", "/run/.containerenv"}, containerMarkerFiles)
+
+	defaults := containerMarkerFiles
+	t.Cleanup(func() { containerMarkerFiles = defaults })
+	podman := filepath.Join(t.TempDir(), ".containerenv")
+	containerMarkerFiles = []string{filepath.Join(t.TempDir(), ".dockerenv"), podman}
+	require.False(t, RunningInContainer())
+	require.NoError(t, os.WriteFile(podman, nil, 0o600))
+	require.True(t, RunningInContainer())
+}
+
+// An install-owner marker next to the executable decides the install method
+// before any other sign, here SNAP. Other content leaves the marker without
+// effect.
+func TestDetectInstallOwner(t *testing.T) {
+	t.Setenv("SNAP", "/snap/dagu/1")
+	tests := []struct {
+		marker string
+		want   InstallMethod
+	}{
+		{"desktop", InstallMethodDesktop},
+		{"apt\n", InstallMethodApt},
+		{" dnf\r\n", InstallMethodDnf},
+		{"managed-copy", InstallMethodManagedCopy},
+		{"binary", InstallMethodSnap},
+		{"Desktop", InstallMethodSnap},
+		{"", InstallMethodSnap},
+	}
+
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%q", tt.marker), func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "install-owner"), []byte(tt.marker), 0o600))
+
+			require.Equal(t, tt.want, detectInstallMethod(filepath.Join(dir, "dagu")))
+		})
+	}
+}
+
+// Dagu Desktop ships dagu in Contents/MacOS of its app bundle, where only
+// code may lie, so the marker sits in Contents/Resources.
+func TestDetectInstallOwnerInAppBundle(t *testing.T) {
+	t.Setenv("SNAP", "/snap/dagu/1")
+	contents := filepath.Join(t.TempDir(), "Dagu Desktop.app", "Contents")
+	resources := filepath.Join(contents, "Resources")
+	require.NoError(t, os.MkdirAll(resources, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(resources, "install-owner"), []byte("desktop\n"), 0o600))
+
+	require.Equal(t, InstallMethodDesktop, detectInstallMethod(filepath.Join(contents, "MacOS", "dagu")))
+}
+
+func TestCanSelfUpgradeInstallOwner(t *testing.T) {
+	tests := map[InstallMethod]string{
+		InstallMethodDesktop:     "Installed with Dagu Desktop. Update from Dagu Desktop.",
+		InstallMethodApt:         "Installed with apt. Update with apt.",
+		InstallMethodDnf:         "Installed with dnf. Update with dnf.",
+		InstallMethodManagedCopy: "Managed by Dagu Desktop. Update from Dagu Desktop.",
+	}
+
+	for method, want := range tests {
+		t.Run(method.String(), func(t *testing.T) {
+			ok, reason := canSelfUpgrade(method)
+			require.False(t, ok)
+			require.Equal(t, want, reason)
+		})
+	}
+}
+
 func TestInstallMethodString(t *testing.T) {
 	tests := []struct {
 		method InstallMethod
@@ -516,6 +618,10 @@ func TestInstallMethodString(t *testing.T) {
 		{InstallMethodSnap, "snap"},
 		{InstallMethodContainer, "container"},
 		{InstallMethodGoInstall, "go install"},
+		{InstallMethodDesktop, "desktop"},
+		{InstallMethodApt, "apt"},
+		{InstallMethodDnf, "dnf"},
+		{InstallMethodManagedCopy, "managed-copy"},
 		{InstallMethod(99), "unknown"},
 	}
 
@@ -538,9 +644,14 @@ func TestInstallMethodUpgradeCommand(t *testing.T) {
 		{InstallMethodBinary, "dagu upgrade"},
 		{InstallMethodHomebrew, "brew upgrade dagu"},
 		{InstallMethodSnap, "snap refresh dagu"},
-		{InstallMethodGoInstall, "go install github.com/dagucloud/dagu/v2/cmd@latest"},
+		{InstallMethodGoInstall, "go install github.com/dagucloud/dagu/v3/cmd@latest"},
 		// Updating a container means pulling an image and recreating it.
 		{InstallMethodContainer, ""},
+		// The owner of an install-owner marker updates it.
+		{InstallMethodDesktop, ""},
+		{InstallMethodApt, ""},
+		{InstallMethodDnf, ""},
+		{InstallMethodManagedCopy, ""},
 	}
 
 	for _, tt := range tests {
@@ -985,6 +1096,34 @@ func TestExtractArchiveWithSubdirectory(t *testing.T) {
 	}
 }
 
+func TestExtractArchiveRejectsUnsafeEntries(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		hdr  tar.Header
+	}{
+		{name: "AbsolutePath", hdr: tar.Header{Name: "/etc/pwned", Typeflag: tar.TypeReg}},
+		{name: "ParentTraversal", hdr: tar.Header{Name: "sub/../../escape.txt", Typeflag: tar.TypeReg}},
+		{name: "Symlink", hdr: tar.Header{Name: "dagu", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"}},
+		{name: "Hardlink", hdr: tar.Header{Name: "dagu", Typeflag: tar.TypeLink, Linkname: "other"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			tmpDir := t.TempDir()
+			archivePath := filepath.Join(tmpDir, "unsafe.tar.gz")
+			createTestTarGzEntry(t, archivePath, &tt.hdr)
+			extractDir := filepath.Join(tmpDir, "extracted")
+			require.NoError(t, os.Mkdir(extractDir, 0o750))
+
+			require.Error(t, extractArchive(context.Background(), archivePath, extractDir))
+		})
+	}
+}
+
 func TestInstall(t *testing.T) {
 	tmpDir := t.TempDir()
 	archivePath := filepath.Join(tmpDir, "dagu_1.30.3_darwin_arm64.tar.gz")
@@ -998,15 +1137,17 @@ func TestInstall(t *testing.T) {
 		t.Fatalf("Failed to create old binary: %v", err)
 	}
 
+	newBinary := fakeDagu(t, "1.30.3")
 	createTestTarGz(t, archivePath, map[string]string{
-		binaryName: "#!/bin/sh\necho new",
+		binaryName: newBinary,
 	})
 
 	ctx := context.Background()
 	result, err := Install(ctx, InstallOptions{
-		ArchivePath:  archivePath,
-		TargetPath:   targetPath,
-		CreateBackup: true,
+		ArchivePath:     archivePath,
+		TargetPath:      targetPath,
+		CreateBackup:    true,
+		ExpectedVersion: "v1.30.3",
 	})
 	if err != nil {
 		t.Fatalf("Install() error: %v", err)
@@ -1026,8 +1167,8 @@ func TestInstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to read installed binary: %v", err)
 	}
-	if string(content) != "#!/bin/sh\necho new" {
-		t.Errorf("Install() binary content mismatch, got %q", string(content))
+	if string(content) != newBinary {
+		t.Error("Install() did not install the binary of the archive")
 	}
 }
 
@@ -1038,14 +1179,15 @@ func TestInstallWithoutBackup(t *testing.T) {
 	targetPath := filepath.Join(tmpDir, binaryName)
 
 	createTestTarGz(t, archivePath, map[string]string{
-		binaryName: "#!/bin/sh\necho test",
+		binaryName: fakeDagu(t, "1.30.3"),
 	})
 
 	ctx := context.Background()
 	result, err := Install(ctx, InstallOptions{
-		ArchivePath:  archivePath,
-		TargetPath:   targetPath,
-		CreateBackup: false,
+		ArchivePath:     archivePath,
+		TargetPath:      targetPath,
+		CreateBackup:    false,
+		ExpectedVersion: "v1.30.3",
 	})
 	if err != nil {
 		t.Fatalf("Install() error: %v", err)
@@ -1190,6 +1332,33 @@ func TestFormatResult(t *testing.T) {
 	})
 }
 
+// An upgrade to a later major version says so before it changes anything.
+func TestMajorUpgradeNotice(t *testing.T) {
+	version := config.Version
+	t.Cleanup(func() { config.Version = version })
+	config.Version = "2.32.1"
+
+	for target, notice := range map[string]bool{"v2.33.0": false, "v1.30.0": false, "v3.0.0-beta.1": true, "v3.0.0": true} {
+		t.Run(target, func(t *testing.T) {
+			info := &ReleaseInfo{
+				Release:       &Release{TagName: target, HTMLURL: "https://example.com/" + target},
+				Asset:         &Asset{Name: "dagu.tar.gz"},
+				TargetVersion: semver.MustParse(target),
+			}
+			result, err := UpgradeWithReleaseInfo(t.Context(), Options{DryRun: true}, info, nil)
+			require.NoError(t, err)
+			if !notice {
+				assert.Empty(t, result.MajorUpgradeNotice)
+				return
+			}
+			assert.Contains(t, result.MajorUpgradeNotice, target+" is a new major version")
+			assert.Contains(t, result.MajorUpgradeNotice, "https://example.com/"+target)
+			assert.Contains(t, FormatResult(result), result.MajorUpgradeNotice)
+			assert.Contains(t, FormatCheckResult(result), result.MajorUpgradeNotice)
+		})
+	}
+}
+
 func TestFormatCheckResult(t *testing.T) {
 	t.Run("update available", func(t *testing.T) {
 		result := &Result{
@@ -1329,6 +1498,83 @@ func TestGetLatestRelease(t *testing.T) {
 			t.Errorf("GetLatestRelease().TagName = %q, want %q", result.TagName, "v1.30.3")
 		}
 	})
+}
+
+func TestGetLatestReleaseSkipsOtherTags(t *testing.T) {
+	others := func(n int) []Release {
+		tags := []string{"desktop-stable", "desktop-preview", "helm-dagu-2.0.12", "sandbox-vm"}
+		releases := make([]Release, n)
+		for i := range releases {
+			releases[i] = Release{TagName: tags[i%len(tags)]}
+		}
+		return releases
+	}
+
+	tests := []struct {
+		name         string
+		releases     []Release
+		want         string
+		wantRequests int
+	}{
+		{
+			name:         "same page",
+			releases:     append(others(4), Release{TagName: "v2.32.0", Draft: true}, Release{TagName: "v2.32.0-beta.1"}, Release{TagName: "v2.31.1"}),
+			want:         "v2.32.0-beta.1",
+			wantRequests: 1,
+		},
+		{
+			name:         "later page",
+			releases:     append(others(23), Release{TagName: "v2.31.1"}),
+			want:         "v2.31.1",
+			wantRequests: 3,
+		},
+		{
+			name:         "no version on any page",
+			releases:     others(12),
+			wantRequests: 2,
+		},
+		{
+			name:         "page limit",
+			releases:     append(others(100), Release{TagName: "v2.31.1"}),
+			wantRequests: 10,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var requests int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				perPage, err := strconv.Atoi(r.URL.Query().Get("per_page"))
+				if err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				page := 1
+				if p := r.URL.Query().Get("page"); p != "" {
+					page, err = strconv.Atoi(p)
+					if err != nil {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+				}
+				start := min((page-1)*perPage, len(tt.releases))
+				end := min(start+perPage, len(tt.releases))
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(tt.releases[start:end])
+			}))
+			defer server.Close()
+
+			release, err := newTestGitHubClient(server.URL).GetLatestRelease(context.Background(), true)
+			if tt.want == "" {
+				require.ErrorContains(t, err, "no dagu release found")
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, release.TagName)
+			}
+			assert.Equal(t, tt.wantRequests, requests)
+		})
+	}
 }
 
 func TestGetChecksums(t *testing.T) {
@@ -1560,38 +1806,13 @@ func TestGetExecutablePath(t *testing.T) {
 	}
 }
 
-func TestReplaceUnixBinary(t *testing.T) {
-	tmpDir := t.TempDir()
-	srcPath := filepath.Join(tmpDir, "source")
-	targetPath := filepath.Join(tmpDir, "target")
-
-	if err := os.WriteFile(srcPath, []byte("new binary"), 0755); err != nil {
-		t.Fatalf("Failed to create source: %v", err)
-	}
-	if err := os.WriteFile(targetPath, []byte("old binary"), 0644); err != nil {
-		t.Fatalf("Failed to create target: %v", err)
-	}
-
-	if err := replaceUnixBinary(srcPath, targetPath, 0755); err != nil {
-		t.Fatalf("replaceUnixBinary() error: %v", err)
-	}
-
-	content, err := os.ReadFile(targetPath)
-	if err != nil {
-		t.Fatalf("Failed to read target: %v", err)
-	}
-	if string(content) != "new binary" {
-		t.Error("replaceUnixBinary() did not replace content")
-	}
-
-	assertPermsIfSupported(t, targetPath, 0755)
-}
-
-func TestReplaceBinary(t *testing.T) {
+// TestStageBinary checks that the new binary is staged beside the target,
+// with its extension and mode.
+func TestStageBinary(t *testing.T) {
 	t.Run("existing target", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		srcPath := filepath.Join(tmpDir, "source")
-		targetPath := filepath.Join(tmpDir, "target")
+		targetPath := filepath.Join(tmpDir, "target.exe")
 
 		if err := os.WriteFile(srcPath, []byte("new binary"), 0755); err != nil {
 			t.Fatalf("Failed to create source: %v", err)
@@ -1600,19 +1821,22 @@ func TestReplaceBinary(t *testing.T) {
 			t.Fatalf("Failed to create target: %v", err)
 		}
 
-		if err := replaceBinary(srcPath, targetPath); err != nil {
-			t.Fatalf("replaceBinary() error: %v", err)
+		staged, err := stageBinary(srcPath, targetPath)
+		if err != nil {
+			t.Fatalf("stageBinary() error: %v", err)
 		}
 
-		content, err := os.ReadFile(targetPath)
+		assert.Equal(t, tmpDir, filepath.Dir(staged))
+		assert.Equal(t, ".exe", filepath.Ext(staged))
+		content, err := os.ReadFile(staged)
 		if err != nil {
-			t.Fatalf("Failed to read target: %v", err)
+			t.Fatalf("Failed to read staged binary: %v", err)
 		}
 		if string(content) != "new binary" {
-			t.Error("replaceBinary() did not replace content")
+			t.Error("stageBinary() did not copy content")
 		}
 
-		assertPermsIfSupported(t, targetPath, 0700)
+		assertPermsIfSupported(t, staged, 0700)
 	})
 
 	t.Run("new target", func(t *testing.T) {
@@ -1624,11 +1848,12 @@ func TestReplaceBinary(t *testing.T) {
 			t.Fatalf("Failed to create source: %v", err)
 		}
 
-		if err := replaceBinary(srcPath, targetPath); err != nil {
-			t.Fatalf("replaceBinary() error: %v", err)
+		staged, err := stageBinary(srcPath, targetPath)
+		if err != nil {
+			t.Fatalf("stageBinary() error: %v", err)
 		}
 
-		assertPermsIfSupported(t, targetPath, 0755)
+		assertPermsIfSupported(t, staged, 0755)
 	})
 }
 
@@ -1836,7 +2061,7 @@ func TestInstallBackupTimestamp(t *testing.T) {
 	}
 
 	createTestTarGz(t, archivePath, map[string]string{
-		binaryName: "#!/bin/sh\necho new",
+		binaryName: fakeDagu(t, "1.30.3"),
 	})
 
 	// Create an existing .bak file
@@ -1847,9 +2072,10 @@ func TestInstallBackupTimestamp(t *testing.T) {
 
 	ctx := context.Background()
 	result, err := Install(ctx, InstallOptions{
-		ArchivePath:  archivePath,
-		TargetPath:   targetPath,
-		CreateBackup: true,
+		ArchivePath:     archivePath,
+		TargetPath:      targetPath,
+		CreateBackup:    true,
+		ExpectedVersion: "v1.30.3",
 	})
 	if err != nil {
 		t.Fatalf("Install() error: %v", err)
@@ -1880,17 +2106,17 @@ func TestInstallBackupTimestamp(t *testing.T) {
 
 func TestReplaceWindowsBinary(t *testing.T) {
 	tmpDir := t.TempDir()
-	srcPath := filepath.Join(tmpDir, "source")
+	stagedPath := filepath.Join(tmpDir, "staged")
 	targetPath := filepath.Join(tmpDir, "target")
 
-	if err := os.WriteFile(srcPath, []byte("new binary"), 0755); err != nil {
-		t.Fatalf("Failed to create source: %v", err)
+	if err := os.WriteFile(stagedPath, []byte("new binary"), 0755); err != nil {
+		t.Fatalf("Failed to create staged binary: %v", err)
 	}
 	if err := os.WriteFile(targetPath, []byte("old binary"), 0644); err != nil {
 		t.Fatalf("Failed to create target: %v", err)
 	}
 
-	if err := replaceWindowsBinary(srcPath, targetPath, 0755); err != nil {
+	if err := replaceWindowsBinary(stagedPath, targetPath); err != nil {
 		t.Fatalf("replaceWindowsBinary() error: %v", err)
 	}
 
@@ -1901,8 +2127,6 @@ func TestReplaceWindowsBinary(t *testing.T) {
 	if string(content) != "new binary" {
 		t.Error("replaceWindowsBinary() did not replace content")
 	}
-
-	assertPermsIfSupported(t, targetPath, 0755)
 
 	// .old should have been cleaned up
 	if _, err := os.Stat(targetPath + ".old"); !os.IsNotExist(err) {
@@ -1939,4 +2163,19 @@ func createTestTarGz(t testing.TB, path string, files map[string]string) {
 			t.Fatalf("Failed to write tar content: %v", err)
 		}
 	}
+}
+
+// createTestTarGzEntry creates a test tar.gz archive holding one entry with
+// the given header and no content.
+func createTestTarGzEntry(t testing.TB, path string, hdr *tar.Header) {
+	t.Helper()
+
+	file, err := os.Create(path)
+	require.NoError(t, err)
+	gzWriter := gzip.NewWriter(file)
+	tarWriter := tar.NewWriter(gzWriter)
+	require.NoError(t, tarWriter.WriteHeader(hdr))
+	require.NoError(t, tarWriter.Close())
+	require.NoError(t, gzWriter.Close())
+	require.NoError(t, file.Close())
 }

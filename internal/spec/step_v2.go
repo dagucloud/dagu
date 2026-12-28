@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -6,10 +6,12 @@ package spec
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 var v2LegacyExecutionFields = map[string]struct{}{
@@ -56,6 +58,8 @@ const (
 	artifactActionPrefix = "artifact."
 	browserActionPrefix  = "browser."
 	computerActionPrefix = "computer."
+	redisActionPrefix    = "redis."
+	stateActionPrefix    = "state."
 )
 
 var builtinActions = map[string]builtinAction{
@@ -69,6 +73,7 @@ var builtinActions = map[string]builtinAction{
 	"archive.list":        operationAction("archive", "list"),
 	"browser.extract":     {normalize: normalizeBrowserExtractAction},
 	"browser.run":         {executorType: ir.ExecutorTypeBrowser, normalize: normalizeBrowserRunAction},
+	"agent.run":           {normalize: normalizeAgentRunAction},
 	"chat.completion":     {executorType: "chat", normalize: normalizeChatAction},
 	"clickhouse.query":    {executorType: "clickhouse", normalize: normalizeClickHouseQueryAction},
 	"computer.extract":    {normalize: normalizeComputerExtractAction},
@@ -142,7 +147,10 @@ var builtinActions = map[string]builtinAction{
 	"xlsx.write_cells":    xlsxAction("write_cells", true),
 }
 
-func normalizeStepExecutionRaw(raw map[string]any, registry *customStepTypeRegistry) (map[string]any, error) {
+// normalizeStepExecutionRaw rewrites the run or action of raw, a step as
+// written, into step fields. location names the step in the error of a
+// mistyped name.
+func normalizeStepExecutionRaw(raw map[string]any, registry *customStepTypeRegistry, location string) (map[string]any, error) {
 	if raw == nil {
 		return nil, nil
 	}
@@ -159,12 +167,12 @@ func normalizeStepExecutionRaw(raw map[string]any, registry *customStepTypeRegis
 	normalized := cloneMap(raw)
 	if hasRun {
 		if err := normalizeRunStep(normalized, raw); err != nil {
-			return nil, err
+			return nil, locateWithKey(err, location, raw)
 		}
 		return normalized, nil
 	}
 
-	if err := normalizeActionStep(normalized, raw, registry); err != nil {
+	if err := normalizeActionStep(normalized, raw, registry, location); err != nil {
 		return nil, err
 	}
 	return normalized, nil
@@ -191,7 +199,7 @@ func normalizeRunStep(normalized, raw map[string]any) error {
 		}
 		for key, val := range with {
 			if _, ok := v2RunWithFields[key]; !ok {
-				return ir.NewValidationError("with", withRaw, fmt.Errorf("run only supports shell, shell_args, and shell_packages in with; got %q", key))
+				return unsupportedWithKey(with, fmt.Sprintf("run only supports shell, shell_args, and shell_packages in with; got %q", key), key, sortedKeys(v2RunWithFields)...)
 			}
 			normalized[key] = cloneAny(val)
 		}
@@ -203,7 +211,7 @@ func normalizeRunStep(normalized, raw map[string]any) error {
 	return nil
 }
 
-func normalizeActionStep(normalized, raw map[string]any, registry *customStepTypeRegistry) error {
+func normalizeActionStep(normalized, raw map[string]any, registry *customStepTypeRegistry, location string) error {
 	for field := range v2LegacyExecutionFields {
 		if _, exists := raw[field]; exists {
 			return ir.NewValidationError("action", raw["action"], fmt.Errorf("action cannot be used together with %s", field))
@@ -250,12 +258,40 @@ func normalizeActionStep(normalized, raw map[string]any, registry *customStepTyp
 	}
 
 	if builtin, ok := builtinActions[action]; ok {
-		return builtin.normalize(normalized, with)
+		return locateWithKey(builtin.normalize(normalized, with), location, raw)
 	}
-	if after, ok0 := strings.CutPrefix(action, "redis."); ok0 {
+	if after, ok0 := strings.CutPrefix(action, redisActionPrefix); ok0 {
 		return normalizeRedisAction(normalized, with, after)
 	}
-	return ir.NewValidationError("action", raw["action"], fmt.Errorf("unknown action %q", action))
+	return atLocation(location, "action", raw, unknownAction(action, registry))
+}
+
+// unknownAction returns the error of action, which names no action, with the
+// builtin or custom action it may mean.
+func unknownAction(action string, registry *customStepTypeRegistry) error {
+	known := slices.Collect(maps.Keys(builtinActions))
+	if registry != nil {
+		for name, customType := range registry.entries {
+			if customType.Kind == customStepKindAction {
+				known = append(known, name)
+			}
+		}
+	}
+	// A Redis action is redis. followed by any operation.
+	if _, operation, ok := strings.Cut(action, "."); ok && operation != "" {
+		known = append(known, redisActionPrefix+operation)
+	}
+	return suggest(fmt.Errorf("unknown action %q", action), action, known)
+}
+
+// unknownType returns the error of typeName, which a step has as type and
+// which names no step type. It is often the name of an action.
+func unknownType(typeName string, registry *customStepTypeRegistry) error {
+	_, isAction := builtinActions[typeName]
+	if isAction || strings.HasPrefix(typeName, redisActionPrefix) {
+		return fmt.Errorf("unknown type %q. Use action: %s", typeName, typeName)
+	}
+	return unknownAction(typeName, registry)
 }
 
 func isRemoteActionReference(action string) bool {
@@ -391,18 +427,15 @@ func actionWith(raw map[string]any) (map[string]any, error) {
 	}
 	with, ok := withRaw.(map[string]any)
 	if !ok {
-		return nil, ir.NewValidationError("with", withRaw, fmt.Errorf("with must be an object"))
+		return nil, ir.NewValidationError("with", nil, fmt.Errorf("with must be an object"))
 	}
 	return cloneMap(with), nil
 }
 
 func requireActionField(with map[string]any, field string) (any, error) {
-	if with == nil {
-		return nil, ir.NewValidationError("with", nil, fmt.Errorf("with.%s is required", field))
-	}
 	value, exists := with[field]
 	if !exists {
-		return nil, ir.NewValidationError("with", with, fmt.Errorf("with.%s is required", field))
+		return nil, missingWithKey(with, fmt.Sprintf("with.%s is required", field), field)
 	}
 	return value, nil
 }
@@ -466,7 +499,7 @@ func normalizeDecisionAction(normalized map[string]any, with map[string]any) err
 // replaces the DAG-level llm block as it does for chat.completion.
 func normalizeBrowserRunAction(normalized map[string]any, with map[string]any) error {
 	if _, ok := with["do"]; !ok {
-		return ir.NewValidationError("with", with, fmt.Errorf("browser.run requires with.do"))
+		return missingWithKey(with, "browser.run requires with.do", "do")
 	}
 	moveActionLLM(normalized, with)
 	return finishAction(normalized, ir.ExecutorTypeBrowser, with)
@@ -484,7 +517,7 @@ func moveActionLLM(normalized map[string]any, with map[string]any) {
 // browser.run does.
 func normalizeComputerRunAction(normalized map[string]any, with map[string]any) error {
 	if _, ok := with["do"]; !ok {
-		return ir.NewValidationError("with", with, fmt.Errorf("computer.run requires with.do"))
+		return missingWithKey(with, "computer.run requires with.do", "do")
 	}
 	moveActionLLM(normalized, with)
 	return finishAction(normalized, ir.ExecutorTypeComputer, with)
@@ -552,7 +585,7 @@ func normalizeDagRunAction(normalized map[string]any, with map[string]any) error
 	}
 	for key := range with {
 		if key != "dag" && key != "params" {
-			return ir.NewValidationError("with", with, fmt.Errorf("dag.run does not support with.%s", key))
+			return unsupportedWithKey(with, fmt.Sprintf("dag.run does not support with.%s", key), key, "dag", "params")
 		}
 	}
 	normalized["call"] = dagName
@@ -571,7 +604,7 @@ func normalizeDagEnqueueAction(normalized map[string]any, with map[string]any) e
 	}
 	for key := range with {
 		if key != "dag" && key != "params" && key != "queue" {
-			return ir.NewValidationError("with", with, fmt.Errorf("dag.enqueue does not support with.%s", key))
+			return unsupportedWithKey(with, fmt.Sprintf("dag.enqueue does not support with.%s", key), key, "dag", "params", "queue")
 		}
 	}
 	normalized["type"] = ir.ExecutorTypeDAGEnqueue
@@ -603,7 +636,7 @@ func normalizeExecAction(normalized map[string]any, with map[string]any) error {
 	}
 	for key := range with {
 		if key != "command" && key != "args" {
-			return ir.NewValidationError("with", with, fmt.Errorf("exec does not support with.%s", key))
+			return unsupportedWithKey(with, fmt.Sprintf("exec does not support with.%s", key), key, "command", "args")
 		}
 	}
 	normalized["exec"] = exec
@@ -644,7 +677,7 @@ func normalizeClickHouseQueryAction(normalized map[string]any, with map[string]a
 	case hasQuery:
 		return normalizeCommandAction(normalized, "clickhouse", with, "query")
 	default:
-		return ir.NewValidationError("with", nil, fmt.Errorf("with.query or with.file is required"))
+		return missingWithKey(with, "with.query or with.file is required", "query", "file")
 	}
 }
 
@@ -666,8 +699,27 @@ func optionalCommandAction(executorType, field string) builtinAction {
 }
 
 func normalizeHarnessRunAction(normalized map[string]any, with map[string]any) error {
-	if err := normalizeCommandAction(normalized, "harness", with, "prompt"); err != nil {
-		return err
+	if raw, ok := with["skills"]; ok {
+		// An explicit empty list must survive normalization so a child
+		// handler can clear inherited skills.
+		if _, err := ir.ParseHarnessSkills(raw); err != nil && !ir.IsHarnessSkillsRef(raw) {
+			return ir.NewValidationError("with.skills", nil, err)
+		}
+	}
+	if files, ok := with["prompt_files"]; ok {
+		if _, hasPrompt := with["prompt"]; hasPrompt {
+			return ir.NewValidationError("with.prompt_files", files, fmt.Errorf("with.prompt and with.prompt_files are mutually exclusive"))
+		}
+		if err := finishAction(normalized, "harness", with); err != nil {
+			return err
+		}
+	} else {
+		if _, ok := with["prompt"]; !ok {
+			return missingWithKey(with, "with.prompt is required when with.prompt_files is not supplied", "prompt", "prompt_files")
+		}
+		if err := normalizeCommandAction(normalized, "harness", with, "prompt"); err != nil {
+			return err
+		}
 	}
 	cfg, _ := normalized["with"].(map[string]any)
 	if stdin, ok := cfg["stdin"]; ok {
@@ -800,7 +852,7 @@ func validateGitWorktreeFields(with map[string]any, allowed map[string]gitWorktr
 	for name, value := range with {
 		kind, ok := allowed[name]
 		if !ok {
-			return ir.NewValidationError("with", with, fmt.Errorf("unsupported git worktree field %q", name))
+			return unsupportedWithKey(with, fmt.Sprintf("unsupported git worktree field %q", name), name, sortedKeys(allowed)...)
 		}
 		switch kind {
 		case gitWorktreeString:
@@ -844,7 +896,7 @@ func normalizeTemplateAction(normalized map[string]any, with map[string]any) err
 	_, hasTemplate := with["template"]
 	refValue, hasRef := with["template_ref"]
 	if hasTemplate == hasRef {
-		return ir.NewValidationError("with", with, fmt.Errorf("template.render requires exactly one of with.template or with.template_ref"))
+		return missingWithKey(with, "template.render requires exactly one of with.template or with.template_ref", "template", "template_ref")
 	}
 
 	if hasTemplate {
@@ -936,12 +988,11 @@ func normalizeRouterAction(normalized map[string]any, with map[string]any) error
 	if err != nil {
 		return err
 	}
+	delete(with, "value")
+	delete(with, "routes")
 	normalized["value"] = value
 	normalized["routes"] = cloneAny(routes)
-	delete(normalized, "with")
-	normalized["type"] = "router"
-	delete(normalized, "action")
-	return nil
+	return finishAction(normalized, ir.ExecutorTypeRouter, with)
 }
 
 func normalizeChatAction(normalized map[string]any, with map[string]any) error {
@@ -950,7 +1001,7 @@ func normalizeChatAction(normalized map[string]any, with map[string]any) error {
 		return err
 	}
 	if !ok {
-		return ir.NewValidationError("with", with, fmt.Errorf("chat.completion requires with.prompt or with.messages"))
+		return missingWithKey(with, "chat.completion requires with.prompt or with.messages", "prompt", "messages")
 	}
 	normalized["messages"] = messages
 	delete(with, "prompt")
@@ -1012,5 +1063,5 @@ func isBuiltinActionName(name string) bool {
 	if _, ok := builtinActions[name]; ok {
 		return true
 	}
-	return strings.HasPrefix(name, "redis.") && strings.TrimPrefix(name, "redis.") != ""
+	return strings.HasPrefix(name, redisActionPrefix) && strings.TrimPrefix(name, redisActionPrefix) != ""
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -11,13 +11,14 @@ import {
 import React from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { NodeStatus, Status } from '@/api/v1/schema';
+import { NodeStatus, NamespaceState, Status, UserRole } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { LayoutChromeProvider } from '@/contexts/LayoutChromeContext';
+import { NamespaceContext } from '@/contexts/NamespaceContext';
 import { WorkflowWorkspace } from '@/features/workflow-workspace';
 import { LogPopoutPage } from '@/features/workflow-workspace/popout/LogPopoutPage';
 import { useQuery } from '@/hooks/api';
-import { WorkspaceKind } from '@/lib/workspace';
+import type { Namespace } from '@/lib/namespace';
 import LegacyRunRedirect from '@/pages/dag-runs/LegacyRunRedirect';
 import DAGDetails from '..';
 
@@ -80,7 +81,6 @@ const setTitle = vi.fn();
 const appBarValue = {
   selectedRemoteNode: 'local',
   setTitle,
-  workspaceSelection: { kind: WorkspaceKind.all },
 } as never;
 
 const dagData = {
@@ -129,6 +129,53 @@ function renderPage(
     </MemoryRouter>
   );
 }
+
+function namespace(name: string, displayName: string): Namespace {
+  return {
+    name,
+    displayName,
+    createdAt: '2026-01-01T00:00:00Z',
+    state: NamespaceState.active,
+    role: UserRole.viewer,
+  };
+}
+
+// Renders the page with the default namespace selected.
+function renderNamespacePage(initialEntry: string) {
+  render(
+    <NamespaceContext.Provider
+      value={{
+        namespaces: [
+          namespace('default', 'Default'),
+          namespace('weather', 'Forecasts'),
+        ],
+        loaded: true,
+        error: null,
+        namespace: 'default',
+        selectNamespace: vi.fn(),
+        refresh: vi.fn(),
+      }}
+    >
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <LayoutChromeProvider value={{ claimFullBleed, claimHideBreadcrumb }}>
+          <AppBarContext.Provider value={appBarValue}>
+            <Routes>
+              <Route path="/dags/:fileName" element={<DAGDetails />} />
+            </Routes>
+          </AppBarContext.Provider>
+        </LayoutChromeProvider>
+      </MemoryRouter>
+    </NamespaceContext.Provider>
+  );
+}
+
+// The 404 of a DAG that the namespace lacks names the namespaces the caller
+// can see that have one.
+const notInNamespace = {
+  code: 'not_found',
+  message: 'DAG forecast not found in namespace default',
+  details: { namespaces: ['weather'] },
+};
 
 // parity:test-dag-page-index
 // parity:shell-route-dag-page
@@ -189,7 +236,6 @@ describe('DAGDetails page', () => {
 
   // The workspace is the only body of the page, with the states, scope and
   // providers around it. Redirects run before it mounts.
-  // parity:page-workspace-mismatch
   // parity:shell-workspace-scope
   // parity:shell-not-found
   // parity:shell-load-error
@@ -221,7 +267,6 @@ describe('DAGDetails page', () => {
         fileName: 'release-notes',
         tab: undefined,
         dagData,
-        workspaceName: null,
         legacyHistoryIdx: null,
       });
       expect(props?.refreshDag).toBe(mutateDag);
@@ -255,26 +300,6 @@ describe('DAGDetails page', () => {
       }
     );
 
-    it('gives the workspace its name from the labels', () => {
-      useQueryMock.mockImplementation(
-        (path) =>
-          ({
-            data:
-              path === '/dags/{fileName}'
-                ? {
-                    ...dagData,
-                    dag: { ...dagData.dag, labels: ['workspace=w'] },
-                  }
-                : undefined,
-            mutate: vi.fn(),
-          }) as never
-      );
-
-      renderPage('/dags/release-notes?workspace=w');
-
-      expect(lastWorkspaceProps()?.workspaceName).toBe('w');
-    });
-
     it('explains when the workflow does not exist', () => {
       useQueryMock.mockImplementation(
         () =>
@@ -297,6 +322,42 @@ describe('DAGDetails page', () => {
       expect(workspaceMock).not.toHaveBeenCalled();
       expect(claimFullBleed).not.toHaveBeenCalled();
       expect(claimHideBreadcrumb).not.toHaveBeenCalled();
+    });
+
+    // A link may open in another namespace than the one it was copied in.
+    it('names the namespace shown and links to the namespace that has the workflow', () => {
+      useQueryMock.mockImplementation(
+        () =>
+          ({ data: undefined, error: notInNamespace, mutate: vi.fn() }) as never
+      );
+
+      renderNamespacePage('/dags/forecast?namespace=default');
+
+      expect(
+        screen.getByRole('heading', { name: 'Workflow not found' })
+      ).toBeVisible();
+      expect(screen.getByText(/has no workflow named/).textContent).toBe(
+        'Default has no workflow named forecast.'
+      );
+      expect(
+        screen.getByRole('link', { name: 'Open it in Forecasts' })
+      ).toHaveAttribute('href', '/dags/forecast?namespace=weather');
+    });
+
+    it('links a run to the namespace that has its workflow', () => {
+      useQueryMock.mockImplementation(
+        () =>
+          ({ data: undefined, error: notInNamespace, mutate: vi.fn() }) as never
+      );
+
+      renderNamespacePage('/dags/forecast?run=r1&namespace=default');
+
+      expect(
+        screen.getByRole('heading', { name: 'Run not found' })
+      ).toBeVisible();
+      expect(
+        screen.getByRole('link', { name: 'Open it in Forecasts' })
+      ).toHaveAttribute('href', '/dags/forecast?run=r1&namespace=weather');
     });
 
     it('offers a retry when the run of a link cannot be read', () => {
@@ -498,116 +559,6 @@ describe('DAGDetails page', () => {
 
       expect(screen.getByRole('status', { name: 'Loading...' })).toBeVisible();
       expect(workspaceMock).not.toHaveBeenCalled();
-    });
-
-    it('explains a workflow outside the selected workspace', () => {
-      renderPage('/dags/release-notes?workspace=other&remoteNode=edge');
-
-      expect(
-        screen.getByText('This workflow is not in the selected workspace.')
-      ).toBeVisible();
-      // Both ways out keep the remote node; only one of them leaves the scope.
-      const back = screen.getByRole('link', { name: 'Back to Workflows' });
-      expect(back.getAttribute('href')).toContain('/dags?');
-      expect(back.getAttribute('href')).toContain('remoteNode=edge');
-      const all = screen.getByRole('link', { name: 'Show in all workspaces' });
-      expect(all.getAttribute('href')).toContain('/dags/release-notes?');
-      expect(all.getAttribute('href')).toContain('remoteNode=edge');
-      expect(all.getAttribute('href')).not.toContain('workspace=');
-      expect(workspaceMock).not.toHaveBeenCalled();
-      expect(claimFullBleed).not.toHaveBeenCalled();
-      expect(claimHideBreadcrumb).not.toHaveBeenCalled();
-    });
-
-    it('offers the workspace of a workflow outside the selected one', () => {
-      useQueryMock.mockImplementation(
-        (path) =>
-          ({
-            data:
-              path === '/dags/{fileName}'
-                ? {
-                    ...dagData,
-                    dag: { ...dagData.dag, labels: ['workspace=team-b'] },
-                  }
-                : undefined,
-            mutate: vi.fn(),
-          }) as never
-      );
-
-      renderPage('/dags/release-notes?remoteNode=local', {
-        ...(appBarValue as object),
-        workspaceSelection: {
-          kind: WorkspaceKind.workspace,
-          workspace: 'team-a',
-        },
-      } as never);
-
-      expect(
-        screen.getByText('This workflow is not in the selected workspace.')
-      ).toBeVisible();
-      const own = screen.getByRole('link', {
-        name: 'Show in workspace team-b',
-      });
-      const href = new URL(own.getAttribute('href') ?? '', 'http://x');
-      expect(href.pathname).toBe('/dags/release-notes');
-      expect(Object.fromEntries(href.searchParams)).toEqual({
-        remoteNode: 'local',
-        workspace: 'team-b',
-      });
-    });
-
-    // The links of notifications and incidents name a run and no workspace;
-    // the run opens whatever workspace the app bar selects.
-    it('opens a run link of a workflow outside the selected workspace', () => {
-      useQueryMock.mockImplementation(
-        (path) =>
-          ({
-            data:
-              path === '/dags/{fileName}'
-                ? {
-                    ...dagData,
-                    dag: { ...dagData.dag, labels: ['workspace=team-b'] },
-                  }
-                : undefined,
-            mutate: vi.fn(),
-          }) as never
-      );
-
-      renderPage('/dags/release-notes?remoteNode=local&run=r1', {
-        ...(appBarValue as object),
-        workspaceSelection: {
-          kind: WorkspaceKind.workspace,
-          workspace: 'team-a',
-        },
-      } as never);
-
-      expect(
-        screen.queryByText('This workflow is not in the selected workspace.')
-      ).not.toBeInTheDocument();
-      expect(workspaceMock).toHaveBeenCalled();
-    });
-
-    // ?workspace names the workspace over the selection of the app bar. The
-    // way out of it selects all workspaces, or the selection of the app bar
-    // hides the workflow again.
-    it('selects all workspaces from Show in all workspaces', () => {
-      const selectWorkspace = vi.fn();
-      renderPage('/dags/release-notes?workspace=other', {
-        ...(appBarValue as object),
-        workspaceSelection: {
-          kind: WorkspaceKind.workspace,
-          workspace: 'other',
-        },
-        selectWorkspace,
-      } as never);
-
-      fireEvent.click(
-        screen.getByRole('link', { name: 'Show in all workspaces' })
-      );
-
-      expect(selectWorkspace).toHaveBeenCalledWith({
-        kind: WorkspaceKind.all,
-      });
     });
 
     it('scopes the workspace to the remote node of the URL', () => {

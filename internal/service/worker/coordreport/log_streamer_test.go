@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordreport_test
@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/service/worker/coordreport"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/worker/coordreport"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -289,6 +289,32 @@ func TestNewStepWriter(t *testing.T) {
 	assert.Equal(t, streamer, snapshot.Streamer)
 	assert.False(t, snapshot.Closed)
 	assert.False(t, snapshot.StreamInitFailed)
+}
+
+// A step that runs again in the attempt continues its log. Another attempt has a log
+// of its own.
+func TestStepWriterContinuesLog(t *testing.T) {
+	t.Parallel()
+	stream := &mockStreamLogsClient{}
+	client := &logStreamerMockClient{
+		streamLogsFunc: func(context.Context) (coordinatorv1.CoordinatorService_StreamLogsClient, error) { return stream, nil },
+	}
+	streamer := coordreport.NewLogStreamer(client, "w", "r", "d", "a", ir.DAGRunRef{})
+	run := func(output string) {
+		writer := streamer.NewStepWriter(context.Background(), "step", runctx.StreamTypeStdout)
+		_, err := writer.Write([]byte(output))
+		require.NoError(t, err)
+		require.NoError(t, writer.Close())
+	}
+
+	run("first\n")
+	run("second\n")
+	chunks := stream.getSentChunks()
+	assert.Equal(t, "first\nsecond\n", replayPositionedLog(chunks, coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDOUT))
+
+	streamer.SetAttemptID("b")
+	run("third\n")
+	assert.Equal(t, "third\n", replayPositionedLog(stream.getSentChunks()[len(chunks):], coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDOUT))
 }
 
 func TestWrite_SmallData(t *testing.T) {
@@ -2093,4 +2119,38 @@ func TestLogStreamer_RaceDetector(t *testing.T) {
 
 	wg.Wait()
 	assert.Greater(t, ops, int64(0))
+}
+
+// A save of the stream file ends every stream that it used, also the one
+// that a large record opened before the save sent the rest, so the saves of
+// a repeating step leave no stream context behind.
+func TestSaveAgentStreamEndsItsStreams(t *testing.T) {
+	t.Parallel()
+	var (
+		mu       sync.Mutex
+		contexts []context.Context
+	)
+	client := &logStreamerMockClient{
+		streamLogsFunc: func(ctx context.Context) (coordinatorv1.CoordinatorService_StreamLogsClient, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			contexts = append(contexts, ctx)
+			return &mockStreamLogsClient{}, nil
+		},
+	}
+	streamer := coordreport.NewLogStreamer(client, "w", "r", "d", "a", ir.DAGRunRef{})
+	writer := streamer.NewStepWriter(context.Background(), "review", runctx.StreamTypeAgentStream)
+	t.Cleanup(func() { _ = writer.Close() })
+
+	for range 2 {
+		record := strings.Repeat("x", coordreport.LogBufferSize) + "\n"
+		require.NoError(t, streamer.SaveAgentStream(context.Background(), "review", strings.NewReader(record)))
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotEmpty(t, contexts)
+	for i, ctx := range contexts {
+		assert.Error(t, ctx.Err(), "stream %d", i)
+	}
 }

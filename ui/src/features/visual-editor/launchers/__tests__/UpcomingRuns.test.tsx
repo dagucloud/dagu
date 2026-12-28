@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -150,6 +150,10 @@ describe('UpcomingRuns', () => {
   });
 
   it.each([
+    [
+      UpcomingRunsHold.disabled,
+      'This DAG is disabled. None of these runs will start.',
+    ],
     [
       UpcomingRunsHold.suspended,
       'This DAG is suspended. None of these runs will start until it is resumed.',

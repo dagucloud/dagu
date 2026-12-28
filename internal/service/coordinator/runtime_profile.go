@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -9,16 +9,16 @@ import (
 	"fmt"
 	"time"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	profilepkg "github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	secretpkg "github.com/dagucloud/dagu/v3/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -32,8 +32,8 @@ type RuntimeProfileRun struct {
 	AttemptKey string
 	AttemptID  string
 	DAGName    string
-	// Project is the project whose run the attempt runs.
-	Project dispatch.ProjectScope
+	// Namespace is the namespace whose run the attempt runs.
+	Namespace dispatch.NamespaceScope
 }
 
 const runtimeProfileAccessDenied = "runtime profile access denied"
@@ -132,7 +132,7 @@ func runtimeProfileRequest(req profilepkg.RuntimeRequest, run RuntimeProfileRun)
 		ProfileName: req.ProfileName,
 		Workspace:   req.Workspace,
 		DagName:     run.DAGName,
-		Project:     convert.ProjectScopeToProto(run.Project),
+		Namespace:   convert.NamespaceScopeToProto(run.Namespace),
 	}
 }
 
@@ -140,7 +140,7 @@ func (h *Handler) ResolveRuntimeProfile(
 	ctx context.Context,
 	req *coordinatorv1.ResolveRuntimeProfileRequest,
 ) (*coordinatorv1.ResolveRuntimeProfileResponse, error) {
-	ctx, err := h.inProjectOf(ctx, req.GetProject())
+	ctx, err := h.inNamespaceOf(ctx, req.GetNamespace())
 	if err != nil {
 		return nil, err
 	}
@@ -161,13 +161,10 @@ func (h *Handler) ResolveRuntimeProfile(
 	return runtimeProfileToProto(resolved), nil
 }
 
-// runtimeProfileResolver returns the resolver for workers' requests. While
-// projects are on, the workspace a request names adds no layer.
+// runtimeProfileResolver returns the resolver for workers' requests: the
+// profiles of the task's namespace alone, whatever workspace a request names.
 func (h *Handler) runtimeProfileResolver(ctx context.Context) profilepkg.RuntimeResolver {
-	if h.projectsEnabled {
-		return profilepkg.NewProjectResolver(h.stores(ctx).ProfileStore, h.stores(ctx).SecretStore)
-	}
-	return profilepkg.NewResolver(h.stores(ctx).ProfileStore, h.stores(ctx).SecretStore)
+	return profilepkg.NewNamespaceResolver(h.stores(ctx).ProfileStore, h.stores(ctx).SecretStore)
 }
 
 func (h *Handler) authorizeRuntimeProfile(ctx context.Context, req *coordinatorv1.ResolveRuntimeProfileRequest) error {

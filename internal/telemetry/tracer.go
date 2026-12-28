@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package telemetry
@@ -11,8 +11,8 @@ import (
 	"os"
 	"strings"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace"
@@ -29,7 +29,7 @@ import (
 
 const (
 	// TracerName is the name of the tracer
-	TracerName = "github.com/dagucloud/dagu/v2"
+	TracerName = "github.com/dagucloud/dagu/v3"
 )
 
 // Tracer wraps OpenTelemetry tracer with DAG-specific configuration
@@ -40,19 +40,12 @@ type Tracer struct {
 }
 
 // NewTracer creates a new OpenTelemetry tracer for a DAG.
-// The vars parameter is used to evaluate environment variables and secrets in the OTel config.
-func NewTracer(ctx context.Context, dag *ir.DAG, vars map[string]string) (*Tracer, error) {
+// The OTel config reads its environment variables and secrets from scope.
+func NewTracer(ctx context.Context, dag *ir.DAG, scope *cmnvalue.EnvScope) (*Tracer, error) {
 	if dag.OTel == nil || !dag.OTel.Enabled {
 		return &Tracer{tracer: otel.Tracer(TracerName)}, nil
 	}
 
-	scope := cmnvalue.GetEnvScope(ctx)
-	if len(vars) > 0 {
-		if scope == nil {
-			scope = cmnvalue.NewEnvScope(nil, false)
-		}
-		scope = scope.WithEntries(vars, cmnvalue.EnvSourceStepEnv)
-	}
 	resolver := cmnvalue.NewResolver(cmnvalue.StaticScope{}, cmnvalue.RuntimeScope{Env: scope})
 	cfgAny, err := resolver.Object(ctx, *dag.OTel, cmnvalue.HostConfigObjectField("otel"))
 	if err != nil {
@@ -196,7 +189,8 @@ func createResource(dag *ir.DAG) (*resource.Resource, error) {
 					if val, ok := dagVars[name]; ok {
 						return val
 					}
-					return os.Getenv(name)
+					value, _ := cmnvalue.LookupProcessEnv(name)
+					return value
 				})
 				attrs = append(attrs, attribute.String(key, expanded))
 			case int:

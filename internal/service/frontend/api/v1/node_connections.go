@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -13,12 +13,12 @@ import (
 	"strings"
 	"time"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/nodeconn"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/nodeconn"
+	secretpkg "github.com/dagucloud/dagu/v3/internal/secret"
 )
 
 const (
@@ -47,7 +47,7 @@ func (a *API) TestInventoryNodeConnections(ctx context.Context, request api.Test
 	if err != nil {
 		return nil, err
 	}
-	if err := a.requireOperatorOrAbove(ctx); err != nil {
+	if err := a.requireOperatorInScope(ctx); err != nil {
 		return nil, err
 	}
 	if request.Body == nil {
@@ -110,7 +110,7 @@ func (a *API) TestNewInventoryNode(ctx context.Context, request api.TestNewInven
 	if err != nil {
 		return nil, err
 	}
-	if err := a.requireDeveloperOrAbove(ctx); err != nil {
+	if err := a.requireDeveloperInScope(ctx); err != nil {
 		return nil, err
 	}
 	if request.Body == nil {
@@ -191,7 +191,7 @@ func (a *API) TrustInventoryNodeHostKeys(ctx context.Context, request api.TrustI
 	if err != nil {
 		return nil, err
 	}
-	if err := a.requireDeveloperOrAbove(ctx); err != nil {
+	if err := a.requireDeveloperInScope(ctx); err != nil {
 		return nil, err
 	}
 	if request.Body == nil || len(request.Body.Keys) == 0 {

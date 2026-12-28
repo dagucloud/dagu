@@ -1,10 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { getQueryErrorMessage, isNotFoundQueryError } from '@/lib/queryErrors';
+import type { components } from '@/api/v1/schema';
 import type { ApiDAGDetails } from '../contracts';
 import type { RunRef } from '../data/types';
 
@@ -16,6 +17,8 @@ export interface RunSpec {
    * from the base config. Undefined until it is loaded.
    */
   type?: ApiDAGDetails['type'];
+  /** The steps and outputs that steps of `text` can reference. */
+  referenceScope?: components['schemas']['ReferenceScope'];
   /** The run has no stored definition (404 or empty), so text is the saved definition. */
   missing: boolean;
   isLoading: boolean;
@@ -65,6 +68,7 @@ export function useRunSpec(ref: RunRef | null, fileName: string): RunSpec {
     return {
       text: savedQuery.data?.spec ?? null,
       type: savedQuery.data?.dag?.type,
+      referenceScope: savedQuery.data?.referenceScope,
       missing: true,
       isLoading: savedQuery.data === undefined && savedQuery.error == null,
       error: errorMessage(savedQuery.error),
@@ -73,6 +77,7 @@ export function useRunSpec(ref: RunRef | null, fileName: string): RunSpec {
   return {
     text: snapshot ?? null,
     type: runQuery.data?.type,
+    referenceScope: runQuery.data?.referenceScope,
     missing: false,
     isLoading: runQuery.data === undefined && runQuery.error == null,
     error: errorMessage(runQuery.error),

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec047_sqlite_test
@@ -8,7 +8,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 	"github.com/stretchr/testify/require"
 )
 
@@ -69,4 +69,13 @@ func TestSQLiteRelativeWorkingDir(t *testing.T) {
 	require.NoError(t, err)
 	dagu.ExpectFileContains("work/out/users.jsonl", "Alice")
 	dagu.ExpectNoFile("app.db")
+}
+
+// A step without a DSN only warns, since a DAG may never reach it.
+func TestSQLiteMissingDSNWarning(t *testing.T) {
+	t.Parallel()
+
+	result := harness.NewRunner(t).Run("validate", "missing_dsn.yaml")
+	result.ExpectExitCode(0)
+	result.ExpectStderrContains("with has no dsn, so the step fails when it runs")
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/dagtest"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/dagtest"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/goccy/go-yaml"
 )
 
@@ -36,6 +36,25 @@ func testedDAGFile(path string) string {
 	return base + ".yaml"
 }
 
+// namespaceFile returns the file whose namespace the selected file at path runs
+// in: the DAG file a test file tests, or the DAG file itself. A test file
+// whose DAG file does not exist, or belongs to no namespace, stays in the
+// namespace of its own directory, which runs it or reports it as invalid.
+func (c *Context) namespaceFile(path string) (string, error) {
+	if c.namespaceStores == nil || !spec.IsTestFile(path) {
+		return path, nil
+	}
+	dag := testedDAGFile(path)
+	if !fileutil.IsFile(dag) {
+		return path, nil
+	}
+	owner, err := c.namespaceOf(dag)
+	if err != nil || owner == "" {
+		return path, err
+	}
+	return dag, nil
+}
+
 // checkDAGsWithoutTests loads each DAG file of s that no selected test
 // file tests as the DAG of a test file loads, and reports it as an invalid
 // file when it fails to load, else as a DAG without tests. The child DAG
@@ -51,12 +70,19 @@ func checkDAGsWithoutTests(ctx *Context, s testSelection, report *testReport) er
 	queue := slices.Clone(s.dags)
 	for i := 0; i < len(queue); i++ {
 		dag := queue[i]
-		fileCtx, err := ctx.inProjectOf(dag.path)
+		fileCtx, err := ctx.inNamespaceOf(dag.path)
 		if err != nil {
 			return &exitStatusError{code: testExitInvalid, err: err}
 		}
-		loaded, findings := dagtest.LoadDAG(fileCtx, dag.path, testLoadOptions(fileCtx)...)
 		isTested := tested.has(dag.resolved)
+		if err := fileCtx.refuseBlocked(dag.path); err != nil {
+			// Its test file reports a tested DAG that does not load.
+			if !isTested {
+				report.writeUnloadedDAG(dag.report, []dagtest.Finding{{Message: err.Error()}})
+			}
+			continue
+		}
+		loaded, findings := dagtest.LoadDAG(fileCtx, dag.path, testLoadOptions(fileCtx)...)
 		if isTested {
 			// Its test file reports a DAG that fails to load.
 			findings = nil

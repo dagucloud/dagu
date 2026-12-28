@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/publicwebhook"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -160,7 +160,7 @@ func TestWebhooksPublicURLPlanLimit(t *testing.T) {
 	f.enable(t, "public_second", http.StatusOK)
 
 	require.NoError(t, f.relay.SetStatus(ctx, publicwebhook.Status{
-		Connected: true, URL: relayURL, MaxHooks: 1, LeftOut: []string{"public_second"},
+		Connected: true, URL: relayURL, MaxHooks: 1, LeftOut: []string{f.webhookID(t, "public_second")},
 	}))
 	assert.Equal(t, api.WebhookPublicStateActive, f.public(t, "public_first").State)
 	assert.Equal(t, api.WebhookPublicStateOverLimit, f.public(t, "public_second").State)
@@ -206,7 +206,7 @@ func TestWebhooksPublicURLAdminOnly(t *testing.T) {
 	f.server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username: "developer-user",
 		Password: "developer1",
-		Role:     api.UserRoleDeveloper,
+		Role:     new(api.UserRoleDeveloper),
 	}).WithBearerToken(f.token).ExpectStatus(http.StatusCreated).Send(t)
 	var login api.LoginResponse
 	f.server.Client().Post("/api/v1/auth/login", api.LoginRequest{

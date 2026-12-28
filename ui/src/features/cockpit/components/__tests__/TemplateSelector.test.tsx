@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -6,7 +6,6 @@ import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useQuery } from '@/hooks/api';
-import { WorkspaceKind } from '@/lib/workspace';
 import { TemplateSelector } from '../TemplateSelector';
 
 vi.mock('@/hooks/api', () => ({
@@ -20,7 +19,6 @@ const appBarValue = {
   setRemoteNodes: vi.fn(),
   selectedRemoteNode: 'local',
   selectRemoteNode: vi.fn(),
-  workspaceSelection: { kind: WorkspaceKind.all },
 };
 
 const mockDags = [
@@ -56,7 +54,7 @@ function renderSelector(
 ) {
   return render(
     <AppBarContext.Provider value={appBarValue}>
-      <TemplateSelector selectedWorkspace="" onSelect={vi.fn()} {...props} />
+      <TemplateSelector onSelect={vi.fn()} {...props} />
     </AppBarContext.Provider>
   );
 }
@@ -101,10 +99,7 @@ describe('TemplateSelector', () => {
     expect(latestQueryCall('/dags/labels')?.init).toEqual(
       expect.objectContaining({
         params: expect.objectContaining({
-          query: {
-            remoteNode: 'local',
-            workspace: WorkspaceKind.all,
-          },
+          query: { remoteNode: 'local' },
         }),
       })
     );

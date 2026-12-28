@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
@@ -10,8 +10,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/profile"
 )
 
 var _ profile.Store = (*ProfileStore)(nil)
@@ -164,8 +164,8 @@ func validateStoredProfile(p *profile.Profile) error {
 	}
 	defaultProfile := p.DefaultProfile
 	if defaultProfile != "" {
-		if !profile.IsWorkspaceInheritedStorageName(p.Name) {
-			return errors.New("profile store: default profile is only allowed on workspace inherited profiles")
+		if !profile.IsInheritedStorageName(p.Name) {
+			return errors.New("profile store: default profile is only allowed on inherited profiles")
 		}
 		if err := profile.ValidateName(defaultProfile); err != nil {
 			return err

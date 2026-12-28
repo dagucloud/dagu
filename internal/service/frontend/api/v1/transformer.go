@@ -1,25 +1,27 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"os"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/humantask"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agentloop"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/humantask"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/rerun"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agentloop"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 const maxIntValue = int(^uint(0) >> 1)
@@ -66,18 +68,6 @@ func paramOverrideTexts(overrides map[string]json.RawMessage) map[string]string 
 	return texts
 }
 
-func workspaceResponseNameFromLabels(labels ir.Labels) *string {
-	workspaceName, ok := workspace.WorkspaceNameFromLabels(labels)
-	if !ok {
-		return nil
-	}
-	return ptrOf(workspaceName)
-}
-
-func workspaceResponseNameFromLabelStrings(labels []string) *string {
-	return workspaceResponseNameFromLabels(ir.NewLabels(labels))
-}
-
 func toDAG(dag *ir.DAG) api.DAG {
 	schedules := make([]api.Schedule, len(dag.Schedule))
 	for i, s := range dag.Schedule {
@@ -87,7 +77,6 @@ func toDAG(dag *ir.DAG) api.DAG {
 	return api.DAG{
 		Name:          dag.Name,
 		Group:         ptrOf(dag.Group),
-		Workspace:     workspaceResponseNameFromLabels(dag.Labels),
 		Description:   ptrOf(dag.Description),
 		Params:        ptrOf(dag.Params),
 		DefaultParams: ptrOf(dag.DefaultParams),
@@ -98,7 +87,17 @@ func toDAG(dag *ir.DAG) api.DAG {
 
 		RestartPolicy:  toRestartPolicy(dag),
 		RestartWaitSec: toRestartWaitSec(dag),
+		Disabled:       toDisabled(dag),
 	}
+}
+
+// toDisabled returns true for a DAG that sets disabled: true, and nil for any
+// other DAG so a listing sends the field only for a disabled one.
+func toDisabled(dag *ir.DAG) *bool {
+	if !dag.Disabled {
+		return nil
+	}
+	return ptrOf(true)
 }
 
 // toRestartPolicy returns the restart policy of a service DAG, and nil for any
@@ -272,6 +271,8 @@ func toStep(obj ir.Step) api.Step {
 		}
 		step.HumanTask = humanTask
 	}
+	step.Chat = ptrOf(obj.Chat)
+	step.AskUser = ptrOf(obj.AskUser)
 
 	if obj.Router != nil {
 		routes := make([]struct {
@@ -347,32 +348,47 @@ func toTriggerType(t ir.TriggerType) *api.TriggerType {
 }
 
 func toDAGRunConditions(status ir.Status, conditions []ir.DAGRunCondition) *[]api.DAGRunCondition {
-	if status != ir.Queued || len(conditions) == 0 {
+	if status != ir.Queued && status != ir.Waiting {
 		return nil
 	}
 
 	result := make([]api.DAGRunCondition, 0, len(conditions))
 	for _, condition := range conditions {
-		checkedAt, err := time.Parse(time.RFC3339, condition.CheckedAt)
-		if err != nil {
-			continue
+		if converted := toDAGRunCondition(&condition); converted != nil {
+			result = append(result, *converted)
 		}
-		conditionStatus, ok := toDAGRunConditionStatus(condition.Status)
-		if !ok {
-			continue
-		}
-		result = append(result, api.DAGRunCondition{
-			Type:      condition.Type,
-			Status:    conditionStatus,
-			Reason:    condition.Reason,
-			Message:   condition.Message,
-			CheckedAt: checkedAt,
-		})
 	}
 	if len(result) == 0 {
 		return nil
 	}
 	return &result
+}
+
+// toDAGRunCondition returns condition, or nil for none and for one that does
+// not decode.
+func toDAGRunCondition(condition *ir.DAGRunCondition) *api.DAGRunCondition {
+	if condition == nil {
+		return nil
+	}
+	checkedAt, err := time.Parse(time.RFC3339, condition.CheckedAt)
+	if err != nil {
+		return nil
+	}
+	conditionStatus, ok := toDAGRunConditionStatus(condition.Status)
+	if !ok {
+		return nil
+	}
+	converted := &api.DAGRunCondition{
+		Type:      condition.Type,
+		Status:    conditionStatus,
+		Reason:    condition.Reason,
+		Message:   condition.Message,
+		CheckedAt: checkedAt,
+	}
+	if len(condition.WorkerSelector) > 0 {
+		converted.WorkerSelector = &condition.WorkerSelector
+	}
+	return converted
 }
 
 func toDAGRunConditionStatus(status string) (api.DAGRunConditionStatus, bool) {
@@ -407,7 +423,6 @@ func toDAGRunSummary(s ir.DAGRunStatus) api.DAGRunSummary {
 	return api.DAGRunSummary{
 		Name:               s.Name,
 		DagRunId:           s.DAGRunID,
-		Workspace:          workspaceResponseNameFromLabelStrings(s.Labels),
 		Params:             ptrOf(s.Params),
 		ProfileName:        toRuntimeProfileName(s.ProfileName),
 		QueuedAt:           ptrOf(s.QueuedAt),
@@ -491,7 +506,18 @@ func toDAGRunsPageResponse(page persis.DAGRunStatusPage) api.DAGRunsPageResponse
 // the counts of the node runs of each step with nodes.
 // This function is exported for use by the SSE package.
 func ToDAGRunDetails(s ir.DAGRunStatus) api.DAGRunDetails {
-	return toDAGRunDetails(s, toNodeWithRuns)
+	details := toDAGRunDetails(s, toNodeWithRuns)
+	if s.Status == ir.Running {
+		setRetryRefusals(&details, rerun.Refusals(context.Background(), &s))
+	}
+	return details
+}
+
+// setRetryRefusals shows why failed steps cannot be retried.
+func setRetryRefusals(details *api.DAGRunDetails, refusals map[string]rerun.Refusal) {
+	for i, node := range details.Nodes {
+		details.Nodes[i].RetryRefusal = ptrOf(string(refusals[node.Step.Name]))
+	}
 }
 
 // toDAGRunDetails converts a DAGRunStatus to its API representation, with
@@ -504,6 +530,7 @@ func toDAGRunDetails(s ir.DAGRunStatus, convertNode func(*ir.Node) api.Node) api
 	nodes := make([]api.Node, len(s.Nodes))
 	for i, n := range s.Nodes {
 		nodes[i] = convertNode(n)
+		nodes[i].FailureId = ptrOf(s.FailureID(n))
 	}
 
 	var autoRetryLimit *int
@@ -544,7 +571,6 @@ func toDAGRunDetails(s ir.DAGRunStatus, convertNode func(*ir.Node) api.Node) api
 		Name:                   s.Name,
 		Params:                 ptrOf(s.Params),
 		DagRunId:               s.DAGRunID,
-		Workspace:              workspaceResponseNameFromLabelStrings(s.Labels),
 		Error:                  runError,
 		ProfileName:            toRuntimeProfileName(s.ProfileName),
 		QueuedAt:               ptrOf(s.QueuedAt),
@@ -630,7 +656,7 @@ func hasArtifactEntries(archiveDir string) bool {
 		return false
 	}
 
-	info, err := os.Stat(archiveDir)
+	info, err := os.Stat(archiveDir) // #nosec G703 -- callers pass the archive directory stored with a run.
 	if err != nil || !info.IsDir() {
 		return false
 	}
@@ -680,7 +706,7 @@ func toNode(node *ir.Node) api.Node {
 		Step:                   step,
 		Error:                  ptrOf(node.Error),
 		SubRuns:                ptrOf(toSubDAGRuns(node.SubRuns)),
-		SubRunsRepeated:        ptrOf(toSubDAGRuns(node.SubRunsRepeated)),
+		SubRunsRepeated:        ptrOf(toSubDAGRuns(node.EarlierSubRuns())),
 		Continuous:             continuousFlag(isContinuousNode(node)),
 		HumanTaskCompletedBy:   ptrOf(node.HumanTaskCompletedBy),
 		HumanTaskCompletedById: ptrOf(node.HumanTaskCompletedByID),
@@ -696,8 +722,18 @@ func toNode(node *ir.Node) api.Node {
 		RejectionReason:        ptrOf(node.RejectionReason),
 		ApprovalIteration:      ptrOf(node.ApprovalIteration),
 	}
+	if hold := node.Hold; hold != nil {
+		result.Hold = &api.StepHold{By: ptrOf(hold.By), At: hold.At}
+	}
 	if node.AgentSession != nil {
 		result.AgentSession = toAgentSession(node.AgentSession)
+	}
+	if chat := node.Chat; chat != nil {
+		result.Chat = &api.NodeChat{
+			MessagePending: ptrOf(chat.PendingMessage() != nil),
+			EndedAt:        ptrOf(chat.EndedAt),
+			EndedBy:        ptrOf(chat.EndedBy),
+		}
 	}
 	result.ModelUsage = toStepModelUsage(node.ModelUsage)
 	if conn := node.Connection; conn != nil {
@@ -705,6 +741,36 @@ func toNode(node *ir.Node) api.Node {
 			Name:    conn.Name,
 			Account: ptrOf(conn.Account),
 			Failure: ptrOf(api.NodeConnectionFailure(conn.Failure)),
+		}
+	}
+	result.ConnectionCause = ptrOf(node.ConnectionCause)
+	if len(node.MCPConnections) > 0 {
+		conns := make([]api.NodeMCPConnection, len(node.MCPConnections))
+		for i, conn := range node.MCPConnections {
+			conns[i] = api.NodeMCPConnection{
+				Name:        conn.Name,
+				Account:     ptrOf(conn.Account),
+				LastOutcome: ptrOf(conn.LastOutcome),
+				Failure:     ptrOf(api.NodeMCPConnectionFailure(conn.Failure)),
+			}
+		}
+		result.McpConnections = &conns
+	}
+	result.McpCalls = ptrOf(node.MCPCalls)
+	result.McpRefused = ptrOf(node.MCPRefused)
+	if sb := node.Sandbox; sb != nil {
+		var limits []api.SandboxLimit
+		for _, limit := range sb.Limits {
+			limits = append(limits, api.SandboxLimit(limit))
+		}
+		result.Sandbox = &api.NodeSandbox{
+			Name:        ptrOf(sb.Name),
+			Image:       ptrOf(sb.Image),
+			Digest:      ptrOf(sb.Digest),
+			Refused:     ptrOf(sb.Refused),
+			AllowedBy:   ptrOf(sb.AllowedBy),
+			Limits:      ptrOf(limits),
+			NotSignedIn: ptrOf(sb.NotSignedIn),
 		}
 	}
 	if node.Build != nil {
@@ -860,11 +926,11 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 	}
 
 	steps := make([]api.Step, len(dag.Steps))
-	for i, step := range dag.Steps {
-		steps[i] = toStep(step)
+	for i := range dag.Steps {
+		steps[i] = toDefinedStep(dag, &dag.Steps[i])
 	}
 
-	handlerOn := toHandlerOn(dag.HandlerOn)
+	handlerOn := toHandlerOn(dag)
 
 	schedules := make([]api.Schedule, len(dag.Schedule))
 	for i, s := range dag.Schedule {
@@ -914,6 +980,7 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 		Tasks:             declaredAgentTasks(dag),
 		Artifacts:         artifacts,
 		DateNames:         dateNames,
+		Disabled:          ptrOf(dag.Disabled),
 		Name:              dag.Name,
 		Description:       ptrOf(dag.Description),
 		DefaultParams:     ptrOf(dag.DefaultParams),
@@ -925,6 +992,7 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 		HandlerOn:         ptrOf(handlerOn),
 		HistRetentionDays: ptrOf(dag.HistRetentionDays),
 		HistRetentionRuns: ptrOf(dag.HistRetentionRuns),
+		Identities:        toDAGIdentities(dag),
 		LogDir:            ptrOf(dag.LogDir),
 		MaxActiveRuns:     ptrOf(dag.MaxActiveRuns),
 		MaxActiveSteps:    ptrOf(dag.MaxActiveSteps),
@@ -1158,21 +1226,30 @@ func toParamScalarUint64(value uint64) (api.ParamScalar, bool) {
 	return scalar, scalar.FromParamScalar1(int(value)) == nil
 }
 
-func toHandlerOn(handlers ir.HandlerOn) api.HandlerOn {
-	handlerOn := api.HandlerOn{}
-	if handlers.Failure != nil {
-		handlerOn.Failure = ptrOf(toStep(*handlers.Failure))
+func toHandlerOn(dag *ir.DAG) api.HandlerOn {
+	handler := func(step *ir.Step) *api.Step {
+		if step == nil {
+			return nil
+		}
+		return ptrOf(toDefinedStep(dag, step))
 	}
-	if handlers.Success != nil {
-		handlerOn.Success = ptrOf(toStep(*handlers.Success))
+	handlers := dag.HandlerOn
+	return api.HandlerOn{
+		Init:    handler(handlers.Init),
+		Failure: handler(handlers.Failure),
+		Success: handler(handlers.Success),
+		Abort:   handler(handlers.Abort),
+		Exit:    handler(handlers.Exit),
+		Wait:    handler(handlers.Wait),
 	}
-	if handlers.Abort != nil {
-		handlerOn.Abort = ptrOf(toStep(*handlers.Abort))
-	}
-	if handlers.Exit != nil {
-		handlerOn.Exit = ptrOf(toStep(*handlers.Exit))
-	}
-	return handlerOn
+}
+
+// toDefinedStep converts a step or handler of the definition of dag, with
+// whether a sandbox of dag is its default.
+func toDefinedStep(dag *ir.DAG, step *ir.Step) api.Step {
+	result := toStep(*step)
+	result.DagSandboxDefault = new(spec.DefaultSandboxApplies(dag, step))
+	return result
 }
 
 func toChatMessages(messages []ir.LLMMessage) []api.ChatMessage {
@@ -1212,6 +1289,10 @@ func toChatMessage(msg ir.LLMMessage) api.ChatMessage {
 			PromptTokens:     ptrOf(msg.Metadata.PromptTokens),
 			CompletionTokens: ptrOf(msg.Metadata.CompletionTokens),
 			TotalTokens:      ptrOf(msg.Metadata.TotalTokens),
+			Step:             ptrOf(msg.Metadata.Step),
+		}
+		if msg.Metadata.SentBy != "" {
+			apiMsg.Metadata.SentBy = ptrOf(msg.Metadata.SentBy)
 		}
 	}
 
@@ -1229,6 +1310,24 @@ func toToolDefinitions(defs []ir.ToolDefinition) *[]api.ToolDefinition {
 			Name:        def.Name,
 			Description: ptrOf(def.Description),
 			Parameters:  ptrOf(def.Parameters),
+			Source:      ptrOf(def.Source),
+		}
+	}
+
+	return &result
+}
+
+func toSkillDefinitions(defs []ir.SkillDefinition) *[]api.SkillDefinition {
+	if len(defs) == 0 {
+		return nil
+	}
+
+	result := make([]api.SkillDefinition, len(defs))
+	for i, def := range defs {
+		result[i] = api.SkillDefinition{
+			Name:        def.Name,
+			Description: ptrOf(def.Description),
+			Hash:        ptrIfNotEmpty(def.Hash),
 		}
 	}
 
@@ -1250,6 +1349,10 @@ func authoredOutputDeclarations(declarations []ir.StepOutputDeclaration) []api.S
 		}
 		if declaration.Path != "" {
 			output.Path = &declaration.Path
+		}
+		if declaration.Display != "" {
+			display := api.StepOutputDeclarationDisplay(declaration.Display)
+			output.Display = &display
 		}
 		outputs = append(outputs, output)
 	}

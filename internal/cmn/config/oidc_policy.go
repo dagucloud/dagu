@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config
@@ -9,7 +9,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/auth"
 	"github.com/spf13/viper"
 )
 
@@ -17,17 +17,13 @@ import (
 type OIDCPolicyLoader struct {
 	configFiles []string
 	fallback    OIDCPolicy
-	projects    bool
 }
 
 // NewOIDCPolicyLoader creates a loader for the files used at startup.
-// projects reports whether projects are on, which decides the mapping keys
-// the loader reads.
-func NewOIDCPolicyLoader(configFiles []string, fallback OIDCPolicy, projects bool) *OIDCPolicyLoader {
+func NewOIDCPolicyLoader(configFiles []string, fallback OIDCPolicy) *OIDCPolicyLoader {
 	return &OIDCPolicyLoader{
 		configFiles: append([]string(nil), configFiles...),
 		fallback:    fallback,
-		projects:    projects,
 	}
 }
 
@@ -65,15 +61,20 @@ func (l *OIDCPolicyLoader) Load() (OIDCPolicy, error) {
 	if err := configLoader.loadOIDCWorkspaceMappingsEnv(); err != nil {
 		return OIDCPolicy{}, err
 	}
-	if l.projects {
-		if err := configLoader.loadOIDCProjectMappingsEnv(); err != nil {
-			return OIDCPolicy{}, err
-		}
+	if err := configLoader.loadOIDCNamespaceMappingsEnv(); err != nil {
+		return OIDCPolicy{}, err
+	}
+	if err := configLoader.readRenamedKeys(oidcRenamedKeys()); err != nil {
+		return OIDCPolicy{}, err
 	}
 
 	var def Definition
 	if err := v.Unmarshal(&def); err != nil {
 		return OIDCPolicy{}, fmt.Errorf("unmarshal OIDC policy config: %w", err)
+	}
+	// Startup already warned about each old key and grant field.
+	if err := configLoader.readLegacyGrants(&def); err != nil {
+		return OIDCPolicy{}, err
 	}
 
 	cfg := Config{Server: Server{Auth: Auth{OIDC: AuthOIDC{AutoSignup: true}}}}
@@ -82,20 +83,16 @@ func (l *OIDCPolicyLoader) Load() (OIDCPolicy, error) {
 	}
 	configLoader.setAuthDefaults(&cfg)
 	roleMapping := &cfg.Server.Auth.OIDC.RoleMapping
-	if l.projects {
-		// Startup already warned about each workspace key read in place.
-		if _, err := configLoader.readOIDCProjectAccess(roleMapping); err != nil {
-			return OIDCPolicy{}, err
-		}
-	} else {
-		roleMapping.ProjectMappings, roleMapping.DefaultProjectAccess = nil, ""
+	// Startup already warned about each workspace key read in place.
+	if _, err := configLoader.readOIDCNamespaceAccess(roleMapping); err != nil {
+		return OIDCPolicy{}, err
 	}
 
 	policy := cfg.Server.Auth.OIDC.Policy()
 	if _, err := auth.ParseRole(policy.RoleMapping.DefaultRole); err != nil {
 		return OIDCPolicy{}, fmt.Errorf("OIDC roleMapping.defaultRole: %w", err)
 	}
-	if err := validateOIDCMappings(policy.RoleMapping, l.projects); err != nil {
+	if err := validateOIDCNamespaceMappings(policy.RoleMapping); err != nil {
 		return OIDCPolicy{}, err
 	}
 	return policy, nil

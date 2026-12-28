@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package profile
@@ -9,12 +9,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 	"github.com/google/uuid"
 )
 
 const (
 	inheritedGlobalStorageName     = "_global"
+	inheritedDefaultsPublicName    = "_defaults"
 	inheritedWorkspaceNamePrefix   = "_workspace."
 	inheritedWorkspacePublicPrefix = "_workspaces/"
 )
@@ -34,7 +35,7 @@ type InheritedCreateInput struct {
 func GlobalInheritedRef() InheritedRef {
 	return InheritedRef{
 		storageName: inheritedGlobalStorageName,
-		publicName:  inheritedGlobalStorageName,
+		publicName:  inheritedDefaultsPublicName,
 		secretScope: "global",
 	}
 }

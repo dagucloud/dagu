@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // ActionName returns the action a loaded step runs, as written in a step's
@@ -26,6 +26,9 @@ func ActionName(step *ir.Step) string {
 	}
 	if step.HumanTask != nil {
 		return humanTaskAction
+	}
+	if step.AgentRun != nil {
+		return agentRunAction
 	}
 	executorType := cfg.Type
 	switch executorType {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen, within } from '@testing-library/react';
@@ -15,7 +15,6 @@ import {
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { PeekContext } from '@/features/peek/PeekContext';
-import { WorkspaceKind } from '@/lib/workspace';
 import {
   type DAGRunActivityState,
   useDAGRunActivity,
@@ -117,7 +116,6 @@ function makeConfig(overrides: Partial<Config> = {}): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local,remote-a',
-    initialWorkspaces: [],
     authMode: 'none',
     setupRequired: false,
     oidcEnabled: false,
@@ -179,9 +177,6 @@ function pageTree(config: Partial<Config> = {}) {
             setRemoteNodes: () => undefined,
             selectedRemoteNode: 'local',
             selectRemoteNode: () => undefined,
-            workspaces: [],
-            workspaceSelection: { kind: WorkspaceKind.all },
-            selectWorkspace: () => undefined,
           }}
         >
           <DashboardPage />
@@ -784,7 +779,6 @@ describe('DashboardPage', () => {
     renderPage();
 
     expect(screen.getByText('Create your first workflow')).toBeVisible();
-    // All workspaces, the default selection, still allows creating one.
     expect(
       screen.getByRole('button', { name: 'Create new DAG' })
     ).toBeVisible();
@@ -842,20 +836,21 @@ describe('DashboardPage', () => {
     ).not.toBeInTheDocument();
   });
 
-  // Panels that the checklist then replaces would flash on a new install.
-  it('holds back the empty panels while the checklist loads', () => {
+  // A checklist that came in after the runs would push them down, and
+  // panels that it then replaces would flash on a new install.
+  it('shows the runs only once the checklist is in', () => {
     mockGettingStarted({ status: 'pending' });
     mockDAGList(['example-01-basic-sequential']);
     mockActivity({ activity: makeActivity() });
 
     renderPage();
 
-    expect(screen.getByText('No runs in the last 24 hours')).toBeVisible();
+    expect(screen.getByRole('status', { name: 'Loading...' })).toBeVisible();
     expect(
-      screen.queryByText(/Run one of the example workflows/)
+      screen.queryByText('No runs in the last 24 hours')
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole('region', { name: 'Getting started' })
+      screen.queryByText(/Run one of the example workflows/)
     ).not.toBeInTheDocument();
   });
 

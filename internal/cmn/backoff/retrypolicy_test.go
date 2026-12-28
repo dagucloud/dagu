@@ -1,10 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package backoff
 
 import (
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -245,17 +246,19 @@ func (m *mockRetryPolicy) ComputeNextInterval(retryCount int, _ time.Duration, _
 }
 
 func TestExponentialBackoffPolicy_EdgeCases(t *testing.T) {
+	// A retry count at which a backoff factor of 2 overflows float64 to +Inf.
+	const infRetryCount = 2000
+
 	t.Run("ZeroInitialInterval", func(t *testing.T) {
 		policy := &ExponentialBackoffPolicy{
 			InitialInterval: 0,
 			BackoffFactor:   2.0,
 			MaxInterval:     1 * time.Second,
-			MaxRetries:      3,
 		}
 
-		// Should return 0 for all retries
-		for i := range 3 {
-			interval, err := policy.ComputeNextInterval(i, 0, nil)
+		// Should return 0 for all retries, even once the growth factor is +Inf
+		for _, retryCount := range []int{0, 1, 2, infRetryCount} {
+			interval, err := policy.ComputeNextInterval(retryCount, 0, nil)
 			require.NoError(t, err)
 			assert.Equal(t, time.Duration(0), interval)
 		}
@@ -298,6 +301,23 @@ func TestExponentialBackoffPolicy_EdgeCases(t *testing.T) {
 			interval, err := policy.ComputeNextInterval(i, 0, nil)
 			require.NoError(t, err)
 			assert.Equal(t, expected, interval)
+		}
+	})
+
+	t.Run("MaxIntervalNearMaxDuration", func(t *testing.T) {
+		for _, maxInterval := range []time.Duration{
+			time.Duration(math.MaxInt64),
+			time.Duration(math.MaxInt64 - 1),
+		} {
+			policy := &ExponentialBackoffPolicy{
+				InitialInterval: time.Second,
+				BackoffFactor:   2.0,
+				MaxInterval:     maxInterval,
+			}
+
+			interval, err := policy.ComputeNextInterval(infRetryCount, 0, nil)
+			require.NoError(t, err)
+			assert.Equal(t, maxInterval, interval)
 		}
 	})
 }
@@ -457,6 +477,19 @@ func TestLinearBackoffPolicy_ComputeNextInterval(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 200*time.Millisecond, interval)
 		}
+	})
+
+	t.Run("LargeRetryCountOverflow", func(t *testing.T) {
+		policy := &LinearBackoffPolicy{
+			InitialInterval: time.Second,
+			Increment:       time.Second,
+			MaxInterval:     10 * time.Second,
+			MaxRetries:      0,
+		}
+
+		interval, err := policy.ComputeNextInterval(math.MaxInt, 0, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 10*time.Second, interval)
 	})
 }
 

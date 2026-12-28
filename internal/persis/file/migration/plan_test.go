@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package migration
@@ -12,23 +12,24 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespacerecord"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // v2Install returns the configuration of a v2 install in root, with the
 // paths v2 derives by default, the legacy suspend flags directory, and a
-// queue defined in config.yaml, after the switch to projects.
+// queue defined in config.yaml, after the switch to namespaces.
 func v2Install(root string) *config.Config {
 	data := filepath.Join(root, "data")
 	logs := filepath.Join(root, "logs")
 	admin := filepath.Join(logs, "admin")
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cfg.Queues.Config = []config.QueueConfig{{Name: "shared"}}
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:               filepath.Join(root, "dags"),
-		ProjectsDir:           filepath.Join(root, "projects"),
+		NamespacesDir:         filepath.Join(root, "namespaces"),
 		DataDir:               data,
 		LogDir:                logs,
 		AdminLogsDir:          admin,
@@ -52,50 +53,50 @@ func v2Install(root string) *config.Config {
 }
 
 // v2State maps each file of a v2 install, relative to its root, to where
-// the default project's stores read it once migration is done. A file
+// the default namespace's stores read it once migration is done. A file
 // mapped to itself is server-wide state, state the migration does not own,
 // or a legacy suspend flag that v2 copied into the primary directory, and
 // stays. The items of a queue defined in config.yaml stay with the default
-// project's queue.
+// namespace's queue.
 var v2State = map[string]string{
-	"data/dag-runs/etl/2026/01/02/run_1/status.jsonl":                  "data/projects/default/runs/etl/2026/01/02/run_1/status.jsonl",
-	"data/dag-runs-ephemeral/etl/run_2/status.jsonl":                   "data/projects/default/state/dag-runs-ephemeral/etl/run_2/status.jsonl",
-	"data/dag-run-work/etl/run_1/work.txt":                             "data/projects/default/state/dag-run-work/etl/run_1/work.txt",
-	"logs/etl/run_1.log":                                               "data/projects/default/logs/etl/run_1.log",
+	"data/dag-runs/etl/2026/01/02/run_1/status.jsonl":                  "data/namespaces/default/runs/etl/2026/01/02/run_1/status.jsonl",
+	"data/dag-runs-ephemeral/etl/run_2/status.jsonl":                   "data/namespaces/default/state/dag-runs-ephemeral/etl/run_2/status.jsonl",
+	"data/dag-run-work/etl/run_1/work.txt":                             "data/namespaces/default/state/dag-run-work/etl/run_1/work.txt",
+	"logs/etl/run_1.log":                                               "data/namespaces/default/logs/etl/run_1.log",
 	"logs/admin/audit/2026-01-02.jsonl":                                "logs/admin/audit/2026-01-02.jsonl",
-	"logs/admin/events/2026-01-02.jsonl":                               "data/projects/default/state/events/2026-01-02.jsonl",
-	"data/artifacts/etl/run_1/report.md":                               "data/projects/default/artifacts/etl/run_1/report.md",
-	"data/proc/etl/etl/proc_1":                                         "data/projects/default/state/proc/etl/etl/proc_1",
-	"data/queue/etl/item_low_20260102_000000_000000000Z_run_3.json":    "data/projects/default/state/queue/etl/item_low_20260102_000000_000000000Z_run_3.json",
-	"data/queue/shared/item_low_20260102_000000_000000000Z_run_4.json": "data/projects/default/state/queue/shared/item_low_20260102_000000_000000000Z_run_4.json",
-	"data/suspend/etl.suspend":                                         "data/projects/default/state/suspend/etl.suspend",
+	"logs/admin/events/2026-01-02.jsonl":                               "data/namespaces/default/state/events/2026-01-02.jsonl",
+	"data/artifacts/etl/run_1/report.md":                               "data/namespaces/default/artifacts/etl/run_1/report.md",
+	"data/proc/etl/etl/proc_1":                                         "data/namespaces/default/state/proc/etl/etl/proc_1",
+	"data/queue/etl/item_low_20260102_000000_000000000Z_run_3.json":    "data/namespaces/default/state/queue/etl/item_low_20260102_000000_000000000Z_run_3.json",
+	"data/queue/shared/item_low_20260102_000000_000000000Z_run_4.json": "data/namespaces/default/state/queue/shared/item_low_20260102_000000_000000000Z_run_4.json",
+	"data/suspend/etl.suspend":                                         "data/namespaces/default/state/suspend/etl.suspend",
 	"suspend/etl.suspend":                                              "suspend/etl.suspend",
-	"suspend/old.suspend":                                              "data/projects/default/state/suspend/old.suspend",
-	"data/dag-state/etl.json":                                          "data/projects/default/state/dag-state/etl.json",
-	"data/views/v1.json":                                               "data/projects/default/state/views/v1.json",
-	"data/dag-settings/etl.json":                                       "data/projects/default/state/dag-settings/etl.json",
-	"data/dag-pins/u1.json":                                            "data/projects/default/state/dag-pins/u1.json",
-	"data/secrets/token.json":                                          "data/projects/default/settings/secrets/token.json",
-	"data/profiles/prod.json":                                          "data/projects/default/settings/profiles/prod.json",
-	"data/webhooks/w1.json":                                            "data/projects/default/settings/webhooks/w1.json",
-	"data/webhook-dag-claims/etl.json":                                 "data/projects/default/settings/webhook-dag-claims/etl.json",
-	"data/backfills/b1.json":                                           "data/projects/default/state/backfills/b1.json",
-	"data/cache/dag-index/index.json":                                  "data/projects/default/state/cache/dag-index/index.json",
-	"data/notifications/routes/etl.json":                               "data/projects/default/settings/notifications/routes/etl.json",
+	"suspend/old.suspend":                                              "data/namespaces/default/state/suspend/old.suspend",
+	"data/dag-state/etl.json":                                          "data/namespaces/default/state/dag-state/etl.json",
+	"data/views/v1.json":                                               "data/namespaces/default/state/views/v1.json",
+	"data/dag-settings/etl.json":                                       "data/namespaces/default/state/dag-settings/etl.json",
+	"data/dag-pins/u1.json":                                            "data/namespaces/default/state/dag-pins/u1.json",
+	"data/secrets/token.json":                                          "data/namespaces/default/settings/secrets/token.json",
+	"data/profiles/prod.json":                                          "data/namespaces/default/settings/profiles/prod.json",
+	"data/webhooks/w1.json":                                            "data/namespaces/default/settings/webhooks/w1.json",
+	"data/webhook-dag-claims/etl.json":                                 "data/namespaces/default/settings/webhook-dag-claims/etl.json",
+	"data/backfills/b1.json":                                           "data/namespaces/default/state/backfills/b1.json",
+	"data/cache/dag-index/index.json":                                  "data/namespaces/default/state/cache/dag-index/index.json",
+	"data/notifications/routes/etl.json":                               "data/namespaces/default/settings/notifications/routes/etl.json",
 	"data/notifications/channels/slack.json":                           "data/notifications/channels/slack.json",
-	"data/notifications/monitor-state.json":                            "data/projects/default/state/notifications/monitor-state.json",
-	"data/incidents/policies/etl.json":                                 "data/projects/default/settings/incidents/policies/etl.json",
+	"data/notifications/monitor-state.json":                            "data/namespaces/default/state/notifications/monitor-state.json",
+	"data/incidents/policies/etl.json":                                 "data/namespaces/default/settings/incidents/policies/etl.json",
 	"data/incidents/providers/pager.json":                              "data/incidents/providers/pager.json",
-	"data/scheduler/dags/etl.json":                                     "data/projects/default/state/scheduler/dags/etl.json",
+	"data/scheduler/dags/etl.json":                                     "data/namespaces/default/state/scheduler/dags/etl.json",
 	"data/scheduler/paused.json":                                       "data/scheduler/paused.json",
 	"data/scheduler/locks/.dagu_lock/heartbeat":                        "data/scheduler/locks/.dagu_lock/heartbeat",
 	"data/users/u1.json":                                               "data/users/u1.json",
-	"data/projects/default/library/runs/lib/status.jsonl":              "data/projects/default/library/runs/lib/status.jsonl",
+	"data/namespaces/default/library/runs/lib/status.jsonl":            "data/namespaces/default/library/runs/lib/status.jsonl",
 }
 
-// TestRunMovesV2State proves that every store of the default project finds
+// TestRunMovesV2State proves that every store of the default namespace finds
 // its v2 state after migration, and that server-wide state and the default
-// project's library stay.
+// namespace's library stay.
 // Migration moves state by rename, by copy to another file system, and
 // resumes a plan that a killed process left.
 func TestRunMovesV2State(t *testing.T) {
@@ -149,8 +150,8 @@ func TestRunMovesV2State(t *testing.T) {
 	}
 }
 
-// With paths.log_dir set, the default project's logs move into
-// <log_dir>/.projects/default/, and the library's directory set apart
+// With paths.log_dir set, the default namespace's logs move into
+// <log_dir>/namespaces/default/, and the library's directory set apart
 // there stays.
 func TestRunMovesWithinSetApartDir(t *testing.T) {
 	t.Parallel()
@@ -158,17 +159,43 @@ func TestRunMovesWithinSetApartDir(t *testing.T) {
 	cfg := v2Install(root)
 	cfg.Paths.Explicit.LogDir = true
 	writeFile(t, filepath.Join(root, "logs", "etl", "run_1.log"))
-	writeFile(t, filepath.Join(root, "logs", ".projects", "default.library", "lib", "run.log"))
+	writeFile(t, filepath.Join(root, "logs", "namespaces", "default.library", "lib", "run.log"))
 
 	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
 
-	assert.FileExists(t, filepath.Join(root, "logs", ".projects", "default", "etl", "run_1.log"))
-	assert.FileExists(t, filepath.Join(root, "logs", ".projects", "default.library", "lib", "run.log"))
+	assert.FileExists(t, filepath.Join(root, "logs", "namespaces", "default", "etl", "run_1.log"))
+	assert.FileExists(t, filepath.Join(root, "logs", "namespaces", "default.library", "lib", "run.log"))
 	assert.NoDirExists(t, filepath.Join(root, "logs", "etl"))
 }
 
+// A DAG named like the folder of namespaces in a path set apart keeps its
+// state, which moves out of that folder. The namespaces' state there stays.
+func TestRunMovesDAGNamedNamespaces(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	cfg := v2Install(root)
+	cfg.Paths.Explicit.LogDir = true
+	cfg.Paths.Explicit.DAGRunsDir = true
+	runs := cfg.Paths.DAGRunsDir
+	run := filepath.Join("namespaces", "dag-runs", "2026", "01", "02", "run_1", "status.jsonl")
+	writeFile(t, filepath.Join(runs, run))
+	writeFile(t, filepath.Join(cfg.Paths.LogDir, "namespaces", "dag-run_1", "run.log"))
+	library := filepath.Join(runs, "namespaces", "default.library", "lib", "status.jsonl")
+	writeFile(t, library)
+	other := filepath.Join(runs, "namespaces", "ops")
+	require.NoError(t, namespacerecord.Write(other, namespacerecord.Record{ID: "0f8e2c1a-5b7d-4e2f-9a61-3c4d5e6f7a8b", Name: "ops"}))
+
+	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
+
+	assert.FileExists(t, filepath.Join(runs, "namespaces", "default", run))
+	assert.NoFileExists(t, filepath.Join(runs, run))
+	assert.FileExists(t, filepath.Join(cfg.Paths.LogDir, "namespaces", "default", "namespaces", "dag-run_1", "run.log"))
+	assert.FileExists(t, library)
+	assert.DirExists(t, other)
+}
+
 // A v2 directory that is a symbolic link to another disk moves as a link,
-// on any file system, so its state stays on that disk and the project's
+// on any file system, so its state stays on that disk and the namespace's
 // stores reach it. A relative link keeps reaching its target from its new
 // place, also when it climbs out of a linked data directory, which the
 // system resolves from the directory the link leads to.
@@ -208,7 +235,7 @@ func TestRunMovesSymlinkedDirAsLink(t *testing.T) {
 			}
 			require.NoError(t, m.Run(context.Background()))
 
-			runs := filepath.Join(cfg.Paths.DataDir, "projects", "default", "runs")
+			runs := filepath.Join(cfg.Paths.DataDir, "namespaces", "default", "runs")
 			assert.FileExists(t, filepath.Join(runs, "etl", "status.jsonl"))
 			info, err := os.Lstat(runs)
 			require.NoError(t, err)
@@ -220,9 +247,9 @@ func TestRunMovesSymlinkedDirAsLink(t *testing.T) {
 }
 
 // A linked v2 directory that holds state that stays, as the log directory
-// holds the admin logs, keeps the project's entries on the disk it leads
-// to: they move beside the admin logs into the directory a project's state
-// set apart there takes, and the project's directory links to it.
+// holds the admin logs, keeps the namespace's entries on the disk it leads
+// to: they move beside the admin logs into the directory a namespace's state
+// set apart there takes, and the namespace's directory links to it.
 func TestRunKeepsSplitLinkedDirOnItsDisk(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("creating symbolic links needs a privilege on Windows")
@@ -232,14 +259,16 @@ func TestRunKeepsSplitLinkedDirOnItsDisk(t *testing.T) {
 	cfg := v2Install(root)
 	disk := filepath.Join(root, "disk", "logs")
 	writeFile(t, filepath.Join(disk, "etl", "run_1.log"))
+	writeFile(t, filepath.Join(disk, "namespaces", "run_2.log"))
 	writeFile(t, filepath.Join(disk, "admin", "audit", "a.jsonl"))
 	require.NoError(t, os.Symlink(disk, cfg.Paths.LogDir))
 
 	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
 
-	logs := filepath.Join(cfg.Paths.DataDir, "projects", "default", "logs")
+	logs := filepath.Join(cfg.Paths.DataDir, "namespaces", "default", "logs")
 	assert.FileExists(t, filepath.Join(logs, "etl", "run_1.log"))
-	assert.FileExists(t, filepath.Join(disk, ".projects", "default", "etl", "run_1.log"), "the logs stay on their disk")
+	assert.FileExists(t, filepath.Join(logs, "namespaces", "run_2.log"), "a DAG named namespaces keeps its logs")
+	assert.FileExists(t, filepath.Join(disk, "namespaces", "default", "etl", "run_1.log"), "the logs stay on their disk")
 	assert.FileExists(t, filepath.Join(cfg.Paths.LogDir, "admin", "audit", "a.jsonl"))
 	assert.NoDirExists(t, filepath.Join(disk, "etl"))
 }
@@ -275,7 +304,7 @@ func TestRunKeepsLinksInMovedDir(t *testing.T) {
 			}
 			require.NoError(t, m.Run(context.Background()))
 
-			moved := filepath.Join(cfg.Paths.DataDir, "projects", "default", "runs", "etl")
+			moved := filepath.Join(cfg.Paths.DataDir, "namespaces", "default", "runs", "etl")
 			assert.FileExists(t, filepath.Join(moved, "latest", "status.jsonl"))
 			if tc.otherDisk {
 				// Stat follows the link, which FileExists does not.
@@ -286,37 +315,73 @@ func TestRunKeepsLinksInMovedDir(t *testing.T) {
 	}
 }
 
-// Migration cancels the live runs and waits for their processes to exit
-// before it plans or moves anything, and reports the runs it waits for.
-func TestRunWaitsForCancelledRuns(t *testing.T) {
+// Migration waits until no run's process is live before it plans or moves
+// anything, and reports the runs it waits for: runs it cancelled with
+// StopRuns, and runs that finish on their own with AwaitRuns.
+func TestRunWaitsForRuns(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		runs  func(func(context.Context) ([]string, error)) Runs
+		phase Phase
+	}{
+		{name: "StopRuns", runs: func(live func(context.Context) ([]string, error)) Runs {
+			return StopRuns(func(ctx context.Context) ([]string, []string, error) {
+				runs, err := live(ctx)
+				return runs, nil, err
+			})
+		}, phase: phaseStoppingRuns},
+		{name: "AwaitRuns", runs: AwaitRuns, phase: phaseWaitingForRuns},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			cfg := v2Install(root)
+			writeFile(t, filepath.Join(root, "data", "dag-runs", "etl", "status.jsonl"))
+			m := newStateMigrator(t, cfg)
+			ticks := make(chan time.Time)
+			m.pollTicks = func() (<-chan time.Time, func()) { return ticks, func() {} }
+			var exited atomic.Bool
+			m.runs = tc.runs(func(context.Context) ([]string, error) {
+				if exited.Load() {
+					return nil, nil
+				}
+				return []string{"etl:run_1"}, nil
+			})
+			planned := m.planMoves
+			m.planMoves = func(ctx context.Context, version int) ([]move, error) {
+				assert.True(t, exited.Load(), "planned while a run was live")
+				return planned(ctx, version)
+			}
+
+			done := runAsync(m)
+			tickWaiting(t, ticks, done)
+			assert.Equal(t, Progress{Phase: tc.phase, WaitingFor: []string{"etl:run_1"}}, m.Progress())
+			assert.DirExists(t, filepath.Join(root, "data", "dag-runs"))
+
+			exited.Store(true)
+			require.NoError(t, tickUntilDone(ticks, done))
+			assert.FileExists(t, filepath.Join(root, "data", "namespaces", "default", "runs", "etl", "status.jsonl"))
+		})
+	}
+}
+
+// A stop that arrives while migration waits for runs moves nothing, even
+// when the last run exits at that moment.
+func TestRunStopsWhileWaitingForRuns(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	cfg := v2Install(root)
 	writeFile(t, filepath.Join(root, "data", "dag-runs", "etl", "status.jsonl"))
 	m := newStateMigrator(t, cfg)
-	ticks := make(chan time.Time)
-	m.pollTicks = func() (<-chan time.Time, func()) { return ticks, func() {} }
-	var exited atomic.Bool
-	m.stopRuns = func(context.Context) ([]string, error) {
-		if exited.Load() {
-			return nil, nil
-		}
-		return []string{"etl:run_1"}, nil
-	}
-	planned := m.planMoves
-	m.planMoves = func(ctx context.Context, version int) ([]move, error) {
-		assert.True(t, exited.Load(), "planned while a run was live")
-		return planned(ctx, version)
-	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.runs = AwaitRuns(func(context.Context) ([]string, error) {
+		cancel()
+		return nil, nil
+	})
 
-	done := runAsync(m)
-	tickWaiting(t, ticks, done)
-	assert.Equal(t, Progress{Phase: phaseStoppingRuns, WaitingFor: []string{"etl:run_1"}}, m.Progress())
-	assert.DirExists(t, filepath.Join(root, "data", "dag-runs"))
-
-	exited.Store(true)
-	require.NoError(t, tickUntilDone(ticks, done))
-	assert.FileExists(t, filepath.Join(root, "data", "projects", "default", "runs", "etl", "status.jsonl"))
+	require.ErrorIs(t, m.Run(ctx), context.Canceled)
+	assert.FileExists(t, filepath.Join(root, "data", "dag-runs", "etl", "status.jsonl"))
 }
 
 func newStateMigrator(t *testing.T, cfg *config.Config) *Migrator {

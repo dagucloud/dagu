@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -9,7 +9,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/remotenode"
+	"github.com/dagucloud/dagu/v3/internal/remotenode"
+	"github.com/dagucloud/dagu/v3/internal/test/nettest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -60,6 +61,34 @@ func TestTestNodeConnection(t *testing.T) {
 		assert.True(t, result.Success)
 		require.NotNil(t, result.Message)
 		assert.Contains(t, *result.Message, "credentials accepted")
+	})
+
+	// Base URLs are stored as typed, so the probe must normalize them as the
+	// request proxy does.
+	t.Run("UnnormalizedBaseURL", func(t *testing.T) {
+		t.Parallel()
+
+		// Like the API router, this remote does not serve a doubled slash.
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v1/dags" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(srv.Close)
+
+		for _, baseURL := range []string{
+			srv.URL + "/api/v1/",
+			" " + srv.URL + "/api/v1/ ",
+		} {
+			result := testNodeConnection(context.Background(), &remotenode.RemoteNode{
+				APIBaseURL: baseURL,
+				AuthType:   remotenode.AuthTypeNone,
+			})
+
+			assert.True(t, result.Success, "base URL %q: %s", baseURL, valueOf(result.Error))
+		}
 	})
 
 	// The regression: probing /health passed a node whose every real request 401s.
@@ -142,12 +171,8 @@ func TestTestNodeConnection(t *testing.T) {
 	t.Run("UnreachableRemoteFails", func(t *testing.T) {
 		t.Parallel()
 
-		srv := guardedRemote(t, "good-token")
-		url := srv.URL
-		srv.Close()
-
 		result := testNodeConnection(context.Background(), &remotenode.RemoteNode{
-			APIBaseURL: url + "/api/v1",
+			APIBaseURL: "http://" + nettest.RefusedAddr + "/api/v1",
 			AuthType:   remotenode.AuthTypeToken,
 			AuthToken:  "good-token",
 		})

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useCallback, useSyncExternalStore } from 'react';
@@ -59,4 +59,15 @@ export function useStoredValue(
     [key]
   );
   return [value, setValue];
+}
+
+/** Unsets the browser-stored value of a key for every component reading it. */
+export function forgetStoredValue(key: string): void {
+  unstored.delete(key);
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Storage can be unavailable in privacy-restricted browser contexts.
+  }
+  listeners.get(key)?.forEach((onChange) => onChange());
 }

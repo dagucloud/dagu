@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config
@@ -85,18 +85,10 @@ func TestSettingsAutomaticEnv(t *testing.T) {
 	assert.Equal(t, Setting{Key: "metrics", Value: "public", Source: "env:DAGU_METRICS"}, settings["metrics"])
 }
 
-// Keys for projects stay out of the report while projects are off, so the
-// report reads as it does without them.
-func TestSettingsProjectKeys(t *testing.T) {
-	t.Run("Off", func(t *testing.T) {
-		settings := loadSettings(t, "")
-		assert.NotContains(t, settings, "paths.projects_dir")
-	})
-
-	t.Run("On", func(t *testing.T) {
-		settings := loadSettings(t, "experimental_projects: true\npaths:\n  projects_dir: /srv/projects\n")
-		assert.Equal(t, Setting{Key: "paths.projects_dir", Value: "/srv/projects", Source: SourceFile}, settings["paths.projects_dir"])
-	})
+// The report lists the keys for namespaces with their sources.
+func TestSettingsNamespaceKeys(t *testing.T) {
+	settings := loadSettings(t, "paths:\n  namespaces_dir: /srv/namespaces\n")
+	assert.Equal(t, Setting{Key: "paths.namespaces_dir", Value: "/srv/namespaces", Source: SourceFile}, settings["paths.namespaces_dir"])
 }
 
 // A deprecated key that Load applies in place of a listed setting is
@@ -412,4 +404,31 @@ func writeHomeConfig(t *testing.T, home, name, content string) string {
 	file := filepath.Join(home, name)
 	require.NoError(t, os.WriteFile(file, []byte(content), 0600))
 	return resolvedTestPath(t, file)
+}
+
+// The keys of the block agent_tools show the value that applies, from the
+// file or the default.
+func TestSettingsAgentTools(t *testing.T) {
+	settings := loadSettings(t, "agent_tools:\n  max_tools: 8\n")
+
+	assert.Equal(t, Setting{Key: "agent_tools.max_tools", Value: "8", Source: SourceFile}, settings["agent_tools.max_tools"])
+	assert.Equal(t, Setting{Key: "agent_tools.tool_result_max_bytes", Value: "524288", Source: SourceDefault}, settings["agent_tools.tool_result_max_bytes"])
+}
+
+// The keys of the block ai show the value that applies, from the file or the
+// default.
+func TestSettingsAI(t *testing.T) {
+	settings := loadSettings(t, "ai:\n  models_timeout_sec: 30\n  require_connections: true\n")
+
+	assert.Equal(t, Setting{Key: "ai.models_refresh_hours", Value: "24", Source: SourceDefault}, settings["ai.models_refresh_hours"])
+	assert.Equal(t, Setting{Key: "ai.models_timeout_sec", Value: "30", Source: SourceFile}, settings["ai.models_timeout_sec"])
+	assert.Equal(t, Setting{Key: "ai.require_connections", Value: "true", Source: SourceFile}, settings["ai.require_connections"])
+}
+
+// A flat key named like a key of the block ai is not part of the block, so
+// the default applies and is reported.
+func TestSettingsAIFlatKey(t *testing.T) {
+	settings := loadSettings(t, "ai.models_timeout_sec: 30\n")
+
+	assert.Equal(t, Setting{Key: "ai.models_timeout_sec", Value: "20", Source: SourceDefault}, settings["ai.models_timeout_sec"])
 }

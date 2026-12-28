@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -17,12 +17,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cloudaccess"
-	"github.com/dagucloud/dagu/v2/internal/cloudreport"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
+	"github.com/dagucloud/dagu/v3/internal/cloudaccess"
+	"github.com/dagucloud/dagu/v3/internal/cloudreport"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	filemonitor "github.com/dagucloud/dagu/v3/internal/persis/file/monitor"
 	"github.com/spf13/cobra"
 )
 

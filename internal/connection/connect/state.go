@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connect
@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
-	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 )
 
 // statePurpose tells a state parameter apart from other text that the
@@ -25,7 +25,7 @@ var errBadState = errors.New("the state parameter is not valid")
 // carries, so that any frontend replica completes its callback.
 type authState struct {
 	Purpose      string `json:"p"`
-	Workspace    string `json:"w,omitempty"`
+	Namespace    string `json:"w,omitempty"`
 	Name         string `json:"n"`
 	ConnectionID string `json:"c"`
 	SessionID    string `json:"s"`
@@ -41,7 +41,7 @@ type authState struct {
 }
 
 func (s authState) key() connection.Key {
-	return connection.Key{Workspace: s.Workspace, Name: s.Name}
+	return connection.Key{Namespace: s.Namespace, Name: s.Name}
 }
 
 // sealState encrypts s into a URL-safe state parameter.

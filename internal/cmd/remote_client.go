@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
 )
 
 const defaultRemoteTimeout = 30 * time.Second
@@ -217,18 +217,18 @@ func (c *remoteClient) listDAGRuns(ctx context.Context, query remoteHistoryQuery
 }
 
 func (c *remoteClient) getDAGRunDetails(ctx context.Context, name, dagRunID string) (*api.DAGRunDetails, error) {
-	var out api.DAGRunDetails
+	var out api.GetDAGRunDetails200JSONResponse
 	if err := c.do(ctx, http.MethodGet, dagRunPath(name, dagRunID), nil, &out, nil); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	return &out.DagRunDetails, nil
 }
 
 func (c *remoteClient) getSubDAGRunDetails(ctx context.Context, name, dagRunID, subDAGRunID string) (*api.DAGRunDetails, error) {
 	var out struct {
 		DagRunDetails api.DAGRunDetails `json:"dagRunDetails"`
 	}
-	path := dagRunPath(name, dagRunID) + "/sub-dag-runs/" + url.PathEscape(subDAGRunID)
+	path := dagRunPath(name, dagRunID) + subDAGRunPath(subDAGRunID)
 	if err := c.do(ctx, http.MethodGet, path, nil, &out, nil); err != nil {
 		return nil, err
 	}
@@ -245,6 +245,16 @@ func (c *remoteClient) stopDAGRun(ctx context.Context, name, dagRunID string) er
 
 func (c *remoteClient) retryDAGRun(ctx context.Context, name, dagRunID string, body api.RetryDAGRunJSONBody) error {
 	return c.do(ctx, http.MethodPost, dagRunPath(name, dagRunID)+"/retry", body, nil, nil)
+}
+
+// setStepHold holds or releases a step of the DAG-run, or, unless subDAGRunID is
+// empty, of that sub DAG-run of it.
+func (c *remoteClient) setStepHold(ctx context.Context, name, dagRunID, subDAGRunID, stepName string, held bool) error {
+	path := dagRunPath(name, dagRunID)
+	if subDAGRunID != "" {
+		path += subDAGRunPath(subDAGRunID)
+	}
+	return c.do(ctx, http.MethodPut, path+"/steps/"+url.PathEscape(stepName)+"/hold", api.SetStepHoldRequest{Hold: &held}, nil, nil)
 }
 
 func (c *remoteClient) rescheduleDAGRun(ctx context.Context, name, dagRunID string, body api.RescheduleDAGRunJSONBody) (*api.RescheduleDAGRun200JSONResponse, error) {
@@ -276,6 +286,11 @@ func (c *remoteClient) listQueueItems(ctx context.Context, queueName string, lim
 
 func dagRunPath(name, dagRunID string) string {
 	return "/dag-runs/" + url.PathEscape(name) + "/" + url.PathEscape(dagRunID)
+}
+
+// subDAGRunPath is the path of a sub DAG-run below that of its root DAG-run.
+func subDAGRunPath(subDAGRunID string) string {
+	return "/sub-dag-runs/" + url.PathEscape(subDAGRunID)
 }
 
 func (c *remoteClient) do(ctx context.Context, method, path string, body any, out any, query map[string]string) error {

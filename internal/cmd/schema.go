@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	schemapkg "github.com/dagucloud/dagu/v2/internal/cmn/schema"
+	schemapkg "github.com/dagucloud/dagu/v3/internal/cmn/schema"
 	"github.com/spf13/cobra"
 )
 

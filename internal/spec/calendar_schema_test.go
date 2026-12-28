@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec_test
@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	cmnschema "github.com/dagucloud/dagu/v2/internal/cmn/schema"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	cmnschema "github.com/dagucloud/dagu/v3/internal/cmn/schema"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/goccy/go-yaml"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/stretchr/testify/assert"

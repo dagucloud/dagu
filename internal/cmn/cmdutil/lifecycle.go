@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmdutil
@@ -112,7 +112,9 @@ func (p *ManagedProcess) Stop(req StopRequest) (StopOutcome, error) {
 	return p.platform.stop(p.cmd, req)
 }
 
-// Release releases lifecycle resources. It is safe to call multiple times.
+// Release releases lifecycle resources. It is safe to call multiple times. On
+// Windows it also ends every process still contained with the process, and a
+// later Stop stops nothing.
 func (p *ManagedProcess) Release() error {
 	if p == nil {
 		return nil

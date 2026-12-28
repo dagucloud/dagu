@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagrun
@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/dagrunindex"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/dagrun/dagrunindex"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,7 +36,6 @@ func TestDataRoot(t *testing.T) {
 
 			assert.Equal(t, "test-dag", dr.prefix, "prefix should be set correctly")
 			assert.Equal(t, filepath.Join(baseDir, "test-dag", "dag-runs"), dr.dagRunsDir, "path should be set correctly")
-			assert.Equal(t, filepath.Join(baseDir, "test-dag", "dag-runs", "*", "*", "*", DAGRunDirPrefix+"*"), dr.globPattern, "globPattern should be set correctly")
 		})
 
 		t.Run("WithYAMLExtension", func(t *testing.T) {
@@ -160,7 +159,8 @@ func TestDataRootRuns(t *testing.T) {
 		_ = root.CreateTestDAGRun(t, "test-id2", ts2)
 		_ = root.CreateTestDAGRun(t, "test-id3", ts3)
 
-		runs := root.Latest(context.Background(), 2)
+		runs, err := root.Latest(context.Background(), 2)
+		require.NoError(t, err)
 		require.Len(t, runs, 2)
 
 		assert.Equal(t, "test-id3", runs[0].dagRunID, "Latest should return the most recent runs")
@@ -179,7 +179,7 @@ func TestDataRootRuns(t *testing.T) {
 		latest := root.CreateTestDAGRun(t, "test-id3", ts3)
 
 		_, err := root.LatestAfter(context.Background(), ts4)
-		require.ErrorIs(t, err, dagrun.ErrNoStatusData, "LatestAfter should return ErrNoStatusData when no runs are found")
+		require.ErrorIs(t, err, dagrun.ErrDAGRunIDNotFound, "LatestAfter should return ErrDAGRunIDNotFound when no runs are found")
 
 		run, err := root.LatestAfter(context.Background(), ts3)
 		require.NoError(t, err)

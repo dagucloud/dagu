@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store_test
@@ -6,14 +6,15 @@ package store_test
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
 )
 
 func heldStore(t *testing.T, ttl time.Duration) *store.DispatchTaskStore {
@@ -30,28 +31,33 @@ func heldTask(runID string, holdUntil time.Time) *dispatch.DispatchTask {
 }
 
 // A pending task outlives the reservation TTL, held or not: it waits until a
-// matching worker claims it or the coordinator drops it.
+// matching worker claims it or the coordinator drops it. The TTL also ends
+// claims, so the clock is a fake one: no time passes between the two claims,
+// however slow the host, and the first cannot return to the queue.
 func TestDispatchTaskStore_PendingOutlivesReservationTTL(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	s := heldStore(t, 30*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		const ttl = time.Minute
+		ctx := t.Context()
+		s := heldStore(t, ttl)
 
-	require.NoError(t, s.Enqueue(ctx, heldTask("held", time.Now().Add(time.Hour))))
-	require.NoError(t, s.Enqueue(ctx, heldTask("plain", time.Time{})))
-	time.Sleep(60 * time.Millisecond)
+		require.NoError(t, s.Enqueue(ctx, heldTask("held", time.Now().Add(time.Hour))))
+		require.NoError(t, s.Enqueue(ctx, heldTask("plain", time.Time{})))
+		time.Sleep(2 * ttl)
 
-	outstanding, err := s.HasOutstandingAttempt(ctx, "key-plain", time.Minute)
-	require.NoError(t, err)
-	assert.True(t, outstanding)
-
-	var claimedRuns []string
-	for range 2 {
-		claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "w", PollerID: "p", Labels: map[string]string{"type": "cpu"}})
+		outstanding, err := s.HasOutstandingAttempt(ctx, "key-plain", time.Minute)
 		require.NoError(t, err)
-		require.NotNil(t, claimed)
-		claimedRuns = append(claimedRuns, claimed.Task.DAGRunID)
-	}
-	assert.ElementsMatch(t, []string{"held", "plain"}, claimedRuns)
+		assert.True(t, outstanding)
+
+		var claimedRuns []string
+		for range 2 {
+			claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "w", PollerID: "p", Labels: map[string]string{"type": "cpu"}})
+			require.NoError(t, err)
+			require.NotNil(t, claimed)
+			claimedRuns = append(claimedRuns, claimed.Task.DAGRunID)
+		}
+		assert.ElementsMatch(t, []string{"held", "plain"}, claimedRuns)
+	})
 }
 
 // ListStalePending lists the unheld tasks enqueued before the cutoff and
@@ -184,15 +190,35 @@ func TestDispatchTaskStore_ListBoundPending(t *testing.T) {
 	assert.Equal(t, "old", bound[0].DAGRunID)
 }
 
+// The list has the tasks that another coordinator enqueued since the last one.
+func TestDispatchTaskStore_ListBoundPendingOfOthers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	col := testutil.NewMemoryBackend().Collection("dispatch_tasks")
+	s, other := store.NewDispatchTaskStore(col), store.NewDispatchTaskStore(col)
+	bound, err := s.ListBoundPending(ctx, time.Now())
+	require.NoError(t, err)
+	require.Empty(t, bound)
+
+	require.NoError(t, other.Enqueue(ctx, boundTask("other")))
+	store.MarkDispatchIndexReconcileDueForTest(t, s)
+
+	bound, err = s.ListBoundPending(ctx, time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	require.Len(t, bound, 1)
+}
+
 // An expired pending task is no longer claimable, is listed with its reason,
 // and stays until deleted; expiring it again changes nothing.
 func TestDispatchTaskStore_ExpirePending(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s := heldStore(t, time.Hour)
-	now := time.Now()
 
 	require.NoError(t, s.Enqueue(ctx, boundTask("gone")))
+	// The store keeps enqueue times in milliseconds, and expires only tasks
+	// enqueued before the cutoff, so the cutoff is a millisecond later.
+	now := time.Now().Add(time.Millisecond)
 	expired, err := s.ExpirePending(ctx, "key-gone", "worker node is offline", now, now)
 	require.NoError(t, err)
 	assert.True(t, expired)
@@ -282,4 +308,40 @@ func TestDispatchTaskStore_ExpiredRefusedOnEarlierClock(t *testing.T) {
 	listed, err := s.ListExpiredHeld(ctx, now)
 	require.NoError(t, err)
 	require.Len(t, listed, 1, "an expired task is listed before its HoldUntil")
+}
+
+// NamespaceTask finds a namespace's pending, held, and claimed tasks, its
+// library runs' included, also those another coordinator queued, and names
+// the run each starts.
+func TestDispatchTaskStore_NamespaceTask(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	col := testutil.NewMemoryBackend().Collection("dispatch_tasks")
+	s := store.NewDispatchTaskStore(col, store.WithDispatchReservationTTL(time.Hour))
+	other := store.NewDispatchTaskStore(col, store.WithDispatchReservationTTL(time.Hour))
+	has := func(namespaceID string) bool {
+		t.Helper()
+		found, err := s.NamespaceTask(ctx, namespaceID)
+		require.NoError(t, err)
+		return found != nil
+	}
+	require.False(t, has("ops"))
+
+	held := heldTask("held", time.Now().Add(time.Hour))
+	held.Namespace = dispatch.NamespaceScope{ID: "ops", Library: true}
+	require.NoError(t, other.Enqueue(ctx, held))
+	assert.True(t, has("ops"), "a held task of the namespace's library")
+	assert.False(t, has("billing"))
+	found, err := s.NamespaceTask(ctx, "ops")
+	require.NoError(t, err)
+	assert.Equal(t, held.DAGRunID, found.DAGRunID)
+	assert.Equal(t, held.Target, found.Target)
+
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "w", PollerID: "p", Labels: map[string]string{"type": "cpu"}, Namespaces: true})
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	assert.True(t, has("ops"), "a claimed task")
+
+	require.NoError(t, s.DeleteClaim(ctx, claimed.ClaimToken))
+	assert.False(t, has("ops"))
 }

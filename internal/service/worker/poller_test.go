@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package worker_test
@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/service/worker"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/worker"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -385,6 +385,8 @@ type mockCoordinatorCli struct {
 	CleanupFunc      func(ctx context.Context) error
 	HeartbeatFunc    func(ctx context.Context, req *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error)
 	RunHeartbeatFunc func(ctx context.Context, owner serviceregistry.HostInfo, req *coordinatorv1.RunHeartbeatRequest) (*coordinatorv1.RunHeartbeatResponse, error)
+	// AnswerSandboxFunc opens the answer of a sandbox call.
+	AnswerSandboxFunc func(ctx context.Context, ticket *coordinatorv1.SandboxTicket) (coordinatorv1.CoordinatorService_AnswerSandboxClient, error)
 
 	// Internal state tracking
 	mu               sync.Mutex
@@ -545,4 +547,33 @@ func (m *mockCoordinatorCli) SetHeartbeatFunc(f func(ctx context.Context, req *c
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.HeartbeatFunc = f
+}
+
+// SetAnswerSandboxFunc safely sets the AnswerSandboxFunc for concurrent access
+func (m *mockCoordinatorCli) SetAnswerSandboxFunc(f func(ctx context.Context, ticket *coordinatorv1.SandboxTicket) (coordinatorv1.CoordinatorService_AnswerSandboxClient, error)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.AnswerSandboxFunc = f
+}
+
+func (*mockCoordinatorCli) SendScreenTo(context.Context, *coordinatorv1.ScreenWatch) (coordinatorv1.CoordinatorService_SendScreenClient, error) {
+	return nil, nil
+}
+
+func (*mockCoordinatorCli) WatchScreens(context.Context, *coordinatorv1.WatchScreensRequest, func(*coordinatorv1.ScreenFrame) error) error {
+	return nil
+}
+
+func (*mockCoordinatorCli) CallSandbox(context.Context, *coordinatorv1.SandboxCall) (coordinatorv1.CoordinatorService_CallSandboxClient, error) {
+	return nil, nil
+}
+
+func (m *mockCoordinatorCli) AnswerSandboxTo(ctx context.Context, ticket *coordinatorv1.SandboxTicket) (coordinatorv1.CoordinatorService_AnswerSandboxClient, error) {
+	m.mu.Lock()
+	answer := m.AnswerSandboxFunc
+	m.mu.Unlock()
+	if answer != nil {
+		return answer(ctx, ticket)
+	}
+	return nil, nil
 }

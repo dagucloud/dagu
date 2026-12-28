@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package providers
@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 )
 
 // serviceOption names the service whose resource the exported token is for.
@@ -96,13 +96,11 @@ func exportedConnection(ctx context.Context, ref secretref.Ref) (*connection.Con
 	if err != nil {
 		return nil, err
 	}
+	if err := conn.Provider.NoToken(); err != nil {
+		return nil, fmt.Errorf("connection %q: %w", ref.Key, err)
+	}
 	if !conn.AllowTokenExport {
 		return nil, fmt.Errorf("connection %q does not allow token export; an admin can set allow_token_export on it", ref.Key)
-	}
-	// A Microsoft service selects one of several resources, which its
-	// presets do not name yet.
-	if conn.Provider == connection.ProviderMicrosoft {
-		return nil, fmt.Errorf("connection %q: a Microsoft connection cannot export a token yet", ref.Key)
 	}
 	if service, ok := ref.Options[serviceOption]; ok {
 		if !slices.ContainsFunc(conn.Services, func(svc connection.Service) bool { return svc.Name == service }) {

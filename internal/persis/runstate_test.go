@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package persis_test
@@ -11,11 +11,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 )
 
 func TestRunStateStoreBeginAttemptUsesPreparedAttempt(t *testing.T) {
@@ -130,6 +130,28 @@ func TestRunStateStoreBeginAttemptIgnoresRetentionCleanupFailure(t *testing.T) {
 	require.Equal(t, persis.NewUTC(runStateStoreNow.AddDate(0, 0, -7)), store.removeOldCalls[0].OlderThan)
 }
 
+// A run that starts keeps the runs of its DAG for the server's retention
+// when that is longer than the DAG's own.
+func TestRunStateStoreBeginAttemptKeepsServerRetention(t *testing.T) {
+	store := &recordingRunStateBackend{createAttempt: newRecordingAttempt("attempt-1")}
+	repository := persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{
+		Now:           func() time.Time { return runStateStoreNow },
+		RetentionDays: 30,
+	})
+
+	for _, days := range []int{7, 90} {
+		_, err := persis.NewRunStateStore(repository, nil).BeginAttempt(context.Background(), runstate.BeginAttemptRequest{
+			DAG:   &ir.DAG{Name: "parent", HistRetentionDays: days},
+			RunID: "run-1",
+		})
+		require.NoError(t, err)
+	}
+
+	require.Len(t, store.removeOldCalls, 2)
+	require.Equal(t, persis.NewUTC(runStateStoreNow.AddDate(0, 0, -30)), store.removeOldCalls[0].OlderThan)
+	require.Equal(t, persis.NewUTC(runStateStoreNow.AddDate(0, 0, -90)), store.removeOldCalls[1].OlderThan)
+}
+
 func TestRunStateStoreOpenChildAttemptReturnsAttemptState(t *testing.T) {
 	ctx := context.Background()
 	status := &ir.DAGRunStatus{Name: "child", DAGRunID: "child-run", Status: ir.Succeeded}
@@ -174,7 +196,7 @@ func TestAttemptDelegatesStateOperations(t *testing.T) {
 	require.NoError(t, stateAttempt.WriteStepMessages(ctx, "step-1", messages))
 	gotMessages, err := stateAttempt.ReadStepMessages(ctx, "step-1")
 	require.NoError(t, err)
-	cancelled, err := stateAttempt.CancelRequested(ctx)
+	cancelled, _, err := stateAttempt.Commands(ctx)
 	require.NoError(t, err)
 	require.False(t, cancelled)
 	require.NoError(t, stateAttempt.Close(ctx))
@@ -222,6 +244,11 @@ func (s *recordingRunStateBackend) FindSubAttempt(context.Context, ir.DAGRunRef,
 func (s *recordingRunStateBackend) RemoveOldDAGRuns(_ context.Context, req persis.DAGRunRetentionRequest) ([]ir.DAGRunRef, error) {
 	s.removeOldCalls = append(s.removeOldCalls, req)
 	return nil, s.removeOldErr
+}
+
+func (s *recordingRunStateBackend) RemoveExpiredDAGRuns(_ context.Context, req persis.DAGRunExpiryRequest) (persis.DAGRunExpiryResult, error) {
+	s.removeOldCalls = append(s.removeOldCalls, persis.DAGRunRetentionRequest{Name: req.Name, OlderThan: req.OlderThan})
+	return persis.DAGRunExpiryResult{}, s.removeOldErr
 }
 
 var runStateStoreNow = time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)

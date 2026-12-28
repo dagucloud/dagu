@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { DagEditOp, StepKey } from '../../../contracts';
@@ -78,6 +78,32 @@ function itemOf(
   return -1;
 }
 
+/**
+ * The keys of `prev` that `next` renames, with their new names: a key that
+ * `next` lacks where `next` has, at the same place, a key that `prev`
+ * lacks. The key editor keeps the place of a row whose key changes, but
+ * its rows have no identity, so the search stops where the two key lists
+ * stop lining up; past that place, keys are removed and added.
+ */
+function renamedKeys(
+  prev: Record<string, string>,
+  next: Record<string, string>
+): Map<string, string> {
+  const has = (object: object, key: string) =>
+    Object.prototype.hasOwnProperty.call(object, key);
+  const before = Object.keys(prev);
+  const after = Object.keys(next);
+  const renames = new Map<string, string>();
+  for (let i = 0; i < before.length; i++) {
+    const key = before[i]!;
+    const name = after[i];
+    if (name === key) continue;
+    if (name === undefined || has(next, key) || has(prev, name)) break;
+    renames.set(key, name);
+  }
+  return renames;
+}
+
 function sameKeys(
   a: Record<string, string>,
   b: Record<string, string>
@@ -92,7 +118,8 @@ function sameKeys(
 /**
  * Edits that turn the `env` of a step into `next`, in the form that the
  * step uses. Value changes of a list of maps give one edit per item key;
- * a map gives one edit per key; other changes replace the list.
+ * a map gives one edit per key, and renames a key in its place, since the
+ * server reads the entries in order; other changes replace the list.
  */
 export function envOps(
   step: StepKey,
@@ -104,8 +131,31 @@ export function envOps(
     { kind: 'setStepField', step, path: ['env'], value: v },
   ];
   switch (current.form) {
-    case 'map':
-      return toFieldOps(step, diffFormData(current.entries, next, ['env']));
+    case 'map': {
+      const renames = renamedKeys(current.entries, next);
+      // A renamed key takes its new value in the rename, so a refused
+      // rename writes neither.
+      const renamed = Object.fromEntries(
+        Object.entries(current.entries).map(([key, v]) => {
+          const name = renames.get(key);
+          return name === undefined ? [key, v] : [name, next[name]];
+        })
+      );
+      return [
+        ...[...renames].map(
+          ([key, name]): DagEditOp => ({
+            kind: 'renameStepField',
+            step,
+            path: ['env', key],
+            name,
+            ...(next[name] === current.entries[key]
+              ? {}
+              : { value: next[name] }),
+          })
+        ),
+        ...toFieldOps(step, diffFormData(renamed, next, ['env'])),
+      ];
+    }
     case 'maps':
       if (sameKeys(current.entries, next)) {
         const items = value as Record<string, unknown>[];

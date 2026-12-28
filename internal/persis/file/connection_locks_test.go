@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file_test
@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
 )
 
 func TestConnectionLocks(t *testing.T) {
@@ -24,7 +24,7 @@ func TestConnectionLocks(t *testing.T) {
 	// Two processes that share the data directory.
 	first := persisfile.NewServerStores(cfg).ConnectionLocks()
 	second := persisfile.NewServerStores(cfg).ConnectionLocks()
-	work := connection.Key{Workspace: "ops", Name: "work"}
+	work := connection.Key{Namespace: "ops", Name: "work"}
 
 	lock, err := first.TryLock(ctx, work)
 	require.NoError(t, err)
@@ -37,7 +37,7 @@ func TestConnectionLocks(t *testing.T) {
 	assert.ErrorIs(t, second.WaitUnlocked(short, work), context.DeadlineExceeded)
 
 	// Another connection's lock is separate.
-	other, err := second.TryLock(ctx, connection.Key{Workspace: "Ops", Name: "work"})
+	other, err := second.TryLock(ctx, connection.Key{Namespace: "Ops", Name: "work"})
 	require.NoError(t, err)
 	other.Unlock()
 
@@ -60,7 +60,7 @@ func TestConnectionCatalogLocks(t *testing.T) {
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}}
 	first := persisfile.NewServerStores(cfg)
 	second := persisfile.NewServerStores(cfg)
-	work := connection.Key{Workspace: "ops", Name: "work"}
+	work := connection.Key{Namespace: "ops", Name: "work"}
 
 	lock, err := first.ConnectionCatalogLocks().TryLock(ctx, work, "gmail")
 	require.NoError(t, err)

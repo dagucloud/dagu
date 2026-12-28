@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -194,7 +194,6 @@ function renderHosts(children: ReactNode, url = `/dags/${FILE_NAME}`) {
                   fileName={FILE_NAME}
                   dagData={server.dag}
                   refreshDag={async () => undefined}
-                  workspaceName={null}
                 >
                   <WorkspaceRunHosts>
                     <Probe />

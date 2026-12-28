@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -9,17 +9,21 @@ import (
 	"fmt"
 	"slices"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
 )
 
 // ForgetWorkerNode forgets an offline worker node until its worker connects
-// again. Workers are shared by the whole server, so it needs the admin role.
+// again. Workers are shared by every namespace, so it needs the server-wide
+// admin role, whatever namespace the request addresses.
 func (a *API) ForgetWorkerNode(ctx context.Context, request api.ForgetWorkerNodeRequestObject) (api.ForgetWorkerNodeResponseObject, error) {
 	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
+	// A worker node belongs to no namespace, so its audit entry names none.
+	ctx = withAuditNamespace(ctx, namespace.Namespace{})
 	name := request.NodeName
 	err := inventory.ErrWorkerNodeNotFound
 	if a.workerNodeStore != nil {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { InventoryNodeKind, type components } from '@/api/v1/schema';
@@ -120,15 +120,7 @@ export function NodeDetailsDrawer({
           />
           <DetailSection
             title="Credentials"
-            fields={[
-              { label: 'Key file', value: node.auth?.keyPath },
-              { label: 'Key secret', value: node.auth?.keySecret },
-              { label: 'Password secret', value: node.auth?.passwordSecret },
-              {
-                label: 'Passphrase secret',
-                value: node.auth?.passphraseSecret,
-              },
-            ]}
+            fields={credentialFields(node.auth)}
           />
           <DetailSection
             title="Host key"
@@ -251,6 +243,39 @@ function labelBadges(labels: string[]): React.ReactNode {
       ))}
     </span>
   );
+}
+
+/** The node's credentials. A node with no key or password, of its own or
+ * from its inventory, signs in with the default keys and ssh-agent of the
+ * host that connects, so that is shown in place of empty fields. */
+function credentialFields(auth: InventoryNode['auth']): DetailField[] {
+  const passphrase = {
+    label: 'Passphrase secret',
+    value: auth?.passphraseSecret,
+  };
+  if (!auth?.keyPath && !auth?.keySecret && !auth?.passwordSecret) {
+    return [
+      {
+        label: 'Signs in with',
+        value: (
+          <span className="font-sans">
+            <I18nText
+              text={
+                'Default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects'
+              }
+            />
+          </span>
+        ),
+      },
+      passphrase,
+    ];
+  }
+  return [
+    { label: 'Key file', value: auth.keyPath },
+    { label: 'Key secret', value: auth.keySecret },
+    { label: 'Password secret', value: auth.passwordSecret },
+    passphrase,
+  ];
 }
 
 function DetailSection({

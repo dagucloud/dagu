@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagtest
@@ -12,9 +12,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // Handling is what one test case supplies for the sources the fail-closed
@@ -34,7 +34,7 @@ type Handling struct {
 	Precondition bool
 	// Params lists the names of the params the case gives a value.
 	Params []string
-	// Secrets lists the DAG secret names and SSH credential refs the case
+	// Secrets lists the DAG secret names and credential refs the case
 	// gives a value. A case with a real step needs a value for each.
 	Secrets []string
 }
@@ -142,7 +142,7 @@ type checker struct {
 // source is one unhandled source, as the fix of a case handles it.
 type source struct {
 	kind sourceKind
-	// name is the param, or the DAG secret or SSH credential ref.
+	// name is the param, or the DAG secret or credential ref.
 	name string
 	// target is the label of the step or handler the source is on.
 	target string
@@ -179,7 +179,7 @@ func (c *checker) checkParams(defs []ir.ParamDef) {
 	}
 }
 
-// checkSecrets reports each DAG secret and SSH credential ref without a
+// checkSecrets reports each DAG secret and credential ref without a
 // value, since a real step may read any of them. Refs come in lexicographic
 // order.
 func (c *checker) checkSecrets(dag *ir.DAG, values map[string]struct{}) {
@@ -195,7 +195,7 @@ func (c *checker) checkSecrets(dag *ir.DAG, values map[string]struct{}) {
 	slices.Sort(refs)
 	for _, ref := range slices.Compact(refs) {
 		if _, ok := values[ref]; !ok {
-			c.add(source{kind: sourceSecret, name: ref}, "secret "+ref, fmt.Sprintf("SSH credential %q", ref), needsTestValue, "")
+			c.add(source{kind: sourceSecret, name: ref}, "secret "+ref, fmt.Sprintf("Credential %q", ref), needsTestValue, "")
 		}
 	}
 }
@@ -214,7 +214,13 @@ func (c *checker) checkStep(label, target string, step ir.Step, keys ...string) 
 		mock, mocked = *c.defaultMock, true
 	}
 	replaced := replacesAction(step, mocked, mock, real)
-	for _, o := range stepOffenses(step, mock, replaced, real) {
+	offenses := stepOffenses(step, mock, replaced, real)
+	// A test settles no wait of a child run, so a child step that waits for
+	// a person is a source even when the wait needs no values.
+	if c.child != "" && (step.HumanTask != nil || step.Approval != nil) && !waitNeedingValues(step) {
+		offenses = append(offenses, offense{kind: sourceWait, does: "waits for a person"})
+	}
+	for _, o := range offenses {
 		subject := fmt.Sprintf("Step %q", target)
 		if o.body != "" {
 			subject = fmt.Sprintf("Body step %q of step %q", o.body, target)

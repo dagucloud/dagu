@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package anthropic provides an LLM provider implementation for Anthropic's Claude API.
@@ -8,21 +8,20 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/llm/claudemodel"
+	"github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/llm/claudemodel"
 )
 
 const (
 	providerName               = "anthropic"
 	defaultMessagesPath        = "/v1/messages"
 	anthropicAPIVersion        = "2023-06-01"
-	streamPrefix               = "data: "
 	anthropicWebSearchToolType = "web_search_20260209"
 
 	// Thinking types: a fixed token budget, or adaptive thinking whose depth
@@ -49,7 +48,7 @@ type Provider struct {
 
 // New creates a new Anthropic provider.
 func New(cfg llm.Config) (llm.Provider, error) {
-	if cfg.APIKey == "" {
+	if cfg.APIKey == "" && cfg.MissingKey == nil {
 		return nil, llm.ErrNoAPIKey
 	}
 
@@ -84,6 +83,11 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 	var resp messagesResponse
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return nil, llm.WrapError(providerName, fmt.Errorf("failed to decode response: %w", err))
+	}
+	if resp.StopReason == stopReasonRefusal {
+		// The call is billed whether or not its answer can be used.
+		llm.RecordUsage(ctx, llm.UsageRecord{Provider: providerName, Model: req.Model, Usage: resp.Usage.llm()})
+		return nil, llm.WrapError(providerName, fmt.Errorf("the model declined the request: %s", resp.StopDetails.describe()))
 	}
 	// The raw content array is kept so the turn can be sent back unchanged.
 	var raw struct {
@@ -297,11 +301,11 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (string, []message
 				}
 				for _, tc := range m.ToolCalls {
 					// Parse arguments from JSON string
-					var input map[string]any
-					if tc.Function.Arguments != "" {
-						if err := json.Unmarshal([]byte(tc.Function.Arguments), &input); err != nil {
-							input = map[string]any{}
-						}
+					var input map[string]json.RawMessage
+					if err := json.Unmarshal([]byte(tc.Function.Arguments), &input); err != nil || input == nil {
+						// The API accepts only an object, so empty, null and
+						// malformed arguments go as an empty one.
+						input = map[string]json.RawMessage{}
 					}
 					contentBlocks = append(contentBlocks, map[string]any{
 						"type":  "tool_use",
@@ -452,10 +456,11 @@ func (p *Provider) doRequest(ctx context.Context, body []byte) (io.ReadCloser, e
 }
 
 func (p *Provider) authHeaders() map[string]string {
-	return map[string]string{
-		"x-api-key":         p.config.APIKey,
-		"anthropic-version": anthropicAPIVersion,
+	headers := map[string]string{"anthropic-version": anthropicAPIVersion}
+	if p.config.APIKey != "" {
+		headers["x-api-key"] = p.config.APIKey
 	}
+	return headers
 }
 
 func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, events chan<- llm.StreamEvent) {
@@ -468,11 +473,20 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	// cumulative output, so each event's usage is merged into what the
 	// stream has seen.
 	var usage *apiUsage
-	done := func() llm.StreamEvent {
-		event := llm.StreamEvent{Done: true}
+	var stopReason string
+	var stopDetail *stopDetails
+	done := func(err error) llm.StreamEvent {
+		event := llm.StreamEvent{Done: true, Error: err}
 		if usage != nil {
 			total := usage.llm()
 			event.Usage = &total
+		}
+		if err != nil {
+			return event
+		}
+		event.FinishReason = stopReason
+		if stopReason == stopReasonRefusal {
+			event.Error = llm.WrapError(providerName, fmt.Errorf("the model declined the request: %s", stopDetail.describe()))
 		}
 		return event
 	}
@@ -480,7 +494,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	for scanner.Scan() {
 		select {
 		case <-ctx.Done():
-			events <- llm.StreamEvent{Error: ctx.Err(), Done: true}
+			events <- done(ctx.Err())
 			return
 		default:
 		}
@@ -491,11 +505,10 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 		}
 
 		// Anthropic uses event/data format
-		if !strings.HasPrefix(line, streamPrefix) {
+		data, ok := llm.ParseSSEDataLine(line)
+		if !ok {
 			continue
 		}
-
-		data := strings.TrimPrefix(line, streamPrefix)
 
 		var event streamEvent
 		if err := json.Unmarshal([]byte(data), &event); err != nil {
@@ -509,6 +522,14 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			}
 
 		case "message_delta":
+			if event.Delta != nil {
+				if event.Delta.StopReason != "" {
+					stopReason = event.Delta.StopReason
+				}
+				if event.Delta.StopDetails != nil {
+					stopDetail = event.Delta.StopDetails
+				}
+			}
 			if event.Usage != nil {
 				usage = usage.merge(*event.Usage)
 			}
@@ -519,29 +540,65 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			}
 
 		case "message_stop":
-			events <- done()
+			events <- done(nil)
 			return
 
 		case "error":
 			errMsg := "unknown streaming error"
+			status := 0
 			if event.Error != nil {
 				errMsg = event.Error.Message
+				status = streamErrorStatus(event.Error.Type)
 			}
-			events <- llm.StreamEvent{
-				Error: llm.WrapError(providerName, errors.New(errMsg)),
-				Done:  true,
-			}
+			events <- done(llm.NewAPIError(providerName, status, errMsg))
 			return
 		}
 	}
 
 	if err := scanner.Err(); err != nil {
-		events <- llm.StreamEvent{Error: llm.WrapError(providerName, err), Done: true}
+		events <- done(llm.WrapError(providerName, err))
 		return
 	}
 
-	// If we get here without message_stop, still signal completion
-	events <- done()
+	// A stop reason means the message is complete even without
+	// message_stop; without one, the stream closed early.
+	if stopReason == "" {
+		events <- done(llm.WrapError(providerName, llm.ErrStreamClosed))
+		return
+	}
+	events <- done(nil)
+}
+
+// streamErrorStatus returns the HTTP status the API uses for an error type,
+// so an error event sent after the 200 status is classified like a failed
+// response. It returns 0 for a type it does not know.
+func streamErrorStatus(errType string) int {
+	switch errType {
+	case "invalid_request_error":
+		return http.StatusBadRequest
+	case "authentication_error":
+		return http.StatusUnauthorized
+	case "billing_error":
+		return http.StatusPaymentRequired
+	case "permission_error":
+		return http.StatusForbidden
+	case "not_found_error":
+		return http.StatusNotFound
+	case "conflict_error":
+		return http.StatusConflict
+	case "request_too_large":
+		return http.StatusRequestEntityTooLarge
+	case "rate_limit_error":
+		return http.StatusTooManyRequests
+	case "api_error":
+		return http.StatusInternalServerError
+	case "timeout_error":
+		return http.StatusGatewayTimeout
+	case "overloaded_error":
+		return 529
+	default:
+		return 0
+	}
 }
 
 // API request/response types
@@ -585,11 +642,11 @@ type outputConfig struct {
 }
 
 type contentBlock struct {
-	Type  string         `json:"type"`
-	Text  string         `json:"text,omitempty"`
-	ID    string         `json:"id,omitempty"`    // For tool_use blocks
-	Name  string         `json:"name,omitempty"`  // For tool_use blocks
-	Input map[string]any `json:"input,omitempty"` // For tool_use blocks
+	Type  string                     `json:"type"`
+	Text  string                     `json:"text,omitempty"`
+	ID    string                     `json:"id,omitempty"`    // For tool_use blocks
+	Name  string                     `json:"name,omitempty"`  // For tool_use blocks
+	Input map[string]json.RawMessage `json:"input,omitempty"` // For tool_use blocks
 }
 
 type messagesResponse struct {
@@ -599,6 +656,7 @@ type messagesResponse struct {
 	Content      []contentBlock `json:"content"`
 	Model        string         `json:"model"`
 	StopReason   string         `json:"stop_reason"`
+	StopDetails  *stopDetails   `json:"stop_details,omitempty"`
 	StopSequence string         `json:"stop_sequence,omitempty"`
 	Usage        apiUsage       `json:"usage"`
 }
@@ -648,8 +706,10 @@ type streamEvent struct {
 		Usage *apiUsage `json:"usage,omitempty"`
 	} `json:"message,omitempty"`
 	Delta *struct {
-		Type string `json:"type"`
-		Text string `json:"text,omitempty"`
+		Type        string       `json:"type"`
+		Text        string       `json:"text,omitempty"`
+		StopReason  string       `json:"stop_reason,omitempty"`
+		StopDetails *stopDetails `json:"stop_details,omitempty"`
 	} `json:"delta,omitempty"`
 	Usage *apiUsage `json:"usage,omitempty"`
 	Error *struct {

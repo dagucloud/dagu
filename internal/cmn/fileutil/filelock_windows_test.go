@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //go:build windows
@@ -46,7 +46,10 @@ func TestTryLockFileStopsAtDeadline(t *testing.T) {
 	handle, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil,
 		windows.CREATE_ALWAYS, windows.FILE_ATTRIBUTE_NORMAL, 0)
 	require.NoError(t, err)
-	released := time.AfterFunc(2*time.Second, func() { _ = windows.CloseHandle(handle) })
+	// The holder lets go long after the deadline, so a busy runner that
+	// stalls the wait still tells a stop at the deadline from a wait for
+	// the release.
+	released := time.AfterFunc(10*time.Second, func() { _ = windows.CloseHandle(handle) })
 	t.Cleanup(func() {
 		if released.Stop() {
 			_ = windows.CloseHandle(handle)
@@ -61,5 +64,5 @@ func TestTryLockFileStopsAtDeadline(t *testing.T) {
 		_ = lock.Unlock()
 	}
 	require.Error(t, err, "the lock came after its deadline")
-	require.Less(t, time.Since(started), time.Second)
+	require.Less(t, time.Since(started), 5*time.Second)
 }

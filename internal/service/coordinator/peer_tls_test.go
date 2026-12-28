@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator_test
@@ -22,15 +22,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/test/peercert"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/test/peercert"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -303,6 +303,48 @@ func TestPeerTransportClientCertificate(t *testing.T) {
 			_, healthClient := server.dial(t, credentials.NewTLS(config))
 			_, err := healthClient.Check(callContext(t), &grpc_health_v1.HealthCheckRequest{})
 			assert.Equal(t, tc.wantCode, status.Code(err), "%v", err)
+		})
+	}
+}
+
+// With coordinator.require_token, a client certificate that
+// peer.client_ca_file verified passes without the peer token, whatever token
+// comes with it. One that the coordinator did not verify, or that allows no
+// client authentication, does not (Spec 108 §One Port).
+func TestPeerTransportOwnClientCertificate(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	serverCert, serverKey := peercert.Write(t, dir, peercert.Options{
+		Name: "server", IPAddresses: loopback, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	})
+	clientCert, clientKey := peercert.Write(t, dir, peercert.Options{Name: "client"})
+	verifiedBy := func(clientCA string) grpc.ServerOption {
+		return mutualTLSCreds(t, serverCert, serverKey, clientCA, tls.RequireAndVerifyClientCert, tls.VersionTLS13)
+	}
+
+	for _, tc := range []struct {
+		name              string
+		server            grpc.ServerOption
+		certFile, keyFile string
+		token             string
+		want              bool
+	}{
+		{name: "Verified", server: verifiedBy(clientCert), certFile: clientCert, keyFile: clientKey, want: true},
+		{name: "VerifiedOtherToken", server: verifiedBy(clientCert), certFile: clientCert, keyFile: clientKey, token: "other", want: true},
+		{name: "NotVerified", server: tlsCreds(t, serverCert, serverKey), certFile: clientCert, keyFile: clientKey},
+		{name: "ServerCertificate", server: verifiedBy(serverCert), certFile: serverCert, keyFile: serverKey},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			auth := coordinator.NewPeerTokenAuth(peerTLSToken, true, true)
+			addr := startCheckServer(t, tc.server, grpc.ChainUnaryInterceptor(auth.UnaryInterceptor()))
+			config := coordinator.DefaultConfig()
+			config.Insecure = false
+			config.CAFile, config.CertFile, config.KeyFile, config.Token = serverCert, tc.certFile, tc.keyFile, tc.token
+
+			result := coordinator.Check(t.Context(), config, checkMember(t, addr))
+			assert.Equal(t, tc.want, result.Passed(), "%+v", result)
 		})
 	}
 }

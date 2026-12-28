@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec_test
@@ -7,8 +7,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/require"
 )
 
@@ -214,6 +214,45 @@ steps:
 			},
 		},
 		{
+			name: "stdout outputs field",
+			yaml: `
+steps:
+  - id: build
+    run: echo ok
+    stdout:
+      outputs: image
+`,
+			expected: []ir.StepOutputDeclaration{
+				{Name: "image", Type: ir.StepDeclaredOutputTypeString, Source: ir.StepDeclaredOutputSourceCapture},
+			},
+		},
+		{
+			name: "stdout outputs text field",
+			yaml: `
+steps:
+  - id: build
+    run: echo ok
+    stdout:
+      outputs: {field: image, decode: text}
+`,
+			expected: []ir.StepOutputDeclaration{
+				{Name: "image", Type: ir.StepDeclaredOutputTypeString, Source: ir.StepDeclaredOutputSourceCapture},
+			},
+		},
+		{
+			name: "stdout outputs json field",
+			yaml: `
+steps:
+  - id: build
+    run: echo ok
+    stdout:
+      outputs: {field: image, decode: json}
+`,
+			expected: []ir.StepOutputDeclaration{
+				{Name: "image", Source: ir.StepDeclaredOutputSourceCapture},
+			},
+		},
+		{
 			name: "outputs write values",
 			yaml: `
 steps:
@@ -343,6 +382,42 @@ steps:
 			require.NoError(t, err)
 			require.Len(t, dag.Steps, 1)
 			require.Nil(t, dag.Steps[0].Outputs)
+		})
+	}
+}
+
+func TestStepOutputDisplay(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, fields, wantError string
+	}{
+		{"default string", "display: link", ""},
+		{"explicit string", "type: string\n        display: link", ""},
+		{"unsupported", "display: markdown", "display must be"},
+		{"empty", "display: ''", "display must be"},
+		{"null", "display: null", "display must be"},
+		{"nonstring", "display: true", "display must be"},
+		{"json", "type: json\n        display: link", "display requires a string"},
+		{"path", "path: artifact.txt\n        display: link", "display requires a string"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := spec.LoadYAML(t.Context(), []byte(`
+name: test
+steps:
+  - id: submit
+    run: echo ok
+    outputs:
+      - name: job_url
+        `+tc.fields+"\n"), spec.WithoutEval())
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, ir.StepOutputDeclaration{
+				Name: "job_url", Type: ir.StepDeclaredOutputTypeString, Display: "link",
+			}, dag.Steps[0].Outputs[0])
 		})
 	}
 }

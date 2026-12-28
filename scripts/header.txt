@@ -1,2 +1,2 @@
-Copyright (C) {{.Year}} {{.Holder}}
+Copyright {{.Holder}}
 SPDX-License-Identifier: GPL-3.0-or-later

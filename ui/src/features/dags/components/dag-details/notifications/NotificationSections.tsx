@@ -890,7 +890,7 @@ export function NotificationOverviewCard({
             <div className="text-xs text-muted-foreground">
               <I18nText
                 text={
-                  'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.'
+                  "This workflow override replaces the namespace's rules for future runs. Send test verifies delivery now."
                 }
               />
             </div>
@@ -924,7 +924,7 @@ export function NotificationOverviewCard({
             <div className="mt-1 text-sm text-muted-foreground">
               <I18nText
                 text={
-                  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.'
+                  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then namespace.'
                 }
               />
             </div>
@@ -1356,7 +1356,7 @@ export function NotificationChannelsSection({
         </div>
       </div>
       <div className="relative max-w-sm">
-        <Search className="pointer-events-none absolute left-3 top-3.5 size-4 text-muted-foreground" />
+        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           type="search"
           aria-label={ts('Search channels')}

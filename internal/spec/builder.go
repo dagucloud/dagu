@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -10,10 +10,11 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/spec/types"
 	"github.com/go-viper/mapstructure/v2"
 )
 
@@ -25,10 +26,17 @@ type buildContext struct {
 	index int
 
 	customStepTypes *customStepTypeRegistry
+	// skillLoads keeps the skills that the build of one file reads.
+	skillLoads *skillLoads
+	// sendsFiles reports whether a step of the file names files for its worker.
+	sendsFiles bool
 	// baseDAG contains the built base-config DAG for the current document.
 	// It is used while building child handlers and steps so DAG-level defaults
 	// inherited from base config are visible during executor inference.
 	baseDAG *ir.DAG
+	// baseEnv is the env of the base config as the YAML writes it. The Env of
+	// baseDAG holds the resolved values.
+	baseEnv types.EnvValue
 	// baseDefaults contains decoded step defaults inherited from base config.
 	// They are merged with DAG-local defaults before building steps and handlers.
 	baseDefaults *defaults
@@ -56,6 +64,9 @@ type envScopeState struct {
 	params            cmnvalue.Values
 	paramsJSON        string
 	paramDeclarations cmnvalue.Values
+	acceptedParams    []string
+	evalParams        []string // Names of the params with an eval
+	deferredParams    []string // Those whose eval waits for the run
 }
 
 type paramsState struct {
@@ -68,6 +79,8 @@ type paramsState struct {
 type stepBuildContext struct {
 	buildContext
 	dag *ir.DAG
+	// location names the step in an error, such as `Step "backup"`.
+	location string
 }
 
 func (c buildContext) WithOpts(opts buildOpts) buildContext {
@@ -100,24 +113,26 @@ const (
 	buildFlagSkipBaseHandlers // Skip merging handlerOn from base config (for sub-DAG runs)
 	buildFlagValidateRuntimeParams
 	buildFlagDeferWorkerSelector
+	buildFlagDeferQueue
 	buildFlagBaseDefinition // Building a base config, before it merges into a DAG
-	buildFlagRunValues      // The run's dates and context are known
-	buildFlagDeferParamEval // Every params[].eval waits for the run
-	// buildFlagDeferAllParamEvals keeps every params[].eval waiting for the
-	// run, also when the worker selector reads a value.
-	buildFlagDeferAllParamEvals
+	buildFlagRunValues      // The run's dates and context are known, so params[].eval runs
+	buildFlagEvalPlacement  // The worker selector or queue reads a value, so params[].eval runs for it
 	buildFlagKeepActionWith // Each action step keeps its with as written
+	buildFlagSkipSkillRead  // A skills list gives names only; no folder is read
+	buildFlagGivenSkills    // A skills list takes buildOpts.Skills; no folder is read
+	buildFlagNoSchemaFetch  // A params schema that a path or URL names is not read
 )
 
 // buildOpts is used to control the behavior of the builder.
 type buildOpts struct {
 	// Base specifies the Base configuration file for the DAG.
 	Base string
+	// BaseFallback holds the base config files that apply, each over the
+	// one before it, while Base does not exist.
+	BaseFallback []string
 	// BaseConfigContent is the raw base config YAML content.
 	// When set, this takes precedence over Base file path.
 	BaseConfigContent []byte
-	// WorkspaceBaseConfigDir contains per-workspace base configs at <workspace>/base.yaml.
-	WorkspaceBaseConfigDir string
 	// Calendars loads the calendar files that schedules name.
 	Calendars *CalendarSource
 	// Parameters specifies the Parameters to the DAG.
@@ -127,16 +142,24 @@ type buildOpts struct {
 	ParametersList []string
 	// Name overrides the entrypoint DAG name.
 	Name string
+	// QueueOverride names the run's queue in place of the DAG's queue field,
+	// which then is not resolved.
+	QueueOverride string
 	// DefaultName is used when the entrypoint manifest omits a name.
 	DefaultName string
 	// DAGsDir is the directory containing the ir.DAG files.
 	DAGsDir string
+	// Skills are the skills of a run that a load with buildFlagGivenSkills
+	// takes instead of reading the skill folders.
+	Skills []ir.SkillEntry
 	// DefaultWorkingDir is the default working directory for DAGs without explicit workingDir.
 	DefaultWorkingDir string
 	// SourceFile is the path the DAG was authored at. It is set when the
 	// definition is loaded from a copy, so relative paths keep resolving
 	// against the file the author wrote rather than the copy.
 	SourceFile string
+	// EntryFile is the path of the loaded file in its DAG directory.
+	EntryFile string
 	// Flags stores all boolean options controlling build behaviour.
 	Flags buildFlag
 	// BuildEnv provides pre-populated environment variables for the build.
@@ -155,6 +178,12 @@ type buildOpts struct {
 // Has reports whether the flag is enabled on the current buildOpts.
 func (o buildOpts) Has(flag buildFlag) bool {
 	return o.Flags&flag != 0
+}
+
+// namesBaseConfig reports whether the load was told where the base config is.
+// Without it, settings that the base config gives are missing from the DAG.
+func (o buildOpts) namesBaseConfig() bool {
+	return o.Base != "" || len(o.BaseFallback) > 0 || len(o.BaseConfigContent) > 0
 }
 
 // parsePrecondition parses the precondition field.
@@ -266,7 +295,7 @@ var (
 )
 
 // parseSecretRefs parses secret references from the YAML definition.
-func parseSecretRefs(_ buildContext, d *dag) ([]secretref.Ref, error) {
+func parseSecretRefs(d *dag) ([]secretref.Ref, error) {
 	secretRefs := d.Secrets
 
 	// Convert secretRef to secretref.Ref and validate
@@ -311,12 +340,18 @@ func parseSecretRefs(_ buildContext, d *dag) ([]secretref.Ref, error) {
 			return nil, ir.NewValidationError("secrets", def, fmt.Errorf("secret %q: registry ref must be a slash-separated lowercase slug path", def.Name))
 		}
 
+		identity, options, err := parseSecretIdentity(def)
+		if err != nil {
+			return nil, ir.NewValidationError("secrets", nil, fmt.Errorf("secret %q: options.%s: %w", def.Name, identityKey, err))
+		}
+
 		secrets = append(secrets, secretref.Ref{
 			Name:     def.Name,
 			Ref:      def.Ref,
 			Provider: def.Provider,
 			Key:      def.Key,
-			Options:  def.Options,
+			Options:  options,
+			Identity: identity,
 		})
 	}
 
@@ -417,9 +452,12 @@ func validateHarnessPromptCommand(ctx stepBuildContext, raw map[string]any) erro
 }
 
 // decodeStep decodes the step written as raw. location names the step in
-// the error of a key that a step does not define.
+// the error of a key that does not decode.
 func decodeStep(raw map[string]any, location string) (*step, error) {
 	if err := validateStepConfigAliasRaw(raw); err != nil {
+		return nil, err
+	}
+	if err := rejectNullMCPServers(raw); err != nil {
 		return nil, err
 	}
 
@@ -434,10 +472,12 @@ func decodeStep(raw map[string]any, location string) (*step, error) {
 		if errs := unknownFields(err, reflect.TypeFor[step](), within(location)); errs != nil {
 			return nil, locatedErrors("steps", raw, errs)
 		}
-		return nil, ir.NewValidationError("steps", raw, err)
+		return nil, atLocation(location, "steps", raw, err)
 	}
 	_, st.outputsSet = raw["outputs"]
 	_, st.inputsSet = raw["inputs"]
+	st.identitySet = hasRawKey(raw, identityKey)
+	st.sandboxSet = hasRawKey(raw, sandboxKey)
 	return &st, nil
 }
 
@@ -464,11 +504,12 @@ func buildStepFromRaw(ctx stepBuildContext, idx int, raw map[string]any, names m
 	if err := validateHarnessPromptCommand(ctx, raw); err != nil {
 		return nil, err
 	}
-	normalizedRaw, err := normalizeStepExecutionRaw(raw, ctx.customStepTypes)
+	location := stepLocation(raw, idx)
+	normalizedRaw, err := normalizeStepExecutionRaw(raw, ctx.customStepTypes, location)
 	if err != nil {
 		return nil, err
 	}
-	st, err := decodeStep(normalizedRaw, stepLocation(raw, idx))
+	st, err := decodeStep(normalizedRaw, location)
 	if err != nil {
 		return nil, err
 	}
@@ -504,15 +545,16 @@ func buildStepFromSpec(
 	forcedName string,
 ) (*ir.Step, error) {
 	written := raw
+	ctx.location = builtStepLocation(raw, idx, forcedName)
 	if raw != nil {
 		_, hasRun := raw["run"]
 		_, hasAction := raw["action"]
 		if hasRun || hasAction {
-			normalizedRaw, err := normalizeStepExecutionRaw(raw, ctx.customStepTypes)
+			normalizedRaw, err := normalizeStepExecutionRaw(raw, ctx.customStepTypes, ctx.location)
 			if err != nil {
 				return nil, err
 			}
-			normalizedSpec, err := decodeStep(normalizedRaw, builtStepLocation(raw, idx, forcedName))
+			normalizedSpec, err := decodeStep(normalizedRaw, ctx.location)
 			if err != nil {
 				return nil, err
 			}
@@ -525,6 +567,8 @@ func buildStepFromSpec(
 	if raw != nil {
 		_, stCopy.outputsSet = raw["outputs"]
 		_, stCopy.inputsSet = raw["inputs"]
+		stCopy.identitySet = hasRawKey(raw, identityKey)
+		stCopy.sandboxSet = hasRawKey(raw, sandboxKey)
 	}
 	if forcedName != "" {
 		stCopy.Name = forcedName

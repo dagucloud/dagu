@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec021_mcp_read_tool_test
@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/conformance/mcptest"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/conformance/mcptest"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 )
@@ -315,6 +315,7 @@ func TestReadRunReportsWaitingSteps(t *testing.T) {
 	humanTask, ok := requireItem(t, steps, "name", "release_review")["humanTask"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "Choose the release target", humanTask["prompt"])
+	require.EqualValues(t, 0, humanTask["iteration"])
 
 	form, ok := humanTask["form"].(map[string]any)
 	require.True(t, ok)
@@ -326,6 +327,7 @@ func TestReadRunReportsWaitingSteps(t *testing.T) {
 	approval, ok := requireItem(t, steps, "name", "deploy_gate")["approval"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "Approve the deployment", approval["prompt"])
+	require.EqualValues(t, 0, approval["iteration"])
 	require.Equal(t, []any{"ticket"}, approval["input"])
 	require.Equal(t, []any{"ticket"}, approval["required"])
 

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -248,6 +248,11 @@ function newEntry(
   }
   if (step.with !== undefined) {
     entry.items.push(new Pair(new Scalar('with'), doc.createNode(step.with)));
+  }
+  if (step.sandbox !== undefined) {
+    entry.items.push(
+      new Pair(new Scalar('sandbox'), doc.createNode(step.sandbox))
+    );
   }
   return entry;
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package incident
@@ -15,8 +15,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/cmn/netutil"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 type ProviderType string
@@ -157,7 +157,7 @@ type PublicSolarWindsProvider struct {
 	AllowPrivateNetwork  bool   `json:"allowPrivateNetwork"`
 }
 
-// Store keeps a project's incident policies and incident states, and reaches
+// Store keeps a namespace's incident policies and incident states, and reaches
 // the server-wide providers through its ProviderStore.
 type Store interface {
 	ProviderStore
@@ -173,7 +173,7 @@ type Store interface {
 	DeleteState(ctx context.Context, providerID, dedupKey string) error
 }
 
-// ProviderStore keeps the incident providers that every project shares.
+// ProviderStore keeps the incident providers that every namespace shares.
 type ProviderStore interface {
 	SaveProvider(ctx context.Context, provider *Provider) error
 	GetProvider(ctx context.Context, providerID string) (*Provider, error)

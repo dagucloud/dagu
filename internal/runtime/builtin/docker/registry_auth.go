@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package docker
@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/moby/moby/api/pkg/authconfig"
 	"github.com/moby/moby/api/types/registry"
 	"github.com/moby/moby/client"
@@ -52,30 +52,31 @@ func (r *RegistryAuthManager) GetPullOptions(imageName string, platform specs.Pl
 
 // GetAuthHeader returns the X-Registry-Auth header value for the given image
 func (r *RegistryAuthManager) GetAuthHeader(imageName string) (string, error) {
-	// First check if we have DAG-level auth
-	authConfig, err := r.getAuthConfig(imageName)
-	if err != nil {
+	authConfig, err := r.ResolveAuth(imageName)
+	if err != nil || authConfig == nil {
 		return "", err
 	}
+	return authconfig.Encode(*authConfig)
+}
 
-	if authConfig != nil {
-		return authconfig.Encode(*authConfig)
+// ResolveAuth returns the login for the registry of the given image: the
+// DAG's entry for it, or else the DOCKER_AUTH_CONFIG entry of the process.
+// It returns nil when neither has one.
+func (r *RegistryAuthManager) ResolveAuth(imageName string) (*registry.AuthConfig, error) {
+	authConfig, err := r.getAuthConfig(imageName)
+	if err != nil || authConfig != nil {
+		return authConfig, err
 	}
 
-	// Fall back to DOCKER_AUTH_CONFIG environment variable
 	dockerAuthConfig := os.Getenv("DOCKER_AUTH_CONFIG")
-	if dockerAuthConfig != "" {
-		authConfig, err := getAuthFromDockerConfig(dockerAuthConfig, imageName)
-		if err != nil {
-			return "", fmt.Errorf("failed to parse DOCKER_AUTH_CONFIG: %w", err)
-		}
-		if authConfig != nil {
-			return authconfig.Encode(*authConfig)
-		}
+	if dockerAuthConfig == "" {
+		return nil, nil
 	}
-
-	// No authentication configured
-	return "", nil
+	authConfig, err = getAuthFromDockerConfig(dockerAuthConfig, imageName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse DOCKER_AUTH_CONFIG: %w", err)
+	}
+	return authConfig, nil
 }
 
 // getAuthConfig returns the authentication config for the given image

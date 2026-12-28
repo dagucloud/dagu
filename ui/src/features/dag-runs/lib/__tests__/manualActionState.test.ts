@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
@@ -28,12 +28,77 @@ describe('getManualActionState', () => {
       waitingApprovalNodes: [],
       waitingHumanTaskNodes: [],
       waitingSubRunNodes: [],
+      waitingChatNodes: [],
       hasHumanTaskWork: false,
+      takesDecisions: false,
     });
   });
 
+  // A step on hold has not started to wait for its task, approval, or chat.
+  it('finds no action on a step on hold', () => {
+    const steps = [
+      { name: 'approve', approval: {} },
+      { name: 'task', humanTask: {} },
+      { name: 'chat', chat: true },
+    ] as DAGRunNode['step'][];
+    const state = getManualActionState({
+      status: Status.Waiting,
+      nodes: steps.map((step) => node(NodeStatus.OnHold, step)),
+    } as DAGRunDetails);
+
+    expect(state.waitingApprovalNodes).toEqual([]);
+    expect(state.waitingHumanTaskNodes).toEqual([]);
+    expect(state.waitingChatNodes).toEqual([]);
+  });
+
+  // The approval gate of a chat step opens once its chat ends.
+  it('finds chat steps that wait for a message, not for their approval', () => {
+    const step = {
+      name: 'plan',
+      chat: true,
+      approval: { prompt: 'Proceed?' },
+    } as DAGRunNode['step'];
+    const chatting = node(NodeStatus.Waiting, step);
+    const ended = {
+      ...node(NodeStatus.Waiting, { ...step, name: 'review' }),
+      chat: { endedAt: '2026-12-20T00:00:00Z', endedBy: 'alice' },
+    } as DAGRunNode;
+    const turn = node(NodeStatus.Running, { ...step, name: 'draft' });
+    const state = getManualActionState({
+      status: Status.Waiting,
+      nodes: [chatting, ended, turn],
+    } as DAGRunDetails);
+
+    expect(state.waitingChatNodes).toEqual([chatting]);
+    expect(state.waitingApprovalNodes).toEqual([ended]);
+  });
+
+  // An ask_user step waits for the answer to its question. Its agent ends
+  // the conversation with a turn that asks nothing, and its approval gate
+  // then opens.
+  it('finds ask_user steps that wait for an answer', () => {
+    const step = {
+      name: 'delegate',
+      askUser: true,
+      approval: { prompt: 'Proceed?' },
+    } as DAGRunNode['step'];
+    const asking = node(NodeStatus.Waiting, step);
+    const done = {
+      ...node(NodeStatus.Waiting, { ...step, name: 'finish' }),
+      chat: { endedAt: '2026-12-20T00:00:00Z' },
+    } as DAGRunNode;
+    const state = getManualActionState({
+      status: Status.Waiting,
+      nodes: [asking, done],
+    } as DAGRunDetails);
+
+    expect(state.waitingChatNodes).toEqual([asking]);
+    expect(state.waitingApprovalNodes).toEqual([done]);
+  });
+
   // The runtime shows a call step as waiting while the run that it called
-  // waits for a person: the action is in that run.
+  // waits for a person: the action is in that run. A chat step that called
+  // DAG tools waits for its own person instead.
   it('finds a step that waits in the run that it called', () => {
     const call = {
       ...node(NodeStatus.Waiting, {
@@ -53,9 +118,16 @@ describe('getManualActionState', () => {
       ...node(NodeStatus.Success, { name: 'extract' } as DAGRunNode['step']),
       subRuns: [{ dagRunId: 'sub-3' }],
     } as DAGRunNode;
+    const chat = {
+      ...node(NodeStatus.Waiting, {
+        name: 'plan',
+        chat: true,
+      } as DAGRunNode['step']),
+      subRuns: [{ dagRunId: 'sub-4' }],
+    } as DAGRunNode;
     const dagRun = {
       status: Status.Waiting,
-      nodes: [call, approval, done],
+      nodes: [call, approval, done, chat],
     } as DAGRunDetails;
 
     expect(getManualActionState(dagRun).waitingSubRunNodes).toEqual([call]);
@@ -136,12 +208,14 @@ describe('getManualActionState', () => {
       ],
     } as DAGRunDetails;
 
-    const state = getManualActionState({
-      status,
-      nodes: [humanTask],
-    } as DAGRunDetails);
+    const run = { status, nodes: [humanTask] } as DAGRunDetails;
+    const state = getManualActionState(run);
 
     expect(state.isWaiting).toBe(false);
+    expect(state.takesDecisions).toBe(status === Status.Running);
+    const child = { rootDAGRunId: 'root', dagRunId: 'child' };
+    const onWorker = { ...run, ...child, workerId: 'worker-1' };
+    expect(getManualActionState(onWorker)).toEqual(state);
     expect(state.hasHumanTaskWork).toBe(true);
     expect(getManualActionState(approvalOnly).hasHumanTaskWork).toBe(false);
   });

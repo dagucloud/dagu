@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file
@@ -9,20 +9,19 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/dagsettings"
-	"github.com/dagucloud/dagu/v2/internal/incident"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/notification"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/upgrade"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagsettings"
+	"github.com/dagucloud/dagu/v3/internal/incident"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/notification"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/upgrade"
 )
 
 // NewSecretStore wires the encrypted file-backed secret store from config paths.
@@ -65,7 +64,7 @@ func NewDAGSettingsStore(cfg *config.Config, col persis.Collection) (dagsettings
 	return store.NewDAGSettingsStore(col)
 }
 
-// NewIncidentStore creates an incident store that keeps a project's policies
+// NewIncidentStore creates an incident store that keeps a namespace's policies
 // and states in col and the server-wide providers in providers.
 func NewIncidentStore(col, providers persis.Collection, enc *crypto.Encryptor) (incident.Store, error) {
 	if err := createCollectionDirs(providers, "incident store", 0o750, "", "providers"); err != nil {
@@ -89,7 +88,7 @@ func NewIncidentStore(col, providers persis.Collection, enc *crypto.Encryptor) (
 	return store.NewIncidentStore(col, providerStore)
 }
 
-// NewNotificationStore creates a notification store that keeps a project's
+// NewNotificationStore creates a notification store that keeps a namespace's
 // routes in col and the server-wide channels and notification settings in
 // channels.
 func NewNotificationStore(col, channels persis.Collection, enc *crypto.Encryptor) (notification.Store, error) {
@@ -117,18 +116,27 @@ func NewConnectionStore(
 	apps, conns, tokens, catalogs persis.Collection,
 	lifecycle persis.Lock,
 	enc *crypto.Encryptor,
-) (connection.Store, error) {
-	for _, col := range []persis.Collection{apps, conns, tokens, catalogs} {
+) (*store.ConnectionStore, error) {
+	if err := restrictConnectionDirs(apps, conns, tokens, catalogs); err != nil {
+		return nil, err
+	}
+	return store.NewConnectionStore(apps, conns, tokens, catalogs, lifecycle, enc)
+}
+
+// restrictConnectionDirs creates the directory of each collection, owner
+// only, and makes one that exists owner-only.
+func restrictConnectionDirs(cols ...persis.Collection) error {
+	for _, col := range cols {
 		if err := createCollectionDirs(col, "connection store", connectionDirPerm, ""); err != nil {
-			return nil, err
+			return err
 		}
 		if fileCol, ok := col.(*Collection); ok {
 			if err := os.Chmod(fileCol.dir, connectionDirPerm); err != nil {
-				return nil, fmt.Errorf("connection store: restrict directory %s: %w", fileCol.dir, err)
+				return fmt.Errorf("connection store: restrict directory %s: %w", fileCol.dir, err)
 			}
 		}
 	}
-	return store.NewConnectionStore(apps, conns, tokens, catalogs, lifecycle, enc)
+	return nil
 }
 
 func NewLicenseStore(ctx context.Context, col persis.Collection) license.ActivationStore {

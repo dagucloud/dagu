@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agent
@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agentloop"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agentloop"
 )
 
 // maxReasonWidth bounds how much of an agent justification is shown on one
@@ -97,7 +97,7 @@ func (p *AgentDAGProgressDisplay) UpdateNode(node *ir.Node) {
 	case ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting:
 		p.runningActions[node.Step.Name] = struct{}{}
 	case ir.NodeNotStarted, ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded,
-		ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeRejected:
+		ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeRejected, ir.NodeOnHold:
 		delete(p.runningActions, node.Step.Name)
 	}
 }

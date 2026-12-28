@@ -1,12 +1,12 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { FastForward, GitBranch } from 'lucide-react';
+import { FastForward, GitBranch, OctagonX } from 'lucide-react';
 import type { ReactElement } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { useI18n } from '@/i18n/I18nProvider';
-import type { CanvasNode, ContinueOnView } from '../../contracts';
-import { continueLabel } from '../conditions';
+import type { CanvasNode, ContinueOnView, FailOnView } from '../../contracts';
+import { continueLabel, failLabel } from '../conditions';
 
 type Translate = ReturnType<typeof useI18n>['ts'];
 
@@ -20,25 +20,32 @@ function continueTitle(ts: Translate, view: ContinueOnView): string {
     .join('\n');
 }
 
+function failTitle(ts: Translate, view: FailOnView): string {
+  return [
+    failLabel(ts, view),
+    ts('The step then fails as if its command had failed.'),
+  ].join('\n');
+}
+
 function preconditionTitle(ts: Translate, lines: string[]): string {
   return [ts('Runs only if:'), ...lines.map((line) => `• ${line}`)].join('\n');
 }
 
 /**
- * The marks of `continue_on` and of `preconditions` of a step: two small
+ * The marks of `preconditions`, `fail_on` and `continue_on` of a step: small
  * badges with an icon and a tooltip.
  * They show that a step does not follow the plain rule "runs after the steps
- * that it needs, and stops the run when it fails". Nothing for a step that
- * has neither key.
+ * that it needs, fails when its command fails, and stops the run when it
+ * fails". Nothing for a step that has none of these keys.
  */
 export function ConditionMarks({
   node,
 }: {
-  node: Pick<CanvasNode, 'continueOn' | 'preconditions'>;
+  node: Pick<CanvasNode, 'continueOn' | 'failOn' | 'preconditions'>;
 }): ReactElement | null {
   const { ts } = useI18n();
-  const { continueOn, preconditions } = node;
-  if (!continueOn && !preconditions) return null;
+  const { continueOn, failOn, preconditions } = node;
+  if (!continueOn && !failOn && !preconditions) return null;
   return (
     <>
       {preconditions && (
@@ -51,6 +58,18 @@ export function ConditionMarks({
           className="shrink-0"
         >
           <GitBranch className="size-3" aria-hidden="true" />
+        </Badge>
+      )}
+      {failOn && (
+        <Badge
+          size="sm"
+          role="img"
+          data-testid="ve-node-fail-on"
+          title={failTitle(ts, failOn)}
+          aria-label={failTitle(ts, failOn)}
+          className="shrink-0"
+        >
+          <OctagonX className="size-3" aria-hidden="true" />
         </Badge>
       )}
       {continueOn && (

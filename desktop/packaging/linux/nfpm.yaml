@@ -1,0 +1,106 @@
+# The Dagu Desktop package for apt and dnf (RFC 033, Linux packages and
+# repositories). build-packages.sh runs nfpm with it from desktop/.
+#
+#   /usr/lib/dagu-desktop/dagu-desktop         the app and its service host
+#   /usr/lib/dagu-desktop/dagu                 the dagu that the host starts
+#   /usr/lib/dagu-desktop/install-owner        apt or dnf, for dagu upgrade
+#   /usr/lib/dagu-desktop/package-service.sh   for the package scripts
+#   /usr/lib/dagu-desktop/THIRD-PARTY-NOTICES.txt
+#   /usr/bin/dagu-desktop -> /usr/lib/dagu-desktop/dagu-desktop
+#   /usr/lib/systemd/user/dagu-desktop.service
+#
+# The command line tool is the copy that the app installs, so the package
+# has no /usr/bin/dagu.
+name: dagu-desktop
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: devel
+maintainer: "Dagu <company@descarty.com>"
+vendor: Dagu
+homepage: https://dagu.sh
+license: GPL-3.0-or-later
+description: Run Dagu workflows on this computer
+contents:
+  # An rpm removes only the directories that it lists.
+  - dst: /usr/lib/dagu-desktop
+    type: dir
+  - src: ${DAGU_DESKTOP_BINARY}
+    dst: /usr/lib/dagu-desktop/dagu-desktop
+    expand: true
+    file_info:
+      mode: 0755
+  - src: ${DAGU_BINARY}
+    dst: /usr/lib/dagu-desktop/dagu
+    expand: true
+    file_info:
+      mode: 0755
+  - src: ../scripts/packaging/linux/deb/install-owner
+    dst: /usr/lib/dagu-desktop/install-owner
+    packager: deb
+  - src: ../scripts/packaging/linux/rpm/install-owner
+    dst: /usr/lib/dagu-desktop/install-owner
+    packager: rpm
+  - src: packaging/linux/package-service.sh
+    dst: /usr/lib/dagu-desktop/package-service.sh
+    file_info:
+      mode: 0755
+  - src: ${DAGU_DESKTOP_NOTICES}
+    dst: /usr/lib/dagu-desktop/THIRD-PARTY-NOTICES.txt
+    expand: true
+    file_info:
+      mode: 0644
+  - src: /usr/lib/dagu-desktop/dagu-desktop
+    dst: /usr/bin/dagu-desktop
+    type: symlink
+  - src: packaging/linux/dagu-desktop.service
+    dst: /usr/lib/systemd/user/dagu-desktop.service
+    file_info:
+      mode: 0644
+  - src: packaging/linux/dagu-desktop.desktop
+    dst: /usr/share/applications/dagu-desktop.desktop
+    file_info:
+      mode: 0644
+  - src: src-tauri/icons/32x32.png
+    dst: /usr/share/icons/hicolor/32x32/apps/dagu-desktop.png
+    file_info:
+      mode: 0644
+  - src: src-tauri/icons/128x128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/dagu-desktop.png
+    file_info:
+      mode: 0644
+  - src: src-tauri/icons/128x128@2x.png
+    dst: /usr/share/icons/hicolor/256x256/apps/dagu-desktop.png
+    file_info:
+      mode: 0644
+overrides:
+  # WebKitGTK 4.1 and GTK draw the window, and the keychain talks over
+  # D-Bus. The tray loads the app indicator library only when it starts,
+  # and crashes without it.
+  deb:
+    depends:
+      - libwebkit2gtk-4.1-0
+      - libgtk-3-0
+      - libdbus-1-3
+      - libayatana-appindicator3-1
+    scripts:
+      postinstall: packaging/linux/deb/postinst.sh
+      preremove: packaging/linux/deb/prerm.sh
+      postremove: packaging/linux/deb/postrm.sh
+  rpm:
+    depends:
+      - webkit2gtk4.1
+      - gtk3
+      - dbus-libs
+      - libayatana-appindicator-gtk3
+      # package-service.sh runs systemctl as each user with it.
+      - /usr/bin/setpriv
+    scripts:
+      postinstall: packaging/linux/rpm/post.sh
+      preremove: packaging/linux/rpm/preun.sh
+      postremove: packaging/linux/rpm/postun.sh
+rpm:
+  # dnf installs only signed packages from the package repository. The
+  # release workflow provides the key; without it the .rpm is unsigned.
+  signature:
+    key_file: ${RPM_SIGNING_KEY_FILE}

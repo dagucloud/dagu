@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagrun
@@ -11,8 +11,8 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/build"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/build"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // MaxPushBackInputsSize is the largest JSON encoding of the inputs one
@@ -151,18 +151,20 @@ type PushBack struct {
 // ApplyPushBack resets the target step and every step that depends on it,
 // directly or transitively, for another execution. Each reset step records the
 // push-back iteration, the feedback, the source step's push-back history, and
-// its own previous stdout. The new iteration exceeds the iteration of the
-// source and of every reset step, and is returned.
+// its own previous stdout and child runs, which new ones replace. The new
+// iteration exceeds the iteration of the source and of every reset step and its
+// child runs, and is returned.
 func ApplyPushBack(status *ir.DAGRunStatus, source *ir.Node, pb PushBack) (int, error) {
-	target := nodeByStepName(status.Nodes, pb.TargetName)
-	if target == nil {
+	rewound := rewoundNodes(status.Nodes, pb.TargetName)
+	if len(rewound) == 0 {
 		return 0, fmt.Errorf("push-back target step %s does not exist", pb.TargetName)
 	}
-
-	rewound := append([]*ir.Node{target}, dependentNodes(status.Nodes, pb.TargetName)...)
 	iteration := source.ApprovalIteration
 	for _, node := range rewound {
 		iteration = max(iteration, node.ApprovalIteration)
+		if node.ReplacedSubRuns != nil {
+			iteration = max(iteration, node.ReplacedSubRuns.Iteration)
+		}
 	}
 	iteration++
 	inputs := FilterPushBackInputs(pb.AllowedInputs, pb.Inputs)
@@ -188,16 +190,48 @@ func ApplyPushBack(status *ir.DAGRunStatus, source *ir.Node, pb PushBack) (int, 
 			// Reset again before it ran again: its last stdout is still current.
 			previousStdout = node.PushBackPreviousStdout
 		}
-		// What the rewound attempt spent on models stays: the run spent it.
-		modelUsage := node.ModelUsage
-		*node = *ir.NewNodeFromStep(node.Step)
-		node.ModelUsage = modelUsage
+		earlierSubRuns := slices.Concat(node.EarlierSubRuns(), node.SubRuns)
+		resetNode(node)
 		node.ApprovalIteration = iteration
 		node.PushBackInputs = maps.Clone(inputs)
 		node.PushBackHistory = ClonePushBackHistory(history)
 		node.PushBackPreviousStdout = previousStdout
+		node.ReplacedSubRuns = &ir.ReplacedSubRuns{Iteration: iteration, SubRuns: earlierSubRuns}
 	}
 	return iteration, nil
+}
+
+// rewoundNodes returns the steps that a push-back to stepName resets, or none when
+// that step does not exist.
+func rewoundNodes(nodes []*ir.Node, stepName string) []*ir.Node {
+	target := nodeByStepName(nodes, stepName)
+	if target == nil {
+		return nil
+	}
+	return append([]*ir.Node{target}, dependentNodes(nodes, stepName)...)
+}
+
+// ReopenBlocked resets the steps after stepName that its end kept from running,
+// so that they follow when it runs again.
+func ReopenBlocked(status *ir.DAGRunStatus, stepName string) {
+	for _, node := range dependentNodes(status.Nodes, stepName) {
+		if node.Status == ir.NodeAborted {
+			resetNode(node)
+		}
+	}
+}
+
+// resetNode resets node for another execution. The run still spent what it spent
+// on models, a person still has to release a held step, and the latest feedback
+// still applies.
+func resetNode(node *ir.Node) {
+	previous := *node
+	*node = *ir.NewNodeFromStep(node.Step)
+	node.ModelUsage, node.Hold = previous.ModelUsage, previous.Hold
+	node.ApprovalIteration = previous.ApprovalIteration
+	node.PushBackInputs, node.PushBackHistory = previous.PushBackInputs, previous.PushBackHistory
+	node.PushBackPreviousStdout = previous.PushBackPreviousStdout
+	node.ReplacedSubRuns = previous.ReplacedSubRuns
 }
 
 // RevertPushBack restores in latest every step that differs between original,

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -7,8 +7,8 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
 )
 
 // ListAuditLogs returns audit log entries matching the filter criteria.
@@ -58,9 +58,6 @@ func (a *API) ListAuditLogs(ctx context.Context, request api.ListAuditLogsReques
 	}
 	if request.Params.ResourceId != nil {
 		filter.ResourceID = *request.Params.ResourceId
-	}
-	if request.Params.Workspace != nil {
-		filter.Workspace = *request.Params.Workspace
 	}
 	if request.Params.CredentialId != nil {
 		filter.CredentialID = *request.Params.CredentialId
@@ -151,6 +148,12 @@ func (a *API) ListAuditLogs(ctx context.Context, request api.ListAuditLogsReques
 		}
 		if e.Workspace != "" {
 			entry.Workspace = &e.Workspace
+		}
+		if e.NamespaceID != "" {
+			entry.NamespaceId = &e.NamespaceID
+		}
+		if e.Namespace != "" {
+			entry.Namespace = &e.Namespace
 		}
 		if e.CredentialID != "" {
 			entry.CredentialId = &e.CredentialID

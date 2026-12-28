@@ -1,7 +1,8 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import React from 'react';
+import { followMouseDrag } from '@/lib/mouseDrag';
 import { type ScreenPoint, wheelZoomFactor } from './graphViewport';
 
 type Options = {
@@ -21,7 +22,6 @@ type GestureEvent = UIEvent & {
 };
 
 type Drag = {
-  pointerId: number;
   start: ScreenPoint;
   scrollLeft: number;
   scrollTop: number;
@@ -31,8 +31,6 @@ type Drag = {
 /** Mouse travel before a press becomes a pan instead of a click. */
 const DRAG_THRESHOLD_PX = 4;
 const PANNING_ATTRIBUTE = 'data-graph-panning';
-/** `PointerEvent.buttons` bit for the primary (left) button. */
-const PRIMARY_BUTTON = 1;
 
 /**
  * Gesture input for a graph viewport: Ctrl/Cmd+wheel and pinch zoom at the
@@ -51,6 +49,7 @@ export function useGraphGestures({
     }
     let gestureStartScale: number | null = null;
     let drag: Drag | null = null;
+    let following: AbortController | null = null;
     let suppressClick = false;
 
     const onWheel = (event: WheelEvent) => {
@@ -90,6 +89,28 @@ export function useGraphGestures({
       gestureStartScale = null;
     };
 
+    const onDragMove = (event: MouseEvent) => {
+      if (!drag) {
+        return;
+      }
+      const dx = event.clientX - drag.start.x;
+      const dy = event.clientY - drag.start.y;
+      if (!drag.moved) {
+        if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) {
+          return;
+        }
+        drag.moved = true;
+        viewport.setAttribute(PANNING_ATTRIBUTE, '');
+      }
+      viewport.scrollLeft = drag.scrollLeft - dx;
+      viewport.scrollTop = drag.scrollTop - dy;
+    };
+    const stopDrag = () => {
+      drag = null;
+      following = null;
+      viewport.removeAttribute(PANNING_ATTRIBUTE);
+    };
+
     const onPointerDown = (event: PointerEvent) => {
       suppressClick = false;
       if (event.pointerType !== 'mouse' || event.button !== 0) {
@@ -104,44 +125,21 @@ export function useGraphGestures({
         return;
       }
       drag = {
-        pointerId: event.pointerId,
         start: { x: event.clientX, y: event.clientY },
         scrollLeft: viewport.scrollLeft,
         scrollTop: viewport.scrollTop,
         moved: false,
       };
-    };
-    const onPointerMove = (event: PointerEvent) => {
-      if (!drag || event.pointerId !== drag.pointerId) {
-        return;
-      }
-      // A release outside the graph never reaches it before the pointer is
-      // captured, so a move without the primary button ends the press.
-      if ((event.buttons & PRIMARY_BUTTON) === 0) {
-        drag = null;
-        viewport.removeAttribute(PANNING_ATTRIBUTE);
-        return;
-      }
-      const dx = event.clientX - drag.start.x;
-      const dy = event.clientY - drag.start.y;
-      if (!drag.moved) {
-        if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) {
-          return;
-        }
-        drag.moved = true;
-        viewport.setPointerCapture(event.pointerId);
-        viewport.setAttribute(PANNING_ATTRIBUTE, '');
-      }
-      viewport.scrollLeft = drag.scrollLeft - dx;
-      viewport.scrollTop = drag.scrollTop - dy;
-    };
-    const onPointerEnd = (event: PointerEvent) => {
-      if (!drag || event.pointerId !== drag.pointerId) {
-        return;
-      }
-      suppressClick = drag.moved;
-      viewport.removeAttribute(PANNING_ATTRIBUTE);
-      drag = null;
+      // A press replaces a drag whose release the page missed.
+      following?.abort();
+      following = followMouseDrag({
+        move: onDragMove,
+        end: () => {
+          suppressClick = drag?.moved ?? false;
+          stopDrag();
+        },
+        cancel: stopDrag,
+      });
     };
     // Capture phase runs before React's root listener, so the click that
     // ends a pan never selects a node.
@@ -158,9 +156,6 @@ export function useGraphGestures({
     viewport.addEventListener('gesturechange', onGestureChange);
     viewport.addEventListener('gestureend', onGestureEnd);
     viewport.addEventListener('pointerdown', onPointerDown);
-    viewport.addEventListener('pointermove', onPointerMove);
-    viewport.addEventListener('pointerup', onPointerEnd);
-    viewport.addEventListener('pointercancel', onPointerEnd);
     viewport.addEventListener('click', onClickCapture, true);
     return () => {
       viewport.removeEventListener('wheel', onWheel);
@@ -168,10 +163,8 @@ export function useGraphGestures({
       viewport.removeEventListener('gesturechange', onGestureChange);
       viewport.removeEventListener('gestureend', onGestureEnd);
       viewport.removeEventListener('pointerdown', onPointerDown);
-      viewport.removeEventListener('pointermove', onPointerMove);
-      viewport.removeEventListener('pointerup', onPointerEnd);
-      viewport.removeEventListener('pointercancel', onPointerEnd);
       viewport.removeEventListener('click', onClickCapture, true);
+      following?.abort();
       viewport.removeAttribute(PANNING_ATTRIBUTE);
     };
   }, [scaleRef, viewportRef, zoomTo]);

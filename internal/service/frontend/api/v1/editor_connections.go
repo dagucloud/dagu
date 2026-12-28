@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -11,18 +11,18 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer/oauthconfig"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // connectionField is one field of a DAG that names a connection.
@@ -30,6 +30,9 @@ type connectionField struct {
 	// ref is the connection as this field alone declares it.
 	ref      ir.ConnectionRef
 	consumer string
+	// inherited is the attempt of a CLI that names no connection and takes
+	// ref's as llm.connection, or nil.
+	inherited *agentcli.ModelConnection
 	// label names the field's owner in messages, such as step "fetch".
 	label     string
 	stepName  string
@@ -38,40 +41,44 @@ type connectionField struct {
 }
 
 // connectionIssues returns one warning for each connection that dag
-// declares and its workspace lacks, for each that fails the admission
+// declares and the API's namespace lacks, for each that fails the admission
 // checks, and for each field that names a connection of a provider the
 // field cannot use, located in doc, the DAG's first YAML document. It reads
 // the record of each connection dag declares once, and no token state. It
 // reports nothing while connections are off, when dag declares none, or
-// when the caller has no role in the workspace.
+// when the caller has no role in the namespace.
 func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]any) []api.ValidationIssue {
-	if dag == nil || len(dag.Connections) == 0 || !a.ConnectionsEnabled() || a.connectionStore == nil {
+	if dag == nil || !a.ConnectionsEnabled() || a.connectionStore == nil {
 		return nil
 	}
-	fields := connectionFields(dag, doc)
-	label, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
-	if state == workspace.WorkspaceLabelInvalid {
-		issues := make([]api.ValidationIssue, 0, len(dag.Connections))
-		for _, ref := range dag.Connections {
-			issues = append(issues, connectionIssue(firstField(fields, ref.Name), fmt.Sprintf(
-				"connection %q: the DAG's workspace labels name no single valid workspace", ref.Name)))
+	// An attempt that names no connection takes llm.connection only under
+	// ai.require_connections, so only then is the connection it can take
+	// checked.
+	required := a.config != nil && a.config.AI.RequireConnections
+	refs := dag.Connections
+	for _, ref := range dag.InheritedConnections {
+		if required && !slices.ContainsFunc(refs, func(r ir.ConnectionRef) bool { return r.Name == ref.Name }) {
+			refs = append(slices.Clip(refs), ref)
 		}
-		return issues
 	}
-	ws := secretpkg.NormalizeWorkspace(label)
-	// The result reveals which connections the workspace has.
-	if role, ok, err := a.effectiveRoleForWorkspace(ctx, ws); err != nil || !ok || !role.IsSet() {
+	if len(refs) == 0 {
+		return nil
+	}
+	fields := connectionFields(dag, doc, required)
+	namespace := a.connectionNamespace()
+	// The result reveals which connections the namespace has.
+	if role, ok, err := a.effectiveRoleForWorkspace(ctx, namespace); err != nil || !ok || !role.IsSet() {
 		return nil
 	}
 	var issues []api.ValidationIssue
-	byName := make(map[string]*connection.Connection, len(dag.Connections))
-	for _, ref := range dag.Connections {
-		conn, err := a.connectionStore.Get(ctx, connection.Key{Workspace: ws, Name: ref.Name})
+	byName := make(map[string]*connection.Connection, len(refs))
+	for _, ref := range refs {
+		conn, err := a.connectionStore.Get(ctx, connection.Key{Namespace: namespace, Name: ref.Name})
 		switch {
 		case err == nil:
 			byName[ref.Name] = conn
 		case errors.Is(err, connection.ErrNotFound):
-			issues = append(issues, connectionIssue(firstField(fields, ref.Name), missingConnectionMessage(ref, ws)))
+			issues = append(issues, connectionIssue(firstField(fields, ref.Name), missingConnectionMessage(ref, namespace)))
 		default:
 			// A record that cannot be read is skipped; the others are still
 			// checked.
@@ -83,21 +90,70 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 		if conn == nil {
 			continue
 		}
+		if field.inherited != nil {
+			if _, err := conn.ProtocolFor(spec.RefConsumer(field.consumer)); err != nil {
+				issues = append(issues, connectionIssue(&field, spec.InheritedConnectionRequired(*field.inherited, err).Error()))
+			}
+			continue
+		}
 		if !connectionFits(field.consumer, conn.Provider) {
 			issues = append(issues, connectionIssue(&field, fmt.Sprintf(
 				"connection %q is an %s connection, whose token is only for its MCP server; use an %s connection",
 				field.ref.Name, connection.ProviderMCP, connection.ProviderOAuth2)))
 		}
 		// Each step is checked with its own server and URL, so a failure
-		// names the step that caused it. Mail accounts are checked at use.
+		// names the step that caused it. Mail accounts are checked at use,
+		// where a connection without a token fails.
 		if field.consumer == spec.ConnectionConsumerMail {
+			if err := conn.Provider.NoToken(); err != nil {
+				issues = append(issues, connectionIssue(&field, fmt.Sprintf("connection %q: %v", field.ref.Name, err)))
+			}
 			continue
 		}
-		if err := conn.Admit(ctx, a.connectionStore, field.ref.Servers, field.ref.Origins); err != nil {
+		if err := conn.Admit(ctx, a.connectionStore, []connection.Consumer{spec.RefConsumer(field.consumer)}, field.ref.Servers, field.ref.Origins); err != nil {
 			issues = append(issues, connectionIssue(&field, err.Error()))
 		}
 	}
+	return append(issues, protocolEffortIssues(dag, required, byName)...)
+}
+
+// protocolEffortIssues returns a warning for each attempt of dag on a model
+// connection of byName whose CLI does not accept its effort level on the
+// protocol of the connection, which admission refuses. Each names its step
+// and key. With inherit, an attempt that takes llm.connection counts too.
+func protocolEffortIssues(dag *ir.DAG, inherit bool, byName map[string]*connection.Connection) []api.ValidationIssue {
+	var issues []api.ValidationIssue
+	for _, err := range spec.ProtocolEffortErrors(dag, inherit, func(use agentcli.ModelConnection) (connection.Protocol, error) {
+		conn := byName[use.Name]
+		if conn == nil {
+			// The check of the missing or unread record reports it.
+			return "", connection.ErrNotFound
+		}
+		return conn.ProtocolFor(spec.RefConsumer(use.Provider))
+	}) {
+		issues = append(issues, connectionIssue(nil, err.Error()))
+	}
 	return issues
+}
+
+// requiredConnectionIssues returns a warning for each error of
+// missingModelConnections.
+func (a *API) requiredConnectionIssues(dag *ir.DAG) []api.ValidationIssue {
+	var issues []api.ValidationIssue
+	for _, err := range a.missingModelConnections(dag) {
+		issues = append(issues, connectionIssue(nil, err.Error()))
+	}
+	return issues
+}
+
+// missingModelConnections returns an error for each model step of dag that
+// ai.require_connections refuses at admission (Spec 093 "Policy"). Each
+// names its step and key.
+func (a *API) missingModelConnections(dag *ir.DAG) []error {
+	if dag == nil || a.config == nil || !a.config.AI.RequireConnections {
+		return nil
+	}
+	return spec.MissingModelConnections(dag)
 }
 
 // oauthBlockDeprecations are what the editor says of a mail oauth block,
@@ -190,18 +246,14 @@ func connectionFits(consumer string, provider connection.Provider) bool {
 	}
 }
 
-// missingConnectionMessage says that ws lacks ref's connection and what
-// fails because of it.
-func missingConnectionMessage(ref ir.ConnectionRef, ws string) string {
-	where := fmt.Sprintf("workspace %q", ws)
-	if ws == secretpkg.GlobalWorkspace {
-		where = "the connections of DAGs without a workspace label"
-	}
+// missingConnectionMessage says that namespace lacks ref's connection and
+// what fails because of it.
+func missingConnectionMessage(ref ir.ConnectionRef, namespace string) string {
 	effect := "a run fails before its first step"
 	if ref.CheckAtUse {
 		effect = "mail sent through it fails"
 	}
-	return fmt.Sprintf("connection %q is not in %s; %s", ref.Name, where, effect)
+	return fmt.Sprintf("connection %q is not in namespace %q; %s", ref.Name, namespace, effect)
 }
 
 // connectionIssue returns a warning with message, located at field when
@@ -234,21 +286,60 @@ func firstField(fields []connectionField, name string) *connectionField {
 	return &fields[i]
 }
 
-// connectionFields returns the fields of dag that name a connection: those
-// of its steps, foreach bodies, and handlers in editor order, then its
-// secrets, then its mail accounts by address, then its smtp. A mail account
-// is named by its key in doc, the DAG's first YAML document, when doc has
-// it, since the spec lowercases the address.
-func connectionFields(dag *ir.DAG, doc map[string]any) []connectionField {
+// connectionFields returns the fields of dag that name a connection: its
+// identity, then those of its steps, foreach bodies, and handlers in editor
+// order, then its secrets, then its mail accounts by address, then its smtp.
+// A mail account is named by its key in doc, the DAG's first YAML document,
+// when doc has it, since the spec lowercases the address. With inherit, an
+// attempt of a CLI that names no connection names llm.connection.
+func connectionFields(dag *ir.DAG, doc map[string]any, inherit bool) []connectionField {
 	keys := mailAccountKeys(doc)
 	var fields []connectionField
+	addIdentities := func(identities []ir.Identity, node map[string]any, owner connectionField) {
+		for _, identity := range identities {
+			if identity.Connection == "" {
+				continue
+			}
+			field := owner
+			field.ref = ir.ConnectionRef{Name: identity.Connection}
+			field.consumer = connection.ConsumerIdentity
+			// A list names the connection in one of its entries.
+			entries, _ := node["identity"].([]any)
+			if i := slices.Index(entries, any(identity.Connection)); i >= 0 {
+				field.fieldPath += fmt.Sprintf("[%d]", i)
+			}
+			fields = append(fields, field)
+		}
+	}
+	addIdentities(dag.Identities, doc, connectionField{label: "identity", fieldPath: "identity"})
 	var visit func(step *ir.Step, stepPath, path string)
 	visit = func(step *ir.Step, stepPath, path string) {
+		addIdentities(step.Identities, docStep(doc, path), connectionField{
+			label: fmt.Sprintf("step %q", step.Name), stepName: step.Name, stepPath: stepPath, fieldPath: path + ".identity",
+		})
 		if consumer, ref, ok := spec.StepConnection(*step); ok {
 			fields = append(fields, connectionField{
 				ref: ref, consumer: consumer, label: fmt.Sprintf("step %q", step.Name),
 				stepName: step.Name, stepPath: stepPath, fieldPath: path + ".with.connection",
 			})
+		}
+		for _, use := range spec.ChatConnections(*step) {
+			fields = append(fields, connectionField{
+				ref: ir.ConnectionRef{Name: use.Name}, consumer: connection.ChatCompletion.Name,
+				label: fmt.Sprintf("step %q", step.Name), stepName: step.Name, stepPath: stepPath,
+				fieldPath: chatConnectionPath(doc, path, use),
+			})
+		}
+		for _, use := range agentcli.ModelConnections(*step, dag.Harnesses, dag.LLM, inherit) {
+			field := connectionField{
+				ref: ir.ConnectionRef{Name: use.Name}, consumer: use.Provider,
+				label: fmt.Sprintf("step %q", step.Name), stepName: step.Name, stepPath: stepPath,
+				fieldPath: harnessConnectionPath(doc, path, use),
+			}
+			if use.Inherited {
+				field.inherited = &use
+			}
+			fields = append(fields, field)
 		}
 		if step.Foreach != nil {
 			for i := range step.Foreach.Steps {
@@ -272,6 +363,12 @@ func connectionFields(dag *ir.DAG, doc map[string]any) []connectionField {
 				label: fmt.Sprintf("secret %q", sec.Name), fieldPath: fmt.Sprintf("secrets[%d].key", i),
 			})
 		}
+		if sec.Identity != "" && sec.Identity != secretref.IdentityNone {
+			fields = append(fields, connectionField{
+				ref: ir.ConnectionRef{Name: sec.Identity}, consumer: connection.ConsumerIdentity,
+				label: fmt.Sprintf("secret %q", sec.Name), fieldPath: fmt.Sprintf("secrets[%d].options.identity", i),
+			})
+		}
 	}
 	for _, address := range slices.Sorted(maps.Keys(dag.MailAccounts)) {
 		if account := dag.MailAccounts[address]; account != nil && account.Connection != "" {
@@ -290,6 +387,77 @@ func connectionFields(dag *ir.DAG, doc map[string]any) []connectionField {
 		})
 	}
 	return fields
+}
+
+// chatConnectionPath returns the field that names use for the chat step at
+// path: a key of the step in doc, the DAG's first YAML document, when the
+// step's own block names it, and otherwise a key of the DAG-level llm
+// block, which the step inherits.
+func chatConnectionPath(doc map[string]any, path string, use spec.ChatModelConnection) string {
+	step := docStep(doc, path)
+	// An action step writes its keys under with, a type: chat step under llm.
+	for _, key := range []string{"with", "llm"} {
+		block, _ := step[key].(map[string]any)
+		if _, own := block[use.Key]; own {
+			return path + "." + key + "." + use.Key
+		}
+		// The entries of a model list name their own connections.
+		if _, list := block["model"].([]any); list && strings.HasPrefix(use.Key, "model[") {
+			return path + "." + key + "." + use.Key
+		}
+	}
+	return "llm." + use.Key
+}
+
+// harnessConnectionPath returns the field that names use for the harness
+// step at path: the key of the step's with, or of config for a type:
+// harness step, in doc, the DAG's first YAML document, when the attempt sets
+// it there, llm.connection when the attempt names none, and otherwise the
+// key of the DAG-level harness block that the step inherits it from.
+func harnessConnectionPath(doc map[string]any, path string, use agentcli.ModelConnection) string {
+	if use.Inherited {
+		return "llm." + ir.HarnessConnectionKey
+	}
+	key := ir.HarnessConnectionKey
+	if use.Attempt > 0 {
+		key = fmt.Sprintf("fallback[%d].%s", use.Attempt-1, ir.HarnessConnectionKey)
+	}
+	step := docStep(doc, path)
+	for _, block := range []string{"with", "config"} {
+		attempt, _ := step[block].(map[string]any)
+		if use.Attempt > 0 {
+			fallback, _ := attempt["fallback"].([]any)
+			attempt = nil
+			if use.Attempt <= len(fallback) {
+				attempt, _ = fallback[use.Attempt-1].(map[string]any)
+			}
+		}
+		if _, own := attempt[ir.HarnessConnectionKey]; own {
+			return path + "." + block + "." + key
+		}
+	}
+	return "harness." + key
+}
+
+// docStep returns the mapping of doc at path, such as steps[0],
+// steps[0].foreach.steps[1], or handler_on.failure, or nil.
+func docStep(doc map[string]any, path string) map[string]any {
+	var node any = doc
+	for segment := range strings.SplitSeq(path, ".") {
+		name, index, indexed := strings.Cut(strings.TrimSuffix(segment, "]"), "[")
+		m, _ := node.(map[string]any)
+		node = m[name]
+		if indexed {
+			i, err := strconv.Atoi(index)
+			list, _ := node.([]any)
+			if err != nil || i < 0 || i >= len(list) {
+				return nil
+			}
+			node = list[i]
+		}
+	}
+	m, _ := node.(map[string]any)
+	return m
 }
 
 // jsonQuote returns s as a JSON string, the form a field path gives a key

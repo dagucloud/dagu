@@ -1,7 +1,16 @@
 #!/usr/bin/env /bin/sh
-# Copyright (C) 2026 Yota Hamada
+# Copyright The Dagu Authors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+# A non-root runtime user already has its final UID and groups.
+runtime_uid=$(id -u) || exit 1
+if [ "$runtime_uid" != "0" ]; then
+  if [ "$#" -eq 0 ]; then
+    echo "entrypoint: missing command" >&2
+    exit 1
+  fi
+  exec "$@"
+fi
 
 # Check if both DOCKER_GID is not -1. This indicates the desire for a docker group
 if [ "$DOCKER_GID" != "-1" ]; then
@@ -32,6 +41,12 @@ if [ -z "$DAGU_HOME" ]; then
   # For ease of use set DAGU_HOME to /var/lib/dagu so all data is located in a
   # single directory following FHS conventions
   export DAGU_HOME=/var/lib/dagu
+fi
+
+# Docker creates a missing bind-mount source as an empty directory owned by
+# root, which the dagu user cannot write to. Hand only such a directory over.
+if [ "$(stat -c %u "$DAGU_HOME")" = "0" ] && [ -z "$(ls -A "$DAGU_HOME")" ]; then
+  chown "${PUID}:${PGID}" "$DAGU_HOME"
 fi
 
 # Run all scripts in /etc/custom-init.d. It assumes that all scripts are

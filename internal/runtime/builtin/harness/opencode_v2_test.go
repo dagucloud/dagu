@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package harness
@@ -19,11 +19,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/opencodehost"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/opencodehost"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/stretchr/testify/require"
 )
 
@@ -1070,12 +1070,13 @@ func TestV2ResumeErrors(t *testing.T) {
 				_, _ = fmt.Fprintf(w, `{"_tag":%q}`, tc.tag)
 			}))
 			defer server.Close()
+			host := server.URL
 			if tc.name == "host" {
-				server.Close()
+				host = unreachableHostURL
 			}
 			executor := &harnessExecutor{agentSession: &ir.AgentSession{SessionID: "ses_test", SessionOwned: false}}
 			ctx := runtime.WithEnv(t.Context(), runtime.Env{})
-			output, err := executor.runManagedOpenCode(ctx, providerConfig{}, opencodehost.Config{URL: server.URL, Version: "2.1.4"})
+			output, err := executor.runManagedOpenCode(ctx, providerConfig{}, opencodehost.Config{URL: host, Version: "2.1.4"})
 			if tc.state == ir.AgentSessionFailed {
 				require.ErrorContains(t, err, tc.tag)
 				require.Nil(t, output)

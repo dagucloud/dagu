@@ -1,0 +1,25 @@
+# Target DAG, published as an A2A agent by a2a/summarize.yaml. It needs no AI
+# and no credentials: it counts the words of its input, deterministically.
+description: Counts the words of a text.
+
+params:
+  - name: TEXT
+    type: string
+    default: hello from dagu
+
+outputs:
+  summary: ${count.outputs.summary}
+  detail: ${count.outputs.detail}
+
+steps:
+  - id: count
+    env:
+      - INPUT: ${TEXT}
+    run: |
+      words=$(printf '%s' "$INPUT" | wc -w | tr -d ' ')
+      printf 'summary=%s words\n' "$words" >> "$DAGU_OUTPUT_FILE"
+      printf 'detail={"words":%s,"chars":%s}\n' "$words" "${#INPUT}" >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: summary
+      - name: detail
+        type: json

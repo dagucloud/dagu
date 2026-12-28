@@ -1,0 +1,4 @@
+steps:
+  - id: load
+    identity: {aws: {role: "arn:aws:iam::111122223333:role/etl"}}
+    run: ./load.sh

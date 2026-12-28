@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { RefreshCw } from 'lucide-react';
 import * as React from 'react';
 import { WorkerInviteKind, type components } from '@/api/v1/schema';
+import { CommandBlock } from '@/components/SetupSteps';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Spinner } from '@/components/ui/spinner';
@@ -19,12 +20,7 @@ import {
   workerCommand,
   WorkerTab,
 } from './commands';
-import {
-  CommandBlock,
-  ProblemText,
-  requestProblem,
-  type RequestProblem,
-} from './parts';
+import { ProblemText, requestProblem, type RequestProblem } from './parts';
 
 type Worker = components['schemas']['Worker'];
 

@@ -1,8 +1,4 @@
-# Spec: Step Outputs
-
-## Status
-
-Implemented.
+# Spec 012: Step Outputs
 
 ## Scope
 
@@ -21,9 +17,9 @@ It does not define the existing singular `output` field, `stdout.outputs`, `outp
 
 Object-form `output`, `stdout.outputs`, `outputs.write`, and the `outputs` schema in `dagu-action.yaml` publish named outputs of their own, and Spec 007 defines how references read them. String-form `output: VAR` captures a variable rather than a named step output, so Spec 007 does not read it, and the rules below about failed attempts do not govern it: the variable is set from the attempt's stdout even when the step fails, which Spec 018 relies on for the aggregate of a `foreach` whose items partly failed.
 
-The root-level `outputs` field, which maps named DAG results to the step outputs defined here, is defined by [Spec 106: DAG Outputs](106-dag-outputs.md). It does not change the behavior in this spec.
+The root-level `outputs` field, which maps named DAG results to outputs of steps, is defined by [Spec 106: DAG Outputs](106-dag-outputs.md). It does not change the behavior in this spec.
 
-Value-resolution references to published outputs are defined by [Spec 007: Value Resolution Steps](007-value-resolution-steps.md).
+Value-resolution references to published outputs are defined by [Spec 007](007-value-resolution-steps.md).
 
 ## Goal
 
@@ -81,6 +77,9 @@ Output item fields:
 | --- | --- | --- |
 | `name` | Yes | Must match `^[A-Za-z][A-Za-z0-9_]*$`. |
 | `type` | No | Must be `string` or `json` when present. Defaults to `string`. |
+| `display` | No | Must be `link` when present, and is only valid for string value outputs. |
+
+`display: link` is an explicit presentation hint, not a new output type. It does not change publication or value resolution. The value must be the full URL supplied by the step. The run inspector uses the executed declaration and offers a link only for complete, unmasked absolute HTTP(S) URLs without credentials; all other values stay text. Copying continues to copy the value. No output is linked automatically.
 
 ## Output reference inputs
 
@@ -91,7 +90,7 @@ Rules:
 - Output names are scoped to the producing step.
 - Step outputs are scoped to one DAG document.
 - Inline sub-DAG documents have independent output scopes.
-- Reference syntax, escaping, dependency requirements, passive notices, and runtime lookup behavior are defined by [Spec 007: Value Resolution Steps](007-value-resolution-steps.md).
+- Reference syntax, escaping, dependency requirements, passive notices, and runtime lookup behavior are defined by [Spec 007](007-value-resolution-steps.md).
 - Unsupported `${...}` text outside Dagu-owned reference forms is preserved silently by [Spec 003: Value Resolution and Field Evaluation](003-value-resolution.md).
 
 ## Output file lifecycle
@@ -230,8 +229,9 @@ steps:
         type: json
 
   - id: print
-    depends: inspect
-    run: printf '%s\n' '${steps.inspect.outputs.metadata}'
+    env:
+      - METADATA: ${steps.inspect.outputs.metadata}
+    run: printf '%s\n' "$METADATA"
 ```
 
 Runtime failure because stdout is not a step output:
@@ -270,5 +270,7 @@ steps:
     outputs:
       - name: image_tag
   - id: deploy
-    run: ./deploy.sh '${steps.build.outputs.image_tag}'
+    env:
+      - IMAGE_TAG: ${steps.build.outputs.image_tag}
+    run: ./deploy.sh "$IMAGE_TAG"
 ```

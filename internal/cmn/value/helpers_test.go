@@ -1,9 +1,9 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package value_test
 
-import "github.com/dagucloud/dagu/v2/internal/cmn/value"
+import "github.com/dagucloud/dagu/v3/internal/cmn/value"
 
 func testEnvScope(entries map[string]string) *value.EnvScope {
 	scope := value.NewEnvScope(nil, false)

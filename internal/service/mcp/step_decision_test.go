@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mcp
@@ -11,17 +11,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	persiststore "github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
+	persiststore "github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
@@ -86,6 +86,13 @@ type decisionFixture struct {
 
 func newDecisionFixture(t *testing.T, opts ...frontendapi.APIOption) *decisionFixture {
 	t.Helper()
+	return newWaitingRunFixture(t, decisionDAGSpec, opts...)
+}
+
+// newWaitingRunFixture parks a run of dagSpec, a DAG named decisionDAGName,
+// with every step waiting except one named build, which succeeded.
+func newWaitingRunFixture(t *testing.T, dagSpec string, opts ...frontendapi.APIOption) *decisionFixture {
+	t.Helper()
 
 	ctx := context.Background()
 	dataDir := t.TempDir()
@@ -103,9 +110,10 @@ func newDecisionFixture(t *testing.T, opts ...frontendapi.APIOption) *decisionFi
 	procs := persisfile.NewProcRepository(cfg)
 	queueStore := persiststore.NewQueueStore(persisfile.NewBackend(cfg.Paths).Collection(persis.CollectionQueue))
 	dags := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
+	opts = append(opts, withDefaultNamespace(t))
 	api := frontendapi.New(dags, runs, queueStore, procs, runtime.NewManager(runs, procs, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil, opts...)
 
-	dag, err := spec.LoadYAML(ctx, []byte(decisionDAGSpec))
+	dag, err := spec.LoadYAML(ctx, []byte(dagSpec))
 	require.NoError(t, err)
 	attempt, err := runs.CreateAttempt(ctx, dag, time.Now(), decisionDAGRunID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
@@ -204,7 +212,7 @@ func TestSessionlessClientRejectsApprovalGate(t *testing.T) {
 	t.Parallel()
 
 	fixture := newDecisionFixture(t)
-	httpServer := httptest.NewServer(NewHTTPHandler(fixture.svc.api))
+	httpServer := httptest.NewServer(NewHTTPHandler(fixture.svc.api, nil))
 	t.Cleanup(httpServer.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
 	defer cancel()
@@ -352,7 +360,7 @@ func TestRemoteDecisionNeedsApprovalsAndAttempt(t *testing.T) {
 	failed, output := approve(map[string]any{"attemptId": fixture.attemptID})
 	require.True(t, failed)
 	require.Equal(t, executeErrorUnauthorized, output["code"])
-	require.Contains(t, output["message"], "Completing human tasks from Dagu Cloud is off")
+	require.Contains(t, output["message"], "from Dagu Cloud are off")
 
 	approvals = true
 	failed, output = approve(map[string]any{})
@@ -363,6 +371,28 @@ func TestRemoteDecisionNeedsApprovalsAndAttempt(t *testing.T) {
 	failed, output = approve(map[string]any{"attemptId": fixture.attemptID})
 	require.False(t, failed, output)
 	require.Equal(t, ir.NodeSucceeded, fixture.node(t, "gate_b").Status)
+}
+
+// With remote approvals off, a call from Dagu Cloud can hold a step, but neither
+// release one nor set its status: both let a run go past a person.
+func TestRemoteStepControlNeedsApprovals(t *testing.T) {
+	t.Parallel()
+
+	fixture := newDecisionFixture(t)
+	fixture.svc.remote = &remoteCalls{approvals: func(context.Context) bool { return false }}
+	for action, code := range map[string]string{
+		executeActionHold:      executeErrorConflict, // gate_b has run
+		executeActionRelease:   executeErrorUnauthorized,
+		executeActionSetStatus: executeErrorUnauthorized,
+	} {
+		args := map[string]any{"action": action, "stepName": "gate_b"}
+		if action == executeActionSetStatus {
+			args["status"] = "succeeded"
+		}
+		failed, output := fixture.decide(t, context.Background(), args)
+		require.True(t, failed)
+		require.Equal(t, code, output["code"], action)
+	}
 }
 
 // A server without users of its own still holds a user Dagu Cloud vouches

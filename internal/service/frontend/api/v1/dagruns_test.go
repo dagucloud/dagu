@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -19,18 +19,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/project"
-	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
-	"github.com/dagucloud/dagu/v2/internal/test"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/runpath"
+	"github.com/dagucloud/dagu/v3/internal/service/scheduler"
+	"github.com/dagucloud/dagu/v3/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -136,6 +137,21 @@ func describeRun(status *ir.DAGRunStatus, readErr error) string {
 	return text
 }
 
+// storedRunRepository returns a function that opens the default namespace's
+// run records afresh, with the paths of logs and artifacts resolved as the
+// server resolves them.
+func storedRunRepository(t *testing.T, server test.Server) func() *persis.DAGRunRepository {
+	t.Helper()
+	paths := server.NamespacePaths
+	runPaths := filedagrun.WithRunPaths(runpath.New(runpath.Dirs{Log: paths.LogDir, Artifact: paths.ArtifactDir}, runpath.Dirs{}, true))
+	return func() *persis.DAGRunRepository {
+		return testutil.NewFileDAGRunRepository(paths.DAGRunsDir, persis.DAGRunRepositoryOptions{
+			LatestStatusToday: server.Config.Server.LatestStatusToday,
+			Location:          server.Config.Core.Location,
+		}, runPaths)
+	}
+}
+
 func waitForStoredDAGRunStatus(
 	t *testing.T,
 	server test.Server,
@@ -147,20 +163,12 @@ func waitForStoredDAGRunStatus(
 	t.Helper()
 
 	ref := ir.NewDAGRunRef(dagName, dagRunID)
-	paths, err := server.Config.ProjectPaths(project.DefaultName)
-	require.NoError(t, err)
+	openRepository := storedRunRepository(t, server)
 	var status *ir.DAGRunStatus
 	require.Eventually(t, func() bool {
 		// Create the repository inside the poll so attempt discovery can observe a
 		// retry/resume attempt created after polling starts.
-		repository := testutil.NewFileDAGRunRepository(
-			paths.DAGRunsDir,
-			persis.DAGRunRepositoryOptions{
-				LatestStatusToday: server.Config.Server.LatestStatusToday,
-				Location:          server.Config.Core.Location,
-			},
-		)
-		attempt, err := repository.FindAttempt(server.Context, ref)
+		attempt, err := openRepository().FindAttempt(server.Context, ref)
 		if err != nil {
 			return false
 		}
@@ -185,16 +193,10 @@ func waitForStoredSubDAGRunStatus(
 ) *ir.DAGRunStatus {
 	t.Helper()
 
+	openRepository := storedRunRepository(t, server)
 	var status *ir.DAGRunStatus
 	require.Eventually(t, func() bool {
-		repository := testutil.NewFileDAGRunRepository(
-			server.Config.Paths.DAGRunsDir,
-			persis.DAGRunRepositoryOptions{
-				LatestStatusToday: server.Config.Server.LatestStatusToday,
-				Location:          server.Config.Core.Location,
-			},
-		)
-		attempt, err := repository.FindSubAttempt(server.Context, root, subDAGRunID)
+		attempt, err := openRepository().FindSubAttempt(server.Context, root, subDAGRunID)
 		if err != nil {
 			return false
 		}
@@ -309,7 +311,11 @@ func TestGetDAGRunSpec(t *testing.T) {
 	const dagName = "spec_test_dag"
 	const dagRunID = "spec-test-run"
 
-	dagSpec := `steps:
+	dagSpec := `params:
+  - TIER: gold
+env:
+  - REGION: us
+steps:
   - name: main
     run: "echo spec_test"`
 
@@ -330,6 +336,12 @@ func TestGetDAGRunSpec(t *testing.T) {
 	specResp.Unmarshal(t, &specBody)
 	require.NotEmpty(t, specBody.Spec)
 	require.Contains(t, specBody.Spec, "echo spec_test")
+	// The stored DAG of a run keeps no env; the scope still names it.
+	require.NotNil(t, specBody.ReferenceScope)
+	require.Len(t, specBody.ReferenceScope.Params, 1)
+	require.Equal(t, "TIER", specBody.ReferenceScope.Params[0].Name)
+	require.Len(t, specBody.ReferenceScope.Env, 1)
+	require.Equal(t, "REGION", specBody.ReferenceScope.Env[0].Name)
 
 	_ = server.Client().Get(
 		fmt.Sprintf("/api/v1/dag-runs/%s/%s/spec", "non_existent_dag", dagRunID),
@@ -549,7 +561,7 @@ func postLogForm(t *testing.T, server test.Server, path, token string) (int, htt
 
 func TestStepLogFormAuth(t *testing.T) {
 	t.Parallel()
-	server := setupBuiltinAuthServer(t, func(cfg *config.Config) { cfg.Server.StrictValidation = true })
+	server := setupNamespacesAuthServerWith(t, func(cfg *config.Config) { cfg.Server.StrictValidation = true }, "other")
 	token := getAdminToken(t, server)
 	for _, path := range []string{
 		"/api/v1/dag-runs/missing/run/steps/log/download",
@@ -572,18 +584,14 @@ func TestStepLogFormAuth(t *testing.T) {
 	code, _, _ := postLogForm(t, server, "/api/v1/dags", token)
 	assert.Equal(t, http.StatusUnauthorized, code)
 
-	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "private"}).
-		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	createWorkspace(t, server, "private")
 	seedLatestDAGRunStatus(t, server, &ir.DAG{Name: "saved", Labels: ir.NewLabels([]string{"workspace=private"})}, "run", ir.Succeeded, seedDAGRunStatusOptions{})
 	path := "/api/v1/dag-runs/saved/run/steps/log/download"
 	code, _, body := postLogForm(t, server, path, token)
 	require.Equal(t, http.StatusOK, code)
 	require.Empty(t, readLogArchive(t, body))
 
-	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "other"}).
-		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
-	keyRequest := newCreateAPIKeyRequest("other-workspace", api.UserRoleViewer)
-	keyRequest.WorkspaceAccess = &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{{Workspace: "other", Role: api.UserRoleViewer}}}
+	keyRequest := newNamespaceAPIKeyRequest("other-namespace", api.NamespaceGrant{Namespace: "other", Role: api.UserRoleViewer})
 	var key api.CreateAPIKeyResponse
 	server.Client().Post("/api/v1/api-keys", keyRequest).WithBearerToken(token).
 		ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &key)
@@ -779,6 +787,85 @@ func TestGetDAGRunSpecInline(t *testing.T) {
 
 	specBody := requireDAGRunSpec(t, server, name, execBody.DagRunId)
 	require.Contains(t, specBody.Spec, "echo inline_dag_test")
+}
+
+// A start from a spec whose params are refused answers 400 with the refusal,
+// as a start of a stored DAG does, not 500.
+func TestExecuteDAGRunFromSpecRejectsRefusedParams(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+
+	for _, tt := range []struct {
+		name    string
+		spec    string
+		params  string
+		message string
+	}{
+		{
+			name: "TooManyPositional",
+			spec: `params: "p1 p2"
+steps:
+  - name: echo
+    run: echo "${1} ${2}"`,
+			params:  "one two three",
+			message: "too many positional params: expected at most 2, got 3",
+		},
+		{
+			name: "TypedParamCoercion",
+			spec: `params:
+  - name: count
+    type: integer
+    required: true
+steps:
+  - name: echo
+    run: echo "${count}"`,
+			params:  "count=abc",
+			message: `cannot coerce "abc" to integer`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			name := "inline_refused_params_" + strings.ToLower(tt.name)
+			resp := server.Client().Post("/api/v1/dag-runs", api.ExecuteDAGRunFromSpecJSONRequestBody{
+				Spec:   tt.spec,
+				Name:   &name,
+				Params: &tt.params,
+			}).ExpectStatus(http.StatusBadRequest).Send(t)
+
+			var errResp api.Error
+			resp.Unmarshal(t, &errResp)
+			require.Equal(t, api.ErrorCodeBadRequest, errResp.Code)
+			require.Contains(t, errResp.Message, tt.message)
+		})
+	}
+}
+
+// A submitted spec is loaded from a temp directory named after the dag-run ID,
+// which is removed afterwards. An ID that leaves that directory would remove
+// another one: for "..", the whole temp directory (CVE-2026-31886).
+func TestFromSpecRejectsUnsafeDAGRunID(t *testing.T) {
+	server := test.SetupServer(t)
+
+	// If the check is ever lost, only directories of this test are removed.
+	tmp := filepath.Join(t.TempDir(), "a", "b", "tmp")
+	require.NoError(t, os.MkdirAll(tmp, 0o750))
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, tmp)
+	}
+
+	name := "from_spec_unsafe_run_id"
+	spec := `steps:
+  - name: main
+    run: echo hello`
+	for _, dagRunID := range []string{"..", "../../escape", "run/../escape", `run\escape`} {
+		for path, body := range map[string]any{
+			"/api/v1/dag-runs":         api.ExecuteDAGRunFromSpecJSONRequestBody{Spec: spec, Name: &name, DagRunId: &dagRunID},
+			"/api/v1/dag-runs/enqueue": api.EnqueueDAGRunFromSpecJSONRequestBody{Spec: spec, Name: &name, DagRunId: &dagRunID},
+		} {
+			resp := server.Client().Post(path, body).ExpectStatus(http.StatusBadRequest).Send(t)
+			require.Contains(t, resp.Body, "dag-run ID must")
+			require.DirExists(t, tmp)
+		}
+	}
 }
 
 func TestGetDAGRunSpecInlineStartWithLabelsDoesNotPatchSpec(t *testing.T) {
@@ -1262,70 +1349,6 @@ steps:
 	})
 }
 
-// Approving one waiting step resumes the branches it unblocks even while a
-// step on an independent branch still waits for approval.
-func TestApproveDAGRunStepResumesIndependentBranch(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
-
-	dagSpec := `type: graph
-steps:
-  - id: gate_a
-    run: "exit 0"
-    approval:
-      prompt: "Approve A"
-  - id: gate_b
-    run: "exit 0"
-    approval:
-      prompt: "Approve B"
-  - id: after_a
-    depends: [gate_a]
-    run: "exit 0"
-  - id: after_b
-    depends: [gate_b]
-    run: "exit 0"`
-
-	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
-		Name: "approval_independent_branches",
-		Spec: &dagSpec,
-	}).ExpectStatus(http.StatusCreated).Send(t)
-
-	startResp := server.Client().Post("/api/v1/dags/approval_independent_branches/start", api.ExecuteDAGJSONRequestBody{}).
-		ExpectStatus(http.StatusOK).Send(t)
-	var startBody api.ExecuteDAG200JSONResponse
-	startResp.Unmarshal(t, &startBody)
-
-	waitForStoredDAGRunStatus(t, server, "approval_independent_branches", startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Waiting &&
-			hasNodeWithStatus(status, "gate_a", ir.NodeWaiting) &&
-			hasNodeWithStatus(status, "gate_b", ir.NodeWaiting)
-	})
-
-	approveResp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/approval_independent_branches/%s/steps/gate_a/approve", startBody.DagRunId),
-		api.ApproveStepRequest{},
-	).ExpectStatus(http.StatusOK).Send(t)
-	var approveBody api.ApproveDAGRunStep200JSONResponse
-	approveResp.Unmarshal(t, &approveBody)
-	require.True(t, approveBody.Resumed)
-
-	// The unblocked branch runs to completion while gate_b still waits.
-	waitForStoredDAGRunStatus(t, server, "approval_independent_branches", startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Waiting &&
-			hasNodeWithStatus(status, "after_a", ir.NodeSucceeded) &&
-			hasNodeWithStatus(status, "gate_b", ir.NodeWaiting)
-	})
-
-	server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/approval_independent_branches/%s/steps/gate_b/approve", startBody.DagRunId),
-		api.ApproveStepRequest{},
-	).ExpectStatus(http.StatusOK).Send(t)
-
-	waitForStoredDAGRunStatus(t, server, "approval_independent_branches", startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Succeeded
-	})
-}
-
 func TestCompleteHumanTask(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)
@@ -1412,6 +1435,23 @@ func TestCompleteHumanTask(t *testing.T) {
 	require.True(t, completeBody.AlreadyCompleted)
 	require.False(t, completeBody.Queued)
 	require.False(t, completeBody.ResumeRequested)
+
+	// While the item is queued and indexed, API details must not report a pending resume.
+	queuedDetailsResp := server.Client().Get(
+		fmt.Sprintf("/api/v1/dag-runs/human_task_api_test/%s", startBody.DagRunId),
+	).ExpectStatus(http.StatusOK).Send(t)
+	var queuedDetailsBody api.GetDAGRunDetails200JSONResponse
+	queuedDetailsResp.Unmarshal(t, &queuedDetailsBody)
+	require.Nil(t, queuedDetailsBody.DagRunDetails.HumanTaskResumePending)
+
+	// Removing the queue item leaves the unacknowledged queued admission pending recovery.
+	_, err = server.QueueStore.DequeueByDAGRunID(t.Context(), queueName, queuedStatus.DAGRun())
+	require.NoError(t, err)
+	queuedDetailsResp = server.Client().Get(
+		fmt.Sprintf("/api/v1/dag-runs/human_task_api_test/%s", startBody.DagRunId),
+	).ExpectStatus(http.StatusOK).Send(t)
+	queuedDetailsResp.Unmarshal(t, &queuedDetailsBody)
+	require.Equal(t, new(true), queuedDetailsBody.DagRunDetails.HumanTaskResumePending)
 }
 
 // A push-back through the API validates feedback, honors the expected
@@ -1567,8 +1607,10 @@ func TestPushBackRemoteResumeStaysQueued(t *testing.T) {
 // queues the human-task resume, even while another task keeps waiting.
 func TestApproveQueuesUnblockedHumanTaskJoin(t *testing.T) {
 	t.Parallel()
+	// The resume goes to the DAG's own queue, which startResumeQueue serves;
+	// a queue that config.yaml defines is the shared queues' supervisor's.
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.Queues = config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: "human_task_approval_join", MaxActiveRuns: 1}}}
+		cfg.Queues = config.Queues{Enabled: true}
 	}))
 
 	dagSpec := `type: graph
@@ -1632,174 +1674,39 @@ steps:
 	})
 }
 
-// A push-back cannot resume while a failed step would re-run and another step
-// waits, so it stays stored. Approving the last waiting step must then queue
-// the resume like a human-task checkpoint instead of starting dagu retry.
-func TestApproveQueuesPendingHumanTaskPushBack(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.Queues = config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: "human_task_push_back_approval", MaxActiveRuns: 1}}}
-	}))
-
-	dagSpec := `type: graph
-steps:
-  - id: lint
-    run: "exit 1"
-    continue_on:
-      failure: true
-  - id: gate
-    run: "exit 0"
-    approval:
-      prompt: "Approve"
-  - id: implement
-    run: "exit 0"
-  - id: review
-    depends: implement
-    action: human.task
-    with:
-      prompt: "Review"
-      push_back:
-        rewind_to: implement`
-
-	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
-		Name: "human_task_push_back_approval",
-		Spec: &dagSpec,
-	}).ExpectStatus(http.StatusCreated).Send(t)
-
-	startResp := server.Client().Post("/api/v1/dags/human_task_push_back_approval/start", api.ExecuteDAGJSONRequestBody{}).
-		ExpectStatus(http.StatusOK).Send(t)
-	var startBody api.ExecuteDAG200JSONResponse
-	startResp.Unmarshal(t, &startBody)
-
-	waitForStoredDAGRunStatus(t, server, "human_task_push_back_approval", startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Waiting &&
-			hasNodeWithStatus(status, "lint", ir.NodeFailed) &&
-			hasNodeWithStatus(status, "gate", ir.NodeWaiting) &&
-			hasNodeWithStatus(status, "review", ir.NodeWaiting)
-	})
-
-	pushBackResp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/human_task_push_back_approval/%s/human-tasks/review/push-back", startBody.DagRunId),
-		map[string]any{},
-	).ExpectStatus(http.StatusOK).Send(t)
-	var pushBackBody api.PushBackHumanTask200JSONResponse
-	pushBackResp.Unmarshal(t, &pushBackBody)
-	require.False(t, pushBackBody.ResumeRequested)
-
-	approveResp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/human_task_push_back_approval/%s/steps/gate/approve", startBody.DagRunId),
-		api.ApproveStepRequest{},
-	).ExpectStatus(http.StatusOK).Send(t)
-	var approveBody api.ApproveDAGRunStep200JSONResponse
-	approveResp.Unmarshal(t, &approveBody)
-	require.True(t, approveBody.Resumed)
-
-	queued := waitForStoredDAGRunStatus(t, server, "human_task_push_back_approval", startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Queued
-	})
-	implement := requireNodeByName(t, queued, "implement")
-	require.Equal(t, ir.NodeNotStarted, implement.Status)
-	require.Equal(t, 1, implement.ApprovalIteration)
-}
-
-func TestManualStepActionsRejectWhileDAGRunIsRunning(t *testing.T) {
+// Only a decision settles a step that waits for one.
+func TestUpdateDAGRunStepStatusRejectsWaitingStep(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)
-	startResumeQueue(t, server)
-	release := newHoldFile(t)
 
-	dagName := "approval_running_dag"
-	dagSpec := fmt.Sprintf(`type: graph
-steps:
+	dagName := "approval_status_update"
+	dagSpec := `steps:
   - name: wait-step
     run: "exit 0"
     approval:
-      prompt: "Please approve"
-  - name: long-step
-    run: |
-%s`, indentCommandBlock(holdUntilFileExistsCommand(release), 6))
-
-	_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+      prompt: "Please approve"`
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
 		Name: dagName,
 		Spec: &dagSpec,
 	}).ExpectStatus(http.StatusCreated).Send(t)
-
-	startResp := server.Client().Post("/api/v1/dags/"+dagName+"/start", api.ExecuteDAGJSONRequestBody{}).
-		ExpectStatus(http.StatusOK).Send(t)
-
 	var startBody api.ExecuteDAG200JSONResponse
-	startResp.Unmarshal(t, &startBody)
-	require.NotEmpty(t, startBody.DagRunId)
-
-	waitForStoredDAGRunStatus(t, server, dagName, startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Running &&
-			hasNodeWithStatus(status, "wait-step", ir.NodeWaiting) &&
-			hasNodeWithStatus(status, "long-step", ir.NodeRunning)
-	})
-
-	resp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/steps/wait-step/approve", dagName, startBody.DagRunId),
-		api.ApproveStepRequest{},
-	).ExpectStatus(http.StatusBadRequest).Send(t)
-
-	var body api.ApproveDAGRunStep400JSONResponse
-	resp.Unmarshal(t, &body)
-	require.Contains(t, body.Message, "dag-run is not waiting for approval")
-
-	server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/steps/wait-step/reject", dagName, startBody.DagRunId),
-		api.RejectStepRequest{},
-	).ExpectStatus(http.StatusBadRequest).Send(t)
-
-	server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/steps/wait-step/push-back", dagName, startBody.DagRunId),
-		api.PushBackStepRequest{},
-	).ExpectStatus(http.StatusBadRequest).Send(t)
-
-	runningStatus := waitForStoredDAGRunStatus(t, server, dagName, startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Running &&
-			hasNodeWithStatus(status, "wait-step", ir.NodeWaiting) &&
-			hasNodeWithStatus(status, "long-step", ir.NodeRunning)
-	})
-	waitStep := requireNodeByName(t, runningStatus, "wait-step")
-	require.Empty(t, waitStep.ApprovedAt)
-	require.Empty(t, waitStep.ApprovedBy)
-	require.Empty(t, waitStep.RejectedBy)
-	require.Empty(t, waitStep.RejectionReason)
-	require.Zero(t, waitStep.ApprovalIteration)
-	require.Empty(t, waitStep.PushBackHistory)
-
-	releaseHoldFile(t, release)
-	waitForStoredDAGRunStatus(t, server, dagName, startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Waiting &&
-			hasNodeWithStatus(status, "wait-step", ir.NodeWaiting) &&
-			hasNodeWithStatus(status, "long-step", ir.NodeSucceeded)
-	})
+	server.Client().Post("/api/v1/dags/"+dagName+"/start", api.ExecuteDAGJSONRequestBody{}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &startBody)
+	waiting := func(status *ir.DAGRunStatus) bool {
+		return status.Status == ir.Waiting && hasNodeWithStatus(status, "wait-step", ir.NodeWaiting)
+	}
+	waitForStoredDAGRunStatus(t, server, dagName, startBody.DagRunId, 10*time.Second, waiting)
 
 	server.Client().Patch(
 		fmt.Sprintf("/api/v1/dag-runs/%s/%s/steps/wait-step/status", dagName, startBody.DagRunId),
 		api.UpdateDAGRunStepStatusJSONRequestBody{Status: api.NodeStatusSuccess},
 	).ExpectStatus(http.StatusBadRequest).Send(t)
-	waitingStatus := waitForStoredDAGRunStatus(t, server, dagName, startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Waiting && hasNodeWithStatus(status, "wait-step", ir.NodeWaiting)
-	})
-	require.Equal(t, ir.NodeWaiting, requireNodeByName(t, waitingStatus, "wait-step").Status)
-
-	approveResp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/steps/wait-step/approve", dagName, startBody.DagRunId),
-		api.ApproveStepRequest{},
-	).ExpectStatus(http.StatusOK).Send(t)
-
-	var approveBody api.ApproveDAGRunStep200JSONResponse
-	approveResp.Unmarshal(t, &approveBody)
-	require.True(t, approveBody.Resumed)
-
-	waitForStoredDAGRunStatus(t, server, dagName, startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Succeeded
-	})
+	waitForStoredDAGRunStatus(t, server, dagName, startBody.DagRunId, 10*time.Second, waiting)
 }
 
-func TestManualSubDAGStepActionsRejectWhileRootDAGRunIsRunning(t *testing.T) {
+// Once the root run waits too, a step of its waiting child run is approved, but its
+// status is not set by hand.
+func TestManualSubDAGStepActionsOfWaitingRoot(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)
 	release := newHoldFile(t)
@@ -1863,37 +1770,6 @@ steps:
 			hasNodeWithStatus(status, "other-wait", ir.NodeWaiting)
 	})
 
-	resp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/sub-dag-runs/%s/steps/child-wait/approve", dagName, startBody.DagRunId, subDAGRunID),
-		api.ApproveStepRequest{},
-	).ExpectStatus(http.StatusBadRequest).Send(t)
-
-	var body api.ApproveSubDAGRunStep400JSONResponse
-	resp.Unmarshal(t, &body)
-	require.Contains(t, body.Message, "root dag-run is not waiting for approval")
-
-	server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/sub-dag-runs/%s/steps/child-wait/reject", dagName, startBody.DagRunId, subDAGRunID),
-		api.RejectStepRequest{},
-	).ExpectStatus(http.StatusBadRequest).Send(t)
-
-	server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/sub-dag-runs/%s/steps/child-wait/push-back", dagName, startBody.DagRunId, subDAGRunID),
-		api.PushBackStepRequest{},
-	).ExpectStatus(http.StatusBadRequest).Send(t)
-
-	childStatus := waitForStoredSubDAGRunStatus(t, server, rootRef, subDAGRunID, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Waiting &&
-			hasNodeWithStatus(status, "child-wait", ir.NodeWaiting)
-	})
-	childWait := requireNodeByName(t, childStatus, "child-wait")
-	require.Empty(t, childWait.ApprovedAt)
-	require.Empty(t, childWait.ApprovedBy)
-	require.Empty(t, childWait.RejectedBy)
-	require.Empty(t, childWait.RejectionReason)
-	require.Zero(t, childWait.ApprovalIteration)
-	require.Empty(t, childWait.PushBackHistory)
-
 	releaseHoldFile(t, release)
 	waitForStoredDAGRunStatus(t, server, dagName, rootStatus.DAGRunID, 10*time.Second, func(status *ir.DAGRunStatus) bool {
 		return status.Status == ir.Waiting &&
@@ -1920,12 +1796,12 @@ steps:
 
 	var approveBody api.ApproveSubDAGRunStep200JSONResponse
 	approveResp.Unmarshal(t, &approveBody)
-	require.False(t, approveBody.Resumed)
+	require.True(t, approveBody.Resumed)
 
-	// Child approvals remain waiting until every manual gate is resolved.
+	// The steps after the approved one run while the other branch still waits.
 	waitForStoredSubDAGRunStatus(t, server, rootRef, subDAGRunID, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Waiting && hasNodeWithStatus(status, "child-wait", ir.NodeSucceeded) &&
-			hasNodeWithStatus(status, "other-wait", ir.NodeWaiting) && hasNodeWithStatus(status, "after-child", ir.NodeNotStarted)
+		return status.Status == ir.Waiting && hasNodeWithStatus(status, "after-child", ir.NodeSucceeded) &&
+			hasNodeWithStatus(status, "other-wait", ir.NodeWaiting)
 	})
 	approveResp = server.Client().Post(
 		fmt.Sprintf("/api/v1/dag-runs/%s/%s/sub-dag-runs/%s/steps/other-wait/approve", dagName, startBody.DagRunId, subDAGRunID),
@@ -2570,6 +2446,35 @@ steps:
 	require.Equal(t, ir.TriggerTypeRetry, status.TriggerType)
 	require.Equal(t, "prod", status.ProfileName)
 	require.Equal(t, "alice", status.TriggerActor)
+}
+
+// A request that names a failure which is no longer the result of its step
+// starts nothing, also once the run has ended.
+func TestRetryDAGRunRefusesStaleFailure(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	dag := server.DAG(t, `
+name: stale_failure_dag
+steps:
+  - name: main
+    run: echo hi
+`)
+	ref := seedLatestDAGRunStatus(t, server, dag.DAG, "ended", ir.Failed, seedDAGRunStatusOptions{})
+	attempt, err := server.DAGRunRepository.FindAttempt(server.Context, ref)
+	require.NoError(t, err)
+
+	step, stale := "main", "stale"
+	path := "/api/v1/dag-runs/" + ref.Name + "/" + ref.ID + "/retry"
+	server.Client().Post(path, api.RetryDAGRunJSONRequestBody{
+		DagRunId: ref.ID, StepName: &step, FailureId: &stale,
+	}).ExpectStatus(http.StatusConflict).Send(t)
+	server.Client().Post(path, api.RetryDAGRunJSONRequestBody{
+		DagRunId: ref.ID, FailureId: &stale,
+	}).ExpectStatus(http.StatusBadRequest).Send(t)
+
+	after, err := server.DAGRunRepository.FindAttempt(server.Context, ref)
+	require.NoError(t, err)
+	require.Equal(t, attempt.ID(), after.ID())
 }
 
 func TestRetryDAGRunRefusesRetryDisabledRun(t *testing.T) {
@@ -3265,6 +3170,49 @@ func TestUpdateDAGRunStepStatusRecomputesAggregateStatus(t *testing.T) {
 		},
 	)
 	require.Equal(t, ir.Failed, status.Status)
+}
+
+// Outputs given with a manual success reach the steps after it when the run
+// is retried, and the step does not run again.
+func TestUpdateDAGRunStepStatusOutputsReachRetry(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	const dagName = "manual_step_outputs"
+	spec := fmt.Sprintf(`steps:
+  - id: export
+    run: exit 1
+    output: EXPORT_ID
+    outputs:
+      - name: receipt
+  - name: notify
+    depends: [export]
+    env:
+      RECEIPT: ${steps.export.outputs.receipt}
+    run: %s
+    output: NOTIFIED
+`, test.ForOS(`echo "$EXPORT_ID $RECEIPT"`, `Write-Output "$env:EXPORT_ID $env:RECEIPT"`))
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: dagName, Spec: &spec}).
+		ExpectStatus(http.StatusCreated).Send(t)
+	var started api.ExecuteDAG200JSONResponse
+	server.Client().Post("/api/v1/dags/"+dagName+"/start", api.ExecuteDAGJSONRequestBody{}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
+	waitForStoredDAGRunStatus(t, server, dagName, started.DagRunId, 10*time.Second,
+		func(status *ir.DAGRunStatus) bool { return status.Status == ir.Failed })
+
+	outputs := map[string]string{"EXPORT_ID": "export-37", "receipt": "r-1"}
+	server.Client().Patch(
+		fmt.Sprintf("/api/v1/dag-runs/%s/%s/steps/export/status", dagName, started.DagRunId),
+		api.UpdateDAGRunStepStatusJSONRequestBody{Status: api.NodeStatusSuccess, Outputs: &outputs},
+	).ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Post(
+		fmt.Sprintf("/api/v1/dag-runs/%s/%s/retry", dagName, started.DagRunId),
+		api.RetryDAGRunJSONRequestBody{DagRunId: started.DagRunId},
+	).ExpectStatus(http.StatusOK).Send(t)
+
+	status := waitForStoredDAGRunStatus(t, server, dagName, started.DagRunId, 10*time.Second,
+		func(status *ir.DAGRunStatus) bool { return status.Status == ir.Succeeded })
+	notified, _ := requireNodeByName(t, status, "notify").OutputVariables.Load("NOTIFIED")
+	require.Equal(t, "NOTIFIED=export-37 r-1", notified)
 }
 
 func TestDeleteDAGRun(t *testing.T) {

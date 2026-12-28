@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package skill
@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/textenc"
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/parser"
@@ -24,6 +25,9 @@ import (
 var allowedKeys = []string{"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
 
 var xmlTagPattern = regexp.MustCompile(`</?[A-Za-z][^<>]*>`)
+
+// NamePattern describes the rule of a name for a message.
+const NamePattern = "1 to 64 characters: lower case letters, digits and single hyphens, no hyphen at the start or at the end"
 
 // maxShownLength is the number of characters of a value that an issue quotes,
 // so a large SKILL.md gives short messages.
@@ -81,7 +85,8 @@ func IsSafeFolderName(name string) bool {
 // splitFrontMatter cuts SKILL.md into the YAML between the first two --- lines
 // and the text after the second one. The file MUST start with a --- line.
 func splitFrontMatter(data []byte) (front []byte, body string, issue *Issue) {
-	text := bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+	text := bytes.TrimPrefix(data, []byte(textenc.UTF8BOM))
+	text = bytes.ReplaceAll(text, []byte("\r\n"), []byte("\n"))
 	const fence = "---\n"
 	if !bytes.HasPrefix(text, []byte(fence)) {
 		return nil, "", &Issue{Severity: SeverityError, Rule: RuleFrontMatterStart, File: FileName,

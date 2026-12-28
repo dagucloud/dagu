@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -13,8 +13,8 @@ import (
 	"regexp"
 	"strconv"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 var constNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
@@ -105,7 +105,7 @@ func resolveConstValue(ctx buildContext, key string, value any, consts map[strin
 		resolver := cmnvalue.NewResolver(
 			cmnvalue.StaticScope{Consts: cmnvalue.Values(consts)},
 			cmnvalue.RuntimeScope{Consts: cmnvalue.Values(consts)},
-			cmnvalue.WithValueReferenceNotices(buildNoticeSink(ctx.valueReferenceNotices)),
+			cmnvalue.WithValueReferenceNotices(buildNoticeSink(ctx.valueReferenceNotices, nil)),
 		)
 		resolveCtx := ctx.ctx
 		if resolveCtx == nil {

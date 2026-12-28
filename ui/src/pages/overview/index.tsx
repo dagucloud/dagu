@@ -1,8 +1,8 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Tab, Tabs } from '@/components/ui/tabs';
-import { useCanWrite, useCanWriteForWorkspace } from '@/contexts/AuthContext';
+import { useCanManageViews } from '@/contexts/AuthContext';
 import { ViewEditorDialog } from '@/features/views/ViewEditorDialog';
 import { ViewPanel } from '@/features/views/ViewPanel';
 import { PeekHost } from '@/features/peek/PeekHost';
@@ -66,7 +66,7 @@ export default function OverviewPage({
   initialTab,
 }: OverviewPageProps): React.ReactElement {
   const { views, isLoading: viewsLoading } = useViews();
-  const canWrite = useCanWrite();
+  const canWrite = useCanManageViews();
   const [activeTab, setActiveTab] = React.useState<OverviewTab>(() =>
     getInitialTab(initialTab)
   );
@@ -92,7 +92,6 @@ export default function OverviewPage({
   const activeView = activeViewId
     ? views.find((v) => v.id === activeViewId)
     : undefined;
-  const canEditActiveView = useCanWriteForWorkspace(activeView?.workspace ?? '');
 
   // If the active view tab references a view that no longer exists once views
   // have loaded, fall back to the default tab instead of a blank panel.
@@ -119,7 +118,7 @@ export default function OverviewPage({
           <h2 className="truncate text-sm font-semibold text-foreground">
             {activeView.name}
           </h2>
-          {canEditActiveView && (
+          {canWrite && (
             <button
               type="button"
               onClick={() => openEdit(activeView)}

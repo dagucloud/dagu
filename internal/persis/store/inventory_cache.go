@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 // maxInventorySnapshotAge bounds how long cached nodes are served before the
@@ -22,7 +22,7 @@ import (
 // process could otherwise go unseen until a later one.
 const maxInventorySnapshotAge = 10 * time.Second
 
-// NewCachedInventoryStore creates an InventoryStore that keeps the project's
+// NewCachedInventoryStore creates an InventoryStore that keeps the namespace's
 // resolved nodes in memory, for a long-running service. A read that finds no
 // inventory changed since the last one lists the collection's records and
 // their versions, and reads none of them. A change made through this store

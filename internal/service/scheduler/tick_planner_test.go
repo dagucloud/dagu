@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -8,11 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"maps"
 	"os"
 	"path/filepath"
@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -110,6 +110,12 @@ func (m *mockStateStore) catchupWriteCount() int {
 	return m.catchupWrites
 }
 
+func (m *mockStateStore) saveCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.saved)
+}
+
 func (m *mockStateStore) lastSaved() *schedulerstate.State {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -144,15 +150,13 @@ func testDAGEntries(dags ...*ir.DAG) []DAGEntry {
 }
 
 type testProfileResolver struct {
-	profile       string
-	err           error
-	dagName       string
-	workspaceName string
+	profile string
+	err     error
+	dagName string
 }
 
-func (r *testProfileResolver) ResolveProfile(_ context.Context, dagName string, workspaceName string) (string, error) {
+func (r *testProfileResolver) ResolveProfile(_ context.Context, dagName string) (string, error) {
 	r.dagName = dagName
-	r.workspaceName = workspaceName
 	return r.profile, r.err
 }
 
@@ -393,6 +397,29 @@ func TestTickPlanner_InitWithMissedRuns(t *testing.T) {
 	require.True(t, ok)
 	// Should have 3 missed: 10:00, 11:00, 12:00
 	require.Equal(t, 3, buf.Len())
+}
+
+// A planner with no saved tick whose DAGs came to be scheduled at 10:30, as
+// those of a namespace created then, replays only the slots after that time.
+// It records no outage: no scheduler that ran them was down.
+func TestTickPlanner_InitReplaysSinceScheduled(t *testing.T) {
+	t.Parallel()
+
+	tp, _ := newTestTickPlanner(&mockStateStore{})
+	tp.cfg.scheduledSince = time.Date(2026, 2, 7, 10, 30, 0, 0, time.UTC)
+	periods := &periodRecorder{}
+	tp.cfg.Periods = periods
+
+	dag := newHourlyCatchupDAG(t, "test-dag")
+	require.NoError(t, tp.Init(context.Background(), testDAGEntries(dag)))
+
+	buf, ok := tp.buffers["test-dag"]
+	require.True(t, ok)
+	// 11:00 and 12:00; the six-hour window alone reaches back to 07:00.
+	require.Equal(t, 2, buf.Len())
+	recorded, _, err := periods.Ended(t.Context(), "")
+	require.NoError(t, err)
+	assert.Empty(t, recorded)
 }
 
 func TestTickPlanner_Advance(t *testing.T) {
@@ -740,6 +767,74 @@ func TestTickPlanner_PlanSuspendedDAGSkipped(t *testing.T) {
 	assert.Len(t, runs, 0)
 }
 
+// A tick decides the suspension of every DAG from one read, except a DAG
+// with a stop or restart due: those runs start with no check of their own,
+// so the DAG is checked as they are planned.
+func TestTickPlanner_PlanReadsSuspensionOnce(t *testing.T) {
+	t.Parallel()
+
+	hourly := mustParseSchedule(t, "0 * * * *")
+	reads := 0
+	var checked []string
+	tp := NewTickPlanner(TickPlannerConfig{
+		IsSuspended: func(_ context.Context, name string) (bool, error) {
+			checked = append(checked, name)
+			return name == "restart", nil
+		},
+		SuspensionSnapshot: func(context.Context) (IsSuspendedFunc, error) {
+			reads++
+			return func(_ context.Context, name string) (bool, error) { return name == "suspended", nil }, nil
+		},
+		Clock:    func() time.Time { return time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC) },
+		Location: time.UTC,
+		Events:   make(chan DAGChangeEvent, 1),
+	})
+	require.NoError(t, tp.Init(t.Context(), testDAGEntries(
+		&ir.DAG{Name: "start", Schedule: []ir.Schedule{hourly}},
+		&ir.DAG{Name: "suspended", Schedule: []ir.Schedule{hourly}},
+		&ir.DAG{Name: "restart", RestartSchedule: []ir.Schedule{hourly}},
+	)))
+	checked = nil
+
+	runs := tp.Plan(t.Context(), time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC))
+
+	require.Len(t, runs, 1)
+	assert.Equal(t, "start", runs[0].DAG.Name)
+	assert.Equal(t, 1, reads)
+	assert.Equal(t, []string{"restart"}, checked)
+}
+
+// A tick whose read of the suspensions fails checks each DAG on its own: a
+// DAG whose check fails starts nothing, and the others start.
+func TestTickPlanner_PlanSuspensionReadFailure(t *testing.T) {
+	t.Parallel()
+
+	hourly := mustParseSchedule(t, "0 * * * *")
+	tp := NewTickPlanner(TickPlannerConfig{
+		IsSuspended: func(_ context.Context, name string) (bool, error) {
+			if name == "unreadable" {
+				return false, errors.New("read suspend flag")
+			}
+			return false, nil
+		},
+		SuspensionSnapshot: func(context.Context) (IsSuspendedFunc, error) {
+			return nil, errors.New("read suspend flags")
+		},
+		Clock:    func() time.Time { return time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC) },
+		Location: time.UTC,
+		Events:   make(chan DAGChangeEvent, 1),
+	})
+	require.NoError(t, tp.Init(t.Context(), testDAGEntries(
+		&ir.DAG{Name: "readable", Schedule: []ir.Schedule{hourly}},
+		&ir.DAG{Name: "unreadable", Schedule: []ir.Schedule{hourly}},
+	)))
+
+	runs := tp.Plan(t.Context(), time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC))
+
+	require.Len(t, runs, 1)
+	assert.Equal(t, "readable", runs[0].DAG.Name)
+}
+
 func TestTickPlanner_PlanSuspendedCatchupDropsBufferAndAdvancesWatermark(t *testing.T) {
 	t.Parallel()
 
@@ -1014,6 +1109,28 @@ func TestUpdatePreservesPending(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A flush writes the state only once a watermark or the last tick changed.
+func TestTickPlanner_FlushSkipsUnchangedState(t *testing.T) {
+	t.Parallel()
+
+	store := &mockStateStore{}
+	tp, _ := newTestTickPlanner(store)
+	require.NoError(t, tp.Init(t.Context(), nil))
+	saves := func() int {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		return len(store.saved)
+	}
+	tp.Flush(t.Context())
+	flushed := saves()
+	tp.Flush(t.Context())
+	assert.Equal(t, flushed, saves())
+
+	tp.Advance(time.Date(2026, 1, 1, 0, 1, 0, 0, time.UTC))
+	tp.Flush(t.Context())
+	assert.Equal(t, flushed+1, saves())
 }
 
 // A change sent as several events, such as one refresh, is saved once after
@@ -1563,6 +1680,43 @@ func TestTickPlanner_PlanSuspendedStopSkipped(t *testing.T) {
 	now := time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC)
 	runs := tp.Plan(context.Background(), now)
 	assert.Len(t, runs, 0, "suspended DAG's stop schedule should be skipped")
+}
+
+// A disabled DAG starts no run, from its start or restart schedule, but its
+// stop schedule still stops a run in progress.
+func TestTickPlanner_PlanDisabledDAGStopsOnly(t *testing.T) {
+	t.Parallel()
+
+	tp := NewTickPlanner(TickPlannerConfig{
+		IsSuspended: func(_ context.Context, _ string) (bool, error) {
+			return false, nil
+		},
+		GetLatestStatus: func(_ context.Context, _ *ir.DAG) (ir.DAGRunStatus, error) {
+			return ir.DAGRunStatus{Status: ir.Running}, nil
+		},
+		IsRunning: func(_ context.Context, _ *ir.DAG) (bool, error) {
+			return false, nil
+		},
+		Clock: func() time.Time {
+			return time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC)
+		},
+		Location: time.UTC,
+		Events:   make(chan DAGChangeEvent, 256),
+	})
+
+	hourly := mustParseSchedule(t, "0 * * * *")
+	dag := &ir.DAG{
+		Name:            "disabled-dag",
+		Disabled:        true,
+		Schedule:        []ir.Schedule{hourly},
+		StopSchedule:    []ir.Schedule{hourly},
+		RestartSchedule: []ir.Schedule{hourly},
+	}
+	require.NoError(t, tp.Init(context.Background(), testDAGEntries(dag)))
+
+	runs := tp.Plan(context.Background(), time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC))
+	require.Len(t, runs, 1)
+	assert.Equal(t, ScheduleTypeStop, runs[0].ScheduleType)
 }
 
 func TestTickPlanner_AdvanceIgnoresStopRestartWatermarks(t *testing.T) {
@@ -2138,7 +2292,6 @@ func TestTickPlanner_ProfileScopedStartSchedules(t *testing.T) {
 	require.Len(t, runs, 1)
 	assert.Equal(t, "prod", runs[0].Schedule.Profile)
 	assert.Equal(t, "profile-scoped-start-dag", resolver.dagName)
-	assert.Equal(t, "ops", resolver.workspaceName)
 }
 
 func TestTickPlanner_ProfileScopedStartSchedulesWithoutDefaultProfile(t *testing.T) {
@@ -2450,8 +2603,9 @@ func TestTickPlannerScheduleParams(t *testing.T) {
 	require.Equal(t, []string{string(first.Params), string(second.Params)}, inputs)
 }
 
-// A scheduled run of a DAG that names a configured queue waits for capacity
-// instead of starting as its schedule fires.
+// A scheduled run whose queue is configured waits for capacity instead of
+// starting as its schedule fires. The planner asks with the run's params, as
+// a queue that reads values names the run's queue only once they resolve.
 func TestTickPlanner_DispatchRunStartQueued(t *testing.T) {
 	t.Parallel()
 
@@ -2465,32 +2619,45 @@ func TestTickPlanner_DispatchRunStartQueued(t *testing.T) {
 			enqueued = true
 			return nil
 		},
-		QueuesEnabled:  true,
-		HasGlobalQueue: func(dag *ir.DAG) bool { return dag.Queue == "paced" },
-		Events:         make(chan DAGChangeEvent, 1),
+		QueuesEnabled: true,
+		HasGlobalQueue: func(_ context.Context, _ *ir.DAG, params string) (bool, error) {
+			switch params {
+			case `{"DEVICE_ID":"a"}`:
+				return true, nil
+			case `{"DEVICE_ID":"usb/1"}`:
+				return false, errors.New("queue name must not contain path separators")
+			default:
+				return false, nil
+			}
+		},
+		RunExists: func(context.Context, *ir.DAG, string) (bool, error) { return false, nil },
+		Events:    make(chan DAGChangeEvent, 1),
 	})
 	require.NoError(t, tp.Init(context.Background(), nil))
 
-	tp.DispatchRun(context.Background(), PlannedRun{
-		DAGEntry:      DAGEntry{DAG: &ir.DAG{Name: "start-dag", Queue: "paced"}},
-		RunID:         "run-1",
-		ScheduledTime: time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC),
-		ScheduleType:  ScheduleTypeStart,
-		TriggerType:   ir.TriggerTypeScheduler,
-	})
+	dispatchRun := func(params string) {
+		dispatched, enqueued = false, false
+		tp.DispatchRun(context.Background(), PlannedRun{
+			DAGEntry:      DAGEntry{DAG: &ir.DAG{Name: "device-dag", Queue: "bench-${params.DEVICE_ID}"}},
+			RunID:         "run-" + params,
+			ScheduledTime: time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC),
+			ScheduleType:  ScheduleTypeStart,
+			TriggerType:   ir.TriggerTypeScheduler,
+			Schedule:      ir.Schedule{Params: []byte(params)},
+		})
+	}
+
+	dispatchRun(`{"DEVICE_ID":"a"}`)
 	assert.True(t, enqueued, "a run the queue paces should be enqueued")
 	assert.False(t, dispatched, "a run the queue paces should not start directly")
 
-	enqueued = false
-	tp.DispatchRun(context.Background(), PlannedRun{
-		DAGEntry:      DAGEntry{DAG: &ir.DAG{Name: "own-queue-dag"}},
-		RunID:         "run-2",
-		ScheduledTime: time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC),
-		ScheduleType:  ScheduleTypeStart,
-		TriggerType:   ir.TriggerTypeScheduler,
-	})
+	dispatchRun(`{"DEVICE_ID":"b"}`)
 	assert.True(t, dispatched, "a run without a configured queue should start directly")
 	assert.False(t, enqueued, "a run without a configured queue should not be enqueued")
+
+	dispatchRun(`{"DEVICE_ID":"usb/1"}`)
+	assert.False(t, dispatched, "a run whose queue does not resolve should not start")
+	assert.False(t, enqueued, "a run whose queue does not resolve should not be enqueued")
 }
 
 func TestTickPlanner_DispatchRunSuspendedStartSkipped(t *testing.T) {
@@ -2936,97 +3103,87 @@ func TestInheritedScheduling(t *testing.T) {
 	t.Parallel()
 
 	for _, recursive := range []bool{false, true} {
-		for _, workspaceBase := range []bool{false, true} {
-			for _, policy := range []ir.OverlapPolicy{ir.OverlapPolicySkip, ir.OverlapPolicyAll, ir.OverlapPolicyLatest} {
-				t.Run(fmt.Sprintf("Recursive=%t/Workspace=%t/%s", recursive, workspaceBase, policy), func(t *testing.T) {
-					root := t.TempDir()
-					dir := filepath.Join(root, "dags")
-					fileDir := dir
-					if recursive {
-						fileDir = filepath.Join(dir, "nested")
-					}
-					require.NoError(t, os.MkdirAll(fileDir, 0750))
-					path := filepath.Join(fileDir, "scheduled.yaml")
-					require.NoError(t, os.WriteFile(path, []byte("labels: [workspace=ops]\nsteps:\n  - run: echo tick\n"), 0600))
-					basePath := filepath.Join(root, "base.yaml")
-					base := fmt.Sprintf("schedule:\n  start: '* * * * *'\n  stop: '0 0 * * *'\n  restart: '0 1 * * *'\ncatchup_window: 1h\noverlap_policy: %s\nqueue: pool\n", policy)
-					require.NoError(t, os.WriteFile(basePath, []byte(base), 0600))
-					opts := []filedag.Option{filedag.WithSkipExamples(true), filedag.WithBaseConfig(basePath), filedag.WithRecursiveDiscovery(recursive)}
-					loadOpts := []spec.LoadOption{spec.WithBaseConfig(basePath), spec.WithoutEval()}
-					if workspaceBase {
-						workspaceDir := filepath.Join(root, "workspaces")
-						require.NoError(t, os.MkdirAll(filepath.Join(workspaceDir, "ops"), 0750))
-						require.NoError(t, os.WriteFile(filepath.Join(workspaceDir, "ops", "base.yaml"), []byte(base), 0600))
-						require.NoError(t, os.WriteFile(basePath, []byte("queue: global\n"), 0600))
-						opts = append(opts, filedag.WithWorkspaceBaseConfigDir(workspaceDir))
-						loadOpts = append(loadOpts, spec.WithWorkspaceBaseConfigDir(workspaceDir))
-					}
-					repo := testutil.NewFileDAGRepository(dir, opts...)
-					reader := filedag.NewFileEntryReader(dir, repo, recursive, basePath, "")
-					require.NoError(t, reader.Init(t.Context()))
-					t.Cleanup(reader.Stop)
-					entries := reader.Entries()
-					require.Len(t, entries, 1)
-					full, err := spec.Load(t.Context(), path, loadOpts...)
-					require.NoError(t, err)
-					metadata := entries[0].DAG
-					require.Equal(t, full.ProcGroup(), metadata.ProcGroup())
-					require.Equal(t, "pool", metadata.ProcGroup())
-					require.Equal(t, full.Schedule, metadata.Schedule)
-					require.Equal(t, full.StopSchedule, metadata.StopSchedule)
-					require.Equal(t, full.RestartSchedule, metadata.RestartSchedule)
+		for _, policy := range []ir.OverlapPolicy{ir.OverlapPolicySkip, ir.OverlapPolicyAll, ir.OverlapPolicyLatest} {
+			t.Run(fmt.Sprintf("Recursive=%t/%s", recursive, policy), func(t *testing.T) {
+				root := t.TempDir()
+				dir := filepath.Join(root, "dags")
+				fileDir := dir
+				if recursive {
+					fileDir = filepath.Join(dir, "nested")
+				}
+				require.NoError(t, os.MkdirAll(fileDir, 0750))
+				path := filepath.Join(fileDir, "scheduled.yaml")
+				require.NoError(t, os.WriteFile(path, []byte("steps:\n  - run: echo tick\n"), 0600))
+				basePath := filepath.Join(root, "base.yaml")
+				base := fmt.Sprintf("schedule:\n  start: '* * * * *'\n  stop: '0 0 * * *'\n  restart: '0 1 * * *'\ncatchup_window: 1h\noverlap_policy: %s\nqueue: pool\n", policy)
+				require.NoError(t, os.WriteFile(basePath, []byte(base), 0600))
+				opts := []filedag.Option{filedag.WithSkipExamples(true), filedag.WithBaseConfig(basePath), filedag.WithRecursiveDiscovery(recursive)}
+				loadOpts := []spec.LoadOption{spec.WithBaseConfig(basePath), spec.WithoutEval()}
+				repo := testutil.NewFileDAGRepository(dir, opts...)
+				reader := filedag.NewFileEntryReader(dir, repo, recursive, basePath)
+				require.NoError(t, reader.Init(t.Context()))
+				t.Cleanup(reader.Stop)
+				entries := reader.Entries()
+				require.Len(t, entries, 1)
+				full, err := spec.Load(t.Context(), path, loadOpts...)
+				require.NoError(t, err)
+				metadata := entries[0].DAG
+				require.Equal(t, full.ProcGroup(), metadata.ProcGroup())
+				require.Equal(t, "pool", metadata.ProcGroup())
+				require.Equal(t, full.Schedule, metadata.Schedule)
+				require.Equal(t, full.StopSchedule, metadata.StopSchedule)
+				require.Equal(t, full.RestartSchedule, metadata.RestartSchedule)
 
-					for _, guard := range []string{"running", "queued"} {
-						t.Run(guard, func(t *testing.T) {
-							now := time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC)
-							busy := true
-							enqueued := make(map[string]int)
-							newPlanner := func(queues bool) *TickPlanner {
-								planner, _ := newTestTickPlanner(&mockStateStore{state: newMockState(now.Add(-3 * time.Minute))})
-								planner.cfg.QueuesEnabled = queues
-								planner.cfg.IsRunning = func(_ context.Context, dag *ir.DAG) (bool, error) {
-									require.Equal(t, full.ProcGroup(), dag.ProcGroup())
-									return busy && guard == "running", nil
-								}
-								planner.cfg.IsQueued = func(_ context.Context, dag *ir.DAG) (bool, error) {
-									require.Equal(t, full.ProcGroup(), dag.ProcGroup())
-									return busy && guard == "queued", nil
-								}
-								planner.cfg.Enqueue = func(_ context.Context, entry DAGEntry, runID string, _ ir.TriggerType, _ time.Time, _ string) error {
-									require.Equal(t, full.ProcGroup(), entry.DAG.ProcGroup())
-									enqueued[runID]++
-									return nil
-								}
+				for _, guard := range []string{"running", "queued"} {
+					t.Run(guard, func(t *testing.T) {
+						now := time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC)
+						busy := true
+						enqueued := make(map[string]int)
+						newPlanner := func(queues bool) *TickPlanner {
+							planner, _ := newTestTickPlanner(&mockStateStore{state: newMockState(now.Add(-3 * time.Minute))})
+							planner.cfg.QueuesEnabled = queues
+							planner.cfg.IsRunning = func(_ context.Context, dag *ir.DAG) (bool, error) {
+								require.Equal(t, full.ProcGroup(), dag.ProcGroup())
+								return busy && guard == "running", nil
+							}
+							planner.cfg.IsQueued = func(_ context.Context, dag *ir.DAG) (bool, error) {
+								require.Equal(t, full.ProcGroup(), dag.ProcGroup())
+								return busy && guard == "queued", nil
+							}
+							planner.cfg.Enqueue = func(_ context.Context, entry DAGEntry, runID string, _ ir.TriggerType, _ time.Time, _ string) error {
+								require.Equal(t, full.ProcGroup(), entry.DAG.ProcGroup())
+								enqueued[runID]++
+								return nil
+							}
 
-								require.NoError(t, planner.Init(t.Context(), entries))
-								return planner
-							}
-							planner := newPlanner(true)
-							require.Empty(t, planner.Plan(t.Context(), now))
-							busy = false
-							runs := planner.Plan(t.Context(), now.Add(time.Minute))
-							require.Len(t, runs, 1)
-							require.Equal(t, ir.TriggerTypeCatchUp, runs[0].TriggerType)
-							var want time.Time
-							switch policy {
-							case ir.OverlapPolicyAll:
-								want = now.Add(-2 * time.Minute)
-							case ir.OverlapPolicySkip:
-								want = now.Add(-time.Minute)
-							case ir.OverlapPolicyLatest:
-								want = now
-							}
-							require.True(t, want.Equal(runs[0].ScheduledTime))
-							planner.DispatchRun(t.Context(), runs[0])
-							require.Equal(t, 1, enqueued[runs[0].RunID])
-							disabled := newPlanner(false)
-							runs = disabled.Plan(t.Context(), now)
-							require.Len(t, runs, 1)
-							require.Equal(t, ir.TriggerTypeScheduler, runs[0].TriggerType)
-						})
-					}
-				})
-			}
+							require.NoError(t, planner.Init(t.Context(), entries))
+							return planner
+						}
+						planner := newPlanner(true)
+						require.Empty(t, planner.Plan(t.Context(), now))
+						busy = false
+						runs := planner.Plan(t.Context(), now.Add(time.Minute))
+						require.Len(t, runs, 1)
+						require.Equal(t, ir.TriggerTypeCatchUp, runs[0].TriggerType)
+						var want time.Time
+						switch policy {
+						case ir.OverlapPolicyAll:
+							want = now.Add(-2 * time.Minute)
+						case ir.OverlapPolicySkip:
+							want = now.Add(-time.Minute)
+						case ir.OverlapPolicyLatest:
+							want = now
+						}
+						require.True(t, want.Equal(runs[0].ScheduledTime))
+						planner.DispatchRun(t.Context(), runs[0])
+						require.Equal(t, 1, enqueued[runs[0].RunID])
+						disabled := newPlanner(false)
+						runs = disabled.Plan(t.Context(), now)
+						require.Len(t, runs, 1)
+						require.Equal(t, ir.TriggerTypeScheduler, runs[0].TriggerType)
+					})
+				}
+			})
 		}
 	}
 }
@@ -3043,7 +3200,7 @@ func TestBaseRefreshUpdatesPlanner(t *testing.T) {
 			base := filepath.Join(root, "base.yaml")
 			require.NoError(t, os.WriteFile(base, []byte("queue: old\nschedule: '0 * * * *'\n"), 0600))
 			repo := testutil.NewFileDAGRepository(dir, filedag.WithBaseConfig(base), filedag.WithRecursiveDiscovery(recursive))
-			reader := filedag.NewFileEntryReader(dir, repo, recursive, base, "")
+			reader := filedag.NewFileEntryReader(dir, repo, recursive, base)
 			require.NoError(t, reader.Init(t.Context()))
 			t.Cleanup(reader.Stop)
 			planner, _ := newTestTickPlanner(nil)
@@ -3531,6 +3688,10 @@ func (r *periodRecorder) Ended(context.Context, string) ([]schedulerstate.Period
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.periods), schedulerstate.Dismissal{}, nil
+}
+
+func (r *periodRecorder) EndedForDAGs(context.Context) (schedulerstate.EndedPeriods, error) {
+	return r.Ended, nil
 }
 
 func (r *periodRecorder) Dismiss(context.Context, string, schedulerstate.Dismissal) error {

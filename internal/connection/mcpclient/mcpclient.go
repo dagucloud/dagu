@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package mcpclient sets up Dagu's MCP clients that use a connection. Each
@@ -30,9 +30,9 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/oauth2"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
 )
 
 const (
@@ -167,6 +167,11 @@ func (b *Bearer) keep(token string, expiresIn time.Duration) {
 func (b *Bearer) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !b.conn.BindsURL(req.URL) {
 		return nil, fmt.Errorf("refused to send connection %q's token to %s://%s, which is not HTTPS on a bound host", b.conn.Name, req.URL.Scheme, req.URL.Host)
+	}
+	// A Host that differs from the URL's would route the token to another
+	// virtual host behind the bound address.
+	if req.Host != "" && !strings.EqualFold(req.Host, req.URL.Host) {
+		return nil, fmt.Errorf("refused to send connection %q's token with Host %q, which differs from the URL's host %s", b.conn.Name, req.Host, req.URL.Host)
 	}
 	token, err := b.Token(req.Context())
 	if err != nil {
@@ -332,9 +337,37 @@ func NewClient(answer Answer) *sdk.Client {
 	if answer == nil {
 		answer = decline
 	}
-	return sdk.NewClient(&sdk.Implementation{Name: "dagu", Version: config.Version}, &sdk.ClientOptions{
+	client := sdk.NewClient(&sdk.Implementation{Name: "dagu", Version: config.Version}, &sdk.ClientOptions{
 		ElicitationHandler: answer,
 	})
+	client.AddReceivingMiddleware(requireFormParams)
+	return client
+}
+
+// NewGatewayClient returns a client of the MCP gateway. It declines each
+// confirmation request at once, calling asked, and returns a result that
+// asks for input as the server sent it, never sending the call again.
+func NewGatewayClient(asked func()) *sdk.Client {
+	client := sdk.NewClient(&sdk.Implementation{Name: "dagu", Version: config.Version}, &sdk.ClientOptions{
+		ElicitationHandler: func(context.Context, *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+			asked()
+			return &sdk.ElicitResult{Action: "decline"}, nil
+		},
+		MultiRoundTrip: &sdk.MultiRoundTripOptions{Disabled: true},
+	})
+	client.AddReceivingMiddleware(requireFormParams)
+	return client
+}
+
+// requireFormParams refuses a confirmation request without params, which
+// go-sdk accepts and then reads through a nil pointer.
+func requireFormParams(next sdk.MethodHandler) sdk.MethodHandler {
+	return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+		if r, ok := req.(*sdk.ElicitRequest); ok && r.Params == nil {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "missing params"}
+		}
+		return next(ctx, method, req)
+	}
 }
 
 // decline is the Answer that declines a confirmation request.

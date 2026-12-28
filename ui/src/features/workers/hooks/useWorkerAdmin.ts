@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
@@ -604,8 +604,7 @@ export function describeWorkerError(
   const reason = failure?.reason;
   const known = reason
     ? (ownAdvice(advice.reasons, reason) ??
-      (advice.remoteNode ? ownAdvice(REMOTE_REASONS, reason) : undefined) ??
-      ownAdvice(ACCESS_REASONS, reason))
+      sharedAdvice(reason, advice.remoteNode))
     : undefined;
   const detail =
     reason && (!known || reason === WorkerAccessReason.coordinator_refused)
@@ -635,6 +634,32 @@ export function describeWorkerError(
     };
   }
   return { ...statusAdvice(failure?.status, advice.notFound, ts), detail };
+}
+
+/**
+ * The cause and the change for a reason the API names outside a failed
+ * request, as the workers list does, or undefined for a reason the page does
+ * not know. `remoteNode` says whether a remote node made the coordinator
+ * call.
+ */
+export function describeWorkerReason(
+  reason: string,
+  remoteNode: boolean,
+  ts: Translate
+): WorkerErrorAdvice | undefined {
+  return sharedAdvice(reason, remoteNode)?.(ts);
+}
+
+// The advice every worker access call shares for a reason, in the words of
+// the selected node when it made the call.
+function sharedAdvice(
+  reason: string,
+  remoteNode: boolean | undefined
+): Advise | undefined {
+  return (
+    (remoteNode ? ownAdvice(REMOTE_REASONS, reason) : undefined) ??
+    ownAdvice(ACCESS_REASONS, reason)
+  );
 }
 
 function statusAdvice(

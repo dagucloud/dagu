@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store_test
@@ -14,10 +14,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/incident"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/incident"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
 )
 
 // newMemoryIncidentStore returns an incident store and the collection that
@@ -33,9 +33,9 @@ func newMemoryIncidentStore(t *testing.T) (*store.IncidentStore, persis.Collecti
 	return s, providers
 }
 
-// Two projects' stores share the server's providers and keep their own
+// Two namespaces' stores share the server's providers and keep their own
 // policies and incident states.
-func TestIncidentStoreSharesProvidersAcrossProjects(t *testing.T) {
+func TestIncidentStoreSharesProvidersAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	providers, err := store.NewIncidentProviderStore(
@@ -43,12 +43,12 @@ func TestIncidentStoreSharesProvidersAcrossProjects(t *testing.T) {
 		newTestEncryptor(t),
 	)
 	require.NoError(t, err)
-	newProjectStore := func() *store.IncidentStore {
+	newNamespaceStore := func() *store.IncidentStore {
 		s, err := store.NewIncidentStore(testutil.NewMemoryBackend().Collection(persis.CollectionIncidents), providers)
 		require.NoError(t, err)
 		return s
 	}
-	weather, billing := newProjectStore(), newProjectStore()
+	weather, billing := newNamespaceStore(), newNamespaceStore()
 
 	provider, err := incident.NormalizeProvider(&incident.Provider{
 		Name: "PagerDuty", Type: incident.ProviderPagerDuty, Enabled: true,
@@ -200,4 +200,28 @@ func TestIncidentStoreNotFoundErrors(t *testing.T) {
 	assert.ErrorIs(t, s.DeleteProvider(ctx, "missing"), incident.ErrProviderNotFound)
 	assert.ErrorIs(t, s.DeletePolicySet(ctx, incident.PolicyScopeGlobal, "", ""), incident.ErrPolicySetNotFound)
 	assert.ErrorIs(t, s.DeleteState(ctx, "missing", "missing"), os.ErrNotExist)
+}
+
+// A policy set list leaves out a record it cannot read, and fails on it
+// under strict reads.
+func TestIncidentStoreStrictReads(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, id := range []string{"policies/global", "policies/dags/etl"} {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			backend := testutil.NewMemoryBackend()
+			providers, err := store.NewIncidentProviderStore(backend.Collection(persis.CollectionIncidentProviders), newTestEncryptor(t))
+			require.NoError(t, err)
+			policies := backend.Collection(persis.CollectionIncidents)
+			s, err := store.NewIncidentStore(policies, providers)
+			require.NoError(t, err)
+			require.NoError(t, policies.Put(ctx, &persis.Record{ID: id, Data: []byte("{not json")}))
+
+			_, err = s.ListPolicySets(ctx)
+			require.NoError(t, err)
+			_, err = s.ListPolicySets(persis.WithStrictReads(ctx))
+			assert.Error(t, err)
+		})
+	}
 }

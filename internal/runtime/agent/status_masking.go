@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agent
@@ -6,31 +6,88 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 func (a *Agent) maskStatusSecrets(status *ir.DAGRunStatus) {
-	if a.secretMasker == nil {
+	masker := a.statusSecretMasker()
+	if masker == nil {
 		return
 	}
 
 	for _, node := range status.Nodes {
-		maskNodeSecrets(a.secretMasker, node)
+		maskNodeSecrets(masker, node)
 	}
-	maskNodeSecrets(a.secretMasker, status.OnInit)
-	maskNodeSecrets(a.secretMasker, status.OnExit)
-	maskNodeSecrets(a.secretMasker, status.OnSuccess)
-	maskNodeSecrets(a.secretMasker, status.OnFailure)
-	maskNodeSecrets(a.secretMasker, status.OnAbort)
-	maskNodeSecrets(a.secretMasker, status.OnWait)
-	status.Error = a.secretMasker.MaskString(status.Error)
+	maskNodeSecrets(masker, status.OnInit)
+	maskNodeSecrets(masker, status.OnExit)
+	maskNodeSecrets(masker, status.OnSuccess)
+	maskNodeSecrets(masker, status.OnFailure)
+	maskNodeSecrets(masker, status.OnAbort)
+	maskNodeSecrets(masker, status.OnWait)
+	status.Error = masker.MaskString(status.Error)
+}
+
+// statusSecretMasker returns the masker of the status. It also covers each
+// registry secret value that a step fetched when it started (Spec 103).
+func (a *Agent) statusSecretMasker() *masking.Masker {
+	a.secretMaskerMu.Lock()
+	defer a.secretMaskerMu.Unlock()
+	if fetched := a.runSecrets.Pairs(); len(fetched) != a.maskedFetched {
+		a.secretMasker = newStatusSecretMasker(append(slices.Clone(a.statusSecrets), fetched...))
+		a.maskedFetched = len(fetched)
+	}
+	return a.secretMasker
+}
+
+// maskSecrets returns text with each secret of the status masked.
+func (a *Agent) maskSecrets(text string) string {
+	if masker := a.statusSecretMasker(); masker != nil {
+		return masker.MaskString(text)
+	}
+	return text
+}
+
+// maskRunError returns err with each secret of the status masked in its
+// text. The result unwraps to err, so errors.Is and errors.As still match.
+func (a *Agent) maskRunError(err error) error {
+	if err == nil {
+		return nil
+	}
+	text := err.Error()
+	masked := a.maskSecrets(text)
+	if masked == text {
+		return err
+	}
+	return &maskedError{err: err, text: masked}
+}
+
+// maskedError is an error whose text holds each secret only masked.
+type maskedError struct {
+	err  error
+	text string
+}
+
+func (e *maskedError) Error() string { return e.text }
+
+func (e *maskedError) Unwrap() error { return e.err }
+
+// inheritedSecrets returns, as NAME=value, the secrets a child run inherits
+// from the scope of its parent run.
+func inheritedSecrets(entries []cmnvalue.EnvEntry) []string {
+	var secrets []string
+	for _, entry := range entries {
+		if entry.Source == cmnvalue.EnvSourceSecret {
+			secrets = append(secrets, entry.Key+"="+entry.Value)
+		}
+	}
+	return secrets
 }
 
 // newStatusSecretMasker returns a masker for run status. Stored outputs are
@@ -72,9 +129,16 @@ func maskNodeSecrets(masker *masking.Masker, node *ir.Node) {
 	if node == nil {
 		return
 	}
-	node.Step = maskStepSecrets(masker, node.Step)
+	node.Step = ir.MaskStep(node.Step, masker.MaskString)
 	node.Error = masker.MaskString(node.Error)
 	node.StatusDetails = maskNodeStatusDetails(masker, node.StatusDetails)
+	node.SubRuns = maskSubRuns(masker, node.SubRuns)
+	node.SubRunsRepeated = maskSubRuns(masker, node.SubRunsRepeated)
+	if replaced := node.ReplacedSubRuns; replaced != nil {
+		node.ReplacedSubRuns = &ir.ReplacedSubRuns{
+			Iteration: replaced.Iteration, SubRuns: maskSubRuns(masker, replaced.SubRuns),
+		}
+	}
 	// A node is masked on every status write, and text masked earlier no
 	// longer changes, so the record starts from the earlier one.
 	masked := node.MaskedOutputs.Clone()
@@ -98,6 +162,7 @@ func maskNodeSecrets(masker *masking.Masker, node *ir.Node) {
 	node.StepOutputsValue = stepOutputsValue
 	node.MaskedOutputs = maskedRecord(masked)
 	node.AgentSession = ir.MaskAgentSession(node.AgentSession, masker.MaskString)
+	node.Sandbox = ir.MaskNodeSandbox(node.Sandbox, masker.MaskString)
 }
 
 // maskStepOutputs masks the outputs a step published. Human-task outputs are
@@ -127,6 +192,17 @@ func maskNodeStatusDetails(masker *masking.Masker, details []ir.NodeStatusDetail
 	masked := append([]ir.NodeStatusDetail(nil), details...)
 	for i := range masked {
 		masked[i].Label = masker.MaskString(masked[i].Label)
+	}
+	return masked
+}
+
+// maskSubRuns masks what a step passed to its child runs. The status only shows
+// these values. A retry takes them from the step or from the child's own status.
+func maskSubRuns(masker *masking.Masker, runs []ir.SubDAGRun) []ir.SubDAGRun {
+	masked := slices.Clone(runs)
+	for i := range masked {
+		masked[i].Params = masker.MaskString(masked[i].Params)
+		masked[i].ParallelItem = masker.MaskString(masked[i].ParallelItem)
 	}
 	return masked
 }
@@ -220,94 +296,10 @@ func sameJSON(a, b json.RawMessage) bool {
 	return okLeft && okRight && reflect.DeepEqual(left, right)
 }
 
-func maskStepSecrets(masker *masking.Masker, step ir.Step) ir.Step {
-	step.Command = masker.MaskString(step.Command)
-	step.CmdWithArgs = masker.MaskString(step.CmdWithArgs)
-	step.CmdArgsSys = masker.MaskString(step.CmdArgsSys)
-	step.ShellCmdArgs = masker.MaskString(step.ShellCmdArgs)
-	step.Script = masker.MaskString(step.Script)
-	step.Args = maskStrings(masker, step.Args)
-	step.Env = maskStrings(masker, step.Env)
-	if step.HumanTask != nil {
-		humanTask := *step.HumanTask
-		humanTask.Prompt = masker.MaskString(humanTask.Prompt)
-		humanTask.Artifacts = maskStrings(masker, humanTask.Artifacts)
-		step.HumanTask = &humanTask
-	}
-
-	if len(step.Commands) > 0 {
-		commands := append([]ir.CommandEntry(nil), step.Commands...)
-		for i := range commands {
-			commands[i].Command = masker.MaskString(commands[i].Command)
-			commands[i].Args = maskStrings(masker, commands[i].Args)
-			commands[i].CmdWithArgs = masker.MaskString(commands[i].CmdWithArgs)
-		}
-		step.Commands = commands
-	}
-
-	if len(step.ExecutorConfig.Config) > 0 {
-		step.ExecutorConfig.Config = maskAnyStringMap(masker, step.ExecutorConfig.Config)
-	}
-
-	if len(step.ExecutorConfig.Metadata) > 0 {
-		step.ExecutorConfig.Metadata = maskAnyStringMap(masker, step.ExecutorConfig.Metadata)
-	}
-
-	return step
-}
-
-func maskStrings(masker *masking.Masker, values []string) []string {
-	if len(values) == 0 {
-		return values
-	}
-	masked := append([]string(nil), values...)
-	for i := range masked {
-		masked[i] = masker.MaskString(masked[i])
-	}
-	return masked
-}
-
 func maskStringPointer(masker *masking.Masker, value *string) *string {
 	if value == nil {
 		return nil
 	}
 	masked := masker.MaskString(*value)
 	return &masked
-}
-
-func maskAnyStringValues(masker *masking.Masker, value any) any {
-	switch typed := value.(type) {
-	case string:
-		return masker.MaskString(typed)
-	case []string:
-		return maskStrings(masker, typed)
-	case []any:
-		masked := append([]any(nil), typed...)
-		for i := range masked {
-			masked[i] = maskAnyStringValues(masker, masked[i])
-		}
-		return masked
-	case map[string]string:
-		masked := maps.Clone(typed)
-		for key, val := range masked {
-			masked[key] = masker.MaskString(val)
-		}
-		return masked
-	case map[string]any:
-		masked := maps.Clone(typed)
-		for key, val := range masked {
-			masked[key] = maskAnyStringValues(masker, val)
-		}
-		return masked
-	default:
-		return value
-	}
-}
-
-func maskAnyStringMap(masker *masking.Masker, values map[string]any) map[string]any {
-	masked := maps.Clone(values)
-	for key, val := range masked {
-		masked[key] = maskAnyStringValues(masker, val)
-	}
-	return masked
 }

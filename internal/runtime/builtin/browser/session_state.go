@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package browser
@@ -14,9 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v3/internal/cmn/yamlutil"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 	"github.com/goccy/go-yaml"
 )
 
@@ -167,7 +168,7 @@ func (v *SessionVariable) UnmarshalJSON(data []byte) error {
 //	 "variables": {"password": {"env": "PORTAL_PASSWORD"}}}
 func ParseSessionInput(data []byte) (json.RawMessage, map[string]SessionVariable, error) {
 	var input map[string]any
-	if err := yaml.Unmarshal(data, &input); err != nil {
+	if err := yaml.Unmarshal(yamlutil.TrimByteOrderMark(data), &input); err != nil {
 		return nil, nil, &SessionError{Code: CodeInvalidInput, Message: fmt.Sprintf("read the operation: %v", err)}
 	}
 	if len(input) == 0 {

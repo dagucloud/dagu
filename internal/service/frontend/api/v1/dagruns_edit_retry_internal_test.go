@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -13,19 +13,19 @@ import (
 	"testing"
 	"time"
 
-	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persiststore "github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	runtestutil "github.com/dagucloud/dagu/v2/internal/testutil"
+	openapiv1 "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persiststore "github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
+	profilepkg "github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	runtestutil "github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -558,6 +558,24 @@ steps:
 
 	require.False(t, dag.WorkingDirExplicit)
 	require.Empty(t, dag.WorkingDir)
+}
+
+// An inline spec loads without the base config, which can hold the container
+// that a docker step runs in.
+func TestLoadInlineDAGWithDockerStepWithoutTarget(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []*string{nil, ptrOf("inline_docker_test")} {
+		_, cleanup, err := (&API{}).loadInlineDAG(t.Context(), `
+name: inline_docker_test
+steps:
+  - action: docker.run
+    with:
+      command: echo hi
+`, name, "inline-docker-run")
+		require.NoError(t, err)
+		cleanup()
+	}
 }
 
 func TestRescheduleDAGRunPreservesSnapshotWorkingDir(t *testing.T) {

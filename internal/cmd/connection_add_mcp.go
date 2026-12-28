@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
+	api "github.com/dagucloud/dagu/v3/api/v1"
 )
 
 var (
@@ -46,15 +46,14 @@ mcp.call then calls the server with 'connection: <name>' and no server.`,
   dagu connection add mcp tracker --url https://mcp.example.com/mcp --app tracker-client --no-browser`,
 		Args: cobra.MaximumNArgs(1),
 	}, []commandLineFlag{
-		connectionURLFlag, connectionAppFlag, connectionClientFlag, connectionScopesFlag, connectionNoBrowserFlag, connectionWorkspaceFlag,
+		connectionURLFlag, connectionAppFlag, connectionClientFlag, connectionScopesFlag, connectionNoBrowserFlag,
 	}, func(ctx *Context, c *connectionCLI, args []string) error {
 		req := mcpAddRequest{}
 		if len(args) > 0 {
 			req.name = args[0]
 		}
 		for name, dst := range map[string]*string{
-			connectionURLFlag.name: &req.url, connectionAppFlag.name: &req.appRef, connectionScopesFlag.name: &req.scopes,
-			connectionClientFlag.name: &req.client,
+			connectionURLFlag.name: &req.url, connectionAppFlag.name: &req.appRef, connectionClientFlag.name: &req.client,
 		} {
 			v, err := ctx.StringParam(name)
 			if err != nil {
@@ -63,6 +62,9 @@ mcp.call then calls the server with 'connection: <name>' and no server.`,
 			*dst = strings.TrimSpace(v)
 		}
 		var err error
+		if req.scopes, err = scopesOf(ctx.Command); err != nil {
+			return err
+		}
 		if req.noBrowser, err = ctx.Command.Flags().GetBool(connectionNoBrowserFlag.name); err != nil {
 			return err
 		}
@@ -75,7 +77,7 @@ type mcpAddRequest struct {
 	name      string
 	url       string
 	appRef    string
-	scopes    string
+	scopes    []string
 	client    string
 	noBrowser bool
 }
@@ -104,11 +106,10 @@ func (c *connectionCLI) addMCP(ctx context.Context, req mcpAddRequest) error {
 		}
 		body.App = &app.Id
 	}
-	if req.scopes != "" {
-		scopes := splitList(req.scopes)
-		body.Scopes = &scopes
+	if len(req.scopes) > 0 {
+		body.Scopes = &req.scopes
 	}
-	conn, err := c.client.createConnection(ctx, c.workspace, body)
+	conn, err := c.client.createConnection(ctx, c.owner, body)
 	if err != nil {
 		return err
 	}
@@ -128,17 +129,5 @@ func (c *connectionCLI) completeMCPRequest(ctx context.Context, req *mcpAddReque
 	if !c.term.interactive {
 		return fmt.Errorf("pass a connection name and --%s, or run the command on a terminal to be asked for them", connectionURLFlag.name)
 	}
-	for _, q := range []struct {
-		dst      *string
-		question string
-	}{{&req.name, "Connection name"}, {&req.url, "MCP server URL"}} {
-		for *q.dst == "" {
-			v, err := c.term.ask(ctx, q.question, "")
-			if err != nil {
-				return err
-			}
-			*q.dst = strings.TrimSpace(v)
-		}
-	}
-	return nil
+	return c.askMissing(ctx, []missingAnswer{{&req.name, "Connection name"}, {&req.url, "MCP server URL"}})
 }

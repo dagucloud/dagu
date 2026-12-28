@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package healthcheck
@@ -6,9 +6,11 @@ package healthcheck
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,9 +20,16 @@ import (
 func TestMigrationGate(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
+	unavailable := errors.New("unavailable")
 	gate, err := StartMigrationGate(ctx,
-		[]GateEndpoint{{Addr: "127.0.0.1:0", HealthPath: "/api/v1/health"}},
-		func() any { return map[string]any{"phase": "moving", "moved": 3} })
+		[]GateEndpoint{
+			{Addr: "127.0.0.1:0", HealthPath: "/api/v1/health"},
+			// An endpoint may open its own listener, as the local socket does.
+			{Listen: func() (net.Listener, error) { return net.Listen("unix", filepath.Join(t.TempDir(), "s.sock")) }, HealthPath: "/api/v1/health"},
+			{Listen: func() (net.Listener, error) { return nil, unavailable }, Optional: true},
+		},
+		func() any { return map[string]any{"phase": "moving", "moved": 3} },
+		WithInstance("instance-1", "profile-1"), WithAdmission())
 	require.NoError(t, err)
 	stopped := false
 	t.Cleanup(func() {
@@ -30,18 +39,39 @@ func TestMigrationGate(t *testing.T) {
 	})
 	base := "http://" + gate.listeners[0].Addr().String()
 
+	t.Run("OptionalEndpointFails", func(t *testing.T) {
+		addr, err := gate.Listening(2)
+		assert.Nil(t, addr)
+		assert.ErrorIs(t, err, unavailable)
+	})
+
+	// Health tells the progress on every endpoint, and the process and its
+	// admission only on the Unix socket, since TCP may face a network.
 	t.Run("HealthReportsProgress", func(t *testing.T) {
-		resp, err := http.Get(base + "/api/v1/health")
-		require.NoError(t, err)
-		defer func() { _ = resp.Body.Close() }()
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-		var body struct {
-			Status    string         `json:"status"`
-			Migration map[string]any `json:"migration"`
+		progress := map[string]any{"phase": "moving", "moved": float64(3)}
+		for i, want := range []map[string]any{
+			{"status": "migrating", "migration": progress},
+			{
+				"status": "migrating", "migration": progress,
+				"instanceId": "instance-1", "profileId": "profile-1",
+				"admission": "closed", "admissionReason": gateRefusal,
+			},
+		} {
+			addr, err := gate.Listening(i)
+			require.NoError(t, err)
+			client := &http.Client{Transport: &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					return (&net.Dialer{}).DialContext(ctx, addr.Network(), addr.String())
+				},
+			}}
+			resp, err := client.Get("http://gate/api/v1/health")
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			var body map[string]any
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+			_ = resp.Body.Close()
+			assert.Equal(t, want, body, addr.Network())
 		}
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-		assert.Equal(t, "migrating", body.Status)
-		assert.Equal(t, map[string]any{"phase": "moving", "moved": float64(3)}, body.Migration)
 	})
 
 	t.Run("OtherRequestsUnavailable", func(t *testing.T) {

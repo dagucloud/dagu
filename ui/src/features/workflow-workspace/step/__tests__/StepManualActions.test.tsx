@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -35,7 +35,7 @@ import {
   StatusLabel,
   type components,
 } from '@/api/v1/schema';
-import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
+import { useCanExecute } from '@/contexts/AuthContext';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import type { RunOverlay } from '@/features/visual-editor/contracts';
@@ -104,7 +104,7 @@ vi.mock('@/hooks/api', () => ({
 }));
 vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  useCanExecuteForWorkspace: vi.fn(),
+  useCanExecute: vi.fn(),
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ apiURL: '/api/v1', permissions: { runDags: true } }),
@@ -153,7 +153,6 @@ function waitingRun(): Details {
     dagRunId: 'run-1',
     rootDAGRunName: 'example',
     rootDAGRunId: 'run-1',
-    workspace: 'production',
     status: Status.Waiting,
     statusLabel: StatusLabel.waiting,
     startedAt: '',
@@ -267,7 +266,13 @@ function runValue(d: Details): WorkspaceRunValue {
     overlay: {} as RunOverlay,
     nodeByStep: nodesByStep(d),
     handlers: [],
-    waiting: { approvals: 2, humanTasks: 1, agent: 1, firstWaitingStep: null },
+    waiting: {
+      approvals: 2,
+      humanTasks: 1,
+      chats: 0,
+      agent: 1,
+      firstWaitingStep: null,
+    },
     failedStep: null,
     select: vi.fn(),
     applyNodeStatus: vi.fn(),
@@ -294,7 +299,6 @@ function renderFacts(target: StepRunTarget, d: Details = waitingRun()) {
             value={{
               fileName: 'example.yaml',
               dagData: { dag: { name: 'example' } } as DAGPageData,
-              workspaceName: 'production',
               remoteNode: 'edge',
               run: runValue(d),
               refresh,
@@ -339,12 +343,11 @@ beforeEach(() => {
   api.post.mockReset().mockResolvedValue({ error: undefined });
   api.messages = [];
   refresh.mockReset().mockResolvedValue(undefined);
-  vi.mocked(useCanExecuteForWorkspace).mockReturnValue(true);
+  vi.mocked(useCanExecute).mockReturnValue(true);
   perms.value = {
     canWrite: true,
     canRunDags: true,
     canExecute: true,
-    canExecuteForWorkspace: true,
     isAdmin: false,
     canManageProfiles: false,
     canManageWebhooks: false,
@@ -378,7 +381,7 @@ describe('StepManualActions', () => {
         {
           params: {
             path: { name: 'example', dagRunId: 'run-1', stepName: 'gate-a' },
-            query: { remoteNode: 'edge' },
+            query: { remoteNode: 'edge', expectedIteration: 0 },
           },
           body: { inputs: undefined },
         }
@@ -425,7 +428,7 @@ describe('StepManualActions', () => {
         {
           params: {
             path: { name: 'example', dagRunId: 'run-1', stepName: 'gate-d' },
-            query: { remoteNode: 'edge' },
+            query: { remoteNode: 'edge', expectedIteration: 0 },
           },
           body: { inputs: { FEEDBACK: 'looks good' } },
         }
@@ -463,7 +466,7 @@ describe('StepManualActions', () => {
         {
           params: {
             path: { name: 'example', dagRunId: 'run-1', stepId: 'review' },
-            query: { remoteNode: 'edge' },
+            query: { remoteNode: 'edge', expectedIteration: 0 },
           },
           body: {},
         }
@@ -473,12 +476,11 @@ describe('StepManualActions', () => {
   });
 
   // parity:human-task-card
-  it('keeps the human task disabled without workspace execute permission', () => {
-    vi.mocked(useCanExecuteForWorkspace).mockReturnValue(false);
+  it('keeps the human task disabled without execute permission', () => {
+    vi.mocked(useCanExecute).mockReturnValue(false);
     renderFacts({ step: 'review' });
 
     const card = screen.getByTestId('ww-step-manual-actions');
-    expect(useCanExecuteForWorkspace).toHaveBeenCalledWith('production');
     expect(
       within(card).getByRole('button', { name: 'Complete task' })
     ).toBeDisabled();
@@ -594,7 +596,7 @@ describe('StepManualActions', () => {
               stepName: 'send',
               subDAGRunId: 'sub-n',
             },
-            query: { remoteNode: 'edge' },
+            query: { remoteNode: 'edge', expectedIteration: 0 },
           },
           body: { inputs: undefined },
         }
@@ -624,7 +626,7 @@ describe('StepManualActions', () => {
               subDAGRunId: 'sub-1',
               stepName: 'gate-c',
             },
-            query: { remoteNode: 'edge' },
+            query: { remoteNode: 'edge', expectedIteration: 0 },
           },
           body: { reason: undefined },
         }
@@ -667,7 +669,7 @@ describe('StepManualActions', () => {
               stepName: 'gate-c',
               subDAGRunId: 'sub-1',
             },
-            query: { remoteNode: 'edge' },
+            query: { remoteNode: 'edge', expectedIteration: 0 },
           },
           body: { inputs: undefined },
         }

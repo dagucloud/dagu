@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagtest_test
@@ -8,13 +8,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/dagtest"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/dagtest"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin"
 )
 
 // replacing is a mock with one result, which replaces any action.
@@ -334,8 +334,8 @@ func TestCheckFailClosed(t *testing.T) {
 			},
 			want: []string{
 				"secret API_TOKEN: Secret \"API_TOKEN\" needs a test value because a step runs for real.",
-				"secret ssh/deploy-key: SSH credential \"ssh/deploy-key\" needs a test value because a step runs for real.",
-				"secret ssh/password: SSH credential \"ssh/password\" needs a test value because a step runs for real.",
+				"secret ssh/deploy-key: Credential \"ssh/deploy-key\" needs a test value because a step runs for real.",
+				"secret ssh/password: Credential \"ssh/password\" needs a test value because a step runs for real.",
 			},
 		},
 		{

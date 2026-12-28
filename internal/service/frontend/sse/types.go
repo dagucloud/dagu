@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sse
@@ -60,12 +60,15 @@ type TopicType string
 //     to list the DAG's backfill runs too
 //   - TopicTypeDAGRunLogs: "dagName/dagRunId"
 //   - TopicTypeStepLog: "dagName/dagRunId/stepName"
+//   - TopicTypeStepErrorLog: "dagName/dagRunId/stepName"
 //   - TopicTypeDAGRuns: URL query string (e.g., "limit=50&offset=0")
 //   - TopicTypeDAGRunActivity: URL query string (e.g., "hours=24")
 //   - TopicTypeQueueItems: "queueName"
 //   - TopicTypeQueues: URL query string
 //   - TopicTypeDAGsList: URL query string (e.g., "page=1&perPage=100&name=mydag")
 //   - TopicTypeDAGRunChanges: "all", its only identifier
+//   - TopicTypeDAGRunNotices: "all" for the runs of the stream's namespace,
+//     or "allnamespaces" for those of every namespace the subscriber can see
 //   - TopicTypeServiceDAGs: URL query string (e.g., "workspace=ops")
 //   - TopicTypeWikiPage: Wiki page path (e.g., "runbooks/deployment")
 //   - TopicTypeWikiTree: URL query string (e.g., "page=1&perPage=200")
@@ -77,8 +80,11 @@ const (
 	TopicTypeDAG        TopicType = "dag"
 	TopicTypeDAGHistory TopicType = "daghistory"
 	TopicTypeDAGRunLogs TopicType = "dagrunlogs"
-	TopicTypeStepLog    TopicType = "steplog"
-	TopicTypeDAGRuns    TopicType = "dagruns"
+	// TopicTypeStepLog streams the stdout of a step.
+	TopicTypeStepLog TopicType = "steplog"
+	// TopicTypeStepErrorLog streams the stderr of a step.
+	TopicTypeStepErrorLog TopicType = "steperrorlog"
+	TopicTypeDAGRuns      TopicType = "dagruns"
 	// TopicTypeDAGRunActivity streams the aggregated activity of a window
 	// that ends now.
 	TopicTypeDAGRunActivity TopicType = "dagrunactivity"
@@ -88,6 +94,9 @@ const (
 	// TopicTypeDAGRunChanges streams the DAG files whose root runs changed
 	// lately, so that a DAG list reads the activity of those DAGs again.
 	TopicTypeDAGRunChanges TopicType = "dagrunchanges"
+	// TopicTypeDAGRunNotices streams the latest changes of root runs that the
+	// run events tell of, for clients that notify the user.
+	TopicTypeDAGRunNotices TopicType = "dagrunnotices"
 	// TopicTypeServiceDAGs streams the DAGs that set a restart policy, with a
 	// compact state that stays the same while a service DAG keeps running.
 	TopicTypeServiceDAGs TopicType = "servicedags"

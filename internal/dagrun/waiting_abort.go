@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagrun
@@ -6,7 +6,7 @@ package dagrun
 import (
 	"errors"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 var (
@@ -18,11 +18,11 @@ var (
 	ErrWaitingAbortStateChanged = errors.New("dag-run state changed before the stop was recorded")
 )
 
-// AbortWaiting ends a waiting checkpoint at finishedAt. Waiting steps and the
-// run become aborted; every other step keeps its status.
+// AbortWaiting ends a waiting checkpoint at finishedAt. Waiting steps, those on
+// hold, and the run become aborted; every other step keeps its status.
 func AbortWaiting(status *ir.DAGRunStatus, finishedAt string) {
 	for _, node := range status.Nodes {
-		if node == nil || node.Status != ir.NodeWaiting {
+		if node == nil || !node.Status.IsWaiting() {
 			continue
 		}
 		node.Status = ir.NodeAborted

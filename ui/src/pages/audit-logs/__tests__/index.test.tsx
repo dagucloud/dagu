@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -52,7 +52,6 @@ function makeConfig(): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local',
-    initialWorkspaces: [],
     authMode: 'none',
     setupRequired: false,
     oidcEnabled: false,
@@ -201,6 +200,29 @@ describe('AuditLogsPage', () => {
     ).toBeInTheDocument();
   });
 
+  it('names the namespace of an action in a namespace', async () => {
+    stubAuditResponse({
+      ...auditEntry,
+      workspace: 'platform-team',
+      namespaceId: 'f3a1c2d4-0000-4000-8000-000000000001',
+      namespace: 'payments',
+    } as typeof auditEntry);
+    renderPage();
+
+    const row = (
+      await screen.findByText('notification_route_set_update')
+    ).closest('tr') as HTMLElement;
+    expect(within(row).getByText('payments')).toBeInTheDocument();
+    expect(within(row).queryByText('platform-team')).not.toBeInTheDocument();
+
+    fireEvent.click(row);
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Audit entry',
+    });
+    const label = within(dialog).getByText('Namespace');
+    expect(label.nextElementSibling).toHaveTextContent('payments');
+  });
+
   it('shows and copies the complete raw audit entry', async () => {
     renderPage();
 
@@ -330,14 +352,14 @@ describe('AuditLogsPage', () => {
     ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
-    const workspaceInput = screen.getByPlaceholderText('Workspace');
-    fireEvent.change(workspaceInput, { target: { value: 'platform-team' } });
+    const credentialInput = screen.getByPlaceholderText('Credential ID');
+    fireEvent.change(credentialInput, { target: { value: 'credential-001' } });
 
     expect(
       screen.getByRole('button', { name: 'Filters (1)' })
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Clear all filters' }));
-    expect(workspaceInput).toHaveValue('');
+    expect(credentialInput).toHaveValue('');
   });
 
   it('shows malformed detail payloads verbatim', async () => {

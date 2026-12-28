@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec100_service_run_history_test
@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 	"github.com/stretchr/testify/require"
 )
 
@@ -121,8 +121,9 @@ func (p *project) startScheduler() *harness.Process {
 	return proc
 }
 
-// startServer starts `dagu server` on the DAGs of the project and waits for
-// its health route.
+// startServer starts `dagu server` on the DAGs of the project and waits
+// until its health route reports healthy. On a fresh home the server first
+// migrates state behind a gate whose health answers "migrating".
 func (p *project) startServer() {
 	p.t.Helper()
 	port := harness.FreePort(p.t)
@@ -144,8 +145,9 @@ func (p *project) startServer() {
 		require.NoError(p.t, err)
 		resp, err := client.Do(req)
 		if err == nil {
+			body, readErr := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
+			if readErr == nil && resp.StatusCode == http.StatusOK && strings.Contains(string(body), `"status":"healthy"`) {
 				return
 			}
 		}
@@ -207,9 +209,9 @@ func (p *project) uptimeOf(dag string) (float64, bool) {
 	return 0, false
 }
 
-// logState logs the output of the server and of the schedulers, then the runs
-// and the samples of a DAG, so that a poll that times out shows why. The
-// output comes first: the reads fail the test when the server is gone.
+// logState logs the output of the server and of the schedulers, then the runs,
+// the samples, and the activity of a DAG, so that a poll that times out shows
+// why. The output comes first: the reads fail the test when the server is gone.
 func (p *project) logState(dag string) {
 	p.t.Helper()
 	if p.server != nil {
@@ -222,6 +224,8 @@ func (p *project) logState(dag string) {
 	p.t.Logf("runs of %s: %s", dag, body)
 	_, body = p.get("/dags/"+dag+"/run-history/samples", url.Values{"points": {"2000"}})
 	p.t.Logf("samples of %s: %s", dag, body)
+	_, body = p.get("/dag-list-activity", url.Values{"window": {"86400"}, "fileName": {dag}})
+	p.t.Logf("activity of %s: %s", dag, body)
 }
 
 // processState tells whether a process exited, and gives its output.

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package inventory_test
@@ -12,8 +12,8 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/stretchr/testify/require"
 
-	cmnschema "github.com/dagucloud/dagu/v2/internal/cmn/schema"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
+	cmnschema "github.com/dagucloud/dagu/v3/internal/cmn/schema"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
 )
 
 // The inventory schema, which the Nodes page's JSON editor validates with,
@@ -43,6 +43,11 @@ func TestSchemaMatchesDecoder(t *testing.T) {
 		"literal passphrase":   `{"name": "fleet", "nodes": [{"name": "web01", "host": "h", "passphrase": "x"}]}`,
 		"node without host":    `{"name": "fleet", "nodes": [{"name": "web01"}]}`,
 		"node name":            `{"name": "fleet", "nodes": [{"name": "-web01", "host": "h"}]}`,
+		"vsock host":           `{"name": "fleet", "nodes": [{"name": "vm01", "host": "vsock/3"}]}`,
+		"vsock port 70000":     `{"name": "fleet", "nodes": [{"name": "vm01", "host": "vsock/3", "port": 70000}]}`,
+		"vsock port max":       `{"name": "fleet", "nodes": [{"name": "vm01", "host": "vsock/3", "port": 4294967294}]}`,
+		"vsock port overflow":  `{"name": "fleet", "nodes": [{"name": "vm01", "host": "vsock/3", "port": 4294967295}]}`,
+		"tcp port 70000":       `{"name": "fleet", "nodes": [{"name": "web01", "host": "h", "port": 70000}]}`,
 		"port -1":              `{"name": "fleet", "nodes": [{"name": "web01", "host": "h", "port": -1}]}`,
 		"port 65536":           `{"name": "fleet", "defaults": {"port": 65536}}`,
 		"user":                 `{"name": "fleet", "defaults": {"user": "-deploy"}}`,

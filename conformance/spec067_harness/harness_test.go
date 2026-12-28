@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package spec067_harness tests the harness executor through the Dagu binary.
@@ -6,9 +6,10 @@ package spec067_harness_test
 
 import (
 	"fmt"
+	"path/filepath"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 	"github.com/stretchr/testify/require"
 )
 
@@ -33,6 +34,40 @@ steps:
 		result := dagu.Run("start", "implicit.yaml")
 		result.ExpectExitCode(0)
 		require.Contains(t, stepStdout(t, result.Stdout(), 0), "ARG:Review this repository.")
+	})
+
+	// Each string of with.args is one argument, as written, after the flags
+	// that Dagu builds from the other keys.
+	t.Run("args pass as written", func(t *testing.T) {
+		t.Parallel()
+		dagu := harness.NewRunner(t)
+		writeFakeHarnessScripts(dagu)
+		dagu.WriteFile("args.yaml", fmt.Sprintf(`harnesses:
+  fake:
+    binary: sh
+    prefix_args: [%q]
+    prompt_position: after_flags
+    option_flags: {model: --llm}
+steps:
+  - id: review
+    action: harness.run
+    with:
+      provider: fake
+      model: small
+      prompt: Review this repository.
+      args: ["--max-turns", "007", "two words"]
+`, dagu.ProjectPath("scripts/fake_ok.sh")))
+		result := dagu.Run("start", "args.yaml")
+		result.ExpectExitCode(0)
+		requireLines(t, stepStdout(t, result.Stdout(), 0),
+			"ARG:--llm",
+			"ARG:small",
+			"ARG:--max-turns",
+			"ARG:007",
+			"ARG:two words",
+			"ARG:Review this repository.",
+			"STDIN:",
+		)
 	})
 
 	t.Run("invocation and fallback", func(t *testing.T) {
@@ -225,6 +260,8 @@ steps:
 		dagu := harness.NewRunner(t)
 		result := dagu.Run("validate", "happy_path.yaml")
 		result.ExpectExitCode(0)
+		// A key that passes to the CLI as a flag still works, deprecated.
+		result.ExpectStderrContains(`Step "arg_mode": with.verbose is deprecated. Pass the option of the CLI in args.`)
 	})
 
 	invalidCases := []struct {
@@ -233,14 +270,14 @@ steps:
 		wantStderr string
 	}{
 		{
-			name:       "with.prompt missing",
+			name:       "both prompt sources missing",
 			file:       "invalid_missing_prompt.yaml",
-			wantStderr: "with.prompt is required",
+			wantStderr: "with.prompt is required when with.prompt_files is not supplied",
 		},
 		{
 			name:       "with.provider names neither a built-in nor a defined custom harness",
 			file:       "invalid_unknown_provider.yaml",
-			wantStderr: `unknown provider "totally-bogus-provider"`,
+			wantStderr: `Step "unknown_provider" with: unknown provider "totally-bogus-provider"`,
 		},
 		{
 			name:       "with.binary is rejected in favor of a named harnesses entry",
@@ -251,6 +288,21 @@ steps:
 			name:       "with.prompt_args is rejected in favor of a named harnesses entry",
 			file:       "invalid_prompt_args_in_with.yaml",
 			wantStderr: "config.prompt_args is not supported",
+		},
+		{
+			name:       "with.mcp_servers is refused for a CLI without an MCP adapter",
+			file:       "invalid_mcp_servers_in_with.yaml",
+			wantStderr: `harness provider "fake_ok" cannot use mcp_servers: Dagu has no MCP adapter for fake_ok`,
+		},
+		{
+			name:       "a key that passes to the CLI as a flag beside with.args",
+			file:       "invalid_flag_key_beside_args.yaml",
+			wantStderr: "field 'with.verbose': beside args, pass each option of the CLI in args",
+		},
+		{
+			name:       "session_config in DAG-level harness defaults",
+			file:       "invalid_dag_session_config.yaml",
+			wantStderr: "declare session_config on each harness.run step with with.session_config",
 		},
 		{
 			name:       "a harnesses: definition missing binary",
@@ -282,6 +334,253 @@ steps:
 			result := dagu.Run("validate", tc.file)
 			result.ExpectNonZeroExitCode()
 			result.ExpectStderrContains(tc.wantStderr)
+		})
+	}
+}
+
+// TestHarnessSkillsValidation covers dagu validate for with.skills. Installing
+// a skill needs the network, so only the load-time checks are covered here.
+func TestHarnessSkillsValidation(t *testing.T) {
+	t.Parallel()
+
+	const skill = `
+        - source: obra/superpowers@22f0b463e7a5e579904dd6211a520321035526f7
+          name: test-driven-development
+`
+	step := func(with string) string {
+		return "working_dir: .\nsteps:\n  - id: implement\n    action: harness.run\n" + with
+	}
+
+	t.Run("supported providers and fallbacks pass validate", func(t *testing.T) {
+		t.Parallel()
+		dagu := harness.NewRunner(t)
+		dagu.WriteFile("skills.yaml", step(`    with:
+      provider: claude
+      fallback:
+        - provider: codex
+      prompt: Implement the plan.
+      skills:`+skill))
+		dagu.Run("validate", "skills.yaml").ExpectExitCode(0)
+	})
+
+	invalidCases := []struct {
+		name       string
+		definition string
+		wantStderr string
+	}{
+		{
+			name: "source is not GitHub owner/repo",
+			definition: step(`    with:
+      provider: claude
+      prompt: hi
+      skills:
+        - source: https://github.com/obra/superpowers
+          name: test-driven-development
+`),
+			wantStderr: "skills[0].source must be GitHub owner/repo",
+		},
+		{
+			name: "abbreviated commit",
+			definition: step(`    with:
+      provider: claude
+      prompt: hi
+      skills:
+        - source: obra/superpowers@22f0b46
+          name: test-driven-development
+`),
+			wantStderr: "skills[0].source must be GitHub owner/repo",
+		},
+		{
+			name: "custom harnesses provider",
+			definition: `working_dir: .
+harnesses:
+  mycli:
+    binary: mycli
+steps:
+  - id: implement
+    action: harness.run
+    with:
+      provider: mycli
+      prompt: hi
+      skills:` + skill,
+			wantStderr: `harness skills from GitHub are not supported for provider "mycli"`,
+		},
+		{
+			name: "skills on a fallback provider",
+			definition: step(`    with:
+      provider: claude
+      prompt: hi
+      fallback:
+        - provider: codex
+          skills:
+            - source: obra/superpowers
+              name: test-driven-development
+`),
+			wantStderr: "declare skills on the step",
+		},
+		{
+			name: "containerized step",
+			definition: step(`    container: {image: alpine, working_dir: /repo}
+    with:
+      provider: claude
+      prompt: hi
+      skills:` + skill),
+			wantStderr: "skills require host-local harness execution",
+		},
+		{
+			name: "managed OpenCode",
+			definition: step(`    with:
+      provider: opencode
+      managed: true
+      prompt: hi
+      skills:` + skill),
+			wantStderr: "harness skills do not support managed OpenCode",
+		},
+		{
+			name: "DAG-level harness defaults",
+			definition: `working_dir: .
+harness:
+  provider: claude
+  skills:
+    - source: obra/superpowers
+      name: test-driven-development
+steps:
+  - id: implement
+    action: harness.run
+    with:
+      prompt: hi
+`,
+			wantStderr: "declare skills on each harness.run step with with.skills",
+		},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dagu := harness.NewRunner(t)
+			dagu.WriteFile("skills.yaml", tc.definition)
+			result := dagu.Run("validate", "skills.yaml")
+			result.ExpectNonZeroExitCode()
+			result.ExpectStderrContains(tc.wantStderr)
+		})
+	}
+}
+
+// A harness.run step names skills of the skills directory for any provider
+// that runs on this host. Before the attempt, Dagu copies each skill into the
+// shared skills folder of the working directory, for a provider that has no
+// folder of its own, and the prompt ends with the path of each SKILL.md.
+func TestHarnessProjectSkills(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	writeFakeHarnessScripts(dagu)
+	dagu.WriteFile("skills/refund-policy/SKILL.md", "---\nname: refund-policy\ndescription: Refund rules. Use when a customer asks for a refund.\n---\nRefund within 30 days.\n")
+	dagu.WriteFile("agent/keep.txt", "")
+	dagu.WriteFile("reply.yaml", fmt.Sprintf(`harnesses:
+  fake:
+    binary: sh
+    prefix_args: [%q]
+working_dir: %q
+steps:
+  - id: reply
+    action: harness.run
+    with:
+      provider: fake
+      prompt: Draft the reply.
+      skills: [refund-policy]
+`, dagu.ProjectPath("scripts/fake_ok.sh"), dagu.ProjectPath("agent")))
+	// The skills directory is the folder skills of the DAGs directory.
+	env := []string{"DAGU_DAGS_DIR=" + dagu.ProjectPath(".")}
+	result := dagu.RunWithEnv(env, "start", "reply.yaml")
+	result.ExpectExitCode(0)
+	skillFile := filepath.Join(dagu.ProjectPath("agent"), ".agents", "skills", "refund-policy", "SKILL.md")
+	requireContainsAll(t, stepStdout(t, result.Stdout(), 0), "ARG:Draft the reply.", "refund-policy at "+skillFile)
+	dagu.ExpectFileContains("agent/.agents/skills/refund-policy/SKILL.md", "Refund within 30 days.")
+}
+
+func TestHarnessPromptFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ordered composition and substitution from authored directory", func(t *testing.T) {
+		t.Parallel()
+		dagu := harness.NewRunner(t)
+		writeFakeHarnessScripts(dagu)
+		dagu.WriteFile("workflows/prompts/common.md", "Common")
+		dagu.WriteFile("workflows/prompts/task.md", "Review ${TARGET}")
+		dagu.WriteFile("agent/keep.txt", "")
+		dagu.WriteFile("workflows/review.yaml", fmt.Sprintf(`harnesses:
+  fake:
+    binary: sh
+    prefix_args: [%q]
+working_dir: %q
+env:
+  - TARGET: the patch
+steps:
+  - id: review
+    action: harness.run
+    with:
+      provider: fake
+      prompt_files: [prompts/common.md, prompts/task.md]
+`, dagu.ProjectPath("scripts/fake_ok.sh"), dagu.ProjectPath("agent")))
+		result := dagu.Run("start", "workflows/review.yaml")
+		result.ExpectExitCode(0)
+		requireLines(t, stepStdout(t, result.Stdout(), 0), "ARG:Common", "", "Review the patch", "STDIN:")
+	})
+
+	t.Run("local dependency workspace does not change prompt directory", func(t *testing.T) {
+		t.Parallel()
+		dagu := harness.NewRunner(t)
+		writeFakeHarnessScripts(dagu)
+		dagu.WriteFile("workflows/task.md", "Authored prompt")
+		dagu.WriteFile("agent/task.md", "Unrelated dependency")
+		dagu.WriteFile("workflows/review.yaml", fmt.Sprintf(`harnesses:
+  fake:
+    binary: sh
+    prefix_args: [%q]
+working_dir: %q
+steps:
+  - id: review
+    action: harness.run
+    with:
+      provider: fake
+      prompt_files: [task.md]
+    dependencies: [task.md]
+`, dagu.ProjectPath("scripts/fake_ok.sh"), dagu.ProjectPath("agent")))
+		result := dagu.Run("start", "workflows/review.yaml")
+		result.ExpectExitCode(0)
+		requireLines(t, stepStdout(t, result.Stdout(), 0), "ARG:Authored prompt", "STDIN:")
+	})
+
+	for _, tc := range []struct {
+		name, file, content string
+	}{
+		{name: "missing", file: "missing.md"},
+		{name: "blank", file: "blank.md", content: " \n"},
+	} {
+		t.Run(tc.name+" file prevents provider startup", func(t *testing.T) {
+			t.Parallel()
+			dagu := harness.NewRunner(t)
+			dagu.WriteExecutable("scripts/marker.sh", "#!/bin/sh\nprintf started > \"$1\"\n")
+			dagu.WriteFile("first.md", "First")
+			if tc.name == "blank" {
+				dagu.WriteFile(tc.file, tc.content)
+			}
+			dagu.WriteFile("review.yaml", fmt.Sprintf(`harnesses:
+  fake:
+    binary: sh
+    prefix_args: [%q, %q]
+steps:
+  - id: review
+    action: harness.run
+    with:
+      provider: fake
+      prompt_files: [first.md, %s]
+`, dagu.ProjectPath("scripts/marker.sh"), dagu.ProjectPath("started.txt"), tc.file))
+			result := dagu.Run("start", "review.yaml")
+			result.ExpectNonZeroExitCode()
+			require.Contains(t, result.Stdout()+result.Stderr(), "with.prompt_files")
+			require.Contains(t, result.Stdout()+result.Stderr(), tc.file)
+			dagu.ExpectNoFile("started.txt")
 		})
 	}
 }

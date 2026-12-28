@@ -1,16 +1,17 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/upgrade"
+	"github.com/dagucloud/dagu/v3/internal/upgrade"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -40,6 +41,9 @@ the installer set up, it then offers to restart the service, and first to keep
 runs in progress running across the restart when the service would end them.
 With --yes, it prints the commands instead of asking.
 
+A new major version can convert the data of Dagu, so --yes installs one only
+with --version.
+
 Examples:
   dagu upgrade                    # Upgrade to latest version
   dagu upgrade --check            # Check if an update is available
@@ -51,7 +55,16 @@ Examples:
   dagu upgrade -y -f              # Skip prompt and allow downgrade
 
 Note: This command cannot be used if dagu was installed via Homebrew, Snap,
-go install, or is running in Docker. Use the appropriate package manager instead.`,
+go install, Dagu Desktop, or its apt or dnf package, or is running in Docker.
+It then names the way to update instead.`,
+			// The install is checked before the command opens the profile, so
+			// a refused upgrade changes nothing.
+			PreRunE: func(*cobra.Command, []string) error {
+				if canUpgrade, reason := upgrade.CanSelfUpgrade(); !canUpgrade {
+					return errors.New(reason)
+				}
+				return nil
+			},
 		},
 		upgradeFlags,
 		runUpgrade,
@@ -94,16 +107,6 @@ func runUpgrade(ctx *Context, _ []string) error {
 		return fmt.Errorf("failed to get pre-release flag: %w", err)
 	}
 
-	canUpgrade, reason := upgrade.CanSelfUpgrade()
-	if !canUpgrade {
-		return fmt.Errorf("%s", reason)
-	}
-
-	upgradeStore, err := ctx.serverStores.UpgradeCheckStore()
-	if err != nil {
-		return fmt.Errorf("failed to create upgrade check store: %w", err)
-	}
-
 	opts := upgrade.Options{
 		TargetVersion:     targetVersion,
 		CheckOnly:         checkOnly,
@@ -120,7 +123,7 @@ func runUpgrade(ctx *Context, _ []string) error {
 
 	checkOpts := opts
 	checkOpts.DryRun = true
-	result, err := upgrade.UpgradeWithReleaseInfo(ctx, checkOpts, releaseInfo, upgradeStore)
+	result, err := upgrade.UpgradeWithReleaseInfo(ctx, checkOpts, releaseInfo, nil)
 	if err != nil {
 		return err
 	}
@@ -140,6 +143,10 @@ func runUpgrade(ctx *Context, _ []string) error {
 		return nil
 	}
 
+	if err := announceMajorUpgrade(os.Stdout, result, skipConfirm); err != nil {
+		return err
+	}
+
 	if !skipConfirm {
 		fmt.Printf("Current version: %s\n", upgrade.NormalizeVersionTag(result.CurrentVersion))
 		fmt.Printf("Target version: %s\n\n", result.TargetVersion)
@@ -152,6 +159,12 @@ func runUpgrade(ctx *Context, _ []string) error {
 			fmt.Println("Upgrade cancelled.")
 			return nil
 		}
+	}
+
+	// Opening the store creates its directory, so only an install opens it.
+	upgradeStore, err := ctx.serverStores.UpgradeCheckStore()
+	if err != nil {
+		return fmt.Errorf("failed to create upgrade check store: %w", err)
 	}
 
 	opts.OnProgress = createProgressCallback()
@@ -173,6 +186,22 @@ func runUpgrade(ctx *Context, _ []string) error {
 		}
 	}
 
+	return nil
+}
+
+// announceMajorUpgrade writes to w what to do before an upgrade to a new major
+// version. With yes, it refuses one that --version does not name, so that a
+// scheduled upgrade never installs one by itself.
+func announceMajorUpgrade(w io.Writer, result *upgrade.Result, yes bool) error {
+	if result.MajorUpgradeNotice == "" {
+		return nil
+	}
+	if _, err := fmt.Fprintf(w, "%s\n", result.MajorUpgradeNotice); err != nil {
+		return err
+	}
+	if yes && !result.SpecificVersionRequest {
+		return fmt.Errorf("--yes does not confirm a new major version; to upgrade, run: dagu upgrade --yes --version %s", result.TargetVersion)
+	}
 	return nil
 }
 

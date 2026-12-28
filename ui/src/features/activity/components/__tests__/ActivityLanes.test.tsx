@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen, within } from '@testing-library/react';
@@ -82,11 +82,13 @@ function renderLanes({
   laneRuns = runs,
   hasMore = false,
   peek = null,
+  onZoom = vi.fn(),
 }: {
   laneRuns?: ActivityRun[];
   hasMore?: boolean;
   /** A peek host above the lanes. */
   peek?: PeekController | null;
+  onZoom?: (range: { from: number; to: number }) => void;
 } = {}) {
   return render(
     <MemoryRouter initialEntries={['/']}>
@@ -102,7 +104,7 @@ function renderLanes({
               range={{ from: FROM, to: TO }}
               nowSeconds={TO - 60}
               remoteNode="local"
-              onZoom={vi.fn()}
+              onZoom={onZoom}
             />
           }
         />
@@ -180,6 +182,57 @@ describe('ActivityLanes', () => {
 
     fireEvent.pointerDown(lane, { button: 0, clientX: 240 });
     fireEvent.pointerUp(lane, { clientX: 240 });
+
+    expectRunPage('nightly', 'nightly-1');
+  });
+
+  // Chrome on Linux can give the moves of a mouse drag another pointer ID
+  // than its press: a lane follows the mouse events across the page.
+  it('zooms to a mouse drag that leaves the lane', () => {
+    const onZoom = vi.fn();
+    renderLanes({ onZoom });
+    const lane = screen.getByRole('group', { name: /^report:/ });
+    stubLaneWidth(lane, 960);
+
+    fireEvent.pointerDown(lane, {
+      pointerType: 'mouse',
+      pointerId: 1,
+      button: 0,
+      clientX: 240,
+    });
+    fireEvent.mouseMove(document.body, { clientX: 480, clientY: 200 });
+    fireEvent.mouseUp(document.body, { button: 0, clientX: 480, clientY: 200 });
+
+    expect(onZoom).toHaveBeenCalledTimes(1);
+    expect(onZoom).toHaveBeenCalledWith({
+      from: FROM + 24 * 900,
+      to: FROM + 48 * 900,
+    });
+  });
+
+  it('opens a run on a mouse click', () => {
+    renderLanes({
+      laneRuns: [
+        {
+          name: 'nightly',
+          dagRunId: 'nightly-1',
+          status: Status.Success,
+          startedAt: FROM,
+          finishedAt: FROM + 48 * 900,
+        },
+      ],
+    });
+    const lane = screen.getByRole('group', { name: /^nightly:/ });
+    stubLaneWidth(lane, 960);
+
+    fireEvent.pointerDown(lane, {
+      pointerType: 'mouse',
+      pointerId: 1,
+      button: 0,
+      clientX: 240,
+    });
+    fireEvent.pointerUp(lane, { pointerType: 'mouse', pointerId: 1 });
+    fireEvent.mouseUp(lane, { button: 0, clientX: 240 });
 
     expectRunPage('nightly', 'nightly-1');
   });

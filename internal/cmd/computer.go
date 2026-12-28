@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -16,21 +16,19 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/replaycache"
-	"github.com/dagucloud/dagu/v2/internal/computerhost"
-	"github.com/dagucloud/dagu/v2/internal/desktop"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/computer"
+	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
+	"github.com/dagucloud/dagu/v3/internal/computerhost"
+	"github.com/dagucloud/dagu/v3/internal/desktop"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/computer"
 	"github.com/goccy/go-yaml"
 	"github.com/spf13/cobra"
 )
 
 // Computer returns the command group for computer steps.
 func Computer() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "computer",
 		Short: "Check the desktop, read its elements, and manage state kept by computer steps",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 
 	cmd.AddCommand(computerCheckCommand())
@@ -57,6 +55,10 @@ On Windows, the worker must run in a logged-in user session, not as a
 service, and the screen must stay unlocked. A Remote Desktop or child
 session must stay connected: once its client is gone the session stops
 drawing, which the check reports as session_disconnected.
+
+On Linux, computer steps operate the X display DISPLAY names, which needs a
+window manager. A virtual display such as Xvfb works; a Wayland session does
+not.
 
 Computer steps are not supported on other systems.
 
@@ -124,11 +126,9 @@ func runComputerCheck(ctx *Context, _ []string) error {
 }
 
 func computerCacheCommand() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "cache",
 		Short: "Manage the replay cache of computer steps",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 
 	cmd.AddCommand(NewCommand(&cobra.Command{

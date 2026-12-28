@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime
@@ -13,6 +13,9 @@ package runtime
 // releases nobody.
 type ProgressUpdate struct {
 	Node *Node
+	// Restored snapshots a previously reported failure without sending
+	// another step notification for a command that did not run again.
+	Restored bool
 
 	ack chan error
 }

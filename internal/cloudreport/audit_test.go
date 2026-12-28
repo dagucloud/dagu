@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cloudreport
@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
-	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	fileaudit "github.com/dagucloud/dagu/v3/internal/persis/file/audit"
+	filemonitor "github.com/dagucloud/dagu/v3/internal/persis/file/monitor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -211,13 +211,14 @@ func TestAuditShipperSendsWhatTheLevelSends(t *testing.T) {
 		{"read tool succeeded", entry(audit.CategoryMCP, "mcp.tool_call.succeeded", "succeeded", "dagu_read"), false, true},
 		{"read tool failed", entry(audit.CategoryMCP, "mcp.tool_call.failed", "failed", "dagu_read"), true, true},
 		{"read tool denied", entry(audit.CategoryMCP, "mcp.tool_call.denied", "denied", "dagu_read"), true, true},
+		{"watch tool succeeded", entry(audit.CategoryMCP, "mcp.tool_call.succeeded", "succeeded", "dagu_watch"), false, true},
 		{"resource read succeeded", entry(audit.CategoryMCP, "mcp.resource.read.succeeded", "succeeded", ""), false, true},
 		{"resource read received", entry(audit.CategoryMCP, "mcp.resource.read.received", "received", ""), false, false},
 		{"change tool started", entry(audit.CategoryMCP, "mcp.tool_call.started", "started", "dagu_change"), false, false},
 		{"change tool succeeded", entry(audit.CategoryMCP, "mcp.tool_call.succeeded", "succeeded", "dagu_change"), true, true},
 		// A secret whose value is "read" masks the tool's name on disk.
 		{"read tool with a masked name", entry(audit.CategoryMCP, "mcp.tool_call.succeeded", "succeeded", "dagu_*******"), true, true},
-		{"terminal command", entry(audit.CategoryTerminal, "command", "", ""), true, true},
+		{"run started", entry(audit.CategoryDAG, "dag_execute", "", ""), true, true},
 		{"cleanup", entry(audit.CategorySystem, "audit_cleanup", "", ""), true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -235,10 +236,10 @@ func TestAuditShipperSendsOnlyMaskedEntries(t *testing.T) {
 	d := newAuditDir(t)
 	unmarked, err := fileaudit.New(d.dir, 0)
 	require.NoError(t, err)
-	old := audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops")
+	old := audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops")
 	old.Timestamp = testClockStart
 	require.NoError(t, unmarked.Append(context.Background(), old))
-	masked := d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
+	masked := d.write(t, testClockStart, audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops"))
 	console := newAuditConsole()
 
 	startShipper(t, d, config.AuditAll, console)
@@ -276,7 +277,7 @@ func TestAuditShipperSendsFullBatchesAtOnce(t *testing.T) {
 	t.Parallel()
 
 	d := newAuditDir(t)
-	writeCommands(t, d, auditBatchEntries+1)
+	writeRuns(t, d, auditBatchEntries+1)
 	console := newAuditConsole()
 
 	startShipper(t, d, config.AuditAll, console)
@@ -304,7 +305,7 @@ func TestAuditShipperResendsWithoutReadingAgain(t *testing.T) {
 	t.Parallel()
 
 	d := newAuditDir(t)
-	entry := d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
+	entry := d.write(t, testClockStart, audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops"))
 	appendRaw(t, d, strings.Repeat("x", 10<<20))
 	console := newAuditConsole()
 	console.fail <- errConsoleBusy
@@ -337,7 +338,7 @@ func TestAuditShipperResendsWhatConsoleDidNotStore(t *testing.T) {
 	t.Parallel()
 
 	d := newAuditDir(t)
-	entry := d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
+	entry := d.write(t, testClockStart, audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops"))
 	console := newAuditConsole()
 	console.fail <- errConsoleBusy
 
@@ -360,7 +361,7 @@ func TestAuditShipperKeepsItsStartWhenTheFirstSendFails(t *testing.T) {
 
 	d := newAuditDir(t)
 	yesterday := testClockStart.AddDate(0, 0, -1)
-	d.write(t, yesterday, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
+	d.write(t, yesterday, audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops"))
 	console := newAuditConsole()
 	console.fail <- errConsoleBusy
 	first, _ := runShipper(t, d, config.AuditAll, console)
@@ -386,7 +387,7 @@ func TestAuditShipperRepeatsAFailedFullCheck(t *testing.T) {
 	console := newAuditConsole()
 	clock := startShipper(t, d, config.AuditAll, console)
 
-	late := d.write(t, testClockStart.AddDate(0, 0, -1), audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
+	late := d.write(t, testClockStart.AddDate(0, 0, -1), audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops"))
 	console.fail <- errConsoleBusy
 	clock.shift(auditScanInterval)
 	clock.next()
@@ -499,7 +500,7 @@ func TestAuditShipperFindsLateEntriesWithinAMinute(t *testing.T) {
 	console := newAuditConsole()
 	clock := startShipper(t, d, config.AuditAll, console)
 
-	late := d.write(t, testClockStart.AddDate(0, 0, -1), audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
+	late := d.write(t, testClockStart.AddDate(0, 0, -1), audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops"))
 	clock.shift(auditScanInterval - 2*auditCheckInterval)
 	clock.next()
 	assert.Empty(t, console.sent(), "today's check leaves older files alone")
@@ -517,16 +518,16 @@ func TestAuditShipperSendsOneGapPerBatch(t *testing.T) {
 
 	d := newAuditDir(t)
 	yesterday := testClockStart.AddDate(0, 0, -1)
-	d.write(t, yesterday, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
+	d.write(t, yesterday, audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops"))
 	console := newAuditConsole()
 	clock := startShipper(t, d, config.AuditAll, console)
 	require.Len(t, console.sent(), 1)
 
 	require.NoError(t, os.Remove(filepath.Join(d.dir, yesterday.Format("2006-01-02")+".jsonl")))
-	before := d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
+	before := d.write(t, testClockStart, audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops"))
 	appendRaw(t, d, "garbled\n")
 	appendRaw(t, d, "garbled\n")
-	after := d.write(t, testClockStart.Add(time.Second), audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
+	after := d.write(t, testClockStart.Add(time.Second), audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops"))
 	clock.shift(auditScanInterval)
 	clock.next()
 
@@ -578,7 +579,7 @@ func TestAuditShipperLease(t *testing.T) {
 	t.Parallel()
 
 	d := newAuditDir(t)
-	first := d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
+	first := d.write(t, testClockStart, audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops"))
 	holderConsole := newAuditConsole()
 	holder, _ := runShipper(t, d, config.AuditAll, holderConsole)
 	sent := sentEntries(holderConsole.sent())
@@ -590,7 +591,7 @@ func TestAuditShipperLease(t *testing.T) {
 	assert.Empty(t, standbyConsole.sent())
 
 	holder.Stop()
-	second := d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
+	second := d.write(t, testClockStart, audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops"))
 	standby.next()
 	sent = sentEntries(standbyConsole.sent())
 	require.Len(t, sent, 1)

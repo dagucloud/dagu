@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -8,8 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 type mailFieldKind uint8
@@ -66,7 +67,7 @@ func normalizeMailOrganizeAction(normalized map[string]any, with map[string]any)
 	_, hasMark := with["mark"]
 	_, hasMove := with["move"]
 	if !hasMark && !hasMove {
-		return ir.NewValidationError("with", nil, fmt.Errorf("mail.organize requires with.mark or with.move"))
+		return missingWithKey(with, "mail.organize requires with.mark or with.move", "mark", "move")
 	}
 	return normalizeOperationAction(normalized, "mail", with, "organize")
 }
@@ -76,13 +77,13 @@ func normalizeMailOrganizeAction(normalized map[string]any, with map[string]any)
 func validateMailFields(action string, with map[string]any, allowed map[string]mailFieldKind, required ...string) error {
 	for _, name := range required {
 		if _, ok := with[name]; !ok {
-			return ir.NewValidationError("with", nil, fmt.Errorf("%s requires with.%s", action, name))
+			return missingWithKey(with, fmt.Sprintf("%s requires with.%s", action, name), name)
 		}
 	}
 	for name, value := range with {
 		kind, ok := allowed[name]
 		if !ok {
-			return ir.NewValidationError("with", nil, fmt.Errorf("unsupported %s field %q", action, name))
+			return unsupportedWithKey(with, fmt.Sprintf("unsupported %s field %q", action, name), name, sortedKeys(allowed)...)
 		}
 		if err := validateMailField(name, kind, value); err != nil {
 			return ir.NewValidationError("with."+name, nil, err)
@@ -114,7 +115,7 @@ func validateMailField(name string, kind mailFieldKind, value any) error {
 		if !isString {
 			return fmt.Errorf("with.%s must be a duration such as 24h or 7d", name)
 		}
-		if _, err := ParseDuration(text); err != nil {
+		if _, err := stringutil.ParseDuration(text); err != nil {
 			return fmt.Errorf("with.%s must be a duration such as 24h or 7d", name)
 		}
 	case mailMark:

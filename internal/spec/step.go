@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -10,21 +10,24 @@ import (
 	"math"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
-	"github.com/dagucloud/dagu/v2/internal/cmn/signal"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/spec/types"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/signal"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/spec/types"
 	"github.com/goccy/go-yaml"
 )
 
@@ -83,6 +86,8 @@ type step struct {
 	// ContinueOn is the condition to continue on.
 	// Can be a string ("skipped", "failed") or an object with detailed config.
 	ContinueOn types.ContinueOnValue `yaml:"continue_on,omitempty"`
+	// FailOn is the condition that fails a step whose command succeeded.
+	FailOn types.FailOnValue `yaml:"fail_on,omitempty"`
 	// RetryPolicy is the retry policy.
 	RetryPolicy *retryPolicy `yaml:"retry_policy,omitempty"`
 	// RepeatPolicy is the repeat policy.
@@ -139,6 +144,10 @@ type step struct {
 	// Requires explicit type: chat.
 	LLM *llmConfig `yaml:"llm,omitempty"`
 
+	// AgentRun carries an agent.run action to the build of the step. Only the
+	// normalization of the action sets it; a YAML value cannot fill it.
+	AgentRun *agentRunDraft `yaml:"agent_run,omitempty"`
+
 	// Messages contains the session messages for chat steps.
 	// Only valid when type is "chat".
 	Messages []llmMessage `yaml:"messages,omitempty"`
@@ -148,9 +157,10 @@ type step struct {
 
 	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
 	Secrets []string `yaml:"secrets,omitempty"`
-	// Untrusted marks a step that runs code that an agent wrote or controls
-	// (Spec 103).
-	Untrusted *bool `yaml:"untrusted,omitempty"`
+
+	// Identity names the workload identities that the step gets, or is false
+	// for none (Spec 116).
+	Identity any `yaml:"identity,omitempty"`
 
 	// Router configuration (type: router)
 	// Value is the expression to evaluate for routing
@@ -164,6 +174,12 @@ type step struct {
 	parsedOutputCached bool
 	outputsSet         bool
 	inputsSet          bool
+	// Sandbox is the sandbox of the step, or false for none (Spec 117).
+	Sandbox any `yaml:"sandbox,omitempty"`
+	// sandboxSet reports that the step has the key sandbox, null included.
+	sandboxSet bool
+	// identitySet reports that the step has the key identity, null included.
+	identitySet bool
 	// stepDefaults holds the defaults applied to the step, or nil.
 	stepDefaults *defaults
 }
@@ -314,6 +330,9 @@ type llmConfig struct {
 	// String example: "gpt-4o"
 	// Array example: [{provider: openai, name: gpt-4o}, {provider: anthropic, name: claude-sonnet-4-6}]
 	Model types.ModelValue `yaml:"model,omitempty"`
+	// Connection is the model connection that serves Model, in place of
+	// Provider, BaseURL, and APIKeyName. Only chat.completion takes it.
+	Connection string `yaml:"connection,omitempty"`
 	// System is the default system prompt for sessions.
 	System string `yaml:"system,omitempty"`
 	// Temperature controls randomness (0.0-2.0).
@@ -340,6 +359,15 @@ type llmConfig struct {
 	// Tools is the list form of the DAG tools, a list of DAG names. It is
 	// deprecated: the key dags replaces it. The loader parses the raw value.
 	Tools any `yaml:"tools,omitempty"`
+	// Skills lists the skills by name. The loader parses the raw value.
+	Skills any `yaml:"skills,omitempty"`
+	// MaxTools limits the size of the effective tool catalog (default: the
+	// key agent_tools.max_tools of the configuration).
+	MaxTools *int `yaml:"max_tools,omitempty"`
+	// ToolResultMaxBytes limits one tool result sent to the model (default:
+	// the key agent_tools.tool_result_max_bytes of the configuration). Zero
+	// disables the limit.
+	ToolResultMaxBytes *int `yaml:"tool_result_max_bytes,omitempty"`
 	// MaxToolIterations limits tool calling rounds (default: 10).
 	MaxToolIterations *int `yaml:"max_tool_iterations,omitempty"`
 	// MaxContextTokens activates agent observation aging at this prompt size.
@@ -359,6 +387,17 @@ type llmConfig struct {
 	// MaxFileChars bounds the text of all the Files together, in characters
 	// (default: 1,000,000).
 	MaxFileChars *int `yaml:"max_file_chars,omitempty"`
+	// MCPServers names the MCP servers of a chat.completion step. The
+	// loader parses the raw value.
+	MCPServers any `yaml:"mcp_servers,omitempty"`
+	// Chat makes a chat.completion step a chat step (RFC 040).
+	Chat *bool `yaml:"chat,omitempty"`
+	// AskUser gives the model of a chat.completion step the tool ask_user
+	// (RFC 040).
+	AskUser *bool `yaml:"ask_user,omitempty"`
+	// Conversation is refused: a chat.completion step keeps its messages,
+	// which the chat.completion steps that depend on it inherit.
+	Conversation any `yaml:"conversation,omitempty"`
 }
 
 // llmMessage defines a message in the LLM session.
@@ -478,6 +517,7 @@ var stepExecutionPlacementStage = stepTransformStage{
 	stepField("depends", buildStepDepends, func(out *ir.Step, v []string) { out.Depends = v }),
 	stepField("explicitly_no_deps", buildStepExplicitlyNoDeps, func(out *ir.Step, v bool) { out.ExplicitlyNoDeps = v }),
 	stepField("continue_on", buildStepContinueOn, func(out *ir.Step, v ir.ContinueOn) { out.ContinueOn = v }),
+	stepField("fail_on", buildStepFailOn, func(out *ir.Step, v ir.FailOn) { out.FailOn = v }),
 	stepField("retry_policy", buildStepRetryPolicy, func(out *ir.Step, v ir.RetryPolicy) { out.RetryPolicy = v }),
 	stepField("repeat_policy", buildStepRepeatPolicy, func(out *ir.Step, v ir.RepeatPolicy) { out.RepeatPolicy = v }),
 	stepField("signal_on_stop", buildStepSignalOnStop, func(out *ir.Step, v string) { out.SignalOnStop = v }),
@@ -531,6 +571,7 @@ type stepActionStage []stepActionBuilder
 
 var stepExecutionTargetStage = stepActionStage{
 	{"container", buildStepContainer, false},
+	{sandboxKey, buildStepSandbox, false},
 	{"parallel", buildStepParallel, false},
 	{"foreach", nil, false},
 	{"subDAG", buildStepSubDAG, false},
@@ -634,8 +675,20 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 		return nil, err
 	}
 
+	// An agent.run step compiles to the step of its engine, and keeps the
+	// compiled form.
+	var agentRun *ir.AgentRun
+	if s.AgentRun != nil {
+		compiled, run, err := compileAgentRun(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		s, agentRun = compiled, run
+	}
+
 	result := &ir.Step{
 		ExecutorConfig: ir.ExecutorConfig{Config: make(map[string]any)},
+		AgentRun:       agentRun,
 	}
 
 	// Run the transformer pipeline
@@ -644,19 +697,24 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	actionErrs, stop := runStepActionStages(ctx, s, result)
 	errs = append(errs, actionErrs...)
 	if stop {
-		return nil, errs
+		return nil, appendAgentRunNeeds(ctx, errs, agentRun)
 	}
 
 	// Final validators run after the executor type is determined
 	// Capabilities-based validators handle all execution type conflicts
 	errs = append(errs, runStepValidationStages(result)...)
 	errs = append(errs, buildStepTrust(s, result)...)
+	if err := buildStepIdentity(s, result); err != nil {
+		errs = append(errs, err)
+	}
+	errs = append(errs, checkHarnessConnections(ctx, result)...)
 
 	// Validate executor config against registered schema
 	// Only validate when config has actual values (not just initialized as empty map)
 	if len(result.ExecutorConfig.Config) > 0 {
 		if err := registry.ValidateExecutorConfig(result.ExecutorConfig.Type, result.ExecutorConfig.Config); err != nil {
-			errs = append(errs, wrapTransformError(s.executorConfigFieldName(), err))
+			field := s.executorConfigFieldName()
+			errs = append(errs, atLocation(within(ctx.location)(field), field, nil, err))
 		}
 	}
 
@@ -667,8 +725,14 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 
 	deriveCapturedStepOutputs(result)
 
+	if policy := s.RepeatPolicy; policy != nil {
+		result.RepeatPolicyOff = policy.Repeat.IsOff()
+		result.RepeatPolicyIgnored = result.RepeatPolicy.RepeatMode == "" && !reflect.ValueOf(*policy).IsZero()
+	}
+	result.NegativePolicyValues = negativePolicyValues(s, result)
+
 	if len(errs) > 0 {
-		return nil, errs
+		return nil, appendAgentRunNeeds(ctx, errs, agentRun)
 	}
 
 	return result, nil
@@ -929,6 +993,46 @@ func buildStepContinueOn(_ stepBuildContext, s *step) (ir.ContinueOn, error) {
 	}, nil
 }
 
+func buildStepFailOn(_ stepBuildContext, s *step) (ir.FailOn, error) {
+	if s.FailOn.IsZero() {
+		return ir.FailOn{}, nil
+	}
+
+	exitCodes := s.FailOn.ExitCode()
+	for _, code := range exitCodes {
+		// fail_on judges a command that succeeded, which exits with 0.
+		if code != 0 {
+			return ir.FailOn{}, ir.NewValidationError("fail_on.exit_code", code,
+				fmt.Errorf("exit code %d already fails the step; only 0 can be listed", code))
+		}
+	}
+
+	output := s.FailOn.Output()
+	// A step that fans out writes only a summary of its runs, which a pattern
+	// would match in place of their output.
+	if len(output) > 0 {
+		switch {
+		case s.Parallel != nil:
+			return ir.FailOn{}, ir.NewValidationError("fail_on.output", output,
+				fmt.Errorf("a step with parallel writes only a summary of its child runs; set fail_on.output in the child DAG"))
+		case s.Foreach != nil:
+			return ir.FailOn{}, ir.NewValidationError("fail_on.output", output,
+				fmt.Errorf("a step with foreach writes only a summary of its item bodies; set fail_on.output on its body steps"))
+		}
+	}
+	for _, pattern := range output {
+		if err := validateLogPattern(pattern); err != nil {
+			return ir.FailOn{}, ir.NewValidationError("fail_on.output", pattern,
+				fmt.Errorf("pattern %q is invalid: %w", pattern, err))
+		}
+	}
+
+	return ir.FailOn{
+		ExitCode: exitCodes,
+		Output:   output,
+	}, nil
+}
+
 func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 	if s.RetryPolicy == nil {
 		return ir.RetryPolicy{}, nil
@@ -961,13 +1065,60 @@ func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 
 	// Parse maxIntervalSec
 	if s.RetryPolicy.MaxIntervalSec > 0 {
-		result.MaxInterval = time.Second * time.Duration(s.RetryPolicy.MaxIntervalSec)
+		result.MaxInterval, err = ir.DurationFromSeconds(int64(s.RetryPolicy.MaxIntervalSec))
+		if err != nil {
+			return ir.RetryPolicy{}, ir.NewValidationError("retry_policy.max_interval_sec", s.RetryPolicy.MaxIntervalSec, err)
+		}
 	}
 
 	return result, nil
 }
 
+// negativePolicyValues describes each negative number in the retry and repeat
+// policies of s, which builds result. The build reads such a number as 0. A
+// repeat policy that never repeats the step is left out.
+func negativePolicyValues(s *step, result *ir.Step) []string {
+	var found []string
+	add := func(field string, value any, effect string) {
+		if isNegative(value) {
+			found = append(found, fmt.Sprintf("%s: %v is negative and counts as 0%s", field, value, effect))
+		}
+	}
+	if policy := s.RetryPolicy; policy != nil {
+		add("retry_policy.limit", policy.Limit, ", which means no retries")
+		add("retry_policy.interval_sec", policy.IntervalSec, "")
+		add("retry_policy.max_interval_sec", policy.MaxIntervalSec, "")
+	}
+	if policy := s.RepeatPolicy; policy != nil && result.RepeatPolicy.RepeatMode != "" {
+		add("repeat_policy.limit", policy.Limit.Int(), ", which means no limit")
+		add("repeat_policy.interval_sec", policy.IntervalSec.Int(), "")
+		add("repeat_policy.max_interval_sec", policy.MaxIntervalSec.Int(), "")
+	}
+	return found
+}
+
+// isNegative reports whether value is a negative integer or a string that is
+// written as one, even past the range of int. A reference such as ${N} is not.
+func isNegative(value any) bool {
+	switch v := value.(type) {
+	case int:
+		return v < 0
+	case int64:
+		return v < 0
+	case string:
+		// Atoi returns the nearest int for a number out of range, and 0 for
+		// text that is not a number.
+		n, _ := strconv.Atoi(v)
+		return n < 0
+	default:
+		return false
+	}
+}
+
 func parseStepRetryLimit(val any) (int, string, error) {
+	if isNegative(val) {
+		return 0, "", nil
+	}
 	switch v := val.(type) {
 	case int:
 		return v, "", nil
@@ -988,16 +1139,19 @@ func parseStepRetryLimit(val any) (int, string, error) {
 }
 
 func parseStepRetryInterval(val any) (time.Duration, string, error) {
+	if isNegative(val) {
+		return 0, "", nil
+	}
+	var seconds int64
 	switch v := val.(type) {
 	case int:
-		return time.Second * time.Duration(v), "", nil
+		seconds = int64(v)
 	case int64:
-		return time.Second * time.Duration(v), "", nil
+		seconds = v
 	case uint64:
-		if v > math.MaxInt64 {
-			return 0, "", ir.NewValidationError("retry_policy.interval_sec", v, fmt.Errorf("value %d exceeds maximum int64", v))
-		}
-		return time.Second * time.Duration(v), "", nil
+		// A value past int64 is past a duration's range too, so saturating
+		// lets the range check below reject it.
+		seconds = int64(min(v, math.MaxInt64))
 	case string:
 		return 0, v, nil
 	case nil:
@@ -1005,6 +1159,12 @@ func parseStepRetryInterval(val any) (time.Duration, string, error) {
 	default:
 		return 0, "", ir.NewValidationError("retry_policy.interval_sec", v, fmt.Errorf("invalid type: %T", v))
 	}
+
+	interval, err := ir.DurationFromSeconds(seconds)
+	if err != nil {
+		return 0, "", ir.NewValidationError("retry_policy.interval_sec", val, err)
+	}
+	return interval, "", nil
 }
 
 // parseBackoffValue parses a backoff value from various types (bool, int, float64).
@@ -1095,7 +1255,7 @@ func buildStepRepeatPolicy(_ stepBuildContext, s *step) (ir.RepeatPolicy, error)
 	result.IntervalStr = rp.IntervalSec.Str()
 
 	// Read limit from typed field
-	result.Limit = rp.Limit.Int()
+	result.Limit = max(rp.Limit.Int(), 0)
 	result.LimitStr = rp.Limit.Str()
 
 	if rp.Condition != "" {
@@ -1191,9 +1351,10 @@ var stdoutOutputsConfigFields = map[string]struct{}{
 var declaredOutputNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
 var declaredOutputFields = map[string]struct{}{
-	"name": {},
-	"type": {},
-	"path": {},
+	"name":    {},
+	"type":    {},
+	"path":    {},
+	"display": {},
 }
 
 func parseDeclaredOutputs(raw any) ([]ir.StepOutputDeclaration, error) {
@@ -1272,10 +1433,23 @@ func parseDeclaredOutputs(raw any) ([]ir.StepOutputDeclaration, error) {
 			outputType = ""
 		}
 
+		var display string
+		if rawDisplay, ok := obj["display"]; ok {
+			str, ok := rawDisplay.(string)
+			if !ok || str != ir.StepDeclaredOutputDisplayLink {
+				return nil, fmt.Errorf("outputs[%d]: display must be %q", idx, ir.StepDeclaredOutputDisplayLink)
+			}
+			if outputType != ir.StepDeclaredOutputTypeString {
+				return nil, fmt.Errorf("outputs[%d]: display requires a string value output", idx)
+			}
+			display = str
+		}
+
 		result = append(result, ir.StepOutputDeclaration{
-			Name: name,
-			Type: outputType,
-			Path: outputPath,
+			Name:    name,
+			Type:    outputType,
+			Path:    outputPath,
+			Display: display,
 		})
 	}
 	return result, nil
@@ -2100,10 +2274,19 @@ func validateLLM(result *ir.Step) error {
 
 	// When Models array is used, Provider/Model fields are derived from the first entry
 	hasModels := len(result.LLM.Models) > 0
+	// A chat step on a connection, its own or the DAG's, needs no provider
+	// (Spec 093 "Keys").
+	connection := ""
+	if result.ExecutorConfig.Type == ir.ExecutorTypeChat {
+		connection = result.LLM.Connection
+	}
 
 	if !hasModels {
+		if connection != "" && result.LLM.Model == "" {
+			return ir.NewValidationError("llm.model", nil, missingConnectionModel(connection))
+		}
 		// Single model config (legacy): require both provider and model
-		if result.LLM.Provider == "" {
+		if connection == "" && result.LLM.Provider == "" {
 			return ir.NewValidationError(
 				"llm.provider",
 				result.LLM.Provider,
@@ -2180,6 +2363,49 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 		result.ExecutorConfig.Type = strings.TrimSpace(s.Type)
 	}
 	stepConfig := s.executorConfig()
+	if result.ExecutorConfig.Type == "harness" {
+		if result.AgentRun == nil {
+			if err := validateHarnessArgs(s.executorConfigFieldName()+".", stepConfig); err != nil {
+				return err
+			}
+		}
+		var err error
+		if stepConfig, err = takeHarnessChat(s, stepConfig, result); err != nil {
+			return err
+		}
+		if stepConfig, err = takeHarnessConversation(s, stepConfig, result); err != nil {
+			return err
+		}
+		if raw, ok := stepConfig["prompt_files"]; ok {
+			files, err := parseHarnessPromptFiles(raw)
+			if err != nil {
+				return err
+			}
+			result.HarnessPromptFiles = files
+			stepConfig = maps.Clone(stepConfig)
+			delete(stepConfig, "prompt_files")
+		}
+		if raw, ok := stepConfig[ir.HarnessMCPServersKey]; ok && result.AgentRun == nil {
+			field := s.executorConfigFieldName() + "." + ir.HarnessMCPServersKey
+			if raw == nil {
+				return ir.NewValidationError(field, nil, fmt.Errorf("%s must be a list of entries, got null", ir.HarnessMCPServersKey))
+			}
+			servers, err := parseMCPServers(raw, field)
+			if err != nil {
+				return err
+			}
+			result.HarnessMCPServers = servers
+			stepConfig = maps.Clone(stepConfig)
+			delete(stepConfig, ir.HarnessMCPServersKey)
+		}
+		if raw, ok := stepConfig["skills"]; ok && result.AgentRun == nil {
+			skills, err := parseHarnessSkillEntries(ctx.buildContext, raw, s.executorConfigFieldName()+".skills")
+			if err != nil {
+				return err
+			}
+			result.HarnessSkills = skills
+		}
+	}
 	maps.Copy(result.ExecutorConfig.Config, stepConfig)
 
 	// Infer type from container field
@@ -2203,7 +2429,9 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 			result.ExecutorConfig.Type = "container"
 		} else if transport && ctx.dag.SSH != nil {
 			result.ExecutorConfig.Type = "ssh"
-		} else if ctx.dag.Redis != nil {
+		} else if ctx.dag.Redis != nil && namesRedisOperation(stepConfig) {
+			// Redis settings are not a transport: they give the connection
+			// to Redis steps and change no other step.
 			result.ExecutorConfig.Type = "redis"
 		}
 		// A DAG-level harness: block is not inferred as a step type. Unlike
@@ -2216,7 +2444,7 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 	if result.ExecutorConfig.Type == "redis" && ctx.dag != nil && ctx.dag.Redis != nil {
 		mergeRedisConfig(ctx.dag.Redis, result.ExecutorConfig.Config)
 	}
-	if result.ExecutorConfig.Type == "harness" && ctx.dag != nil && ctx.dag.Harness != nil {
+	if result.ExecutorConfig.Type == "harness" && result.AgentRun == nil && ctx.dag != nil && ctx.dag.Harness != nil {
 		config, inherited := mergeHarnessConfig(ctx.dag.Harness, ctx.dag.Harnesses, stepConfig)
 		result.ExecutorConfig.Config = config
 		// A provider chosen by a variable is unknown here, so the runtime filters
@@ -2232,19 +2460,17 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 		result.ExecutorConfig.Config = mergeKubernetesExecutorConfig(ctx.dag.Kubernetes, result.ExecutorConfig.Config)
 	}
 	if result.ExecutorConfig.Type != "" && !isBuiltinStepTypeName(result.ExecutorConfig.Type) {
-		return ir.NewValidationError(
-			"type",
-			result.ExecutorConfig.Type,
-			fmt.Errorf("unknown action %q", result.ExecutorConfig.Type),
-		)
+		return atLocation(ctx.location, "type", result.ExecutorConfig.Type,
+			unknownType(result.ExecutorConfig.Type, ctx.customStepTypes))
 	}
 	if result.ExecutorConfig.Type == "harness" {
 		var defs ir.HarnessDefinitions
 		if ctx.dag != nil {
 			defs = ctx.dag.Harnesses
 		}
+		field := s.executorConfigFieldName()
 		if err := validateHarnessProviderConfig(defs, result.ExecutorConfig.Config); err != nil {
-			return err
+			return atLocation(within(ctx.location)(field), field, nil, err)
 		}
 		fallbacks, err := extractHarnessFallback(cloneMap(result.ExecutorConfig.Config))
 		if err != nil {
@@ -2252,12 +2478,77 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 		}
 		for i := range fallbacks {
 			if err := validateHarnessProviderConfig(defs, fallbacks[i]); err != nil {
-				return fmt.Errorf("harness: invalid fallback[%d]: %w", i, err)
+				path := fmt.Sprintf("%s.fallback[%d]", field, i)
+				return atLocation(within(ctx.location)(path), path, nil, err)
 			}
 		}
 	}
 
 	return nil
+}
+
+// validateHarnessArgs checks args in block, the with of a harness.run step
+// or the harness defaults, and in each of its fallback entries, whose keys
+// field prefixes: args is a list of strings, and a block with args has no
+// flag key beside it (Spec 067 "Arguments").
+func validateHarnessArgs(field string, block map[string]any) error {
+	for i, attempt := range ir.HarnessAttempts(block) {
+		prefix := field
+		if i > 0 {
+			prefix = fmt.Sprintf("%sfallback[%d].", field, i-1)
+		}
+		if _, ok := attempt[ir.HarnessArgsKey]; !ok {
+			continue
+		}
+		if _, err := ir.HarnessArgs(attempt); err != nil {
+			return ir.NewValidationError(prefix+ir.HarnessArgsKey, nil, err)
+		}
+		if keys := agentcli.FlagKeys(attempt); len(keys) > 0 {
+			return ir.NewValidationError(prefix+redactFlagKey(keys[0]), nil, errors.New("beside args, pass each option of the CLI in args"))
+		}
+	}
+	return nil
+}
+
+// redactFlagKey returns key, a key that passes to the CLI as a flag, or the
+// flag that it becomes, with <value> after an "=" that it holds: the rest
+// is a value, which can hold a secret.
+func redactFlagKey(key string) string {
+	if name, _, ok := strings.Cut(key, "="); ok {
+		return name + "=<value>"
+	}
+	return key
+}
+
+// parseHarnessPromptFiles consumes the action input before provider defaults
+// and CLI flag aliases are merged.
+func parseHarnessPromptFiles(raw any) ([]string, error) {
+	var values []any
+	switch v := raw.(type) {
+	case []any:
+		values = v
+	case []string:
+		for _, path := range v {
+			values = append(values, path)
+		}
+	}
+	if len(values) == 0 {
+		return nil, ir.NewValidationError("with.prompt_files", raw, fmt.Errorf("must be a non-empty array of file paths"))
+	}
+	files := make([]string, 0, len(values))
+	for i, value := range values {
+		field := fmt.Sprintf("with.prompt_files[%d]", i)
+		path, ok := value.(string)
+		if !ok {
+			return nil, ir.NewValidationError(field, value, fmt.Errorf("must be a string"))
+		}
+		normalized, err := ir.NormalizeHarnessPromptFilePath(path)
+		if err != nil {
+			return nil, ir.NewValidationError(field, value, err)
+		}
+		files = append(files, normalized)
+	}
+	return files, nil
 }
 
 func shouldInferNoopStep(s *step, result *ir.Step) bool {
@@ -2275,6 +2566,19 @@ func shouldInferNoopStep(s *step, result *ir.Step) bool {
 		return false
 	}
 	return s.Command == nil && s.Exec == nil && strings.TrimSpace(s.Script) == ""
+}
+
+// redisOperationKeys are the config keys of which a Redis step needs one to
+// say what it does.
+var redisOperationKeys = []string{"command", "script", "script_file", "script_sha", "pipeline"}
+
+// namesRedisOperation reports whether config says what a Redis step does, as
+// a legacy Redis step without a type does.
+func namesRedisOperation(config map[string]any) bool {
+	return slices.ContainsFunc(redisOperationKeys, func(key string) bool {
+		_, ok := config[key]
+		return ok
+	})
 }
 
 // mergeRedisConfig merges DAG-level Redis defaults into step config.
@@ -2308,7 +2612,7 @@ func mergeHarnessConfig(dagHarness *ir.HarnessConfig, defs ir.HarnessDefinitions
 	if effectiveProvider == "" && dagHarness != nil {
 		effectiveProvider = harnessProviderName(dagHarness.Config)
 	}
-	if ir.IsEffectiveBuiltinCLIHarnessProvider(effectiveProvider, defs) {
+	if agentcli.Resolve(effectiveProvider, defs).CLI != nil {
 		stepConfig = ir.NormalizeBuiltinHarnessFlagKeys(stepConfig)
 	}
 
@@ -2323,16 +2627,21 @@ func mergeHarnessConfig(dagHarness *ir.HarnessConfig, defs ir.HarnessDefinitions
 
 	def := defs[effectiveProvider]
 	dagConfig := dagHarness.Config
-	if ir.IsEffectiveBuiltinCLIHarnessProvider(effectiveProvider, defs) {
+	if agentcli.Resolve(effectiveProvider, defs).CLI != nil {
 		dagConfig = ir.NormalizeBuiltinHarnessFlagKeys(dagConfig)
 	}
 	// Remote ACP agents accept no CLI options, so DAG-level options meant for
 	// other providers are not inherited.
 	remoteACP := def != nil && def.IsRemote()
+	// A DAG-level session would make every ACP step load the same session.
+	acpStep := def != nil && def.Protocol == ir.HarnessProtocolACP
 
 	var inherited []string
 	for key, value := range dagConfig {
 		if remoteACP && key != "provider" && key != "acp_permission" {
+			continue
+		}
+		if acpStep && key == "session" {
 			continue
 		}
 		if _, exists := merged[key]; !exists {
@@ -2379,7 +2688,7 @@ func isRedisZeroValue(v any) bool {
 }
 
 // buildStepParallel parses the parallel field in the step definition.
-func buildStepParallel(_ stepBuildContext, s *step, result *ir.Step) error {
+func buildStepParallel(ctx stepBuildContext, s *step, result *ir.Step) error {
 	if s.Parallel == nil {
 		return nil
 	}
@@ -2447,7 +2756,8 @@ func buildStepParallel(_ stepBuildContext, s *step, result *ir.Step) error {
 					return ir.NewValidationError("parallel.max_concurrent", val, fmt.Errorf("parallel.max_concurrent must be an integer, got %T", val))
 				}
 			default:
-				return ir.NewValidationError("parallel", v, fmt.Errorf("unknown parallel field %q", key))
+				return unknownStepKey(within(ctx.location)("parallel"), "parallel", key, v,
+					[]string{"items", "separator", "max_concurrent"})
 			}
 		}
 
@@ -2482,9 +2792,9 @@ func buildStepForeach(ctx stepBuildContext, s *step, result *ir.Step) error {
 
 func validateForeachExecutionTarget(s *step) error {
 	targets := map[string]bool{
-		"run":      s.Run != nil,
+		// Both run and the deprecated command arrive as the command.
+		"run":      s.Run != nil || s.Command != nil,
 		"action":   s.Action != "",
-		"command":  s.Command != nil,
 		"exec":     s.Exec != nil,
 		"script":   s.Script != "",
 		"call":     s.Call != "",
@@ -2560,8 +2870,8 @@ func parseForeachConfig(ctx stepBuildContext, raw any, defs *defaults) (*ir.Fore
 			}
 			cfg.Collect = collect
 		default:
-			return nil, ir.NewValidationError("foreach", raw,
-				fmt.Errorf("unknown foreach field %q", key))
+			return nil, unknownStepKey(within(ctx.location)("foreach"), "foreach", key, obj,
+				[]string{"items", "as", "key", "max_concurrent", "steps", "collect"})
 		}
 	}
 
@@ -2638,12 +2948,19 @@ func parseForeachSteps(ctx stepBuildContext, value any, defs *defaults) ([]ir.St
 			return nil, ir.NewValidationError("foreach.steps", rawStep,
 				fmt.Errorf("foreach.steps[%d] must be an object, got %T", idx, rawStep))
 		}
-		if err := rejectStepTrustKeys(fmt.Sprintf("foreach.steps[%d]", idx), stepMap, "a step of foreach.steps", ""); err != nil {
+		if err := rejectStepTrustKeys(fmt.Sprintf("foreach.steps[%d]", idx), stepMap, "a step of foreach.steps", foreachTrustHints); err != nil {
 			return nil, err
 		}
 		builtStep, err := buildStepFromRaw(ctx, idx, stepMap, names, defs)
 		if err != nil {
-			return nil, ir.NewValidationError("foreach.steps", rawStep, err)
+			parent, body := within(ctx.location)("foreach"), stepLocation(stepMap, idx)
+			return nil, mapErrors(err, func(e error) error {
+				location := parent
+				if !strings.Contains(e.Error(), body) {
+					location += ": " + body
+				}
+				return atLocation(location, "foreach.steps", nil, e)
+			})
 		}
 		steps = append(steps, *builtStep)
 	}
@@ -2700,6 +3017,21 @@ func buildStepContainer(ctx stepBuildContext, s *step, result *ir.Step) error {
 // If step has no llm: config but DAG has one, the DAG config is inherited.
 // If step has llm: config, it completely overrides DAG-level (full override pattern).
 func buildStepLLM(ctx stepBuildContext, s *step, result *ir.Step) error {
+	// Only chat.completion offers skills to its model. The check comes first,
+	// so a step type that ignores the llm block does not drop the skills.
+	if s.LLM != nil && s.LLM.Skills != nil && result.ExecutorConfig.Type != ir.ExecutorTypeChat {
+		return ir.NewValidationError("llm.skills", nil,
+			fmt.Errorf("skills work only on a chat.completion step"))
+	}
+	if s.LLM != nil && result.ExecutorConfig.Type != ir.ExecutorTypeChat {
+		if err := rejectLLMConnection(s.LLM); err != nil {
+			return err
+		}
+	}
+	if err := buildStepChat(s, result); err != nil {
+		return err
+	}
+
 	// Only process LLM for executors that support it
 	if !registry.ExecutorCapabilitiesFor(result.ExecutorConfig.Type).LLM {
 		return nil
@@ -2707,20 +3039,65 @@ func buildStepLLM(ctx stepBuildContext, s *step, result *ir.Step) error {
 
 	// If step has no LLM config, inherit from DAG
 	if s.LLM == nil {
-		if ctx.dag != nil && ctx.dag.LLM != nil {
-			result.LLM = ctx.dag.LLM
+		if ctx.dag == nil || ctx.dag.LLM == nil {
+			return nil
 		}
+		if result.ExecutorConfig.Type != ir.ExecutorTypeChat {
+			result.LLM = ctx.dag.LLM
+			return nil
+		}
+		llm, err := inheritChatLLM(ctx.dag.LLM)
+		if err != nil {
+			return err
+		}
+		result.LLM = llm
 		return nil
 	}
 
-	// Step has explicit llm: config - use it (full override of DAG-level)
-	cfg, err := llmConfigOf(s.LLM)
+	// Step has explicit llm: config - use it (full override of DAG-level),
+	// except for the connection and model a chat step falls back on.
+	var dagLLM *ir.LLMConfig
+	if ctx.dag != nil && result.ExecutorConfig.Type == ir.ExecutorTypeChat {
+		dagLLM = ctx.dag.LLM
+	}
+	cfg, err := llmConfigOf(ctx.buildContext, s.LLM, dagLLM)
 	if err != nil {
 		return err
 	}
 	result.LLM = cfg
 	return nil
 }
+
+// buildStepChat makes a chat.completion step whose with sets chat a chat
+// step, and one whose with sets ask_user an ask_user step (RFC 040).
+func buildStepChat(s *step, result *ir.Step) error {
+	if s.LLM == nil {
+		return nil
+	}
+	if s.LLM.Conversation != nil {
+		return ir.NewValidationError("llm.conversation", nil, errChatCompletionConversation)
+	}
+	chat := s.LLM.Chat != nil && *s.LLM.Chat
+	askUser := s.LLM.AskUser != nil && *s.LLM.AskUser
+	if result.ExecutorConfig.Type != ir.ExecutorTypeChat {
+		for _, key := range []struct {
+			name string
+			set  bool
+		}{{ir.HarnessChatKey, chat}, {ir.HarnessAskUserKey, askUser}} {
+			if key.set {
+				return ir.NewValidationError("llm."+key.name, true,
+					fmt.Errorf("%s works only on a chat.completion step, under with", key.name))
+			}
+		}
+	}
+	return setConversationKeys(s, "llm.", chat, askUser, result)
+}
+
+// errChatCompletionConversation refuses with.conversation, which a
+// chat.completion step does not take: the chat.completion steps that depend
+// on it inherit its messages.
+var errChatCompletionConversation = errors.New(
+	"conversation is not valid in a chat.completion step; a chat.completion step that depends on it inherits its messages")
 
 // ParseLLMConfig reads an llm block, written as a step's llm field is, in
 // YAML or JSON, and checks it as a step's would be.
@@ -2729,20 +3106,23 @@ func ParseLLMConfig(data []byte) (*ir.LLMConfig, error) {
 	if err := yaml.UnmarshalWithOptions(data, &cfg, yaml.Strict()); err != nil {
 		return nil, fmt.Errorf("llm: %w", err)
 	}
-	return llmConfigOf(&cfg)
+	if err := rejectLLMConnection(&cfg); err != nil {
+		return nil, err
+	}
+	return llmConfigOf(buildContext{}, &cfg, nil)
 }
 
 // llmConfigOf checks an llm block and returns the configuration it gives.
-func llmConfigOf(cfg *llmConfig) (*ir.LLMConfig, error) {
+// dagLLM is the DAG-level llm block that a chat.completion step falls back
+// on for its connection and model, and nil for any other block.
+func llmConfigOf(ctx buildContext, cfg *llmConfig, dagLLM *ir.LLMConfig) (*ir.LLMConfig, error) {
 	// Validate provider if specified (for single model config)
 	if err := validateLLMProvider(cfg.Provider); err != nil {
 		return nil, ir.NewValidationError("llm.provider", cfg.Provider, err)
 	}
-
-	// Model is required when llm config is provided
-	if cfg.Model.IsZero() {
-		return nil, ir.NewValidationError("llm.model", nil,
-			fmt.Errorf("model must be specified when llm config is provided"))
+	connection, err := chatConnection(cfg, dagLLM)
+	if err != nil {
+		return nil, err
 	}
 
 	// Get model string or entries from the parsed value
@@ -2750,14 +3130,25 @@ func llmConfigOf(cfg *llmConfig) (*ir.LLMConfig, error) {
 	var models []ir.ModelEntry
 
 	if cfg.Model.IsArray() {
-		var err error
 		models, err = convertModelEntries(cfg.Model.Entries())
 		if err != nil {
 			return nil, err
 		}
 	} else {
 		modelString = cfg.Model.String()
-		if modelString == "" {
+		// A step on a connection takes llm.model when it is one model and
+		// llm.connection names the same connection (Spec 093 "Keys").
+		if modelString == "" && connection != "" && dagLLM != nil && dagLLM.Connection == connection {
+			if len(dagLLM.Models) > 0 {
+				return nil, ir.NewValidationError("llm.model", nil, connectionBesideList(connection))
+			}
+			modelString = dagLLM.Model
+		}
+		switch {
+		case modelString != "":
+		case connection != "":
+			return nil, ir.NewValidationError("llm.model", nil, missingConnectionModel(connection))
+		default:
 			return nil, ir.NewValidationError("llm.model", cfg.Model.Value(),
 				fmt.Errorf("model must be specified when llm config is provided"))
 		}
@@ -2815,11 +3206,23 @@ func llmConfigOf(cfg *llmConfig) (*ir.LLMConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	skills, err := parseSkillEntries(ctx, cfg.Skills, "llm.skills")
+	if err != nil {
+		return nil, err
+	}
+	if err := validateToolLimits(cfg); err != nil {
+		return nil, err
+	}
+	mcpServers, err := parseMCPServers(cfg.MCPServers, "llm.mcp_servers")
+	if err != nil {
+		return nil, err
+	}
 
 	return &ir.LLMConfig{
 		Provider:          cfg.Provider,
 		Model:             modelString,
 		Models:            models,
+		Connection:        connection,
 		System:            cfg.System,
 		Temperature:       cfg.Temperature,
 		MaxTokens:         cfg.MaxTokens,
@@ -2830,11 +3233,29 @@ func llmConfigOf(cfg *llmConfig) (*ir.LLMConfig, error) {
 		Stream:            cfg.Stream,
 		Thinking:          thinking,
 		ToolEntries:       toolEntries,
+		Skills:            skills,
 		MaxToolIterations: cfg.MaxToolIterations,
 		WebSearch:         buildWebSearchConfig(cfg.WebSearch),
 		Files:             cfg.Files.Values(),
 		MaxFileChars:      cfg.MaxFileChars,
+		MCPServers:        mcpServers,
+
+		MaxTools:           cfg.MaxTools,
+		ToolResultMaxBytes: cfg.ToolResultMaxBytes,
 	}, nil
+}
+
+// validateToolLimits checks the size limits of the tool catalog.
+func validateToolLimits(cfg *llmConfig) error {
+	if cfg.MaxTools != nil && *cfg.MaxTools < 1 {
+		return ir.NewValidationError("llm.max_tools", *cfg.MaxTools,
+			fmt.Errorf("max_tools must be at least 1"))
+	}
+	if cfg.ToolResultMaxBytes != nil && *cfg.ToolResultMaxBytes < 0 {
+		return ir.NewValidationError("llm.tool_result_max_bytes", *cfg.ToolResultMaxBytes,
+			fmt.Errorf("tool_result_max_bytes must not be negative; 0 disables the limit"))
+	}
+	return nil
 }
 
 func validateAgentLLMLimits(cfg *llmConfig, agentRoot bool) error {
@@ -2935,8 +3356,12 @@ func convertModelEntries(entries []types.ModelEntry) ([]ir.ModelEntry, error) {
 		if err := validateLLMProvider(e.Provider); err != nil {
 			return nil, ir.NewValidationError(fmt.Sprintf("llm.model[%d].provider", i), e.Provider, err)
 		}
+		if err := checkModelEntryConnection(e, i); err != nil {
+			return nil, err
+		}
 		models[i] = ir.ModelEntry{
 			Provider:      e.Provider,
+			Connection:    e.Connection,
 			Name:          e.Name,
 			Temperature:   e.Temperature,
 			MaxTokens:     e.MaxTokens,

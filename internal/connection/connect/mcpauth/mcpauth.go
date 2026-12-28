@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package mcpauth connects any remote MCP server that follows the MCP
@@ -32,10 +32,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"golang.org/x/oauth2"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
+	"github.com/dagucloud/dagu/v3/internal/cmn/netutil"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect/generic"
 )
 
 const (
@@ -83,10 +83,13 @@ type Provider struct {
 
 // New returns a provider.
 func New() *Provider {
-	base, _ := http.DefaultTransport.(*http.Transport)
+	base := &http.Transport{Proxy: http.ProxyFromEnvironment}
+	if t, ok := http.DefaultTransport.(*http.Transport); ok {
+		base = t.Clone()
+	}
 	return &Provider{
 		Provider: generic.New(),
-		base:     base.Clone(),
+		base:     base,
 		lookup: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
@@ -100,7 +103,7 @@ func (p *Provider) ParseClientFile([]byte, connect.RedirectOptions) (*connection
 }
 
 // AuthorizationParams adds the connection's MCP server as the resource.
-func (p *Provider) AuthorizationParams(conn *connection.Connection) []oauth2.AuthCodeOption {
+func (p *Provider) AuthorizationParams(_ *connection.App, conn *connection.Connection) []oauth2.AuthCodeOption {
 	return []oauth2.AuthCodeOption{oauth2.SetAuthURLParam(resourceParam, conn.Resource)}
 }
 

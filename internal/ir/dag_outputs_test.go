@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -40,10 +40,11 @@ func outputsDAG() *DAG {
 }
 
 func outputsStatus(status Status, published string) *DAGRunStatus {
-	return &DAGRunStatus{Status: status, Nodes: []*Node{
-		{Step: Step{ID: "diagnose"}, Status: NodeSucceeded, StepOutputsValue: &published},
-		{Step: Step{ID: "later"}, Status: NodeSkipped},
-	}}
+	st := InitialStatus(outputsDAG())
+	st.Status = status
+	st.Nodes[0].Status, st.Nodes[0].StepOutputsValue = NodeSucceeded, &published
+	st.Nodes[1].Status = NodeSkipped
+	return &st
 }
 
 // published is the stored shape: every declared output is a JSON string
@@ -61,6 +62,21 @@ func TestProjectDAGOutputs(t *testing.T) {
 	// JSON text in a json output stays a string.
 	require.JSONEq(t, `{"summary":"all good","findings":{"n":1,"items":["a"]},"count":"3",`+
 		`"quoted":"x","num":42,"nothing":null,"list":[1,2],"bad":"{not json"}`, string(encoded))
+}
+
+// A status gives the results without the DAG definition, also after it was
+// stored, since a worker's child run leaves no definition with the coordinator.
+func TestRunStatusResults(t *testing.T) {
+	t.Parallel()
+
+	st := outputsStatus(Succeeded, published)
+	encoded, err := json.Marshal(st)
+	require.NoError(t, err)
+	var stored DAGRunStatus
+	require.NoError(t, json.Unmarshal(encoded, &stored))
+
+	require.Equal(t, ProjectDAGOutputs(outputsDAG(), st), stored.Results())
+	require.Nil(t, outputsStatus(Failed, published).Results())
 }
 
 func TestProjectDAGOutputsPartial(t *testing.T) {
@@ -137,4 +153,36 @@ func TestProjectDAGOutputsCaptured(t *testing.T) {
 	encoded, err := json.Marshal(ProjectDAGOutputs(dag, status))
 	require.NoError(t, err)
 	require.JSONEq(t, `{"report":{"ok":true},"count":3}`, string(encoded))
+}
+
+func TestIsStringDAGOutput(t *testing.T) {
+	t.Parallel()
+
+	capture := StepDeclaredOutputSourceCapture
+	decls := []StepOutputDeclaration{
+		{Name: "untyped"},
+		{Name: "text", Type: StepDeclaredOutputTypeString},
+		{Name: "doc", Type: StepDeclaredOutputTypeJSON},
+		{Name: "reply", Type: StepDeclaredOutputTypeString, Source: capture},
+		{Name: "count", Type: StepDeclaredOutputTypeJSON, Source: capture},
+		{Name: "written", Source: capture},
+		{Name: "report", Path: "out/report.md"},
+	}
+	dag := &DAG{
+		Outputs: map[string]DAGOutput{"undeclared": {Step: "sub", Output: "n"}},
+		Steps:   []Step{{ID: "s", Outputs: decls}, {ID: "sub"}},
+	}
+	for _, decl := range decls {
+		dag.Outputs[decl.Name] = DAGOutput{Step: "s", Output: decl.Name}
+	}
+
+	// A captured output with no type, such as a value of outputs.write, may hold
+	// any JSON value, so only a captured output typed string counts.
+	want := map[string]bool{
+		"untyped": true, "text": true, "reply": true,
+		"doc": false, "count": false, "written": false, "report": false, "undeclared": false, "unknown": false,
+	}
+	for name, isString := range want {
+		require.Equal(t, isString, IsStringDAGOutput(dag, name), name)
+	}
 }

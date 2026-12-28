@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package subflow adapts Dagu child workflow execution to the runtime executor's
@@ -12,20 +12,23 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/modelusage"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 var (
@@ -45,6 +48,14 @@ const (
 	defaultCancellationTimeout  = 30 * time.Second
 	defaultCancellationLogDelay = 5 * time.Second
 	defaultMaxConsecutiveErrors = 10
+	// unreachablePollLimit is how many poll intervals apart a child's
+	// status polls grow while no coordinator answers.
+	unreachablePollLimit = 16
+	// defaultUnavailableLimit is how long a wait for a child goes on while
+	// no coordinator can serve it. A worker cancels a run whose coordinator
+	// it has not reached for as long, so a longer coordinator outage loses
+	// the child anyway.
+	defaultUnavailableLimit = dagrun.DefaultStaleLeaseThreshold
 )
 
 var _ executor.SubWorkflowRunner = (*Runner)(nil)
@@ -58,6 +69,7 @@ type Runner struct {
 	logInterval          time.Duration
 	cancellationTimeout  time.Duration
 	maxConsecutiveErrors int
+	unavailableLimit     time.Duration
 }
 
 // Option configures Runner.
@@ -101,6 +113,7 @@ func New(dispatcher dispatch.Dispatcher, defaultMode config.ExecutionMode, opts 
 		logInterval:          defaultLogInterval,
 		cancellationTimeout:  defaultCancellationTimeout,
 		maxConsecutiveErrors: defaultMaxConsecutiveErrors,
+		unavailableLimit:     defaultUnavailableLimit,
 	}
 	for _, opt := range opts {
 		opt(r)
@@ -116,6 +129,9 @@ func New(dispatcher dispatch.Dispatcher, defaultMode config.ExecutionMode, opts 
 	}
 	if r.maxConsecutiveErrors <= 0 {
 		r.maxConsecutiveErrors = defaultMaxConsecutiveErrors
+	}
+	if r.unavailableLimit <= 0 {
+		r.unavailableLimit = defaultUnavailableLimit
 	}
 	return r
 }
@@ -258,15 +274,25 @@ func (r *Runner) validate(req executor.SubWorkflowRequest) error {
 	return nil
 }
 
+// uploadWorkspace gives the coordinator the workspace that a task of the child
+// refers to. A nil workspace has nothing to upload.
+func (r *Runner) uploadWorkspace(ctx context.Context, workspace *executor.SubWorkflowWorkspace) error {
+	if workspace == nil {
+		return nil
+	}
+	client, ok := r.dispatcher.(workspacebundle.Client)
+	if !ok {
+		return fmt.Errorf("dispatcher does not support workspace bundles")
+	}
+	if err := client.PutWorkspaceBundle(ctx, workspace.Descriptor, workspace.Archive); err != nil {
+		return fmt.Errorf("upload workspace bundle: %w", err)
+	}
+	return nil
+}
+
 func (r *Runner) dispatchStart(ctx context.Context, req executor.SubWorkflowRequest) error {
-	if req.Workspace != nil {
-		client, ok := r.dispatcher.(workspacebundle.Client)
-		if !ok {
-			return fmt.Errorf("dispatcher does not support workspace bundles")
-		}
-		if err := client.PutWorkspaceBundle(ctx, req.Workspace.Descriptor, req.Workspace.Archive); err != nil {
-			return fmt.Errorf("upload workspace bundle: %w", err)
-		}
+	if err := r.uploadWorkspace(ctx, req.Workspace); err != nil {
+		return err
 	}
 
 	task, err := r.buildStartTask(req)
@@ -304,6 +330,10 @@ func (r *Runner) dispatchRetryWithStatus(
 	includeDownstream bool,
 	bypassPreconditions bool,
 ) error {
+	if err := r.uploadWorkspace(ctx, req.Workspace); err != nil {
+		return err
+	}
+
 	task, err := r.buildRetryTask(req, stepName, previousStatus, includeDownstream, bypassPreconditions)
 	if err != nil {
 		return fmt.Errorf("failed to build retry coordinator task: %w", err)
@@ -335,13 +365,13 @@ func (r *Runner) buildStartTask(req executor.SubWorkflowRequest) (*dispatch.Disp
 	if err != nil {
 		return nil, err
 	}
-	return executor.CreateTask(
+	return withCarriedSecrets(executor.CreateTask(
 		req.DAG.Name,
 		string(req.DAG.YamlData),
 		dispatch.DispatchOperationStart,
 		req.RunID,
 		opts...,
-	), nil
+	), req), nil
 }
 
 func (r *Runner) buildRetryTask(
@@ -352,6 +382,11 @@ func (r *Runner) buildRetryTask(
 	bypassPreconditions bool,
 ) (*dispatch.DispatchTask, error) {
 	extra := []executor.TaskOption{executor.WithPreviousStatus(previousStatus)}
+	// The agent sessions that the retry resumes live on the worker that
+	// started them.
+	if owner := ir.RetryAgentOwnerWorkerID(previousStatus, stepName, includeDownstream); owner != "" && req.TargetWorkerID == "" {
+		extra = append(extra, executor.WithTargetWorkerID(owner))
+	}
 	if stepName != "" {
 		extra = append(extra, executor.WithStep(stepName))
 	}
@@ -365,13 +400,36 @@ func (r *Runner) buildRetryTask(
 	if err != nil {
 		return nil, err
 	}
-	return executor.CreateTask(
+	return withCarriedSecrets(executor.CreateTask(
 		req.DAG.Name,
 		string(req.DAG.YamlData),
 		dispatch.DispatchOperationRetry,
 		req.RunID,
 		opts...,
-	), nil
+	), req), nil
+}
+
+// withCarriedSecrets sets ParentSecrets of task to each value of a secret of
+// the parent run that the task carries: in its params, passed env, parallel
+// item or previous status, in any spelling that masking knows, or in the
+// param values of req before the task quoted them. The worker gets these
+// values with the task anyway, and no other secret of the parent run
+// (Spec 103).
+func withCarriedSecrets(task *dispatch.DispatchTask, req executor.SubWorkflowRequest) *dispatch.DispatchTask {
+	texts := append([]string{task.Params, task.ParallelItem, req.Params}, task.PassedEnv...)
+	if req.NodeStep != "" && req.ParentDAG != nil {
+		texts = append(texts, req.ParentDAG.Params...)
+	}
+	if task.PreviousStatus != nil {
+		texts = append(texts, task.PreviousStatus.Params)
+	}
+	for _, secret := range req.ParentSecrets {
+		masker := masking.NewValueMasker([]string{secret})
+		if slices.ContainsFunc(texts, masker.Matches) {
+			task.ParentSecrets = append(task.ParentSecrets, secret)
+		}
+	}
+	return task
 }
 
 func (r *Runner) existingStatus(
@@ -401,7 +459,9 @@ func (r *Runner) taskOptions(
 	options := []executor.TaskOption{
 		executor.WithRootDagRun(req.RootDAGRun),
 		executor.WithParentDagRun(req.ParentDAGRun),
+		executor.WithCallPath(req.CallPath),
 		executor.WithWorkerSelector(cloneMap(req.WorkerSelector)),
+		executor.WithSkills(childSkills(req)),
 	}
 	if req.TargetWorkerID != "" {
 		options = append(options,
@@ -421,15 +481,15 @@ func (r *Runner) taskOptions(
 		options = append(options, executor.WithPassedEnv(req.PassedEnv))
 	}
 	if baseConfig := subWorkflowBaseConfig(req); len(baseConfig) > 0 {
-		options = append(options, executor.WithBaseConfig(string(baseConfig), subWorkflowBaseWorkspace(req)))
+		options = append(options, executor.WithBaseConfig(string(baseConfig)))
 	}
 	if req.DAG.SourceFile != "" {
-		options = append(options, executor.WithSourceFile(req.DAG.SourceFile))
+		options = append(options, executor.WithSourceFile(req.DAG.SourceFile, req.DAG.IdentityFile))
 	}
 	if req.ExternalStepRetry {
 		options = append(options, executor.WithExternalStepRetry(true))
 	}
-	if len(req.RetryPath.Hops) > 0 {
+	if len(req.RetryPath.Hops) > 0 || req.RetryPath.Live {
 		options = append(options, executor.WithRetryPath(req.RetryPath))
 	}
 	if req.ProfileName != "" {
@@ -453,13 +513,14 @@ func (r *Runner) taskOptions(
 	return options, nil
 }
 
-func subWorkflowBaseWorkspace(req executor.SubWorkflowRequest) *string {
-	// Provenance follows inherited base content; legacy children may have content without provenance.
-	if req.ParentDAG != nil && (req.DAG.BaseConfigWorkspace == nil ||
-		(len(req.DAG.BaseConfigData) == 0 && req.Workspace == nil)) {
-		return req.ParentDAG.BaseConfigWorkspace
+// childSkills returns the skills that a load of the child's definition takes.
+// The definition of a local DAG or of a command step with nodes holds
+// documents of the parent's file, so the parent's skills join the child's.
+func childSkills(req executor.SubWorkflowRequest) []ir.SkillEntry {
+	if req.ParentDAG != nil && (req.NodeStep != "" || req.ParentDAG.LocalDAGs[req.DAG.Name] != nil) {
+		return ir.SkillEntries(req.DAG, req.ParentDAG)
 	}
-	return req.DAG.BaseConfigWorkspace
+	return ir.SkillEntries(req.DAG)
 }
 
 func subWorkflowBaseConfig(req executor.SubWorkflowRequest) []byte {
@@ -478,14 +539,18 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 		tag.DAG(req.DAG.Name),
 	)
 
-	ticker := time.NewTicker(r.pollInterval)
-	defer ticker.Stop()
+	pollDelay := r.pollInterval
+	poll := time.NewTimer(pollDelay)
+	defer poll.Stop()
 
 	logTicker := time.NewTicker(r.logInterval)
 	defer logTicker.Stop()
 
 	start := time.Now()
 	var consecutiveErrors int
+	// unavailableSince is when the first of the current run of polls that
+	// no coordinator could serve started; zero while a coordinator answers.
+	var unavailableSince time.Time
 
 	for {
 		select {
@@ -498,8 +563,39 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 			}
 			return r.waitForCancellation(cancelCtx, req, start)
 
-		case <-ticker.C:
-			status, err := r.getFullStatus(ctx, req)
+		case <-poll.C:
+			// A lookup no coordinator answers within the limit reports the
+			// coordinator unavailable, so one that accepts the call but
+			// never answers cannot hold the wait.
+			polledAt := time.Now()
+			lookupCtx, cancelLookup := context.WithTimeout(ctx, r.unavailableLimit)
+			status, err := r.getFullStatus(lookupCtx, req)
+			cancelLookup()
+			if errors.Is(err, dispatch.ErrCoordinatorUnavailable) {
+				// The child's outcome is unknown, not failed, so the wait
+				// outlasts a coordinator restart. An outage past the limit
+				// has made the child's worker cancel it, or has a lasting
+				// cause, such as a namespace the coordinator never opens, so
+				// it ends the wait. A child whose worker still reaches a
+				// coordinator may run on, which the error reports. Each
+				// poll that reaches no coordinator logs in the client, so
+				// the polls back off.
+				if unavailableSince.IsZero() {
+					logger.Warn(waitCtx, "Coordinator unreachable; waiting for it to report the child workflow run",
+						tag.Error(err),
+					)
+					unavailableSince = polledAt
+				}
+				if time.Since(unavailableSince) >= r.unavailableLimit {
+					return nil, fmt.Errorf("no coordinator reported the status of child workflow run %s for %s, so it may still be running: %w", req.RunID, r.unavailableLimit, err)
+				}
+				pollDelay = min(2*pollDelay, unreachablePollLimit*r.pollInterval)
+				poll.Reset(pollDelay)
+				continue
+			}
+			unavailableSince = time.Time{}
+			pollDelay = r.pollInterval
+			poll.Reset(pollDelay)
 			if err != nil {
 				consecutiveErrors++
 				logger.Warn(waitCtx, "Failed to get child workflow status",
@@ -507,7 +603,7 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 					slog.Int("consecutive_errors", consecutiveErrors),
 				)
 				if consecutiveErrors >= r.maxConsecutiveErrors {
-					return nil, fmt.Errorf("lost connection to coordinator after %d attempts: %w", consecutiveErrors, err)
+					return nil, fmt.Errorf("failed to get child workflow status %d times in a row: %w", consecutiveErrors, err)
 				}
 				continue
 			}
@@ -518,6 +614,14 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 
 			if len(result.PendingStepRetries) > 0 {
 				logger.Info(waitCtx, "Distributed child workflow returned pending step retry")
+				return result, nil
+			}
+
+			// A child that waits for a person may wait for days, so the
+			// parent waits as well, with no process to follow it. The action
+			// that ends the wait resumes the parent, which continues the child.
+			if result.Status == ir.Waiting {
+				logger.Info(waitCtx, "Distributed child workflow waits for a person", tag.SubDAG(result.Name))
 				return result, nil
 			}
 
@@ -627,24 +731,21 @@ func statusToRunStatus(status *ir.DAGRunStatus, runID string) *ir.RunStatus {
 		Name:               status.Name,
 		DAGRunID:           runID,
 		Params:             status.Params,
-		Outputs:            outputVariablesFromNodes(nodes),
-		OutputValues:       outputValuesFromNodes(nodes),
+		Outputs:            outputVariables(status, nodes),
+		OutputValues:       outputValues(status, nodes),
 		Status:             status.Status,
 		PreconditionNotMet: preconditionNotMet(status),
+		Incomplete:         status.Status == ir.Aborted && status.Incomplete,
 		PendingStepRetries: ir.PendingStepRetriesFromStatus(status),
 		ModelUsage:         status.ModelUsageTotal(),
 		ConnectionCause:    status.ConnectionCause(),
 		Steps:              stepProgress(status),
 		StartedAt:          status.StartedAt,
 		FinishedAt:         status.FinishedAt,
+		Unsettled:          status.HasUnsettledFailure(),
 	}
 	if failed := lastFailedNode(status); failed != nil {
 		result.FailedStep = failed.Step.Name
-	}
-	if ws, state := workspace.WorkspaceLabelFromLabels(ir.NewLabels(status.Labels)); state == workspace.WorkspaceLabelInvalid {
-		result.ConnectionCause = nil
-	} else {
-		result.CauseWorkspace = ws
 	}
 	return result
 }
@@ -663,8 +764,12 @@ func stepProgress(status *ir.DAGRunStatus) *ir.StepProgress {
 
 // childFailure returns the error of a failed child run: the error of the step
 // that failed last, which is what a child run in the parent's process returns,
-// so the parent step gets the same exit code either way.
+// so the parent step gets the same exit code either way. An incomplete child run
+// returns its own error for the same reason.
 func childFailure(status *ir.DAGRunStatus, runID string) error {
+	if status.Status == ir.Aborted && status.Incomplete {
+		return errors.New(status.Error)
+	}
 	if status.Status != ir.Failed {
 		return nil
 	}
@@ -704,7 +809,10 @@ func preconditionNotMet(status *ir.DAGRunStatus) bool {
 	return false
 }
 
-func outputVariablesFromNodes(nodes []*ir.Node) map[string]string {
+// outputVariables merges the output variables of nodes, those of the run of status
+// in run order. It leaves out a name that the DAG declares when the run has no
+// result for it, so that no reader takes the variable for the result.
+func outputVariables(status *ir.DAGRunStatus, nodes []*ir.Node) map[string]string {
 	outputs := make(map[string]string)
 	for _, node := range nodes {
 		if node == nil || node.OutputVariables == nil {
@@ -727,13 +835,22 @@ func outputVariablesFromNodes(nodes []*ir.Node) map[string]string {
 			return true
 		})
 	}
+	if status.Status.IsSuccess() {
+		results := status.Results()
+		for name := range status.DAGOutputs {
+			if _, ok := results[name]; !ok {
+				delete(outputs, name)
+			}
+		}
+	}
 	return outputs
 }
 
-// outputValuesFromNodes merges every node's published outputs into the run's
-// outputs. A payload that is not an object, such as the array a parallel step
-// publishes, has no names to merge under and does not reach the parent run.
-func outputValuesFromNodes(nodes []*ir.Node) map[string]any {
+// outputValues merges the published outputs of nodes, those of the run of status
+// in run order, and the results that its DAG declares into the run's outputs. A
+// payload that is not an object, such as the array a parallel step publishes,
+// has no names to merge under and does not reach the parent run.
+func outputValues(status *ir.DAGRunStatus, nodes []*ir.Node) map[string]any {
 	outputs := make(map[string]any)
 	for _, node := range nodes {
 		if node == nil || node.OutputsValue == nil {
@@ -745,6 +862,7 @@ func outputValuesFromNodes(nodes []*ir.Node) map[string]any {
 		}
 		maps.Copy(outputs, values)
 	}
+	runtime.SetResults(outputs, status)
 	if len(outputs) == 0 {
 		return nil
 	}

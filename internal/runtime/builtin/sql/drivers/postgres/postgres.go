@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package postgres provides the PostgreSQL driver for the SQL executor.
@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	sqlexec "github.com/dagucloud/dagu/v2/internal/runtime/builtin/sql"
+	sqlexec "github.com/dagucloud/dagu/v3/internal/runtime/builtin/sql"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // PostgreSQL driver
 )
@@ -86,6 +86,12 @@ func (d *PostgresDriver) PlaceholderFormat() string {
 // This handles reserved words and special characters by wrapping in double quotes.
 func (d *PostgresDriver) QuoteIdentifier(name string) string {
 	return sqlexec.QuoteIdentifier(name)
+}
+
+// MaxParams returns the limit of the PostgreSQL protocol, which counts
+// parameters in 16 bits.
+func (d *PostgresDriver) MaxParams() int {
+	return 65535
 }
 
 // BuildInsertQuery generates a multi-row INSERT statement for PostgreSQL.

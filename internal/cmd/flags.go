@@ -1,10 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
 
 import (
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -79,10 +79,18 @@ var (
 		bindViper: true,
 	}
 
-	// projectsDirFlag stays hidden while projects are off by default.
-	projectsDirFlag = commandLineFlag{
+	namespacesDirFlag = commandLineFlag{
+		name:      "namespaces-dir",
+		usage:     "Directory containing the DAG directories of namespaces (default: $HOME/.config/dagu/namespaces)",
+		bindViper: true,
+		viperKey:  "paths.namespaces_dir",
+	}
+
+	// legacyNamespacesDirFlag is the old name of --namespaces-dir, read in
+	// its place until v3.1.
+	legacyNamespacesDirFlag = commandLineFlag{
 		name:      "projects-dir",
-		usage:     "Directory containing the DAG directories of projects (default: $HOME/.config/dagu/projects)",
+		usage:     "Deprecated: use --namespaces-dir",
 		bindViper: true,
 		viperKey:  "paths.projects_dir",
 		hidden:    true,
@@ -133,7 +141,7 @@ var (
 
 	labelsFlag = commandLineFlag{
 		name:  "labels",
-		usage: "Additional labels (comma-separated key=value or key-only, e.g., workspace=foo,env=prod)",
+		usage: "Additional labels (comma-separated key=value or key-only, e.g., team=data,env=prod)",
 	}
 
 	tagsFlag = commandLineFlag{
@@ -189,6 +197,13 @@ var (
 		name:      "sub-run-id",
 		shorthand: "s",
 		usage:     "Sub dag-run ID for checking the status of a nested dag-run (requires --run-id)",
+	}
+
+	statusFormatFlag = commandLineFlag{
+		name:         "format",
+		shorthand:    "f",
+		defaultValue: "text",
+		usage:        "Output format: text (default) or json",
 	}
 
 	dagRunFlagDequeue = commandLineFlag{
@@ -339,7 +354,7 @@ var (
 var (
 	peerInsecureFlag = commandLineFlag{
 		name:      "peer.insecure",
-		usage:     "Calls to a coordinator: true h2c; false TLS only; unset built-in TLS when its CA is known, else h2c",
+		usage:     "Calls to a coordinator: true h2c; false TLS only; unset TLS when peer TLS files are set or the coordinator's CA is known, else h2c",
 		isBool:    true,
 		bindViper: true,
 	}
@@ -597,16 +612,19 @@ var (
 )
 
 // baseFlags are included in every command.
-var baseFlags = []commandLineFlag{configFlag, daguHomeFlag, quietFlag, cpuProfileFlag, projectFlag}
+var baseFlags = []commandLineFlag{configFlag, daguHomeFlag, quietFlag, cpuProfileFlag, namespaceFlag, legacyNamespaceFlag}
 
 // initFlags registers CLI flags on the provided Cobra command.
-// Base flags (config, dagu-home, quiet, cpu-profile, project) are always
+// Base flags (config, dagu-home, quiet, cpu-profile, namespace) are always
 // included.
 func initFlags(cmd *cobra.Command, additionalFlags ...commandLineFlag) {
 	allFlags := append(baseFlags, additionalFlags...)
 
 	for _, flag := range allFlags {
 		registerFlag(cmd, flag)
+	}
+	if refusesNamespaceFlag(cmd.Name()) {
+		_ = cmd.Flags().MarkHidden(namespaceFlag.name)
 	}
 }
 

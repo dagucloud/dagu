@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package launcher_test
@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
 )
 
 func longRunningSpec() launcher.CmdSpec {
@@ -91,6 +91,40 @@ func TestProcessRegistrySkipsExitedProcesses(t *testing.T) {
 	case <-reg.Propagate(ctx, os.Interrupt):
 	case <-time.After(5 * time.Second):
 		t.Fatal("propagation waited for an exited process")
+	}
+}
+
+// A process counts as running until its OnExit returns, so a supervisor that
+// waits for its runs also waits for their exit handling.
+func TestProcessRegistryWaitsForOnExit(t *testing.T) {
+	reg := launcher.NewProcessRegistry()
+	ctx := launcher.ContextWithProcessRegistry(t.Context(), reg)
+	exited := make(chan error, 1)
+	release := make(chan struct{})
+	spec := quickSpec()
+	spec.OnExit = func(err error) {
+		exited <- err
+		<-release
+	}
+	_, err := launcher.StartProcess(ctx, spec)
+	require.NoError(t, err)
+
+	select {
+	case err := <-exited:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("OnExit did not run after the process exited")
+	}
+	select {
+	case <-reg.Idle():
+		t.Fatal("the registry was idle while OnExit ran")
+	default:
+	}
+	close(release)
+	select {
+	case <-reg.Idle():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the registry stayed busy after OnExit returned")
 	}
 }
 

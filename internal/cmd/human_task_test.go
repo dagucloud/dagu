@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/humantask"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	fileproc "github.com/dagucloud/dagu/v2/internal/persis/file/proc"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/humantask"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	fileproc "github.com/dagucloud/dagu/v3/internal/persis/file/proc"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,6 +33,7 @@ func TestHumanTaskCommandStructure(t *testing.T) {
 	assert.Equal(t, commandScopeLocalOnly, scopeForCommand(complete.Name()))
 	assert.NotNil(t, complete.Flags().Lookup(humanTaskFlagInput))
 	assert.NotNil(t, complete.Flags().Lookup(humanTaskFlagInputsJSON))
+	assert.NotNil(t, complete.Flags().Lookup(humanTaskFlagExpectedIteration))
 	assert.NotNil(t, complete.Flags().Lookup(humanTaskRunIDFlag.name))
 	assert.NotNil(t, complete.Flags().Lookup(humanTaskStepFlag.name))
 
@@ -369,12 +370,12 @@ func TestRunHumanTaskPushBackReportsResumeState(t *testing.T) {
 		assert.Equal(t, "Pushed back human task review to implement; DAG-run was already queued for resume.\n", fixture.output.String())
 	})
 
-	// A failed step elsewhere keeps the run waiting until the other task is resolved.
+	// A step with build inputs waits for every other step that waits.
 	t.Run("RemainsWaiting", func(t *testing.T) {
 		fixture := newHumanTaskPushBackFixture(t)
 		require.NoError(t, fixture.command.Flags().Set(humanTaskFlagInput, "feedback=add tests"))
+		fixture.status.Nodes[0].Step.Inputs = []ir.StepInputDeclaration{{Name: "src", Path: "src"}}
 		fixture.status.Nodes = append(fixture.status.Nodes,
-			&ir.Node{Step: ir.Step{ID: "lint", Name: "lint"}, Status: ir.NodeFailed},
 			&ir.Node{Step: ir.Step{ID: "approval", Name: "Approval"}, Status: ir.NodeWaiting},
 		)
 

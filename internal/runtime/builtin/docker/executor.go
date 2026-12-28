@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package docker
@@ -15,15 +15,15 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/signal"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/signal"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtimeenv"
 )
 
 var (
@@ -102,8 +102,10 @@ type docker struct {
 	cancel    func()
 	cfg       *Config
 	container *Client
-	mu        sync.Mutex
+	mu        sync.Mutex // guards context, cancel, container, killed, done, exitCode
 	exitCode  int
+	killed    bool
+	done      chan struct{}
 }
 
 func (e *docker) SetStdout(out io.Writer) {
@@ -115,32 +117,46 @@ func (e *docker) SetStderr(out io.Writer) {
 }
 
 func (e *docker) Kill(sig os.Signal) error {
-	if e.cancel != nil {
-		e.cancel()
-		e.cancel = nil
+	e.mu.Lock()
+	e.killed = true
+	cancel := e.cancel
+	e.cancel = nil
+	container := e.container
+	runCtx := e.context
+	done := e.done
+	e.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
 	}
-	if e.container == nil {
+	if container == nil {
 		return nil
 	}
 
 	if sig == syscall.SIGKILL {
-		return e.container.Stop(sig)
+		return container.Stop(sig)
 	}
 	if sig == syscall.SIGTERM && e.step.SignalOnStop != "" {
 		sig = syscall.Signal(signal.GetSignalNum(e.step.SignalOnStop))
 	}
 
-	// Wait for max clean up time before forcefully killing the container
+	// Wait for max clean up time before forcefully killing the container,
+	// unless Run returns first.
 	go func() {
-		env := runtime.GetEnv(e.context)
-		<-time.After(env.DAG.MaxCleanUpTime)
-		logger.Warn(e.context, "Forcefully stopping container after max clean up time",
-			slog.String("container", e.step.Name),
-		)
-		_ = e.container.Stop(syscall.SIGKILL)
+		env := runtime.GetEnv(runCtx)
+		timer := time.NewTimer(env.DAG.MaxCleanUpTime)
+		defer timer.Stop()
+		select {
+		case <-done:
+		case <-timer.C:
+			logger.Warn(runCtx, "Forcefully stopping container after max clean up time",
+				slog.String("container", e.step.Name),
+			)
+			_ = container.Stop(syscall.SIGKILL)
+		}
 	}()
 
-	return e.container.Stop(sig)
+	return container.Stop(sig)
 }
 
 func (e *docker) Run(ctx context.Context) error {
@@ -150,15 +166,25 @@ func (e *docker) Run(ctx context.Context) error {
 	)
 
 	ctx, cancelFunc := context.WithCancel(ctx)
+	defer cancelFunc()
+	done := make(chan struct{})
+
+	// A Kill that arrives before Run has nothing to cancel, so Run honors it.
+	e.mu.Lock()
+	if e.killed {
+		e.mu.Unlock()
+		return context.Canceled
+	}
 	e.context = ctx
 	e.cancel = cancelFunc
-
-	defer cancelFunc()
+	e.done = done
+	e.mu.Unlock()
+	defer close(done)
 
 	// Wrap stderr with a tail writer to capture recent output for inclusion in
 	// error messages. Use encoding from DAGContext to properly decode non-UTF-8 output.
 	env := runtime.GetEnv(ctx)
-	tw := executor.NewTailWriterWithEncoding(e.stderr, 0, env.LogEncodingCharset)
+	tw := runtime.NewOutputTail(ctx, e.stderr)
 	e.stderr = tw
 
 	// Only use DAG-level container client if this step does NOT have its own container config.
@@ -196,19 +222,30 @@ func (e *docker) Run(ctx context.Context) error {
 	}
 	logger.Debug(ctx, "Docker executor: container client initialized")
 
+	// Publishing the client under the lock that checks killed makes each Kill
+	// either stop this container or keep it from starting.
+	e.mu.Lock()
+	if e.killed {
+		e.mu.Unlock()
+		cli.Close(ctx)
+		return context.Canceled
+	}
 	e.container = cli
-	defer e.container.Close(ctx)
+	e.mu.Unlock()
+	defer cli.Close(ctx)
 
-	return e.runInNewContainer(ctx, tw)
+	return e.runInNewContainer(ctx, cli, tw)
 }
 
 // runInExistingContainer executes commands in an existing container from context.
 func (e *docker) runInExistingContainer(ctx context.Context, cli *Client, tw *executor.TailWriter) error {
 	execOpts := nativeExecOptions()
+	execOpts.Identity = runtime.GetEnv(ctx).Identity
+	defer cli.RemoveIdentityConfig(ctx, execOpts.Identity)
 
 	// If no commands, run with empty command (use image default)
 	if len(e.step.Commands) == 0 {
-		exitCode, err := cli.Exec(ctx, nil, e.stdout, e.stderr, execOpts)
+		exitCode, err := cli.Exec(ctx, nil, nil, e.stdout, e.stderr, execOpts)
 		e.setExitCode(exitCode)
 		if err != nil && tw.Tail() != "" {
 			return fmt.Errorf("%w\nrecent stderr (tail):\n%s", err, tw.Tail())
@@ -218,7 +255,7 @@ func (e *docker) runInExistingContainer(ctx context.Context, cli *Client, tw *ex
 
 	// Execute each command sequentially
 	for i, cmdEntry := range e.step.Commands {
-		cmd := e.buildCommand(cmdEntry)
+		cmd := containerCommand(cli.cfg.Shell, cmdEntry)
 
 		logger.Debug(ctx, "Docker executor: executing command in existing container",
 			slog.Int("commandIndex", i+1),
@@ -226,7 +263,7 @@ func (e *docker) runInExistingContainer(ctx context.Context, cli *Client, tw *ex
 			slog.Any("cmd", cmd),
 		)
 
-		exitCode, err := cli.Exec(ctx, cmd, e.stdout, e.stderr, execOpts)
+		exitCode, err := cli.Exec(ctx, cmd, nil, e.stdout, e.stderr, execOpts)
 		e.setExitCode(exitCode)
 
 		if err != nil {
@@ -248,10 +285,10 @@ func (e *docker) runInExistingContainer(ctx context.Context, cli *Client, tw *ex
 }
 
 // runInNewContainer executes commands in a newly created container.
-func (e *docker) runInNewContainer(ctx context.Context, tw *executor.TailWriter) error {
+func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executor.TailWriter) error {
 	// If no step-level commands, use container.command (StartCmd) if specified
 	if len(e.step.Commands) == 0 {
-		exitCode, err := e.container.Run(ctx, e.cfg.StartCmd, e.stdout, e.stderr)
+		exitCode, err := cli.Run(ctx, e.cfg.StartCmd, nil, e.stdout, e.stderr)
 		e.setExitCode(exitCode)
 		if err != nil {
 			logger.Error(ctx, "Docker executor: Run completed with error", slog.Any("error", err))
@@ -264,14 +301,14 @@ func (e *docker) runInNewContainer(ctx context.Context, tw *executor.TailWriter)
 
 	// For single command, use the simple Run approach
 	if len(e.step.Commands) == 1 {
-		cmd := e.buildCommand(e.step.Commands[0])
+		cmd := containerCommand(e.cfg.Shell, e.step.Commands[0])
 		cmd = wrapCommandWithShell(e.cfg.Shell, cmd)
 
 		logger.Debug(ctx, "Docker executor: calling container.Run for single command",
 			slog.Any("cmd", cmd),
 		)
 
-		exitCode, err := e.container.Run(ctx, cmd, e.stdout, e.stderr)
+		exitCode, err := cli.Run(ctx, cmd, nil, e.stdout, e.stderr)
 		e.setExitCode(exitCode)
 
 		if err != nil {
@@ -290,7 +327,7 @@ func (e *docker) runInNewContainer(ctx context.Context, tw *executor.TailWriter)
 
 	// Start container in background - this will use startup:command mode if configured,
 	// otherwise the default keepalive. The container stays running while we exec commands.
-	if err := e.container.StartBackground(ctx); err != nil {
+	if err := cli.StartBackground(ctx); err != nil {
 		logger.Error(ctx, "Docker executor: failed to start container in background", slog.Any("error", err))
 		if tail := tw.Tail(); tail != "" {
 			return fmt.Errorf("failed to start container: %w\nrecent stderr (tail):\n%s", err, tail)
@@ -307,7 +344,7 @@ func (e *docker) runInNewContainer(ctx context.Context, tw *executor.TailWriter)
 		default:
 		}
 
-		cmd := e.buildCommandRaw(cmdEntry)
+		cmd := containerCommand(e.cfg.Shell, cmdEntry)
 
 		logger.Debug(ctx, "Docker executor: executing command",
 			slog.Int("commandIndex", i+1),
@@ -315,7 +352,7 @@ func (e *docker) runInNewContainer(ctx context.Context, tw *executor.TailWriter)
 			slog.Any("cmd", cmd),
 		)
 
-		exitCode, err := e.container.Exec(ctx, cmd, e.stdout, e.stderr, nativeExecOptions())
+		exitCode, err := cli.Exec(ctx, cmd, nil, e.stdout, e.stderr, nativeExecOptions())
 		e.setExitCode(exitCode)
 
 		if err != nil {
@@ -348,19 +385,14 @@ func (e *docker) setExitCode(code int) {
 	e.mu.Unlock()
 }
 
-// buildCommand builds a command slice from a CommandEntry, applying shell wrapping if configured.
-// This method is used when executing in an existing container where shell wrapping is needed.
-func (e *docker) buildCommand(cmdEntry ir.CommandEntry) []string {
-	// For shell wrapping, use CmdWithArgs (original string) instead of reconstructed array
-	// This preserves quoting and matches command executor behavior
-	if e.cfg != nil && len(e.cfg.Shell) > 0 && cmdEntry.CmdWithArgs != "" {
+// containerCommand returns the command that a container runs for cmdEntry.
+// shell is the shell of that container. With one, the command is a single
+// element, the text as written, because the quotes in it are for the shell.
+// Without one, it is the program and its arguments.
+func containerCommand(shell []string, cmdEntry ir.CommandEntry) []string {
+	if len(shell) > 0 && cmdEntry.CmdWithArgs != "" {
 		return []string{cmdEntry.CmdWithArgs}
 	}
-	return e.buildCommandRaw(cmdEntry)
-}
-
-// buildCommandRaw builds a command slice from a CommandEntry without shell consideration.
-func (e *docker) buildCommandRaw(cmdEntry ir.CommandEntry) []string {
 	if cmdEntry.Command == "" {
 		return nil
 	}
@@ -426,6 +458,7 @@ func newDocker(ctx context.Context, step ir.Step) (executor.Executor, error) {
 
 	if cfg != nil {
 		env := runtime.GetEnv(ctx)
+		cfg.Identity = env.Identity
 		if env.DAG != nil && env.DAG.Resources.HasLimits() &&
 			!ApplyResourceLimitsToConfig(cfg, env.DAG.Resources.Limits) {
 			logger.Warn(ctx, "Resource limits requested but cannot be applied to an existing container")
@@ -615,6 +648,7 @@ func init() {
 		Command:          true,
 		MultipleCommands: true,
 		Container:        true,
+		Identity:         true,
 		CommandContext: func(ctx context.Context, step ir.Step) cmnvalue.CommandContext {
 			return cmnvalue.CommandContext{
 				Target:          cmnvalue.CommandTargetDocker,
@@ -622,6 +656,7 @@ func init() {
 			}
 		},
 		// Env vars are expanded on host before passing to container (default behavior)
+		ConfigWarnings: configWarnings,
 	}
 	executor.RegisterExecutor("docker", newDocker, nil, caps)
 	executor.RegisterExecutor("container", newDocker, nil, caps)

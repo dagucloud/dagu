@@ -1,11 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagrun
 
 import (
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/runpath"
 )
 
 // withRunPaths sets how the attempt's record stores the paths of its log,
@@ -56,6 +56,7 @@ func storedPaths(paths runpath.Mapper, status ir.DAGRunStatus) ir.DAGRunStatus {
 func resolvePaths(paths runpath.Mapper, status *ir.DAGRunStatus) {
 	status.Log = paths.ResolveLog(status.Log)
 	status.ArchiveDir = paths.ResolveArtifact(status.ArchiveDir)
+	status.WorkingDir = paths.ResolveWorkDir(status.WorkingDir)
 	for _, node := range status.NodesInRunOrder() {
 		if node == nil {
 			continue
@@ -64,5 +65,6 @@ func resolvePaths(paths runpath.Mapper, status *ir.DAGRunStatus) {
 		node.Stderr = paths.ResolveLog(node.Stderr)
 		node.PushBackPreviousStdout = paths.ResolveLog(node.PushBackPreviousStdout)
 		node.RetryNodeRunsDir = paths.ResolveLog(node.RetryNodeRunsDir)
+		node.WorkingDir = paths.ResolveWorkDir(node.WorkingDir)
 	}
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/dagucloud/dagu/v2/internal/dagtest"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/dagtest"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // checkInitArgs returns the usage error of --init with --update, with other
@@ -50,6 +50,9 @@ func factsOfRun(_ dagtest.Expect, tc *testCase, status *ir.DAGRunStatus) dagtest
 // finish, expects status: succeeded, and its report follows the path. An
 // interrupted run writes nothing.
 func runTestInit(ctx *Context, dagPath string, opts testOptions) error {
+	if err := ctx.refuseBlocked(dagPath); err != nil {
+		return &exitStatusError{code: testExitInvalid, err: err}
+	}
 	draft, err := dagtest.NewDraft(ctx, dagPath, testLoadOptions(ctx)...)
 	if err != nil {
 		return &exitStatusError{code: testExitInvalid, err: err}

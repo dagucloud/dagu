@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { createContext, useContext } from 'react';
@@ -7,7 +7,6 @@ import type { ApiDAGRunDetails, DAGPageData, WorkspaceRunValue } from './types';
 export interface WorkspaceDataValue {
   fileName: string;
   dagData: DAGPageData;
-  workspaceName: string | null;
   remoteNode: string;
   run: WorkspaceRunValue;
   /**

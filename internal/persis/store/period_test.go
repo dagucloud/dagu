@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store_test
@@ -16,12 +16,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
 )
 
 func newPeriodStore() *store.PeriodStore {
@@ -69,17 +69,17 @@ func TestPeriodStoreGivesThePeriodsOfADAG(t *testing.T) {
 	assert.Equal(t, schedulerstate.PeriodPaused, periods[2].Reason)
 }
 
-// Two projects' period stores share the scheduler's outages and the
+// Two namespaces' period stores share the scheduler's outages and the
 // operator's pauses, and each keeps its DAGs' suspensions to itself.
-func TestPeriodStoreSharesProcessPeriodsAcrossProjects(t *testing.T) {
+func TestPeriodStoreSharesProcessPeriodsAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	process := testutil.NewMemoryBackend().Collection(persis.CollectionSchedulerProcess)
 	pauses := store.NewSchedulerPauseStore(process)
-	newProjectStore := func() *store.PeriodStore {
+	newNamespaceStore := func() *store.PeriodStore {
 		return store.NewPeriodStore(testutil.NewMemoryBackend().Collection(persis.CollectionSchedulerState), process, pauses)
 	}
-	weather, billing := newProjectStore(), newProjectStore()
+	weather, billing := newNamespaceStore(), newNamespaceStore()
 
 	down := schedulerstate.Period{From: periodAt(1, 0), To: periodAt(1, 1)}
 	require.NoError(t, weather.AddDown(ctx, down))

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agent
@@ -7,9 +7,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,7 +36,7 @@ func TestCollectOutputsUsesCanonicalStringOutputValue(t *testing.T) {
 		require.NoError(t, err)
 
 		a := &Agent{plan: plan, runner: runtime.New(&runtime.Config{})}
-		assert.Equal(t, map[string]string{"result": "canonical"}, a.collectOutputs(context.Background()))
+		assert.Equal(t, map[string]string{"result": "canonical"}, a.collectOutputs(context.Background(), &ir.DAGRunStatus{}))
 	})
 
 	t.Run("FallsBackToLegacyOutputVariables", func(t *testing.T) {
@@ -56,7 +56,7 @@ func TestCollectOutputsUsesCanonicalStringOutputValue(t *testing.T) {
 		require.NoError(t, err)
 
 		a := &Agent{plan: plan, runner: runtime.New(&runtime.Config{})}
-		assert.Equal(t, map[string]string{"result": "legacy"}, a.collectOutputs(context.Background()))
+		assert.Equal(t, map[string]string{"result": "legacy"}, a.collectOutputs(context.Background(), &ir.DAGRunStatus{}))
 	})
 
 	t.Run("IncludesPublishedOutputs", func(t *testing.T) {
@@ -77,6 +77,6 @@ func TestCollectOutputsUsesCanonicalStringOutputValue(t *testing.T) {
 		assert.Equal(t, map[string]string{
 			"messageId": "msg-123",
 			"accepted":  "true",
-		}, a.collectOutputs(context.Background()))
+		}, a.collectOutputs(context.Background(), &ir.DAGRunStatus{}))
 	})
 }

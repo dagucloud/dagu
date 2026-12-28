@@ -23,7 +23,6 @@ function makeConfig(overrides: Partial<Config> = {}): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local',
-    initialWorkspaces: [],
     authMode: 'none',
     setupRequired: false,
     oidcEnabled: false,
@@ -158,6 +157,16 @@ describe('LicenseBanner', () => {
       renderBanner({ ...paid, expiry: '2026-10-08T00:00:00Z' });
       expect(screen.getByRole('alert')).toHaveTextContent(
         'Your Dagu license expires in 7 days. Please renew.'
+      );
+    });
+
+    // The banner lays out the message and the dismiss button side by side,
+    // so the message must be one element rather than a column per part.
+    it('keeps the message in one piece beside the dismiss button', () => {
+      renderBanner({ ...paid, expiry: '2026-10-31T00:00:00Z' });
+
+      expect(screen.getByRole('status').firstElementChild).toHaveTextContent(
+        'Your Dagu license expires in 30 days. Please renew.'
       );
     });
 

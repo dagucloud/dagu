@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -93,5 +93,23 @@ describe('WorkerList', () => {
     ]);
 
     expect(screen.getByText('Version not reported')).toBeInTheDocument();
+  });
+
+  // A worker without namespaces gets no run of another namespace, so the page
+  // says why its runs never come.
+  it('marks a worker that gets only default-namespace runs', () => {
+    renderList([
+      { ...worker, defaultNamespaceOnly: true },
+      {
+        ...worker,
+        id: 'worker-2',
+        version: undefined,
+        defaultNamespaceOnly: true,
+      },
+    ]);
+
+    expect(
+      screen.getAllByText('gets only default-namespace runs')
+    ).toHaveLength(2);
   });
 });

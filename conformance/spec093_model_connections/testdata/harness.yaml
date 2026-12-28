@@ -1,0 +1,11 @@
+working_dir: .
+steps:
+  - name: first
+    run: echo executed > executed.txt
+  - name: review
+    action: harness.run
+    with:
+      provider: pi
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Review the change.

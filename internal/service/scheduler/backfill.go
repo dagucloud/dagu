@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -7,20 +7,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/backfill"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/backfill"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	queuedomain "github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // liveRunChecker reports whether a run counts for a DAG's live schedule. A
@@ -47,7 +50,7 @@ func liveRunChecker(repository *persis.DAGRunRepository) func(context.Context, i
 // its live schedule.
 func liveQueuedChecker(queueStore queuedomain.QueueStore, live func(context.Context, ir.DAGRunRef) (bool, error)) IsQueuedFunc {
 	return func(ctx context.Context, dag *ir.DAG) (bool, error) {
-		items, err := queueStore.ListByDAGName(ctx, dag.ProcGroup(), dag.Name)
+		items, err := queuedItemsOfDAG(ctx, queueStore, dag)
 		if err != nil {
 			return false, err
 		}
@@ -64,20 +67,40 @@ func liveQueuedChecker(queueStore queuedomain.QueueStore, live func(context.Cont
 	}
 }
 
+// queuedItemsOfDAG returns the queued items of the DAG's runs: those in its
+// queue, or in every queue when each run resolves its own.
+func queuedItemsOfDAG(ctx context.Context, queueStore queuedomain.QueueStore, dag *ir.DAG) ([]queuedomain.QueuedItemData, error) {
+	if !dag.QueuePerRun() {
+		return queueStore.ListByDAGName(ctx, dag.ProcGroup(), dag.Name)
+	}
+	items, err := queueStore.All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(items, func(item queuedomain.QueuedItemData) bool {
+		ref, err := item.Data()
+		return err != nil || ref.Name != dag.Name
+	}), nil
+}
+
 // liveRunningChecker reports whether a DAG has a running run that counts
 // for its live schedule.
 func liveRunningChecker(procRepository processRepository, live func(context.Context, ir.DAGRunRef) (bool, error)) IsRunningFunc {
 	return func(ctx context.Context, dag *ir.DAG) (bool, error) {
-		count, err := procRepository.CountAliveByDAGName(ctx, dag.ProcGroup(), dag.Name)
-		if err != nil || count == 0 {
-			return false, err
+		// A DAG whose runs resolve their own queues has no one group to count.
+		perRun := dag.QueuePerRun()
+		if !perRun {
+			count, err := procRepository.CountAliveByDAGName(ctx, dag.ProcGroup(), dag.Name)
+			if err != nil || count == 0 {
+				return false, err
+			}
 		}
 		entries, err := procRepository.ListAllEntries(ctx)
 		if err != nil {
 			return false, err
 		}
 		for _, entry := range entries {
-			if !entry.Fresh || entry.GroupName != dag.ProcGroup() || entry.Meta.Name != dag.Name {
+			if !entry.Fresh || entry.Meta.Name != dag.Name || (!perRun && entry.GroupName != dag.ProcGroup()) {
 				continue
 			}
 			if counts, err := live(ctx, entry.Meta.DAGRun()); err != nil || counts {
@@ -89,7 +112,8 @@ func liveRunningChecker(procRepository processRepository, live func(context.Cont
 }
 
 // backfillDispatchInterval is how often the active scheduler advances open
-// backfills, so the next slot starts soon after the one before it ends.
+// backfills. The end of a backfill's run advances them sooner, when the event
+// store reports it; the interval covers a missed or unreported end.
 const backfillDispatchInterval = 10 * time.Second
 
 // newBackfillDispatcher returns the dispatcher of the scheduler's backfills,
@@ -108,38 +132,46 @@ func (s *Scheduler) newBackfillDispatcher(store backfill.Store) *backfill.Dispat
 			}
 			return attempt.ReadStatus(ctx)
 		},
-		Target:      s.backfillTarget,
-		Enqueue:     s.enqueueBackfillRun,
-		DAGExists:   s.backfillDAGExists,
-		RetryWindow: s.config.Scheduler.RetryFailureWindow,
-		Now:         s.clock,
+		Target:       s.backfillTarget,
+		Enqueue:      s.enqueueBackfillRun,
+		ReadDAGState: s.backfillDAGState,
+		RetryWindow:  s.config.Scheduler.RetryFailureWindow,
+		Now:          s.clock,
 	}
 }
 
-// backfillDAGExists reports whether the file a backfill's DAG was submitted
-// from still defines that DAG. A delete, a rename of the file, or a rename
-// of the DAG inside it ends that.
-func (s *Scheduler) backfillDAGExists(ctx context.Context, record *backfill.Record) (bool, error) {
+// backfillDAGState reports whether the file a backfill's DAG was submitted
+// from still defines that DAG, and whether that definition disables it. A
+// delete, a rename of the file, or a rename of the DAG inside it makes the
+// DAG gone.
+func (s *Scheduler) backfillDAGState(ctx context.Context, record *backfill.Record) (backfill.DAGState, error) {
 	path := record.DAGFile
 	if path == "" {
-		return true, nil
+		return backfill.DAGPresent, nil
 	}
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(s.scope.dagsDir, path)
 	}
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
+			return backfill.DAGGone, nil
 		}
-		return false, err
+		return backfill.DAGPresent, err
 	}
-	dag, err := spec.Load(ctx, path, spec.OnlyMetadata(), spec.WithoutEval())
-	if err != nil {
+	// The base configs count, since one may disable the DAG.
+	dag, err := spec.Load(ctx, path, append(s.scope.dagLoadOptions(), spec.OnlyMetadata())...)
+	switch {
+	case err != nil:
 		// A file that does not load may be mid-edit, which says nothing
 		// about the DAG it defines.
-		return true, nil
+		return backfill.DAGPresent, nil
+	case dag.Name != record.DAGName:
+		return backfill.DAGGone, nil
+	case dag.Disabled:
+		return backfill.DAGDisabled, nil
+	default:
+		return backfill.DAGPresent, nil
 	}
-	return dag.Name == record.DAGName, nil
 }
 
 // guardCatchupSlot runs the enqueue of a catchup slot unless a backfill
@@ -169,20 +201,12 @@ func (s *Scheduler) guardCatchupSlot(ctx context.Context, entry DAGEntry, slot t
 
 // backfillTarget loads a backfill's DAG from the definition pinned at submit.
 func (s *Scheduler) backfillTarget(ctx context.Context, record *backfill.Record) (backfill.Target, error) {
-	opts := []spec.LoadOption{
-		spec.WithoutEval(),
-		spec.WithName(record.DAGName),
-		spec.WithDAGsDir(s.scope.dagsDir),
-		spec.WithWorkspaceBaseConfigDir(s.scope.workspaceBaseConfigDir),
-		spec.WithCalendarsDir(s.config.Paths.CalendarsDir),
-	}
-	if s.scope.baseConfig != "" {
-		opts = append(opts, spec.WithBaseConfig(s.scope.baseConfig))
-	}
+	opts := append(s.scope.dagLoadOptions(), spec.WithCalendarsDir(s.config.Paths.CalendarsDir), spec.WithName(record.DAGName))
 	dag, err := spec.LoadYAML(ctx, record.Definition, opts...)
 	if err != nil {
 		return backfill.Target{}, fmt.Errorf("load the pinned definition: %w", err)
 	}
+	dag.IdentityFile = record.SourceFile
 	return backfill.Target{
 		DAG: dag,
 		Schedule: backfill.SlotSchedule{
@@ -204,7 +228,7 @@ func (s *Scheduler) enqueueBackfillRun(ctx context.Context, record *backfill.Rec
 	); ok && len(sched.Params) > 0 {
 		params = string(sched.Params)
 	}
-	dag, err := rehydrateExecutionDAG(ctx, target.DAG, params, s.scope.baseConfig, s.scope.workspaceBaseConfigDir)
+	dag, err := rehydrateExecutionDAG(ctx, target.DAG, params, s.scope.baseConfig, s.scope.dagsDir)
 	if err != nil {
 		return err
 	}
@@ -253,19 +277,91 @@ func (s *Scheduler) startBackfillDispatcher(ctx context.Context) {
 	}
 	ticker := time.NewTicker(backfillDispatchInterval)
 	defer ticker.Stop()
+	var ended time.Time
+	var took time.Duration
+	advance := func(dagNames []string) {
+		start := time.Now()
+		s.advanceBackfills(ctx, dagNames)
+		ended = time.Now()
+		took = ended.Sub(start)
+	}
+	advance(nil)
 	for {
-		s.advanceBackfills(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.quit:
 			return
 		case <-ticker.C:
+			// A full advance covers the DAGs a run end woke.
+			s.backfillWakes.take()
+			advance(nil)
+		case <-s.backfillWakes.ch:
+			// Run ends can keep coming, so an advance they wake waits at
+			// least as long as the last advance took, and a second at least.
+			// Wakes then hold the loop at most half of the time.
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.quit:
+				return
+			case <-time.After(time.Until(ended.Add(max(took, backfillWakeGap)))):
+			}
+			if dagNames := s.backfillWakes.take(); len(dagNames) > 0 {
+				advance(dagNames)
+			}
 		}
 	}
 }
 
-func (s *Scheduler) advanceBackfills(ctx context.Context) {
+// backfillWakeGap is the least time between an advance and the next one that
+// a run end wakes.
+const backfillWakeGap = time.Second
+
+// backfillWakes collects the DAGs whose backfills a run end should advance
+// before the next dispatch interval.
+type backfillWakes struct {
+	ch   chan struct{}
+	mu   sync.Mutex
+	dags map[string]struct{}
+}
+
+func newBackfillWakes() *backfillWakes {
+	return &backfillWakes{ch: make(chan struct{}, 1), dags: make(map[string]struct{})}
+}
+
+// add notes a DAG to advance and wakes the dispatch loop without waiting.
+func (w *backfillWakes) add(dagName string) {
+	w.mu.Lock()
+	w.dags[dagName] = struct{}{}
+	w.mu.Unlock()
+	select {
+	case w.ch <- struct{}{}:
+	default:
+	}
+}
+
+// take returns the DAGs noted since the last take and forgets them.
+func (w *backfillWakes) take() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	dagNames := slices.Sorted(maps.Keys(w.dags))
+	clear(w.dags)
+	return dagNames
+}
+
+// wakeBackfills advances the open backfills of a DAG soon after one of its
+// runs ends, so the backfill's next slot does not wait for the dispatch
+// interval. A run of a DAG without an open backfill wakes nothing.
+func (s *Scheduler) wakeBackfills(dagName string) {
+	if s.backfills.HasOpen(dagName) {
+		s.backfillWakes.add(dagName)
+	}
+}
+
+// advanceBackfills advances the open backfills of dagNames, or of every DAG
+// when dagNames is nil.
+func (s *Scheduler) advanceBackfills(ctx context.Context, dagNames []string) {
 	if s.leaseExpired(ctx) {
 		return
 	}
@@ -277,7 +373,12 @@ func (s *Scheduler) advanceBackfills(ctx context.Context) {
 	if paused {
 		return
 	}
-	if err := s.backfills.Tick(ctx); err != nil {
+	if dagNames == nil {
+		err = s.backfills.Tick(ctx)
+	} else {
+		err = s.backfills.TickDAGs(ctx, dagNames)
+	}
+	if err != nil {
 		logger.Error(ctx, "Failed to advance backfills", tag.Error(err))
 	}
 }

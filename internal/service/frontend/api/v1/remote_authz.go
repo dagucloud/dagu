@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -13,9 +13,9 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/routers"
 	"github.com/getkin/kin-openapi/routers/gorillamux"
@@ -36,6 +36,8 @@ const (
 	remoteNodeAccessDeveloper
 	remoteNodeAccessManager
 	remoteNodeAccessDenied
+	// remoteNodeAccessAdminWrite needs an administrator and DAG writes.
+	remoteNodeAccessAdminWrite
 )
 
 var errRemoteNodeOperationUnavailable = &Error{
@@ -55,7 +57,9 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"PreviewCalendar":                 remoteNodeAccessRead,
 	"GetDAGRunActivity":               remoteNodeAccessRead,
 	"GetDAGListActivity":              remoteNodeAccessRead,
+	"GetDAGListMissedSlots":           remoteNodeAccessRead,
 	"GetDAGRunChanges":                remoteNodeAccessRead,
+	"GetDAGRunNotices":                remoteNodeAccessRead,
 	"ListDAGRuns":                     remoteNodeAccessRead,
 	"ListDAGRunsByName":               remoteNodeAccessRead,
 	"GetDAGRunDetails":                remoteNodeAccessRead,
@@ -80,6 +84,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"GetDAGRunStepMessages":           remoteNodeAccessRead,
 	"GetDAGRunStepOutputs":            remoteNodeAccessRead,
 	"GetDAGRunStepSamples":            remoteNodeAccessRead,
+	"GetDAGRunStepSettableOutputs":    remoteNodeAccessRead,
 	"GetSubDAGRuns":                   remoteNodeAccessRead,
 	"GetSubDAGRunDetails":             remoteNodeAccessRead,
 	"GetSubDAGRunArtifacts":           remoteNodeAccessRead,
@@ -98,12 +103,13 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"GetSubDAGRunStepLog":             remoteNodeAccessRead,
 	"DownloadSubDAGRunStepLog":        remoteNodeAccessRead,
 	"GetSubDAGRunStepMessages":        remoteNodeAccessRead,
+	"GetSubDAGRunStepSettableOutputs": remoteNodeAccessRead,
 	"ListDAGs":                        remoteNodeAccessRead,
 	"GetAllDAGLabels":                 remoteNodeAccessRead,
 	"SearchDAGs":                      remoteNodeAccessRead,
 	"GetAllDAGTags":                   remoteNodeAccessRead,
-	"ValidateDAGSpec":                 remoteNodeAccessRead,
 	"GetDAGDetails":                   remoteNodeAccessRead,
+	"GetDAGSignIns":                   remoteNodeAccessRead,
 	"GetDAGMissedSlots":               remoteNodeAccessRead,
 	"GetDAGDAGRunHistory":             remoteNodeAccessRead,
 	"GetDAGRunHistorySamples":         remoteNodeAccessRead,
@@ -115,6 +121,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"GetHealthStatus":                 remoteNodeAccessRead,
 	"GetLicenseStatus":                remoteNodeAccessRead,
 	"GetOpenapiJson":                  remoteNodeAccessRead,
+	"ListCliProviders":                remoteNodeAccessRead,
 	"ListQueues":                      remoteNodeAccessRead,
 	"GetQueue":                        remoteNodeAccessRead,
 	"ListQueueItems":                  remoteNodeAccessRead,
@@ -129,7 +136,6 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"DownloadSkill":                   remoteNodeAccessRead,
 	"DownloadSkills":                  remoteNodeAccessRead,
 	"GetSchedulerPauseState":          remoteNodeAccessRead,
-	"GetWorkspaceBaseConfig":          remoteNodeAccessRead,
 	"GetSyncConfig":                   remoteNodeAccessRead,
 	"GetSyncItemDiff":                 remoteNodeAccessRead,
 	"GetSyncStatus":                   remoteNodeAccessRead,
@@ -142,8 +148,11 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"GetWikiPageRevision":             remoteNodeAccessRead,
 	"ListWikiPageRevisions":           remoteNodeAccessRead,
 	"SearchWikiPages":                 remoteNodeAccessRead,
-	"ListWorkspaces":                  remoteNodeAccessRead,
-	"GetWorkspace":                    remoteNodeAccessRead,
+	"ListSandboxes":                   remoteNodeAccessRead,
+	"CheckSandboxHost":                remoteNodeAccessRead,
+	"ListSandboxHosts":                remoteNodeAccessRead,
+	"ListSandboxSignIns":              remoteNodeAccessRead,
+	"GetSandboxSettings":              remoteNodeAccessRead,
 
 	// Run control, which needs execute permission.
 	"DequeueDAGRun":                        remoteNodeAccessExecute,
@@ -153,10 +162,13 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"RescheduleDAGRun":                     remoteNodeAccessExecute,
 	"ResumeDAGRun":                         remoteNodeAccessExecute,
 	"RetryDAGRun":                          remoteNodeAccessExecute,
+	"SetDAGRunStepHold":                    remoteNodeAccessExecute,
 	"RespondDAGRunStepAgentInteraction":    remoteNodeAccessExecute,
 	"RestartDAGRunStepAgentSession":        remoteNodeAccessExecute,
 	"ApproveDAGRunStep":                    remoteNodeAccessExecute,
 	"PushBackDAGRunStep":                   remoteNodeAccessExecute,
+	"SendDAGRunStepMessage":                remoteNodeAccessExecute,
+	"EndDAGRunStepChat":                    remoteNodeAccessExecute,
 	"RejectDAGRunStep":                     remoteNodeAccessExecute,
 	"UpdateDAGRunStepStatus":               remoteNodeAccessExecute,
 	"TerminateDAGRun":                      remoteNodeAccessExecute,
@@ -164,6 +176,9 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"RestartSubDAGRunStepAgentSession":     remoteNodeAccessExecute,
 	"ApproveSubDAGRunStep":                 remoteNodeAccessExecute,
 	"PushBackSubDAGRunStep":                remoteNodeAccessExecute,
+	"SendSubDAGRunStepMessage":             remoteNodeAccessExecute,
+	"EndSubDAGRunStepChat":                 remoteNodeAccessExecute,
+	"SetSubDAGRunStepHold":                 remoteNodeAccessExecute,
 	"RejectSubDAGRunStep":                  remoteNodeAccessExecute,
 	"UpdateSubDAGRunStepStatus":            remoteNodeAccessExecute,
 	"ClearDAGBrowserCache":                 remoteNodeAccessExecute,
@@ -173,10 +188,14 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"ExecuteDAGSync":                       remoteNodeAccessExecute,
 	"StopAllDAGRuns":                       remoteNodeAccessExecute,
 	"UpdateDAGSuspensionState":             remoteNodeAccessExecute,
+	"DismissBackfill":                      remoteNodeAccessExecute,
 	"DismissDAGMissedSlots":                remoteNodeAccessExecute,
+	"StopSandbox":                          remoteNodeAccessExecute,
 
 	// Changes to DAGs, calendars, skills, Wiki pages, and Git sync, which need
 	// write permission.
+	// A namespace delete removes the namespace's DAG directory.
+	"DeleteNamespace":          remoteNodeAccessAdminWrite,
 	"CreateCalendar":           remoteNodeAccessWrite,
 	"DeleteCalendar":           remoteNodeAccessWrite,
 	"UpdateCalendar":           remoteNodeAccessWrite,
@@ -185,6 +204,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"DeleteDAG":                remoteNodeAccessWrite,
 	"RenameDAG":                remoteNodeAccessWrite,
 	"UpdateDAGSpec":            remoteNodeAccessWrite,
+	"ValidateDAGSpec":          remoteNodeAccessWrite,
 	"SyncCleanup":              remoteNodeAccessWrite,
 	"SyncDeleteBatch":          remoteNodeAccessWrite,
 	"SyncDeleteMissing":        remoteNodeAccessWrite,
@@ -196,6 +216,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"SyncPublishAll":           remoteNodeAccessWrite,
 	"SyncPull":                 remoteNodeAccessWrite,
 	"UpdateSkill":              remoteNodeAccessWrite,
+	"ImportSkill":              remoteNodeAccessWrite,
 	"DeleteSkill":              remoteNodeAccessWrite,
 	"PutSkillFile":             remoteNodeAccessWrite,
 	"DeleteSkillFile":          remoteNodeAccessWrite,
@@ -219,9 +240,6 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"GetSchedulerStatus":   remoteNodeAccessDeveloper,
 	"GetTunnelStatus":      remoteNodeAccessDeveloper,
 	"GetWorkers":           remoteNodeAccessDeveloper,
-	"CreateWorkspace":      remoteNodeAccessDeveloper,
-	"DeleteWorkspace":      remoteNodeAccessDeveloper,
-	"UpdateWorkspace":      remoteNodeAccessDeveloper,
 
 	// Audit and event logs, open to managers and above.
 	"ListAuditLogs": remoteNodeAccessManager,
@@ -232,15 +250,19 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"CreateWorkerInvite": remoteNodeAccessDenied,
 	"DeleteWorkerInvite": remoteNodeAccessDenied,
 	"RemoveWorker":       remoteNodeAccessDenied,
+	"WatchWorkerScreens": remoteNodeAccessDenied,
 
 	// Endpoints that act on the stored credential itself or authenticate by
 	// other means.
-	"ChangePassword":        remoteNodeAccessDenied,
-	"Login":                 remoteNodeAccessDenied,
-	"Setup":                 remoteNodeAccessDenied,
-	"GetMetrics":            remoteNodeAccessDenied,
-	"TriggerWebhook":        remoteNodeAccessDenied,
-	"TriggerProjectWebhook": remoteNodeAccessDenied,
+	"ChangePassword":          remoteNodeAccessDenied,
+	"Login":                   remoteNodeAccessDenied,
+	"Setup":                   remoteNodeAccessDenied,
+	"DesktopSetup":            remoteNodeAccessDenied,
+	"DesktopBind":             remoteNodeAccessDenied,
+	"DesktopAdministrators":   remoteNodeAccessDenied,
+	"GetMetrics":              remoteNodeAccessDenied,
+	"TriggerWebhook":          remoteNodeAccessDenied,
+	"TriggerNamespaceWebhook": remoteNodeAccessDenied,
 
 	// Node inventories, host key trust, and node connection tests, which
 	// remote nodes do not support.
@@ -274,6 +296,9 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"UpdateConnection": remoteNodeAccessDenied,
 	"DeleteConnection": remoteNodeAccessDenied,
 
+	"ShareOAuthApp":      remoteNodeAccessDenied,
+	"ListOAuthAppShares": remoteNodeAccessDenied,
+
 	"ListConnectionProviders":         remoteNodeAccessDenied,
 	"ListConnectionTemplates":         remoteNodeAccessDenied,
 	"StartConnectionAuthorization":    remoteNodeAccessDenied,
@@ -282,9 +307,13 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"CompleteConnectionAuthorization": remoteNodeAccessDenied,
 	"ConfirmConnectionAuthorization":  remoteNodeAccessDenied,
 	"TestConnection":                  remoteNodeAccessDenied,
+	"TestIdentity":                    remoteNodeAccessDenied,
 	"FetchConnectionToken":            remoteNodeAccessDenied,
 	"ImportConnection":                remoteNodeAccessDenied,
 	"ListConnectionTools":             remoteNodeAccessDenied,
+	"GetConnectionModels":             remoteNodeAccessDenied,
+	"ListModelChoices":                remoteNodeAccessDenied,
+	"ReloadConnectionModels":          remoteNodeAccessDenied,
 	"GetConnectionAttention":          remoteNodeAccessDenied,
 	"CallConnectionTool":              remoteNodeAccessDenied,
 	"AnswerConnectionToolCall":        remoteNodeAccessDenied,
@@ -317,6 +346,10 @@ var remoteNodeProfileOperations = map[string]bool{
 // to find the runtime profile it names.
 const maxRemoteNodeProfileProbeBody = 10 << 20
 
+// remoteNodeOperationKey is the context key of the OpenAPI operation ID of a
+// remote node request.
+type remoteNodeOperationKey struct{}
+
 // remoteNodeAuthorization rejects remote node requests the caller could not
 // make locally.
 func (a *API) remoteNodeAuthorization(swagger *openapi3.T, apiBasePath string) (func(http.Handler) http.Handler, error) {
@@ -341,7 +374,8 @@ func (a *API) remoteNodeAuthorization(swagger *openapi3.T, apiBasePath string) (
 					return
 				}
 			}
-			next.ServeHTTP(w, r)
+			ctx := context.WithValue(r.Context(), remoteNodeOperationKey{}, operationID)
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}, nil
 }
@@ -501,8 +535,9 @@ func errRemoteNodeProfileCheck(name string) error {
 	}
 }
 
-// requireRemoteNodeAccess checks the caller against access. Server permissions
-// always apply; role and workspace checks apply only where rolesApply does.
+// requireRemoteNodeAccess checks the caller against access. The caller must be
+// signed in unless authentication is off, and server permissions always apply;
+// role and workspace checks apply only where rolesApply does.
 func (a *API) requireRemoteNodeAccess(ctx context.Context, access remoteNodeAccess) error {
 	switch access {
 	case remoteNodeAccessDenied:
@@ -511,7 +546,7 @@ func (a *API) requireRemoteNodeAccess(ctx context.Context, access remoteNodeAcce
 		if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 			return err
 		}
-	case remoteNodeAccessWrite:
+	case remoteNodeAccessWrite, remoteNodeAccessAdminWrite:
 		if err := a.isAllowed(config.PermissionWriteDAGs); err != nil {
 			return err
 		}
@@ -525,6 +560,13 @@ func (a *API) requireRemoteNodeAccess(ctx context.Context, access remoteNodeAcce
 	case remoteNodeAccessAdmin, remoteNodeAccessRead, remoteNodeAccessDeveloper, remoteNodeAccessManager:
 	}
 
+	// A public path lets a caller in without signing in, and the remote node
+	// would serve the request as its stored credential.
+	if a.config.Server.Auth.Mode != config.AuthModeNone {
+		if _, ok := auth.UserFromContext(ctx); !ok {
+			return errAuthRequired
+		}
+	}
 	if !a.rolesApply(ctx) {
 		return nil
 	}
@@ -554,7 +596,7 @@ func (access remoteNodeAccess) allows(role auth.Role) bool {
 		return role.CanWrite()
 	case remoteNodeAccessManager:
 		return role.CanManageAudit()
-	case remoteNodeAccessAdmin, remoteNodeAccessDenied:
+	case remoteNodeAccessAdmin, remoteNodeAccessAdminWrite, remoteNodeAccessDenied:
 	}
 	return role.IsAdmin()
 }

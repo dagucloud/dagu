@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package executor
@@ -7,9 +7,9 @@ import (
 	"context"
 	"os"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
 )
 
 // SubWorkflowRunner runs child workflows behind a workflow-level interface.
@@ -71,6 +71,9 @@ type SubWorkflowRequest struct {
 	// PassedEnv holds resolved "KEY=value" pairs the parent opted to share
 	// with the child run via the step's pass_env field.
 	PassedEnv []string
+	// ParentSecrets holds the value of each secret of the parent run. The
+	// child masks each, and its agent.run steps never get one (Spec 103).
+	ParentSecrets []string
 	// ScheduleTime and ScheduleWindow name the parent's schedule slot, which
 	// the child inherits.
 	ScheduleTime   string
@@ -84,9 +87,15 @@ type SubWorkflowRequest struct {
 	// for a command step with nodes. DAG then holds the parent's definition,
 	// which the runner narrows to that step (ir.DAG.NodeStepChild).
 	NodeStep string
+	// CallPath is how the child run comes about.
+	CallPath ir.CallPath
 	// TargetNodes is the parent's node list, which narrows the child's steps
 	// with nodes too (RFC 013 §Narrowing a run).
 	TargetNodes []string
+	// ConfirmRecord asks the runner to name, in RunStatus.AttemptID, the
+	// attempt whose status the run lookup reads back after a fresh run. A
+	// runner that does not check leaves AttemptID empty.
+	ConfirmRecord bool
 }
 
 // SubWorkflowRetryRequest describes a child workflow step retry.

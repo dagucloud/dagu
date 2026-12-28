@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package notification
@@ -16,13 +16,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
-	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer/oauthconfig"
+	"github.com/dagucloud/dagu/v3/internal/cmn/netutil"
 	"github.com/google/uuid"
 
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 type ProviderType string
@@ -347,7 +347,7 @@ type PublicTelegramTarget struct {
 	MessageTemplate    string `json:"messageTemplate,omitempty"`
 }
 
-// Store keeps a project's DAG routes and route sets, and reaches the
+// Store keeps a namespace's DAG routes and route sets, and reaches the
 // server-wide channels and notification settings through its ChannelStore.
 type Store interface {
 	ChannelStore
@@ -362,7 +362,7 @@ type Store interface {
 }
 
 // ChannelStore keeps the notification channels and notification settings
-// that every project shares.
+// that every namespace shares.
 type ChannelStore interface {
 	SaveWorkspaceSettings(ctx context.Context, settings *WorkspaceSettings) error
 	GetWorkspaceSettings(ctx context.Context) (*WorkspaceSettings, error)

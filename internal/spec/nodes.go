@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -9,8 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 const (
@@ -169,6 +168,12 @@ func validateNodeTargets(result *ir.Step) error {
 				fmt.Errorf("must use %s on a step with nodes, so nodes do not write one local path", nodeNameReference))
 		}
 	}
+	// A command step with nodes applies fail_on.output in each node's run, so
+	// only a dag.run step would match the summary it writes.
+	if result.SubDAG != nil && len(result.FailOn.Output) > 0 {
+		return ir.NewValidationError("fail_on.output", result.FailOn.Output,
+			errors.New("a dag.run step with nodes writes only a summary of its child runs; set fail_on.output in the child DAG"))
+	}
 	if len(result.ShellPackages) > 0 {
 		return ir.NewValidationError("with.shell_packages", nil, errors.New("cannot be used on a step with nodes"))
 	}
@@ -217,26 +222,40 @@ func validateNodeRequired(dag *ir.DAG) ir.ErrorList {
 	return errs
 }
 
-// errWorkspaceNodes refuses node targeting in a DAG of a workspace. Until RFC
-// 003 ships, inventories belong to the installation's one project, and its
-// migration moves a workspace's DAGs into a project without them (RFC 012
-// §Inventories).
-var errWorkspaceNodes = errors.New("a DAG in a workspace cannot target nodes")
+// errForeachNodeCommand refuses a command step with nodes in a foreach body.
+// Each node's child run finds its step by name among the DAG's steps and
+// handlers, and would not receive the item.
+var errForeachNodeCommand = errors.New("a command step in foreach.steps cannot target nodes; use dag.run with nodes")
 
-// validateWorkspaceNodes checks that a DAG with a workspace label targets no
-// nodes.
-func validateWorkspaceNodes(dag *ir.DAG) ir.ErrorList {
-	if _, state := workspace.WorkspaceLabelFromLabels(dag.Labels); state == workspace.WorkspaceLabelMissing {
-		return nil
-	}
+// validateNodeCommandSteps checks that the child run of each command step
+// with nodes can find that step by name: the step is a step or a handler, and
+// no handler with nodes shares its name with a step with nodes.
+func validateNodeCommandSteps(dag *ir.DAG) ir.ErrorList {
 	var errs ir.ErrorList
-	if dag.NodeRequired {
-		errs = append(errs, ir.NewValidationError("node", nodeRequiredValue, errWorkspaceNodes))
-	}
 	walkSteps(dag, func(step ir.Step, path string) {
-		if step.Nodes != nil {
-			errs = append(errs, ir.NewValidationError(path+".nodes", nil, errWorkspaceNodes))
+		if step.Foreach == nil {
+			return
+		}
+		for _, body := range step.Foreach.Steps {
+			if runsOnEachNode(body) {
+				errs = append(errs, ir.NewValidationError(path+".foreach.steps."+body.Name+".nodes", nil, errForeachNodeCommand))
+			}
 		}
 	})
+	for _, handler := range []*ir.Step{dag.HandlerOn.Init, dag.HandlerOn.Failure, dag.HandlerOn.Success, dag.HandlerOn.Abort, dag.HandlerOn.Exit, dag.HandlerOn.Wait} {
+		if handler == nil || !runsOnEachNode(*handler) {
+			continue
+		}
+		if slices.ContainsFunc(dag.Steps, func(step ir.Step) bool { return step.Name == handler.Name && runsOnEachNode(step) }) {
+			errs = append(errs, ir.NewValidationError("handler_on."+handlerFieldName(ir.HandlerType(handler.Name))+".nodes", nil,
+				fmt.Errorf("step %q also runs on nodes; rename the step, since a node's child run finds its step by name", handler.Name)))
+		}
+	}
 	return errs
+}
+
+// runsOnEachNode reports a command step with nodes, which runs alone in a
+// child run on each node.
+func runsOnEachNode(step ir.Step) bool {
+	return step.Nodes != nil && step.SubDAG == nil
 }

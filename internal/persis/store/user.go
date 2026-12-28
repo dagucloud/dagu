@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 var _ auth.UserStore = (*UserStore)(nil)
@@ -224,7 +224,13 @@ func (s *UserStore) GetByTrustedProxyIdentity(ctx context.Context, source, ident
 
 // List returns all users in the store.
 func (s *UserStore) List(ctx context.Context) ([]*auth.User, error) {
-	recs, err := listAll(ctx, s.col, persis.ListQuery{})
+	return ListUsers(ctx, s.col)
+}
+
+// ListUsers reads every user of col once, without building the indexes of a
+// UserStore. It skips a record that does not decode, as List does.
+func ListUsers(ctx context.Context, col persis.Collection) ([]*auth.User, error) {
+	recs, err := listAll(ctx, col, persis.ListQuery{})
 	if err != nil {
 		return nil, err
 	}
@@ -333,7 +339,8 @@ func (s *UserStore) Update(ctx context.Context, user *auth.User) error {
 	return nil
 }
 
-// Patch atomically applies selected account fields.
+// Patch atomically applies selected account fields. A change that another
+// client writes to the user meanwhile is kept.
 func (s *UserStore) Patch(ctx context.Context, id string, patch auth.UserPatch) (*auth.User, error) {
 	if id == "" {
 		return nil, auth.ErrInvalidUserID
@@ -342,41 +349,61 @@ func (s *UserStore) Patch(ctx context.Context, id string, patch auth.UserPatch) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	var (
+		user        *auth.User
+		updateIndex func()
+	)
+	err := retryConflict(ctx, func(ctx context.Context) error {
+		var err error
+		user, updateIndex, err = s.patchRecord(ctx, id, patch)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	updateIndex()
+	return user, nil
+}
+
+// patchRecord applies patch to the user's record as read now. It returns
+// [persis.ErrConflict] when the record changed before the write, and the
+// username index update to run once the write stands.
+func (s *UserStore) patchRecord(ctx context.Context, id string, patch auth.UserPatch) (*auth.User, func(), error) {
 	rec, err := s.col.Get(ctx, id)
 	if err != nil {
 		if errors.Is(err, persis.ErrNotFound) {
-			return nil, auth.ErrUserNotFound
+			return nil, nil, auth.ErrUserNotFound
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	var stored auth.UserForStorage
 	if err := persis.Decode(rec, &stored); err != nil {
-		return nil, fmt.Errorf("user store: decode for patch: %w", err)
+		return nil, nil, fmt.Errorf("user store: decode for patch: %w", err)
 	}
 	if err := validateTrustedProxyIdentity(stored.AuthProvider, stored.TrustedProxySource, stored.TrustedProxyUser, stored.OIDCIssuer, stored.OIDCSubject); err != nil {
-		return nil, fmt.Errorf("user store: existing user: %w", err)
+		return nil, nil, fmt.Errorf("user store: existing user: %w", err)
 	}
 
 	oldUsername := stored.Username
 	if patch.Username != nil {
 		if *patch.Username == "" {
-			return nil, auth.ErrInvalidUsername
+			return nil, nil, auth.ErrInvalidUsername
 		}
 		stored.Username = *patch.Username
 	}
 	if stored.Username == "" {
-		return nil, auth.ErrInvalidUsername
+		return nil, nil, auth.ErrInvalidUsername
 	}
 	release := func() {}
 	if stored.Username != oldUsername {
 		if existingID, taken := s.byUsername[stored.Username]; taken && existingID != id {
-			return nil, auth.ErrUserAlreadyExists
+			return nil, nil, auth.ErrUserAlreadyExists
 		}
 		if err := s.findStoredConflict(ctx, id, userKeys{username: stored.Username}); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if release, err = s.releaseUsername(ctx, oldUsername, id); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
@@ -386,9 +413,12 @@ func (s *UserStore) Patch(ctx context.Context, id string, patch auth.UserPatch) 
 	if patch.WorkspaceAccess != nil {
 		stored.WorkspaceAccess = auth.CloneWorkspaceAccess(patch.WorkspaceAccess)
 	}
-	if patch.Role != nil || patch.WorkspaceAccess != nil {
-		if err := auth.ValidateWorkspaceAccess(stored.Role, stored.WorkspaceAccess, nil); err != nil {
-			return nil, err
+	if patch.NamespaceGrants != nil {
+		stored.NamespaceGrants = slices.Clone(*patch.NamespaceGrants)
+	}
+	if patch.Role != nil || patch.WorkspaceAccess != nil || patch.NamespaceGrants != nil {
+		if err := auth.ValidateAccess(stored.Role, stored.WorkspaceAccess, stored.NamespaceGrants); err != nil {
+			return nil, nil, err
 		}
 	}
 
@@ -404,30 +434,31 @@ func (s *UserStore) Patch(ctx context.Context, id string, patch auth.UserPatch) 
 
 	data, err := persis.Encode(&stored)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := s.col.Put(ctx, &persis.Record{
-		ID:        id,
-		Data:      data,
-		CreatedAt: rec.CreatedAt,
-		UpdatedAt: now,
-	}); err != nil {
-		return nil, err
+	err = s.col.CompareAndSwap(ctx, id, rec.Data, data)
+	if errors.Is(err, persis.ErrNotFound) {
+		return nil, nil, auth.ErrUserNotFound
 	}
-	if stored.Username != oldUsername {
-		release()
-		s.byUsername[stored.Username] = id
+	if err != nil {
+		return nil, nil, err
 	}
-	return stored.ToUser(), nil
+	return stored.ToUser(), func() {
+		if stored.Username != oldUsername {
+			release()
+			s.byUsername[stored.Username] = id
+		}
+	}, nil
 }
 
-// SyncAuthorization updates only externally managed authorization fields.
+// SyncAuthorization updates only externally managed authorization fields. A
+// change that another client writes to the user meanwhile is kept.
 func (s *UserStore) SyncAuthorization(
 	ctx context.Context,
 	id string,
 	role auth.Role,
 	workspaceAccess *auth.WorkspaceAccess,
-	projectGrants *[]auth.ProjectGrant,
+	namespaceGrants *[]auth.NamespaceGrant,
 ) (auth.AuthorizationSyncResult, error) {
 	if id == "" {
 		return auth.AuthorizationSyncResult{}, auth.ErrInvalidUserID
@@ -439,6 +470,28 @@ func (s *UserStore) SyncAuthorization(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	var result auth.AuthorizationSyncResult
+	err := retryConflict(ctx, func(ctx context.Context) error {
+		var err error
+		result, err = s.syncAuthorizationRecord(ctx, id, role, workspaceAccess, namespaceGrants)
+		return err
+	})
+	if err != nil {
+		return auth.AuthorizationSyncResult{}, err
+	}
+	return result, nil
+}
+
+// syncAuthorizationRecord applies the authorization to the user's record as
+// read now. It returns [persis.ErrConflict] when the record changed before
+// the write.
+func (s *UserStore) syncAuthorizationRecord(
+	ctx context.Context,
+	id string,
+	role auth.Role,
+	workspaceAccess *auth.WorkspaceAccess,
+	namespaceGrants *[]auth.NamespaceGrant,
+) (auth.AuthorizationSyncResult, error) {
 	rec, err := s.col.Get(ctx, id)
 	if err != nil {
 		if errors.Is(err, persis.ErrNotFound) {
@@ -460,11 +513,11 @@ func (s *UserStore) SyncAuthorization(
 	result := auth.AuthorizationSyncResult{
 		PreviousRole:            stored.Role,
 		PreviousWorkspaceAccess: auth.CloneWorkspaceAccess(stored.WorkspaceAccess),
-		PreviousProjectGrants:   slices.Clone(stored.ProjectGrants),
+		PreviousNamespaceGrants: slices.Clone(stored.NamespaceGrants),
 	}
 	if stored.Role == role &&
 		(workspaceAccess == nil || auth.WorkspaceAccessEqual(stored.WorkspaceAccess, workspaceAccess)) &&
-		(projectGrants == nil || projectGrantsEqual(stored.ProjectGrants, *projectGrants)) {
+		(namespaceGrants == nil || namespaceGrantsEqual(stored.NamespaceGrants, *namespaceGrants)) {
 		result.User = stored.ToUser()
 		return result, nil
 	}
@@ -473,20 +526,19 @@ func (s *UserStore) SyncAuthorization(
 	if workspaceAccess != nil {
 		stored.WorkspaceAccess = auth.CloneWorkspaceAccess(workspaceAccess)
 	}
-	if projectGrants != nil {
-		stored.ProjectGrants = slices.Clone(*projectGrants)
+	if namespaceGrants != nil {
+		stored.NamespaceGrants = slices.Clone(*namespaceGrants)
 	}
 	stored.UpdatedAt = time.Now().UTC()
 	data, err := persis.Encode(&stored)
 	if err != nil {
 		return auth.AuthorizationSyncResult{}, err
 	}
-	if err := s.col.Put(ctx, &persis.Record{
-		ID:        id,
-		Data:      data,
-		CreatedAt: rec.CreatedAt,
-		UpdatedAt: stored.UpdatedAt,
-	}); err != nil {
+	err = s.col.CompareAndSwap(ctx, id, rec.Data, data)
+	if errors.Is(err, persis.ErrNotFound) {
+		return auth.AuthorizationSyncResult{}, auth.ErrUserNotFound
+	}
+	if err != nil {
 		return auth.AuthorizationSyncResult{}, err
 	}
 	result.User = stored.ToUser()
@@ -494,11 +546,11 @@ func (s *UserStore) SyncAuthorization(
 	return result, nil
 }
 
-// projectGrantsEqual reports whether left and right hold the same grants in
+// namespaceGrantsEqual reports whether left and right hold the same grants in
 // any order.
-func projectGrantsEqual(left, right []auth.ProjectGrant) bool {
-	compare := func(a, b auth.ProjectGrant) int {
-		return cmp.Or(strings.Compare(a.ProjectID, b.ProjectID), strings.Compare(string(a.Role), string(b.Role)))
+func namespaceGrantsEqual(left, right []auth.NamespaceGrant) bool {
+	compare := func(a, b auth.NamespaceGrant) int {
+		return cmp.Or(strings.Compare(a.NamespaceID, b.NamespaceID), strings.Compare(string(a.Role), string(b.Role)))
 	}
 	return slices.Equal(slices.SortedFunc(slices.Values(left), compare), slices.SortedFunc(slices.Values(right), compare))
 }
@@ -561,6 +613,72 @@ func (s *UserStore) Count(ctx context.Context) (int64, error) {
 		}
 	}
 	return s.count, nil
+}
+
+// RemoveNamespaceGrants removes every user's grant on the namespace with the
+// given ID. A user is written only if no write changed it since it was
+// read, and is read again otherwise.
+func (s *UserStore) RemoveNamespaceGrants(ctx context.Context, namespaceID string) error {
+	recs, err := listAll(ctx, s.col, persis.ListQuery{})
+	if err != nil {
+		return err
+	}
+	for _, rec := range recs {
+		var stored auth.UserForStorage
+		if persis.Decode(rec, &stored) != nil || !hasNamespaceGrant(stored.NamespaceGrants, namespaceID) {
+			continue
+		}
+		if err := retryConflict(ctx, func(ctx context.Context) error {
+			return s.removeNamespaceGrant(ctx, rec.ID, namespaceID)
+		}); err != nil {
+			return fmt.Errorf("user store: remove the namespace grant of %s: %w", stored.Username, err)
+		}
+	}
+	return nil
+}
+
+// removeNamespaceGrant removes user id's grant on namespaceID, and returns
+// [persis.ErrConflict] when the user changed before the write.
+func (s *UserStore) removeNamespaceGrant(ctx context.Context, id, namespaceID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	rec, err := s.col.Get(ctx, id)
+	if errors.Is(err, persis.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var stored auth.UserForStorage
+	if err := persis.Decode(rec, &stored); err != nil {
+		return err
+	}
+	if !hasNamespaceGrant(stored.NamespaceGrants, namespaceID) {
+		return nil
+	}
+	stored.NamespaceGrants = withoutNamespaceGrant(stored.NamespaceGrants, namespaceID)
+	stored.UpdatedAt = time.Now().UTC()
+	data, err := persis.Encode(&stored)
+	if err != nil {
+		return err
+	}
+	err = s.col.CompareAndSwap(ctx, id, rec.Data, data)
+	if errors.Is(err, persis.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+// hasNamespaceGrant reports whether grants hold one on namespaceID.
+func hasNamespaceGrant(grants []auth.NamespaceGrant, namespaceID string) bool {
+	return slices.ContainsFunc(grants, func(grant auth.NamespaceGrant) bool { return grant.NamespaceID == namespaceID })
+}
+
+// withoutNamespaceGrant returns a copy of grants without the ones on
+// namespaceID.
+func withoutNamespaceGrant(grants []auth.NamespaceGrant, namespaceID string) []auth.NamespaceGrant {
+	return slices.DeleteFunc(slices.Clone(grants), func(grant auth.NamespaceGrant) bool { return grant.NamespaceID == namespaceID })
 }
 
 // releaseUsername prepares to drop id's index entry for username. It finds

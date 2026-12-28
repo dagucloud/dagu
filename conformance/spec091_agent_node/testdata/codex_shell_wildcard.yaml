@@ -1,0 +1,12 @@
+working_dir: .
+steps:
+  - id: review
+    action: agent.run
+    with:
+      provider: codex
+      connection: openai-main
+      model: gpt-5
+      prompt: quiet
+      tools:
+        builtin:
+          shell: { allow: [git *], deny: [git * --force] }

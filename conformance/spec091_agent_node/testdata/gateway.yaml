@@ -1,0 +1,15 @@
+working_dir: .
+steps:
+  - id: review
+    action: agent.run
+    stdout: review.out
+    stderr: review.err
+    retry_policy: { limit: 1, interval_sec: 0 }
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: gateway
+      mcp_servers:
+        - connection: docs
+          unattended: [search]

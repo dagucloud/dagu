@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package fileutil
@@ -28,6 +28,15 @@ func TestResolveExistingAncestor(t *testing.T) {
 	got, err := ResolveExistingAncestor(filepath.Join(aliasDir, "new", "book.xlsx"))
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(resolvedReal, "new", "book.xlsx"), got)
+
+	sep := string(filepath.Separator)
+	gotTrailing, err := ResolveExistingAncestor(filepath.Join(aliasDir, "new") + sep)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(resolvedReal, "new"), gotTrailing)
+
+	gotDoubleTrailing, err := ResolveExistingAncestor(filepath.Join(aliasDir, "new") + sep + sep)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(resolvedReal, "new"), gotDoubleTrailing)
 }
 
 func TestIsCaseInsensitiveFS(t *testing.T) {

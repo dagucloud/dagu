@@ -1,17 +1,18 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -107,20 +108,17 @@ func editorIssuesUnknowableCommand(t *testing.T, server test.Server) {
 	}
 }
 
-// The warning reveals which paths exist on the server, so only a caller that
-// may edit DAGs gets it.
+// The warning reveals which paths exist on the server, so a caller that may
+// not edit DAGs has no spec validated.
 func TestEditorIssuesMissingCommandNeedsWrite(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Server.Permissions[config.PermissionWriteDAGs] = false
 	}))
 
-	body := validateIssues(t, server,
-		fmt.Sprintf("steps:\n  - name: a\n    command: %s\n", missingCommand(t)))
-
-	require.True(t, body.Valid)
-	assert.Empty(t, hostIssues(body))
-	assert.Empty(t, body.Warnings)
+	server.Client().Post("/api/v1/dags/validate", api.ValidateDAGSpecJSONRequestBody{
+		Spec: fmt.Sprintf("steps:\n  - name: a\n    command: %s\n", missingCommand(t)),
+	}).ExpectStatus(http.StatusForbidden).Send(t)
 }
 
 // A worker runs the steps of a distributed DAG on its own host.

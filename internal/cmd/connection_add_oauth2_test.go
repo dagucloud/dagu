@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -13,10 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
+	api "github.com/dagucloud/dagu/v3/api/v1"
 )
 
 const testClientSecret = "oauth2-client-secret"
@@ -24,13 +25,13 @@ const testClientSecret = "oauth2-client-secret"
 func testOAuth2App() api.OAuthApp {
 	return api.OAuthApp{
 		Id: "app-2", Name: "reports", Provider: api.ConnectionProviderNameOauth2,
-		ClientId: "dagu", ClientType: api.OAuthClientTypeWeb, Pkce: true, Status: api.OAuthAppStatusOk,
+		ClientId: new("dagu"), ClientType: new(api.OAuthClientTypeWeb), Pkce: true, Status: api.OAuthAppStatusOk,
 	}
 }
 
 func testOAuth2Connection(name string, grant api.ConnectionGrant, status api.ConnectionStatus) api.Connection {
 	return api.Connection{
-		Name: name, Workspace: "ops", Provider: api.ConnectionProviderNameOauth2, App: "app-2", Grant: grant,
+		Name: name, Namespace: "ops", Provider: api.ConnectionProviderNameOauth2, App: "app-2", Grant: grant,
 		Services: []api.ConnectionService{}, Scopes: []string{"reports.read"}, BoundHosts: []string{"reports.example.com"},
 		Status: status,
 	}
@@ -74,7 +75,7 @@ func TestConnectionAddOAuth2ClientCredentials(t *testing.T) {
 	assert.Contains(t, out.String(), "Fetched the client's token. Connection reports is ready.")
 
 	require.NoError(t, c.reconnect(context.Background(), "reports", true))
-	assert.Contains(t, fake.sent(), "POST /connections/reports/token?workspace=ops")
+	assert.Contains(t, fake.sent(), "POST /connections/reports/token?namespace=ops&project=ops")
 	assert.NotContains(t, out.String(), testClientSecret)
 }
 
@@ -85,7 +86,7 @@ func TestConnectionAddOAuth2ClientCredentials(t *testing.T) {
 func TestConnectionAddOAuth2DeviceCode(t *testing.T) {
 	t.Parallel()
 	app := testOAuth2App()
-	app.ClientType = api.OAuthClientTypePublic
+	app.ClientType = new(api.OAuthClientTypePublic)
 	fake, client := newFakeConnectionAPI(t, map[string]any{
 		"POST /oauth-apps":  app,
 		"POST /connections": testOAuth2Connection("lab", api.ConnectionGrantDeviceCode, api.ConnectionStatusPending),
@@ -119,7 +120,7 @@ func TestConnectionAddOAuth2DeviceCode(t *testing.T) {
 	assert.Equal(t, api.ConnectionRedirectModeDeviceCode, *start.Mode)
 	assert.Contains(t, out.String(), "On any device, open https://auth.example.com/device and enter the code WDJB-MJHT")
 	assert.Contains(t, out.String(), "https://auth.example.com/device?user_code=WDJB-MJHT")
-	assert.Contains(t, fake.sent(), "POST /connections/lab/authorization/confirm?workspace=ops")
+	assert.Contains(t, fake.sent(), "POST /connections/lab/authorization/confirm?namespace=ops&project=ops")
 	assert.NotContains(t, out.String(), "redirect URI")
 }
 
@@ -143,7 +144,7 @@ func TestConnectionAddOAuth2WithoutAccount(t *testing.T) {
 
 	require.NoError(t, err, out.String())
 	assert.Contains(t, out.String(), "Signed in. The server names no account. Keep this sign-in? [Y/n]")
-	assert.Contains(t, fake.sent(), "POST /connections/work/authorization/confirm?workspace=ops")
+	assert.Contains(t, fake.sent(), "POST /connections/work/authorization/confirm?namespace=ops&project=ops")
 	assert.NotContains(t, out.String(), "If a Workspace admin's policy blocks this client")
 }
 
@@ -259,15 +260,18 @@ func TestConnectionAddOAuth2SecretStdinAsksTerminal(t *testing.T) {
 	fake, client := newFakeConnectionAPI(t, registerReplies())
 	c, out := testConnectionCLI(client, strings.NewReader(testClientSecret+"\n"), nil)
 	withTerminal(c, "http://127.0.0.1:1/oauth/callback?code=x&state=y\ny\n")
+	req := registerRequest()
+	req.authParams = map[string]string{"audience": "reports"}
 
-	err := c.addOAuth2(context.Background(), registerRequest())
+	err := c.addOAuth2(context.Background(), req)
 
 	require.NoError(t, err, out.String())
 	var app api.CreateOAuthAppRequest
 	fake.body(t, "POST /oauth-apps", &app)
 	assert.Equal(t, testClientSecret, *app.ClientSecret)
+	assert.Equal(t, &api.OAuthAuthorizationParams{"audience": "reports"}, app.AuthorizationParams)
 	assert.Contains(t, out.String(), "Signed in as ops@example.com. Is this the right account? [Y/n]")
-	assert.Contains(t, fake.sent(), "POST /connections/work/authorization/confirm?workspace=ops")
+	assert.Contains(t, fake.sent(), "POST /connections/work/authorization/confirm?namespace=ops&project=ops")
 	assert.NotContains(t, out.String(), testClientSecret)
 }
 
@@ -285,7 +289,7 @@ func TestConnectionAddOAuth2SecretStdinNoTerminal(t *testing.T) {
 
 	require.ErrorContains(t, err, "--client-secret-stdin reads stdin, so the sign-in's questions need a terminal")
 	assert.NotContains(t, fake.sent(), "POST /oauth-apps?")
-	assert.NotContains(t, fake.sent(), "POST /connections?workspace=ops")
+	assert.NotContains(t, fake.sent(), "POST /connections?namespace=ops&project=ops")
 }
 
 // A sign-in that fails after the command registered an app says how to
@@ -301,5 +305,65 @@ func TestConnectionAddOAuth2FailureNamesApp(t *testing.T) {
 	require.ErrorContains(t, err, "ops@example.com was not confirmed")
 	assert.ErrorContains(t, err, "Connection work stays pending.")
 	assert.ErrorContains(t, err, "OAuth app reports (app-2), which this command registered, stays for connection work. "+
-		"After 'dagu connection remove work --workspace ops', remove the app with 'dagu connection apps remove app-2'")
+		"After 'dagu connection remove work --namespace ops', remove the app with 'dagu connection apps remove app-2'")
+}
+
+// --auth-param takes key=value, repeated, splitting at the first '=' so a
+// value may hold one, and refuses a pair without a key or a key given
+// twice.
+func TestConnectionAuthParamFlag(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		args    []string
+		want    map[string]string
+		wantErr string
+	}{
+		{
+			name: "Repeated",
+			args: []string{"--auth-param", "access_type=offline", "--auth-param", "audience=https://api.example.com/?a=b"},
+			want: map[string]string{"access_type": "offline", "audience": "https://api.example.com/?a=b"},
+		},
+		{name: "NoEquals", args: []string{"--auth-param", "offline"}, wantErr: `--auth-param "offline" must be key=value`},
+		{name: "NoKey", args: []string{"--auth-param", "=offline"}, wantErr: "must be key=value"},
+		{name: "Twice", args: []string{"--auth-param", "prompt=consent", "--auth-param", "prompt=login"}, wantErr: "--auth-param prompt is given more than once"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := connectionAddOAuth2Command()
+			require.NoError(t, cmd.ParseFlags(tt.args))
+
+			params, err := authParamsOf(cmd)
+
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, params)
+		})
+	}
+}
+
+// Every command that takes --scopes splits it at commas and spaces, and
+// gathers repeated flags, in order and without empty or repeated scopes.
+func TestConnectionScopesFlag(t *testing.T) {
+	t.Parallel()
+	for _, newCmd := range []func() *cobra.Command{
+		connectionAddOAuth2Command, connectionAddMCPCommand, connectionImportCommand,
+	} {
+		cmd := newCmd()
+		t.Run(cmd.Name(), func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, cmd.ParseFlags([]string{
+				"--scopes", "openid  read", "--scopes", "read,write,", "--scopes", " , ", "--scopes=offline_access",
+			}))
+
+			scopes, err := scopesOf(cmd)
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"openid", "read", "write", "offline_access"}, scopes)
+		})
+	}
 }

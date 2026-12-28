@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connect_test
@@ -17,8 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect"
 )
 
 const (
@@ -218,7 +218,7 @@ func newDeviceFixture(t *testing.T, p *deviceProvider, wait func(time.Duration) 
 func (f *fixture) deviceConnection(t *testing.T, name string) *connection.Connection {
 	t.Helper()
 	conn, err := f.store.Create(t.Context(), &connection.Connection{
-		Workspace: "ops", Name: name, Provider: connection.ProviderOAuth2, App: f.conn.App,
+		Namespace: "ops", Name: name, Provider: connection.ProviderOAuth2, App: f.conn.App,
 		Grant: connection.GrantDeviceCode, Scopes: []string{"scope-a"}, BoundHosts: []string{"api.example.com"},
 	})
 	require.NoError(t, err)

@@ -1,11 +1,13 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { getManualActionState } from '@/features/dag-runs/lib/manualActionState';
+import { useChatPanel } from '../canvas/ChatPanelContext';
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Status } from '@/api/v1/schema';
 import { useMonitoringOfferState } from '@/components/MonitoringOffer';
-import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
+import { useCanExecute } from '@/contexts/AuthContext';
 import { useBackfillNotice } from '@/features/backfills/hooks/useBackfillNotice';
 import { useMissedSlotsNotice } from '@/features/backfills/hooks/useMissedSlotsNotice';
 import { useOpenSubRun } from '@/features/dags/components/common/SubRunStackModal';
@@ -27,6 +29,7 @@ export const RUN_NOTICE_PRIORITY = {
   'agent-waiting': 45,
   'actions-waiting': 40,
   'sub-run-waiting': 35,
+  'sign-in': 20,
   'monitoring-offer': 10,
 } as const;
 
@@ -38,20 +41,29 @@ export function useWorkspaceNotices(): WorkspaceNotice[] {
   const { ts } = useI18n();
   const navigate = useNavigate();
   const run = useWorkspaceRun();
-  const { fileName, dagData, remoteNode, workspaceName } = useWorkspaceData(
+  const { fileName, dagData, remoteNode } = useWorkspaceData(
     'useWorkspaceNotices'
   );
-  const canBackfill = useCanExecuteForWorkspace(workspaceName);
+  const canBackfill = useCanExecute();
   const dock = useDockCommands();
   const offer = useMonitoringOfferState();
 
   const { notFound, hasRun, waiting, select } = run;
   const status = run.details?.status;
   const resumePending =
-    status === Status.Waiting && !!run.details?.approvalResumePending;
+    (status === Status.Waiting || status === Status.Queued) &&
+    !!run.details?.approvalResumePending;
   const taskResumePending =
     status === Status.Waiting && !!run.details?.humanTaskResumePending;
-  const actionCount = waiting.approvals + waiting.humanTasks;
+  const actionCount = waiting.approvals + waiting.humanTasks + waiting.chats;
+  // One waiting chat, and nothing else, is answered where it shows.
+  const chatPanel = useChatPanel();
+  const { open: openChat } = chatPanel;
+  const waitingChat =
+    chatPanel.available && actionCount === 1 && waiting.chats === 1
+      ? getManualActionState(run.details ?? undefined).waitingChatNodes[0]?.step
+          .name
+      : undefined;
   const agentWaiting = waiting.agent > 0;
   // Scheduled runs happen unattended, which is when alerts matter.
   const runsOnSchedule = !!dagData.dag?.schedule?.length && !dagData.suspended;
@@ -61,7 +73,11 @@ export function useWorkspaceNotices(): WorkspaceNotice[] {
   const { setTab } = dock;
   const { dismiss: dismissOffer } = offer;
   const waitingSubRun = useWaitingSubRun();
-  const backfillNotice = useBackfillNotice(dagData.latestBackfill, remoteNode);
+  const backfillNotice = useBackfillNotice(
+    dagData.latestBackfill,
+    remoteNode,
+    canBackfill
+  );
   const missedSlotsNotice = useMissedSlotsNotice(
     fileName,
     remoteNode,
@@ -119,7 +135,15 @@ export function useWorkspaceNotices(): WorkspaceNotice[] {
         priority: RUN_NOTICE_PRIORITY['agent-waiting'],
       });
     }
-    if (actionCount > 0) {
+    if (waitingChat !== undefined) {
+      notices.push({
+        id: 'actions-waiting',
+        tone: 'info',
+        message: ts('{step} is waiting for your reply.', { step: waitingChat }),
+        action: { label: ts('Reply'), run: () => openChat(waitingChat) },
+        priority: RUN_NOTICE_PRIORITY['actions-waiting'],
+      });
+    } else if (actionCount > 0) {
       notices.push({
         id: 'actions-waiting',
         tone: 'info',
@@ -178,6 +202,8 @@ export function useWorkspaceNotices(): WorkspaceNotice[] {
     taskResumePending,
     agentWaiting,
     actionCount,
+    waitingChat,
+    openChat,
     waitingSubRun,
     backfillNotice,
     missedSlotsNotice,

@@ -1,19 +1,19 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
 
 import (
 	"context"
+	"errors"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/upgrade"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/upgrade"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 // workerConnections maps how a worker connects from the coordinator's report.
@@ -30,32 +30,32 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 	}
 	logger.Debug(ctx, "GetWorkers called")
 
-	errors := []string{}
+	errs := []string{}
 	workers := []api.Worker{}
 
 	// Check if coordinator client is available
 	if a.coordinatorCli == nil {
-		errors = append(errors, "Coordinator service not configured")
 		return api.GetWorkers200JSONResponse{
-			Workers: workers,
-			Errors:  errors,
+			Workers:     workers,
+			Errors:      []string{"Coordinator service not configured"},
+			ErrorReason: new(api.WorkerAccessReasonNoCoordinator),
 		}, nil
 	}
 
 	// Call the dispatcher to get workers from all coordinators
 	workerInfos, err := a.coordinatorCli.GetWorkers(ctx)
+	var reason *api.WorkerAccessReason
 	if err != nil {
-		// Check if it's a connection error
-		if len(workerInfos) == 0 {
-			if st, ok := status.FromError(err); ok {
-				if st.Code() == codes.Unavailable {
-					return api.GetWorkers503JSONResponse{
-						Message: "Coordinator service unavailable",
-					}, nil
-				}
-			}
+		errs = append(errs, err.Error())
+		// A reason explains a read that no coordinator answered.
+		if !errors.Is(err, coordinator.ErrPartialWorkers) {
+			reason = errorReason(coordinatorCallError(err))
 		}
-		errors = append(errors, err.Error())
+	}
+
+	namespaces, err := a.runningTaskNamespaces(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	// Transform the response
@@ -80,7 +80,7 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 			Labels:          w.Labels,
 			TotalPollers:    int(w.TotalPollers),
 			BusyPollers:     int(w.BusyPollers),
-			RunningTasks:    transformRunningTasks(w.RunningTasks),
+			RunningTasks:    transformRunningTasks(w.RunningTasks, namespaces),
 			LastHeartbeatAt: time.Unix(w.LastHeartbeatAt, 0).Format(time.RFC3339),
 			HealthStatus:    healthStatus,
 			VersionDrift:    workerVersionDrift(w.Version, config.Version),
@@ -99,6 +99,12 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 		if w.Removing {
 			worker.Removing = &w.Removing
 		}
+		if w.DefaultNamespaceOnly {
+			worker.DefaultNamespaceOnly = &w.DefaultNamespaceOnly
+		}
+		if w.SharesScreen {
+			worker.SharesScreen = &w.SharesScreen
+		}
 		if environment, ok := hostEnvironments[w.Environment]; ok {
 			worker.Environment = &environment
 		}
@@ -106,16 +112,37 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 	}
 
 	return api.GetWorkers200JSONResponse{
-		Workers: workers,
-		Errors:  errors,
+		Workers:     workers,
+		Errors:      errs,
+		ErrorReason: reason,
 	}, nil
 }
 
-// transformRunningTasks converts proto running tasks to API running tasks
-func transformRunningTasks(tasks []*coordinatorv1.RunningTask) []api.RunningTask {
-	result := make([]api.RunningTask, len(tasks))
-	for i, task := range tasks {
-		result[i] = api.RunningTask{
+// runningTaskNamespaces returns the name of each namespace the caller can see,
+// by the namespace ID that a running task records for it.
+func (a *API) runningTaskNamespaces(ctx context.Context) (map[string]string, error) {
+	user, err := a.namespaceCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	visible, err := a.namespaceRequests.List(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]string, len(visible))
+	for _, access := range visible {
+		names[queuedNamespaceID(access.Namespace)] = access.Namespace.Name
+	}
+	return names, nil
+}
+
+// transformRunningTasks converts proto running tasks to API running tasks.
+// With namespaces, the name of each task's namespace, it names that namespace and
+// leaves out the tasks of the namespaces missing from it.
+func transformRunningTasks(tasks []*coordinatorv1.RunningTask, namespaces map[string]string) []api.RunningTask {
+	result := make([]api.RunningTask, 0, len(tasks))
+	for _, task := range tasks {
+		item := api.RunningTask{
 			DagRunId:         task.DagRunId,
 			DagName:          task.DagName,
 			StartedAt:        time.Unix(task.StartedAt, 0).Format(time.RFC3339),
@@ -124,6 +151,12 @@ func transformRunningTasks(tasks []*coordinatorv1.RunningTask) []api.RunningTask
 			ParentDagRunName: &task.ParentDagRunName,
 			ParentDagRunId:   &task.ParentDagRunId,
 		}
+		name, ok := namespaces[task.GetNamespace().GetNamespaceId()]
+		if !ok {
+			continue
+		}
+		item.Namespace = &name
+		result = append(result, item)
 	}
 	return result
 }

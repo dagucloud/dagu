@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { components } from '@/api/v1/schema';
@@ -15,11 +15,11 @@ import {
 import { InlineLoadError } from '@/components/PageStates';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanWriteCalendars } from '@/contexts/AuthContext';
+import { useScopedRemoteNode } from '@/contexts/RemoteNodeContext';
 import { NewCalendarDialog } from '@/features/calendars/components/NewCalendarDialog';
 import {
   calendarPath,
   useFollowAppBarRemoteNode,
-  useScopedRemoteNode,
 } from '@/features/calendars/navigation';
 import { useQuery } from '@/hooks/api';
 import { I18nTemplate } from '@/i18n/I18nTemplate';

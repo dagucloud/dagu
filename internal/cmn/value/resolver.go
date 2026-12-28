@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package value
@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
 )
 
 // Resolver resolves workflow values for semantic fields.
@@ -18,7 +18,6 @@ type Resolver struct {
 	static                      StaticScope
 	runtime                     RuntimeScope
 	notices                     ValueReferenceNoticeSink
-	disableCommandSubstitution  bool
 	rejectUnqualifiedItemFields bool
 }
 
@@ -41,13 +40,6 @@ func WithValueReferenceNotices(sink ValueReferenceNoticeSink) ResolverOption {
 	}
 }
 
-// WithoutCommandSubstitution prevents resolver policies from executing command substitutions.
-func WithoutCommandSubstitution() ResolverOption {
-	return func(r *Resolver) {
-		r.disableCommandSubstitution = true
-	}
-}
-
 // RejectUnqualifiedItemFields makes resolution fail when a field resolved with
 // foreach item scope contains ${<as>.<field>}, the current item's field
 // written without the foreach namespace, and nothing else resolves it.
@@ -62,8 +54,20 @@ func (r Resolver) String(ctx context.Context, raw string, field Field) (string, 
 	return r.resolveString(ctx, raw, field)
 }
 
+// ReportNotices reports a notice for each value reference in raw that the
+// resolver's scopes leave unresolved for field. It resolves nothing: no value
+// is expanded and no command runs.
+func (r Resolver) ReportNotices(ctx context.Context, raw string, field Field) {
+	if raw == "" || r.notices == nil || !policyForField(field).strict {
+		return
+	}
+	r = r.forField(field)
+	_, _, _ = resolveBindings(r.withRuntimeEnv(ctx), raw, r.bindingScope(), field, r.notices)
+}
+
 // ResolveRef resolves an exact scoped reference to a non-empty string.
 func (r Resolver) ResolveRef(ctx context.Context, token string, field Field) (string, error) {
+	r = r.forField(field)
 	ref, ok := parseExactRef(token)
 	if !ok {
 		return "", fieldError(field, fmt.Errorf("must be one complete scoped value reference"))
@@ -108,6 +112,7 @@ func (r Resolver) Int(ctx context.Context, raw string, field Field) (int, error)
 
 // Object resolves every string leaf in obj according to field.
 func (r Resolver) Object(ctx context.Context, obj any, field Field) (any, error) {
+	r = r.forField(field)
 	if len(field.pathKeys) > 0 {
 		switch entries := obj.(type) {
 		case map[string]any:
@@ -116,14 +121,10 @@ func (r Resolver) Object(ctx context.Context, obj any, field Field) (any, error)
 			return resolveEntries(ctx, r, entries, field)
 		}
 	}
-	policy := policyForField(field)
 	ctx = r.withRuntimeEnv(ctx)
 	v := reflect.ValueOf(obj)
 
 	transform := func(ctx context.Context, s string) (string, error) {
-		if policy.object == objectEvalPipeline {
-			return evalStringValue(ctx, s, buildOptions(r.optionsFor(policy)))
-		}
 		return r.resolveString(ctx, s, field)
 	}
 
@@ -163,6 +164,7 @@ func (r Resolver) resolveString(ctx context.Context, raw string, field Field) (s
 	if raw == "" {
 		return "", nil
 	}
+	r = r.forField(field)
 	policy := policyForField(field)
 	ctx = r.withRuntimeEnv(ctx)
 	if policy.strict && r.rejectUnqualifiedItemFields {
@@ -185,7 +187,13 @@ func (r Resolver) resolveString(ctx context.Context, raw string, field Field) (s
 			ctx = context.WithValue(ctx, protectedReferencesKey{}, protected)
 		}
 	}
-	evaluated, err := evalString(ctx, resolved, r.optionsFor(policy)...)
+	var evaluated string
+	var err error
+	if policy.object == objectEvalPipeline {
+		evaluated, err = evalStringValue(ctx, resolved, buildOptions(r.optionsFor(policy)))
+	} else {
+		evaluated, err = evalString(ctx, resolved, r.optionsFor(policy)...)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -228,6 +236,15 @@ func foreachItemAlias(scope Values) (string, bool) {
 	return "", false
 }
 
+// forField returns the resolver for field. A command of a sandbox reads no
+// variable of the tools of the DAG, which belong to this host (Spec 117).
+func (r Resolver) forField(field Field) Resolver {
+	if field.command.Target == CommandTargetSandbox && r.runtime.Env != nil {
+		r.runtime.Env = r.runtime.Env.Except(EnvSourceTools)
+	}
+	return r
+}
+
 func (r Resolver) bindingScope() RuntimeScope {
 	if r.runtime.Consts != nil || r.runtime.Params != nil || r.runtime.ParamsJSON != "" || r.runtime.Env != nil || len(r.runtime.Steps) > 0 || r.runtime.Foreach != nil || r.runtime.Inputs != nil || r.runtime.Outputs != nil || len(r.runtime.BuiltinContext.values) > 0 || r.runtime.Dates != nil || r.runtime.Node != nil {
 		scope := r.runtime
@@ -266,9 +283,6 @@ func (r Resolver) optionsFor(policy resolverPolicy) []option {
 		opts = append(opts, withStepMap(r.runtime.Steps))
 	}
 	opts = append(opts, policy.options...)
-	if r.disableCommandSubstitution {
-		opts = append(opts, withoutSubstitute(), withoutShellCommandSubstitution())
-	}
 	return opts
 }
 
@@ -331,7 +345,7 @@ func policyForKind(field Field) resolverPolicy {
 	case fieldRuntimeDAGEnv:
 		return resolverPolicy{strict: true, envVariables: envVariablesUser, options: []option{withoutSubstitute()}}
 	case fieldDAGEnvCompletion:
-		return resolverPolicy{strict: true, envVariables: envVariablesUser, options: []option{withoutSubstitute(), withoutDollarEscape()}}
+		return resolverPolicy{strict: true, envVariables: envVariablesUser, options: []option{withoutSubstitute(), withoutDollarEscape(), withResolvedInput()}}
 	case fieldStepEnv, fieldContainerEnv:
 		return resolverPolicy{strict: true, options: []option{withoutSubstitute()}}
 	case fieldDynamicParamEval:
@@ -339,7 +353,7 @@ func policyForKind(field Field) resolverPolicy {
 	case fieldDotenvPath:
 		return resolverPolicy{strict: true, options: []option{withOSExpansion(), withoutSubstitute()}}
 	case fieldHostConfigObject:
-		return resolverPolicy{object: objectEvalPipeline, envVariables: envVariablesUser, options: []option{withoutSubstitute()}}
+		return resolverPolicy{strict: true, object: objectEvalPipeline, envVariables: envVariablesUser, options: []option{withoutSubstitute()}}
 	case fieldLogPath:
 		return resolverPolicy{options: []option{withOSExpansion(), withoutSubstitute()}}
 	case fieldServerBasePath, fieldCoordinatorArtifactBaseDir:
@@ -359,7 +373,13 @@ func policyForKind(field Field) resolverPolicy {
 	case fieldDirectCommand:
 		return resolverPolicy{strict: true, options: append(directCommandBaseOptions(field.command), commandPolicyOptions(field.command)...)}
 	case fieldConditionCommand:
-		return resolverPolicy{strict: true, options: append(conditionCommandBaseOptions(field.command), commandPolicyOptions(field.command)...)}
+		options := append(conditionCommandBaseOptions(field.command), commandPolicyOptions(field.command)...)
+		if commandDefersShellVars(field.command) {
+			// A condition must not decide on a masked value, also when the
+			// shell is the one that reads it.
+			options = append(options, onlyReplaceVars(), withDeferredReadTracking())
+		}
+		return resolverPolicy{strict: true, options: options}
 	case fieldCommandScript:
 		options := append([]option{withoutSubstitute()}, commandPolicyOptions(field.command)...)
 		if commandDefersShellVars(field.command) {
@@ -399,7 +419,7 @@ func conditionCommandBaseOptions(command CommandContext) []option {
 
 func commandPolicyOptions(command CommandContext) []option {
 	switch command.Target {
-	case CommandTargetLocal:
+	case CommandTargetLocal, CommandTargetSandbox:
 		return localCommandPolicyOptions(command)
 	case CommandTargetDocker:
 		if command.ShellConfigured {
@@ -417,7 +437,7 @@ func commandPolicyOptions(command CommandContext) []option {
 }
 
 func commandDefersShellVars(command CommandContext) bool {
-	if command.Target != CommandTargetLocal || !command.ShellConfigured {
+	if (command.Target != CommandTargetLocal && command.Target != CommandTargetSandbox) || !command.ShellConfigured {
 		return false
 	}
 	if len(command.Shell) == 0 {
@@ -433,6 +453,10 @@ func localCommandPolicyOptions(command CommandContext) []option {
 	}
 	shell := command.Shell
 	if len(shell) == 0 || shell[0] == "direct" {
+		if command.Target == CommandTargetSandbox {
+			// The variables of the host do not reach a sandbox.
+			return nil
+		}
 		return []option{withOSExpansion()}
 	}
 	opts := []option{withoutDollarEscape()}

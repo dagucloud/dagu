@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package persis defines persistence contracts for Dagu's control plane.
@@ -25,6 +25,7 @@ const (
 	CollectionDAGRunLeases          = "dag_run_leases"
 	CollectionDAGSettings           = "dag_settings"
 	CollectionDAGState              = "dag_state"
+	CollectionGitSync               = "git_sync"
 	CollectionDispatchTasks         = "dispatch_tasks"
 	CollectionHostKeys              = "host_keys"
 	CollectionIncidents             = "incidents"
@@ -37,6 +38,7 @@ const (
 	CollectionRemoteNodes           = "remote_nodes"
 	CollectionSchedulerState        = "scheduler_state"
 	CollectionSecrets               = "secrets"
+	CollectionServiceAccounts       = "service_accounts"
 	CollectionUpgradeCheck          = "upgrade_check"
 	CollectionUsers                 = "users"
 	CollectionViews                 = "views"
@@ -50,13 +52,13 @@ const (
 	CollectionWorkspaces            = "workspaces"
 )
 
-// Server-wide collections whose counterparts hold a project's records.
+// Server-wide collections whose counterparts hold a namespace's records.
 const (
-	// CollectionIncidentProviders holds incident providers. A project's
+	// CollectionIncidentProviders holds incident providers. A namespace's
 	// incident policies and states are in CollectionIncidents.
 	CollectionIncidentProviders = "incident_providers"
 	// CollectionNotificationChannels holds notification channels and
-	// notification settings. A project's DAG routes and route sets are in
+	// notification settings. A namespace's DAG routes and route sets are in
 	// CollectionNotifications.
 	CollectionNotificationChannels = "notification_channels"
 	// CollectionOAuthApps holds the OAuth apps that connections use.
@@ -68,7 +70,7 @@ const (
 	// CollectionConnectionCatalogs holds the tool catalogs of connections.
 	CollectionConnectionCatalogs = "connection_catalogs"
 	// CollectionSchedulerProcess holds the scheduler process's pause flag,
-	// restart backoff, and outages. A project's scheduler state is in
+	// restart backoff, and outages. A namespace's scheduler state is in
 	// CollectionSchedulerState.
 	CollectionSchedulerProcess = "scheduler_process"
 )

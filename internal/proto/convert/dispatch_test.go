@@ -1,16 +1,17 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package convert_test
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -36,15 +37,13 @@ func TestDispatchTaskToProtoClonesWorkerSelector(t *testing.T) {
 func TestDispatchTaskAttributionRoundTrips(t *testing.T) {
 	t.Parallel()
 
-	baseWorkspace := "ops"
 	task := &dispatch.DispatchTask{
-		BaseConfigWorkspace: &baseWorkspace,
-		ProfileName:         "prod",
-		DefinitionID:        "ops/daily",
-		TriggerActor:        "alice",
-		TriggerType:         ir.TriggerTypeManual,
-		ParallelItem:        "item-1",
-		IncludeDownstream:   true,
+		ProfileName:       "prod",
+		DefinitionID:      "ops/daily",
+		TriggerActor:      "alice",
+		TriggerType:       ir.TriggerTypeManual,
+		ParallelItem:      "item-1",
+		IncludeDownstream: true,
 	}
 
 	protoTask, err := convert.DispatchTaskToProto(task)
@@ -56,7 +55,6 @@ func TestDispatchTaskAttributionRoundTrips(t *testing.T) {
 	assert.Equal(t, "manual", protoTask.TriggerType)
 	assert.Equal(t, "item-1", protoTask.ParallelItem)
 	assert.True(t, protoTask.IncludeDownstream)
-	assert.Equal(t, &baseWorkspace, protoTask.BaseConfigWorkspace)
 
 	got, err := convert.ProtoToDispatchTask(protoTask)
 	require.NoError(t, err)
@@ -67,25 +65,27 @@ func TestDispatchTaskAttributionRoundTrips(t *testing.T) {
 	assert.Equal(t, ir.TriggerTypeManual, got.TriggerType)
 	assert.Equal(t, "item-1", got.ParallelItem)
 	assert.True(t, got.IncludeDownstream)
-	assert.Equal(t, &baseWorkspace, got.BaseConfigWorkspace)
 }
 
-func TestRetryBypassRoundTrips(t *testing.T) {
+func TestRetryOptionsRoundTrip(t *testing.T) {
 	t.Parallel()
 
-	for _, bypass := range []bool{false, true} {
-		task := &dispatch.DispatchTask{BypassPreconditions: bypass}
+	for _, set := range []bool{false, true} {
+		task := &dispatch.DispatchTask{BypassPreconditions: set, LiveRetry: set}
+		if set {
+			task.LiveRetryActor = "alice"
+		}
 		wire, err := convert.DispatchTaskToProto(task)
 		require.NoError(t, err)
 		data, err := proto.Marshal(wire)
 		require.NoError(t, err)
 		received := new(coordinatorv1.Task)
 		require.NoError(t, proto.Unmarshal(data, received))
-		require.Equal(t, bypass, received.BypassPreconditions)
-
 		got, err := convert.ProtoToDispatchTask(received)
 		require.NoError(t, err)
-		require.Equal(t, bypass, got.BypassPreconditions)
+		require.Equal(t, set, got.BypassPreconditions)
+		require.Equal(t, set, got.LiveRetry)
+		require.Equal(t, task.LiveRetryActor, got.LiveRetryActor)
 	}
 }
 
@@ -201,6 +201,33 @@ func TestDispatchTaskPassedEnvRoundTrips(t *testing.T) {
 	assert.Equal(t, []string{"TODAY=2026-01-01", "GH_USER=octocat"}, got.PassedEnv)
 }
 
+func TestDispatchTaskParentSecretsRoundTrips(t *testing.T) {
+	t.Parallel()
+
+	task := &dispatch.DispatchTask{ParentSecrets: []string{"s3cr3t", "other"}}
+
+	protoTask, err := convert.DispatchTaskToProto(task)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"s3cr3t", "other"}, protoTask.ParentSecrets)
+
+	got, err := convert.ProtoToDispatchTask(protoTask)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"s3cr3t", "other"}, got.ParentSecrets)
+}
+
+func TestDispatchTaskCallPathRoundTrips(t *testing.T) {
+	t.Parallel()
+
+	task := &dispatch.DispatchTask{CallPath: ir.CallPath{
+		From: "run-1", Calls: []ir.DAGCall{{Name: "etl/load", Digest: "ab12"}, {NodeStep: "restart"}},
+	}}
+	wire, err := convert.DispatchTaskToProto(task)
+	require.NoError(t, err)
+	got, err := convert.ProtoToDispatchTask(wire)
+	require.NoError(t, err)
+	assert.Equal(t, task.CallPath, got.CallPath)
+}
+
 func TestDispatchTaskTargetNodesRoundTrips(t *testing.T) {
 	t.Parallel()
 
@@ -209,6 +236,23 @@ func TestDispatchTaskTargetNodesRoundTrips(t *testing.T) {
 	got, err := convert.ProtoToDispatchTask(protoTask)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"web01", "web03"}, got.TargetNodes)
+}
+
+// The skills of a dispatched run cross the wire whole, so the worker runs the
+// steps with the skills that the run received.
+func TestDispatchTaskSkillsRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Hash: "h1"}}
+	protoTask, err := convert.DispatchTaskToProto(&dispatch.DispatchTask{Skills: skills})
+	require.NoError(t, err)
+	got, err := convert.ProtoToDispatchTask(protoTask)
+	require.NoError(t, err)
+	assert.Equal(t, skills, got.Skills)
+
+	protoTask, err = convert.DispatchTaskToProto(&dispatch.DispatchTask{})
+	require.NoError(t, err)
+	assert.Empty(t, protoTask.SkillsJson)
 }
 
 func TestDispatchTaskScheduleWindowRoundTrips(t *testing.T) {
@@ -250,4 +294,32 @@ func TestMachineSampleRoundTrips(t *testing.T) {
 
 	assert.Equal(t, sample, convert.ProtoToMachineSample(convert.MachineSampleToProto(sample)))
 	assert.Nil(t, convert.ProtoToMachineSample(nil))
+}
+
+// The worker heartbeat record keeps the namespace of each running task, and a
+// record that names none, as one an older coordinator wrote, reads as the
+// default namespace's.
+func TestWorkerStatsKeepRunningTaskNamespace(t *testing.T) {
+	t.Parallel()
+
+	stats := &coordinatorv1.WorkerStats{RunningTasks: []*coordinatorv1.RunningTask{
+		{DagRunId: "run-weather", Namespace: &coordinatorv1.NamespaceScope{NamespaceId: "weather-id", Library: true}},
+		{DagRunId: "run-default"},
+	}}
+	record := convert.ProtoToWorkerStats(stats)
+	data, err := json.Marshal(record)
+	require.NoError(t, err)
+	var stored dispatch.WorkerStats
+	require.NoError(t, json.Unmarshal(data, &stored))
+	assert.Equal(t, dispatch.NamespaceScope{ID: "weather-id", Library: true}, stored.RunningTasks[0].Namespace)
+	assert.Equal(t, dispatch.NamespaceScope{}, stored.RunningTasks[1].Namespace)
+	assert.NotContains(t, string(data), `"project":{}`)
+
+	back := convert.WorkerStatsToProto(&stored)
+	assert.True(t, proto.Equal(stats.RunningTasks[0].Namespace, back.RunningTasks[0].Namespace))
+	assert.Nil(t, back.RunningTasks[1].Namespace)
+
+	var older dispatch.WorkerStats
+	require.NoError(t, json.Unmarshal([]byte(`{"runningTasks":[{"dagRunId":"run-old"}]}`), &older))
+	assert.Equal(t, dispatch.NamespaceScope{}, older.RunningTasks[0].Namespace)
 }

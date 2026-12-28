@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agentstep
@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
 )
 
 // minSecretLength skips secret values shorter than this many characters,
@@ -17,7 +17,13 @@ import (
 const minSecretLength = 4
 
 func longEnoughToCheck(value string) bool {
-	return utf8.RuneCountInString(value) >= minSecretLength
+	return utf8.RuneCountInString(withoutLineEnd(value)) >= minSecretLength
+}
+
+// withoutLineEnd returns value without the line breaks at its end. A secret
+// from a file often has one, and programs drop it.
+func withoutLineEnd(value string) string {
+	return strings.TrimRight(value, "\r\n")
 }
 
 // OperationTexts is the text of one with.do operation that reaches a model.
@@ -62,7 +68,7 @@ func CheckTextSecrets(step, field, text string, secrets map[string]string) error
 func CheckValueSecrets(step, field, value string, secrets map[string]string) error {
 	names := make([]string, 0, len(secrets))
 	for name, secret := range secrets {
-		if secret != "" {
+		if withoutLineEnd(secret) != "" {
 			names = append(names, name)
 		}
 	}
@@ -90,7 +96,7 @@ func checkableSecrets(secrets map[string]string) []string {
 // still told from no match.
 func secretIn(text string, names []string, secrets map[string]string) (name string, found bool) {
 	for _, name := range names {
-		if strings.Contains(text, secrets[name]) {
+		if strings.Contains(text, withoutLineEnd(secrets[name])) {
 			return name, true
 		}
 	}

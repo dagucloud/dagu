@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package profile
@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/secret"
 )
 
 // Manager coordinates profile mutations that span the profile and secret stores.
@@ -59,6 +59,13 @@ func (m *Manager) SetSecret(ctx context.Context, p *Profile, key, value, actor s
 	}
 
 	now := time.Now().UTC()
+	// An entry keeps its own secret, which may hold another ref than the
+	// one SecretRefForProfileName gives.
+	if entry, ok := profileEntry(p, key); ok && entry.Kind == EntryKindSecret && entry.SecretID != "" {
+		if _, err := m.secretStore.GetByID(ctx, entry.SecretID); err == nil {
+			return m.setExistingSecret(ctx, p, key, value, entry.SecretID, actor, now)
+		}
+	}
 	ref := SecretRefForProfileName(p.Name, key)
 	sec, err := m.secretStore.GetByRef(ctx, "", ref)
 	if err == nil {

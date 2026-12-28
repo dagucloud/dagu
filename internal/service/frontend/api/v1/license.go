@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -12,12 +12,12 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cloudreport"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/cloudreport"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/license"
 )
 
 // GetLicenseStatus returns the current public license status.
@@ -96,7 +96,7 @@ func (a *API) ActivateLicense(ctx context.Context, request api.ActivateLicenseRe
 
 	var expiry *string
 	if !result.Expiry.IsZero() {
-		s := result.Expiry.Format("2006-01-02T15:04:05Z")
+		s := stringutil.FormatTimeSeconds(result.Expiry)
 		expiry = &s
 	}
 
@@ -450,6 +450,9 @@ func (a *API) licenseMonitoring(ctx context.Context) (api.LicenseMonitoring, err
 	}
 	if !status.RunsPausedUntil.IsZero() {
 		monitoring.RunsPausedUntil = ptrOf(status.RunsPausedUntil)
+	}
+	if status.LastRefusal != "" {
+		monitoring.LastRefusal, monitoring.LastRefusalAt = ptrOf(status.LastRefusal), ptrOf(status.LastRefusalAt)
 	}
 	if a.config != nil && a.config.Cloud.Audit != "" {
 		monitoring.AuditLevel = api.LicenseAuditLevel(a.config.Cloud.Audit)

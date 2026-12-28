@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package value_test
@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/cmn/value"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -485,6 +485,23 @@ func TestHasAnyReference(t *testing.T) {
 	}
 	for _, text := range withoutReference {
 		assert.False(t, value.HasAnyReference(text), "%q should not hold a reference", text)
+	}
+}
+
+func TestHasReferenceBesides(t *testing.T) {
+	t.Parallel()
+
+	for text, want := range map[string]bool{
+		"plain":                           false,
+		"${consts.zone}":                  false,
+		"q-${consts.zone}-${consts.tier}": false,
+		`${consts.zone}\${params.x}`:      false,
+		"${consts.zone}-${params.x}":      true,
+		"${params.consts.zone}":           true,
+		"$ZONE":                           true,
+		"$1":                              true,
+	} {
+		assert.Equal(t, want, value.HasReferenceBesides(text, "consts"), "%q", text)
 	}
 }
 

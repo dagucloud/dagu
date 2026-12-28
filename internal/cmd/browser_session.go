@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -9,13 +9,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/browser"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/browser"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -65,9 +67,8 @@ var (
 		usage:         "Let the operation send the write of this signature, in a session whose write gate records; repeat for more",
 	}
 	sessionPersonFlag = commandLineFlag{
-		name:   "person",
-		isBool: true,
-		usage:  "A person holds the browser: send the writes they make, still reporting each",
+		name:  "person",
+		usage: "Page target a person holds: send the writes that page makes, still reporting each",
 	}
 	sessionGuardFlag = commandLineFlag{
 		name:   "guard",
@@ -172,7 +173,7 @@ var (
 )
 
 func browserSessionCommand() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "session",
 		Short: "Work a site in a browser kept open between commands",
 		Long: `A browser session keeps a browser open between commands. Each command runs
@@ -192,8 +193,6 @@ Examples:
   dagu browser session export ab2cd3ef4g --dag orders --step fetch
   dagu browser session close ab2cd3ef4g
 `,
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 	cmd.AddCommand(
 		browserSessionOpenCommand(),
@@ -210,14 +209,19 @@ Examples:
 
 func browserSessionGateCommand() *cobra.Command {
 	return NewCommand(&cobra.Command{
-		Use:   "gate (--person | --guard) <session ID>",
+		Use:   "gate (--person <page target> | --guard) <session ID>",
 		Short: "Tell a session's write gate who holds the browser",
-		Long: `Tell the session's write gate that a person holds the browser, with --person,
-or hands it back, with --guard. While a person holds it, the gate sends the
-writes the page makes and still reports each with the next command.
+		Long: `Tell the session's write gate that a person holds the browser, with --person
+naming the page target they hold, or hands it back, with --guard. While a
+person holds a page, the gate sends the writes that page makes and still
+reports each with the next command; writes its frames, other pages and
+service workers make stay held.
+
+The page target is the id the session's cdp_url lists for the page under
+/json/list.
 
 Examples:
-  dagu browser session gate --person ab2cd3ef4g
+  dagu browser session gate --person 6B4E2A9C7D1F ab2cd3ef4g
   dagu browser session gate --guard ab2cd3ef4g
 `,
 		Args: cobra.ExactArgs(1),
@@ -226,9 +230,9 @@ Examples:
 
 func runBrowserSessionGate(ctx *Context, args []string) error {
 	flags := ctx.Command.Flags()
-	person, _ := flags.GetBool(sessionPersonFlag.name)
+	person, _ := flags.GetString(sessionPersonFlag.name)
 	guard, _ := flags.GetBool(sessionGuardFlag.name)
-	if person == guard {
+	if (person != "") == guard {
 		return writeSessionError(ctx, invalidSessionInput("give one of --person or --guard"))
 	}
 	result, err := browser.NewSessions().Gate(ctx, browser.GateRequest{ID: args[0], Person: person})
@@ -300,11 +304,27 @@ func startSessionWatchdog(ctx *Context, id string) error {
 		return fmt.Errorf("find this executable: %w", err)
 	}
 	args := []string{"browser", "session", "reap", id}
-	// The watchdog reads the same configuration as this command.
-	for _, name := range []string{configFlag.name, daguHomeFlag.name} {
-		if value, _ := ctx.Command.Flags().GetString(name); value != "" {
-			args = append(args, "--"+name, value)
+	// The watchdog reads the same configuration as this command. It runs
+	// in the executable's directory, so a path given relative to the
+	// caller's directory has to be absolute before the child starts.
+	for _, flag := range []struct {
+		name    string
+		resolve func(string) (string, error)
+	}{
+		// The config loader reads --config as written but expands
+		// --dagu-home, so each keeps the meaning it has here.
+		{configFlag.name, filepath.Abs},
+		{daguHomeFlag.name, fileutil.ResolvePath},
+	} {
+		value, _ := ctx.Command.Flags().GetString(flag.name)
+		if value == "" {
+			continue
 		}
+		resolved, err := flag.resolve(value)
+		if err != nil {
+			return fmt.Errorf("resolve --%s: %w", flag.name, err)
+		}
+		args = append(args, "--"+flag.name, resolved)
 	}
 	return startDetached(executable, args)
 }

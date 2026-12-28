@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ssh
@@ -6,15 +6,17 @@ package ssh
 import (
 	"context"
 	"fmt"
-	"slices"
+	"os"
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/sshconn"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/workpath"
+	"github.com/dagucloud/dagu/v3/internal/sshconn"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -53,7 +55,34 @@ func FromMapConfig(ctx context.Context, mapCfg map[string]any) (*sshconn.Client,
 	if err != nil {
 		return nil, err
 	}
+	resolveConfigPaths(&cfg, runtime.GetEnv(ctx).WorkingDir)
 	return sshconn.NewClient(ctx, &cfg)
+}
+
+func resolveConfigPaths(cfg *sshconn.Config, workDir string) {
+	cfg.Key = resolveSSHPath(workDir, cfg.Key)
+	cfg.KnownHostFile = resolveSSHPath(workDir, cfg.KnownHostFile)
+	if cfg.Bastion != nil {
+		cfg.Bastion.Key = resolveSSHPath(workDir, cfg.Bastion.Key)
+	}
+}
+
+// resolveSSHPath resolves a key or known_hosts path against workDir when it
+// is relative after environment expansion. Other paths, including one that
+// expands to empty, home-relative (~), or absolute, are returned unchanged.
+// The result keeps its variable references, which sshconn expands.
+func resolveSSHPath(workDir, path string) string {
+	trimmed := strings.TrimSpace(path)
+	expanded := os.Expand(trimmed, func(name string) string {
+		value, _ := cmnvalue.LookupProcessEnv(name)
+		return value
+	})
+	// workpath.Resolve returns absolute and rooted paths unchanged.
+	if expanded == "" || strings.HasPrefix(expanded, "~") ||
+		workpath.Resolve(workDir, expanded) == expanded {
+		return path
+	}
+	return workpath.Resolve(workDir, trimmed)
 }
 
 // configFromMap reads the connection a step or DAG sets in mapCfg.
@@ -68,11 +97,6 @@ func configFromMap(mapCfg map[string]any) (sshconn.Config, error) {
 	}
 	if err := md.Decode(mapCfg); err != nil {
 		return sshconn.Config{}, fmt.Errorf("failed to decode ssh config: %w", err)
-	}
-
-	shell, shellArgs, err := parseShellConfig(def.Shell, def.ShellArgs)
-	if err != nil {
-		return sshconn.Config{}, fmt.Errorf("failed to parse shell config: %w", err)
 	}
 
 	timeout, err := parseTimeout(def.Timeout)
@@ -96,8 +120,8 @@ func configFromMap(mapCfg map[string]any) (sshconn.Config, error) {
 		SSHAuth:       auth,
 		StrictHostKey: def.StrictHostKey,
 		KnownHostFile: def.KnownHostFile,
-		Shell:         shell,
-		ShellArgs:     shellArgs,
+		Shell:         strings.TrimSpace(def.Shell),
+		ShellArgs:     def.ShellArgs,
 		Timeout:       timeout,
 		Bastion:       bastion,
 	}, nil
@@ -146,24 +170,6 @@ func coalesce(values ...string) string {
 	return ""
 }
 
-func parseShellConfig(shell string, args []string) (string, []string, error) {
-	shell = strings.TrimSpace(shell)
-	if shell == "" {
-		return "", slices.Clone(args), nil
-	}
-
-	parsedShell, parsedArgs, err := cmdutil.SplitCommand(shell)
-	if err != nil {
-		return "", nil, err
-	}
-
-	allArgs := append(parsedArgs, args...)
-	if len(allArgs) == 0 {
-		return strings.TrimSpace(parsedShell), nil, nil
-	}
-	return strings.TrimSpace(parsedShell), allArgs, nil
-}
-
 func portValueSchema(description string) *jsonschema.Schema {
 	return &jsonschema.Schema{
 		Description: description,
@@ -189,7 +195,7 @@ var bastionSchema = &jsonschema.Schema{
 		"host":       {Type: "string", Description: "Bastion host address"},
 		"port":       portValueSchema("Bastion SSH port"),
 		"user":       {Type: "string", Description: "Bastion SSH username"},
-		"key":        credentialSchema("Bastion private key: a path, {file: <path>}, or {secret: <ref>}"),
+		"key":        credentialSchema("Bastion private key, or the public key of a key in ssh-agent: a path, {file: <path>}, or {secret: <ref>}. With neither key nor password, the default keys in ~/.ssh and the keys in ssh-agent are offered"),
 		"password":   credentialSchema("Bastion SSH password: a string or {secret: <ref>}"),
 		"passphrase": credentialSchema("Passphrase of the bastion's encrypted key: a string or {secret: <ref>}"),
 	},
@@ -203,7 +209,7 @@ var configSchema = &jsonschema.Schema{
 		"host":            {Type: "string", Description: "SSH hostname"},
 		"ip":              {Type: "string", Description: "SSH host IP (alias for host)"},
 		"port":            portValueSchema("SSH port"),
-		"key":             credentialSchema("Private key: a path, {file: <path>}, or {secret: <ref>}"),
+		"key":             credentialSchema("Private key, or the public key of a key in ssh-agent: a path, {file: <path>}, or {secret: <ref>}. With neither key nor password, the default keys in ~/.ssh and the keys in ssh-agent are offered"),
 		"password":        credentialSchema("SSH password: a string or {secret: <ref>}"),
 		"passphrase":      credentialSchema("Passphrase of an encrypted key: a string or {secret: <ref>}"),
 		"strict_host_key": {Type: "boolean", Description: "Enable strict host key checking"},
@@ -223,7 +229,7 @@ var sftpConfigSchema = &jsonschema.Schema{
 		"host":            {Type: "string", Description: "SSH hostname"},
 		"ip":              {Type: "string", Description: "SSH host IP (alias for host)"},
 		"port":            portValueSchema("SSH port"),
-		"key":             credentialSchema("Private key: a path, {file: <path>}, or {secret: <ref>}"),
+		"key":             credentialSchema("Private key, or the public key of a key in ssh-agent: a path, {file: <path>}, or {secret: <ref>}. With neither key nor password, the default keys in ~/.ssh and the keys in ssh-agent are offered"),
 		"password":        credentialSchema("SSH password: a string or {secret: <ref>}"),
 		"passphrase":      credentialSchema("Passphrase of an encrypted key: a string or {secret: <ref>}"),
 		"strict_host_key": {Type: "boolean", Description: "Enable strict host key checking"},

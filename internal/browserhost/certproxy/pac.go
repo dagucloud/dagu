@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package certproxy
@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/hostpattern"
+	"github.com/dagucloud/dagu/v3/internal/cmn/hostpattern"
 )
 
 const (
@@ -26,7 +26,7 @@ const (
 // and everything else the way the system PAC script, %[3]s, does. With a
 // guard, %[4]s, the other https: URLs go to the guard first; the system's
 // route follows it, so the browser falls back to that route once the guard
-// stops accepting connections.
+// stops and resets its connections.
 //
 // The system script is the body of a function, so the functions it
 // declares stay out of the global scope, and a script that throws while
@@ -63,7 +63,9 @@ FindProxyForURL = function (url, host) {
     for (var i = 0; h !== "" && i < patterns.length; i++) {
       var p = patterns[i];
       if (p === "*" || h === p) return proxy;
-      if (p.substring(0, 2) === "*." && h.substring(h.length - p.length + 1) === p.substring(1)) return proxy;
+      if (p.substring(0, 2) === "*." && h.length > p.length - 1 &&
+          h.substring(h.length - p.length + 1) === p.substring(1) &&
+          h.charAt(h.length - p.length) !== ".") return proxy;
     }
     if (guard !== "" && h !== "") return guard + "; " + __daguSystem(url, host);
   }

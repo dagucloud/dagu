@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package main
@@ -8,11 +8,11 @@ import (
 	"os"
 	_ "time/tzdata" // Resolve named time zones on hosts without zoneinfo, such as Windows
 
-	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/spf13/cobra"
 
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin" // Register built-in executors
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin" // Register built-in executors
 )
 
 var rootCmd = &cobra.Command{
@@ -76,17 +76,27 @@ func init() {
 	rootCmd.AddCommand(cmd.Schema())
 	rootCmd.AddCommand(cmd.Example())
 	rootCmd.AddCommand(cmd.Config())
+	rootCmd.AddCommand(cmd.Desktop())
+	rootCmd.AddCommand(cmd.MCP())
 	rootCmd.AddCommand(cmd.ContextCommand())
 	rootCmd.AddCommand(cmd.Profile())
-	rootCmd.AddCommand(cmd.Project())
+	rootCmd.AddCommand(cmd.Namespace())
+	rootCmd.AddCommand(cmd.LegacyNamespace())
+	rootCmd.AddCommand(cmd.Migrate())
 	rootCmd.AddCommand(cmd.Nodes())
 	rootCmd.AddCommand(cmd.Connection())
+	rootCmd.AddCommand(cmd.Identity())
 	rootCmd.AddCommand(cmd.HumanTask())
+	rootCmd.AddCommand(cmd.Chat())
+	rootCmd.AddCommand(cmd.Hold())
+	rootCmd.AddCommand(cmd.Release())
 	rootCmd.AddCommand(cmd.Secret())
 	rootCmd.AddCommand(cmd.Browser())
 	rootCmd.AddCommand(cmd.Computer())
 	rootCmd.AddCommand(cmd.Xlsx())
-	rootCmd.AddCommand(cmd.EgressProxy())
+	rootCmd.AddCommand(cmd.Sandbox())
+	rootCmd.AddCommand(cmd.SandboxOwner())
+	cmd.AddUsageHints(rootCmd)
 
 	config.Version = version
 }

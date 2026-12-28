@@ -1,18 +1,4 @@
-# Spec: Archive Actions
-
-## Status
-
-Partially implemented.
-
-Conformance covers one small ZIP create/list/extract workflow, create dry-run
-output suppression, relative paths resolved from the step working directory
-(including extraction with no destination), and representative invalid
-configurations. Executor tests
-own format matrices, filtering, permissions, malformed archives, and path
-safety edge cases.
-
-This spec defines conformance behavior for the built-in `archive.create`,
-`archive.extract`, and `archive.list` actions.
+# Spec 053: Archive Actions
 
 ## Scope
 
@@ -138,8 +124,12 @@ destination already held it, and for a symbolic link entry whose target,
 read from the directory the link is created in and followed through the
 links on disk, lies outside the destination. An absolute symbolic link
 counts as leading outside. Symbolic links whose targets stay inside the
-destination are extracted. This contract does not require transactional
-extraction or rollback of entries already extracted.
+destination are extracted. An entry whose name climbs out through `..`
+is rejected even when `with.strip_components` or
+`with.preserve_paths: false` would leave it inside the destination. An
+absolute entry name extracts beneath the destination without its
+leading `/`. This contract does not require transactional extraction or
+rollback of entries already extracted.
 
 ## Errors
 

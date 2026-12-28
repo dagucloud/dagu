@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec021_mcp_read_tool_test
@@ -7,9 +7,9 @@ import (
 	"encoding/json"
 	"testing"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/conformance/mcptest"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/conformance/mcptest"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,7 +22,7 @@ func TestReadConnectionTargets(t *testing.T) {
 	server.CreateConnection(t, "work", connectionClientSecret)
 	session := server.Connect(t, server.CreateAPIKey(t, "viewer", api.CreateAPIKeyRequestAllowedSurfacesMcp))
 
-	t.Run("connections lists the workspace's connections", func(t *testing.T) {
+	t.Run("connections lists the namespace's connections", func(t *testing.T) {
 		data := requireData(t, requireReadSuccess(t, callRead(t, session, map[string]any{"target": "connections"}), "connections", "", "", ""))
 		item := requireItem(t, requireItems(t, data), "name", "work")
 		require.Equal(t, "google", item["provider"])
@@ -54,7 +54,7 @@ func requireNoSecret(t *testing.T, data map[string]any) {
 
 // While experimental_connections is off, both targets read as unknown.
 func TestReadConnectionTargetsOff(t *testing.T) {
-	server := mcptest.NewAuthServer(t)
+	server := mcptest.NewAuthServer(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = false })
 	session := server.Connect(t, server.CreateAPIKey(t, "viewer", api.CreateAPIKeyRequestAllowedSurfacesMcp))
 
 	for _, args := range []map[string]any{

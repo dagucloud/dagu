@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, render, screen, waitFor } from '@testing-library/react';
@@ -17,6 +17,7 @@ import {
   type LeaveGuard,
   type LeaveGuardHost,
 } from '@/contexts/LeaveGuardHostContext';
+import { NamespaceContext } from '@/contexts/NamespaceContext';
 import {
   useWorkspaceEditorBinding,
   WorkspaceEditorProvider,
@@ -268,5 +269,40 @@ describe('EditorLeaveGuard', () => {
       '/dags/etl/executions'
     );
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  // A Back to a link of another namespace shows that namespace's workflow of the
+  // same name, so the draft of this one would be lost.
+  it('holds back a Back to the same workflow in another namespace', async () => {
+    const go = vi.spyOn(window.history, 'go').mockImplementation(() => {});
+    render(
+      <NamespaceContext.Provider
+        value={{
+          namespaces: [],
+          loaded: true,
+          error: null,
+          namespace: 'infra',
+          selectNamespace: () => undefined,
+          refresh: () => undefined,
+        }}
+      >
+        <BrowserRouter>
+          <Routes>
+            <Route
+              path="/dags/:fileName"
+              element={<Page dirty settingsDirty={false} />}
+            />
+          </Routes>
+        </BrowserRouter>
+      </NamespaceContext.Provider>
+    );
+    act(() => {
+      window.history.replaceState({ idx: 5 }, '', '/dags/etl?namespace=ops');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(await screen.findByRole('dialog')).toHaveTextContent(
+      'The workflow has unsaved changes'
+    );
+    expect(go.mock.calls).toEqual([[-5]]);
   });
 });

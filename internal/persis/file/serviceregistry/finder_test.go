@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package serviceregistry
@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,6 +26,20 @@ func TestResolver_Members_EmptyDirectory(t *testing.T) {
 	members, err := finder.members(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, members)
+}
+
+// A registry path with glob metacharacters still lists its members.
+func TestResolver_Members_GlobCharactersInPath(t *testing.T) {
+	t.Parallel()
+
+	baseDir := filepath.Join(t.TempDir(), "data[1]")
+	inst := instanceInfo{ID: "instance-1", Host: "host1", Status: serviceregistry.ServiceStatusActive}
+	require.NoError(t, writeInstanceFile(instanceFilePath(baseDir, "test-service", inst.ID), &inst))
+
+	members, err := newFinder(baseDir, "test-service", true).members(context.Background())
+	require.NoError(t, err)
+	require.Len(t, members, 1)
+	assert.Equal(t, "instance-1", members[0].ID)
 }
 
 func TestResolver_Members_WithInstances(t *testing.T) {

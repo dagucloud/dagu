@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package queue_test
@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -89,6 +89,24 @@ func TestRetryResumeFlag(t *testing.T) {
 	assert.True(t, backend.status.Resume)
 }
 
+// A queued retry is not incomplete, so a run that a person then dequeues is not
+// either. A rolled back admission restores the mark.
+func TestRetryClearsIncomplete(t *testing.T) {
+	status := &ir.DAGRunStatus{Name: "manual", DAGRunID: "run", AttemptID: "attempt", Status: ir.Aborted, Incomplete: true, Error: "steps left"}
+	backend := &stubDAGRunStore{status: cloneDAGRunStatus(status)}
+	repository := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
+
+	admission, err := queue.PrepareRetry(t.Context(), repository, nil, status, queue.EnqueueRetryOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, admission)
+	assert.False(t, backend.status.Incomplete)
+	assert.Empty(t, backend.status.Error)
+
+	require.NoError(t, admission.Rollback(t.Context()))
+	assert.True(t, backend.status.Incomplete)
+	assert.Equal(t, "steps left", backend.status.Error)
+}
+
 func TestRetryDisabled(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -131,6 +149,65 @@ func TestRetryDisabledStoredFlag(t *testing.T) {
 	require.ErrorIs(t, err, queue.ErrRetryDisabled)
 	assert.Equal(t, ir.Failed, backend.status.Status)
 	assert.Zero(t, backend.status.AutoRetryCount)
+}
+
+// Auto-retries refuse a failed run with an unsettled node, even when the caller
+// passes a summary without nodes, while a manual retry remains allowed (#4893).
+func TestAutoRetryUnsettled(t *testing.T) {
+	unsettledStatus := func() *ir.DAGRunStatus {
+		return &ir.DAGRunStatus{
+			Name:      "task",
+			DAGRunID:  "run",
+			AttemptID: "attempt",
+			Status:    ir.Failed,
+			Nodes: []*ir.Node{
+				{
+					Step:      ir.Step{Name: "act"},
+					Status:    ir.NodeFailed,
+					Error:     "unconfirmed action",
+					Unsettled: true,
+				},
+			},
+		}
+	}
+
+	t.Run("AutoRetryRefused", func(t *testing.T) {
+		stored := unsettledStatus()
+		backend := &stubDAGRunStore{status: cloneDAGRunStatus(stored)}
+		repository := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
+
+		admission, err := queue.PrepareRetry(t.Context(), repository, nil, stored, queue.EnqueueRetryOptions{AutoRetry: true})
+		require.ErrorIs(t, err, queue.ErrAutoRetryUnsettled)
+		assert.Nil(t, admission)
+		assert.Equal(t, ir.Failed, backend.status.Status)
+		assert.Zero(t, backend.status.AutoRetryCount)
+	})
+
+	t.Run("AutoRetrySummaryWithoutNodesRefused", func(t *testing.T) {
+		stored := unsettledStatus()
+		backend := &stubDAGRunStore{status: cloneDAGRunStatus(stored)}
+		repository := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
+		summary := cloneDAGRunStatus(stored)
+		summary.Nodes = nil
+
+		admission, err := queue.PrepareRetry(t.Context(), repository, nil, summary, queue.EnqueueRetryOptions{AutoRetry: true})
+		require.ErrorIs(t, err, queue.ErrAutoRetryUnsettled)
+		assert.Nil(t, admission)
+		assert.Equal(t, ir.Failed, backend.status.Status)
+		assert.Zero(t, backend.status.AutoRetryCount)
+	})
+
+	t.Run("ManualRetryAllowed", func(t *testing.T) {
+		stored := unsettledStatus()
+		backend := &stubDAGRunStore{status: cloneDAGRunStatus(stored)}
+		repository := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
+
+		admission, err := queue.PrepareRetry(t.Context(), repository, nil, stored, queue.EnqueueRetryOptions{AutoRetry: false})
+		require.NoError(t, err)
+		require.NotNil(t, admission)
+		assert.Equal(t, ir.Queued, admission.Status.Status)
+		assert.Zero(t, backend.status.AutoRetryCount)
+	})
 }
 
 func TestRetryAdmissionUsesChildStorageRoot(t *testing.T) {

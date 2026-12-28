@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec108_peer_transport_test
@@ -10,9 +10,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
-	"github.com/dagucloud/dagu/v2/internal/test/peercert"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+	"github.com/dagucloud/dagu/v3/internal/test/nettest"
+	"github.com/dagucloud/dagu/v3/internal/test/peercert"
 )
 
 // dagu worker --check prints the start line and the ignored-setting warnings
@@ -28,12 +30,11 @@ func TestWorkerCheckBuiltinTLS(t *testing.T) {
 	sharedHome := []string{"DAGU_HOME=" + t.TempDir()}
 	addr := startCoordinator(t, dagu, sharedHome)
 
-	result := dagu.RunWithEnv(sharedHome, "worker", "--check", "--worker.coordinators="+addr,
-		"--peer.client-ca-file="+missingCAFile)
+	result := dagu.RunWithEnv(sharedHome, "worker", "--check", "--worker.coordinators="+addr)
 
 	result.ExpectExitCode(0)
 	for _, want := range []string{
-		ignoredFileCA + "\n" + builtinFromDataDir + "\nCoordinator " + addr + "\n",
+		builtinFromDataDir + "\nCoordinator " + addr + "\n",
 		"  Transport: built-in TLS (from the coordinator's data directory)\n  Reachable: yes\n  Handshake: TLS\n",
 		"DNS:" + coordinatorCertName,
 		"  Credential: the peer token that the coordinator generated\n",
@@ -41,7 +42,7 @@ func TestWorkerCheckBuiltinTLS(t *testing.T) {
 	} {
 		assert.Contains(t, result.Stdout(), want)
 	}
-	result.ExpectStderrNotContains("Peer transport:", "Peer TLS setting ignored:")
+	result.ExpectStderrNotContains("Peer transport:")
 
 	result = dagu.RunWithEnv(sharedHome, "worker", "--check")
 
@@ -98,8 +99,9 @@ func TestWorkerCheckH2C(t *testing.T) {
 // An address that does not answer gets the message of Spec 108 §Messages.
 func TestWorkerCheckUnreachable(t *testing.T) {
 	t.Parallel()
-	port := strconv.Itoa(harness.FreePort(t))
-	addr := net.JoinHostPort("127.0.0.1", port)
+	addr := nettest.RefusedAddr
+	_, port, err := net.SplitHostPort(addr)
+	require.NoError(t, err)
 
 	result := harness.NewRunner(t).Run("worker", "--check", "--worker.coordinators="+addr)
 
@@ -129,7 +131,7 @@ func TestWorkerCheckHandshake(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result := dagu.Run("worker", "--check", "--worker.coordinators="+addr,
-				"--peer.insecure=false", "--peer.client-ca-file="+tc.caFile)
+				"--peer.client-ca-file="+tc.caFile)
 
 			result.ExpectExitCode(1)
 			for _, want := range []string{

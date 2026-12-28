@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useCallback } from 'react';
@@ -25,8 +25,16 @@ export function runStepGates(
 ): StepCommandGates {
   return {
     canRunStep: perms.canExecute,
-    canRetry: (step) => run.can(step).retry,
+    canRetry: (step) => {
+      const gate = run.can(step);
+      return gate.retry && !gate.retryDisabled;
+    },
+    retryDisabledReason: (step) => {
+      const gate = run.can(step);
+      return gate.retry && gate.retryDisabled ? gate.reason : undefined;
+    },
     canSetStatus: (step) => run.can(step).setStatus,
+    holdAction: (step) => run.can(step).hold,
     hasSubRuns: (step) => run.can(step).subRuns,
   };
 }
@@ -36,6 +44,7 @@ type HostActions = Pick<
   | 'openSubRun'
   | 'setStatus'
   | 'retryStep'
+  | 'changeHold'
   | 'runStep'
   | 'runUpstream'
   | 'openLogs'
@@ -54,8 +63,15 @@ export function useStepCommandHost(
   onStepCommand(cmd: StepCommand): void;
   stepCommandGates: StepCommandGates;
 } {
-  const { openSubRun, setStatus, retryStep, runStep, runUpstream, openLogs } =
-    actions;
+  const {
+    openSubRun,
+    setStatus,
+    retryStep,
+    changeHold,
+    runStep,
+    runUpstream,
+    openLogs,
+  } = actions;
   const onStepCommand = useCallback(
     (cmd: StepCommand) => {
       switch (cmd.kind) {
@@ -70,6 +86,9 @@ export function useStepCommandHost(
         case 'retryStep':
           if (gates.canRetry(cmd.step)) retryStep(cmd.step);
           return;
+        case 'changeHold':
+          void changeHold(cmd.step);
+          return;
         case 'runStep':
           runStep(cmd.step);
           return;
@@ -81,7 +100,16 @@ export function useStepCommandHost(
           return;
       }
     },
-    [gates, openSubRun, setStatus, retryStep, runStep, runUpstream, openLogs]
+    [
+      gates,
+      openSubRun,
+      setStatus,
+      retryStep,
+      changeHold,
+      runStep,
+      runUpstream,
+      openLogs,
+    ]
   );
   return { onStepCommand, stepCommandGates: gates };
 }

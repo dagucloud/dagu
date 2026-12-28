@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package connect runs the connect flow, which gives a connection the
@@ -23,6 +23,7 @@
 package connect
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -39,11 +40,12 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection/mcpclient/mcpprobe"
 )
 
 const (
@@ -129,11 +131,25 @@ type Config struct {
 	// token. It runs on the path of the call that dropped the token,
 	// never under a connection's lock, so it must return promptly.
 	OnRevoke func(context.Context, Revocation)
+	// StaticProbe checks the server of a static mcp connection. Nil uses
+	// one that trusts the system's roots.
+	StaticProbe *mcpprobe.Client
 
 	// now, callContext, and after replace the defaults in tests.
 	now         func() time.Time
 	callContext func(context.Context) (context.Context, context.CancelFunc)
 	after       func(time.Duration) <-chan time.Time
+}
+
+// CallbackServer receives the redirects to apps' recorded localhost
+// callbacks, at addresses that the server's own listener may not hold.
+type CallbackServer interface {
+	// Serve receives the redirects to uri for session until Release or
+	// expires. It fails when it cannot listen at uri's address.
+	Serve(uri, session string, expires time.Time) error
+	// Release stops receiving the redirects for session. It does nothing
+	// for a session that Serve did not take.
+	Release(session string)
 }
 
 // Engine runs connect sessions and removes connections. A refresh token
@@ -152,6 +168,7 @@ type Engine struct {
 	anyUserConfirms bool
 	onStatusChange  func(context.Context, broker.StatusChange)
 	onRevoke        func(context.Context, Revocation)
+	staticProbe     *mcpprobe.Client
 	now             func() time.Time
 	// callContext bounds the provider calls of one callback.
 	callContext func(context.Context) (context.Context, context.CancelFunc)
@@ -168,6 +185,8 @@ type Engine struct {
 	// imports serializes imports, from their check of held tokens to
 	// their write.
 	imports sync.Mutex
+	// callbacks receives the redirects to recorded callbacks, or is nil.
+	callbacks CallbackServer
 }
 
 // StartOptions are what a starter gives for a session.
@@ -233,7 +252,7 @@ type SessionStatus struct {
 	// RefreshTokenExpiresAt shows, when the provider has advice.
 	RefreshTokenFix string
 	Probes          []connection.Probe
-	// Duplicates name the other connections of the workspace that hold
+	// Duplicates name the other connections of the namespace that hold
 	// the same account through the same app.
 	Duplicates []string
 	// Reason is set in PhaseFailed: the provider's error, ReasonExpired,
@@ -270,11 +289,25 @@ func New(cfg Config) (*Engine, error) {
 		anyUserConfirms: cfg.AnyUserConfirms,
 		onStatusChange:  cfg.OnStatusChange,
 		onRevoke:        cfg.OnRevoke,
+		staticProbe:     cmp.Or(cfg.StaticProbe, mcpprobe.New(nil)),
 		now:             now,
 		callContext:     callContext,
 		after:           after,
 		devicePolls:     make(chan struct{}, maxDeviceSessions),
 	}, nil
+}
+
+// ServeCallbacks makes s receive the redirects of sessions that use an
+// app's recorded callback. It is called before the engine starts sessions.
+func (e *Engine) ServeCallbacks(s CallbackServer) {
+	e.callbacks = s
+}
+
+// releaseCallback stops receiving the redirects for session sessionID.
+func (e *Engine) releaseCallback(sessionID string) {
+	if e.callbacks != nil {
+		e.callbacks.Release(sessionID)
+	}
 }
 
 // ParseClientFile returns the app that a client file of provider
@@ -332,7 +365,7 @@ func (e *Engine) Start(ctx context.Context, conn *connection.Connection, opts St
 	}
 	expiresAt := e.now().Add(sessionTTL)
 	state, err := sealState(e.enc, authState{
-		Workspace:       conn.Workspace,
+		Namespace:       conn.Namespace,
 		Name:            conn.Name,
 		ConnectionID:    conn.ID,
 		SessionID:       sessionID,
@@ -345,10 +378,22 @@ func (e *Engine) Start(ctx context.Context, conn *connection.Connection, opts St
 	if err != nil {
 		return nil, fmt.Errorf("connection %q: seal the state parameter: %w", conn.Name, err)
 	}
+	// A recorded callback may be an address that only a listener of this
+	// process takes, so the session starts only once it listens there. One
+	// at the starter's own origin arrives the way the start did, also
+	// through a port that a container or an SSH tunnel forwards.
+	recorded := redirect.Mode == RedirectServerCallback && redirect.URI == app.CallbackURI
+	if e.callbacks != nil && opts.Redirect.Localhost && recorded && redirect.URI != callbackUnder(opts.Redirect.PublicURL) {
+		if err := e.callbacks.Serve(redirect.URI, sessionID, expiresAt); err != nil {
+			return nil, fmt.Errorf("%w: OAuth app %q receives its sign-in at %s, where this server cannot listen: %w. Free that address and try again",
+				ErrRedirectUnavailable, app.Name, redirect.URI, err)
+		}
+	}
 	if err := e.replaceSession(ctx, conn, sessionID, opts.User, expiresAt); err != nil {
+		e.releaseCallback(sessionID)
 		return nil, err
 	}
-	authOpts = append(authOpts, provider.AuthorizationParams(conn)...)
+	authOpts = append(authOpts, provider.AuthorizationParams(app, conn)...)
 	return &Authorization{
 		SessionID: sessionID,
 		URL:       cfg.AuthCodeURL(state, authOpts...),
@@ -380,6 +425,7 @@ func (e *Engine) replaceSession(ctx context.Context, conn *connection.Connection
 		return fmt.Errorf("connection %q: start the session: %w", conn.Name, err)
 	}
 	e.stopPoll(replaced)
+	e.releaseCallback(replaced)
 	e.revoke(ctx, conn, dropped, RevokedUnconfirmed)
 	return nil
 }
@@ -412,6 +458,9 @@ func (e *Engine) complete(ctx context.Context, p CallbackParams, want *connectio
 	if !slices.Contains(modes, st.Mode) {
 		return false, fmt.Errorf("%w: the session uses the %s redirect", ErrCallbackRefused, st.Mode)
 	}
+	// A callback with a valid state ends the wait for the redirect. One
+	// without cannot close the listener of a session that still waits.
+	defer e.releaseCallback(st.SessionID)
 	if !e.now().Before(st.ExpiresAt) {
 		return false, fmt.Errorf("%w: the session has expired", ErrCallbackRefused)
 	}
@@ -543,6 +592,7 @@ func (e *Engine) Cancel(ctx context.Context, conn *connection.Connection, sessio
 		return fmt.Errorf("connection %q: cancel: %w", conn.Name, err)
 	}
 	e.stopPoll(sessionID)
+	e.releaseCallback(sessionID)
 	e.revoke(ctx, conn, dropped, RevokedUnconfirmed)
 	return nil
 }
@@ -718,16 +768,16 @@ func (e *Engine) check(ctx context.Context, provider Provider, app *connection.A
 }
 
 // duplicates returns the names of the other connections in conn's
-// workspace whose live tokens are of accountID through the client of app,
+// namespace whose live tokens are of accountID through the client of app,
 // which may be held by another app record. Connections of other
-// workspaces never count, so the check reveals none of them. The check
+// namespaces never count, so the check reveals none of them. The check
 // only warns, so a record it cannot read is skipped and logged.
 func (e *Engine) duplicates(ctx context.Context, conn *connection.Connection, app *connection.App, accountID string) []string {
 	// A consent whose provider names no account matches none.
 	if accountID == "" {
 		return nil
 	}
-	conns, err := e.store.List(ctx, conn.Workspace)
+	conns, err := e.store.List(ctx, conn.Namespace)
 	if err != nil {
 		logger.Warn(ctx, "Duplicate connection check skipped", tag.Name(conn.Name), tag.Error(err))
 		return nil

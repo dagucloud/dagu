@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //go:build !windows
@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/signalctx"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/signalctx"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -65,7 +65,7 @@ func TestShutdownPreservesSignalCause(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond)
 
 	cancel(shutdownSignalCause{signal: syscall.SIGTERM})
-	srv := &Server{config: &config.Config{}}
+	srv := &Server{config: &config.Config{}, namespaceSyncs: idleNamespaceSyncs(t)}
 	require.NoError(t, srv.setupGracefulShutdown(ctx, nil))
 	select {
 	case err := <-res.Done:
@@ -106,7 +106,7 @@ func TestShutdownReportsStoppedBeforeRunsDrain(t *testing.T) {
 	calls, runDrainingAtStop := 0, false
 	cfg := &config.Config{}
 	cfg.SignalHandling.DrainTimeout = 10 * time.Second
-	srv := &Server{config: cfg, onStopped: func() {
+	srv := &Server{config: cfg, namespaceSyncs: idleNamespaceSyncs(t), onStopped: func() {
 		calls++
 		select {
 		case <-res.Done:
@@ -141,7 +141,7 @@ func TestShutdownWithoutSignalKeepsRuns(t *testing.T) {
 		}
 	})
 	cancel()
-	srv := &Server{config: &config.Config{}}
+	srv := &Server{config: &config.Config{}, namespaceSyncs: idleNamespaceSyncs(t)}
 	require.NoError(t, srv.setupGracefulShutdown(ctx, nil))
 	select {
 	case err := <-res.Done:

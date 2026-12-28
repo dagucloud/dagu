@@ -1,0 +1,41 @@
+<!doctype html>
+<!--
+Copyright The Dagu Authors
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title data-i18n="shortcuts.title">Keyboard Shortcuts</title>
+    <link rel="stylesheet" href="settings.css" />
+    <script src="i18n.js" defer></script>
+    <script src="keys.js" defer></script>
+    <script src="shortcuts.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1 data-i18n="settings.shortcuts">Keyboard shortcuts</h1>
+        <p class="hint" data-i18n="shortcuts.hint">Select a shortcut and press new keys. Esc cancels a change.</p>
+      </header>
+      <section>
+        <h2>Dagu Desktop</h2>
+        <div class="group" id="bindings"></div>
+      </section>
+      <section id="mac" hidden>
+        <h2 data-i18n="menu.window">Window</h2>
+        <div class="group">
+          <div class="row"><span data-i18n="shortcuts.closeWindow">Close window</span> <kbd>⌘W</kbd></div>
+          <div class="row"><span data-i18n="shortcuts.closeAllWindows">Close all windows</span> <kbd>⌘Q</kbd></div>
+        </div>
+        <p class="hint" data-i18n="shortcuts.staysHint">Dagu stays in the menu bar when you close all windows.</p>
+      </section>
+    </main>
+    <footer>
+      <button type="button" id="reset" disabled data-i18n="shortcuts.reset">Restore defaults</button>
+      <p role="status" id="status"></p>
+      <button type="button" id="done" class="primary" data-i18n="panel.done">Done</button>
+    </footer>
+  </body>
+</html>

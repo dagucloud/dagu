@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec_test
@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 func TestSSHCredentialInheritance(t *testing.T) {
@@ -96,8 +96,8 @@ ssh:
 	}
 }
 
-// A workspace base config is merged into the global one as raw maps before
-// either is built, so its credentials must replace the global ones whole.
+// A later base config is merged into an earlier one as raw maps before
+// either is built, so its credentials must replace the earlier ones whole.
 func TestSSHCredentialInheritanceAcrossBaseConfigs(t *testing.T) {
 	t.Parallel()
 
@@ -124,15 +124,12 @@ ssh:
 `), 0600))
 	dagPath := filepath.Join(root, "dag.yaml")
 	require.NoError(t, os.WriteFile(dagPath, []byte(`
-labels:
-  - workspace=ops
 steps:
   - run: "true"
 `), 0600))
 
 	dag, err := spec.Load(context.Background(), dagPath,
-		spec.WithBaseConfig(globalBase),
-		spec.WithWorkspaceBaseConfigDir(workspaceDir),
+		spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceDir, "ops", "base.yaml")),
 	)
 	require.NoError(t, err)
 
@@ -311,6 +308,44 @@ steps:
 `,
 			wantErr: "field 'ssh.key': set either secret or file, not both",
 		},
+		{
+			name: "DAGLevelVsockThroughBastion",
+			yaml: `
+ssh: {host: vsock/3, bastion: {host: jump}}
+steps:
+  - run: "true"
+`,
+			wantErr: "field 'ssh.bastion': a vsock host connects directly",
+		},
+		{
+			name: "DAGLevelVsockVarThroughBastion",
+			yaml: `
+ssh: {host: "vsock/${CID}", bastion: {host: jump}}
+steps:
+  - run: "true"
+`,
+			wantErr: "field 'ssh.bastion': a vsock host connects directly",
+		},
+		{
+			name: "StepVsockThroughBastion",
+			yaml: `
+steps:
+  - id: deploy
+    action: ssh.run
+    with: {host: vsock/3, command: "true", bastion: {host: jump}}
+`,
+			wantErr: "field 'steps.deploy.with.bastion': a vsock host connects directly",
+		},
+		{
+			name: "StepSFTPVsockThroughBastion",
+			yaml: `
+steps:
+  - id: upload
+    action: sftp.upload
+    with: {ip: vsock/3, source: a, destination: b, bastion: {host: jump}}
+`,
+			wantErr: "field 'steps.upload.with.bastion': a vsock host connects directly",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -318,6 +353,99 @@ steps:
 
 			_, err := spec.LoadYAML(context.Background(), []byte(tt.yaml))
 			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestSSHVsockInheritance(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		base        string
+		dag         string
+		wantBastion string
+		wantErr     string
+	}{
+		{
+			name: "VsockOverridesHostWithInheritedBastion",
+			base: `
+ssh:
+  user: deploy
+  host: app.example.com
+  bastion:
+    host: jump.example.com
+`,
+			dag: `
+ssh:
+  host: vsock/3
+`,
+			wantErr: "field 'ssh.bastion': a vsock host connects directly",
+		},
+		{
+			name: "BastionAddedToInheritedVsockHost",
+			base: `
+ssh:
+  user: deploy
+  host: vsock/3
+`,
+			dag: `
+ssh:
+  bastion:
+    host: jump.example.com
+`,
+			wantErr: "field 'ssh.bastion': a vsock host connects directly",
+		},
+		{
+			name: "TCPTargetInheritsVsockBastion",
+			base: `
+ssh:
+  user: deploy
+  bastion:
+    host: vsock/3
+`,
+			dag: `
+ssh:
+  host: 192.0.2.10
+`,
+			wantBastion: "vsock/3",
+		},
+		{
+			name: "TCPHostReplacesVsockHostOfBase",
+			base: `
+ssh:
+  user: deploy
+  host: vsock/3
+  bastion:
+    host: jump.example.com
+`,
+			dag: `
+ssh:
+  host: 192.0.2.10
+`,
+			wantBastion: "jump.example.com",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			basePath := filepath.Join(dir, "base.yaml")
+			require.NoError(t, os.WriteFile(basePath, []byte(tt.base), 0600))
+			dagPath := filepath.Join(dir, "dag.yaml")
+			require.NoError(t, os.WriteFile(dagPath, []byte(tt.dag+"steps:\n  - run: \"true\"\n"), 0600))
+
+			dag, err := spec.Load(context.Background(), dagPath, spec.WithBaseConfig(basePath))
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, dag.SSH)
+			require.NotNil(t, dag.SSH.Bastion)
+			assert.Equal(t, "192.0.2.10", dag.SSH.Host)
+			assert.Equal(t, tt.wantBastion, dag.SSH.Bastion.Host)
 		})
 	}
 }

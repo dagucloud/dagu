@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -7,8 +7,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // rehydrateExecutionDAG reloads a full DAG from source before scheduler-owned
@@ -19,12 +19,11 @@ func rehydrateExecutionDAG(
 	dag *ir.DAG,
 	params any,
 	baseConfig string,
-	workspaceBaseConfigDir string,
+	dagsDir string,
 ) (*ir.DAG, error) {
 	fresh, err := spec.ResolveRuntimeParams(ctx, dag, params, spec.ResolveRuntimeParamsOptions{
-		BaseConfig:             baseConfig,
-		WorkspaceBaseConfigDir: workspaceBaseConfigDir,
-		DeferEvals:             true,
+		BaseConfig: baseConfig,
+		DAGsDir:    dagsDir,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("rehydrate execution DAG: %w", err)

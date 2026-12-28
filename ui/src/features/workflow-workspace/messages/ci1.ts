@@ -1,10 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { defineMessages } from './define';
 
 // The conditions of a step that change the flow on the canvas (continue_on,
-// preconditions).
+// fail_on, preconditions).
 export default defineMessages({
   en: {
     'if {step} failed': 'if {step} failed',
@@ -21,6 +21,10 @@ export default defineMessages({
     'The run goes on with the steps after this one.':
       'The run goes on with the steps after this one.',
     'The step then counts as a success.': 'The step then counts as a success.',
+    'fails when its command succeeds': 'fails when its command succeeds',
+    'fails on matching output': 'fails on matching output',
+    'The step then fails as if its command had failed.':
+      'The step then fails as if its command had failed.',
     'Runs only if:': 'Runs only if:',
     'Retries the step up to {limit} times.':
       'Retries the step up to {limit} times.',
@@ -47,6 +51,10 @@ export default defineMessages({
     'The run goes on with the steps after this one.':
       '运行会继续执行此步骤之后的步骤。',
     'The step then counts as a success.': '此步骤随后视为成功。',
+    'fails when its command succeeds': '命令成功时失败',
+    'fails on matching output': '输出匹配时失败',
+    'The step then fails as if its command had failed.':
+      '此步骤随后按命令失败处理。',
     'Runs only if:': '仅在以下条件成立时运行：',
     'Retries the step up to {limit} times.': '此步骤最多重试 {limit} 次。',
     'Retries the step once.': '此步骤最多重试 1 次。',
@@ -73,6 +81,10 @@ export default defineMessages({
       '実行はこのステップの後のステップへ進みます。',
     'The step then counts as a success.':
       'その場合、ステップは成功と見なされます。',
+    'fails when its command succeeds': 'コマンドが成功したら失敗',
+    'fails on matching output': '出力が一致したら失敗',
+    'The step then fails as if its command had failed.':
+      'その場合、ステップはコマンドが失敗したときと同じように失敗します。',
     'Runs only if:': '次の条件のときだけ実行:',
     'Retries the step up to {limit} times.':
       'このステップを最大 {limit} 回再試行します。',
@@ -100,6 +112,11 @@ export default defineMessages({
       'Der Lauf geht mit den Schritten danach weiter.',
     'The step then counts as a success.':
       'Der Schritt gilt dann als erfolgreich.',
+    'fails when its command succeeds':
+      'schlägt fehl, wenn sein Befehl erfolgreich ist',
+    'fails on matching output': 'schlägt bei passender Ausgabe fehl',
+    'The step then fails as if its command had failed.':
+      'Der Schritt schlägt dann fehl, als wäre sein Befehl fehlgeschlagen.',
     'Runs only if:': 'Läuft nur, wenn:',
     'Retries the step up to {limit} times.':
       'Wiederholt den Schritt bis zu {limit}-mal.',
@@ -129,6 +146,10 @@ export default defineMessages({
       'L’exécution se poursuit avec les étapes suivantes.',
     'The step then counts as a success.':
       'L’étape est alors considérée comme réussie.',
+    'fails when its command succeeds': 'échoue quand sa commande réussit',
+    'fails on matching output': 'échoue si la sortie correspond',
+    'The step then fails as if its command had failed.':
+      'L’étape échoue alors comme si sa commande avait échoué.',
     'Runs only if:': 'S’exécute uniquement si\u00a0:',
     'Retries the step up to {limit} times.':
       'Réessaie l’étape jusqu’à {limit} fois.',

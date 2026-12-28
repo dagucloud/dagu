@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sql
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/csv"
 	"encoding/json"
@@ -11,6 +12,8 @@ import (
 	"io"
 	"strconv"
 	"time"
+
+	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
 )
 
 // JSON formatting constants
@@ -62,7 +65,7 @@ func (w *JSONLWriter) WriteRow(values []any) error {
 		}
 	}
 
-	data, err := json.Marshal(row)
+	data, err := jsonutil.MarshalUnescaped(row)
 	if err != nil {
 		return fmt.Errorf("failed to marshal row: %w", err)
 	}
@@ -135,10 +138,15 @@ func (w *JSONWriter) Flush() error {
 
 // Close writes the accumulated JSON array.
 func (w *JSONWriter) Close() error {
-	data, err := json.MarshalIndent(w.rows, "", jsonIndent)
+	data, err := jsonutil.MarshalUnescaped(w.rows)
 	if err != nil {
 		return fmt.Errorf("failed to marshal rows: %w", err)
 	}
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, data, "", jsonIndent); err != nil {
+		return fmt.Errorf("failed to marshal rows: %w", err)
+	}
+	data = indented.Bytes()
 
 	if _, err := w.w.Write(data); err != nil {
 		return err
@@ -232,7 +240,7 @@ func convertValue(val any, _ string) any {
 	case []byte:
 		return string(v)
 	case time.Time:
-		return v.Format(time.RFC3339)
+		return v.Format(time.RFC3339Nano)
 	case sql.NullString:
 		if v.Valid {
 			return v.String
@@ -255,7 +263,7 @@ func convertValue(val any, _ string) any {
 		return nil
 	case sql.NullTime:
 		if v.Valid {
-			return v.Time.Format(time.RFC3339)
+			return v.Time.Format(time.RFC3339Nano)
 		}
 		return nil
 	default:
@@ -283,7 +291,7 @@ func valueToString(val any, nullString string) string {
 	case bool:
 		return strconv.FormatBool(v)
 	case time.Time:
-		return v.Format(time.RFC3339)
+		return v.Format(time.RFC3339Nano)
 	case sql.NullString:
 		if v.Valid {
 			return v.String
@@ -306,7 +314,7 @@ func valueToString(val any, nullString string) string {
 		return nullString
 	case sql.NullTime:
 		if v.Valid {
-			return v.Time.Format(time.RFC3339)
+			return v.Time.Format(time.RFC3339Nano)
 		}
 		return nullString
 	default:

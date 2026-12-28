@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package memstore_test
@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
-	"github.com/dagucloud/dagu/v2/internal/runtime/runstate/memstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v3/internal/runtime/runstate/memstore"
 	"github.com/stretchr/testify/require"
 )
 
@@ -69,7 +69,7 @@ func TestStoreRecordsRootAndChildAttempts(t *testing.T) {
 	childStatus, err := openedChild.ReadStatus(ctx)
 	require.NoError(t, err)
 	require.Equal(t, ir.Succeeded, childStatus.Status)
-	cancelled, err := openedChild.CancelRequested(ctx)
+	cancelled, _, err := openedChild.Commands(ctx)
 	require.NoError(t, err)
 	require.True(t, cancelled)
 }

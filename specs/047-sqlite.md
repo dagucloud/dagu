@@ -1,13 +1,4 @@
-# Spec: SQLite Actions
-
-## Status
-
-Partially implemented.
-
-Conformance covers a parameterized query, CSV import followed by a query,
-relative DSN, import, and output paths resolved from the step working
-directory, and required fields. Locking, connection lifetime, transaction behavior, import
-formats, and output permutations belong in SQL executor tests.
+# Spec 047: SQLite Actions
 
 ## Scope
 
@@ -35,6 +26,8 @@ Workflow authors can query local data and import a small file without a server.
 
 Missing query or import configuration fails validation. A missing DSN fails
 before execution accesses a database. Diagnostics identify the missing field.
+`dagu validate` accepts a `sqlite.query` step that sets only `query`, with a
+warning that names the step and the missing DSN.
 
 A `with` field the action does not define fails `dagu validate`; the error
 names the field and, when a defined field is a likely misspelling of it,

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package worker_test
@@ -8,9 +8,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/service/worker"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/service/worker"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -82,17 +82,19 @@ func TestTaskFailureStatusesRecordModelUsage(t *testing.T) {
 	assert.True(t, initialized.ModelUsageRecorded, "init failure")
 }
 
-// A narrowed run that fails before its first step keeps its node list, so a
-// retry of it stays narrowed.
-func TestTaskFailureStatusesKeepNodeList(t *testing.T) {
+// A run that fails before its first step keeps what its task holds for a retry:
+// the node list, so the retry stays narrowed, and the item of a parallel run.
+func TestTaskFailureStatusesKeepTaskFields(t *testing.T) {
 	t.Parallel()
 
-	task := &coordinatorv1.Task{Target: "deploy", DagRunId: "run-1", AttemptId: "attempt-1", TargetNodes: []string{"web01"}}
+	task := &coordinatorv1.Task{Target: "deploy", DagRunId: "run-1", AttemptId: "attempt-1", TargetNodes: []string{"web01"}, ParallelItem: "blue"}
 	loaded, err := worker.ReportTaskLoadFailureStatusForTest(context.Background(), task, ir.DAGRunRef{}, ir.DAGRunRef{}, errors.New("load failed"), "")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"web01"}, loaded.TargetNodes, "load failure")
+	assert.Equal(t, "blue", loaded.ParallelItem, "load failure")
 
 	initialized, err := worker.ReportTaskInitFailureStatusForTest(context.Background(), task, ir.DAGRunRef{}, ir.DAGRunRef{}, errors.New("init failed"), "")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"web01"}, initialized.TargetNodes, "init failure")
+	assert.Equal(t, "blue", initialized.ParallelItem, "init failure")
 }

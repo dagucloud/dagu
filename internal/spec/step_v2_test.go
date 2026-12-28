@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1677,7 +1677,7 @@ steps:
 		t.Parallel()
 		for _, name := range []string{
 			"DAG_RUN_WORK_DIR", "DAG_PARAMS_JSON", "PWD",
-			"DAGU_OUTPUT_FILE", "DAG_WAITING_STEPS",
+			"DAGU_OUTPUT_FILE", "DAG_WAITING_STEPS", "DAG_FAILED_STEPS",
 			"DAGU_DAG_DEFINITION_ID", "DAGU_PARALLEL_ITEM",
 		} {
 			_, err := LoadYAML(context.Background(), []byte(`
@@ -1832,4 +1832,70 @@ func TestStepSchemaV2_ActionA2ARejectsBadConfig(t *testing.T) {
 		_, err := LoadYAML(context.Background(), []byte("steps:\n  - "+step+"\n"))
 		assert.Error(t, err, name)
 	}
+}
+
+func TestStepSchemaV2_ActionRouterRouteRejectsUnknownWithKey(t *testing.T) {
+	t.Parallel()
+
+	dag, err := LoadYAML(context.Background(), []byte(`
+steps:
+  - id: pick
+    action: router.route
+    with:
+      value: "${STATUS}"
+      routes:
+        ok: [done]
+  - id: done
+    run: echo ok
+`))
+	require.NoError(t, err)
+	require.NotNil(t, dag.Steps[0].Router)
+	assert.Equal(t, "${STATUS}", dag.Steps[0].Router.Value)
+	assert.Equal(t, []ir.RouteEntry{{Pattern: "ok", Targets: []string{"done"}}}, dag.Steps[0].Router.Routes)
+
+	_, err = LoadYAML(context.Background(), []byte(`
+steps:
+  - id: pick
+    action: router.route
+    with:
+      value: "${STATUS}"
+      routes:
+        ok: [done]
+      defau: done
+  - id: done
+    run: echo ok
+`))
+	require.ErrorContains(t, err, `unexpected additional properties ["defau"]`)
+
+	_, err = LoadYAML(context.Background(), []byte(`
+steps:
+  - id: pick
+    action: router.route
+    with:
+      value: "${STATUS}"
+      routes:
+        ok: [done]
+      route:
+        ok: [done]
+  - id: done
+    run: echo ok
+`))
+	require.ErrorContains(t, err, `did you mean "routes" instead of "route"?`)
+
+	_, err = LoadYAML(context.Background(), []byte(`
+steps:
+  - action: router.route
+    with:
+      routes:
+        ok: [done]
+`))
+	require.ErrorContains(t, err, "with.value is required")
+
+	_, err = LoadYAML(context.Background(), []byte(`
+steps:
+  - action: router.route
+    with:
+      value: "${STATUS}"
+`))
+	require.ErrorContains(t, err, "with.routes is required")
 }

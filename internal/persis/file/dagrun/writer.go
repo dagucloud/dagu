@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagrun
@@ -12,11 +12,11 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/statusfile"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/dagrun/statusfile"
 )
 
 var (
@@ -65,13 +65,20 @@ func (w *Writer) Open() error {
 	}
 
 	dir := filepath.Dir(w.target)
-	if err := fileutil.MkdirAll(dir, 0750); err != nil {
+	if err := fileutil.MkdirAllDurable(dir, 0750); err != nil {
 		return fmt.Errorf("failed to create directory %s: %w", dir, err)
 	}
 
+	existed := fileutil.FileExists(w.target)
 	file, err := fileutil.OpenOrCreateFile(w.target)
 	if err != nil {
 		return fmt.Errorf("failed to open file %s: %w", w.target, err)
+	}
+	if !existed {
+		if err := fileutil.SyncDir(dir); err != nil {
+			_ = file.Close()
+			return fmt.Errorf("failed to sync directory %s: %w", dir, err)
+		}
 	}
 
 	w.file = file

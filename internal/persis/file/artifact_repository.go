@@ -1,14 +1,14 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file
 
 import (
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	fileartifact "github.com/dagucloud/dagu/v2/internal/persis/file/artifact"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	fileartifact "github.com/dagucloud/dagu/v3/internal/persis/file/artifact"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/runpath"
 )
 
 // ArtifactRepositoryOption configures the file-backed artifact repository.
@@ -25,10 +25,11 @@ func WithArtifactRecordCache(cache *fileutil.Cache[*fileartifact.Record]) Artifa
 	}
 }
 
-// NewArtifactRepository connects file storage to the shared artifact repository.
+// NewArtifactRepository opens the artifacts in paths.artifact_dir, as v2
+// lays them out.
 func NewArtifactRepository(cfg *config.Config, opts ...ArtifactRepositoryOption) *persis.ArtifactRepository {
-	paths := v2ProjectPaths(cfg.Paths)
-	return newArtifactRepository(paths.ArtifactDir, runPaths(cfg, paths, true), opts...)
+	paths := v2NamespacePaths(cfg.Paths)
+	return newArtifactRepository(paths.ArtifactDir, v2RunPaths(paths), opts...)
 }
 
 // newArtifactRepository opens the artifacts kept in dir, whose run records

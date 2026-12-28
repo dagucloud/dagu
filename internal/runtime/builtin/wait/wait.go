@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package wait
@@ -18,12 +18,13 @@ import (
 	"sync"
 	"time"
 
-	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
+	cmnconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/netutil"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 const (
@@ -118,6 +119,12 @@ func (e *executorImpl) Run(ctx context.Context) error {
 	ctx, stop := e.runContext(ctx)
 	defer stop()
 
+	// An operation whose condition already holds returns without reading
+	// ctx, so a stop that came before Run takes effect here.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	switch e.op {
 	case opDuration:
 		return waitFor(ctx, e.cfg.duration)
@@ -132,16 +139,20 @@ func (e *executorImpl) Run(ctx context.Context) error {
 	}
 }
 
+// runContext returns a context that ends with parent or with Kill. It is
+// already done when Kill came before Run, since AfterFunc would cancel it
+// only later, on its own goroutine.
 func (e *executorImpl) runContext(parent context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(parent)
-	go func() {
-		select {
-		case <-e.kill.Done():
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
-	return ctx, cancel
+	if e.kill.Err() != nil {
+		cancel()
+		return ctx, cancel
+	}
+	stop := context.AfterFunc(e.kill, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
 }
 
 func waitFor(ctx context.Context, duration time.Duration) error {
@@ -280,7 +291,12 @@ func (e *executorImpl) waitFile(ctx context.Context) error {
 }
 
 func (e *executorImpl) waitHTTP(ctx context.Context) error {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	var transport *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	} else {
+		transport = &http.Transport{}
+	}
 	transport.Proxy = e.proxy
 	if e.cfg.SkipTLSVerify {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // explicit opt-in
@@ -302,15 +318,7 @@ func (e *executorImpl) waitHTTP(ctx context.Context) error {
 		if err != nil {
 			return false, err
 		}
-		for key, value := range e.cfg.Headers {
-			// Host is not an ordinary header: net/http sends req.Host and
-			// ignores a Host entry in req.Header.
-			if strings.EqualFold(key, "Host") {
-				req.Host = value
-				continue
-			}
-			req.Header.Set(key, value)
-		}
+		netutil.SetRequestHeaders(req, e.cfg.Headers)
 
 		resp, err := client.Do(req)
 		if err != nil {

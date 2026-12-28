@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { Page } from '@playwright/test';
@@ -18,14 +18,14 @@ import {
 
 // Old and new workflow URLs in a browser: each link lands on the URL and the
 // zone that the legacy table (state/legacyLinks.ts, rules R1-R11) gives, and
-// every redirect keeps remoteNode and workspace. The workspace is one tab:
+// every redirect keeps remoteNode and drops the v2 workspace that an old
+// link carries. The workspace is one tab:
 // the old Executions route redirects to the workflow route, and a link to a
 // run opens the Run panel.
 // parity:test-details-content-tabs parity:test-e2e-run-page-links
 // parity:shell-remote-node
 
-// The workspace label lets the page show the workflow while ?workspace names
-// that workspace.
+// Old links name a v2 workspace in ?workspace, which v3.0 drops.
 const WORKSPACE = 'e2elinks';
 
 function labelledSpec(marker: string): string {
@@ -191,7 +191,7 @@ test.describe('workspace deep links', () => {
       await expectAt(page, base, {
         step: 'hello',
         remoteNode: 'local',
-        workspace: WORKSPACE,
+        workspace: null,
       });
       await expectZone(page, 'editor');
       await page.goBack();
@@ -274,11 +274,56 @@ test.describe('workspace deep links', () => {
         await expectAt(page, `${base}${row.to}`, {
           ...row.query,
           remoteNode: 'local',
-          workspace: WORKSPACE,
+          workspace: null,
         });
         await expectZone(page, row.zone);
       });
     }
+  });
+
+  test('switches between the main DAG and a child from the DAG list', async ({
+    page,
+    inlineDAG,
+    gotoWorkspace,
+  }) => {
+    const children = [
+      'extract-orders-from-source-system',
+      'normalize-customer-records-from-import',
+      'publish-daily-report-to-operations',
+      'reconcile-orders-with-warehouse',
+    ];
+    const spec = children.reduce(
+      (text, name) =>
+        `${text}---\nname: ${name}\nsteps:\n  - name: child-step\n    run: echo child\n`,
+      labelledSpec('parent')
+    );
+    const dag = await inlineDAG(spec, 'e2e-ws-dag-picker');
+    await gotoWorkspace(
+      page,
+      withCarry(`/dags/${encodeURIComponent(dag.fileName)}/spec`)
+    );
+
+    const lastName = children.at(-1)!;
+    const jump = page.getByRole('button', { name: /^DAG list:/ });
+    // The hosted toolbar is hidden in the workspace-mobile project.
+    await expect(jump).toBeVisible();
+    const graph = page.getByRole('button', { name: 'Graph', exact: true });
+    if (await graph.isVisible()) await graph.click();
+    await jump.click();
+    await page.getByRole('menuitemradio', { name: lastName }).click();
+    await expect(page.getByRole('menu')).toBeHidden();
+    await expect(jump).toHaveText(lastName);
+
+    await jump.click();
+    await expect(
+      page.getByRole('menuitemradio', { name: lastName })
+    ).toHaveAttribute('aria-checked', 'true');
+    const main = page.getByRole('menuitemradio').first();
+    await expect(main).toHaveAccessibleName(`${dag.dagName} main`);
+    await main.click();
+    await expect(jump).toHaveText(dag.dagName);
+    await jump.click();
+    await expect(main).toHaveAttribute('aria-checked', 'true');
   });
 
   // R4. parity:run-page-subrun-deeplink parity:shell-subdag-run-load
@@ -305,7 +350,7 @@ test.describe('workspace deep links', () => {
       run: rootId,
       subDAGRunId: null,
       remoteNode: 'local',
-      workspace: WORKSPACE,
+      workspace: null,
     });
     await expect(
       page
@@ -313,6 +358,44 @@ test.describe('workspace deep links', () => {
         .first()
     ).toBeVisible({ timeout: 30_000 });
   });
+
+  test(
+    'keeps the sub-run canvas above activity in short viewports',
+    { tag: '@desktop' },
+    async ({ page, request, inlineDAG, gotoWorkspace }) => {
+      const parent = await inlineDAG(PARENT_WITH_CHILD, 'e2e-ws-child-layout');
+      const api = { request, token: parent.token };
+      const rootId = await runToEnd(api, parent);
+      const subId = await subRunOf(api, parent.dagName, rootId, 'call-child');
+
+      await page.setViewportSize({ width: 1568, height: 713 });
+      await gotoWorkspace(
+        page,
+        withCarry(
+          `/dags/${encodeURIComponent(parent.fileName)}?run=${rootId}&subRun=${subId}`
+        )
+      );
+      const dialog = page.getByRole('dialog', { name: 'deeplink-child' });
+      const canvas = dialog.getByRole('region', { name: 'Workflow canvas' });
+      const activity = dialog.getByRole('region', { name: 'Activity' });
+      await expect(canvas).toBeVisible({ timeout: 30_000 });
+
+      for (const height of [713, 500]) {
+        await page.setViewportSize({ width: 1568, height });
+        await expect
+          .poll(async () => {
+            const graph = await canvas.boundingBox();
+            const panel = await activity.boundingBox();
+            return graph && panel ? graph.y + graph.height - panel.y : Infinity;
+          })
+          .toBeLessThanOrEqual(0);
+      }
+
+      const log = activity.getByRole('tab', { name: 'Run log' });
+      await log.click();
+      await expect(log).toHaveAttribute('aria-selected', 'true');
+    }
+  );
 
   // R11: the old Executions route is the workflow route. It redirects, with
   // replace, to /dags/:f with every key; ?run opens the Run panel on the run
@@ -326,7 +409,7 @@ test.describe('workspace deep links', () => {
       test.setTimeout(150_000);
       const [, older, latest] = linkDAG.runs;
       const base = `/dags/${encodeURIComponent(linkDAG.fileName)}`;
-      const carried = { remoteNode: 'local', workspace: WORKSPACE };
+      const carried = { remoteNode: 'local', workspace: null };
 
       await test.step('/executions?run', async () => {
         await gotoWorkspace(page, withCarry(`${base}/executions?run=${older}`));
@@ -380,7 +463,7 @@ test.describe('workspace deep links to runs', { tag: '@desktop' }, () => {
     const base = `/dags/${encodeURIComponent(dag.fileName)}`;
     const carried = {
       remoteNode: 'local',
-      workspace: WORKSPACE,
+      workspace: null,
     };
     // The cell of the step in the column of a run on the History grid; ?run
     // selects the column.
@@ -477,7 +560,8 @@ test.describe('workspace deep links to runs', { tag: '@desktop' }, () => {
     test.setTimeout(150_000);
     const base = `/dags/${encodeURIComponent(linkDAG.fileName)}`;
 
-    await gotoWorkspace(page, withCarry(`${base}?step=hello&dock=log`));
+    // A link to the workflow route names no v2 workspace.
+    await gotoWorkspace(page, `${base}?step=hello&dock=log&remoteNode=local`);
     const dock = page.getByTestId('ww-dock');
     await expect(
       dock.getByRole('tab', { name: 'Log', exact: true })
@@ -492,7 +576,6 @@ test.describe('workspace deep links to runs', { tag: '@desktop' }, () => {
       step: 'hello',
       dock: 'log',
       remoteNode: 'local',
-      workspace: WORKSPACE,
     });
   });
 
@@ -507,7 +590,7 @@ test.describe('workspace deep links to runs', { tag: '@desktop' }, () => {
     test.setTimeout(150_000);
     const runId = linkDAG.runs[1];
     const base = `/dags/${encodeURIComponent(linkDAG.fileName)}`;
-    const carried = { remoteNode: 'local', workspace: WORKSPACE };
+    const carried = { remoteNode: 'local', workspace: null };
 
     await gotoWorkspace(
       page,
@@ -540,7 +623,7 @@ test.describe('workspace deep links to runs', { tag: '@desktop' }, () => {
 
     await gotoWorkspace(
       page,
-      withCarry(`${base}?step=hello&ndv=expanded&dock=log`)
+      `${base}?step=hello&ndv=expanded&dock=log&remoteNode=local`
     );
     const ndv = page.getByTestId('ww-pane').getByTestId('ndv');
     await expect(ndv).toBeVisible({ timeout: 30_000 });
@@ -554,7 +637,6 @@ test.describe('workspace deep links to runs', { tag: '@desktop' }, () => {
       step: 'hello',
       ndv: 'expanded',
       remoteNode: 'local',
-      workspace: WORKSPACE,
     });
   });
 

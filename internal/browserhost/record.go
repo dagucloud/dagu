@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package browserhost
@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 )
 
 const (
@@ -63,6 +63,18 @@ type Record struct {
 	DAGName  string `json:"dagName"`
 	DAGRunID string `json:"dagRunId"`
 	StepName string `json:"stepName"`
+	// RootDAGName and RootDAGRunID name the root of the DAG run, under which
+	// a sub DAG-run is stored. A root run may name itself, and a record of an
+	// earlier release names none.
+	RootDAGName  string `json:"rootDagName,omitempty"`
+	RootDAGRunID string `json:"rootDagRunId,omitempty"`
+	// Namespace names the DAG run's namespace, so a sweep reads the run's
+	// status from that namespace's runs. Its key keeps the name that earlier
+	// releases stored.
+	Namespace string `json:"project,omitempty"`
+	// Library reports that the run is a run of a library DAG, which the
+	// namespace keeps apart from its own runs.
+	Library bool `json:"library,omitempty"`
 	// Generation is the agent-session generation that owns the browser.
 	Generation int   `json:"generation"`
 	State      State `json:"state"`

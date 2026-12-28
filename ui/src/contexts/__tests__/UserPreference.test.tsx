@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, renderHook } from '@testing-library/react';
@@ -97,6 +97,55 @@ describe('UserPreferencesProvider', () => {
     const { result } = renderHook(() => useUserPreferences(), { wrapper });
 
     expect(result.current.preferences.locale).toBe('fr');
+  });
+
+  // In the Dagu Desktop window the page starts in the app's language until
+  // the user picks one. A language other than English saved before picks
+  // were recorded was such a pick.
+  it.each([
+    [undefined, 'de'],
+    [{ locale: 'en' }, 'de'],
+    [{ locale: 'ja' }, 'ja'],
+    [{ locale: 'en', localeChosen: true }, 'en'],
+  ])('starts the desktop window from %j in %s', (saved, locale) => {
+    window.daguDesktop = {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+      locale: 'de',
+    } as unknown as NonNullable<typeof window.daguDesktop>;
+    if (saved) localStorage.setItem('user_preferences', JSON.stringify(saved));
+    try {
+      const { result } = renderHook(() => useUserPreferences(), { wrapper });
+
+      expect(result.current.preferences.locale).toBe(locale);
+    } finally {
+      delete window.daguDesktop;
+    }
+  });
+
+  // A pick in the panels of Dagu Desktop reaches its window as a pick there.
+  it('follows a language that Dagu Desktop announces', () => {
+    window.daguDesktop = {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+      locale: 'en',
+    } as unknown as NonNullable<typeof window.daguDesktop>;
+    try {
+      const { result } = renderHook(() => useUserPreferences(), { wrapper });
+
+      act(() => {
+        window.dispatchEvent(new CustomEvent('dagu:locale', { detail: 'fr' }));
+      });
+      expect(result.current.preferences.locale).toBe('fr');
+      expect(result.current.preferences.localeChosen).toBe(true);
+
+      act(() => {
+        window.dispatchEvent(new CustomEvent('dagu:locale', { detail: 'ko' }));
+      });
+      expect(result.current.preferences.locale).toBe('fr');
+    } finally {
+      delete window.daguDesktop;
+    }
   });
 
   it('drops a saved locale that is not supported', () => {

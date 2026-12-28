@@ -1,0 +1,291 @@
+<!doctype html>
+<!--
+Copyright The Dagu Authors
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dagu</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --background: #f9f9fa;
+        --foreground: #111114;
+        --muted: #60606b;
+        --primary: #5d4fe0;
+        --star: #7061db;
+        --glow: #b0a4ff55;
+        --spark: #d77b32;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --background: #0e0e11;
+          --foreground: #ededf0;
+          --muted: #a6a6b1;
+          --primary: #6a5ce8;
+          --star: #beb4ff;
+          --glow: #654ff247;
+          --spark: #ffd288;
+        }
+      }
+
+      body {
+        min-height: 100vh;
+        margin: 0;
+        display: grid;
+        place-items: center;
+        text-align: center;
+        background: var(--background);
+        color: var(--foreground);
+        font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        user-select: none;
+        cursor: default;
+      }
+
+      main {
+        width: min(540px, 94vw);
+        padding: 16px 0;
+      }
+
+      .space {
+        position: relative;
+        height: 240px;
+        background: radial-gradient(ellipse closest-side, var(--glow), transparent);
+      }
+
+      .stars {
+        width: 100%;
+        height: 100%;
+        color: var(--star);
+        fill: currentColor;
+        mask-image: radial-gradient(ellipse closest-side, black 60%, transparent);
+      }
+
+      .ship {
+        position: absolute;
+        width: 184px;
+        top: 50%;
+        left: 50%;
+        translate: -50% -50%;
+      }
+
+      .flight {
+        position: relative;
+      }
+
+      /* The glow of the engine behind the drawn flame, along the axis of
+         the rocket, which flies up and to the right. */
+      .exhaust {
+        position: absolute;
+        left: -3%;
+        top: 64.5%;
+        width: 32%;
+        height: 15%;
+        border-radius: 50%;
+        background: radial-gradient(closest-side, rgb(243 232 255 / 0.9), rgb(168 85 247 / 0.55) 50%, transparent);
+        transform-origin: 100% 50%;
+        rotate: -39deg;
+        opacity: 0.8;
+      }
+
+      img {
+        position: relative;
+        display: block;
+        width: 100%;
+        height: auto;
+        pointer-events: none;
+      }
+
+      .boost {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        border: 0;
+        border-radius: 50%;
+        background: transparent;
+        cursor: pointer;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .boost { display: none; }
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        /* The rocket keeps its heading: a tilt or a bob across its path
+           reads as a boat on waves. It surges a little along its heading,
+           its engine flickers, and the stars stream past. */
+        .flight { animation: surge 1.8s ease-in-out infinite; }
+        .exhaust { animation: flicker 450ms steps(1) infinite; }
+        .near { animation: drift 1.2s linear infinite; }
+        .far { animation: drift 2.4s linear infinite; }
+        .sparks { animation: twinkle 1.5s steps(4) infinite; }
+        .ship.firing { animation: boost 650ms ease-in-out; }
+
+        @keyframes surge {
+          50% { transform: translate(3px, -2.5px); }
+        }
+
+        @keyframes flicker {
+          0% { scale: 1 1; opacity: 0.8; }
+          33% { scale: 0.84 0.9; opacity: 0.6; }
+          66% { scale: 1.08 1; opacity: 0.95; }
+        }
+
+        @keyframes drift {
+          to { transform: translate(-120px, 90px); }
+        }
+
+        @keyframes twinkle {
+          50% { opacity: 0.28; }
+        }
+
+        @keyframes boost {
+          20% { transform: translate(-9px, 7px); }
+          52% { transform: translate(55px, -38px); }
+          82% { transform: translate(-3px, 3px); }
+        }
+      }
+
+      h1 {
+        margin: 0 0 6px;
+        font-size: 23px;
+        font-weight: 650;
+        letter-spacing: -0.025em;
+      }
+
+      p {
+        margin: 0;
+        color: var(--muted);
+      }
+
+      #reason {
+        overflow-wrap: anywhere;
+        user-select: text;
+      }
+
+      /* Wrapped errors and the retry button must not move the rocket. */
+      .message { height: 150px; }
+      #reason:empty, #reason:empty ~ .retry, #reason:not(:empty) ~ .starting {
+        display: none;
+      }
+
+      .retry p { margin-top: 4px; }
+      .retry button {
+        margin-top: 16px;
+        padding: 7px 16px;
+        border: 0;
+        border-radius: 7px;
+        font: inherit;
+        font-weight: 550;
+        color: white;
+        background: var(--primary);
+        cursor: pointer;
+      }
+
+      .retry button:hover { filter: brightness(1.1); }
+      button:focus-visible { outline: 2px solid var(--star); outline-offset: 3px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="space">
+        <svg class="stars" viewBox="0 0 540 240" aria-hidden="true">
+          <defs>
+            <path id="star" d="M-6-1h4v-2h1v-4h2v4h1v2h4v2H2v2H1v4h-2V3h-1V1h-4z" />
+            <pattern id="dust" width="120" height="90" patternUnits="userSpaceOnUse">
+              <path d="M7 14h2v2H7z M67 48h2v2h-2z M90 7h3v3h-3z M27 67h3v3h-3z" />
+            </pattern>
+            <pattern id="trails" width="120" height="90" patternUnits="userSpaceOnUse">
+              <path d="M31 15l-7 5 M94 53l-3 2" stroke="currentColor" stroke-width="2" />
+            </pattern>
+          </defs>
+          <g class="far" opacity=".46">
+            <path fill="url(#dust)" d="M0-90h660v420H0z"/>
+          </g>
+          <g class="near" opacity=".5">
+            <path fill="url(#trails)" d="M0-90h660v420H0z"/>
+          </g>
+          <use href="#star" x="135" y="99"/>
+          <use href="#star" x="380" y="168" style="fill:var(--spark)"/>
+          <g class="sparks">
+            <use href="#star" x="186" y="47" style="fill:var(--spark)"/>
+            <use href="#star" x="418" y="82"/>
+            <use href="#star" x="300" y="206"/>
+          </g>
+        </svg>
+        <div class="ship">
+          <div class="flight">
+            <div class="exhaust"></div>
+            <img src="/.dagu-desktop/mascot.png" width="655" height="542" alt="{{splash.mascot}}" />
+          </div>
+          <button class="boost" type="button" aria-label="{{splash.boost}}" title="{{splash.boostTitle}}"
+            onclick="this.parentElement.classList.add('firing')"></button>
+        </div>
+      </div>
+      <div class="message" role="status" data-cannot-check="{{splash.cannotCheck}}">
+        <h1 id="reason"><!-- reason --></h1>
+        <div class="starting">
+          <h1>{{splash.starting}}</h1>
+          <p id="stage"><!-- stage --></p>
+        </div>
+        <div class="retry">
+          <p>{{splash.retrying}}</p>
+          <button type="button" id="retry">{{splash.tryAgain}}</button>
+        </div>
+      </div>
+    </main>
+    <script>
+      const ship = document.querySelector('.ship');
+      const coast = () => ship.classList.remove('firing');
+      ship.addEventListener('animationend', coast);
+      ship.addEventListener('animationcancel', coast);
+
+      const reason = document.getElementById('reason');
+      const stage = document.getElementById('stage');
+      const retry = document.getElementById('retry');
+      const retryDelay = 3000;
+      let timer;
+      let checking = false;
+
+      function schedule() {
+        clearTimeout(timer);
+        if (!document.hidden) timer = setTimeout(check, retryDelay);
+      }
+
+      async function check() {
+        clearTimeout(timer);
+        if (checking || document.hidden) return;
+        checking = true;
+        retry.disabled = true;
+        try {
+          const response = await fetch('/.dagu-desktop/startup', { cache: 'no-store' });
+          const state = await response.json();
+          if (state.ready) {
+            // Keep the full workflow URL, including its query and fragment.
+            location.reload();
+            return;
+          }
+          if (state.stage) stage.textContent = state.stage;
+          reason.textContent = state.error || '';
+        } catch {
+          reason.textContent = document.querySelector('.message').dataset.cannotCheck;
+        }
+        checking = false;
+        retry.disabled = false;
+        schedule();
+      }
+
+      retry.addEventListener('click', check);
+      window.addEventListener('dagu:startup', check);
+      window.addEventListener('dagu:reload', (event) => {
+        event.preventDefault();
+        check();
+      });
+      document.addEventListener('visibilitychange', check);
+      schedule();
+    </script>
+  </body>
+</html>

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type {
@@ -13,11 +13,12 @@ import {
   type LauncherGraph,
   type LauncherState,
 } from '../launchers/model';
+import { isSubNode } from './aiSlots';
 import { assignPieces, type EdgeBundleRef } from './bundles';
 import { isGhostKey, type GhostPlan } from './ghost';
 import { edgeTintStatus } from './statusStyle';
 import { canInsertOnEdge, connectionToOp, edgeLockReason } from './gestures';
-import { nodeSize } from './layout';
+import { nodeSize, subRowPlan } from './layout';
 import {
   routeHandleId,
   type CanvasNodeWithRoutes,
@@ -36,6 +37,10 @@ export function flowNodeType(node: CanvasNode): CanvasNodeType {
   }
   if (isLauncherKey(node.key)) {
     return 'launcher';
+  }
+  const sub = (node as CanvasNodeWithRoutes).sub;
+  if (sub) {
+    return sub.model ? 'submodel' : sub.card ? 'subcard' : 'subadd';
   }
   if (node.kind === 'agent') {
     return 'agent';
@@ -61,7 +66,12 @@ function stalksOf(
   node: CanvasNode,
   sources: Set<StepKey>
 ): { isSink: boolean; openPorts: string[] } {
-  if (!graph.editableEdges || node.lane !== 'main' || node.kind === 'agent') {
+  if (
+    !graph.editableEdges ||
+    node.lane !== 'main' ||
+    node.kind === 'agent' ||
+    isSubNode(node)
+  ) {
     return { isSink: false, openPorts: [] };
   }
   return {
@@ -304,6 +314,51 @@ export function launcherFlowEdges(
     },
     selected: false,
   }));
+}
+
+/**
+ * The links from the steps to their sub-nodes: thin, with no button. They
+ * are not edges of the graph, and the pointer goes through them.
+ */
+export function subLinkFlowEdges(
+  graph: CanvasGraph,
+  compact: boolean,
+  direction: CanvasDirection
+): CanvasFlowEdge[] {
+  return graph.nodes.flatMap((node) => {
+    const plan = subRowPlan(node, compact, direction);
+    if (!plan) {
+      return [];
+    }
+    return ((node as CanvasNodeWithRoutes).subRow ?? []).flatMap((item) => {
+      const link = plan.links[item.key];
+      if (!link) {
+        return [];
+      }
+      const id = `${item.key}>link`;
+      return [
+        {
+          id,
+          source: node.key,
+          target: item.key,
+          type: 'sublink' as const,
+          data: {
+            edge: {
+              id,
+              source: node.key,
+              target: item.key,
+              kind: 'order' as const,
+              label: item.slot,
+            },
+            lockReason: null,
+            insertable: false,
+            link,
+          },
+          selected: false,
+        },
+      ];
+    });
+  });
 }
 
 /** The ghost node shows the choice of the Add step list: the others stay. */

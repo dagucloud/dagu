@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { NodeStatus, type components } from '@/api/v1/schema';
@@ -34,6 +34,7 @@ function toState(node: Node): StepRunState {
   if (startedAt) state.startedAt = startedAt;
   if (finishedAt) state.finishedAt = finishedAt;
   if (node.error) state.error = node.error;
+  if (node.hold) state.hold = node.hold;
   if (node.nodeRuns) state.nodeRuns = node.nodeRuns;
   return state;
 }

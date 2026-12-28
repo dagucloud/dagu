@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -7,9 +7,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
-	daguaqua "github.com/dagucloud/dagu/v2/internal/tools/aqua"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	dagutools "github.com/dagucloud/dagu/v3/internal/tools"
+	daguaqua "github.com/dagucloud/dagu/v3/internal/tools/aqua"
 )
 
 func prepareDAGTools(ctx *Context, dag *ir.DAG) ([]string, error) {

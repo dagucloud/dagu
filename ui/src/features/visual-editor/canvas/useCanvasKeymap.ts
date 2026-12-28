@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useEffect, useRef, type RefObject } from 'react';
@@ -210,6 +210,12 @@ export function isTextEntryTarget(target: EventTarget | null): boolean {
   }
   return target.closest(TEXT_ENTRY_SELECTOR) !== null;
 }
+
+/** Open Radix dialogs. Each owns the keys pressed in it. */
+export const OPEN_DIALOG_SELECTOR = [
+  '[role="dialog"][data-state="open"]',
+  '[role="alertdialog"][data-state="open"]',
+].join(', ');
 
 const CONTROL_SELECTOR = 'button, a[href], [role="button"], [role="option"]';
 

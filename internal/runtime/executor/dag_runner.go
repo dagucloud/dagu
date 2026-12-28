@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package executor
@@ -9,19 +9,20 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime/modelusage"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
 )
 
 var (
@@ -65,6 +66,9 @@ type SubDAGExecutor struct {
 
 	// nodeStep names the parent's command step the child runs alone.
 	nodeStep string
+
+	// callName is the name that the DAG was looked up by, or empty.
+	callName string
 }
 
 // WorkspaceSeed contains workspace contents shared across a DAG-run hierarchy.
@@ -79,32 +83,28 @@ func NewSubDAGExecutor(ctx context.Context, childName string) (*SubDAGExecutor, 
 	rCtx := runctx.GetContext(ctx)
 
 	// First, check if it's a local DAG in the parent
-	if rCtx.DAG != nil && rCtx.DAG.LocalDAGs != nil {
-		if localDAG, ok := rCtx.DAG.LocalDAGs[childName]; ok {
-			// Collect extra docs from other local DAGs
-			var extraDocs [][]byte
-			for _, otherDAG := range rCtx.DAG.LocalDAGs {
-				if otherDAG.Name != childName {
-					extraDocs = append(extraDocs, otherDAG.YamlData)
-				}
+	if dag, ok := rCtx.DAG.LocalDAG(childName); ok {
+		// Collect extra docs from other local DAGs
+		var extraDocs [][]byte
+		for _, otherDAG := range rCtx.DAG.LocalDAGs {
+			if otherDAG.Name != childName {
+				extraDocs = append(extraDocs, otherDAG.YamlData)
 			}
-
-			// Create a temporary file for the local DAG
-			tempFile, err := fileutil.CreateTempDAGFile("local-dags", childName, localDAG.YamlData, extraDocs...)
-			if err != nil {
-				return nil, fmt.Errorf("failed to create temp file for local DAG: %w", err)
-			}
-
-			// Clone the DAG and set the location to the temporary file
-			dag := localDAG.Clone()
-			dag.Location = tempFile
-
-			executor := newSubDAGExecutor(ctx, rCtx, dag, tempFile)
-			if seed, ok := workspaceSeedFromContext(ctx); ok {
-				executor.SetWorkspaceSeed(seed)
-			}
-			return executor, nil
 		}
+
+		// Create a temporary file for the local DAG
+		tempFile, err := fileutil.CreateTempDAGFile("local-dags", childName, dag.YamlData, extraDocs...)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create temp file for local DAG: %w", err)
+		}
+		dag.Location = tempFile
+
+		executor := newSubDAGExecutor(ctx, rCtx, dag, tempFile)
+		executor.callName = childName
+		if seed, ok := workspaceSeedFromContext(ctx); ok {
+			executor.SetWorkspaceSeed(seed)
+		}
+		return executor, nil
 	}
 
 	// Load the named DAG when no inline definition matched.
@@ -119,7 +119,9 @@ func NewSubDAGExecutor(ctx context.Context, childName string) (*SubDAGExecutor, 
 		return nil, fmt.Errorf("sub-DAG %q resolved to nil (hint: parent DAG may have been dispatched to a worker without local DAG cache — consider setting worker_selector: local on the parent DAG): %w", childName, persis.ErrDAGNotFound)
 	}
 
-	return newSubDAGExecutor(ctx, rCtx, dag, ""), nil
+	executor := newSubDAGExecutor(ctx, rCtx, dag, "")
+	executor.callName = childName
+	return executor, nil
 }
 
 // NewSubDAGExecutorForDAG creates a SubDAGExecutor for an already-loaded DAG.
@@ -159,8 +161,24 @@ func newSubDAGExecutor(ctx context.Context, rCtx runctx.Context, dag *ir.DAG, te
 	}
 }
 
+func (e *SubDAGExecutor) call() ir.DAGCall {
+	if e.nodeStep != "" {
+		return ir.DAGCall{NodeStep: e.nodeStep}
+	}
+	return ir.NewDAGCall(e.callName, e.DAG)
+}
+
 func (e *SubDAGExecutor) SetExternalStepRetry(enabled bool) {
 	e.externalStepRetry = enabled
+}
+
+// checkNewRun returns an error wrapping ir.ErrDAGDisabled when runParams
+// starts a new child run of a disabled sub DAG.
+func (e *SubDAGExecutor) checkNewRun(runParams RunParams) error {
+	if runParams.ContinuesRun {
+		return nil
+	}
+	return e.DAG.DisabledError()
 }
 
 // SetWorkerSelector sets a per-invocation worker selector for the sub DAG.
@@ -215,7 +233,12 @@ func (e *SubDAGExecutor) Cleanup(ctx context.Context) error {
 
 // Execute executes the sub DAG and returns the result.
 // This is useful for parallel execution where results need to be collected.
+// A sub DAG that sets disabled: true is refused, so the step that calls it
+// fails, unless runParams.ContinuesRun says that the child run is in progress.
 func (e *SubDAGExecutor) Execute(ctx context.Context, runParams RunParams, workDir string) (*ir.RunStatus, error) {
+	if err := e.checkNewRun(runParams); err != nil {
+		return nil, err
+	}
 	ctx = logger.WithValues(ctx, tag.SubDAG(e.DAG.Name), tag.SubRunID(runParams.RunID))
 
 	req := e.subWorkflowRequest(ctx, runParams, workDir)
@@ -262,11 +285,18 @@ func (e *SubDAGExecutor) Reuse(ctx context.Context, runParams RunParams, workDir
 }
 
 // Retry executes a parent-managed step retry for a previously started sub DAG.
+// A sub DAG that sets disabled: true is refused, as Execute refuses it.
 func (e *SubDAGExecutor) Retry(ctx context.Context, runParams RunParams, stepName, workDir string, path dagrun.RetryPath) (*ir.RunStatus, error) {
+	if err := e.checkNewRun(runParams); err != nil {
+		return nil, err
+	}
 	ctx = logger.WithValues(ctx, tag.SubDAG(e.DAG.Name), tag.SubRunID(runParams.RunID))
 
 	req := e.subWorkflowRequest(ctx, runParams, workDir)
 	req.RetryPath = path
+	if path.Live && len(path.Hops) == 0 {
+		req.TriggerActor = path.Actor
+	}
 	if err := validateSubWorkflowRequest(req); err != nil {
 		return nil, err
 	}
@@ -284,8 +314,10 @@ func (e *SubDAGExecutor) Retry(ctx context.Context, runParams RunParams, stepNam
 		return nil, err
 	}
 	// Only an explicit child retry path carries the parent's bypass scope.
-	// Automatic retries of a newly started child have no retry path.
-	bypassPreconditions := runctx.GetContext(ctx).BypassPreconditions && path.Step != ""
+	// Automatic retries of a newly started child have no retry path. On the way to a
+	// child run that goes on, only the first attempt of a call carries it.
+	bypassPreconditions := runctx.GetContext(ctx).BypassPreconditions &&
+		(path.Step != "" || path.ContinuesRuns() && !runParams.Retried)
 	return reportSubRunUsage(ctx)(e.subWorkflowRunner.Retry(runCtx, SubWorkflowRetryRequest{
 		SubWorkflowRequest:  req,
 		StepName:            stepName,
@@ -340,12 +372,15 @@ func (e *SubDAGExecutor) subWorkflowRequest(ctx context.Context, runParams RunPa
 		WorkerSelector:    cloneWorkerSelector(e.effectiveWorkerSelector()),
 		ExternalStepRetry: e.externalStepRetry,
 		PassedEnv:         runParams.PassedEnv,
+		ParentSecrets:     runSecretValues(rCtx),
 		ScheduleTime:      rCtx.ScheduleTime,
 		ScheduleWindow:    rCtx.ScheduleWindow,
 		Node:              runParams.Node,
 		TargetWorkerID:    runParams.TargetWorkerID,
 		NodeStep:          e.nodeStep,
+		CallPath:          rCtx.CallPath.Extend(parent.ID, e.call()),
 		TargetNodes:       rCtx.TargetNodes,
+		ConfirmRecord:     runParams.ConfirmRecord,
 	}
 	if e.workspaceSeed != nil {
 		req.Workspace = &SubWorkflowWorkspace{
@@ -354,6 +389,22 @@ func (e *SubDAGExecutor) subWorkflowRequest(ctx context.Context, runParams RunPa
 		}
 	}
 	return req
+}
+
+// runSecretValues returns the value of each secret of the run of rCtx, the
+// values that it only masks included, sorted and once each.
+func runSecretValues(rCtx runctx.Context) []string {
+	if rCtx.EnvScope == nil {
+		return nil
+	}
+	var values []string
+	for _, value := range rCtx.EnvScope.AllSecrets() {
+		if value != "" {
+			values = append(values, value)
+		}
+	}
+	slices.Sort(values)
+	return slices.Compact(values)
 }
 
 func (e *SubDAGExecutor) trackRun(runID string, cancel context.CancelFunc) {

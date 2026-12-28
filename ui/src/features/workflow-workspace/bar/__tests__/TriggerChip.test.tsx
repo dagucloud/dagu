@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, render, screen, waitFor } from '@testing-library/react';
@@ -62,7 +62,7 @@ function renderChip(dag: ApiDAGDetails, url = '/dags/etl') {
   const element = (
     <>
       <Probe />
-      <TriggerChip fileName="etl" dag={dag} workspaceName={null} />
+      <TriggerChip fileName="etl" dag={dag} />
     </>
   );
   return render(

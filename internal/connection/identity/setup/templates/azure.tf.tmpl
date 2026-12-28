@@ -1,0 +1,17 @@
+{{notes "The credential trusts one sub of one Dagu server. It grants no role of its own: the DAG gets every role that the application has." "Azure fetches the keys from the issuer, which must answer on the internet." (print "Apply it in the tenant " .TenantID ".") "The client ID must be that of an application. For a managed identity, use the CLI form, or give an azurerm_federated_identity_credential the same name, issuer, subject, and audience."}}
+
+# Once per server: nothing. Azure trusts each sub by itself.
+
+# Per {{.Per}}: the application trusts its sub.
+
+data "azuread_application" {{hcl .TerraformName}} {
+  client_id = {{hcl .ClientID}}
+}
+
+resource "azuread_application_federated_identity_credential" {{hcl .TerraformName}} {
+  application_id = data.azuread_application.{{.TerraformName}}.id
+  display_name   = {{hcl .CredentialName}}
+  issuer         = {{hcl .Issuer}}
+  subject        = {{hcl .Subject}}
+  audiences      = [{{hcl .Audience}}]
+}

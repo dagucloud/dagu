@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package llm
@@ -30,13 +30,32 @@ type HTTPClient struct {
 	maxRetries      int
 	initialInterval time.Duration
 	maxInterval     time.Duration
+	missingKey      error
+	keyOptional     bool
 }
 
 // NewHTTPClient creates a new HTTP client with the given configuration.
 // Each client gets its own http.Transport to avoid sharing connection state
 // across unrelated providers.
 func NewHTTPClient(cfg Config) *HTTPClient {
-	transport := &http.Transport{
+	transport := cfg.Transport
+	if transport == nil {
+		transport = newTransport()
+	}
+
+	return &HTTPClient{
+		client:          &http.Client{Transport: transport, Timeout: cfg.Timeout},
+		maxRetries:      cfg.MaxRetries,
+		initialInterval: cfg.InitialInterval,
+		maxInterval:     cfg.MaxInterval,
+		missingKey:      cfg.MissingKey,
+		keyOptional:     cfg.KeyOptional,
+	}
+}
+
+// newTransport returns the connection pool of one client.
+func newTransport() *http.Transport {
+	return &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: (&net.Dialer{
 			Timeout:   30 * time.Second,
@@ -51,19 +70,15 @@ func NewHTTPClient(cfg Config) *HTTPClient {
 		ExpectContinueTimeout: 1 * time.Second,
 		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
 	}
-
-	return &HTTPClient{
-		client:          &http.Client{Transport: transport, Timeout: cfg.Timeout},
-		maxRetries:      cfg.MaxRetries,
-		initialInterval: cfg.InitialInterval,
-		maxInterval:     cfg.MaxInterval,
-	}
 }
 
 // Do performs an HTTP POST request with retry logic.
 // Returns the response body as an io.ReadCloser for streaming support.
 // Retries on network errors, rate limiting, and transient server errors.
 func (c *HTTPClient) Do(ctx context.Context, url string, body []byte, headers map[string]string) (io.ReadCloser, error) {
+	if c.missingKey != nil && !c.keyOptional {
+		return nil, c.missingKey
+	}
 	var lastErr error
 
 	for attempt := range c.maxRetries + 1 {
@@ -109,6 +124,9 @@ func (c *HTTPClient) Do(ctx context.Context, url string, body []byte, headers ma
 		_ = resp.Body.Close()
 
 		lastErr = NewAPIError("llm", resp.StatusCode, string(errBody))
+		if resp.StatusCode == http.StatusUnauthorized && c.missingKey != nil {
+			return nil, fmt.Errorf("%w; %w", lastErr, c.missingKey)
+		}
 
 		if !isRetryableStatusCode(resp.StatusCode) {
 			return nil, lastErr

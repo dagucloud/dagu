@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mcp
@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	daguapi "github.com/dagucloud/dagu/v2/api/v1"
+	daguapi "github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/stretchr/testify/assert"
 )
 

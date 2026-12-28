@@ -1,14 +1,16 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package stringutil_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestFormatDuration(t *testing.T) {
@@ -106,6 +108,10 @@ func TestFormatDuration(t *testing.T) {
 			// Very small durations
 			{"1ns", 1 * time.Nanosecond, "0ms"},
 			{"1us", 1 * time.Microsecond, "0ms"},
+
+			// Extreme int64 duration bounds
+			{"MaxInt64", time.Duration(math.MaxInt64), "2562047h 47m"},
+			{"MinInt64", time.Duration(math.MinInt64), "-2562047h 47m"},
 		}
 
 		for _, tt := range tests {
@@ -115,4 +121,42 @@ func TestFormatDuration(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestParseDuration(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		input   string
+		want    time.Duration
+		wantErr bool
+	}{
+		{name: "days expanded", input: "2d12h", want: 60 * time.Hour},
+		{name: "all units", input: "1d2h30m", want: 26*time.Hour + 30*time.Minute},
+		{name: "days only", input: "7d", want: 7 * 24 * time.Hour},
+		{name: "fractional day", input: "1.5d", want: 36 * time.Hour},
+		{name: "fractional day with other units", input: "1.5d30m", want: 36*time.Hour + 30*time.Minute},
+		{name: "leading decimal day", input: ".5d", want: 12 * time.Hour},
+		{name: "malformed fractional day rejected", input: "1.5.5d", wantErr: true},
+		{name: "zero rejected", input: "0h", wantErr: true},
+		{name: "negative rejected", input: "-1h", wantErr: true},
+		{name: "whitespace trimmed", input: "  2h  ", want: 2 * time.Hour},
+		{name: "empty rejected", input: "", wantErr: true},
+		{name: "overflow day value", input: "99999999999999d", wantErr: true},
+		{name: "overflow day with other units", input: "99999999999999d1h", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := stringutil.ParseDuration(tt.input)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }

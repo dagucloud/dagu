@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package desktop
@@ -16,7 +16,7 @@ import (
 var ErrNoElements = errors.New("the application exposes no accessible elements")
 
 // ErrElementsUnsupported reports a system that cannot read elements.
-var ErrElementsUnsupported = errors.New("accessible elements are supported on macOS and 64-bit Windows only")
+var ErrElementsUnsupported = errors.New("accessible elements are supported on macOS, 64-bit Windows, and Linux only")
 
 // ErrNoWindow reports that no application window is in front, as for a
 // moment between one window closing and the next one opening.
@@ -36,8 +36,7 @@ var ErrRefused = errors.New("the element refused before acting")
 
 // ErrForeground reports a pattern the system performs by bringing the
 // element's window forward, which a reader of one window, InWindow's,
-// refuses before it acts, as it does every pattern on Windows. The reader
-// of the window in front performs it.
+// refuses before it acts. The reader of the window in front performs it.
 var ErrForeground error = refusal("the element brings its window forward to perform the pattern")
 
 // refusal is an error an element gives before it acts: it reads as its own
@@ -196,8 +195,12 @@ type Elements interface {
 	// Driver.Windows lists, wherever it is among the others and whether or
 	// not another window covers it. Its FrontWindow, Find, Outline, and
 	// Rows read that window as this reader reads the window in front, and
-	// its Focus and Apply find their element in it; its At and Focused read
-	// the desktop as this reader does. Its Apply refuses with ErrForeground
+	// its Focus and Apply find their element in it. Where the system
+	// answers for one application, its At reads the window's application,
+	// whatever other application covers it, and its Focused the element of
+	// the window its application sends keys to, failing when that element
+	// is in another window; otherwise both read the desktop as this reader
+	// does. Its Apply refuses with ErrForeground
 	// a pattern the system performs by bringing the window forward. A window
 	// that has closed reads as ErrNoWindow. Closing the reader it returns
 	// does nothing.

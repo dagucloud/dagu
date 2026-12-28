@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -94,7 +94,7 @@ func TestSchedulerPause_MutationRequiresAdminButReadDoesNot(t *testing.T) {
 		server.Client().Post("/api/v1/users", api.CreateUserRequest{
 			Username: u.username,
 			Password: u.password,
-			Role:     u.role,
+			Role:     new(u.role),
 		}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
 		resp := server.Client().Post("/api/v1/auth/login", api.LoginRequest{

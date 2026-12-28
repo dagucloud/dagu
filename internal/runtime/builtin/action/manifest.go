@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package action
@@ -11,7 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/yamlutil"
 	"github.com/goccy/go-yaml"
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -35,6 +36,7 @@ func loadManifest(rootDir string) (*manifest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read action manifest: %w", err)
 	}
+	data = yamlutil.TrimByteOrderMark(data)
 	if err := validateManifestKeys(data); err != nil {
 		return nil, err
 	}

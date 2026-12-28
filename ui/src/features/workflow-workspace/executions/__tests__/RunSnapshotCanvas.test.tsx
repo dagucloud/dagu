@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -57,6 +57,8 @@ const h = vi.hoisted(() => ({
   runSpec: '' as string | null,
   /** The type of the DAG that the run used. */
   runType: undefined as string | undefined,
+  /** The reference scope that comes with the definition of the run. */
+  runScope: undefined as unknown,
   /** The definition of the selected run is still loading. */
   runLoading: false,
   post: vi.fn(),
@@ -106,7 +108,13 @@ vi.mock('@/hooks/api', () => ({
       if (h.runLoading) return { data: undefined };
       return h.runSpec === null
         ? { data: undefined, error: { code: 'not_found', message: 'x' } }
-        : { data: { spec: h.runSpec, type: h.runType } };
+        : {
+            data: {
+              spec: h.runSpec,
+              type: h.runType,
+              referenceScope: h.runScope,
+            },
+          };
     }
     if (path === '/dags/{fileName}/spec') {
       return { data: { spec: h.savedSpec } };
@@ -345,6 +353,7 @@ beforeEach(() => {
   h.canvasProps = [];
   h.runSpec = yamlArraySteps;
   h.runType = undefined;
+  h.runScope = undefined;
   h.runLoading = false;
   h.runError = null;
   h.savedSpec = 'name: saved\n';
@@ -1216,10 +1225,10 @@ describe.skipIf(realSchema === null)('RunSnapshotCanvas', () => {
     expect(h.actions.runStep).toHaveBeenCalledWith('transform');
   });
 
-  // The INPUT column reads the references of the definition of the run, as
-  // the editor does for its saved text.
+  // The INPUT column reads the references that come with the definition of
+  // the run.
   function renderExtractStep() {
-    h.post.mockResolvedValue({ data: { referenceScope: scopeHttpJq } });
+    h.runScope = scopeHttpJq;
     h.runSpec = yamlHttpJq;
     h.run = makeRun(
       runDetails(
@@ -1232,7 +1241,9 @@ describe.skipIf(realSchema === null)('RunSnapshotCanvas', () => {
         Status.Success
       )
     );
-    renderCanvas('/dags/demo?run=run-1&def=run&step=extract&ndv=expanded');
+    return renderCanvas(
+      '/dags/demo?run=run-1&def=run&step=extract&ndv=expanded'
+    );
   }
 
   it('lists the upstream data of the step in the INPUT column', async () => {
@@ -1243,12 +1254,26 @@ describe.skipIf(realSchema === null)('RunSnapshotCanvas', () => {
       expect(within(input).getByText('Direct upstream')).toBeInTheDocument()
     );
     expect(within(input).queryByText('No reference data yet')).toBeNull();
-    expect(h.post).toHaveBeenCalledWith(
-      '/dags/validate',
-      expect.objectContaining({
-        body: { spec: yamlHttpJq, name: 'demo' },
-      })
+  });
+
+  // The definition of the last run stays while the next one loads, and the
+  // references that came with it stay too.
+  it('keeps the INPUT column while the next run loads', async () => {
+    const view = renderExtractStep();
+    const input = await screen.findByRole('region', { name: 'Input' });
+    await waitFor(() =>
+      expect(within(input).getByText('Direct upstream')).toBeInTheDocument()
     );
+
+    h.runLoading = true;
+    h.run = makeRun(
+      runDetails('run-2', [node('fetch'), node('extract')], Status.Success)
+    );
+    view.rerender(
+      canvasTree('/dags/demo?run=run-1&def=run&step=extract&ndv=expanded')
+    );
+
+    expect(within(input).getByText('Direct upstream')).toBeInTheDocument();
   });
 
   // A step link of the INPUT column moves to the YAML of that step, never
@@ -1273,13 +1298,6 @@ describe.skipIf(realSchema === null)('RunSnapshotCanvas', () => {
       expect(screen.getByTestId('loc').dataset.url).toContain('step=fetch')
     );
     expect(screen.queryByTestId('ve-inspector')).toBeNull();
-  });
-
-  it('reads no reference data while no step view is open', async () => {
-    renderCanvas();
-    await findNode('steps[0]');
-
-    expect(h.post).not.toHaveBeenCalled();
   });
 });
 

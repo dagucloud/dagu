@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec035_file_dependencies_test
@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 func TestLocalFileDependencies(t *testing.T) {
@@ -17,8 +17,10 @@ func TestLocalFileDependencies(t *testing.T) {
 	}
 
 	dagu := harness.NewRunner(t)
-	result := dagu.Run("start", "local.yaml")
-	result.ExpectExitCode(0)
+	for _, file := range []string{"local.yaml", "inline-child.yaml"} {
+		result := dagu.Run("start", file)
+		result.ExpectExitCode(0)
+	}
 }
 
 func TestFileDependenciesRejectValueReferences(t *testing.T) {

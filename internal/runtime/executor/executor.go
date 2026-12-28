@@ -1,20 +1,21 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // CloseExecutor safely closes an executor if it implements io.Closer.
@@ -47,8 +48,15 @@ type Stopper interface {
 // ExecutorFactory is a function type that creates an Executor based on the step configuration.
 type ExecutorFactory func(ctx context.Context, step ir.Step) (Executor, error)
 
+// ErrNoSandbox refuses a sandboxed step of an action whose executor does not
+// run it in a sandbox yet (Spec 117). The step never runs on the host instead.
+var ErrNoSandbox = errors.New("only steps with run, harness.run, or agent.run can run in a sandbox in this version of Dagu")
+
 // NewExecutor creates a new Executor based on the step's executor type.
 func NewExecutor(ctx context.Context, step ir.Step) (Executor, error) {
+	if step.Sandboxed() && !registry.ExecutorCapabilitiesFor(step.ExecutorConfig.Type).Sandbox {
+		return nil, fmt.Errorf("step %q: %w", step.Name, ErrNoSandbox)
+	}
 	executorRegistryMu.RLock()
 	factory, ok := executorRegistry[step.ExecutorConfig.Type]
 	executorRegistryMu.RUnlock()
@@ -161,6 +169,16 @@ type RunParams struct {
 	// TargetWorkerID names the worker the child run runs on: the worker node
 	// it is bound to.
 	TargetWorkerID string
+	// ConfirmRecord asks the runner to confirm the record of the child run,
+	// as SubWorkflowRequest.ConfirmRecord states.
+	ConfirmRecord bool
+	// Retried reports that the step's retry policy runs it again after an
+	// attempt that failed, so the child run of that attempt has ended.
+	Retried bool
+	// ContinuesRun reports that the child run is in progress, such as one an
+	// approval resumes, so a sub DAG that sets disabled: true refuses neither
+	// it nor the step retries that the parent schedules for it.
+	ContinuesRun bool
 }
 
 // ChatMessageHandler is an interface for executors that handle chat session messages.
@@ -175,9 +193,29 @@ type AgentSessionHandler interface {
 	GetAgentSession() *ir.AgentSession
 }
 
+// ToolProgressHandler is implemented by executors that report the live,
+// sanitized state of their tool calls. A finished executor returns nil.
+type ToolProgressHandler interface {
+	GetToolProgress() []ir.ToolProgress
+}
+
 // ProgressCallbackAware reports executor side-channel changes during execution.
 type ProgressCallbackAware interface {
 	SetProgressCallback(func())
+}
+
+// ChatTurnAware is implemented by executors of chat steps (RFC 040). A turn
+// that answers a person's message gets the message before it runs, and
+// takes it as its prompt in place of the step's own.
+type ChatTurnAware interface {
+	SetChatMessage(message ir.ChatMessage)
+}
+
+// QuestionAsker is implemented by executors of steps with ask_user (RFC
+// 040). AskedQuestion reports whether the turn that ran put a question to
+// the person, which the step then waits to be answered.
+type QuestionAsker interface {
+	AskedQuestion() bool
 }
 
 // PushBackAware is implemented by executors that can incorporate
@@ -234,12 +272,10 @@ type ToolDefinitionProvider interface {
 	GetToolDefinitions() []ir.ToolDefinition
 }
 
-// UntrustedRunner is implemented by executors that can run an untrusted step
-// (Spec 103). Such an executor starts each process of the step through
-// untrusted.StartManagedProcess, which applies the rules of an untrusted step.
-// The runtime refuses an untrusted step whose executor does not implement it.
-type UntrustedRunner interface {
-	RunsUntrusted()
+// SkillDefinitionProvider is implemented by executors that report the skills
+// that the effective catalog offered to the LLM.
+type SkillDefinitionProvider interface {
+	GetSkillDefinitions() []ir.SkillDefinition
 }
 
 // OutputsProvider is implemented by executors that publish DAG/action outputs.
@@ -271,6 +307,12 @@ type NamedOutputsPublisher interface {
 	// NamedOutputs returns the value of each named output, by name, that a
 	// successful execution publishes.
 	NamedOutputs() map[string]any
+}
+
+// StdoutLogAware is implemented by executors that keep a file next to the
+// stdout log of their step, which a step and a handler both have.
+type StdoutLogAware interface {
+	SetStdoutLog(path string)
 }
 
 // SecretMaskerAware is implemented by executors that learn secret values

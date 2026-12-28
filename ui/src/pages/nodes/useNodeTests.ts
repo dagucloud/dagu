@@ -1,8 +1,9 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { components } from '@/api/v1/schema';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { postNodeEvents } from './nodeEvents';
 
 type ConnectionTest = components['schemas']['InventoryNodeConnectionTest'];
@@ -70,6 +71,7 @@ export function keyOffers(
  * trusted keys stopped are tested again.
  */
 export function useNodeTests(apiURL: string) {
+  const namespace = useRequestNamespace();
   const [results, setResults] = useState<Record<string, ConnectionTest>>({});
   const [runResults, setRunResults] = useState<Record<string, ConnectionTest>>(
     {}
@@ -135,13 +137,14 @@ export function useNodeTests(apiURL: string) {
               return { ...prev, pending: rest };
             });
           },
-          controller.signal
+          controller.signal,
+          namespace
         );
       } catch (error) {
         fail(error);
       }
     },
-    [apiURL, fail]
+    [apiURL, fail, namespace]
   );
 
   const test = useCallback(
@@ -183,7 +186,8 @@ export function useNodeTests(apiURL: string) {
               trusted.add(nodeKey(result.node));
             }
           },
-          controller.signal
+          controller.signal,
+          namespace
         );
       } catch (error) {
         fail(error);
@@ -201,7 +205,7 @@ export function useNodeTests(apiURL: string) {
         await testNodes(retest, true);
       }
     },
-    [apiURL, fail, testNodes]
+    [apiURL, fail, namespace, testNodes]
   );
 
   const close = useCallback(() => {

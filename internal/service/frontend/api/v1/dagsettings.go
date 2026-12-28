@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -7,18 +7,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
+	"os"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagsettings"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/dagsettings"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	profilepkg "github.com/dagucloud/dagu/v3/internal/profile"
 )
 
 func dagSettingsStoreUnavailable() *Error {
@@ -149,7 +147,7 @@ func (a *API) ValidateDAGProfileUpdate(ctx context.Context, fileName, profileNam
 	if a.dagSettingsStore == nil {
 		return "", dagSettingsStoreUnavailable()
 	}
-	if err := a.requireManagerOrAbove(ctx); err != nil {
+	if err := a.requireManagerInScope(ctx); err != nil {
 		return "", err
 	}
 	if _, err := a.getDAGForSettings(ctx, fileName); err != nil {
@@ -163,8 +161,7 @@ func (a *API) GetDAGProfileSelection(ctx context.Context, fileName string) (DAGP
 	if a.dagSettingsStore == nil {
 		return DAGProfileSelection{}, dagSettingsStoreUnavailable()
 	}
-	dag, err := a.getDAGForSettings(ctx, fileName)
-	if err != nil {
+	if _, err := a.getDAGForSettings(ctx, fileName); err != nil {
 		return DAGProfileSelection{}, err
 	}
 
@@ -175,31 +172,28 @@ func (a *API) GetDAGProfileSelection(ctx context.Context, fileName string) (DAGP
 	} else if !errors.Is(err, dagsettings.ErrNotFound) {
 		return DAGProfileSelection{}, fmt.Errorf("failed to get DAG settings: %w", err)
 	}
-	selection.Effective, err = a.defaultRunProfileName(ctx, fileName, dagWorkspaceName(dag))
+	selection.Effective, err = a.defaultRunProfileName(ctx, fileName)
 	if err != nil {
 		return DAGProfileSelection{}, err
 	}
 	return selection, nil
 }
 
-func (a *API) defaultRunProfileName(ctx context.Context, dagName string, workspaceName string) (string, error) {
-	return a.defaultRunProfileNameIn(ctx, a.dagSettingsStore, a.profileStore, dagName, workspaceName)
+func (a *API) defaultRunProfileName(ctx context.Context, dagName string) (string, error) {
+	return a.defaultRunProfileNameIn(ctx, a.dagSettingsStore, a.profileStore, dagName)
 }
 
-// defaultRunProfileNameIn is defaultRunProfileName for a project's DAG
+// defaultRunProfileNameIn is defaultRunProfileName for a namespace's DAG
 // settings and profiles.
 func (a *API) defaultRunProfileNameIn(
 	ctx context.Context,
 	settings dagsettings.Store,
 	profiles profilepkg.Store,
 	dagName string,
-	workspaceName string,
 ) (string, error) {
-	// While projects are on, a workspace chooses no DAG's default profile.
-	if a.config != nil && a.config.ProjectsEnabled {
-		workspaceName = ""
-	}
-	profileName, err := dagsettings.ResolveProfile(ctx, settings, profiles, dagName, workspaceName)
+	// The namespace's default profile applies to every DAG of the namespace,
+	// whatever workspace its label names.
+	profileName, err := dagsettings.ResolveProfile(ctx, settings, profiles, dagName)
 	if err != nil {
 		return "", a.defaultRunProfileError(err)
 	}
@@ -238,18 +232,18 @@ func (a *API) defaultRunProfileError(err error) error {
 	return err
 }
 
-func (a *API) runProfileForDAG(ctx context.Context, dagName string, workspaceName string, profile *api.RuntimeProfileOverride) (string, error) {
+func (a *API) runProfileForDAG(ctx context.Context, dagName string, profile *api.RuntimeProfileOverride) (string, error) {
 	profileName, explicit, err := a.explicitRunProfile(ctx, profile)
 	if err != nil || explicit {
 		return profileName, err
 	}
-	return a.defaultRunProfileName(ctx, dagName, workspaceName)
+	return a.defaultRunProfileName(ctx, dagName)
 }
 
 func (a *API) getDAGForSettings(ctx context.Context, fileName string) (*ir.DAG, error) {
 	dag, err := a.dagRepository.GetMetadata(ctx, fileName)
 	if err != nil {
-		if errors.Is(err, persis.ErrDAGNotFound) {
+		if errors.Is(err, persis.ErrDAGNotFound) || errors.Is(err, os.ErrNotExist) {
 			return nil, &Error{
 				HTTPStatus: http.StatusNotFound,
 				Code:       api.ErrorCodeNotFound,
@@ -282,40 +276,4 @@ func toAPIDAGSettings(dagName string, settings *dagsettings.Settings) api.DAGSet
 		resp.UpdatedBy = &settings.UpdatedBy
 	}
 	return resp
-}
-
-func (a *API) migrateDAGSettingsAfterRename(ctx context.Context, oldName, newName string) {
-	if a.dagSettingsStore == nil {
-		return
-	}
-	settings, err := a.dagSettingsStore.Get(ctx, oldName)
-	if err != nil {
-		if !errors.Is(err, dagsettings.ErrNotFound) {
-			logger.Warn(ctx, "Failed to load DAG settings for rename",
-				tag.Error(err),
-				slog.String("old_name", oldName),
-				slog.String("new_name", newName),
-			)
-		}
-		return
-	}
-	migrated := settings.Clone()
-	migrated.DAGName = newName
-	migrated.UpdatedBy = currentActorID(ctx)
-	migrated.UpdatedAt = time.Now().UTC()
-	if err := a.dagSettingsStore.Upsert(ctx, migrated); err != nil {
-		logger.Warn(ctx, "Failed to migrate DAG settings after rename",
-			tag.Error(err),
-			slog.String("old_name", oldName),
-			slog.String("new_name", newName),
-		)
-		return
-	}
-	if err := a.dagSettingsStore.Delete(ctx, oldName); err != nil && !errors.Is(err, dagsettings.ErrNotFound) {
-		logger.Warn(ctx, "Failed to remove old DAG settings after rename",
-			tag.Error(err),
-			slog.String("old_name", oldName),
-			slog.String("new_name", newName),
-		)
-	}
 }

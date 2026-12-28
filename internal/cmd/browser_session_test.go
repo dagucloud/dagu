@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd_test
@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -69,7 +69,7 @@ func TestBrowserSessionCommands(t *testing.T) {
 			{"export", "ab2cd3ef4g", "--dag", "orders", "--step", "fetch"},
 			{"close", "ab2cd3ef4g"},
 			{"close", "ab2cd3ef4g", "--keep"},
-			{"gate", "--person", "ab2cd3ef4g"},
+			{"gate", "--person", "6B4E2A9C7D1F", "ab2cd3ef4g"},
 		} {
 			out, err := runSessionCommand(th, `{"goto": "https://example.com"}`, args...)
 			require.Error(t, err, args)

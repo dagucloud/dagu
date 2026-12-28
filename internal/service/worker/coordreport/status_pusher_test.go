@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordreport_test
@@ -8,14 +8,14 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/service/worker/coordreport"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/worker/coordreport"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -162,6 +162,49 @@ func TestPush(t *testing.T) {
 		require.NotNil(t, s)
 		assert.Equal(t, "run-123", s.DAGRunID)
 		assert.Equal(t, "claim-key", s.ClaimKey)
+	})
+
+	// The pusher passes on the attempt the coordinator names as saved, and
+	// none from a coordinator that predates that answer.
+	t.Run("Acknowledged", func(t *testing.T) {
+		t.Parallel()
+
+		for _, saved := range []string{"attempt-1", ""} {
+			client := &mockCoordinatorClient{
+				reportStatusFunc: func(context.Context, *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
+					return &coordinatorv1.ReportStatusResponse{Accepted: true, SavedAttemptId: saved}, nil
+				},
+			}
+			pusher := coordreport.NewStatusPusher(client, "worker-1", "")
+			got, err := pusher.PushAcknowledged(context.Background(), ir.DAGRunStatus{Name: "test-dag", DAGRunID: "run-123", AttemptID: "attempt-1"})
+			require.NoError(t, err)
+			assert.Equal(t, saved, got)
+		}
+	})
+
+	// A coordinator that predates the attempts of a retried sub DAG-run would
+	// refuse one, so the pusher offers it only to a coordinator that stores it.
+	t.Run("ForRetry", func(t *testing.T) {
+		t.Parallel()
+
+		for _, stores := range []bool{true, false} {
+			var retries string
+			client := &mockCoordinatorClient{
+				reportStatusFunc: func(_ context.Context, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
+					retries = req.RetriesAttemptId
+					return &coordinatorv1.ReportStatusResponse{Accepted: true, StoresRetries: stores}, nil
+				},
+			}
+			pusher := coordreport.NewStatusPusher(client, "worker-1", "")
+			status := ir.DAGRunStatus{Name: "test-dag", DAGRunID: "run-123"}
+			require.NoError(t, pusher.Push(context.Background(), status))
+			retry, ok := pusher.ForRetry("attempt-1")
+			require.Equal(t, stores, ok)
+			if ok {
+				require.NoError(t, retry.Push(context.Background(), status))
+				assert.Equal(t, "attempt-1", retries)
+			}
+		}
 	})
 
 	t.Run("Rejected", func(t *testing.T) {
@@ -352,4 +395,20 @@ func TestPush(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, client.reportStatusToCalled)
 	})
+}
+
+func (*mockCoordinatorClient) SendScreenTo(context.Context, *coordinatorv1.ScreenWatch) (coordinatorv1.CoordinatorService_SendScreenClient, error) {
+	return nil, nil
+}
+
+func (*mockCoordinatorClient) WatchScreens(context.Context, *coordinatorv1.WatchScreensRequest, func(*coordinatorv1.ScreenFrame) error) error {
+	return nil
+}
+
+func (*mockCoordinatorClient) CallSandbox(context.Context, *coordinatorv1.SandboxCall) (coordinatorv1.CoordinatorService_CallSandboxClient, error) {
+	return nil, nil
+}
+
+func (*mockCoordinatorClient) AnswerSandboxTo(context.Context, *coordinatorv1.SandboxTicket) (coordinatorv1.CoordinatorService_AnswerSandboxClient, error) {
+	return nil, nil
 }

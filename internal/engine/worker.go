@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package engine
@@ -8,7 +8,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/dagucloud/dagu/v2/internal/service/worker"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/service/worker"
 )
 
 func (e *Engine) NewWorker(opts WorkerOptions) (*Worker, error) {
@@ -67,6 +68,7 @@ func (e *Engine) NewWorker(opts WorkerOptions) (*Worker, error) {
 		Config:            &cfg,
 		SecretStore:       stores.SecretStore,
 		ProfileStore:      stores.ProfileStore,
+		NamespaceRegistry: namespaceregistry.New(cfg.Paths.DataDir),
 	}))
 	return &Worker{inner: w}, nil
 }

@@ -1,0 +1,107 @@
+<!doctype html>
+<!--
+Copyright The Dagu Authors
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title data-i18n="welcome.title">Welcome to Dagu Desktop</title>
+    <link rel="stylesheet" href="settings.css" />
+    <script src="i18n.js" defer></script>
+    <script src="panel.js" defer></script>
+    <script src="keys.js" defer></script>
+    <script src="welcome.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1 data-i18n="welcome.heading">Welcome to Dagu</h1>
+        <p data-i18n="welcome.intro">Dagu keeps running schedules after you close this window. Choose how the app opens in Settings → Startup. Use Pause Schedules to stop scheduled runs.</p>
+      </header>
+      <fieldset id="controls" disabled>
+        <section>
+          <h2 data-i18n="settings.language">Language</h2>
+          <div class="group">
+            <div class="row">
+              <label for="language"><span data-i18n="settings.displayLanguage">Display language</span><span class="hint" data-i18n="settings.languageHint">The language of Dagu Desktop and of its window.</span></label>
+              <select id="language">
+                <option value="en" lang="en">English</option>
+                <option value="ja" lang="ja">日本語</option>
+                <option value="zh-CN" lang="zh-CN">简体中文</option>
+                <option value="de" lang="de">Deutsch</option>
+                <option value="fr" lang="fr">Français</option>
+              </select>
+            </div>
+          </div>
+        </section>
+        <section id="notifications-section" hidden>
+          <h2 data-i18n="notifications.heading">Notifications</h2>
+          <div class="group">
+            <div class="row">
+              <div>
+                <h3 data-i18n="notifications.desktop">Desktop notifications</h3>
+                <p class="hint" id="notifications-hint"></p>
+              </div>
+              <button type="button" id="notifications" aria-describedby="notifications-hint" hidden></button>
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <h2 data-i18n="welcome.localProfile">Local profile</h2>
+          <div class="group">
+            <div>
+              <dl>
+                <dt data-i18n="welcome.dataFolder">Data folder</dt>
+                <dd class="value">
+                  <code id="data-dir"></code>
+                  <button type="button" class="copy" title="Copy data folder path" data-i18n-title="welcome.copyDataFolder" hidden></button>
+                </dd>
+                <dt data-i18n="welcome.webAddress">Web address</dt>
+                <dd class="value">
+                  <code id="url"></code>
+                  <button type="button" class="copy" title="Copy web address" data-i18n-title="settings.copyWebAddress" hidden></button>
+                </dd>
+              </dl>
+              <p class="hint" id="sign-in"></p>
+            </div>
+            <div class="row" id="cli-section" hidden>
+              <div>
+                <h3 data-i18n="panel.commandLine">Command line</h3>
+                <p class="hint" data-i18n-html="panel.commandLineHint">Use <code>dagu</code> in a terminal with this profile.</p>
+              </div>
+              <button type="button" id="install-cli" data-i18n="panel.installCli">Install CLI…</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="credentials-section" hidden>
+          <h2 data-i18n="welcome.shellCredentials">Shell credentials</h2>
+          <div class="group">
+            <div>
+              <p class="hint" data-i18n="welcome.credentialsHint">Choose which credentials to store in the system keychain for background runs. Saving restarts Dagu. Active runs continue.</p>
+              <div id="credentials"></div>
+              <button type="button" id="keep" data-i18n="welcome.keep">Keep in Keychain</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="unsupported-section" hidden>
+          <h2 data-i18n="welcome.skipped">Skipped shell settings</h2>
+          <p class="hint" data-i18n="welcome.skippedHint">Dagu Desktop cannot import these variables.</p>
+          <code id="unsupported"></code>
+        </section>
+      </fieldset>
+    </main>
+    <footer>
+      <p id="status" role="status"></p>
+      <button type="button" id="retry" hidden data-i18n="tray.retry">Retry</button>
+      <span class="shortcut"><span data-i18n="keys.palette">Command palette</span> <kbd id="shortcut"></kbd></span>
+      <span class="shortcut"><span data-i18n="welcome.backForward">Back / forward</span> <kbd id="back"></kbd><kbd id="forward"></kbd></span>
+      <span class="shortcut" id="settings-shortcut" hidden><span data-i18n="welcome.settings">Settings</span> <kbd id="settings-key"></kbd></span>
+      <button type="button" class="primary" id="done" data-i18n="panel.done">Done</button>
+    </footer>
+  </body>
+</html>

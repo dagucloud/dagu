@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package spec085_scheduler_ha_test holds black-box conformance tests for
@@ -17,20 +17,28 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
-	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
 	"github.com/stretchr/testify/require"
 )
 
 const (
-	staleThreshold = 4 * time.Second
-	retryInterval  = 250 * time.Millisecond
+	retryInterval = 250 * time.Millisecond
 	// startupAllowance covers scheduler startup on a loaded CI machine.
 	startupAllowance = 10 * time.Second
 
 	roleActive  = "active"
 	roleStandby = "standby"
 )
+
+// staleThreshold leaves the active scheduler three quarters of itself to
+// renew its lock, which a loaded Windows machine can hold up for seconds.
+var staleThreshold = func() time.Duration {
+	if runtime.GOOS == "windows" {
+		return 8 * time.Second
+	}
+	return 4 * time.Second
+}()
 
 type scheduler struct {
 	process *harness.Process
@@ -43,10 +51,12 @@ type cluster struct {
 	home string
 }
 
+// newCluster keeps the home outside the namespace directory, which is the
+// DAG directory: a DAG directory must not contain state.
 func newCluster(t *testing.T) *cluster {
 	t.Helper()
 	dagu := harness.NewRunner(t)
-	return &cluster{t: t, dagu: dagu, home: dagu.ProjectPath("home")}
+	return &cluster{t: t, dagu: dagu, home: filepath.Join(t.TempDir(), "home")}
 }
 
 func (c *cluster) env(port int) []string {

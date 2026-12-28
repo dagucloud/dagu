@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagrun
@@ -11,10 +11,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 const latestAttemptFileName = ".dagrun.latest"
@@ -146,7 +146,7 @@ func latestAttemptInfoFromPointer(dagRunsDir string) (attemptStatusFileInfo, err
 	if !ok || info.dagRunsDir != filepath.Clean(dagRunsDir) {
 		return attemptStatusFileInfo{}, errLatestAttemptPointerInvalid
 	}
-	if _, err := os.Stat(info.statusFile); err != nil {
+	if _, err := statStatusFile(info.statusFile); err != nil {
 		return attemptStatusFileInfo{}, err
 	}
 	return info, nil

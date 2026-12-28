@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator_test
@@ -12,18 +12,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	runtestutil "github.com/dagucloud/dagu/v2/internal/testutil"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
+	secretpkg "github.com/dagucloud/dagu/v3/internal/secret"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	runtestutil "github.com/dagucloud/dagu/v3/internal/testutil"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -45,7 +45,7 @@ func TestResolveSecretReferenceNeedsLeaseCertificate(t *testing.T) {
 	require.NoError(t, err)
 	now := time.Now().UTC()
 	sec, err := secretpkg.New(secretpkg.CreateInput{
-		Workspace: "payments", Ref: "prod/my-secret", ProviderType: secretpkg.ProviderDaguManaged, CreatedBy: "test",
+		Ref: "prod/my-secret", ProviderType: secretpkg.ProviderDaguManaged, CreatedBy: "test",
 	}, now)
 	require.NoError(t, err)
 	require.NoError(t, secretStore.Create(ctx, sec, &secretpkg.WriteValueInput{Value: "secret-value", CreatedBy: "test", CreatedAt: now}))
@@ -125,18 +125,22 @@ func TestResolveSecretReference(t *testing.T) {
 	require.NoError(t, err)
 
 	now := time.Now().UTC()
-	sec, err := secretpkg.New(secretpkg.CreateInput{
-		Workspace:    "payments",
-		Ref:          "prod/my-secret",
-		ProviderType: secretpkg.ProviderDaguManaged,
-		CreatedBy:    "test",
-	}, now)
-	require.NoError(t, err)
-	require.NoError(t, secretStore.Create(ctx, sec, &secretpkg.WriteValueInput{
-		Value:     "secret-value",
-		CreatedBy: "test",
-		CreatedAt: now,
-	}))
+	// The workspace the DAG names adds no layer: a worker gets the namespace's
+	// own secret of the ref, never the workspace's.
+	for workspace, value := range map[string]string{"": "secret-value", "payments": "workspace-value"} {
+		sec, err := secretpkg.New(secretpkg.CreateInput{
+			Workspace:    workspace,
+			Ref:          "prod/my-secret",
+			ProviderType: secretpkg.ProviderDaguManaged,
+			CreatedBy:    "test",
+		}, now)
+		require.NoError(t, err)
+		require.NoError(t, secretStore.Create(ctx, sec, &secretpkg.WriteValueInput{
+			Value:     value,
+			CreatedBy: "test",
+			CreatedAt: now,
+		}))
+	}
 
 	dagRunRepository := runtestutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
 	dagRepository := runtestutil.NewFileDAGRepository(filepath.Join(t.TempDir(), "dags"))
@@ -155,6 +159,34 @@ steps:
 
 ---
 name: nested-local-child
+labels:
+  - workspace=payments
+secrets:
+  - name: MY_SECRET
+    ref: prod/my-secret
+steps:
+  - name: noop
+    run: "true"
+`)))
+	require.NoError(t, dagRepository.Create(ctx, "child-file", []byte(`
+name: own-name
+labels:
+  - workspace=payments
+secrets:
+  - name: MY_SECRET
+    ref: prod/my-secret
+steps:
+  - name: noop
+    run: "true"
+`)))
+	require.NoError(t, dagRepository.Create(ctx, "called-first", []byte(`
+name: another-name
+steps:
+  - name: noop
+    run: "true"
+`)))
+	require.NoError(t, dagRepository.Create(ctx, "other", []byte(`
+name: called-first
 labels:
   - workspace=payments
 secrets:
@@ -207,6 +239,24 @@ steps:
 						Name: "external",
 						SubDAG: &ir.SubDAG{
 							Name: "external-child",
+						},
+					},
+					{
+						Name: "renamed",
+						SubDAG: &ir.SubDAG{
+							Name: "child-file",
+						},
+					},
+					{
+						Name: "called-first",
+						SubDAG: &ir.SubDAG{
+							Name: "called-first",
+						},
+					},
+					{
+						Name: "other",
+						SubDAG: &ir.SubDAG{
+							Name: "other",
 						},
 					},
 					{
@@ -275,6 +325,24 @@ steps:
 	require.NoError(t, err)
 	assert.Empty(t, checkResp.GetValue())
 
+	// The run of a child file goes by the text of its call on a worker without
+	// the file, and by its DAG's name on one with it. A DAG's name comes before
+	// the text of an earlier call: only other.yaml, called called-first, has the
+	// secret.
+	for _, dagName := range []string{"child-file", "own-name", "called-first"} {
+		renamedResp, err := handler.ResolveSecretReference(ctx, &coordinatorv1.ResolveSecretReferenceRequest{
+			Name:       "MY_SECRET",
+			Ref:        "prod/my-secret",
+			Workspace:  "payments",
+			WorkerId:   "worker-1",
+			AttemptKey: attemptKey,
+			AttemptId:  attempt.ID(),
+			DagName:    dagName,
+		})
+		require.NoError(t, err, dagName)
+		assert.Equal(t, "secret-value", renamedResp.GetValue())
+	}
+
 	nestedResp, err := handler.ResolveSecretReference(ctx, &coordinatorv1.ResolveSecretReferenceRequest{
 		Name:       "MY_SECRET",
 		Ref:        "prod/my-secret",
@@ -332,44 +400,6 @@ steps:
 	})
 	require.Error(t, err)
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-
-	// While projects are on, the workspace the DAG names adds no layer: a
-	// worker gets the project's own secret of the ref, or none.
-	projectHandler := coordinator.NewHandler(coordinator.HandlerConfig{
-		SecretStore:         secretStore,
-		DAGRepository:       dagRepository,
-		DAGRunRepository:    dagRunRepository,
-		DAGRunLeaseStore:    leaseStore,
-		StaleLeaseThreshold: time.Minute,
-		ProjectsEnabled:     true,
-	})
-	request := &coordinatorv1.ResolveSecretReferenceRequest{
-		Name:       "MY_SECRET",
-		Ref:        "prod/my-secret",
-		Workspace:  "payments",
-		WorkerId:   "worker-1",
-		AttemptKey: attemptKey,
-		AttemptId:  attempt.ID(),
-	}
-	_, err = projectHandler.ResolveSecretReference(ctx, request)
-	assert.Equal(t, codes.NotFound, status.Code(err))
-	projectSec, err := secretpkg.New(secretpkg.CreateInput{
-		Ref:          "prod/my-secret",
-		ProviderType: secretpkg.ProviderDaguManaged,
-		CreatedBy:    "test",
-	}, now)
-	require.NoError(t, err)
-	require.NoError(t, secretStore.Create(ctx, projectSec, &secretpkg.WriteValueInput{
-		Value:     "project-value",
-		CreatedBy: "test",
-		CreatedAt: now,
-	}))
-	resp, err = projectHandler.ResolveSecretReference(ctx, request)
-	require.NoError(t, err)
-	assert.Equal(t, "project-value", resp.GetValue())
-	resp, err = handler.ResolveSecretReference(ctx, request)
-	require.NoError(t, err)
-	assert.Equal(t, "secret-value", resp.GetValue())
 }
 
 // A worker may resolve the refs a DAG's SSH connections use, and no others:

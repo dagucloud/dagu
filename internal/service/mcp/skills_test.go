@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mcp
@@ -14,7 +14,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	bundledskills "github.com/dagucloud/dagu/v2/skills"
+	bundledskills "github.com/dagucloud/dagu/v3/skills"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"

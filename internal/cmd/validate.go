@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -11,14 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/goccy/go-yaml/ast"
-	"github.com/goccy/go-yaml/parser"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/spf13/cobra"
 )
 
@@ -41,7 +38,8 @@ const (
 
 // Validate creates the 'validate' CLI command that checks DAG specs for errors.
 //
-// It follows the same validation logic used by the API's UpdateDAGSpec handler:
+// It reports the errors that the MCP tool dagu_change refuses to save:
+// - Check the documents with spec.ValidateDocuments, which loading does not
 // - Load the YAML without evaluation
 // - Run DAG.Validate()
 //
@@ -69,6 +67,22 @@ argument that is not an existing path is a DAG name, resolved in the DAGs
 directory. A test file argument is invalid, since a test file is not a
 DAG; dagu test runs it.
 
+An argument that is paths.a2a_dir, or a file directly in it, validates A2A
+publishing files rather than DAGs (RFC 023): the file is strict YAML with
+the fields dag, name, description, tags, text_param, text_output, retired,
+and stream_progress, its base name is a valid agent ID, its DAG exists and
+is valid, text_param names one of that DAG's parameters, text_output names
+that DAG's only output, which is a string, and no other file in the
+directory publishes the same DAG. A directory argument checks every .yaml
+file in the directory, and reports a .yml file as invalid. A file there
+that is not a .yaml publishing file, such as notes.txt, is an argument
+error: exit 2, and nothing is validated or reported. A publishing file
+never runs a workflow. A namespace's publishing folder, the a2a folder of
+its DAG directory, and the files directly in it are checked the same way
+against that namespace's DAGs, whatever namespace the command addresses. A
+file whose DAG is a library DAG is invalid, since a library DAG's runs
+cannot be queued.
+
 Files are validated in lexicographic order, then the child DAG files in
 the order found, and every file is validated even after one is invalid.
 Each finding prints one line with its file: ERROR for each error of an
@@ -85,7 +99,10 @@ when the arguments are invalid.
 
 Example:
   dagu validate workflows/
-  dagu validate workflows/release.yaml workflows/etl.yaml`,
+  dagu validate workflows/release.yaml workflows/etl.yaml
+  dagu validate <dags_dir>/a2a                    # the publishing directory (default)
+  dagu validate <dags_dir>/a2a/incident-diagnostics.yaml  # one file
+  dagu validate <namespaces_dir>/billing/a2a        # the publishing folder of namespace billing`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.MinimumNArgs(1)(cmd, args); err != nil {
 				return &exitStatusError{code: validateExitInvalidArgs, err: err}
@@ -123,9 +140,21 @@ Example:
 // each invalid one to stderr as it is found, then a summary when it
 // validates more than one file.
 func runValidate(ctx *Context, args []string, showUnresolved, verbose bool) error {
+	a2aArgs, args, err := splitA2AArgs(ctx, args)
+	if err != nil {
+		return &exitStatusError{code: validateExitInvalidArgs, err: err}
+	}
 	files, selected, err := selectValidateFiles(ctx, args)
 	if err != nil {
 		return &exitStatusError{code: validateExitInvalidArgs, err: err}
+	}
+	// Arguments are checked before any file is validated, so a bad one exits
+	// 2 with nothing reported.
+	var publishing []publishingFile
+	if len(a2aArgs) > 0 {
+		if publishing, err = selectPublishing(ctx, a2aArgs); err != nil {
+			return &exitStatusError{code: validateExitInvalidArgs, err: err}
+		}
 	}
 	stderr := ctx.Command.ErrOrStderr()
 	report := &validateReport{out: stderr, color: paletteFor(stderr), quiet: ctx.Quiet, verbose: verbose, warned: map[string]struct{}{}}
@@ -144,8 +173,10 @@ func runValidate(ctx *Context, args []string, showUnresolved, verbose bool) erro
 		report.writeError(files[i].path, err)
 		errs = append(errs, err)
 	}
-	if len(files) > 1 {
-		report.writeSummary(len(files), len(errs))
+	total := len(files) + len(publishing)
+	errs = append(errs, reportPublishing(report, publishing)...)
+	if total > 1 {
+		report.writeSummary(total, len(errs))
 	}
 	if len(errs) == 0 {
 		return nil
@@ -206,8 +237,13 @@ func selectValidateFiles(ctx *Context, args []string) ([]validateFile, selectedF
 		if spec.IsTestFile(arg) {
 			return nil, nil, fmt.Errorf("%s: %w", arg, spec.ErrTestFile)
 		}
-		// A file argument, or a DAG name, is validated as given.
-		file, err := fileAt(arg)
+		// A file argument, or a DAG name, is validated as given. The name of
+		// a file that runs in place is validated by that file.
+		target, err := ctx.dagTarget(arg)
+		if err != nil {
+			return nil, nil, err
+		}
+		file, err := fileAt(target)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -220,7 +256,7 @@ func selectValidateFiles(ctx *Context, args []string) ([]validateFile, selectedF
 }
 
 // validateDAGFile validates the DAG that file names, a path or a DAG name,
-// in the project whose DAG directory holds it, and writes its warnings and
+// in the namespace whose DAG directory holds it, and writes its warnings and
 // notices to report. For a scanned target it returns the child DAG files
 // that the DAG calls, and a child that does not load is one of its errors.
 func validateDAGFile(ctx *Context, report *validateReport, target validateFile, showUnresolved bool) ([]foundFile, error) {
@@ -230,20 +266,26 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 		return nil, newValidationFailure(file, err)
 	}
 
-	// A file in another project's DAG directory loads with that project's
+	// A file in another namespace's DAG directory loads with that namespace's
 	// base config, as it runs.
-	fileCtx, err := ctx.inProjectOf(file)
+	fileCtx, err := ctx.inNamespaceOf(file)
 	if err != nil {
 		return nil, newValidationFailure(file, err)
 	}
+	if err := fileCtx.refuseBlocked(file); err != nil {
+		return nil, newValidationFailure(file, err)
+	}
 	// Try loading the DAG without evaluation, resolving relative names against DAGsDir
-	loadOpts := append(fileCtx.projectLoadOptions(),
+	loadOpts := append(fileCtx.namespaceLoadOptions(),
 		spec.WithoutEval(),
 		spec.WithCalendarsDir(ctx.Config.Paths.CalendarsDir),
 	)
 
 	loadResult, err := spec.LoadWithResult(ctx, file, loadOpts...)
 	if err != nil {
+		if missing := fileCtx.dagNotFound(file); missing != nil {
+			err = fileCtx.withHint(missing)
+		}
 		return nil, newValidationFailure(file, err)
 	}
 	dag := loadResult.DAG
@@ -254,6 +296,10 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 	)
 	if target.scanned {
 		children, problems = fileCtx.calledDAGFiles(target.foundFile, dag)
+	} else {
+		// A file given alone is checked only for the children its run
+		// would refuse as another namespace's.
+		problems = fileCtx.childrenElsewhere(dag)
 	}
 
 	if !validatedInput && dag.Location != "" {
@@ -270,11 +316,16 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 			problems = append(ir.ErrorList{vErr}, problems...)
 		}
 	}
+	// ai.require_connections refuses a model step with no model
+	// connection (Spec 093 "Policy").
+	if ctx.Config.AI.RequireConnections {
+		problems = append(problems, spec.MissingModelConnections(dag)...)
+	}
 	if len(problems) > 0 {
 		return children, newValidationFailure(file, problems)
 	}
 
-	warnings := append(dag.BuildWarnings, collectDeprecatedSyntaxWarnings(dag)...)
+	warnings := append(dag.BuildWarnings, spec.DeprecatedSyntaxWarnings(dag.YamlData)...)
 	libraryWarning, err := libraryScheduleWarning(ctx, dag)
 	if err != nil {
 		return children, err
@@ -287,16 +338,16 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 }
 
 // libraryScheduleWarning returns the warning for a library DAG that sets a
-// schedule, which no project runs, or "" for any other DAG.
+// schedule, which no namespace runs, or "" for any other DAG.
 func libraryScheduleWarning(ctx *Context, dag *ir.DAG) (string, error) {
-	if !ctx.Config.ProjectsEnabled || len(dag.Schedule) == 0 || dag.Location == "" {
+	if len(dag.Schedule) == 0 || dag.Location == "" {
 		return "", nil
 	}
 	owner, err := ctx.serverStores.DAGOwners().Of(ctx, dag.Location)
 	if err != nil || !owner.Library {
 		return "", err
 	}
-	return "library DAGs are not scheduled, so the schedule of this DAG never starts a run", nil
+	return spec.LibraryScheduleWarning, nil
 }
 
 // validateReport writes what dagu validate finds to stderr, one line for
@@ -447,157 +498,10 @@ func validateWorkflowFile(path string) (bool, error) {
 		}
 		return false, err
 	}
-	return true, validateWorkflowData(data)
-}
-
-func validateWorkflowData(data []byte) error {
-	file, err := parser.ParseBytes(data, 0)
-	if err != nil {
-		return err
+	if errs := spec.ValidateDocuments(data); len(errs) > 0 {
+		return true, errs
 	}
-	if file == nil || len(file.Docs) == 0 {
-		return errors.New("yaml stream must contain at least one DAG document")
-	}
-
-	var errs workflowValidationErrors
-	names := map[string]struct{}{}
-	for i, doc := range file.Docs {
-		errs.add(validateWorkflowDocument(i, doc, names)...)
-	}
-	if len(errs) > 0 {
-		return errs
-	}
-	return nil
-}
-
-func validateWorkflowDocument(index int, doc *ast.DocumentNode, names map[string]struct{}) []error {
-	var errs workflowValidationErrors
-	label := validateDocumentLabel(index)
-
-	root, err := validateDocumentRoot(label, doc)
-	if err != nil {
-		return []error{err}
-	}
-
-	fields := collectValidateRootFields(root)
-	errs.add(validateDocumentName(index, label, fields, names)...)
-	errs.add(validateDocumentSteps(label, fields)...)
-	return errs
-}
-
-func validateDocumentRoot(label string, doc *ast.DocumentNode) (*ast.MappingNode, error) {
-	if doc == nil || doc.Body == nil {
-		return nil, fmt.Errorf("%s must not be empty", label)
-	}
-
-	root, ok := doc.Body.(*ast.MappingNode)
-	if !ok || root == nil || len(root.Values) == 0 {
-		return nil, fmt.Errorf("%s must not be empty", label)
-	}
-
-	return root, nil
-}
-
-func collectValidateRootFields(root *ast.MappingNode) map[string]*ast.MappingValueNode {
-	fields := map[string]*ast.MappingValueNode{}
-	for _, item := range root.Values {
-		key, ok := validateScalarString(item.Key)
-		if ok {
-			fields[key] = item
-		}
-	}
-	return fields
-}
-
-func validateDocumentName(index int, label string, fields map[string]*ast.MappingValueNode, names map[string]struct{}) []error {
-	var errs workflowValidationErrors
-	if _, ok := fields["name"]; index == 0 && ok {
-		errs.add(fmt.Errorf("%s must not define name", label))
-	}
-	if index > 0 {
-		nameField, ok := fields["name"]
-		if !ok {
-			errs.add(fmt.Errorf("%s must define name", label))
-		} else if name, ok := validateScalarString(nameField.Value); !ok || strings.TrimSpace(name) == "" {
-			errs.add(fmt.Errorf("%s name must be a non-empty string", label))
-		} else if _, exists := names[name]; exists {
-			errs.add(fmt.Errorf("DAG document name %q must be unique", name))
-		} else {
-			names[name] = struct{}{}
-		}
-	}
-	return errs
-}
-
-func validateDocumentSteps(label string, fields map[string]*ast.MappingValueNode) []error {
-	stepsField, ok := fields["steps"]
-	if !ok {
-		return []error{fmt.Errorf("%s must define steps", label)}
-	}
-
-	steps, ok := stepsField.Value.(*ast.SequenceNode)
-	if !ok || steps == nil || len(steps.Values) == 0 {
-		return []error{fmt.Errorf("%s steps must be a non-empty sequence", label)}
-	}
-	return nil
-}
-
-func validateDocumentLabel(index int) string {
-	if index == 0 {
-		return "entrypoint document"
-	}
-	return fmt.Sprintf("document %d", index+1)
-}
-
-func validateScalarString(node ast.Node) (string, bool) {
-	switch n := node.(type) {
-	case *ast.StringNode:
-		return n.Value, true
-	default:
-		return "", false
-	}
-}
-
-type workflowValidationErrors []error
-
-func (e *workflowValidationErrors) add(errs ...error) {
-	for _, err := range errs {
-		if err != nil {
-			*e = append(*e, err)
-		}
-	}
-}
-
-func (e workflowValidationErrors) Error() string {
-	var b strings.Builder
-	for i, err := range e {
-		if i > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(err.Error())
-	}
-	return b.String()
-}
-
-func collectDeprecatedSyntaxWarnings(dag *ir.DAG) []string {
-	if dag == nil {
-		return nil
-	}
-
-	warnings := spec.DeprecatedSyntaxWarnings(dag.YamlData)
-	if len(dag.LocalDAGs) == 0 {
-		return warnings
-	}
-
-	names := make([]string, 0, len(dag.LocalDAGs))
-	for name := range dag.LocalDAGs {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		warnings = append(warnings, spec.DeprecatedSyntaxWarnings(dag.LocalDAGs[name].YamlData)...)
-	}
-	return warnings
+	return true, nil
 }
 
 // validationFailure is the error of an invalid file.

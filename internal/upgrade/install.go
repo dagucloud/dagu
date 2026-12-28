@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package upgrade
@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/mholt/archives"
+
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
 )
 
 // InstallOptions configures the installation operation.
@@ -23,7 +25,7 @@ type InstallOptions struct {
 	ArchivePath     string // Downloaded .tar.gz
 	TargetPath      string // Path to current dagu binary
 	CreateBackup    bool
-	ExpectedVersion string // for verification after install
+	ExpectedVersion string // Version that the new binary must report
 }
 
 // InstallResult contains information about the installation.
@@ -32,7 +34,13 @@ type InstallResult struct {
 	Installed  bool
 }
 
-// Install extracts the binary from the archive and replaces the current binary.
+// Install extracts the binary from the archive and replaces the current
+// binary. It changes nothing unless the new binary, put beside the current
+// one, runs and reports ExpectedVersion. The programs of sandboxes that the
+// archive holds then replace those beside the binary first: a dagu runs
+// only the programs of its own release, so the old binary refuses the new
+// programs until it is replaced, also when the install stops between the
+// two.
 func Install(ctx context.Context, opts InstallOptions) (*InstallResult, error) {
 	result := &InstallResult{}
 
@@ -56,6 +64,23 @@ func Install(ctx context.Context, opts InstallOptions) (*InstallResult, error) {
 		return nil, err
 	}
 
+	staged, err := stageBinary(extractedBinary, opts.TargetPath)
+	if err != nil {
+		return nil, err
+	}
+	replaced := false
+	defer func() {
+		if !replaced {
+			_ = os.Remove(staged)
+		}
+	}()
+
+	// The binary runs from the folder where it goes, not from the temporary
+	// one: either may be on a file system that forbids running programs.
+	if err := VerifyBinary(staged, opts.ExpectedVersion); err != nil {
+		return nil, fmt.Errorf("new binary rejected (nothing changed): %w", err)
+	}
+
 	if opts.CreateBackup {
 		backupPath := opts.TargetPath + ".bak"
 		if _, err := os.Stat(backupPath); err == nil {
@@ -68,12 +93,20 @@ func Install(ctx context.Context, opts InstallOptions) (*InstallResult, error) {
 		result.BackupPath = backupPath
 	}
 
-	if err := replaceBinary(extractedBinary, opts.TargetPath); err != nil {
+	programs := filepath.Join(filepath.Dir(extractedBinary), sandbox.ProgramsDir)
+	if info, err := os.Stat(programs); err == nil && info.IsDir() {
+		if err := installPrograms(programs, filepath.Join(filepath.Dir(opts.TargetPath), sandbox.ProgramsDir)); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := replaceBinary(staged, opts.TargetPath); err != nil {
 		if result.BackupPath != "" {
 			_ = copyFile(result.BackupPath, opts.TargetPath)
 		}
 		return nil, fmt.Errorf("failed to replace binary: %w", err)
 	}
+	replaced = true
 
 	result.Installed = true
 	return result, nil
@@ -101,18 +134,26 @@ func extractArchive(ctx context.Context, archivePath, destDir string) error {
 		return fmt.Errorf("archive format does not support extraction")
 	}
 
+	// Writing through root rejects entry names that are absolute or escape
+	// destDir.
+	root, err := os.OpenRoot(destDir)
+	if err != nil {
+		return fmt.Errorf("failed to open destination directory: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
 	err = extractor.Extract(ctx, srcFile, func(_ context.Context, f archives.FileInfo) error {
 		if f.IsDir() {
 			return nil
 		}
 
-		name := filepath.Clean(f.NameInArchive)
-		if strings.HasPrefix(name, "..") {
-			return fmt.Errorf("invalid path in archive: %s", f.NameInArchive)
+		// A release archive holds only directories and regular files. Any
+		// other entry would otherwise be written as an empty regular file.
+		if !f.Mode().IsRegular() || f.LinkTarget != "" {
+			return fmt.Errorf("unsupported non-regular entry in archive: %s", f.NameInArchive)
 		}
 
-		targetPath := filepath.Join(destDir, name)
-		if err := os.MkdirAll(filepath.Dir(targetPath), 0750); err != nil {
+		if err := root.MkdirAll(filepath.Dir(f.NameInArchive), 0o750); err != nil {
 			return err
 		}
 
@@ -121,7 +162,7 @@ func extractArchive(ctx context.Context, archivePath, destDir string) error {
 			return err
 		}
 
-		dst, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, f.Mode()) //nolint:gosec // targetPath is constructed from destDir which is a temp directory
+		dst, err := root.OpenFile(f.NameInArchive, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, f.Mode().Perm())
 		if err != nil {
 			_ = src.Close()
 			return err
@@ -129,8 +170,11 @@ func extractArchive(ctx context.Context, archivePath, destDir string) error {
 
 		_, copyErr := io.Copy(dst, src)
 		_ = src.Close()
-		_ = dst.Close()
-		return copyErr
+		closeErr := dst.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		return closeErr
 	})
 
 	return err
@@ -168,87 +212,59 @@ func findBinary(dir, binaryName string) (string, error) {
 	return found, nil
 }
 
-// replaceBinary atomically replaces the target binary with the source.
-func replaceBinary(src, target string) error {
+// stageBinary copies src to a temporary file beside target, with the mode of
+// target, and returns its path. The file keeps the extension of target, by
+// which Windows runs it.
+func stageBinary(src, target string) (string, error) {
 	perm := os.FileMode(0755)
 	if info, err := os.Stat(target); err == nil {
 		perm = info.Mode().Perm()
 	}
 
+	tempFile, err := os.CreateTemp(filepath.Dir(target), "dagu-new-*"+filepath.Ext(target))
+	if err != nil {
+		return "", fmt.Errorf("failed to create temp file: %w", err)
+	}
+	tempPath := tempFile.Name()
+	_ = tempFile.Close()
+
+	if err := copyFile(src, tempPath); err != nil {
+		_ = os.Remove(tempPath)
+		return "", err
+	}
+
+	if err := os.Chmod(tempPath, perm); err != nil {
+		_ = os.Remove(tempPath)
+		return "", fmt.Errorf("failed to set permissions: %w", err)
+	}
+
+	return tempPath, nil
+}
+
+// replaceBinary puts the staged binary in place of target.
+func replaceBinary(staged, target string) error {
 	if runtime.GOOS == "windows" {
-		return replaceWindowsBinary(src, target, perm)
+		return replaceWindowsBinary(staged, target)
 	}
-
-	return replaceUnixBinary(src, target, perm)
+	return os.Rename(staged, target)
 }
 
-// replaceUnixBinary replaces the binary on Unix systems.
-func replaceUnixBinary(src, target string, perm os.FileMode) error {
-	dir := filepath.Dir(target)
-	tempFile, err := os.CreateTemp(dir, "dagu-new-*")
-	if err != nil {
-		return fmt.Errorf("failed to create temp file: %w", err)
-	}
-	tempPath := tempFile.Name()
-	_ = tempFile.Close()
-
-	if err := copyFile(src, tempPath); err != nil {
-		_ = os.Remove(tempPath)
-		return err
-	}
-
-	// Set permissions
-	if err := os.Chmod(tempPath, perm); err != nil {
-		_ = os.Remove(tempPath)
-		return fmt.Errorf("failed to set permissions: %w", err)
-	}
-
-	if err := os.Rename(tempPath, target); err != nil {
-		_ = os.Remove(tempPath)
-		return fmt.Errorf("failed to replace binary: %w", err)
-	}
-
-	return nil
-}
-
-// replaceWindowsBinary replaces the binary on Windows systems.
-// Mirrors the Unix approach: copy new binary to a temp file in the same
-// directory, rename old binary to .old, then rename temp to target.
-// This reduces the vulnerable window from a full copy to just two renames.
-func replaceWindowsBinary(src, target string, perm os.FileMode) error {
-	dir := filepath.Dir(target)
-	tempFile, err := os.CreateTemp(dir, "dagu-new-*")
-	if err != nil {
-		return fmt.Errorf("failed to create temp file: %w", err)
-	}
-	tempPath := tempFile.Name()
-	_ = tempFile.Close()
-
-	if err := copyFile(src, tempPath); err != nil {
-		_ = os.Remove(tempPath)
-		return err
-	}
-
-	if err := os.Chmod(tempPath, perm); err != nil {
-		_ = os.Remove(tempPath)
-		return fmt.Errorf("failed to set permissions: %w", err)
-	}
-
+// replaceWindowsBinary renames the old binary to .old and then the staged
+// one to target: Windows renames a running program but does not replace it.
+func replaceWindowsBinary(staged, target string) error {
 	oldPath := target + ".old"
 	_ = os.Remove(oldPath)
 
 	if err := os.Rename(target, oldPath); err != nil {
 		if !os.IsNotExist(err) {
-			_ = os.Remove(tempPath)
 			return fmt.Errorf("failed to rename old binary: %w", err)
 		}
 	}
 
-	if err := os.Rename(tempPath, target); err != nil {
+	if err := os.Rename(staged, target); err != nil {
 		// Try to restore old binary
 		_ = os.Rename(oldPath, target)
-		_ = os.Remove(tempPath)
-		return fmt.Errorf("failed to replace binary: %w", err)
+		return err
 	}
 
 	_ = os.Remove(oldPath)
@@ -272,10 +288,13 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create destination file: %w", err)
 	}
-	defer func() { _ = dstFile.Close() }()
 
 	if _, err := io.Copy(dstFile, srcFile); err != nil {
+		_ = dstFile.Close()
 		return fmt.Errorf("failed to copy file: %w", err)
+	}
+	if err := dstFile.Close(); err != nil {
+		return fmt.Errorf("failed to close destination file: %w", err)
 	}
 
 	return nil
@@ -321,16 +340,17 @@ func permissionHint(goos string) string {
 	return "try running with sudo"
 }
 
-// VerifyBinary runs the installed binary with "version" argument to verify it works.
+// VerifyBinary runs the binary with the "version" argument to verify that it
+// works and reports expectedVersion.
 func VerifyBinary(binaryPath, expectedVersion string) error {
-	cmd := exec.Command(binaryPath, "version") //nolint:gosec // binaryPath is the path we just installed to
+	cmd := exec.Command(binaryPath, "version") //nolint:gosec // binaryPath is the binary of a release that Install staged
 	// Use CombinedOutput to capture both stdout and stderr (older versions write to stderr)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("binary verification failed: %w", err)
 	}
 	if !strings.Contains(string(output), ExtractVersionFromTag(expectedVersion)) {
-		return fmt.Errorf("version mismatch after install: expected %s in output, got: %s",
+		return fmt.Errorf("version mismatch: expected %s in output, got: %s",
 			ExtractVersionFromTag(expectedVersion), strings.TrimSpace(string(output)))
 	}
 	return nil

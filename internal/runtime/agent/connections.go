@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agent
@@ -7,49 +7,52 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"slices"
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/aigateway"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection/toolcatalog"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // errNoConnectionTokens fails a token request in a process that has the
 // connection store but no locks to refresh under.
 var errNoConnectionTokens = errors.New("connection tokens are not available in this process")
 
-// errNoWorkspace refuses the connections of a DAG whose malformed or
-// ambiguous workspace labels name no workspace.
-var errNoWorkspace = errors.New("the DAG's workspace labels name no single valid workspace")
-
 // ConnectionChecker checks a connection that a run's DAG declares, before
 // the run's first step, and hands the declared connections to the run.
 type ConnectionChecker interface {
 	// CheckConnection returns an error that names the connection when a run
-	// of a DAG in workspace cannot use ref. The workspace is empty for a DAG
-	// without a workspace label.
-	CheckConnection(ctx context.Context, workspace string, ref ir.ConnectionRef) error
-	// Connections returns where a run of a DAG in workspace gets the
-	// connections it declares and their tokens.
-	Connections(workspace string) runtime.Connections
+	// in namespace cannot use ref. A run in no namespace has no connection.
+	CheckConnection(ctx context.Context, namespace string, ref ir.ConnectionRef) error
+	// Connections returns where a run in namespace gets the connections it
+	// declares and their tokens.
+	Connections(namespace string) runtime.Connections
 }
 
 // NewStoreConnectionChecker returns a checker that admits connections
 // against the store open returns. Its runs take tokens from one broker
 // over that store and locks, which keeps the tokens it hands out, so a
-// run and its in-process sub-DAGs share them. It calls open once, on
-// first use. onStatusChange, when set, receives the status changes that
-// the broker's writes make.
+// run and its in-process sub-DAGs share them. Their MCP gateway lists
+// tool catalogs under catalogLocks; without them, runs have no MCP
+// gateway. It calls open once, on first use. onStatusChange, when set,
+// receives the status changes that the broker's writes make.
 func NewStoreConnectionChecker(
 	open func() (connection.Store, error),
 	locks connection.Locks,
+	catalogLocks connection.CatalogLocks,
 	onStatusChange func(context.Context, broker.StatusChange),
 ) ConnectionChecker {
-	return &storeConnectionChecker{open: open, locks: locks, onStatusChange: onStatusChange}
+	return &storeConnectionChecker{open: open, locks: locks, catalogLocks: catalogLocks, onStatusChange: onStatusChange}
 }
 
 // NewDisabledConnectionChecker returns a checker that refuses every
@@ -96,11 +99,30 @@ func (r refusedConnections) Account(context.Context, *connection.Connection) (st
 type storeConnectionChecker struct {
 	open           func() (connection.Store, error)
 	locks          connection.Locks
+	catalogLocks   connection.CatalogLocks
 	onStatusChange func(context.Context, broker.StatusChange)
 	once           sync.Once
 	store          connection.Store
 	tokens         *broker.Broker
 	err            error
+	// gatewayOnce makes gateway, which the runs of the checker share.
+	gatewayOnce sync.Once
+	gateway     *aigateway.Gateway
+	// catalogOnce makes catalog, the tool catalogs that the MCP gateway of
+	// the checker's runs reads.
+	catalogOnce sync.Once
+	catalog     *toolcatalog.Reader
+	// liveTokens reads the token state on each request, unlike tokens, so
+	// the gateway checks the live status and lists with the token of the
+	// generation it lists for.
+	liveTokens *broker.Broker
+	// staticMCP and gatewayMCP open the gateway's calls of static and of
+	// OAuth mcp connections.
+	staticMCP  *toolcatalog.StaticMCPLister
+	gatewayMCP *toolcatalog.GatewayMCPLister
+	catalogErr error
+	// dial, when set, opens each connection of the MCP gateway to a server.
+	dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 func (c *storeConnectionChecker) load() error {
@@ -118,28 +140,32 @@ func (c *storeConnectionChecker) load() error {
 	return c.err
 }
 
-func (c *storeConnectionChecker) CheckConnection(ctx context.Context, workspace string, ref ir.ConnectionRef) error {
+func (c *storeConnectionChecker) CheckConnection(ctx context.Context, namespace string, ref ir.ConnectionRef) error {
 	if err := c.load(); err != nil {
 		return fmt.Errorf("connection %q: %w", ref.Name, err)
 	}
-	return connection.Admit(ctx, c.store, workspace, ref.Name, ref.Servers, ref.Origins)
+	return connection.Admit(ctx, c.store, namespace, ref.Name, spec.RefConsumers(ref.Consumers), ref.Servers, ref.Origins)
 }
 
-func (c *storeConnectionChecker) Connections(workspace string) runtime.Connections {
+func (c *storeConnectionChecker) Connections(namespace string) runtime.Connections {
+	// The empty namespace is the notification connection's, which no run uses.
+	if namespace == "" {
+		return refusedConnections{err: connection.ErrNotFound}
+	}
 	return &storeConnections{
 		checker:   c,
-		workspace: secret.NormalizeWorkspace(workspace),
+		namespace: namespace,
 		conns:     make(map[string]*connection.Connection),
 		accounts:  make(map[string]string),
 	}
 }
 
-// storeConnections are the connections of one workspace. It keeps each
+// storeConnections are the connections of one namespace. It keeps each
 // connection it reads, so it reads each record once; a run names only the
 // connections its DAG declares.
 type storeConnections struct {
 	checker   *storeConnectionChecker
-	workspace string
+	namespace string
 
 	mu       sync.Mutex
 	conns    map[string]*connection.Connection
@@ -157,7 +183,7 @@ func (s *storeConnections) Connection(ctx context.Context, name string) (*connec
 	if err := s.checker.load(); err != nil {
 		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}
-	conn, err := s.checker.store.Get(ctx, connection.Key{Workspace: s.workspace, Name: name})
+	conn, err := s.checker.store.Get(ctx, connection.Key{Namespace: s.namespace, Name: name})
 	if err != nil {
 		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}
@@ -217,49 +243,198 @@ func (s *storeConnections) tokens() (*broker.Broker, error) {
 	return s.checker.tokens, nil
 }
 
+// ModelGatewaySource is the part of a ConnectionChecker that gives a run
+// the gateway of its model requests (Spec 094 "Where the Gateway Runs"). A
+// checker without it gives its runs no gateway, so a step that names a model
+// connection fails before any request.
+type ModelGatewaySource interface {
+	// ModelGateway returns the gateway of the run runID of dagName, or nil
+	// when the checker has none.
+	ModelGateway(runID, dagName string) runtime.ModelGateway
+}
+
+var _ ModelGatewaySource = (*storeConnectionChecker)(nil)
+
+// processStreams counts the open model streams of the process, so the limits
+// of Spec 094 hold across every gateway of the process and for each run.
+var processStreams = aigateway.NewStreams(aigateway.Limits{})
+
+// ModelGateway returns the gateway of a local run, in its own process (Spec
+// 094 "Local Mode").
+func (c *storeConnectionChecker) ModelGateway(runID, dagName string) runtime.ModelGateway {
+	return localModelGateway{local: aigateway.NewLocal(c.modelGateway(), runID, dagName)}
+}
+
+// modelGateway returns the gateway that the checker's runs share.
+func (c *storeConnectionChecker) modelGateway() *aigateway.Gateway {
+	c.gatewayOnce.Do(func() {
+		// New fails only without a key source.
+		c.gateway, _ = aigateway.New(aigateway.Config{Keys: storeModelKeys{checker: c}, Streams: processStreams})
+	})
+	return c.gateway
+}
+
+// storeModelKeys reads the keys of model connections through the checker's
+// broker. A process that cannot open the store, or has no locks, fails each
+// request.
+type storeModelKeys struct {
+	checker *storeConnectionChecker
+}
+
+var _ aigateway.KeySource = storeModelKeys{}
+
+func (k storeModelKeys) ModelKey(ctx context.Context, conn *connection.Connection) (broker.ModelKey, error) {
+	keys, err := k.broker()
+	if err != nil {
+		return broker.ModelKey{}, err
+	}
+	return keys.ModelKey(ctx, conn)
+}
+
+func (k storeModelKeys) ModelKeyRejected(ctx context.Context, conn *connection.Connection, generation int64) error {
+	keys, err := k.broker()
+	if err != nil {
+		return err
+	}
+	return keys.ModelKeyRejected(ctx, conn, generation)
+}
+
+func (k storeModelKeys) broker() (*broker.Broker, error) {
+	if err := k.checker.load(); err != nil {
+		return nil, err
+	}
+	if k.checker.tokens == nil {
+		return nil, errNoConnectionTokens
+	}
+	return k.checker.tokens, nil
+}
+
+// localModelGateway is the gateway of a local run, in its own process.
+type localModelGateway struct {
+	local *aigateway.Local
+}
+
+func (g localModelGateway) Transport(step string, conn *connection.Connection, protocol connection.Protocol, stepLog io.Writer) runtime.ModelTransport {
+	return g.local.Transport(step, conn, protocol, stepLog)
+}
+
+// newModelGateway returns the gateway of the run's model requests, or nil
+// when its checker has none.
+func (a *Agent) newModelGateway() runtime.ModelGateway {
+	source, ok := a.connectionChecker.(ModelGatewaySource)
+	if !ok {
+		return nil
+	}
+	return source.ModelGateway(a.dagRunID, a.dag.Name)
+}
+
 // runConnections returns where the run gets its connections, or nil when
 // the run checks none or is a workflow test case, which reads no
-// connection record. A DAG whose labels name no workspace gets none of
-// them. Every call returns the same value, so the run's steps and its
-// notifications read each connection record once.
+// connection record. A run gets its namespace's connections. Every call
+// returns the same value, so the run's steps and its notifications read
+// each connection record once.
 func (a *Agent) runConnections() runtime.Connections {
 	a.runConnsOnce.Do(func() { a.runConns = a.newRunConnections() })
 	return a.runConns
 }
 
 func (a *Agent) newRunConnections() runtime.Connections {
-	if a.connectionChecker == nil || a.testSideEffects != nil || len(a.dag.Connections) == 0 {
-		return nil
-	}
-	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
-	if state == workspace.WorkspaceLabelInvalid {
-		return refusedConnections{err: errNoWorkspace}
-	}
-	return a.connectionChecker.Connections(name)
-}
-
-// checkConnections checks every connection the DAG declares, except those
-// checked at use, and returns the failures together. A workflow test case
-// reads no connection record, as it reads no secret through a provider.
-func (a *Agent) checkConnections(ctx context.Context) error {
 	if a.connectionChecker == nil || a.testSideEffects != nil {
 		return nil
 	}
-	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
+	if len(a.dag.Connections) == 0 && len(a.dag.MCPConnections) == 0 &&
+		!slices.Contains(spec.ConnectionConsumers(a.dag), spec.ConnectionConsumerModel) {
+		return nil
+	}
+	return a.connectionChecker.Connections(a.dagRunMgr.Namespace())
+}
+
+// checkConnections checks every connection the DAG declares, except those
+// checked at use, and, with ai.require_connections in the configuration of ctx,
+// that each model step uses a model connection, an attempt that takes
+// llm.connection one that its CLI can use. Then it checks the effort level
+// of each attempt on a model connection against the protocol of its CLI
+// there, and that no s3 step has AWS credentials of its own beside the
+// identity of a connection. It returns the failures together. A workflow test
+// case reads no connection record, as it reads no secret through a provider.
+func (a *Agent) checkConnections(ctx context.Context) error {
+	if a.testSideEffects != nil {
+		return nil
+	}
 	var errs []error
-	for _, ref := range a.dag.Connections {
-		if ref.CheckAtUse {
-			continue
+	required := config.GetConfig(ctx).AI.RequireConnections
+	if required {
+		errs = spec.MissingModelConnections(a.dag)
+	}
+	if a.connectionChecker == nil {
+		return errors.Join(errs...)
+	}
+	if conns := a.runConnections(); required && conns != nil {
+		lookup := conns.Connection
+		if src, ok := conns.(inheritedConnectionSource); ok {
+			lookup = src.InheritedConnection
 		}
-		// A malformed or ambiguous label names no workspace, and only a DAG
-		// without the label may use the .global connections.
-		if state == workspace.WorkspaceLabelInvalid {
-			errs = append(errs, fmt.Errorf("connection %q: %w", ref.Name, errNoWorkspace))
-			continue
-		}
-		if err := a.connectionChecker.CheckConnection(ctx, name, ref); err != nil {
-			errs = append(errs, err)
+		errs = append(errs, spec.InheritedConnectionErrors(a.dag, func(name, cli string) error {
+			conn, err := lookup(ctx, name)
+			if err != nil {
+				return err
+			}
+			_, err = conn.ProtocolFor(spec.RefConsumer(cli))
+			return err
+		})...)
+	}
+	namespace := a.dagRunMgr.Namespace()
+	for _, ref := range slices.Concat(a.dag.Connections, a.dag.MCPConnections) {
+		if !ref.CheckAtUse {
+			errs = append(errs, a.checkNamespaceConnection(ctx, namespace, ref))
 		}
 	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	conns := a.runConnections()
+	if conns == nil {
+		return nil
+	}
+	// The protocol, and with it the effort levels of a CLI, comes from the
+	// record of the connection, which the load does not read. So does the
+	// provider of an identity.
+	errs = spec.ProtocolEffortErrors(a.dag, required, func(use agentcli.ModelConnection) (connection.Protocol, error) {
+		lookup := conns.Connection
+		if src, ok := conns.(inheritedConnectionSource); ok && use.Inherited {
+			lookup = src.InheritedConnection
+		}
+		conn, err := lookup(ctx, use.Name)
+		if err != nil {
+			return "", err
+		}
+		return conn.ProtocolFor(spec.RefConsumer(use.Provider))
+	})
+	errs = append(errs, spec.S3IdentityConnectionErrors(a.dag, func(name string) (connection.Provider, error) {
+		conn, err := conns.Connection(ctx, name)
+		if err != nil {
+			return "", err
+		}
+		return conn.Provider, nil
+	})...)
 	return errors.Join(errs...)
+}
+
+// inheritedConnectionSource answers the binding of the DAG's llm.connection
+// that harness.run attempts naming no connection can take, apart from the
+// admission of the DAG's other uses of it, as the connections of a run on a
+// worker do.
+type inheritedConnectionSource interface {
+	InheritedConnection(ctx context.Context, name string) (*connection.Connection, error)
+}
+
+// checkNamespaceConnection checks ref among the connections of namespace, the
+// run's namespace. A missing connection's error names the namespace, also when
+// the coordinator of a worker checks it.
+func (a *Agent) checkNamespaceConnection(ctx context.Context, namespace string, ref ir.ConnectionRef) error {
+	err := a.connectionChecker.CheckConnection(ctx, namespace, ref)
+	if namespace != "" && errors.Is(err, connection.ErrNotFound) {
+		return fmt.Errorf("%w: %q in namespace %q", connection.ErrNotFound, ref.Name, namespace)
+	}
+	return err
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package subflow
@@ -12,29 +12,31 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	rtagent "github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
-	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/secret/providers"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
-	daguaqua "github.com/dagucloud/dagu/v2/internal/tools/aqua"
+	"github.com/dagucloud/dagu/v3/internal/cmn/artifactpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	profilepkg "github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	rtagent "github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/modelusage"
+	"github.com/dagucloud/dagu/v3/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v3/internal/runtime/stepmock"
+	secretpkg "github.com/dagucloud/dagu/v3/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/secret/providers"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	dagutools "github.com/dagucloud/dagu/v3/internal/tools"
+	daguaqua "github.com/dagucloud/dagu/v3/internal/tools/aqua"
 )
 
 // Local runs child workflows in the current process through the runtime agent.
@@ -50,6 +52,7 @@ type Local struct {
 	secretStore              secretpkg.Store
 	secretResolver           func(*ir.DAG) providers.ReferenceResolver
 	connectionChecker        func(*ir.DAG) rtagent.ConnectionChecker
+	newIdentitySource        func(identity.Run) identity.Source
 	nodes                    func(*ir.DAG) (runtime.NodeSelector, runtime.TrustedHostKeys)
 	profileStore             profilepkg.Store
 	profileResolver          func(*ir.DAG) profilepkg.RuntimeResolver
@@ -57,12 +60,16 @@ type Local struct {
 	statusPusher             runtime.StatusPusher
 	logWriterFactory         runctx.LogWriterFactory
 	artifactFinalizer        runtime.ArtifactFinalizer
+	childStatus              func(ctx context.Context, root ir.DAGRunRef, name, runID string) (*ir.DAGRunStatus, error)
+	commands                 rtagent.Commands
 	subWorkflowRunnerFactory rtagent.SubWorkflowRunnerFactory
 	remoteDAGLoader          rtagent.RemoteDAGLoader
 	workerID                 string
 	dagRunLogDir             string
 	dagRunArtifactDir        string
 	installer                dagutools.Installer
+	// all makes the runner take children that select workers.
+	all bool
 
 	mu     sync.Mutex
 	active map[string]*rtagent.Agent
@@ -117,6 +124,22 @@ func WithLocalStateStoreFor(pick func(ctx context.Context, path string) (dagrun.
 	}
 }
 
+// WithLocalChildStatus sets how the runner reads the status that a child
+// workflow continues from, for a process whose stores do not record it. read
+// returns dagrun.ErrDAGRunIDNotFound for a child that has not run.
+func WithLocalChildStatus(read func(ctx context.Context, root ir.DAGRunRef, name, runID string) (*ir.DAGRunStatus, error)) LocalOption {
+	return func(r *Local) {
+		r.childStatus = read
+	}
+}
+
+// WithLocalCommands connects child workflow agents on a worker with the coordinator.
+func WithLocalCommands(commands rtagent.Commands) LocalOption {
+	return func(r *Local) {
+		r.commands = commands
+	}
+}
+
 // EnqueueStores are the stores and directories that record a run that
 // Enqueue admits.
 type EnqueueStores struct {
@@ -156,6 +179,14 @@ func WithLocalSecretResolver(factory func(*ir.DAG) providers.ReferenceResolver) 
 func WithLocalConnectionChecker(factory func(*ir.DAG) rtagent.ConnectionChecker) LocalOption {
 	return func(r *Local) {
 		r.connectionChecker = factory
+	}
+}
+
+// WithLocalNewIdentitySource sets what makes the source of each child run's
+// identity tokens. Without it, a child step that uses an identity fails.
+func WithLocalNewIdentitySource(factory func(identity.Run) identity.Source) LocalOption {
+	return func(r *Local) {
+		r.newIdentitySource = factory
 	}
 }
 
@@ -238,6 +269,14 @@ func WithLocalDAGRunDirs(logDir, artifactDir string) LocalOption {
 	}
 }
 
+// WithLocalAll makes the runner take every child workflow, also one that
+// selects workers, for a run whose children never leave this process.
+func WithLocalAll(all bool) LocalOption {
+	return func(r *Local) {
+		r.all = all
+	}
+}
+
 // NewLocal creates an in-process child workflow runner.
 func NewLocal(dagRunMgr runtime.Manager, dagRepository *persis.DAGRepository, opts ...LocalOption) *Local {
 	r := &Local{
@@ -263,7 +302,7 @@ func (r *Local) ShouldRun(_ context.Context, req executor.SubWorkflowRequest) bo
 	if req.RunID == "" || req.RootDAGRun.Zero() || req.TargetWorkerID != "" {
 		return false
 	}
-	if req.DAG.ForceLocal {
+	if r.all || req.DAG.ForceLocal {
 		return true
 	}
 	return len(req.WorkerSelector) == 0
@@ -302,7 +341,7 @@ func (r *Local) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.R
 
 	opts := rtagent.Options{
 		TriggerType: ir.TriggerTypeSubDAG,
-		WorkDir:     workspace.dir,
+		WorkDir:     r.givenWorkDir(req, workspace),
 	}
 	if req.Workspace != nil {
 		opts.WorkspaceSeed = &executor.WorkspaceSeed{
@@ -315,11 +354,82 @@ func (r *Local) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.R
 		opts.TriggerType = queue.ExecutionTriggerType(retryTarget)
 	}
 
+	opts.StatusPusher, opts.NewAttemptID = r.pusherAfter(retryTarget)
+	var pushed *savedStatusPusher
+	if req.ConfirmRecord && opts.StatusPusher != nil {
+		pushed = &savedStatusPusher{pusher: opts.StatusPusher}
+		opts.StatusPusher = pushed
+	}
 	child, err := r.newAgent(ctx, req, dag, opts)
 	if err != nil {
 		return nil, err
 	}
-	return r.runAgent(ctx, req.RunID, child)
+	result, err := r.runAgent(ctx, req.RunID, child)
+	if result != nil && req.ConfirmRecord {
+		// A cancel of the parent can end the child after it wrote its
+		// status, so the read does not take that cancel.
+		result.AttemptID = r.recordedAttempt(context.WithoutCancel(ctx), req, pushed)
+	}
+	return result, err
+}
+
+// pusherAfter returns the status pusher of the execution of a child run that
+// follows the one of retryTarget, or the first one when retryTarget is nil. It
+// reports whether the receiver stores that execution as an attempt of its own.
+func (r *Local) pusherAfter(retryTarget *ir.DAGRunStatus) (runtime.StatusPusher, bool) {
+	if pusher, ok := r.statusPusher.(runtime.RetryStatusPusher); ok && retryTarget != nil {
+		if retry, ok := pusher.ForRetry(retryTarget.AttemptID); ok {
+			return retry, true
+		}
+	}
+	return r.statusPusher, false
+}
+
+// recordedAttempt returns the attempt of the child run of req whose status
+// the run lookup of the API reads back, or "" when it reads none, such as
+// for a child that failed before it wrote a status. The lookup finds the
+// attempt of the child below the attempt of its root run. A child that
+// pushes its status keeps no local record: the receiver of its last push,
+// a final status, names the attempt it saved.
+func (r *Local) recordedAttempt(ctx context.Context, req executor.SubWorkflowRequest, pushed *savedStatusPusher) string {
+	if pushed != nil {
+		return pushed.savedAttempt()
+	}
+	status, err := r.dagRunMgr.FindSubDAGRunStatus(ctx, req.RootDAGRun, req.RunID)
+	if err != nil || status == nil {
+		return ""
+	}
+	return status.AttemptID
+}
+
+// savedStatusPusher is the status pusher of one child run. It keeps the
+// attempt of the child that the receiver named as saved in its answer to
+// the last push, when that push carried a final status. It keeps none when
+// the last push carried a status that is not final, such as Queued for a
+// child that waits for a retry, when the answer named another attempt or
+// no attempt, or when the push failed.
+type savedStatusPusher struct {
+	pusher runtime.StatusPusher
+
+	mu    sync.Mutex
+	saved string
+}
+
+func (p *savedStatusPusher) Push(ctx context.Context, status ir.DAGRunStatus) error {
+	saved, err := runtime.PushAcknowledged(ctx, p.pusher, status)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.saved = ""
+	if err == nil && status.Status.IsTerminal() && saved != "" && saved == status.AttemptID {
+		p.saved = saved
+	}
+	return err
+}
+
+func (p *savedStatusPusher) savedAttempt() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.saved
 }
 
 // Enqueue admits a child workflow to the local control-plane queue.
@@ -424,7 +534,7 @@ func (r *Local) Retry(ctx context.Context, req executor.SubWorkflowRetryRequest)
 		IncludeDownstream:   req.IncludeDownstream,
 		BypassPreconditions: req.BypassPreconditions,
 		TriggerType:         queue.ExecutionTriggerType(retryTarget),
-		WorkDir:             workspace.dir,
+		WorkDir:             r.givenWorkDir(req.SubWorkflowRequest, workspace),
 	}
 	if req.Workspace != nil {
 		opts.WorkspaceSeed = &executor.WorkspaceSeed{
@@ -432,6 +542,7 @@ func (r *Local) Retry(ctx context.Context, req executor.SubWorkflowRetryRequest)
 			Archive:    req.Workspace.Archive,
 		}
 	}
+	opts.StatusPusher, opts.NewAttemptID = r.pusherAfter(retryTarget)
 	child, err := r.newAgent(ctx, req.SubWorkflowRequest, dag, opts)
 	if err != nil {
 		return nil, err
@@ -464,6 +575,15 @@ func (r *Local) existingChildStatus(
 	ctx context.Context,
 	req executor.SubWorkflowRequest,
 ) (*ir.DAGRunStatus, error) {
+	if r.childStatus != nil {
+		status, err := r.childStatus(ctx, req.RootDAGRun, req.DAG.Name, req.RunID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read child workflow status: %w", err)
+		}
+		// The recorded directory is on the host that keeps the artifacts.
+		status.ArchiveDir = ""
+		return status, nil
+	}
 	if req.RootDAGRun.ID != "" && req.RunID != "" {
 		status, err := r.dagRunMgr.FindSubDAGRunStatus(ctx, req.RootDAGRun, req.RunID)
 		if err == nil {
@@ -549,6 +669,13 @@ func (r *Local) newAgent(
 	// case's artifact directory.
 	if rCtx.RedirectRoot.Dir != "" {
 		opts.TestSideEffects = &rtagent.TestSideEffects{HasRealSteps: true}
+		if child, ok := stepmock.ChildFor(ctx, runtime.GetEnv(ctx).Step.Name); ok && runtime.LifecycleHandler(ctx) == "" {
+			opts.ExecutorOverride = child.Set
+			opts.ConditionOverride = child.Set
+			opts.SkipWaits = true
+			opts.KeepWaits = child.KeepWaits
+			opts.TestSideEffects.HasRealSteps = child.HasRealSteps
+		}
 		if dag.Artifacts != nil {
 			dag.Artifacts.Dir = ""
 		}
@@ -577,12 +704,14 @@ func (r *Local) newAgent(
 	}
 	opts.ScheduleTime = req.ScheduleTime
 	opts.ScheduleWindow = req.ScheduleWindow
+	opts.CallPath = req.CallPath
 	opts.RetryPath = req.RetryPath
-	opts.ExtraEnvs = append(inProcessExtraEnvs(req), toolEnvs...)
+	opts.ExtraEnvs = inProcessExtraEnvs(req)
+	opts.ToolEnvs = toolEnvs
 	opts.InheritedEnvs = inheritedEnvForLocalRunner(rCtx.InheritedEnvs())
 	opts.WorkerID = r.workerID
-	opts.StatusPusher = r.statusPusher
 	opts.SubWorkflowRunnerFactory = r.subWorkflowRunnerFactory
+	opts.Commands = r.commands
 	opts.RemoteDAGLoader = r.remoteDAGLoader
 	opts.LogWriterFactory = r.logWriterFactory
 	opts.RunStateStore = r.runStateStoreFromContext(ctx)
@@ -593,6 +722,8 @@ func (r *Local) newAgent(
 		}
 	}
 	opts.MaterializationStore = rCtx.MaterializationStore
+	// A child run keeps its chat steps' conversations in the root's run.
+	opts.Conversations = rCtx.Conversations
 	opts.NoReuse = rCtx.NoReuse
 	opts.SecretStore = r.secretStore
 	if r.secretResolver != nil {
@@ -601,9 +732,15 @@ func (r *Local) newAgent(
 	if r.connectionChecker != nil {
 		opts.ConnectionChecker = r.connectionChecker(dag)
 	}
+	if r.newIdentitySource != nil {
+		opts.IdentitySource = r.newIdentitySource(identity.Run{
+			DAG: dag, ID: req.RunID, Root: req.RootDAGRun, Calls: req.CallPath.Calls,
+		})
+	}
 	// A child of a test case run stays in the case. Only the parent's steps
 	// can be real, so the child keeps no redirect at its configured path.
 	opts.SecretValues = rCtx.SecretValues
+	opts.ParentSecrets = req.ParentSecrets
 	opts.RedirectRoot = runtime.RedirectRoot{Dir: rCtx.RedirectRoot.Dir}
 	opts.ProfileStore = r.profileStore
 	if r.profileResolver != nil {
@@ -613,6 +750,9 @@ func (r *Local) newAgent(
 	opts.ServiceRegistry = r.serviceRegistry
 	opts.DefaultExecMode = rCtx.DefaultExecMode
 	opts.ArtifactDir = artifactDir
+	opts.SkillsDir = rCtx.SkillsDir
+	opts.SkillFiles = rCtx.SkillFiles
+	opts.AgentRunOnWorker = rCtx.AgentRunOnWorker
 	opts.DAGRunLogDir = logDir
 	opts.DAGRunArtifactDir = artifactBaseDir
 	opts.ArtifactFinalizer = r.artifactFinalizer
@@ -710,7 +850,11 @@ func loadInProcessDAG(
 			return nil, localWorkspace{}, err
 		}
 		workDir = workspace.dir
-		target = workspace.dagPath
+		// The DAG file of the workspace is that of the parent of an inline
+		// child, whose location is a copy of its own definition.
+		if !isInlineChild(req) {
+			target = workspace.dagPath
+		}
 	}
 
 	loadOpts := inProcessLoadOptions(ctx, req, workDir)
@@ -719,14 +863,29 @@ func loadInProcessDAG(
 		err error
 	)
 	switch {
+	case target != "" && req.NodeStep != "" && len(req.DAG.YamlData) > 0:
+		// The child of a step with nodes runs its parent's definition. On a
+		// worker, the file at the parent's location may be that of another
+		// DAG, the one whose files the workspace holds.
+		dag, err = spec.LoadYAMLAt(ctx, req.DAG.YamlData, target, loadOpts...)
 	case target != "":
 		dag, err = spec.Load(ctx, target, loadOpts...)
+	case len(req.DAG.YamlData) > 0 && req.DAG.SourceFile != "":
+		// An in-memory definition, such as the pinned tool of an agent.run
+		// step, keeps the file-relative defaults of the file it was written
+		// at, without a read of that file.
+		dag, err = spec.LoadYAMLAt(ctx, req.DAG.YamlData, req.DAG.SourceFile, loadOpts...)
 	case len(req.DAG.YamlData) > 0:
 		dag, err = spec.LoadYAML(ctx, req.DAG.YamlData, loadOpts...)
 	default:
 		err = errMissingDAGPath
 	}
 	if err == nil && req.NodeStep != "" {
+		// The step may be a handler of the base config, which the load above
+		// skips, so the child takes the handlers its parent runs.
+		if req.ParentDAG != nil {
+			dag.HandlerOn = req.ParentDAG.HandlerOn
+		}
 		dag, err = dag.NodeStepChild(req.NodeStep)
 	}
 	if err != nil {
@@ -742,11 +901,37 @@ func loadInProcessDAG(
 		dag.WorkingDir = req.DAG.WorkingDir
 	}
 	dag.SourceFile = req.DAG.SourceFile
-	if baseWorkspace := subWorkflowBaseWorkspace(req); baseWorkspace != nil ||
-		(dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
-		dag.BaseConfigWorkspace = baseWorkspace
+	spec.KeepIdentityFile(dag, req.DAG)
+	// A DAG of the parent's file runs from a copy that writes the other DAGs
+	// anew, and the coordinator knows them by the text of the file.
+	if isInlineChild(req) {
+		for name, local := range dag.LocalDAGs {
+			if original := req.ParentDAG.LocalDAGs[name]; original != nil {
+				local.YamlData = original.YamlData
+			}
+		}
 	}
 	return dag, workspace, nil
+}
+
+// givenWorkDir returns the directory that the child run must use, or "" for
+// the run's own. An inline child that this process records uses its own, which
+// keeps what its steps wrote for the next attempt. Its workspace then has only
+// what is read before the run has a directory, such as env and secret files.
+//
+// An action ships its whole folder, which its inline children only borrow.
+func (r *Local) givenWorkDir(req executor.SubWorkflowRequest, workspace localWorkspace) string {
+	isAction := req.Workspace != nil && req.Workspace.Descriptor.OriginalRef != ""
+	if r.dagRunRepository != nil && isInlineChild(req) && !isAction {
+		return ""
+	}
+	return workspace.dir
+}
+
+// isInlineChild reports whether the child is a DAG of its parent's file.
+func isInlineChild(req executor.SubWorkflowRequest) bool {
+	calls := req.CallPath.Calls
+	return len(calls) > 0 && req.ParentDAG != nil && req.ParentDAG.LocalDAGs[calls[len(calls)-1].Name] != nil
 }
 
 func inProcessLoadOptions(
@@ -755,15 +940,15 @@ func inProcessLoadOptions(
 	workDir string,
 ) []spec.LoadOption {
 	cfg := config.GetConfig(ctx)
+	// The child keeps the skills of the DAG it was resolved to, so the load
+	// reads no skills directory.
 	loadOpts := []spec.LoadOption{
 		spec.WithName(req.DAG.Name),
 		spec.WithSkipBaseHandlers(),
+		spec.WithSkills(childSkills(req)),
 	}
 	if req.DAG.SourceFile != "" {
 		loadOpts = append(loadOpts, spec.WithSourceFile(req.DAG.SourceFile))
-	}
-	if cfg != nil {
-		loadOpts = append(loadOpts, spec.WithWorkspaceBaseConfigDir(cfg.WorkspaceBaseConfigDir()))
 	}
 	// Params are always applied so that a child started without params still
 	// enforces its required params. A command step's child is the parent's
@@ -787,15 +972,12 @@ func inProcessLoadOptions(
 	return loadOpts
 }
 
-// runBaseConfig returns the base config file of the project of the run that
-// ctx carries, so a child gets its caller's project's base config, or "" when
+// runBaseConfig returns the base config file of the namespace of the run that
+// ctx carries, so a child gets its caller's namespace's base config, or "" when
 // none applies.
 func runBaseConfig(ctx context.Context, cfg *config.Config) string {
-	if !cfg.ProjectsEnabled {
-		return cfg.Paths.BaseConfig
-	}
-	// The name of a running project always places a DAG directory.
-	baseConfig, _ := cfg.ProjectBaseConfig(runProject(ctx))
+	// The name of a running namespace always places a DAG directory.
+	baseConfig, _ := cfg.NamespaceBaseConfig(runNamespace(ctx))
 	return baseConfig
 }
 

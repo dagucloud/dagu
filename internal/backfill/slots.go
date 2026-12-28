@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package backfill plans and tracks runs of a DAG's past schedule slots.
@@ -9,8 +9,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 // SlotStatus is what the history of a schedule slot says about it.
@@ -243,7 +243,7 @@ func (r *slotRun) coversNearest() bool {
 	case ir.TriggerTypeScheduler, ir.TriggerTypeCatchUp, ir.TriggerTypeBackfill:
 		return r.schedule != ""
 	case ir.TriggerTypeUnknown, ir.TriggerTypeManual, ir.TriggerTypeWebhook, ir.TriggerTypeSubDAG,
-		ir.TriggerTypeRetry, ir.TriggerTypeFile, ir.TriggerTypeRestart:
+		ir.TriggerTypeRetry, ir.TriggerTypeFile, ir.TriggerTypeRestart, ir.TriggerTypeA2A:
 		return false
 	}
 	return false

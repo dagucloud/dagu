@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -8,8 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/browserhost"
-	"github.com/dagucloud/dagu/v2/internal/browserhost/writegate"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
 	"github.com/spf13/cobra"
 )
 
@@ -30,7 +30,7 @@ var (
 )
 
 func browserWritesCommand() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "writes",
 		Short: "Manage the commit points that let browser steps send writes",
 		Long: `A commit point is an operation of a browser step, an act or an upload, and
@@ -43,8 +43,6 @@ without asking a model.
 Commit points are kept on the host that ran the step. Identify the DAG by
 name or by YAML file path.
 `,
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 	cmd.AddCommand(browserWritesListCommand(), browserWritesApproveCommand(), browserWritesRevokeCommand())
 	return cmd

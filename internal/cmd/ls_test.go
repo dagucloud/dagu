@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd_test
@@ -7,18 +7,17 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -124,7 +123,7 @@ steps:
 
 		future := scheduledAt.Add(24 * time.Hour)
 		stateStore := store.NewSchedulerStateStore(
-			file.NewCollection(filepath.Join(th.Config.Paths.DataDir, "scheduler"), file.WithIndentedJSON()),
+			file.NewCollection(file.NamespaceSchedulerStateDir(th.NamespacePaths), file.WithIndentedJSON()),
 		)
 		require.NoError(t, stateStore.Save(th.Context, &schedulerstate.State{
 			DAGs: map[string]schedulerstate.DAGWatermark{
@@ -187,7 +186,7 @@ steps:
 	winterNext := time.Date(2026, time.November, 30, 11, 0, 0, 0, time.UTC)
 	summerNext := time.Date(2026, time.July, 15, 11, 0, 0, 0, time.UTC)
 	stateStore := store.NewSchedulerStateStore(
-		file.NewCollection(filepath.Join(th.Config.Paths.DataDir, "scheduler"), file.WithIndentedJSON()),
+		file.NewCollection(file.NamespaceSchedulerStateDir(th.NamespacePaths), file.WithIndentedJSON()),
 	)
 	require.NoError(t, stateStore.Save(th.Context, &schedulerstate.State{
 		DAGs: map[string]schedulerstate.DAGWatermark{

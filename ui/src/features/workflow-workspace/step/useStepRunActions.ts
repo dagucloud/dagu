@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -11,8 +11,9 @@ import {
   type ReactNode,
 } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Status, type components, type NodeStatus } from '@/api/v1/schema';
+import { Status, type components } from '@/api/v1/schema';
 import { useErrorModal } from '@/components/ui/error-modal';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { buildDAGRunPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import { StepRetryDialog } from '@/features/dags/components/common/StepRetryDialog';
@@ -23,6 +24,8 @@ import { isSubDAGRun } from '@/features/dags/hooks/useStepLogQuery';
 import {
   canChangeStepStatus,
   canRetryStep,
+  stepHoldAction,
+  type StepHoldAction,
 } from '@/features/dags/lib/stepStatusGate';
 import type { FollowedStepRun } from '@/features/visual-editor/contracts';
 import { useEditorRunActions } from '@/features/visual-editor/run/useEditorRunActions';
@@ -34,6 +37,7 @@ import {
 } from '@/features/visual-editor/run/upstreamSteps';
 import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
+import { namespaceLink } from '@/lib/namespace';
 import { useWorkspaceEditor } from '../canvas/WorkspaceEditorContext';
 import type { ApiDAGDetails, ApiDAGRunDetails, ApiNode } from '../contracts';
 import { useWorkspaceData } from '../data/context';
@@ -51,9 +55,11 @@ import type { StepRunTarget } from './StepRunView';
 
 export interface StepRunGates {
   retry: boolean;
+  retryDisabled?: boolean;
   setStatus: boolean;
   runStep: boolean;
   subRuns: boolean;
+  hold?: StepHoldAction;
   reason?: string;
 }
 
@@ -61,6 +67,8 @@ export interface StepRunActions {
   can(step: string): StepRunGates;
   /** StepRetryDialog */
   retryStep(step: string): void;
+  /** Holds the step, or releases it, as `can(step).hold` says. */
+  changeHold(step: string): Promise<void>;
   /** StatusUpdateModal -> PATCH -> run.applyNodeStatus -> run.refresh */
   setStatus(step: string): void;
   /**
@@ -117,6 +125,7 @@ export interface OpenSubRunArgs {
 export function useSubRunOpener(): (args: OpenSubRunArgs) => void {
   const openOnStack = useOpenSubRun();
   const remoteNode = useRemoteNode();
+  const namespace = useRequestNamespace();
   const navigate = useNavigate();
   return useCallback(
     ({ node, index, holder, newTab }: OpenSubRunArgs) => {
@@ -136,12 +145,12 @@ export function useSubRunOpener(): (args: OpenSubRunArgs) => void {
         remoteNode,
       });
       if (newTab) {
-        window.open(url, '_blank');
+        window.open(namespaceLink(url, namespace), '_blank');
       } else {
         navigate(url);
       }
     },
-    [navigate, openOnStack, remoteNode]
+    [navigate, openOnStack, namespace, remoteNode]
   );
 }
 
@@ -250,8 +259,8 @@ export function useStepRunActions(
     () => (subRun ? nodesByStep(subRun) : run.nodeByStep),
     [run.nodeByStep, subRun]
   );
-  // A sub-run cannot retry a step while its root run runs.
-  const rootRunning = !!subRun && run.details?.status === Status.Running;
+  const rootRunning =
+    !!subRun && (!run.details || run.details.status === Status.Running);
   const { refresh: refreshRun } = run;
   const refreshHolder = useCallback(async () => {
     onChanged?.();
@@ -293,16 +302,21 @@ export function useStepRunActions(
       const statusGate = canChangeStepStatus(details, node, {
         runDags: permissions.canRunDags,
       });
+      const hold = stepHoldAction(details, node, {
+        runDags: permissions.canRunDags,
+      });
       const retry = retryGate.ok && permissions.canRunDags;
       const setStatus = statusGate.ok && permissions.canRunDags;
       const reason =
         (retryGate.disabled ? retryGate.reason : undefined) ??
-        (setStatus ? undefined : statusGate.reason);
+        (setStatus || retry ? undefined : statusGate.reason);
       return {
         retry,
+        ...(retry && retryGate.disabled ? { retryDisabled: true } : {}),
         setStatus,
         runStep,
         subRuns: allSubRunsOf(node).length > 0,
+        ...(hold ? { hold } : {}),
         ...(reason ? { reason } : {}),
       };
     },
@@ -311,7 +325,8 @@ export function useStepRunActions(
 
   const retryStep = useCallback(
     (step: string) => {
-      if (can(step).retry) setRetryStepName(step);
+      const gate = can(step);
+      if (gate.retry && !gate.retryDisabled) setRetryStepName(step);
     },
     [can]
   );
@@ -413,7 +428,10 @@ export function useStepRunActions(
   const openLogs = useCallback((t: StepRunTarget) => dock.openStep(t), [dock]);
 
   const submitStatus = useCallback(
-    async (step: components['schemas']['Step'], status: NodeStatus) => {
+    async (
+      step: components['schemas']['Step'],
+      update: components['schemas']['UpdateStepStatusRequest']
+    ) => {
       if (!details) return;
       const sub = isSubDAGRun(details);
       const path = {
@@ -421,29 +439,38 @@ export function useStepRunActions(
         dagRunId: sub ? details.rootDAGRunId : details.dagRunId,
         stepName: step.name,
       };
-      const { error } = sub
-        ? await client.PATCH(
-            '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/status',
-            {
-              params: {
-                path: { ...path, subDAGRunId: details.dagRunId },
-                query: { remoteNode },
-              },
-              body: { status },
-            }
-          )
-        : await client.PATCH(
-            '/dag-runs/{name}/{dagRunId}/steps/{stepName}/status',
-            {
-              params: { path, query: { remoteNode } },
-              body: { status },
-            }
-          );
-      if (error) {
+      const showFailure = (message?: string) =>
         showError(
-          error.message || ts('Failed to update status'),
+          message || ts('Failed to update status'),
           ts('Please try again or check the server connection.')
         );
+      try {
+        const { error } = sub
+          ? await client.PATCH(
+              '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/status',
+              {
+                params: {
+                  path: { ...path, subDAGRunId: details.dagRunId },
+                  query: { remoteNode },
+                },
+                body: update,
+              }
+            )
+          : await client.PATCH(
+              '/dag-runs/{name}/{dagRunId}/steps/{stepName}/status',
+              {
+                params: { path, query: { remoteNode } },
+                body: update,
+              }
+            );
+        if (error) {
+          showFailure(error.message);
+          return;
+        }
+      } catch {
+        // No answer, as after a timeout: the server may have set the status.
+        showFailure();
+        await refreshHolder();
         return;
       }
       setStatusStep(null);
@@ -451,10 +478,63 @@ export function useStepRunActions(
         await refreshHolder();
         return;
       }
-      run.applyNodeStatus(step.name, status);
+      run.applyNodeStatus(step.name, update.status);
       await run.refresh();
     },
     [client, details, refreshHolder, remoteNode, run, showError, subRun, ts]
+  );
+
+  const changeHold = useCallback(
+    async (stepName: string) => {
+      const { hold } = can(stepName);
+      if (!details || !hold) return;
+      const sub = isSubDAGRun(details);
+      const showFailure = (message?: string) =>
+        showError(
+          message || ts('Failed to change the hold'),
+          ts('Please try again or check the server connection.')
+        );
+      try {
+        const query = { remoteNode };
+        const body = { hold: hold === 'hold' };
+        const { error } = sub
+          ? await client.PUT(
+              '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/hold',
+              {
+                params: {
+                  path: {
+                    name: details.rootDAGRunName,
+                    dagRunId: details.rootDAGRunId,
+                    subDAGRunId: details.dagRunId,
+                    stepName,
+                  },
+                  query,
+                },
+                body,
+              }
+            )
+          : await client.PUT(
+              '/dag-runs/{name}/{dagRunId}/steps/{stepName}/hold',
+              {
+                params: {
+                  path: {
+                    name: details.name,
+                    dagRunId: details.dagRunId,
+                    stepName,
+                  },
+                  query,
+                },
+                body,
+              }
+            );
+        if (error) showFailure(error.message);
+      } catch {
+        // No answer, as after a timeout: the server may have changed the hold.
+        showFailure();
+      }
+      await refreshHolder();
+    },
+    [can, client, details, refreshHolder, remoteNode, showError, ts]
   );
 
   // The step view of the step is open: its columns can follow the run.
@@ -589,10 +669,12 @@ export function useStepRunActions(
   const dialogs = createElement(
     Fragment,
     null,
-    statusNode
+    statusNode && details
       ? createElement(StatusUpdateModal, {
           visible: true,
+          dagRun: details,
           step: statusNode.step,
+          failureId: statusNode.failureId,
           dismissModal: () => setStatusStep(null),
           onSubmit: submitStatus,
         })
@@ -604,8 +686,10 @@ export function useStepRunActions(
             if (!open) setRetryStepName(null);
           },
           dagRun: details,
+          rootRunning: run.details?.status === Status.Running,
           stepName: retryNode.step.name,
-          disabled: retryGateOf(retryNode).disabled,
+          failureId: retryNode.failureId,
+          refusal: retryGateOf(retryNode).reason,
           onRetried: () => void refreshHolder(),
         })
       : null,
@@ -675,6 +759,7 @@ export function useStepRunActions(
   return {
     can,
     retryStep,
+    changeHold,
     setStatus,
     runStep,
     runUpstream,

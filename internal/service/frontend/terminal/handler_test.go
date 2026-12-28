@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package terminal_test
@@ -15,15 +15,18 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	terminalpkg "github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
+	terminalpkg "github.com/dagucloud/dagu/v3/internal/service/frontend/terminal"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -99,7 +102,69 @@ func TestTerminal_ServerShutdownDoesNotEmitTimeoutError(t *testing.T) {
 	}
 }
 
-func setupTerminalServer(t *testing.T, maxSessions int) (test.Server, string) {
+// The audit log has the start and the end of a session, of a shell of the
+// host or of a sandbox, and nothing that a person types in it, also the
+// answer to a prompt that shows nothing, such as one for an API key.
+func TestTerminal_AuditLogOmitsInput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("PTY-backed terminal sessions are unsupported on Windows")
+	}
+	audited := []test.HelperOption{
+		test.WithConfigMutator(func(cfg *config.Config) { cfg.Server.Audit.Enabled = true }),
+		test.WithServerOptions(frontend.WithLicenseManager(license.NewTestManager(license.FeatureAudit))),
+	}
+
+	t.Run("Host", func(t *testing.T) {
+		server, token := setupTerminalServer(t, 1, audited...)
+		conn := mustDialTerminal(t, server, token)
+		waitForTerminalSessionReady(t, conn)
+		assertInputNotAudited(t, server, token, conn)
+	})
+
+	t.Run("Sandbox", func(t *testing.T) {
+		host := &shellHost{opened: make(chan string, 1), box: newShellBox()}
+		server, token := setupSandboxTerminalServer(t, host, audited...)
+		conn := mustDialTerminalWith(t, server, url.Values{"token": {token}, "sandbox": {"dev"}})
+		receive(t, host.box.started)
+		assertInputNotAudited(t, server, token, conn)
+	})
+}
+
+// assertInputNotAudited types a command that prompts for a key and the key
+// into the shell of conn, ends the shell, and checks the audit log of server.
+func assertInputNotAudited(t *testing.T, server test.Server, token string, conn *websocket.Conn) {
+	t.Helper()
+	typed := []string{"printf 'API key: '; stty -echo; read key; stty echo", "sk-typed-4f9a1c"}
+	for _, line := range typed {
+		sendInput(t, conn, line+"\r")
+	}
+	sendInput(t, conn, "exit\r")
+	readTerminalUntilClose(t, conn)
+
+	// The server logs the end of the session after it closes the socket.
+	var logs api.AuditLogsResponse
+	require.Eventually(t, func() bool {
+		server.Client().Get("/api/v1/audit").WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
+		return slices.ContainsFunc(logs.Entries, func(entry api.AuditEntry) bool { return entry.Action == "connection_end" })
+	}, terminalTestTimeout(5*time.Second), 50*time.Millisecond, "the end of the session is not in the audit log")
+
+	var terminal []string
+	for _, entry := range logs.Entries {
+		raw, err := json.Marshal(entry)
+		require.NoError(t, err)
+		for _, line := range typed {
+			assert.NotContains(t, string(raw), line)
+		}
+		if entry.Category == "terminal" {
+			terminal = append(terminal, entry.Action)
+		}
+	}
+	assert.ElementsMatch(t, []string{"connection_start", "connection_end"}, terminal)
+}
+
+// setupTerminalServer starts a server whose web terminal runs a shell on its
+// host, with opts also applied, and returns the token of its admin.
+func setupTerminalServer(t *testing.T, maxSessions int, opts ...test.HelperOption) (test.Server, string) {
 	t.Helper()
 
 	shellPath := ""
@@ -108,7 +173,7 @@ func setupTerminalServer(t *testing.T, maxSessions int) (test.Server, string) {
 		t.Setenv("SHELL", shellPath)
 	}
 
-	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
+	server := test.SetupServer(t, append([]test.HelperOption{test.WithConfigMutator(func(cfg *config.Config) {
 		if shellPath != "" {
 			cfg.Core.DefaultShell = shellPath
 		}
@@ -117,7 +182,7 @@ func setupTerminalServer(t *testing.T, maxSessions int) (test.Server, string) {
 		cfg.Server.Auth.Builtin.Token.TTL = time.Hour
 		cfg.Server.Terminal.Enabled = true
 		cfg.Server.Terminal.MaxSessions = maxSessions
-	}))
+	})}, opts...)...)
 
 	server.Client().Post("/api/v1/auth/setup", api.SetupRequest{
 		Username: "admin",
@@ -149,8 +214,13 @@ func windowsTerminalShell(t *testing.T) string {
 
 func mustDialTerminal(t *testing.T, server test.Server, token string) *websocket.Conn {
 	t.Helper()
+	return mustDialTerminalWith(t, server, url.Values{"token": {token}})
+}
 
-	conn, resp, err := dialTerminal(server, token)
+func mustDialTerminalWith(t *testing.T, server test.Server, query url.Values) *websocket.Conn {
+	t.Helper()
+
+	conn, resp, err := dialTerminalWith(server, query)
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
@@ -159,16 +229,26 @@ func mustDialTerminal(t *testing.T, server test.Server, token string) *websocket
 }
 
 func dialTerminal(server test.Server, token string) (*websocket.Conn, *http.Response, error) {
+	return dialTerminalWith(server, url.Values{"token": {token}})
+}
+
+func dialTerminalWith(server test.Server, query url.Values) (*websocket.Conn, *http.Response, error) {
+	return dialTerminalWithHeader(server, query, nil)
+}
+
+// dialTerminalWithHeader dials a session of query whose handshake also
+// carries header.
+func dialTerminalWithHeader(server test.Server, query url.Values, header http.Header) (*websocket.Conn, *http.Response, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	wsURL := fmt.Sprintf(
-		"ws://%s:%d/api/v1/terminal/ws?token=%s",
+		"ws://%s:%d/api/v1/terminal/ws?%s",
 		server.Config.Server.Host,
 		server.Config.Server.Port,
-		url.QueryEscape(token),
+		query.Encode(),
 	)
-	return websocket.Dial(ctx, wsURL, nil)
+	return websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: header})
 }
 
 func waitForTerminalSlot(t *testing.T, server test.Server, token string) {
@@ -284,7 +364,9 @@ func closeTerminalConn(t *testing.T, conn *websocket.Conn) {
 	t.Helper()
 
 	err := conn.Close(websocket.StatusNormalClosure, "client closed")
-	if runtime.GOOS == "windows" && errors.Is(err, context.DeadlineExceeded) {
+	// Windows has no PTY, so the server may already have closed the socket
+	// because the shell did not start.
+	if runtime.GOOS == "windows" && (errors.Is(err, context.DeadlineExceeded) || websocket.CloseStatus(err) == websocket.StatusInternalError) {
 		return
 	}
 	require.NoError(t, err)

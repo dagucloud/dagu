@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -14,9 +15,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/hostpattern"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/hostpattern"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 // Config holds the overall configuration for the application.
@@ -24,10 +25,14 @@ type Config struct {
 	Core            Core
 	OpenCode        OpenCodeConfig
 	Browser         BrowserConfig
-	Untrusted       UntrustedConfig
+	Sandbox         SandboxConfig
+	AgentTools      AgentToolsConfig
+	AI              AIConfig
 	Server          Server
 	EventStore      EventStoreConfig
+	DAGRuns         DAGRunsConfig
 	Webhooks        WebhooksConfig
+	Conversations   ConversationsConfig
 	Paths           PathsConfig
 	DAGDiscovery    DAGDiscoveryConfig
 	Secrets         SecretsConfig
@@ -45,20 +50,20 @@ type Config struct {
 	Tunnel          TunnelConfig
 	License         LicenseConfig
 	Cloud           CloudConfig
+	Identity        IdentityConfig
 	Notices         []string
 	Warnings        []string
 	// Sources holds, by config key such as "coordinator.host", where Load
-	// found the value of each peer.* key and of coordinator.host.
+	// found the value of each peer.* key, coordinator.enabled,
+	// coordinator.host, worker.coordinators, and each setting of
+	// SandboxConfig but deny_network.
 	Sources map[string]ValueSource
-	// WorkspaceAccessKeys lists the workspace access keys the configuration
-	// sets. v3.0 reads them as their project equivalents until v3.1.
-	WorkspaceAccessKeys []string
-	// ProjectsEnabled turns projects on. It comes from the undocumented
-	// experimental_projects key and is off by default.
-	ProjectsEnabled bool
 	// ConnectionsEnabled turns connections on. It comes from the
-	// undocumented experimental_connections key and is off by default.
+	// experimental_connections key and is on by default.
 	ConnectionsEnabled bool
+	// Desktop is what a process in desktop mode reads from the Dagu Desktop
+	// settings, or nil outside desktop mode (Spec 110).
+	Desktop *DesktopMode
 }
 
 // OpenCodeConfig configures the process-local managed OpenCode service.
@@ -182,6 +187,10 @@ type DAGDiscoveryConfig struct {
 
 const DefaultWebhookMaxPayloadSize = 1 * 1024 * 1024
 
+// DefaultConversationMaxSize is the default limit of the files of one agent
+// conversation, in bytes.
+const DefaultConversationMaxSize int64 = 256 * 1024 * 1024
+
 // GitSyncConfig holds the configuration for Git sync functionality.
 type GitSyncConfig struct {
 	Enabled     bool
@@ -192,6 +201,16 @@ type GitSyncConfig struct {
 	AutoSync    GitSyncAutoSyncConfig
 	PushEnabled bool
 	Commit      GitSyncCommitConfig
+
+	// InventoryPath is the node inventory file, from the repository root
+	// (empty = none).
+	InventoryPath string
+}
+
+// IsSet reports whether git_sync sets the default namespace's git sync: it
+// turns it on or names a repository.
+func (c GitSyncConfig) IsSet() bool {
+	return c.Enabled || c.Repository != ""
 }
 
 // GitSyncAuthConfig holds authentication configuration for Git operations.
@@ -219,8 +238,8 @@ type GitSyncCommitConfig struct {
 type TunnelConfig struct {
 	Enabled       bool
 	Tailscale     TailscaleTunnelConfig
-	AllowTerminal bool     // Default: false for security
-	AllowedIPs    []string // IP allowlist (empty = allow all)
+	AllowTerminal bool     // Shell of the host through the tunnel. Default: false
+	AllowedIPs    []string // Clients of the tunnel, in place of ip_access.allowed_ips (empty = that list)
 	RateLimiting  TunnelRateLimitConfig
 }
 
@@ -233,7 +252,8 @@ type TailscaleTunnelConfig struct {
 	StateDir string // Default: $DAGU_HOME/tailscale
 }
 
-// TunnelRateLimitConfig holds rate limiting configuration for auth endpoints.
+// TunnelRateLimitConfig limits the failed sign-ins of each client of the
+// tunnel, in place of the server's own limit.
 type TunnelRateLimitConfig struct {
 	Enabled              bool
 	LoginAttempts        int
@@ -269,8 +289,10 @@ type CloudConfig struct {
 	// administrator chooses it; until then it is off.
 	RemoteAccess RemoteAccessLevel
 	// RemoteApprovals lets those calls approve, reject, or push back steps
-	// waiting for a person. Nil means it is not set, and an administrator
-	// chooses it; until then they cannot.
+	// waiting for a person, send messages to waiting chat steps or end
+	// their chats, release held steps, and set the status of a step. Nil
+	// means it is not set, and an administrator chooses it; until then they
+	// cannot.
 	RemoteApprovals *bool
 	// RunKey is a run key from Dagu Console. With it, a top-level run
 	// reports itself to Dagu Console as a job run. Empty reports nothing.
@@ -412,6 +434,7 @@ type Server struct {
 	Terminal           TerminalConfig
 	Audit              AuditConfig
 	SSE                SSEConfig
+	A2A                A2AConfig
 	IPAccess           IPAccessConfig
 	// AllowedHosts lists host names the server answers to where no
 	// credential is needed: every request with auth mode none, and
@@ -420,6 +443,13 @@ type Server struct {
 	// home.arpa are always accepted. Entries are exact names, ".example.com"
 	// for a domain and its subdomains, or "*" for any name.
 	AllowedHosts []string
+	// LocalSocket makes a start-all or server also serve on the local socket
+	// of its profile, private to the user who runs it (Spec 110).
+	LocalSocket bool
+	// LocalSocketUser names the user that a request on the local socket
+	// without a credential acts as, under builtin authentication. Empty
+	// binds no user.
+	LocalSocketUser string
 }
 
 // IPAccessConfig restricts HTTP access by client network address.
@@ -430,8 +460,16 @@ type IPAccessConfig struct {
 
 // TerminalConfig contains configuration for the web-based terminal feature.
 type TerminalConfig struct {
-	Enabled     bool // Default: false
-	MaxSessions int  // Default: 5
+	// Enabled lets an admin open a shell on the host of the server. A shell
+	// in a sandbox needs no setting. Default: false.
+	Enabled     bool
+	MaxSessions int // Default: 5
+}
+
+// A2AConfig contains configuration for publishing workflows as A2A agents.
+type A2AConfig struct {
+	Enabled bool          // Default: false
+	MaxWait time.Duration // Default: 30s
 }
 
 // AuditConfig contains configuration for the audit logging feature.
@@ -446,9 +484,28 @@ type EventStoreConfig struct {
 	RetentionDays int  // Default: 1; 0 = keep forever
 }
 
+// DAGRunsConfig contains configuration for stored DAG runs.
+type DAGRunsConfig struct {
+	// RetentionDays is the least number of days a finished DAG run is kept.
+	// A DAG keeps its runs for its own hist_retention_days when that is
+	// longer, and a DAG that keeps a number of runs is not affected. When
+	// set, the scheduler removes the runs past retention of every DAG,
+	// whether or not it runs again or is still defined. 0 leaves each DAG
+	// its own retention, applied when it starts a run.
+	RetentionDays int // Default: 0
+}
+
 // WebhooksConfig contains configuration for webhook trigger endpoints.
 type WebhooksConfig struct {
 	MaxPayloadSize int // Default: 1MiB
+}
+
+// ConversationsConfig contains configuration for the agent conversations
+// of chat steps.
+type ConversationsConfig struct {
+	// MaxSize bounds the files of one conversation, in bytes. A turn that
+	// would pass it keeps nothing.
+	MaxSize int64 // Default: 256MiB
 }
 
 // SSEConfig contains configuration for multiplexed SSE streaming.
@@ -501,6 +558,8 @@ type Auth struct {
 	OIDC    AuthOIDC
 	Proxy   AuthTrustedProxy
 	Builtin AuthBuiltin
+	// External delegates authorization to an external policy decision point.
+	External AuthExternal
 }
 
 // AuthBasic represents basic authentication credentials.
@@ -513,6 +572,9 @@ type AuthBasic struct {
 type AuthBuiltin struct {
 	Token        TokenConfig
 	InitialAdmin InitialAdmin
+	// ServiceAccounts are the service accounts that the configuration
+	// manages.
+	ServiceAccounts []ServiceAccount
 }
 
 const maxBuiltinAuthTokenTTL = 365 * 24 * time.Hour
@@ -533,6 +595,18 @@ type InitialAdmin struct {
 // IsConfigured returns true when both username and password are set.
 func (ia InitialAdmin) IsConfigured() bool {
 	return ia.Username != "" && ia.Password != ""
+}
+
+// ServiceAccount is a service account that builtin auth keeps as declared,
+// with APIKey as its only API key.
+type ServiceAccount struct {
+	Name        string
+	Description string
+	// Role applies to every workspace and namespace.
+	Role            auth.Role
+	AllowedSurfaces []auth.APIKeySurface
+	// APIKey is the content of api_key_file.
+	APIKey string
 }
 
 // AuthOIDC represents OIDC authentication configuration.
@@ -585,10 +659,14 @@ type OIDCRoleMapping struct {
 	RoleAttributePath      string                          // jq expression for role extraction
 	RoleAttributeStrict    bool                            // Deny login if no global or workspace mapping matches
 	SkipOrgRoleSync        bool                            // Keep first-login role and workspace access assignments
-	// ProjectMappings and DefaultProjectAccess apply in place of the
-	// workspace keys while projects are on, and are empty while they are off.
-	ProjectMappings      map[string][]ProjectMappingGrant // IdP group -> project grants
-	DefaultProjectAccess string                           // Default: "all"; required with project mappings
+	// NamespaceMappings and DefaultNamespaceAccess apply in place of the
+	// workspace keys.
+	NamespaceMappings      map[string][]NamespaceMappingGrant // IdP group -> namespace grants
+	DefaultNamespaceAccess string                             // Default: "all"; required with namespace mappings
+	// DefaultAccessFromWorkspaceKey reports that DefaultNamespaceAccess was
+	// read from default_workspace_access, whose "none" kept v2's meaning:
+	// viewer on the default namespace for a user no mapping matches.
+	DefaultAccessFromWorkspaceKey bool
 }
 
 // OIDCWorkspaceGrant assigns an OIDC group member a role in one workspace.
@@ -597,11 +675,14 @@ type OIDCWorkspaceGrant struct {
 	Role      string `mapstructure:"role" json:"role"`
 }
 
-// ProjectMappingGrant assigns a group member a role in the project with the
+// NamespaceMappingGrant assigns a group member a role in the namespace with the
 // given name.
-type ProjectMappingGrant struct {
-	Project string `mapstructure:"project" json:"project" yaml:"project"`
-	Role    string `mapstructure:"role" json:"role" yaml:"role"`
+type NamespaceMappingGrant struct {
+	Namespace string `mapstructure:"namespace" json:"namespace" yaml:"namespace"`
+	Role      string `mapstructure:"role" json:"role" yaml:"role"`
+	// LegacyNamespace holds the deprecated key of Namespace. Load moves it
+	// to Namespace.
+	LegacyNamespace string `mapstructure:"project" json:"project,omitempty" yaml:"project,omitempty"`
 }
 
 const (
@@ -611,12 +692,11 @@ const (
 	OIDCDefaultWorkspaceAccessNone = "none"
 )
 
-// WorkspaceAccessPolicyActive reports whether OIDC login manages workspace access.
-// While projects are on, it also reports whether login manages project
-// grants.
+// WorkspaceAccessPolicyActive reports whether OIDC login manages namespace
+// grants, set by the namespace keys or the workspace keys read in their place.
 func (m OIDCRoleMapping) WorkspaceAccessPolicyActive() bool {
 	return len(m.WorkspaceMappings) > 0 || m.DefaultWorkspaceAccess == OIDCDefaultWorkspaceAccessNone ||
-		len(m.ProjectMappings) > 0 || m.DefaultProjectAccess == projectAccessNone
+		len(m.NamespaceMappings) > 0 || m.DefaultNamespaceAccess == namespaceAccessNone
 }
 
 // AuthTrustedProxy configures authentication delegated to an authenticating reverse proxy.
@@ -643,10 +723,17 @@ type TrustedProxyRoleMapping struct {
 	DefaultWorkspaceAccess string
 	RequireMapping         bool
 	SkipOrgRoleSync        bool
-	// ProjectMappings and DefaultProjectAccess apply in place of the
-	// workspace keys while projects are on, and are empty while they are off.
-	ProjectMappings      map[string][]ProjectMappingGrant
-	DefaultProjectAccess string
+	// NamespaceMappings and DefaultNamespaceAccess apply in place of the
+	// workspace keys.
+	NamespaceMappings      map[string][]NamespaceMappingGrant
+	DefaultNamespaceAccess string
+	// DefaultAccessBuiltIn reports that no default access key and no
+	// mappings are set, so DefaultNamespaceAccess is the built-in default.
+	DefaultAccessBuiltIn bool
+	// DefaultAccessFromWorkspaceKey reports that DefaultNamespaceAccess was
+	// read from default_workspace_access, whose "none" kept v2's meaning:
+	// viewer on the default namespace for a user no mapping matches.
+	DefaultAccessFromWorkspaceKey bool
 }
 
 // TrustedProxyWorkspaceGrant assigns a proxy group member a role in one workspace.
@@ -662,10 +749,46 @@ const (
 	TrustedProxyDefaultWorkspaceAccessNone = "none"
 )
 
+// AuthExternal configures the external authorization hook. Dagu verifies a
+// signed identity token set by an access gateway and asks an OpenID AuthZEN
+// policy decision point (PDP) whether the subject may perform each action.
+// It stores no users, roles or decisions and requires auth.mode "none".
+type AuthExternal struct {
+	Enabled bool
+	Token   ExternalIdentityToken
+	AuthZEN ExternalAuthZEN
+}
+
+// ExternalIdentityToken configures verification of the gateway identity token.
+type ExternalIdentityToken struct {
+	// Header is the request header that carries the compact JWT.
+	Header string
+	// Issuer is the required "iss" claim.
+	Issuer string
+	// Audience is a required value of the "aud" claim.
+	Audience string
+	// MaxAge is the maximum accepted age of the token, measured from "iat".
+	MaxAge time.Duration
+	// PublicKeysFile is a PEM file or a JWKS document with the verification keys.
+	PublicKeysFile string
+}
+
+// ExternalAuthZEN configures the AuthZEN policy decision point.
+type ExternalAuthZEN struct {
+	// BaseURL is the PDP base URL; the evaluation paths are appended to it.
+	BaseURL string
+	// Timeout bounds each PDP request.
+	Timeout time.Duration
+	// CacheTTL keeps decisions in memory for this duration; zero disables the cache.
+	CacheTTL time.Duration
+	// TokenFile optionally holds a bearer token sent to the PDP.
+	TokenFile string
+}
+
 // PathsConfig represents the file system paths configuration.
 type PathsConfig struct {
 	DAGsDir         string
-	ProjectsDir     string
+	NamespacesDir   string
 	WikiDir         string
 	WikiDirLegacy   bool
 	Executable      string
@@ -682,32 +805,50 @@ type PathsConfig struct {
 	EventStoreDir         string
 	BaseConfig            string
 	CalendarsDir          string
-	AltDAGsDir            string
-	DAGRunsDir            string
-	DAGRunWorkDir         string
-	QueueDir              string
-	ProcDir               string
-	ServiceRegistryDir    string
-	UsersDir              string
-	APIKeysDir            string
-	WebhooksDir           string
-	ContextsDir           string
-	RemoteNodesDir        string
-	WorkspacesDir         string
-	ViewsDir              string
-	ConfigFileUsed        string
-	ConfigFilesUsed       []string
+	// A2ADir is the directory of A2A publishing files; defaults to <dags_dir>/a2a.
+	A2ADir             string
+	AltDAGsDir         string
+	DAGRunsDir         string
+	DAGRunWorkDir      string
+	QueueDir           string
+	ProcDir            string
+	ServiceRegistryDir string
+	UsersDir           string
+	APIKeysDir         string
+	WebhooksDir        string
+	ContextsDir        string
+	RemoteNodesDir     string
+	WorkspacesDir      string
+	ViewsDir           string
+	ConfigFileUsed     string
+	ConfigFilesUsed    []string
 	// DefaultConfigFile is the config.yaml in the config directory, which
 	// Load reads when no config file is given.
 	DefaultConfigFile string
+	// AdminConfigFile is the legacy admin.yaml that Load merged over the
+	// config file, or empty.
+	AdminConfigFile string
+	// HostDir replaces DataDir for the records that HostDataDir describes
+	// while DataDir is temporary, or is empty.
+	HostDir string
 	// Explicit reports which paths the configuration sets rather than
 	// leaving to their defaults.
 	Explicit ExplicitPaths
 }
 
+// HostDataDir returns the directory for the records of what Dagu leaves
+// outside its own directories on this host, which a temporary DataDir must
+// not take with it.
+func (p PathsConfig) HostDataDir() string {
+	return cmp.Or(p.HostDir, p.DataDir)
+}
+
 // ExplicitPaths reports, for each path, whether config.yaml or the
 // environment sets it.
 type ExplicitPaths struct {
+	// NamespacesDir reports that paths.namespaces_dir, or its deprecated
+	// paths.projects_dir, is set rather than defaulted.
+	NamespacesDir   bool
 	LogDir          bool
 	ArtifactDir     bool
 	DAGRunsDir      bool
@@ -715,6 +856,9 @@ type ExplicitPaths struct {
 	QueueDir        bool
 	SuspendFlagsDir bool
 	ProcDir         bool
+	// EventStoreDir ignores the path that a Dagu Desktop profile records,
+	// since the profile records it whether or not it was set.
+	EventStoreDir bool
 }
 
 // SecretsConfig holds global defaults for external secret providers.
@@ -849,8 +993,8 @@ type Coordinator struct {
 	// is held for one to register before the run fails. Default: 2m; 0 refuses
 	// such a dispatch at once.
 	WorkerWaitTimeout time.Duration
-	// RequireToken rejects calls that do not carry the peer token. When
-	// false, such calls are accepted with a warning.
+	// RequireToken rejects calls that carry neither the peer token, a worker
+	// certificate, nor a client certificate that Peer.ClientCaFile verified.
 	RequireToken bool
 	// RequireTLS refuses calls over h2c on a coordinator with a peer CA.
 	RequireTLS bool
@@ -866,6 +1010,9 @@ type Worker struct {
 	// ShutdownTimeout bounds how long a stopping worker drains running DAG
 	// runs before it cancels them. Default: 60s; 0 waits without a bound.
 	ShutdownTimeout time.Duration
+	// ShareScreen lets developers and admins watch the worker's screen.
+	// Default: false.
+	ShareScreen bool
 	// Invite is worker.invite, which lets the worker enroll for a worker
 	// certificate. It is a secret.
 	Invite       string
@@ -928,7 +1075,8 @@ type Peer struct {
 	// unset; InsecureUnset tells an unset key from one set to true.
 	Insecure bool
 	// InsecureUnset reports that peer.insecure is unset. Insecure is then
-	// true, but a client with a TLS source still uses built-in TLS.
+	// true, but a client with a TLS source or its own TLS files still uses
+	// TLS.
 	InsecureUnset bool
 	MaxRetries    int           // Default: 10 (exponential backoff, capped at 30s)
 	RetryInterval time.Duration // Default: 1s
@@ -951,8 +1099,9 @@ type Peer struct {
 	// it keeps under the data directory for the clients that share it.
 	PublishedCAFile string
 	// FallbackFile is where clients keep, under the data directory, the
-	// coordinator addresses on which built-in TLS failed, so later processes
-	// on the host use h2c there without another failed handshake.
+	// addresses of coordinators of another Dagu, which built-in TLS cannot
+	// verify, so later processes on the host use h2c there without another
+	// failed handshake.
 	FallbackFile string
 }
 
@@ -986,6 +1135,9 @@ func (c *Config) Validate() error {
 	if err := c.validateBuiltinAuth(); err != nil {
 		return err
 	}
+	if err := c.validateExternalAuth(); err != nil {
+		return err
+	}
 	if err := c.validateExecutionMode(); err != nil {
 		return err
 	}
@@ -1016,7 +1168,13 @@ func (c *Config) Validate() error {
 	if err := c.validateEventStore(); err != nil {
 		return err
 	}
+	if err := c.validateDAGRuns(); err != nil {
+		return err
+	}
 	if err := c.validateWebhooks(); err != nil {
+		return err
+	}
+	if err := c.validateConversations(); err != nil {
 		return err
 	}
 	if err := ValidatePeerToken(c.Core.Peer.Token); err != nil {
@@ -1137,9 +1295,23 @@ func (c *Config) validateEventStore() error {
 	return nil
 }
 
+func (c *Config) validateDAGRuns() error {
+	if c.DAGRuns.RetentionDays < 0 {
+		return fmt.Errorf("dag_runs.retention_days must be >= 0")
+	}
+	return nil
+}
+
 func (c *Config) validateWebhooks() error {
 	if c.Webhooks.MaxPayloadSize <= 0 {
 		return fmt.Errorf("webhooks.max_payload_size must be > 0")
+	}
+	return nil
+}
+
+func (c *Config) validateConversations() error {
+	if c.Conversations.MaxSize <= 0 {
+		return fmt.Errorf("conversations.max_size must be > 0")
 	}
 	return nil
 }
@@ -1204,6 +1376,12 @@ func (c *Config) validateServer() error {
 
 	if c.Server.Terminal.MaxSessions <= 0 {
 		return fmt.Errorf("terminal.max_sessions must be > 0")
+	}
+	if c.Server.A2A.MaxWait < 0 {
+		return fmt.Errorf("a2a.max_wait must be >= 0")
+	}
+	if c.Server.A2A.Enabled && c.Server.PublicURL == "" {
+		return fmt.Errorf("a2a.enabled requires public_url")
 	}
 	if c.Server.SSE != (SSEConfig{}) {
 		if c.Server.SSE.MaxTopicsPerConnection <= 0 {
@@ -1313,7 +1491,12 @@ func (c *Config) validateBuiltinAuth() error {
 	if (ia.Username == "") != (ia.Password == "") {
 		return fmt.Errorf("auth.builtin.initial_admin requires both username and password to be set, or neither")
 	}
-	if err := validateOIDCMappings(c.Server.Auth.OIDC.RoleMapping, c.ProjectsEnabled); err != nil {
+	for i, account := range c.Server.Auth.Builtin.ServiceAccounts {
+		if account.APIKey == "" {
+			return fmt.Errorf("auth.builtin.service_accounts[%d].api_key_file is required", i)
+		}
+	}
+	if err := validateOIDCNamespaceMappings(c.Server.Auth.OIDC.RoleMapping); err != nil {
 		return err
 	}
 
@@ -1341,73 +1524,6 @@ func (c *Config) validateOIDCForBuiltin() error {
 	return nil
 }
 
-func validateOIDCWorkspaceMappings(mapping OIDCRoleMapping) error {
-	if mapping.DefaultWorkspaceAccess == "" && len(mapping.WorkspaceMappings) > 0 {
-		return fmt.Errorf(
-			"OIDC roleMapping.defaultWorkspaceAccess must be explicitly set to all or none when workspaceMappings is configured",
-		)
-	}
-
-	switch mapping.DefaultWorkspaceAccess {
-	case "", OIDCDefaultWorkspaceAccessAll, OIDCDefaultWorkspaceAccessNone:
-	default:
-		return fmt.Errorf(
-			"OIDC roleMapping.defaultWorkspaceAccess must be one of: all, none (got: %q)",
-			mapping.DefaultWorkspaceAccess,
-		)
-	}
-
-	groups := make([]string, 0, len(mapping.WorkspaceMappings))
-	for group := range mapping.WorkspaceMappings {
-		groups = append(groups, group)
-	}
-	slices.Sort(groups)
-
-	for _, group := range groups {
-		if strings.TrimSpace(group) == "" {
-			return fmt.Errorf("OIDC roleMapping.workspaceMappings contains a blank group name")
-		}
-
-		grants := mapping.WorkspaceMappings[group]
-		if len(grants) == 0 {
-			return fmt.Errorf("OIDC roleMapping.workspaceMappings[%q] must contain at least one grant", group)
-		}
-
-		seenWorkspaces := make(map[string]struct{}, len(grants))
-		for i, grant := range grants {
-			if err := workspace.ValidateName(grant.Workspace); err != nil {
-				return fmt.Errorf(
-					"OIDC roleMapping.workspaceMappings[%q][%d].workspace %q is invalid: %w",
-					group, i, grant.Workspace, err,
-				)
-			}
-			if _, exists := seenWorkspaces[grant.Workspace]; exists {
-				return fmt.Errorf(
-					"OIDC roleMapping.workspaceMappings[%q] contains duplicate workspace %q",
-					group, grant.Workspace,
-				)
-			}
-			seenWorkspaces[grant.Workspace] = struct{}{}
-
-			role, err := auth.ParseRole(grant.Role)
-			if err != nil {
-				return fmt.Errorf(
-					"OIDC roleMapping.workspaceMappings[%q][%d].role: %w",
-					group, i, err,
-				)
-			}
-			if role == auth.RoleAdmin {
-				return fmt.Errorf(
-					"OIDC roleMapping.workspaceMappings[%q][%d].role must not be admin",
-					group, i,
-				)
-			}
-		}
-	}
-
-	return nil
-}
-
 func (c *Config) validateTrustedProxyAuth() error {
 	trustedProxy := c.Server.Auth.Proxy
 	if err := validateTrustedProxySource(trustedProxy.Source); err != nil {
@@ -1429,7 +1545,7 @@ func (c *Config) validateTrustedProxyAuth() error {
 		return err
 	}
 	hasMappings := len(trustedProxy.RoleMapping.GroupMappings) > 0 || len(trustedProxy.RoleMapping.WorkspaceMappings) > 0 ||
-		len(trustedProxy.RoleMapping.ProjectMappings) > 0
+		len(trustedProxy.RoleMapping.NamespaceMappings) > 0
 	if trustedProxy.RoleMapping.RequireMapping && !hasMappings {
 		return fmt.Errorf("auth.proxy.role_mapping.require_mapping requires at least one group_mappings or workspace_mappings entry")
 	}
@@ -1452,8 +1568,57 @@ func (c *Config) validateTrustedProxyAuth() error {
 	if err := validateTrustedProxyRoleMapping(trustedProxy.RoleMapping); err != nil {
 		return err
 	}
-	if c.ProjectsEnabled {
-		return validateTrustedProxyProjectMappings(trustedProxy.RoleMapping)
+	return validateTrustedProxyNamespaceMappings(trustedProxy.RoleMapping)
+}
+
+func (c *Config) validateExternalAuth() error {
+	external := c.Server.Auth.External
+	if !external.Enabled {
+		return nil
+	}
+	if c.Server.Auth.Mode != AuthModeNone {
+		return fmt.Errorf("auth.external.enabled requires auth.mode to be none (got %q); the external hook does not combine with basic or builtin authentication", c.Server.Auth.Mode)
+	}
+	if err := validateTrustedProxyHeaderName("auth.external.token.header", external.Token.Header); err != nil {
+		return err
+	}
+	if external.Token.Issuer == "" {
+		return fmt.Errorf("auth.external.token.issuer is required")
+	}
+	if external.Token.Audience == "" {
+		return fmt.Errorf("auth.external.token.audience is required")
+	}
+	if external.Token.MaxAge <= 0 {
+		return fmt.Errorf("auth.external.token.max_age must be a positive duration")
+	}
+	if external.Token.PublicKeysFile == "" {
+		return fmt.Errorf("auth.external.token.public_keys_file is required")
+	}
+	if err := validateExternalAuthZENBaseURL(external.AuthZEN.BaseURL); err != nil {
+		return err
+	}
+	if external.AuthZEN.Timeout <= 0 {
+		return fmt.Errorf("auth.external.authzen.timeout must be a positive duration")
+	}
+	if external.AuthZEN.CacheTTL < 0 {
+		return fmt.Errorf("auth.external.authzen.cache_ttl must not be negative")
+	}
+	return nil
+}
+
+func validateExternalAuthZENBaseURL(raw string) error {
+	if raw == "" {
+		return fmt.Errorf("auth.external.authzen.base_url is required")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("auth.external.authzen.base_url is not a valid URL: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("auth.external.authzen.base_url must use http or https (got %q)", raw)
+	}
+	if u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("auth.external.authzen.base_url must be an absolute URL without credentials, query or fragment (got %q)", raw)
 	}
 	return nil
 }
@@ -1698,6 +1863,9 @@ func (c *Config) validateTunnel() error {
 	if c.Tunnel.Tailscale.Funnel && c.Server.Auth.Mode == AuthModeNone {
 		return fmt.Errorf("tunnel with public access requires authentication; set server.auth.mode=builtin or disable tailscale funnel for private access")
 	}
+	if err := validateIPAccessEntries("tunnel.allowed_ips", c.Tunnel.AllowedIPs); err != nil {
+		return err
+	}
 	return c.validateTunnelRateLimiting()
 }
 
@@ -1706,6 +1874,9 @@ func (c *Config) validateTunnelRateLimiting() error {
 	rl := c.Tunnel.RateLimiting
 	if !rl.Enabled {
 		return nil
+	}
+	if c.Server.Auth.Mode != AuthModeBuiltin {
+		return fmt.Errorf("tunnel.rate_limiting.enabled requires auth.mode to be builtin (got %q); it limits failed sign-ins at the built-in login, which no other mode has", c.Server.Auth.Mode)
 	}
 	if rl.LoginAttempts <= 0 {
 		return fmt.Errorf("tunnel rate limiting login_attempts must be positive")

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store_test
@@ -14,10 +14,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
 )
 
 func newDAGStateStore(t *testing.T) dagrun.StateStore {
@@ -26,7 +26,7 @@ func newDAGStateStore(t *testing.T) dagrun.StateStore {
 }
 
 func stateRef(key string) dagrun.StateRef {
-	return dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: "daily-agent", Key: key}
+	return dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: "daily-agent", Key: key}
 }
 
 func rawJSON(t *testing.T, value string) json.RawMessage {
@@ -111,7 +111,7 @@ func TestDAGStateStoreDeleteAndList(t *testing.T) {
 
 	list, err := s.List(ctx, dagrun.StateListOptions{
 		Scope:     dagrun.StateScopeDAG,
-		Namespace: "daily-agent",
+		Store:     "daily-agent",
 		KeyPrefix: "cursors/",
 	})
 	require.NoError(t, err)
@@ -135,7 +135,7 @@ func TestDAGStateStoreValidation(t *testing.T) {
 	ctx := context.Background()
 	s := newDAGStateStore(t)
 
-	_, err := s.Put(ctx, dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: "daily-agent", Key: "../bad"}, rawJSON(t, `1`), dagrun.StatePutOptions{})
+	_, err := s.Put(ctx, dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: "daily-agent", Key: "../bad"}, rawJSON(t, `1`), dagrun.StatePutOptions{})
 	require.ErrorIs(t, err, dagrun.ErrInvalidStateRef)
 
 	_, err = s.Put(ctx, stateRef("bad-json"), json.RawMessage(`{`), dagrun.StatePutOptions{})

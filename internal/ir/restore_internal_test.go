@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -22,6 +22,9 @@ var restoredFields = map[string]bool{
 	"Env":                true,
 	"Params":             true,
 	"ParamsJSON":         true,
+	"GivenParams":        true,
+	"EvaluatedParams":    true,
+	"AcceptedParams":     true,
 	"SMTP":               true,
 	"MailAccounts":       true,
 	"SSH":                true,

@@ -102,14 +102,16 @@ export function LicenseBanner() {
       role={urgent ? 'alert' : 'status'}
       className="border-b border-warning/30 bg-warning/10 px-4 py-1.5 flex items-center justify-between gap-2 text-sm text-warning"
     >
-      <I18nTemplate
-        text="Your Dagu {license} {expiry}. Please {action}."
-        values={{
-          license: ts(trial ? 'trial' : 'license'),
-          expiry,
-          action: action(trial ? 'upgrade' : 'renew'),
-        }}
-      />
+      <span>
+        <I18nTemplate
+          text="Your Dagu {license} {expiry}. Please {action}."
+          values={{
+            license: ts(trial ? 'trial' : 'license'),
+            expiry,
+            action: action(trial ? 'upgrade' : 'renew'),
+          }}
+        />
+      </span>
       <button
         type="button"
         onClick={() => {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package chatbridge
@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 const (
@@ -840,13 +840,20 @@ func waitingNotificationDetail(status *ir.DAGRunStatus) string {
 	if status == nil {
 		return ""
 	}
+	var onHold string
 	for _, node := range status.Nodes {
-		if node == nil || node.Status != ir.NodeWaiting {
+		if node == nil || node.Step.Name == "" {
 			continue
 		}
-		if node.Step.Name != "" {
+		if node.Status == ir.NodeWaiting {
 			return fmt.Sprintf("Waiting at step %s.", node.Step.Name)
 		}
+		if node.Status == ir.NodeOnHold && onHold == "" {
+			onHold = node.Step.Name
+		}
+	}
+	if onHold != "" {
+		return fmt.Sprintf("Step %s is on hold.", onHold)
 	}
 	if status.OnWait != nil && status.OnWait.Step.Name != "" {
 		return fmt.Sprintf("Waiting at step %s.", status.OnWait.Step.Name)

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -6,6 +6,7 @@ import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { WithNamespacesOn } from '@/test/namespaces';
 import IncidentsTab from '../IncidentsTab';
 
 const state = vi.hoisted(() => ({
@@ -55,11 +56,7 @@ vi.mock('@/hooks/api', () => ({
 function renderTab(onDirtyChange = vi.fn()) {
   render(
     <MemoryRouter>
-      <IncidentsTab
-        fileName="example"
-        workspaceName="ops"
-        onDirtyChange={onDirtyChange}
-      />
+      <IncidentsTab fileName="example" onDirtyChange={onDirtyChange} />
     </MemoryRouter>
   );
   return onDirtyChange;
@@ -100,7 +97,7 @@ describe('IncidentsTab', () => {
   it('stacks the header by container width, not by window width', () => {
     const { container } = render(
       <MemoryRouter>
-        <IncidentsTab fileName="example" workspaceName="ops" />
+        <IncidentsTab fileName="example" />
       </MemoryRouter>
     );
 
@@ -112,13 +109,27 @@ describe('IncidentsTab', () => {
     expect(row.children[1]).toHaveClass('flex-wrap', 'min-w-0');
   });
 
-  it('inherits the workspace routing until an override is configured', async () => {
+  it('names the namespace whose routing it inherits', () => {
+    render(
+      <MemoryRouter>
+        <WithNamespacesOn>
+          <IncidentsTab fileName="example" />
+        </WithNamespacesOn>
+      </MemoryRouter>
+    );
+
+    expect(
+      screen.getByText(/uses Payments namespace routing unless you set/)
+    ).toBeVisible();
+  });
+
+  it('inherits the namespace routing until an override is configured', async () => {
     const user = userEvent.setup();
     const onDirtyChange = renderTab();
 
     expect(screen.getByText('Workflow incidents')).toBeVisible();
     expect(
-      screen.getByText(/uses workspace ops routing unless you set/)
+      screen.getByText(/uses default namespace routing unless you set/)
     ).toBeVisible();
     expect(screen.getByText('Parent routing is active.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeVisible();

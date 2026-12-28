@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -18,20 +18,21 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
-	"github.com/dagucloud/dagu/v2/internal/pagination"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/proc"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/proc"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	queuedomain "github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -86,12 +87,15 @@ func newQueueFixture(t *testing.T) *queueFixture {
 
 	return &queueFixture{
 		t: t, ctx: ctx, logBuffer: logBuffer,
-		distributedDir:   distributedDir,
-		dagRunRepository: testutil.NewFileDAGRunRepository(filepath.Join(tmpDir, "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true}),
-		leaseStore:       store.NewDAGRunLeaseStore(leaseCollection),
-		dispatchStore:    store.NewDispatchTaskStore(file.NewCollection(distributedDir)),
-		queueStore:       store.NewQueueStore(file.NewCollection(filepath.Join(tmpDir, "queue"))),
-		procRepository:   newSchedulerTestProcRepository(filepath.Join(tmpDir, "proc"), nil),
+		distributedDir: distributedDir,
+		dagRunRepository: testutil.NewFileDAGRunRepository(filepath.Join(tmpDir, "dag-runs"), persis.DAGRunRepositoryOptions{
+			LatestStatusToday: true,
+			ResumeWatches:     store.NewResumeWatchStore(file.NewCollection(filepath.Join(tmpDir, "resume-watches"))),
+		}),
+		leaseStore:     store.NewDAGRunLeaseStore(leaseCollection),
+		dispatchStore:  store.NewDispatchTaskStore(file.NewCollection(distributedDir)),
+		queueStore:     store.NewQueueStore(file.NewCollection(filepath.Join(tmpDir, "queue"))),
+		procRepository: newSchedulerTestProcRepository(filepath.Join(tmpDir, "proc"), nil),
 	}
 }
 
@@ -211,15 +215,15 @@ func (f *queueFixture) enqueueWithPriority(runID string, priority queuedomain.Qu
 	f.enqueueToQueue(f.dag.Name, runID, priority)
 }
 
-func (f *queueFixture) enqueueRunWithTrigger(runID string, triggerType ir.TriggerType) {
-	f.enqueueToQueueWithTrigger(f.dag.Name, runID, queuedomain.QueuePriorityHigh, triggerType)
+func (f *queueFixture) enqueueRunWithTrigger(runID string, triggerType ir.TriggerType, edits ...func(*ir.DAGRunStatus)) {
+	f.enqueueToQueueWithTrigger(f.dag.Name, runID, queuedomain.QueuePriorityHigh, triggerType, edits...)
 }
 
 func (f *queueFixture) enqueueToQueue(queueName, runID string, priority queuedomain.QueuePriority) {
 	f.enqueueToQueueWithTrigger(queueName, runID, priority, ir.TriggerTypeUnknown)
 }
 
-func (f *queueFixture) enqueueToQueueWithTrigger(queueName, runID string, priority queuedomain.QueuePriority, triggerType ir.TriggerType) {
+func (f *queueFixture) enqueueToQueueWithTrigger(queueName, runID string, priority queuedomain.QueuePriority, triggerType ir.TriggerType, edits ...func(*ir.DAGRunStatus)) {
 	run, err := f.dagRunRepository.CreateAttempt(f.ctx, f.dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(f.t, err)
 	require.NoError(f.t, run.Open(f.ctx))
@@ -227,6 +231,9 @@ func (f *queueFixture) enqueueToQueueWithTrigger(queueName, runID string, priori
 	st.Status, st.DAGRunID = ir.Queued, runID
 	st.AttemptID = run.ID()
 	st.TriggerType = triggerType
+	for _, edit := range edits {
+		edit(&st)
+	}
 	require.NoError(f.t, run.Write(f.ctx, st))
 	require.NoError(f.t, run.Close(f.ctx))
 	require.NoError(f.t, f.queueStore.Enqueue(f.ctx, queueName, priority, ir.NewDAGRunRef(f.dag.Name, runID)))
@@ -409,15 +416,99 @@ func TestQueueProcessor_RechecksDistributedCapacityAfterLeaseRelease(t *testing.
 
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 	require.Zero(t, dispatcher.callCount.Load())
-	select {
-	case <-f.processor.wakeUpCh:
-	default:
-		t.Fatal("parked distributed queue did not schedule a capacity recheck")
-	}
+	assert.Empty(t, f.processor.wakeUpCh, "a full queue should wait for a capacity change")
 
 	require.NoError(t, f.leaseStore.Delete(f.ctx, activeAttemptKey))
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 	assert.Equal(t, int32(1), dispatcher.callCount.Load())
+}
+
+func TestSchedulerWakesOnLeaseRelease(t *testing.T) {
+	t.Run("Leased", func(t *testing.T) { testLeaseRelease(t, false) })
+	t.Run("CachedPending", func(t *testing.T) { testLeaseRelease(t, true) })
+}
+
+func testLeaseRelease(t *testing.T, pending bool) {
+	t.Helper()
+	f := newQueueFixture(t).withDAG("distributed-wake", 1).enqueueRuns(1).
+		withProcessor(config.Queues{}, WithLeaseStaleThreshold(freshDistributedTestThreshold)).
+		simulateQueue(1, false)
+	dispatcher := &mockDispatcher{}
+	f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
+
+	// The coordinator uses a separate store over the same lease files.
+	fixture := newHASchedulerFixture(t)
+	fixture.cfg.Paths.DataDir = filepath.Dir(f.distributedDir)
+	fixture.queueStore = f.queueStore
+	coordinator := file.NewServerStores(fixture.cfg)
+	lease := dispatch.DAGRunLease{
+		AttemptKey: "active", QueueName: f.dag.Name, WorkerID: "worker-1",
+	}
+	if pending {
+		require.NoError(t, coordinator.DispatchTaskStore.Enqueue(f.ctx, &dispatch.DispatchTask{
+			AttemptKey: lease.AttemptKey, AttemptID: "a", QueueName: lease.QueueName,
+			DAGRunID: "running", Target: f.dag.Name, Operation: dispatch.DispatchOperationStart,
+		}))
+	} else {
+		require.NoError(t, coordinator.DAGRunLeaseStore.Upsert(f.ctx, lease))
+	}
+	sc := newHASchedulerForTest(t, fixture, TestHooks{})
+	sc.queueProcessor = f.processor
+	sc.leaseReleases = file.NewServerStores(fixture.cfg).LeaseReleases
+	done := startSchedulerForTest(t, sc, f.ctx)
+	defer func() {
+		sc.Stop(f.ctx)
+		waitSchedulerStopForTest(t, done, "scheduler")
+	}()
+
+	// The first pass counts either a pending task or its lease against the only slot.
+	q := f.getQueue(f.dag.Name)
+	require.Eventually(t, func() bool {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		capacity := q.scanGeneration.capacity
+		return q.parked && capacity.distributedAliveCount+capacity.outstandingDispatchCount == 1
+	}, 5*time.Second, 10*time.Millisecond)
+	require.Zero(t, dispatcher.callCount.Load())
+	if pending {
+		// The coordinator can claim and finish the task between scheduler passes.
+		claim, err := coordinator.DispatchTaskStore.ClaimNext(f.ctx, dispatch.DispatchTaskClaim{
+			WorkerID: lease.WorkerID, PollerID: "poller-1",
+		})
+		require.NoError(t, err)
+		require.NotNil(t, claim)
+		require.NoError(t, coordinator.DAGRunLeaseStore.Upsert(f.ctx, lease))
+		require.NoError(t, coordinator.DispatchTaskStore.DeleteClaim(f.ctx, claim.ClaimToken))
+	}
+	require.NoError(t, coordinator.DAGRunLeaseStore.Delete(f.ctx, lease.AttemptKey))
+	require.Eventually(t, func() bool {
+		return dispatcher.callCount.Load() == 1
+	}, leaseReleaseMinInterval+time.Second, 10*time.Millisecond, "the next run waited for the periodic pass")
+}
+
+func TestLeaseReleaseWakesBusyNamespaces(t *testing.T) {
+	t.Parallel()
+	processor := func(busy bool) *QueueProcessor {
+		p := &QueueProcessor{leaseReleaseCh: make(chan struct{}, 1)}
+		p.hasQueuedWork.Store(busy)
+		return p
+	}
+	busy, idle := processor(true), processor(false)
+	s := &Scheduler{
+		queueProcessor: processor(true),
+		serverQueues:   &serverQueues{processor: processor(true)},
+		units:          &namespaceUnits{},
+	}
+	s.units.view.Store(&map[string]*unit{
+		"busy": {scheduler: &Scheduler{queueProcessor: busy}},
+		"idle": {scheduler: &Scheduler{queueProcessor: idle}},
+	})
+	s.leaseReleased()
+	s.leaseReleased()
+	assert.Len(t, s.queueProcessor.leaseReleaseCh, 1)
+	assert.Len(t, s.serverQueues.processor.leaseReleaseCh, 1)
+	assert.Len(t, busy.leaseReleaseCh, 1)
+	assert.Empty(t, idle.leaseReleaseCh)
 }
 
 // A dispatch failure that changes no queue state parks the queue until the
@@ -437,6 +528,7 @@ func TestQueueProcessor_DefersUnchangedDistributedDispatchFailure(t *testing.T) 
 			f.enqueueRuns(1)
 
 			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+			assert.Empty(t, f.processor.wakeUpCh, "a deferred dispatch should wait for a change or the fallback")
 			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 
 			assert.Equal(t, int32(1), dispatcher.callCount.Load())
@@ -472,6 +564,7 @@ func TestQueueProcessor_RedispatchesAfterAdmissionExpires(t *testing.T) {
 	f.enqueueRuns(1)
 
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+	require.NotEmpty(t, f.processor.wakeUpCh, "a lost admission must schedule another pass")
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 
 	assert.Equal(t, int32(2), dispatcher.callCount.Load())
@@ -506,6 +599,27 @@ func TestQueueProcessor_DistributedDispatchFailsRunOnDefinitionError(t *testing.
 	items, err := f.queueStore.List(f.ctx, f.dag.Name)
 	require.NoError(t, err)
 	assert.Empty(t, items)
+}
+
+// While the service admits no run, a pass hands out no queued run and leaves
+// it queued.
+func TestQueueProcessor_ProcessQueueItems_HoldsRunsWhileAdmissionClosed(t *testing.T) {
+	f := newQueueFixture(t).withDAG("admission-closed-dag", 1).
+		withProcessor(config.Queues{}).
+		simulateQueue(1, false)
+	dispatcher := &mockDispatcher{}
+	f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
+	f.enqueueRuns(1)
+	gate := new(intake.Gate)
+	gate.Close("Dagu is stopping and admits no new runs")
+	f.processor.admission = gate
+
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+
+	assert.Zero(t, dispatcher.callCount.Load())
+	items, err := f.queueStore.List(f.ctx, f.dag.Name)
+	require.NoError(t, err)
+	assert.Len(t, items, 1)
 }
 
 func TestQueueProcessor_ProcessQueueItems_FailsClosedOnLeaseCountError(t *testing.T) {
@@ -595,6 +709,46 @@ func TestQueueProcessor_CountsOutstandingDispatchReservationsAgainstQueueConcurr
 	assert.Contains(t, f.logs(), "Max concurrency reached")
 }
 
+// Under durable admission, a dispatched run whose task waits for a busy
+// worker holds its queue slot: a local run of the same queue, limited to one
+// run, must not start beside it.
+func TestQueueProcessor_AdmittedDispatchHoldsSlotFromLocalRun(t *testing.T) {
+	f := newQueueFixture(t).withDAG("admitted-dispatch-dag", 1)
+	activeStore := store.NewActiveDistributedRunStore(file.NewCollection(filepath.Join(f.distributedDir, "active-runs")))
+	admissionStore := store.NewDispatchTaskStore(
+		file.NewCollection(f.distributedDir),
+		store.WithDispatchAdmissionLiveness(f.leaseStore, activeStore),
+	)
+	f.withProcessor(config.Queues{}, WithLeaseStaleThreshold(freshDistributedTestThreshold),
+		WithDispatchAdmissionStore(admissionStore)).simulateQueue(1, false)
+
+	reservation, err := admissionStore.ReserveAdmission(f.ctx, dispatch.DispatchAdmissionRequest{
+		QueueName:      f.dag.Name,
+		MaxConcurrency: 1,
+		AttemptKey:     "remote-attempt-key",
+		AttemptID:      "remote-attempt",
+		DAGRun:         ir.NewDAGRunRef(f.dag.Name, "run-remote"),
+		StaleThreshold: time.Minute,
+	})
+	require.NoError(t, err)
+	require.True(t, reservation.Reserved)
+	require.NoError(t, admissionStore.BindAdmission(f.ctx, dispatch.DispatchAdmissionBindRequest{
+		ReservationToken: reservation.ReservationToken,
+		Task: &dispatch.DispatchTask{
+			Operation: dispatch.DispatchOperationStart, DAGRunID: "run-remote", Target: f.dag.Name,
+			QueueName: f.dag.Name, AttemptID: "remote-attempt", AttemptKey: "remote-attempt-key",
+		},
+	}))
+	f.enqueueRuns(1)
+
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+
+	items, err := f.queueStore.List(f.ctx, f.dag.Name)
+	require.NoError(t, err)
+	require.Len(t, items, 1, "the local run started beside the admitted dispatch")
+	assert.Contains(t, f.logs(), "Max concurrency reached")
+}
+
 func TestQueueProcessor_SelectRunnableQueueItemsSkipsOutstandingReservations(t *testing.T) {
 	f := newQueueFixture(t).withDAG("distributed-select-dag", 2).
 		withProcessor(config.Queues{}, WithLeaseStaleThreshold(freshDistributedTestThreshold)).
@@ -662,7 +816,7 @@ func TestQueueDispatcher_DistributedDispatchHandsOffWithAdmissionToken(t *testin
 	dispatched := queueDispatcher.dispatchQueuedItem(f.ctx, items[0], f.dag.Name, queueDispatchBatch{
 		maxConcurrency:        1,
 		nonAdmissionOccupancy: 0,
-	}, func() {}, func() {})
+	}, &queue{}, nil)
 	require.True(t, dispatched)
 	assert.NotEmpty(t, dispatcher.LastRequest().AdmissionReservationToken)
 	procRepository.AssertExpectations(t)
@@ -763,19 +917,11 @@ func TestQueueProcessorParksCompletedBlockedScanUntilGenerationChanges(t *testin
 
 	processor.ProcessQueueItems(t.Context(), "main")
 	assert.Equal(t, int32(4), queueStore.scanCalls.Load())
-	select {
-	case <-processor.wakeUpCh:
-	default:
-		t.Fatal("completed blocked scan did not schedule a state recheck")
-	}
+	assert.Empty(t, processor.wakeUpCh, "the last page should park the scan")
 
 	processor.ProcessQueueItems(t.Context(), "main")
 	assert.Equal(t, int32(4), queueStore.scanCalls.Load(), "unchanged parked queue should not be scanned again")
-	select {
-	case <-processor.wakeUpCh:
-	default:
-		t.Fatal("unchanged parked queue did not schedule another state recheck")
-	}
+	assert.Empty(t, processor.wakeUpCh)
 
 	procRepository.setAlive(2)
 	processor.ProcessQueueItems(t.Context(), "main")
@@ -794,23 +940,107 @@ func TestQueueProcessorParksQueueStateErrorsUntilGenerationChanges(t *testing.T)
 
 	processor.ProcessQueueItems(t.Context(), "main")
 	assert.Equal(t, int32(1), queueStore.scanCalls.Load())
-	select {
-	case <-processor.wakeUpCh:
-	default:
-		t.Fatal("queue state error did not schedule a state recheck")
-	}
+	assert.Empty(t, processor.wakeUpCh, "a queue state error should park the scan")
 
 	processor.ProcessQueueItems(t.Context(), "main")
 	assert.Equal(t, int32(1), queueStore.scanCalls.Load(), "unchanged queue state error should stay parked")
-	select {
-	case <-processor.wakeUpCh:
-	default:
-		t.Fatal("unchanged queue state error did not schedule another state recheck")
-	}
+	assert.Empty(t, processor.wakeUpCh)
 
 	procRepository.setState(1, nil)
 	processor.ProcessQueueItems(t.Context(), "main")
 	assert.Equal(t, int32(2), queueStore.scanCalls.Load(), "queue state recovery should restart the scan")
+}
+
+// A full queue passes on an enqueue, on the fallback, or once a run whose
+// end no event reports frees its slot, and lists no queue in between.
+func TestQueueProcessorWaitsWhileParked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		items := &pagedQueueScanStore{itemCount: 1}
+		queues := &countingQueueListStore{QueueStore: items, names: []string{"main"}}
+		procs := &queueScanProcRepository{alive: 1}
+		processor := NewQueueProcessor(queues, nil, procs, nil, config.Queues{})
+		notify := make(chan struct{})
+		processor.Start(t.Context(), notify)
+		defer processor.Stop()
+		synctest.Wait()
+		require.Equal(t, int32(1), items.scanCalls.Load())
+
+		time.Sleep(queueProcessFallbackInterval - time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(1), queues.lists.Load(), "a full queue should not list queues between events")
+
+		// The watcher missed a change. The fallback must still find it.
+		items.revision.Add(1)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(2), items.scanCalls.Load())
+
+		items.revision.Add(1)
+		notify <- struct{}{}
+		time.Sleep(queueProcessMinInterval)
+		synctest.Wait()
+		require.Equal(t, int32(3), items.scanCalls.Load(), "an enqueue wakes the parked queue")
+
+		// The run holding the slot was started by another process.
+		procs.setAlive(0)
+		time.Sleep(queueProcessMinInterval)
+		synctest.Wait()
+		require.Equal(t, int32(4), items.scanCalls.Load(), "a freed slot wakes the parked queue")
+	})
+}
+
+// A scan left for a retry passes at its deadline, though a wake that
+// changed nothing passed the queue before it.
+func TestQueueProcessorRetriesParkedScanOnTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		items := &pagedQueueScanStore{itemCount: 1, itemErr: errors.New("unreadable item")}
+		queues := &countingQueueListStore{QueueStore: items, names: []string{"main"}}
+		processor := NewQueueProcessor(queues, nil, &queueScanProcRepository{}, nil, config.Queues{})
+		notify := make(chan struct{})
+		processor.Start(t.Context(), notify)
+		defer processor.Stop()
+		synctest.Wait()
+		require.Equal(t, int32(1), items.scanCalls.Load())
+
+		time.Sleep(queueProcessFallbackInterval / 2)
+		notify <- struct{}{}
+		synctest.Wait()
+		require.Equal(t, int32(2), queues.lists.Load())
+		require.Equal(t, int32(1), items.scanCalls.Load(), "the retry is not due yet")
+
+		time.Sleep(queueProcessFallbackInterval / 2)
+		synctest.Wait()
+		require.Equal(t, int32(2), items.scanCalls.Load(), "the retry passes at its deadline")
+	})
+}
+
+func TestQueueProcessorWaitsForWorkerChange(t *testing.T) {
+	f := newQueueFixture(t).withDAG("waiting", 1).enqueueRuns(1)
+	workers := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(f.distributedDir, "workers")))
+	dispatcher := &mockDispatcher{}
+	synctest.Test(t, func(t *testing.T) {
+		f.withProcessor(config.Queues{}, WithWorkerHeartbeatStore(workers))
+		f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
+		queues := &countingQueueListStore{QueueStore: f.queueStore, names: []string{f.dag.Name}}
+		f.processor.queueStore = queues
+		f.processor.Start(t.Context(), nil)
+		defer f.processor.Stop()
+		synctest.Wait()
+
+		time.Sleep(queueProcessFallbackInterval - time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(1), queues.lists.Load(), "waiting for a worker should not rescan queues")
+		require.Zero(t, dispatcher.callCount.Load())
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(2), queues.lists.Load(), "worker checks should not postpone the fallback")
+
+		require.NoError(t, workers.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{WorkerID: "late"}))
+		time.Sleep(queueProcessMinInterval)
+		synctest.Wait()
+		require.Equal(t, int32(1), dispatcher.callCount.Load(), "a new worker should unblock the run")
+	})
 }
 
 // A run's end wakes a pass at once, whether the loop is idle or holding a
@@ -838,6 +1068,34 @@ func TestQueueProcessorPassesAtOnceWhenRunEnds(t *testing.T) {
 	})
 }
 
+// A lease release wakes a pass sooner than another wake does, yet a burst
+// of releases shares one pass a fixed interval after the last.
+func TestQueueProcessorSpacesLeaseReleasePasses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		queueStore := &countingQueueListStore{}
+		processor := NewQueueProcessor(queueStore, nil, nil, nil, config.Queues{})
+		processor.Start(t.Context(), nil)
+		defer processor.Stop()
+		synctest.Wait()
+		require.Equal(t, int32(1), queueStore.lists.Load(), "the first pass runs at start")
+
+		processor.leaseReleased()
+		synctest.Wait()
+		require.Equal(t, int32(1), queueStore.lists.Load(), "a release just after a pass waits")
+		time.Sleep(leaseReleaseMinInterval)
+		synctest.Wait()
+		require.Equal(t, int32(2), queueStore.lists.Load(), "the release passes after its interval")
+
+		processor.wakeUp()
+		synctest.Wait()
+		processor.leaseReleased()
+		processor.leaseReleased()
+		time.Sleep(leaseReleaseMinInterval)
+		synctest.Wait()
+		require.Equal(t, int32(3), queueStore.lists.Load(), "releases shorten a held wake and share its pass")
+	})
+}
+
 // The end of a run the processor launched wakes a pass at once.
 func TestQueueProcessorWakesAtOnceOnLaunchedRunEnd(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -860,15 +1118,16 @@ func TestQueueProcessorWakesAtOnceOnLaunchedRunEnd(t *testing.T) {
 	}
 }
 
-// countingQueueListStore has no queues and counts the passes that list them.
+// countingQueueListStore counts the passes that list queues.
 type countingQueueListStore struct {
 	queuedomain.QueueStore
+	names []string
 	lists atomic.Int32
 }
 
 func (s *countingQueueListStore) QueueList(context.Context) ([]string, error) {
 	s.lists.Add(1)
-	return nil, nil
+	return s.names, nil
 }
 
 func TestWorkerEligibilityGenerationTracksRoutingChanges(t *testing.T) {
@@ -893,6 +1152,16 @@ func TestWorkerEligibilityGenerationTracksRoutingChanges(t *testing.T) {
 	changedLabels.Labels = map[string]string{"region": "west", "type": "gpu"}
 	labelsGeneration := (&workerHeartbeatSnapshot{records: []dispatch.WorkerHeartbeatRecord{changedLabels}, observedAt: now}).generation(true, time.Minute)
 	assert.NotEqual(t, base, labelsGeneration)
+
+	upgraded := record
+	upgraded.ConnectionConsumers = []string{"hold"}
+	upgradedGeneration := (&workerHeartbeatSnapshot{records: []dispatch.WorkerHeartbeatRecord{upgraded}, observedAt: now}).generation(true, time.Minute)
+	assert.NotEqual(t, base, upgradedGeneration)
+
+	everyNamespace := record
+	everyNamespace.Namespaces = true
+	namespacesGeneration := (&workerHeartbeatSnapshot{records: []dispatch.WorkerHeartbeatRecord{everyNamespace}, observedAt: now}).generation(true, time.Minute)
+	assert.NotEqual(t, base, namespacesGeneration)
 
 	joinedGeneration := (&workerHeartbeatSnapshot{
 		records:    []dispatch.WorkerHeartbeatRecord{record, {WorkerID: "worker-2", LastHeartbeatAt: now.UnixMilli()}},
@@ -1084,6 +1353,8 @@ type pagedQueueScanStore struct {
 	revision  atomic.Int64
 	scanCalls atomic.Int32
 	itemCount int
+	// itemErr, when set, is the error each item's data reads with.
+	itemErr error
 }
 
 func (s *pagedQueueScanStore) Revision(context.Context, string) (int64, error) {
@@ -1108,7 +1379,8 @@ func (s *pagedQueueScanStore) ListCursor(
 	end := min(start+limit, s.itemCount)
 	items := make([]queuedomain.QueuedItemData, 0, end-start)
 	for i := start; i < end; i++ {
-		items = append(items, testQueuedItem{id: fmt.Sprintf("item-%03d", i)})
+		id := fmt.Sprintf("item-%03d", i)
+		items = append(items, testQueuedItem{id: id, ref: &ir.DAGRunRef{Name: "dag", ID: id}, err: s.itemErr})
 	}
 	hasMore := end < s.itemCount
 	nextCursor := ""
@@ -1134,8 +1406,10 @@ func (s *queueScanProcRepository) CountAlive(context.Context, string) (int, erro
 	return s.alive, s.err
 }
 
+// IsRunAlive fails, so a dispatch stops before it reads the run repository,
+// which the processors of these scan tests do not have.
 func (s *queueScanProcRepository) IsRunAlive(context.Context, string, ir.DAGRunRef) (bool, error) {
-	return false, nil
+	return false, errors.New("run liveness is outside these scan tests")
 }
 
 func (s *queueScanProcRepository) setAlive(alive int) {
@@ -1213,6 +1487,72 @@ func TestQueueProcessor_SuspendedSchedulerManagedQueuedRunsAreAbortedAndDequeued
 			assert.Equal(t, trigger, status.TriggerType)
 		})
 	}
+}
+
+// A queued run of a DAG disabled since it was queued is aborted and leaves its
+// queue, whatever queued it.
+func TestQueueProcessor_DisabledDAGQueuedRunsAreAborted(t *testing.T) {
+	t.Parallel()
+
+	for _, trigger := range []ir.TriggerType{ir.TriggerTypeManual, ir.TriggerTypeScheduler, ir.TriggerTypeBackfill} {
+		t.Run(trigger.String(), func(t *testing.T) {
+			dagName := "disabled-" + trigger.String() + "-dag"
+			f := newQueueFixture(t).
+				withDAG(dagName, 1).
+				withProcessor(config.Queues{}, WithIsDisabled(func(_ context.Context, snapshot *ir.DAG) bool {
+					return snapshot.Name == dagName
+				})).
+				simulateQueue(1, false)
+
+			f.enqueueRunWithTrigger("run-1", trigger, func(st *ir.DAGRunStatus) {
+				if trigger == ir.TriggerTypeBackfill {
+					st.BackfillID = "bf123456"
+				}
+			})
+			f.processor.ProcessQueueItems(f.ctx, dagName)
+
+			items, err := f.queueStore.List(f.ctx, dagName)
+			require.NoError(t, err)
+			require.Empty(t, items)
+			attempt, err := f.dagRunRepository.FindAttempt(f.ctx, ir.NewDAGRunRef(dagName, "run-1"))
+			require.NoError(t, err)
+			status, err := attempt.ReadStatus(f.ctx)
+			require.NoError(t, err)
+			assert.Equal(t, ir.Aborted, status.Status)
+			assert.Equal(t, disabledQueueDropReason, status.Error)
+		})
+	}
+}
+
+// A run that waits for a person started before its DAG was disabled, so the
+// resume an approval queues for it still starts.
+func TestQueueProcessor_DisabledDAGResumeStarts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("launches a shell script as the executable")
+	}
+	dir := t.TempDir()
+	launched := filepath.Join(dir, "launched")
+	executable := filepath.Join(dir, "dagu")
+	require.NoError(t, os.WriteFile(executable, fmt.Appendf(nil, "#!/bin/sh\ntouch %q\nexit 1\n", launched), 0o700))
+	dagName := "disabled-resume-dag"
+	f := newQueueFixture(t).
+		withDAG(dagName, 1).
+		withProcessor(config.Queues{}, WithIsDisabled(func(context.Context, *ir.DAG) bool {
+			return true
+		})).
+		simulateQueue(1, false).
+		withExecutable(executable)
+	f.enqueueRunWithTrigger("run-1", ir.TriggerTypeRetry, func(st *ir.DAGRunStatus) {
+		st.Resume = true
+	})
+
+	f.processor.ProcessQueueItems(f.ctx, dagName)
+	select {
+	case <-f.processor.runEndCh:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the resume of a waiting run of a disabled DAG did not start")
+	}
+	assert.FileExists(t, launched)
 }
 
 func TestQueueProcessor_SuspendedCleanupPreservesNewRetry(t *testing.T) {
@@ -1351,7 +1691,7 @@ func TestQueueDispatcher_BackfillRetryOutlastsSuspensionAndWaitsOutPause(t *test
 				},
 			})
 
-			dispatched := queueDispatcher.dispatchQueuedItem(f.ctx, items[0], dagName, queueDispatchBatch{maxConcurrency: 1}, func() {}, func() {})
+			dispatched := queueDispatcher.dispatchQueuedItem(f.ctx, items[0], dagName, queueDispatchBatch{maxConcurrency: 1}, &queue{}, nil)
 
 			assert.Equal(t, tc.dispatched, dispatched)
 			assert.Equal(t, int32(map[bool]int{true: 1}[tc.dispatched]), dispatcher.callCount.Load())
@@ -1397,7 +1737,7 @@ func TestQueueProcessor_SuspendedManualQueuedRunStillDispatches(t *testing.T) {
 	dispatched := queueDispatcher.dispatchQueuedItem(f.ctx, items[0], dagName, queueDispatchBatch{
 		maxConcurrency:        1,
 		nonAdmissionOccupancy: 0,
-	}, func() {}, func() {})
+	}, &queue{}, nil)
 	require.True(t, dispatched)
 	assert.Equal(t, int32(1), dispatcher.callCount.Load())
 
@@ -1443,7 +1783,7 @@ func (m *mockDispatchTaskStore) ListBundleDigests(context.Context) ([]string, er
 	return nil, nil
 }
 
-func (m *mockDispatchTaskStore) CountOutstandingByQueue(ctx context.Context, queueName string, claimTimeout time.Duration) (int, error) {
+func (m *mockDispatchTaskStore) CountOutstandingByQueue(ctx context.Context, _ dispatch.NamespaceScope, queueName string, claimTimeout time.Duration) (int, error) {
 	if m.countOutstandingByQueueFunc != nil {
 		return m.countOutstandingByQueueFunc(ctx, queueName, claimTimeout)
 	}
@@ -1460,6 +1800,12 @@ func (m *mockDispatchTaskStore) HasOutstandingAttempt(ctx context.Context, attem
 func (m *mockDispatchTaskStore) HasOutstandingAttemptUncached(ctx context.Context, attemptKey string) (bool, error) {
 	return m.HasOutstandingAttempt(ctx, attemptKey, 0)
 }
+
+func (*mockDispatchTaskStore) NamespaceTask(context.Context, string) (*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
+func (*mockDispatchTaskStore) NotifyLeaseRelease() {}
 
 func (m *mockDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil

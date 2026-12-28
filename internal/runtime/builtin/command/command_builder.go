@@ -1,14 +1,12 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package command
 
 import (
-	"context"
 	"fmt"
-	"os/exec"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
 )
 
 // shellCommandBuilder holds the configuration for building shell commands.
@@ -23,9 +21,10 @@ type shellCommandBuilder struct {
 	UserSpecifiedShell bool // If true, don't auto-add -e flag
 }
 
-// Build constructs an exec.Cmd based on the shell type.
-// It delegates to the appropriate Shell implementation from the registry.
-func (b *shellCommandBuilder) Build(ctx context.Context) (*exec.Cmd, error) {
+// Build returns the program and the arguments of the command for the shell
+// type. It delegates to the appropriate Shell implementation from the
+// registry.
+func (b *shellCommandBuilder) Build() ([]string, error) {
 	if len(b.Shell) == 0 {
 		return nil, fmt.Errorf("shell command is required")
 	}
@@ -39,5 +38,5 @@ func (b *shellCommandBuilder) Build(ctx context.Context) (*exec.Cmd, error) {
 	}
 
 	shell := findShell(builder.Shell[0])
-	return shell.Build(ctx, &builder)
+	return shell.Build(&builder)
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package browser
@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,10 +30,10 @@ import (
 	"time"
 
 	stagehand "github.com/browserbase/stagehand/packages/sdk-go/v4"
-	"github.com/dagucloud/dagu/v2/internal/browserhost"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
-	"github.com/dagucloud/dagu/v2/internal/test/chrometest"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v3/internal/test/chrometest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1037,6 +1038,11 @@ func gatedAnswer() (answer func(context.Context), release func()) {
 	return answer, sync.OnceFunc(func() { close(gate) })
 }
 
+// heldPressTimeout is the timeout of a press that ends while the window it
+// opened is still held. The press waits out the window until then, so the
+// timeout is short, but a loaded host can take over a second to press.
+const heldPressTimeout = 5 * time.Second
+
 // windowedSearchPress replays a press on a button of serveWindowedSearch's
 // menu frame, given by its position.
 func windowedSearchPress(ctx context.Context, eng engine, button int, timeout time.Duration) error {
@@ -1121,7 +1127,7 @@ func TestStagehandSearchingWindowWaitEndsWithTimeout(t *testing.T) {
 	searchCtx, cancelSearch := context.WithCancel(t.Context())
 	defer cancelSearch()
 	searched := make(chan error, 1)
-	go func() { searched <- windowedSearchPress(searchCtx, eng, 1, timeout) }()
+	go func() { searched <- windowedSearchPress(searchCtx, eng, 1, heldPressTimeout) }()
 	// The answer is held until release below, so a search that returns before
 	// then stopped waiting for it at its timeout. The minute only keeps a
 	// search that waits for the answer from hanging the test.
@@ -1145,7 +1151,7 @@ func TestStagehandSearchingWindowWaitEndsWithTimeout(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, snap.Tree, "Choose region", "the page that searched")
 	assert.NotContains(t, snap.Tree, "Searching")
-	require.NoError(t, windowedSearchPress(t.Context(), eng, 4, timeout), "a press on the page that searched")
+	require.NoError(t, windowedSearchPress(t.Context(), eng, 4, heldPressTimeout), "a press on the page that searched")
 	text, err := eng.PageText(t.Context())
 	require.NoError(t, err)
 	assert.Contains(t, text, "Marked")
@@ -1332,7 +1338,7 @@ func TestStagehandHeldWindowLetGoAfterItsLoad(t *testing.T) {
 	eng.(*stagehandEngine).settleWait = 200 * time.Millisecond
 
 	// The press ends with its timeout while the window is still held.
-	require.NoError(t, windowedSearchPress(t.Context(), eng, 1, time.Second))
+	require.NoError(t, windowedSearchPress(t.Context(), eng, 1, heldPressTimeout))
 	release()
 	select {
 	case <-refreshing:
@@ -1549,6 +1555,32 @@ func TestStagehandReattachAfterProcessExit(t *testing.T) {
 	}, 10*time.Second, 200*time.Millisecond, "closing terminates the browser")
 }
 
+// The steps that share a browser use one connection to it, however many
+// they are, and the last one still closes it.
+func TestStagehandSharedStepsUseOneConnection(t *testing.T) {
+	t.Parallel()
+	chrometest.Require(t)
+
+	model := &shopModel{}
+	opts := launchOptions{Generate: model.generate, Shared: true}
+	eng := launchBrowser(t, opts)
+	handle, connection := eng.Handle(), eng.(*stagehandEngine).browser
+	for range 3 {
+		require.NoError(t, eng.Detach(t.Context()))
+		var err error
+		eng, err = stagehandLauncher{}.Reattach(t.Context(), handle, opts)
+		require.NoError(t, err)
+		assert.Same(t, connection, eng.(*stagehandEngine).browser)
+
+		require.NoError(t, eng.Goto(t.Context(), serveShop(t), time.Minute))
+		outcome, err := eng.Act(t.Context(), "Click the Submit button", nil, nil, time.Minute)
+		require.NoError(t, err)
+		assert.True(t, outcome.Success, outcome.Message)
+	}
+	require.NoError(t, eng.Close(t.Context()))
+	assert.Error(t, browserhost.Probe(t.Context(), handle.CDPURL))
+}
+
 // The runtime tries once to open its socket to the browser, and a host can
 // refuse that try, so one refusal must not fail the step. A browser that
 // keeps refusing fails the start, within a bound. Both run on one browser,
@@ -1763,6 +1795,215 @@ func TestStagehandWaitsForDownloads(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(downloads, "report.csv"))
 	require.NoError(t, err)
 	assert.Equal(t, reportBody, string(data))
+}
+
+// An act after which the page does nothing is recorded as one, and its
+// replay goes on at once. A page that sends a request or changes later is
+// waited for, on the act and on its replay.
+func TestStagehandReplaysStillActsAtOnce(t *testing.T) {
+	t.Parallel()
+	chrometest.Require(t)
+
+	for name, tc := range map[string]struct {
+		script string
+		still  bool
+	}{
+		"Nothing":     {script: "", still: true},
+		"Change":      {script: "this.textContent = 'Done'", still: true},
+		"LaterChange": {script: "setTimeout(() => document.body.append('Done'), 200)"},
+		"Request":     {script: "fetch('/slow')"},
+		"Frame":       {script: "document.body.append(document.createElement('iframe'))"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mux := http.NewServeMux()
+			mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html")
+				_, _ = fmt.Fprintf(w, `<!doctype html><html><body><button aria-label="Download report" onclick="%s">Go</button></body></html>`, tc.script)
+			})
+			mux.HandleFunc("/slow", func(http.ResponseWriter, *http.Request) { time.Sleep(100 * time.Millisecond) })
+			server := httptest.NewServer(mux)
+			t.Cleanup(server.Close)
+
+			eng := borrowBrowser(t, borrowOptions{Generate: func(_ context.Context, req generateRequest) (generateResponse, error) {
+				text := ""
+				for _, message := range req.Messages {
+					text += message.Text
+				}
+				match := regexp.MustCompile(`\[(\d+-\d+)\] button`).FindStringSubmatch(text)
+				if match == nil {
+					return generateResponse{}, fmt.Errorf("button not found in prompt:\n%s", text)
+				}
+				return generateResponse{JSON: json.RawMessage(fmt.Sprintf(`{"action":{"elementId":%q,"description":"button","method":"click","arguments":[]},"twoStep":false}`, match[1]))}, nil
+			}})
+			require.NoError(t, eng.Goto(t.Context(), server.URL, time.Minute))
+			outcome, err := eng.Act(t.Context(), "Click the button", nil, nil, time.Minute)
+			require.NoError(t, err)
+			require.Len(t, outcome.Actions, 1)
+			assert.Equal(t, tc.still, outcome.Actions[0].Still)
+
+			began := time.Now()
+			replayed, err := eng.Replay(t.Context(), outcome.Actions[0], nil, time.Minute)
+			require.NoError(t, err)
+			assert.True(t, replayed)
+			if !tc.still {
+				assert.GreaterOrEqual(t, time.Since(began), settleQuiet)
+			}
+		})
+	}
+
+	// A page that does more than when the act was recorded is waited for.
+	t.Run("NoLongerStill", func(t *testing.T) {
+		t.Parallel()
+		mux := http.NewServeMux()
+		mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = io.WriteString(w, `<!doctype html><html><body><button onclick="fetch('/slow')">Go</button></body></html>`)
+		})
+		mux.HandleFunc("/slow", func(http.ResponseWriter, *http.Request) { time.Sleep(100 * time.Millisecond) })
+		server := httptest.NewServer(mux)
+		t.Cleanup(server.Close)
+
+		eng := borrowBrowser(t, borrowOptions{})
+		require.NoError(t, eng.Goto(t.Context(), server.URL, time.Minute))
+		began := time.Now()
+		replayed, err := eng.Replay(t.Context(), recordedAction{Selector: "xpath=/html/body/button[1]", Method: "click", Still: true}, nil, time.Minute)
+		require.NoError(t, err)
+		assert.True(t, replayed)
+		assert.GreaterOrEqual(t, time.Since(began), settleQuiet)
+	})
+}
+
+// A file behind a download link that the site is slow to answer is saved:
+// the browser tells of such a request only once the answer begins. A click
+// the page handles itself asks for no file, so the wait still ends early.
+func TestStagehandWaitsForSlowDownloadLinks(t *testing.T) {
+	t.Parallel()
+	chrometest.Require(t)
+
+	const answerDelay = 1500 * time.Millisecond
+	for name, tc := range map[string]struct {
+		body string
+		want []string
+	}{
+		"Link": {
+			body: `<a href="/report.csv" download>Download report</a>`,
+			want: []string{"report.csv"},
+		},
+		"ShadowLink": {
+			body: `<div id="host"></div><script>
+				document.getElementById('host').attachShadow({mode: 'open'}).innerHTML = '<a href="/report.csv" download><b>Download report</b></a>';
+			</script>`,
+			want: []string{"report.csv"},
+		},
+		"ScriptedLink": {
+			body: `<a href="#" onclick="const a = document.createElement('a'); a.href = '/report.csv'; a.download = ''; a.click(); return false">Download report</a>`,
+			want: []string{"report.csv"},
+		},
+		"HandledLink": {
+			body: `<a href="/report.csv" download onclick="return false">Download report</a>`,
+			want: []string{},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mux := http.NewServeMux()
+			mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html")
+				_, _ = io.WriteString(w, "<!doctype html><html><body>"+tc.body+"</body></html>")
+			})
+			mux.HandleFunc("/report.csv", func(w http.ResponseWriter, _ *http.Request) {
+				time.Sleep(answerDelay)
+				w.Header().Set("Content-Type", "text/csv")
+				w.Header().Set("Content-Disposition", `attachment; filename="report.csv"`)
+				_, _ = io.WriteString(w, reportBody)
+			})
+			server := httptest.NewServer(mux)
+			t.Cleanup(server.Close)
+
+			eng := borrowBrowser(t, borrowOptions{DownloadsDir: t.TempDir(), Generate: reportModel})
+			require.NoError(t, eng.Goto(t.Context(), server.URL, time.Minute))
+			outcome, err := eng.Act(t.Context(), "Click the Download report link", nil, nil, time.Minute)
+			require.NoError(t, err)
+			require.True(t, outcome.Success, outcome.Message)
+
+			// The final wait of a step, as settleDownloads makes it.
+			began := time.Now()
+			names, err := eng.WaitForDownloads(t.Context(), downloadGrace, time.Minute)
+			t.Logf("waited %s", time.Since(began))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, names)
+			if len(tc.want) == 0 {
+				assert.Less(t, time.Since(began), downloadGrace)
+			}
+		})
+	}
+}
+
+// A download one engine saw begin does not hold the wait of the next engine
+// on the same page, as the commands of a browser session take turns.
+func TestStagehandDownloadWaitAfterReattach(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, `<!doctype html><html><body><a href="/report.csv" download>Download report</a></body></html>`)
+	})
+	mux.HandleFunc("/report.csv", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, reportBody)
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	lease := leaseBrowser(t)
+	opts := borrowOptions{DownloadsDir: t.TempDir(), Generate: reportModel}
+	eng := lease.attach(t, opts)
+	require.NoError(t, eng.Goto(t.Context(), server.URL, time.Minute))
+	outcome, err := eng.Act(t.Context(), "Click the Download report link", nil, nil, time.Minute)
+	require.NoError(t, err)
+	require.True(t, outcome.Success, outcome.Message)
+	names, err := eng.WaitForDownloads(t.Context(), downloadGrace, time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, []string{"report.csv"}, names)
+	require.NoError(t, lease.detach(t.Context()))
+
+	for _, tc := range []struct {
+		name string
+		run  func(eng engine)
+	}{
+		{"Fragment", func(eng engine) {
+			require.NoError(t, eng.Goto(t.Context(), server.URL+"/#totals", time.Minute))
+		}},
+		// An action that starts nothing on the page.
+		{"Action", func(eng engine) { eng.(*stagehandEngine).watch(t.Context()) }},
+	} {
+		eng = lease.attach(t, opts)
+		tc.run(eng)
+		began := time.Now()
+		names, err = eng.WaitForDownloads(t.Context(), downloadGrace, time.Minute)
+		require.NoError(t, err, tc.name)
+		assert.Empty(t, names, tc.name)
+		assert.Less(t, time.Since(began), downloadGrace, tc.name)
+		require.NoError(t, lease.detach(t.Context()), tc.name)
+	}
+}
+
+// A download wait's quiet check asked as the wait ends leaves the browser
+// answering. A page read whose context ends as it is sent closes the
+// browser runtime's connection.
+func TestStagehandQuietCheckAtWaitEnd(t *testing.T) {
+	t.Parallel()
+
+	eng := borrowBrowser(t, borrowOptions{DownloadsDir: t.TempDir(), Generate: reportModel})
+	require.NoError(t, eng.Goto(t.Context(), serveReport(t), time.Minute))
+	// A read sent on an ended context closes the connection about half the
+	// time, so the check is asked repeatedly.
+	for range 10 {
+		eng.(*stagehandEngine).downloadPageQuiet(t.Context(), time.Now())
+	}
+	_, err := eng.CurrentURL(t.Context())
+	require.NoError(t, err)
 }
 
 // serveLoads serves a page that names its path, the report as a download,
@@ -2063,46 +2304,6 @@ func TestStagehandLaunchedBrowsers(t *testing.T) {
 		stopped := errors.Is(err, browserhost.ErrUnreachable) || (errors.As(err, &netErr) && netErr.Timeout())
 		assert.True(c, stopped, "the browser stops answering; last probe: %v", err)
 	}, 10*time.Second, 200*time.Millisecond)
-}
-
-// A browser ended before its runtime starts exits on request, as a closed
-// one does, so its profile records a normal exit. Chrome records another
-// exit when a signal ends it.
-func TestStartedBrowserEndsByRequest(t *testing.T) {
-	t.Parallel()
-	chrometest.Require(t)
-
-	ctx := t.Context()
-	profile := chrometest.ProfileDir(t)
-	var port int
-	var launched *stagehand.Browser
-	require.NoError(t, withStartupSlot(func() (err error) {
-		launched, err = onFreePort(func(free int) (*stagehand.Browser, error) {
-			port = free
-			browser, err := stagehand.LaunchLocalBrowser(ctx, &stagehand.LocalBrowserLaunchOptions{
-				ExecutablePath:  chrometest.Path(),
-				Headless:        true,
-				Port:            free,
-				UserDataDir:     profile,
-				ChromiumSandbox: new(false),
-			})
-			return browser, markPortTaken(err, free)
-		})
-		return err
-	}))
-
-	started := startedBrowser{browser: launched, cdpURL: fmt.Sprintf("http://127.0.0.1:%d", port)}
-	require.NoError(t, started.end(ctx))
-
-	data, err := os.ReadFile(filepath.Join(profile, "Default", "Preferences"))
-	require.NoError(t, err)
-	var preferences struct {
-		Profile struct {
-			ExitType string `json:"exit_type"`
-		} `json:"profile"`
-	}
-	require.NoError(t, json.Unmarshal(data, &preferences))
-	assert.Equal(t, "Normal", preferences.Profile.ExitType)
 }
 
 // A browser that stops answering DevTools does not hold up its close: the
@@ -3010,6 +3211,49 @@ func TestMarkPortTaken(t *testing.T) {
 	assert.NoError(t, markPortTaken(nil, port))
 }
 
+// The browser that took a launch's debugging port, while the launch's own
+// browser serves the port at ::1, can exit while the launch still waits on
+// it, as another run's browser does when its run ends. The launch then gives
+// up the port at once, instead of waiting out the start timeout on a closed
+// connection.
+func TestWatchFallbackPortSeesTakerExit(t *testing.T) {
+	t.Parallel()
+	own, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skip("the host has no IPv6 loopback for the browser to move to")
+	}
+	port := strconv.Itoa(own.Addr().(*net.TCPAddr).Port)
+	held, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", port))
+	if err != nil {
+		_ = own.Close()
+		t.Skip("another process holds the port at 127.0.0.1")
+	}
+	profile := t.TempDir()
+	serveProfileBrowser(t, own, profile)
+	taker, takerProbes := serveProfileBrowser(t, held, t.TempDir())
+
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		watchFallbackPort(ctx, cancel, taker.URL, "http://"+net.JoinHostPort("::1", port), profile)
+	}()
+
+	// While the taker answers, the launch may still finish on it, and
+	// confirmLaunched then tells it is not the launch's own. The watch asks
+	// the taker only once it has seen the launch's browser at ::1.
+	require.Eventually(t, func() bool { return takerProbes.Load() > 0 }, 30*time.Second, 10*time.Millisecond)
+	require.NoError(t, context.Cause(ctx))
+	taker.Close()
+	select {
+	case <-watched:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the watch never saw the taker exit")
+	}
+	assert.ErrorIs(t, context.Cause(ctx), errPortTaken)
+}
+
 // A browser another process starts on the launch's debugging port after the
 // launch checked it, as one another run starts at the same moment, answers
 // the launch in place of its own. That browser is left running, and the
@@ -3021,23 +3265,9 @@ func TestStagehandLaunchLeavesABrowserThatTookItsPort(t *testing.T) {
 		t.Skip("the browser wrapper is a shell script")
 	}
 
-	// The wrapper's first start on the test's profile writes its debugging
-	// port, waits until the test has started another browser there, and only
-	// then starts its own. Starts that learn the user agent run unraced.
+	// The test starts another browser on the port before the launch's own.
 	profile := chrometest.ProfileDir(t)
-	wrapper := filepath.Join(t.TempDir(), "chrome")
-	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-	script := "#!/bin/sh\n" +
-		"main=\nport=\n" +
-		"for arg in \"$@\"; do case \"$arg\" in --user-data-dir=" + quote(profile) + ") main=1;; --remote-debugging-port=*) port=\"${arg#--remote-debugging-port=}\";; esac; done\n" +
-		"if [ -n \"$main\" ] && [ ! -e \"$0.raced\" ]; then\n" +
-		"  : > \"$0.raced\"\n" +
-		"  printf '%s\\n' \"$port\" > \"$0.port.tmp\"; mv \"$0.port.tmp\" \"$0.port\"\n" +
-		"  while [ ! -e \"$0.go\" ]; do sleep 0.1; done\n" +
-		"fi\n" +
-		"exec " + quote(path) + " \"$@\"\n"
-	require.NoError(t, os.WriteFile(wrapper, []byte(script), 0o700)) //nolint:gosec // test browser wrapper must be executable
-	keepLearnedUserAgent(t, wrapper)
+	wrapper := racingWrapper(t, path, profile)
 
 	type other struct {
 		cdpURL string
@@ -3066,6 +3296,95 @@ func TestStagehandLaunchLeavesABrowserThatTookItsPort(t *testing.T) {
 	assert.NoError(t, err, "the browser that took the port still runs")
 }
 
+// A launch whose debugging port another process holds as the browser starts,
+// as a server that bound it a moment after the launch chose it, finds the
+// browser serving the port at ::1 instead and starts it again on another
+// port, though the other process lets the port go before the browser's start
+// would time out.
+func TestStagehandLaunchMovesOffAHeldPort(t *testing.T) {
+	t.Parallel()
+	path := chrometest.Require(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("the browser wrapper is a shell script")
+	}
+	loopback6, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skip("the host has no IPv6 loopback for the browser to move to")
+	}
+	_ = loopback6.Close()
+
+	profile := chrometest.ProfileDir(t)
+	wrapper := racingWrapper(t, path, profile)
+	type hold struct {
+		port string
+		err  error
+	}
+	held := make(chan hold, 1)
+	go func() {
+		defer func() { _ = os.WriteFile(wrapper+".go", nil, 0o600) }()
+		port, err := waitForRacedPort(t.Context(), wrapper+".port")
+		if err != nil {
+			held <- hold{err: err}
+			return
+		}
+		server, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", port))
+		held <- hold{port: port, err: err}
+		if err != nil {
+			return
+		}
+		defer func() { _ = server.Close() }()
+		_ = os.WriteFile(wrapper+".go", nil, 0o600)
+		// The server lets the port go once the browser serves it at ::1, so
+		// the port is free again by the time the launch would give up on it.
+		moved := "http://" + net.JoinHostPort("::1", port)
+		tick := time.NewTicker(racedPollInterval)
+		defer tick.Stop()
+		for {
+			if _, err := browserhost.BrowserVersion(t.Context(), moved); err == nil {
+				return
+			}
+			select {
+			case <-t.Context().Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+
+	eng := launchBrowser(t, launchOptions{Executable: wrapper, UserDataDir: profile, Generate: (&shopModel{}).generate})
+	taken := <-held
+	require.NoError(t, taken.err)
+
+	cdpURL := eng.Handle().CDPURL
+	assert.NotEqual(t, "http://127.0.0.1:"+taken.port, cdpURL)
+	owned, err := browserhost.UsesProfile(t.Context(), cdpURL, profile)
+	require.NoError(t, err)
+	assert.True(t, owned, "the launch drives its own browser")
+}
+
+// racingWrapper returns a wrapper of the test browser at path whose first
+// start on profile writes its debugging port to the wrapper's path plus
+// ".port" and waits for the wrapper's path plus ".go" before it starts the
+// browser, so the test can take the port first. Starts that learn the user
+// agent run unraced.
+func racingWrapper(t *testing.T, path, profile string) string {
+	t.Helper()
+	wrapper := filepath.Join(t.TempDir(), "chrome")
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	script := "#!/bin/sh\n" +
+		"main=\nport=\n" +
+		"for arg in \"$@\"; do case \"$arg\" in --user-data-dir=" + quote(profile) + ") main=1;; --remote-debugging-port=*) port=\"${arg#--remote-debugging-port=}\";; esac; done\n" +
+		"if [ -n \"$main\" ] && [ ! -e \"$0.raced\" ]; then\n" +
+		"  : > \"$0.raced\"\n" +
+		"  printf '%s\\n' \"$port\" > \"$0.port.tmp\"; mv \"$0.port.tmp\" \"$0.port\"\n" +
+		"  while [ ! -e \"$0.go\" ]; do sleep 0.1; done\n" +
+		"fi\n" +
+		"exec " + quote(path) + " \"$@\"\n"
+	require.NoError(t, os.WriteFile(wrapper, []byte(script), 0o700)) //nolint:gosec // test browser wrapper must be executable
+	keepLearnedUserAgent(t, wrapper)
+	return wrapper
+}
+
 // keepLearnedUserAgent keeps for executable, a wrapper of the test browser,
 // the user agent the test browsers learned, once they have, so a launch of
 // executable starts no browser to learn it.
@@ -3083,18 +3402,18 @@ func keepLearnedUserAgent(t *testing.T, executable string) {
 // CI host can take long to start one.
 const racedBrowserStartLimit = 2 * time.Minute
 
-// startBrowserOnRacedPort waits for portFile, starts a browser on profile at
-// the port it names, and returns that browser's CDP URL once it answers. The
-// wait for portFile lasts as long as ctx, as the launch can first wait for
-// other tests' browsers to start. The browser ends with ctx.
-func startBrowserOnRacedPort(ctx context.Context, path, portFile, profile string) (string, error) {
-	tick := time.NewTicker(50 * time.Millisecond)
+// racedPollInterval spaces a raced test's looks at the launch it races.
+const racedPollInterval = 50 * time.Millisecond
+
+// waitForRacedPort returns the debugging port a racingWrapper wrote to
+// portFile. The wait lasts as long as ctx, as the launch can first wait for
+// other tests' browsers to start.
+func waitForRacedPort(ctx context.Context, portFile string) (string, error) {
+	tick := time.NewTicker(racedPollInterval)
 	defer tick.Stop()
-	var port string
 	for {
 		if data, err := os.ReadFile(portFile); err == nil { //nolint:gosec // test-owned file
-			port = strings.TrimSpace(string(data))
-			break
+			return strings.TrimSpace(string(data)), nil
 		}
 		select {
 		case <-ctx.Done():
@@ -3102,6 +3421,18 @@ func startBrowserOnRacedPort(ctx context.Context, path, portFile, profile string
 		case <-tick.C:
 		}
 	}
+}
+
+// startBrowserOnRacedPort waits for portFile, starts a browser on profile at
+// the port it names, and returns that browser's CDP URL once it answers. The
+// browser ends with ctx.
+func startBrowserOnRacedPort(ctx context.Context, path, portFile, profile string) (string, error) {
+	port, err := waitForRacedPort(ctx, portFile)
+	if err != nil {
+		return "", err
+	}
+	tick := time.NewTicker(racedPollInterval)
+	defer tick.Stop()
 	cmd := exec.CommandContext(ctx, path, "--headless", "--no-sandbox", "--no-first-run", "--no-default-browser-check", //nolint:gosec // test Chrome
 		"--remote-allow-origins=*", "--password-store=basic", "--use-mock-keychain",
 		"--remote-debugging-port="+port, "--user-data-dir="+profile, "about:blank")

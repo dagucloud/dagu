@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agent
@@ -7,8 +7,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 )
 
 // SetRunningStatusSnapshotForTest makes the agent write its delayed
@@ -58,10 +58,10 @@ func RuntimeConfigVarsForTest(
 	selectedSecrets []string,
 	secretEnvs []string,
 ) map[string]string {
-	return runtimeConfigVars(dagEnv, resolvedProfileValues{
+	return runtimeConfigScope(nil, dagEnv, resolvedProfileValues{
 		defaultEnvs:     defaultEnvs,
 		defaultSecrets:  defaultSecrets,
 		selectedEnvs:    selectedEnvs,
 		selectedSecrets: selectedSecrets,
-	}, secretEnvs)
+	}, secretEnvs).ToMap()
 }

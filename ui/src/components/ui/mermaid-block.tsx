@@ -33,7 +33,7 @@ function isDarkMode(): boolean {
 function initializeMermaid(mermaid: MermaidApi): void {
   const dark = isDarkMode();
   mermaid.initialize({
-    securityLevel: 'loose',
+    securityLevel: 'strict',
     startOnLoad: false,
     theme: dark ? 'dark' : 'default',
     themeVariables: {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec005_params_test
@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 const spec005RuntimeParams = "environment=prod"
@@ -93,8 +93,8 @@ func TestValidate(t *testing.T) {
 
 			dagu := harness.NewRunner(t)
 
-			// A caller can pass these at start time, so validation stays quiet
-			// about them by default.
+			// The flag also lists the references that only a run can resolve,
+			// which validation leaves out by default.
 			result := dagu.Run("validate", "--show-unresolved", tc.file)
 			result.ExpectExitCode(0)
 			result.ExpectStdout("")

@@ -1,10 +1,17 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Button } from '@/components/ui/button';
+import { useSimpleToast } from '@/components/ui/simple-toast';
 import { WikiPageMarkdownPreview } from '@/components/ui/wiki-page-markdown-preview';
+import { useConfig } from '@/contexts/ConfigContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useClient } from '@/hooks/api';
-import { downloadBlob } from '@/lib/download';
+import { useCopyFeedback } from '@/hooks/useCopyFeedback';
+import { downloadFile } from '@/lib/download';
+import { NAMESPACE_PARAM } from '@/lib/namespace';
+import { getQueryErrorMessage } from '@/lib/queryErrors';
+import { parseUnifiedDiff } from '@/lib/unifiedDiff';
 import { cn } from '@/lib/utils';
 import {
   AlertCircle,
@@ -12,15 +19,21 @@ import {
   ClipboardCopy,
   Download,
 } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { components } from '../../../../api/v1/schema';
-import { fetchArtifactDownload as fetchArtifact } from './artifactDownload';
+import {
+  artifactDownloadPath,
+  fetchArtifactDownload as fetchArtifact,
+} from './artifactDownload';
+import { DiffArtifactPreview } from './DiffArtifactPreview';
 import { HtmlArtifactPreview } from './HtmlArtifactPreview';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
 
 type ArtifactPreviewResponse = components['schemas']['ArtifactPreviewResponse'];
+
+const DIFF_FILE_NAME = /\.(?:diff|patch)$/i;
 
 type Props = {
   dagRunName: string;
@@ -48,7 +61,13 @@ export function ArtifactFilePreview({
   onReturnToFiles,
 }: Props) {
   const { ts } = useI18n();
+  const { showToast } = useSimpleToast();
+  const { copied, copy, reset: resetCopied } = useCopyFeedback();
+  // Advanced when another artifact is shown.
+  const artifactRef = useRef(0);
   const client = useClient();
+  const config = useConfig();
+  const namespace = useRequestNamespace();
   const isSubDAGRun = !!subDAGRunId;
 
   const [preview, setPreview] = useState<ArtifactPreviewResponse | null>(null);
@@ -61,13 +80,35 @@ export function ArtifactFilePreview({
   const [htmlViewMode, setHTMLViewMode] = useState<'preview' | 'raw'>(
     'preview'
   );
-  const [copiedContent, setCopiedContent] = useState(false);
+  const [diffViewMode, setDiffViewMode] = useState<'preview' | 'raw'>(
+    'preview'
+  );
+
+  // A text artifact named *.diff or *.patch that holds a diff shows as one.
+  const diff = useMemo(
+    () =>
+      preview?.kind === 'text' &&
+      preview.content &&
+      DIFF_FILE_NAME.test(preview.name)
+        ? parseUnifiedDiff(preview.content)
+        : null,
+    [preview]
+  );
 
   const selectedName = path?.split('/').pop() || '';
   const isMarkdownPreview = preview?.kind === 'markdown';
   const isHTMLPreview = preview?.kind === 'html';
-  const isMarkupPreview = isMarkdownPreview || isHTMLPreview;
-  const markupViewMode = isHTMLPreview ? htmlViewMode : markdownViewMode;
+  const hasRawView = isMarkdownPreview || isHTMLPreview || diff !== null;
+  const viewMode = diff
+    ? diffViewMode
+    : isHTMLPreview
+      ? htmlViewMode
+      : markdownViewMode;
+  const setViewMode = diff
+    ? setDiffViewMode
+    : isHTMLPreview
+      ? setHTMLViewMode
+      : setMarkdownViewMode;
   const isCopyablePreview =
     preview?.kind === 'markdown' ||
     preview?.kind === 'html' ||
@@ -113,6 +154,16 @@ export function ArtifactFilePreview({
       selectedPath,
       signal
     );
+
+  // A copy belongs to one artifact: another one shows no feedback for it, and
+  // a copy that is still being read is dropped.
+  useEffect(
+    () => () => {
+      artifactRef.current += 1;
+      resetCopied();
+    },
+    [dagRunId, dagRunName, path, remoteNode, resetCopied, subDAGRunId]
+  );
 
   useEffect(() => {
     if (!path) {
@@ -214,14 +265,26 @@ export function ArtifactFilePreview({
       return;
     }
 
-    const request = await fetchArtifactDownload(path);
-    const fileName =
-      request.response.headers
-        .get('Content-Disposition')
-        ?.match(/filename="(.+)"/)?.[1] ||
-      selectedName ||
-      'artifact';
-    downloadBlob(request.data, fileName);
+    const url = new URL(
+      artifactDownloadPath(config.apiURL, {
+        dagRunName,
+        dagRunId,
+        subDAGRunId,
+        remoteNode,
+      }),
+      window.location.origin
+    );
+    url.searchParams.set('remoteNode', remoteNode);
+    if (namespace) url.searchParams.set(NAMESPACE_PARAM, namespace);
+    url.searchParams.set('path', path);
+
+    try {
+      await downloadFile(url.toString(), selectedName || 'artifact');
+    } catch (error) {
+      showToast(getQueryErrorMessage(error, ts('Could not request download')), {
+        variant: 'error',
+      });
+    }
   };
 
   const handleCopyContent = async () => {
@@ -229,25 +292,23 @@ export function ArtifactFilePreview({
       return;
     }
 
+    const artifact = artifactRef.current;
     let text = preview.content ?? '';
     if (preview.truncated || preview.tooLarge || preview.content == null) {
-      const request = await fetchArtifactDownload(path);
-      text = await request.data.text();
+      try {
+        const request = await fetchArtifactDownload(path);
+        text = await request.data.text();
+      } catch {
+        if (artifact === artifactRef.current) {
+          showToast(ts('Copy failed'), { variant: 'error' });
+        }
+        return;
+      }
+      if (artifact !== artifactRef.current) {
+        return;
+      }
     }
-
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      const textArea = document.createElement('textarea');
-      textArea.value = text;
-      document.body.appendChild(textArea);
-      textArea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textArea);
-    }
-
-    setCopiedContent(true);
-    window.setTimeout(() => setCopiedContent(false), 2000);
+    await copy(text);
   };
 
   return (
@@ -289,19 +350,12 @@ export function ArtifactFilePreview({
             <I18nProps>
               <button
                 type="button"
-                onClick={() => {
-                  void handleCopyContent().catch((error: unknown) => {
-                    setPreviewError(
-                      error instanceof Error
-                        ? error.message
-                        : 'Failed to copy artifact contents'
-                    );
-                  });
-                }}
-                className="flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                onClick={() => void handleCopyContent()}
+                disabled={previewLoading || preview?.size === 0}
+                className="flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                 title="Copy content"
               >
-                {copiedContent ? (
+                {copied ? (
                   <Check className="h-3 w-3 text-green-500" />
                 ) : (
                   <ClipboardCopy className="h-3 w-3" />
@@ -312,23 +366,17 @@ export function ArtifactFilePreview({
               </button>
             </I18nProps>
           ) : null}
-          {isMarkupPreview ? (
+          {hasRawView ? (
             <div className="flex overflow-hidden rounded-md border border-border">
               <button
                 type="button"
                 className={cn(
                   'px-2 py-0.5 text-xs transition-colors',
-                  markupViewMode === 'preview'
+                  viewMode === 'preview'
                     ? 'bg-accent text-accent-foreground'
                     : 'text-muted-foreground hover:text-foreground'
                 )}
-                onClick={() => {
-                  if (isHTMLPreview) {
-                    setHTMLViewMode('preview');
-                    return;
-                  }
-                  setMarkdownViewMode('preview');
-                }}
+                onClick={() => setViewMode('preview')}
               >
                 <I18nText text={'Preview'} />
               </button>
@@ -336,17 +384,11 @@ export function ArtifactFilePreview({
                 type="button"
                 className={cn(
                   'px-2 py-0.5 text-xs transition-colors',
-                  markupViewMode === 'raw'
+                  viewMode === 'raw'
                     ? 'bg-accent text-accent-foreground'
                     : 'text-muted-foreground hover:text-foreground'
                 )}
-                onClick={() => {
-                  if (isHTMLPreview) {
-                    setHTMLViewMode('raw');
-                    return;
-                  }
-                  setMarkdownViewMode('raw');
-                }}
+                onClick={() => setViewMode('raw')}
               >
                 <I18nText text={'Raw'} />
               </button>
@@ -356,13 +398,7 @@ export function ArtifactFilePreview({
             variant="outline"
             size="sm"
             disabled={!path}
-            onClick={() => {
-              void handleDownload().catch((error: unknown) => {
-                setPreviewError(
-                  error instanceof Error ? error.message : 'Download failed'
-                );
-              });
-            }}
+            onClick={() => void handleDownload()}
           >
             <Download className="h-4 w-4" />
             <I18nText text={'Download'} />
@@ -448,7 +484,11 @@ export function ArtifactFilePreview({
           </div>
         ) : preview.kind === 'html' ? (
           <div
-            className={cn('space-y-3', fillHeight && 'flex min-h-0 flex-col')}
+            className={cn(
+              'space-y-3',
+              fillHeight && 'flex min-h-0 flex-col',
+              fillHeight && htmlViewMode === 'preview' && 'h-full'
+            )}
           >
             {previewTruncatedNotice ? (
               <div className="rounded-md border border-dashed border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
@@ -482,9 +522,13 @@ export function ArtifactFilePreview({
                 />
               </div>
             ) : null}
-            <pre className="overflow-auto rounded-md border border-border bg-muted/20 p-4 text-sm leading-6 whitespace-pre-wrap">
-              {preview.content || ''}
-            </pre>
+            {diff && diffViewMode === 'preview' ? (
+              <DiffArtifactPreview key={preview.path} diff={diff} />
+            ) : (
+              <pre className="overflow-auto rounded-md border border-border bg-muted/20 p-4 text-sm leading-6 whitespace-pre-wrap">
+                {preview.content || ''}
+              </pre>
+            )}
           </div>
         ) : preview.kind === 'image' ? (
           imageUrl ? (

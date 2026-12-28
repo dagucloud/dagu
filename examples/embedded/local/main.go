@@ -1,5 +1,5 @@
-// Copyright (C) 2026 Yota Hamada
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: MIT
 
 package main
 
@@ -12,7 +12,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/dagucloud/dagu/v2"
+	"github.com/dagucloud/dagu/v3"
 )
 
 func main() {

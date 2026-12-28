@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/humantask"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/humantask"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
 	"github.com/spf13/cobra"
 )
 
@@ -47,11 +47,9 @@ var (
 
 // HumanTask returns the command for managing human tasks.
 func HumanTask() *cobra.Command {
-	command := NewCommand(&cobra.Command{
+	command := newCommandGroup(&cobra.Command{
 		Use:   "human-task",
 		Short: "Manage human tasks",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 	command.AddCommand(humanTaskCompleteCommand())
 	command.AddCommand(humanTaskPushBackCommand())
@@ -69,6 +67,7 @@ func humanTaskCompleteCommand() *cobra.Command {
 		humanTaskInputsJSONFlag,
 	}, runHumanTaskComplete)
 	command.Flags().StringArray(humanTaskFlagInput, nil, "Human task input in key=value form; repeatable")
+	addHumanTaskExpectedIterationFlag(command)
 	return command
 }
 
@@ -83,8 +82,12 @@ func humanTaskPushBackCommand() *cobra.Command {
 		humanTaskInputsJSONFlag,
 	}, runHumanTaskPushBack)
 	command.Flags().StringArray(humanTaskFlagInput, nil, "Push-back feedback in key=value form; repeatable")
-	command.Flags().Int(humanTaskFlagExpectedIteration, 0, "Fail unless the task is at this push-back iteration")
+	addHumanTaskExpectedIterationFlag(command)
 	return command
+}
+
+func addHumanTaskExpectedIterationFlag(command *cobra.Command) {
+	command.Flags().Int(humanTaskFlagExpectedIteration, 0, "Fail unless the task is at this push-back iteration")
 }
 
 type humanTaskCompleteDeps struct {
@@ -147,6 +150,7 @@ func newLocalHumanTaskService(ctx *Context, deps humanTaskCompleteDeps) humantas
 		DAGRunRepository: ctx.Persistence.DAGRunRepository,
 		QueueStore:       ctx.Persistence.QueueStore,
 		ProcRepository:   ctx.Persistence.ProcRepository,
+		Owner:            ctx.runOwner(),
 		Now:              deps.now,
 	}
 }
@@ -157,21 +161,30 @@ func runHumanTaskCompleteWith(ctx *Context, args []string, deps humanTaskComplet
 		return err
 	}
 	stepID := command.stepID
+	expectedIteration, err := parseHumanTaskExpectedIteration(ctx.Command)
+	if err != nil {
+		return err
+	}
 
 	service := newLocalHumanTaskService(ctx, deps)
 	completedBy, completedByID := localOSSubject(deps.currentUser)
 	result, err := service.Complete(ctx, humantask.CompleteRequest{
-		DAGName:       command.dagName,
-		DAGRunID:      command.dagRunID,
-		StepID:        stepID,
-		Input:         command.input,
-		CompletedBy:   completedBy,
-		CompletedByID: completedByID,
+		DAGName:           command.dagName,
+		DAGRunID:          command.dagRunID,
+		StepID:            stepID,
+		Input:             command.input,
+		ExpectedIteration: expectedIteration,
+		CompletedBy:       completedBy,
+		CompletedByID:     completedByID,
 	})
 	if err != nil {
 		if _, ok := errors.AsType[*humantask.ResumeError](err); ok {
 			return fmt.Errorf("%w; %s", err, humanTaskRetryHint(err, "completion command"))
 		}
+		return err
+	}
+	if result.Running {
+		_, err := fmt.Fprintf(ctx.Command.OutOrStdout(), "Completed human task %s; the running DAG-run goes on.\n", stepID)
 		return err
 	}
 	if !result.ResumeRequested {
@@ -242,6 +255,8 @@ func runHumanTaskPushBackWith(ctx *Context, args []string, deps humanTaskComplet
 	}
 	message := fmt.Sprintf("Pushed back human task %s to %s", command.stepID, result.RewindTo)
 	switch {
+	case result.Running:
+		_, err = fmt.Fprintf(out, "%s; the running DAG-run goes on.\n", message)
 	case !result.ResumeRequested:
 		_, err = fmt.Fprintf(out, "%s; DAG-run remains waiting.\n", message)
 	case !result.Queued:

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { components } from '@/api/v1/schema';
@@ -19,8 +19,6 @@ export type DagLookup =
     };
 
 export type WikiLiveContextValue = {
-  /** Workspace the surrounding Wiki page belongs to. */
-  workspace: string | null;
   remoteNode: string;
   /** Register interest in a DAG reference; returns an unregister callback. */
   registerRef: (ref: string) => () => void;

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package http
@@ -12,10 +12,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 )
 
 // httpsPort is the port of an HTTPS URL that names none.
@@ -126,14 +126,8 @@ func newConnectionAuth(ctx context.Context, name, target string, base nethttp.Ro
 	if err != nil {
 		return nil, connectionError(name, err)
 	}
-	// A Microsoft connection has a token per resource, which its service
-	// presets select; a step asks for the only one.
-	if conn.Provider == connection.ProviderMicrosoft {
-		return nil, fmt.Errorf("connection %q: http.request cannot use a Microsoft connection yet", name)
-	}
-	// An mcp connection's token is minted for its MCP server alone.
-	if conn.Provider == connection.ProviderMCP {
-		return nil, fmt.Errorf("connection %q: with.connection cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", name, connection.ProviderMCP)
+	if err := refuseProvider(conn.Provider); err != nil {
+		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}
 	u, err := url.Parse(target)
 	if err != nil || !conn.BindsURL(u) {
@@ -159,10 +153,13 @@ func (a *connectionAuth) keep(token string) {
 }
 
 func (a *connectionAuth) RoundTrip(req *nethttp.Request) (*nethttp.Response, error) {
+	if !a.conn.BindsURL(req.URL) {
+		return nil, fmt.Errorf("refused to send connection %q's token to %s://%s, which is not HTTPS on a bound host", a.conn.Name, req.URL.Scheme, req.URL.Host)
+	}
 	// A Host that differs from the URL's would route the token to another
 	// virtual host behind the bound address.
-	if !a.conn.BindsURL(req.URL) || (req.Host != "" && !strings.EqualFold(req.Host, req.URL.Host)) {
-		return nil, fmt.Errorf("refused to send connection %q's token to %s://%s, which is not HTTPS on a bound host", a.conn.Name, req.URL.Scheme, req.URL.Host)
+	if req.Host != "" && !strings.EqualFold(req.Host, req.URL.Host) {
+		return nil, fmt.Errorf("refused to send connection %q's token with Host %q, which differs from the URL's host %s", a.conn.Name, req.Host, req.URL.Host)
 	}
 	a.mu.Lock()
 	token := a.token
@@ -207,6 +204,22 @@ func (a *connectionAuth) renew(ctx context.Context) error {
 		return connectionError(a.conn.Name, err)
 	}
 	a.keep(token)
+	return nil
+}
+
+// acceptsProvider reports whether http.request takes a connection of
+// provider.
+func acceptsProvider(provider connection.Provider) bool {
+	return refuseProvider(provider) == nil
+}
+
+// refuseProvider returns why http.request takes no connection of
+// provider, or nil when it takes one.
+func refuseProvider(provider connection.Provider) error {
+	// An mcp connection's token is minted for its MCP server alone.
+	if provider.ResourceBound() {
+		return fmt.Errorf("with.connection cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", provider)
+	}
 	return nil
 }
 

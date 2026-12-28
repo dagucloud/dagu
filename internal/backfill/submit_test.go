@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package backfill_test
@@ -9,12 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/backfill"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/slotindex"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/backfill"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filebackfill "github.com/dagucloud/dagu/v3/internal/persis/file/backfill"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/slotindex"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -35,6 +36,7 @@ func newSubmitFixture(t *testing.T) submitFixture {
 	})
 	dag, err := spec.LoadYAML(ctx, []byte("name: etl\nschedule: \"0 2 * * *\"\nsteps:\n  - run: echo hi\n"))
 	require.NoError(t, err)
+	dag.SourceFile, dag.IdentityFile = "/dags/..data-v1/etl.yaml", "/dags/etl.yaml"
 	store := filebackfill.New(filepath.Join(dir, "backfills"))
 	now := at(20, 0)
 	sched := backfill.SlotSchedule{Schedules: dag.Schedule, Location: time.UTC}
@@ -74,6 +76,7 @@ func TestSubmitRecordsTheSlotsToRun(t *testing.T) {
 	assert.Len(t, result.Record.ID, 8)
 	assert.Equal(t, "alice", result.Record.Actor)
 	assert.Contains(t, string(result.Record.Definition), "0 2 * * *", "the definition is pinned")
+	assert.Equal(t, "/dags/etl.yaml", result.Record.SourceFile, "with the file that names it")
 	require.Len(t, result.Record.Slots, 3)
 	assert.Equal(t, at(1, 2), result.Record.Slots[0].At)
 	assert.Equal(t, at(1, 2), result.Record.Slots[1].Window.Start, "each slot keeps its window")
@@ -120,6 +123,27 @@ func TestSubmitRefusesAStalePlan(t *testing.T) {
 	require.ErrorIs(t, err, backfill.ErrStalePlan)
 	assert.NotEmpty(t, result.Plan.Revision, "the new plan is returned")
 	assert.Nil(t, result.Record)
+}
+
+// A DAG that sets disabled: true gets no backfill, not even a preview.
+func TestSubmitRefusesADisabledDAG(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newSubmitFixture(t)
+
+	for _, dryRun := range []bool{true, false} {
+		req := f.request(at(1, 0), at(3, 23), backfill.RerunNone)
+		disabled := *req.Plan.DAG
+		disabled.Disabled = true
+		req.Plan.DAG = &disabled
+		req.DryRun = dryRun
+		_, err := f.service.Submit(ctx, req)
+		require.ErrorIs(t, err, backfill.ErrInvalidRequest)
+		require.ErrorIs(t, err, ir.ErrDAGDisabled)
+	}
+	records, err := f.store.List(ctx, "etl")
+	require.NoError(t, err)
+	assert.Empty(t, records)
 }
 
 func TestSubmitWithNothingToRunRecordsNothing(t *testing.T) {

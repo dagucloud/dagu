@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package registry
@@ -7,8 +7,9 @@ import (
 	"context"
 	"sync"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // ExecutorCapabilities defines what an executor can do.
@@ -26,6 +27,13 @@ type ExecutorCapabilities struct {
 	Stdin bool
 	// Container indicates whether the executor supports step-level container config.
 	Container bool
+	// Sandbox indicates whether the executor runs the command of a sandboxed
+	// step in its sandbox (Spec 117).
+	Sandbox bool
+	// Identity indicates whether Dagu starts the process of a step, on its
+	// host or in a container that it starts, and so can hand the process the
+	// credentials of the key identity. Other executors refuse the key.
+	Identity bool
 	// SubDAG indicates whether the executor can execute sub-DAGs.
 	SubDAG bool
 	// WorkerSelector indicates whether the executor supports worker selection.
@@ -69,6 +77,10 @@ type ExecutorCapabilities struct {
 	// value known at run time. Dagu gets the token before the step's output
 	// is set up, so that the step's logs and outputs mask it. dag may be nil.
 	Connection func(dag *ir.DAG, step ir.Step) string
+	// AcceptsConnection reports whether the step takes a connection of
+	// provider. Dagu gets no token for a step whose connection it refuses,
+	// and the step reports the refusal. Nil takes every provider.
+	AcceptsConnection func(provider connection.Provider) bool
 }
 
 // executorCapabilitiesRegistry is a typed registry of executor capabilities.

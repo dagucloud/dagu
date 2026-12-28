@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -16,7 +16,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 const getWorkersMethod = coordinatorv1.CoordinatorService_GetWorkers_FullMethodName
@@ -85,6 +85,8 @@ var nonWorkerMethods = map[string]bool{
 	coordinatorv1.CoordinatorService_ListInvites_FullMethodName:        true,
 	coordinatorv1.CoordinatorService_DeleteInvite_FullMethodName:       true,
 	coordinatorv1.CoordinatorService_RemoveWorker_FullMethodName:       true,
+	coordinatorv1.CoordinatorService_WatchScreens_FullMethodName:       true,
+	coordinatorv1.CoordinatorService_CallSandbox_FullMethodName:        true,
 }
 
 // Every coordinator call is either a worker's call or another process's, so

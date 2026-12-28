@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime_test
@@ -12,11 +12,12 @@ import (
 	goruntime "runtime"
 	"testing"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 	"github.com/stretchr/testify/require"
 )
 
@@ -83,7 +84,7 @@ func TestCheckDryRunStep(t *testing.T) {
 			t.Skip("lookup fixtures rely on POSIX executables")
 		}
 		binDir := t.TempDir()
-		writeExecutable(t, filepath.Join(binDir, "dagu-test-step-path-tool"))
+		writeExecutable(t, filepath.Join(binDir, "dagu-test-step-path-tool"), "#!/bin/sh\nexit 0\n")
 		step := newStep("1", withCommand("dagu-test-step-path-tool"), withShell("direct"))
 
 		err := checkDryRun(t, t.TempDir(), step, map[string]string{"PATH": binDir})
@@ -97,7 +98,7 @@ func TestCheckDryRunStep(t *testing.T) {
 			t.Skip("Windows default shells are not checked for command names")
 		}
 		workDir := t.TempDir()
-		writeExecutable(t, filepath.Join(workDir, "bin", "dagu-test-relpath-tool"))
+		writeExecutable(t, filepath.Join(workDir, "bin", "dagu-test-relpath-tool"), "#!/bin/sh\nexit 0\n")
 		step := newStep("1", withCommand("dagu-test-relpath-tool"))
 
 		err := checkDryRun(t, workDir, step, map[string]string{"PATH": "./bin"})
@@ -112,6 +113,46 @@ func TestCheckDryRunStep(t *testing.T) {
 		err := checkDryRun(t, t.TempDir(), step, nil)
 		require.NoError(t, err)
 	})
+
+	t.Run("Sandboxed", func(t *testing.T) {
+		step := newStep("1", withCommand(missing+"-command"), withShell(missing+"-shell"))
+		step.InheritsSandbox = true
+
+		// A sandbox looks the shell and the command up in its own files.
+		err := checkDryRun(t, t.TempDir(), step, nil)
+		require.NoError(t, err)
+	})
+}
+
+// A sandboxed step of a foreach body whose action does not run in a sandbox
+// fails the foreach step when the run starts it, so the foreach step reports
+// each one, at any depth, by name. A sandboxed run step is not reported.
+func TestCheckDryRunStepReportsSandboxedForeachBody(t *testing.T) {
+	const hostOnly = "dry-host-only-test-5c1e8a"
+	registry.RegisterExecutorCapabilities(hostOnly, registry.ExecutorCapabilities{})
+	sandboxed := func(name string) ir.Step {
+		step := newStep(name)
+		step.ExecutorConfig.Type = hostOnly
+		step.InheritsSandbox = true
+		return step
+	}
+	foreach := func(name string, body ...ir.Step) ir.Step {
+		step := newStep(name)
+		step.ExecutorConfig.Type = ir.ExecutorTypeForeach
+		step.Foreach = &ir.ForeachConfig{Steps: body}
+		return step
+	}
+	host := newStep("host", withCommand("true"))
+	run := newStep("run", withCommand("true"))
+	run.InheritsSandbox = true
+	each := foreach("each", foreach("inner", host, sandboxed("deep")), run, sandboxed("body"))
+
+	err := checkDryRun(t, t.TempDir(), each, nil)
+	refusal := executor.ErrNoSandbox.Error()
+	require.Equal(t, []runtime.DryRunCheck{
+		{Step: "each", Field: "sandbox", Message: `step "deep": ` + refusal},
+		{Step: "each", Field: "sandbox", Message: `step "body": ` + refusal},
+	}, runtime.DryRunChecksFor("each", err))
 }
 
 // checkDryRun runs the dry-run executable check for step with workDir as the
@@ -126,13 +167,6 @@ func checkDryRun(t *testing.T, workDir string, step ir.Step, envs map[string]str
 		env.Scope = env.Scope.WithEntries(envs, cmnvalue.EnvSourceStepEnv)
 	}
 	return runtime.CheckDryRunStep(runtime.WithEnv(ctx, env), step)
-}
-
-func writeExecutable(t *testing.T, path string) {
-	t.Helper()
-
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755))
 }
 
 func TestCheckDryRunStepRunsTheExecutorHook(t *testing.T) {

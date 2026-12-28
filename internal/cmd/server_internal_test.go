@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -12,12 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cloudreport"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/service/resource"
+	"github.com/dagucloud/dagu/v3/internal/cloudreport"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/service/resource"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -88,6 +87,34 @@ func TestStartupBanner(t *testing.T) {
 	}
 }
 
+// The tunnel banner says which shells open through the tunnel: none without
+// built-in authentication, the host's only with both of its settings on, and
+// those of sandboxes otherwise.
+func TestTunnelTerminal(t *testing.T) {
+	tests := []struct {
+		name          string
+		mode          config.AuthMode
+		hostShell     bool
+		allowTerminal bool
+		want          string
+	}{
+		{name: "NoBuiltinAuth", mode: config.AuthModeBasic, hostShell: true, allowTerminal: true, want: "Disabled"},
+		{name: "Defaults", mode: config.AuthModeBuiltin, want: "Sandboxes only"},
+		{name: "HostShellNotThroughTunnel", mode: config.AuthModeBuiltin, hostShell: true, want: "Sandboxes only"},
+		{name: "AllowTerminalWithoutHostShell", mode: config.AuthModeBuiltin, allowTerminal: true, want: "Sandboxes only"},
+		{name: "HostShellThroughTunnel", mode: config.AuthModeBuiltin, hostShell: true, allowTerminal: true, want: "Host shell and sandboxes"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &config.Config{}
+			cfg.Server.Auth.Mode = tt.mode
+			cfg.Server.Terminal.Enabled = tt.hostShell
+			cfg.Tunnel.AllowTerminal = tt.allowTerminal
+			assert.Equal(t, tt.want, tunnelTerminal(cfg))
+		})
+	}
+}
+
 // The banner on a terminal and the log line elsewhere offer the same
 // free monitoring page, and only to a server that could still connect.
 func TestMonitoringOffer(t *testing.T) {
@@ -136,7 +163,7 @@ func TestStartCloudReport(t *testing.T) {
 	for _, level := range []config.ReportLevel{"", config.ReportOff, config.ReportHealth, config.ReportRuns} {
 		t.Run("level "+string(level), func(t *testing.T) {
 			ctx := newContext(level)
-			reporter := startCloudReport(ctx, newCloudReportMonitoring(ctx), newCloudAccess(ctx), resource.NewService(ctx.Config), cloudreport.Audit{})
+			reporter := startCloudReport(ctx, newCloudReportMonitoring(ctx), newCloudAccess(ctx), resource.NewService(ctx.Config), cloudreport.Audit{}, nil)
 			require.NotNil(t, reporter)
 			reporter.Stop()
 		})
@@ -148,7 +175,7 @@ func TestStartCloudReport(t *testing.T) {
 		monitoring := newCloudReportMonitoring(ctx)
 		require.Nil(t, monitoring)
 		require.Nil(t, newCloudAccess(ctx))
-		require.Nil(t, startCloudReport(ctx, monitoring, nil, nil, cloudreport.Audit{}))
+		require.Nil(t, startCloudReport(ctx, monitoring, nil, nil, cloudreport.Audit{}, nil))
 	})
 }
 
@@ -269,25 +296,22 @@ func TestWatchCloudAudit(t *testing.T) {
 	})
 }
 
-// The event store and the run history are prepared at every level: an
-// administrator can choose runs at any time, and a reporter below runs
-// discards where runs stopped being reported.
+// The event store is prepared at every level: an administrator can choose
+// runs at any time, and a reporter below runs discards where runs stopped
+// being reported.
 func TestCloudReportEvents(t *testing.T) {
-	runs := persis.NewDAGRunRepository(nil, nil, persis.DAGRunRepositoryOptions{})
 	newContext := func(report config.ReportLevel) *Context {
 		cfg := &config.Config{Cloud: config.CloudConfig{Report: report}}
 		cfg.Paths.DataDir = t.TempDir()
 		return &Context{
-			Context:     t.Context(),
-			Config:      cfg,
-			event:       eventstore.New(nil),
-			Persistence: Persistence{DAGRunRepository: runs},
+			Context: t.Context(),
+			Config:  cfg,
+			event:   eventstore.New(nil),
 		}
 	}
 
 	for _, level := range []config.ReportLevel{config.ReportRuns, "", config.ReportHealth, config.ReportOff} {
 		events := cloudReportEvents(newContext(level))
 		require.NotNil(t, events.Reader)
-		require.Equal(t, runs, events.Statuses)
 	}
 }

@@ -1,0 +1,14 @@
+type: graph
+working_dir: .
+steps:
+  - id: build
+    action: wait.file
+    with:
+      path: go
+      poll_interval: 50ms
+  - id: deploy
+    depends: build
+    run: echo deployed > deploy.txt
+  - id: report
+    depends: build
+    run: echo reported > report.txt

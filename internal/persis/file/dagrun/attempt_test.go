@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagrun
@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -418,6 +418,29 @@ func TestAttempt_InvalidJSON(t *testing.T) {
 	assert.Equal(t, ir.Running.String(), dagRunStatus.Status.String())
 }
 
+// A file that holds no status is classified by the contents that were read,
+// so a first status written after the read does not make an empty file read
+// as a corrupt one.
+func TestHoldsCompleteLineReadsSnapshot(t *testing.T) {
+	t.Parallel()
+
+	file := filepath.Join(createTempDir(t), "status.jsonl")
+	require.NoError(t, os.WriteFile(file, []byte("{}\n"), 0600))
+	f, err := os.Open(file)
+	require.NoError(t, err)
+	defer func() { _ = f.Close() }()
+
+	complete, err := holdsCompleteLine(f, 0)
+	require.NoError(t, err)
+	assert.False(t, complete, "an empty snapshot holds no line")
+	complete, err = holdsCompleteLine(f, 2)
+	require.NoError(t, err)
+	assert.False(t, complete, "a snapshot cut before the newline holds no line")
+	complete, err = holdsCompleteLine(f, 3)
+	require.NoError(t, err)
+	assert.True(t, complete)
+}
+
 func TestAttempt_CorruptedStatusFile(t *testing.T) {
 	t.Parallel()
 
@@ -433,9 +456,11 @@ func TestAttempt_CorruptedStatusFile(t *testing.T) {
 		att, err := NewAttempt(file, nil)
 		require.NoError(t, err)
 
-		// An empty status file returns ErrCorruptedStatusData.
+		// An empty status file returns ErrCorruptedStatusData, and as it
+		// holds no status yet, ErrNoStatusData too.
 		_, err = att.ReadStatus(context.Background())
 		assert.ErrorIs(t, err, dagrun.ErrCorruptedStatusData)
+		assert.ErrorIs(t, err, dagrun.ErrNoStatusData)
 	})
 
 	t.Run("OnlyWhitespace", func(t *testing.T) {
@@ -466,8 +491,10 @@ func TestAttempt_CorruptedStatusFile(t *testing.T) {
 		require.NoError(t, err)
 
 		// Status data without a valid record returns ErrCorruptedStatusData.
+		// Its lines are complete, so it is not a status yet to be written.
 		_, err = att.ReadStatus(context.Background())
 		assert.ErrorIs(t, err, dagrun.ErrCorruptedStatusData)
+		assert.NotErrorIs(t, err, dagrun.ErrNoStatusData)
 	})
 }
 
@@ -794,7 +821,7 @@ func TestAttempt_HideAndIsHidden(t *testing.T) {
 func createTempDir(t *testing.T) string {
 	t.Helper()
 
-	attemptID, err := genAttemptID()
+	attemptID, err := dagrun.NewAttemptID()
 	require.NoError(t, err)
 
 	dir, err := os.MkdirTemp("", attemptDirName(persis.NewUTC(time.Now()), attemptID))

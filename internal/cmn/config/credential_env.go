@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config
@@ -15,7 +15,12 @@ var directCredentialEnv = []string{
 	"ENCRYPTION_KEY", // the key of the built-in secret store
 	"LICENSE",        // an inline license token
 	"XLSX_PASSWORD",  // a protected workbook's password, for dagu xlsx
+	mcpClientKey,
 }
+
+// mcpClientKey names, without the app prefix, the API key that an MCP client, such
+// as dagu mcp, sends to a server. The server itself does not read it.
+const mcpClientKey = "MCP_API_KEY"
 
 // credentialEnv is the set of normalized environment variable names that
 // carry Dagu's own credentials.

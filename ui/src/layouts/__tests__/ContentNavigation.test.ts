@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
@@ -57,20 +57,13 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
-  // A connection's name is unique only in its workspace, so both crumbs
-  // keep it.
-  it('shows a connection by its name and workspace', () => {
+  it('shows a connection by its name', () => {
     expect(
-      getBreadcrumbItems(
-        '/connections/work-google',
-        undefined,
-        '?workspace=ops',
-        true
-      )
+      getBreadcrumbItems('/connections/work-google', undefined, '', true)
     ).toEqual([
       { label: 'Home', to: '/home' },
-      { label: 'Connections', to: '/connections?workspace=ops' },
-      { label: 'work-google', to: '/connections/work-google?workspace=ops' },
+      { label: 'Connections', to: '/connections' },
+      { label: 'work-google', to: '/connections/work-google' },
     ]);
   });
 
@@ -78,6 +71,84 @@ describe('getBreadcrumbItems', () => {
     expect(getBreadcrumbItems('/connections')).toEqual([
       { label: 'Home', to: '/home' },
       { label: 'Page not found', to: '/connections' },
+    ]);
+  });
+
+  it('places the namespaces page under administration', () => {
+    expect(getBreadcrumbItems('/namespaces')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Administration', to: '/administration' },
+      { label: 'Namespaces', to: '/namespaces' },
+    ]);
+  });
+
+  it('places the migration report under the namespaces page', () => {
+    expect(getBreadcrumbItems('/namespaces/migration-report')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Administration', to: '/administration' },
+      { label: 'Namespaces', to: '/namespaces' },
+      { label: 'Migration report', to: '/namespaces/migration-report' },
+    ]);
+  });
+
+  // Administration is an admin page, so a namespace manager on API Keys gets
+  // no link to it.
+  it('leaves administration out for a user who is not an admin', () => {
+    expect(
+      getBreadcrumbItems('/api-keys', undefined, '', false, false)
+    ).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'API Keys', to: '/api-keys' },
+    ]);
+  });
+
+  it('places a service account under the service accounts list', () => {
+    expect(getBreadcrumbItems('/service-accounts/sa-1')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Administration', to: '/administration' },
+      { label: 'Service Accounts', to: '/service-accounts' },
+    ]);
+  });
+
+  // Git sync lies under Resources, which has no page of its own.
+  it('shows Git sync outside administration', () => {
+    expect(getBreadcrumbItems('/git-sync')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Git Sync', to: '/git-sync' },
+    ]);
+  });
+  it('places a library DAG under the library', () => {
+    expect(getBreadcrumbItems('/library/daily%20etl')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Library', to: '/library' },
+      { label: 'daily etl', to: '/library/daily%20etl' },
+    ]);
+  });
+
+  // A skill of the same name in another namespace is another skill.
+  it('keeps the namespace of a skill in its crumbs', () => {
+    expect(
+      getBreadcrumbItems('/skills/pdf', undefined, '?namespace=team')
+    ).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Skills', to: '/skills?namespace=team' },
+      { label: 'pdf', to: '/skills/pdf?namespace=team' },
+    ]);
+  });
+
+  // A sandbox of the same name on another node or in another namespace is
+  // another sandbox.
+  it('places a sandbox under the sandboxes of its node, with its namespace', () => {
+    expect(
+      getBreadcrumbItems(
+        '/sandboxes/dev',
+        undefined,
+        '?remoteNode=edge&namespace=team'
+      )
+    ).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Sandboxes', to: '/sandboxes?remoteNode=edge' },
+      { label: 'dev', to: '/sandboxes/dev?remoteNode=edge&namespace=team' },
     ]);
   });
 

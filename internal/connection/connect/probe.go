@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connect
@@ -12,16 +12,21 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
 )
 
 // Test probes each of conn's services with its live access token, as the
 // checks after consent do, and returns one result per service. A
 // connection that cannot hand out a token fails with the token source's
 // error, such as broker.ErrReconnectRequired. Without a token source, Test
-// fails with ErrUnsupported.
+// fails with ErrUnsupported. A static mcp connection's server is probed
+// with the stored credential instead, as one service named "", and its
+// status follows the result.
 func (e *Engine) Test(ctx context.Context, conn *connection.Connection) ([]connection.Probe, error) {
+	if conn.Grant == connection.GrantStatic {
+		return e.testStatic(ctx, conn)
+	}
 	if e.tokens == nil {
 		return nil, fmt.Errorf("%w: no token source", ErrUnsupported)
 	}

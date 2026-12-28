@@ -120,7 +120,7 @@ SERVER_POD=$(kubectl get pod -n dagu-dev -l component=server -o jsonpath='{.item
 kubectl cp deploy/k8s/example-dag.yaml dagu-dev/$SERVER_POD:/var/lib/dagu/dags/test-distributed.yaml
 
 # Or create directly
-kubectl exec -n dagu-dev $SERVER_POD -- sh -c 'cat > /var/lib/dagu/dags/test-distributed.yaml' < deploy/k8s/example-dag.yaml
+kubectl exec -i -n dagu-dev $SERVER_POD -- sudo -u dagu sh -c 'cat > /var/lib/dagu/dags/test-distributed.yaml' < deploy/k8s/example-dag.yaml
 ```
 
 ### 2. Trigger DAG Execution via Web UI

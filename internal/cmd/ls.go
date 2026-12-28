@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -12,10 +12,10 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/pagination"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/service/scheduler"
 	"github.com/spf13/cobra"
 )
 
@@ -45,7 +45,8 @@ Examples:
   dagu ls -t -r
   dagu ls -H my-workflow
 `,
-			Args: cobra.MaximumNArgs(1),
+			Args:       cobra.MaximumNArgs(1),
+			SuggestFor: []string{"list"},
 		},
 		lsFlags,
 		runLs,

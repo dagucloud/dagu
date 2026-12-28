@@ -1,0 +1,11 @@
+working_dir: .
+params:
+  - name: id
+    eval: "$(echo computed)"
+  - bee
+  - name: count
+    type: integer
+    default: 1
+steps:
+  - id: write
+    run: printf '%s' "${params.id} $2 ${params.count} $DAG_PARAMS_JSON" > params.txt

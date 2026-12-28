@@ -1,10 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Status } from '@/api/v1/schema';
 import { isAbortLikeError } from '@/lib/requestTimeout';
 import { useDAGRunSSE } from '@/hooks/useDAGRunSSE';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useSubDAGRunSSE } from '@/hooks/useSubDAGRunSSE';
 import {
   type DAGRunDetails,
@@ -55,10 +56,15 @@ function shouldUsePollingFallback(sseState: {
 }
 
 export function useBoundedDAGRunDetails({
-  target,
+  target: requested,
   enabled = true,
   pollIntervalMs = 0,
 }: UseBoundedDAGRunDetailsOptions): UseBoundedDAGRunDetailsResult {
+  const namespace = useRequestNamespace();
+  const target = useMemo(
+    () => (requested && namespace ? { ...requested, namespace } : requested),
+    [namespace, requested]
+  );
   const isSubDAGRunTarget = Boolean(
     target?.subDAGRunId && target?.parentName && target?.parentDAGRunId
   );

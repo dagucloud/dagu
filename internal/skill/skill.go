@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package skill reads, checks, hashes and writes skill folders. A skill folder
@@ -57,6 +57,13 @@ const (
 	// MaxDownloadSkills and MaxDownloadBytes limit one ZIP download.
 	MaxDownloadSkills = 100
 	MaxDownloadBytes  = 256 << 20
+
+	// MaxSkillsPerStep and CatalogTokenBudget limit the skills of one step.
+	MaxSkillsPerStep   = 20
+	CatalogTokenBudget = 2000
+	// MaxStepTextBytes limits the text that a step reads of its skills: the
+	// bodies and the files that read_skill_file returns.
+	MaxStepTextBytes = 4 << 20
 )
 
 // Severity of an issue.
@@ -153,6 +160,9 @@ type File struct {
 	// Text is true when the file is valid UTF-8 text that the model can read
 	// (SKILL.md, references and scripts).
 	Text bool `json:"text"`
+	// Executable is true when the file has an execute bit. It is always
+	// false on a system without execute bits.
+	Executable bool `json:"executable,omitempty"`
 }
 
 // Skill is the result of the read of one skill folder. A skill with an error
@@ -249,6 +259,24 @@ func (s *Skill) File(path string) (File, bool) {
 // Stats returns the sizes of the body of SKILL.md.
 func (s *Skill) Stats() Stats { return s.stats }
 
+// StepTextBytes returns the size of the text that a step reads of the skill:
+// the body of SKILL.md and the files that read_skill_file returns.
+func (s *Skill) StepTextBytes() int {
+	n := s.stats.BodyBytes
+	for _, f := range s.Files {
+		if IsReadable(f.Path) && f.Size <= MaxReadFileBytes {
+			n += int(f.Size)
+		}
+	}
+	return n
+}
+
+// CatalogLineBytes returns the size of the line "- <name>: <description>" of
+// a skill in the catalog of a step, with its line end.
+func CatalogLineBytes(name, description string) int {
+	return len("- ") + len(name) + len(": ") + len(description) + 1
+}
+
 // Stats holds the sizes of a body.
 type Stats struct {
 	BodyBytes  int
@@ -285,4 +313,10 @@ func IsTextPath(rel string) bool {
 	}
 	top, _, ok := strings.Cut(rel, "/")
 	return ok && (top == DirReferences || top == DirScripts)
+}
+
+// IsReadable reports whether read_skill_file serves the path: a file of
+// references/ or scripts/ other than .gitkeep.
+func IsReadable(rel string) bool {
+	return rel != FileName && IsTextPath(rel) && !strings.HasSuffix(rel, "/"+KeepFileName)
 }

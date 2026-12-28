@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package replaycache
@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 )
 
 const (
@@ -225,7 +225,7 @@ func read[T any](path string) (map[string]T, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read replay cache: %w", err)
 	}
-	if err := json.Unmarshal(data, &entries); err != nil {
+	if err := json.Unmarshal(data, &entries); err != nil || entries == nil {
 		return map[string]T{}, nil
 	}
 	return entries, nil

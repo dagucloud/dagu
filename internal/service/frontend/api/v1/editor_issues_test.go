@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -9,10 +9,10 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/token"
 	"github.com/stretchr/testify/assert"
@@ -75,6 +75,17 @@ func TestBuildValidationIssuesStep(t *testing.T) {
 	assert.Equal(t, api.ValidationIssueSeverityWarning, issues[2].Severity)
 	assert.Equal(t, api.ValidationIssueSourceWarning, issues[2].Source)
 	assert.Equal(t, "careful", issues[2].Message)
+}
+
+// A params schema that is not found is an issue of params.schema.
+func TestBuildValidationIssuesMissingSchema(t *testing.T) {
+	t.Parallel()
+	_, err := spec.LoadYAML(t.Context(), []byte("params: {schema: ./missing.json}\nsteps: [{run: 'true'}]"))
+	issues := buildValidationIssues(err, nil, nil)
+	require.Len(t, issues, 1)
+	require.NotNil(t, issues[0].FieldPath)
+	assert.Equal(t, "params.schema", *issues[0].FieldPath)
+	assert.Contains(t, issues[0].Message, "field 'params': failed to get JSON schema: failed to load schema from ./missing.json: schema file not found for")
 }
 
 func TestBuildValidationIssuesNotice(t *testing.T) {
@@ -300,6 +311,38 @@ func TestIssueAttribution(t *testing.T) {
 			want:   wantIssue{step: "b", stepPath: "steps[1]", field: "steps[1].with"},
 		},
 		{
+			name:   "mistyped key of a with",
+			source: "steps:\n  - name: a\n    command: echo\n  - name: b\n    action: http.request\n    with:\n      metod: GET\n      url: x\n",
+			count:  1,
+			want:   wantIssue{step: "b", stepPath: "steps[1]", field: "steps[1].with.metod"},
+		},
+		{
+			name:   "mistyped key of a foreach",
+			source: "steps:\n  - name: a\n    command: echo\n  - name: b\n    foreach: {itmes: [1]}\n",
+			count:  1,
+			want:   wantIssue{step: "b", stepPath: "steps[1]", field: "steps[1].foreach"},
+		},
+		{
+			name:   "mistyped key of a parallel",
+			source: "steps:\n  - name: a\n    command: echo\n  - name: b\n    action: dag.run\n    with: {dag: c}\n    parallel: {itms: [1]}\n",
+			count:  1,
+			want:   wantIssue{step: "b", stepPath: "steps[1]", field: "steps[1].parallel"},
+		},
+		{
+			// The second error has no value, so the step as written finds it.
+			name:   "each of two errors of a step",
+			source: "steps:\n  - name: a\n    command: echo\n  - name: b\n    command: echo\n    worker_selector: {gpu: \"true\"}\n    nodes: gpu\n",
+			count:  2,
+			issue:  1,
+			want:   wantIssue{step: "b", stepPath: "steps[1]", field: "steps[1].nodes"},
+		},
+		{
+			name:   "unknown action of a step beside one that has it too",
+			source: "steps:\n  - name: a\n    action: http.reqest\n  - name: b\n    action: http.reqest\n",
+			count:  1,
+			want:   wantIssue{step: "a", stepPath: "steps[0]", field: "steps[0].action"},
+		},
+		{
 			name: "input of a custom action",
 			source: "step_types:\n  greet:\n    type: command\n    input_schema:\n      type: object\n      additionalProperties: false\n" +
 				"      properties:\n        repeat:\n          type: integer\n    template:\n      command: echo hi\n" +
@@ -441,6 +484,12 @@ func TestRawDoc(t *testing.T) {
 	})
 	t.Run("only the first document", func(t *testing.T) {
 		raw := parseRawDoc([]byte("steps:\n  - name: a\n    command: x\n---\nname: sub\nsteps:\n  - name: z\n    command: y\n"))
+		require.NotNil(t, raw)
+		require.Len(t, raw.steps, 1)
+		assert.Equal(t, "a", raw.steps[0].name)
+	})
+	t.Run("leading byte order mark", func(t *testing.T) {
+		raw := parseRawDoc([]byte("\ufeffsteps:\n  - name: a\n    command: x\n"))
 		require.NotNil(t, raw)
 		require.Len(t, raw.steps, 1)
 		assert.Equal(t, "a", raw.steps[0].name)

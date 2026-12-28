@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { components, NodeStatus, paths, Status } from '@/api/v1/schema';
@@ -28,6 +28,8 @@ export interface RunHandler {
 export interface WaitingCounts {
   approvals: number;
   humanTasks: number;
+  /** Chat steps that wait for a message. */
+  chats: number;
   agent: number;
   firstWaitingStep: string | null;
 }
@@ -79,8 +81,6 @@ export interface WorkspacePermissions {
   canRunDags: boolean;
   /** Run unsaved draft, Run step. */
   canExecute: boolean;
-  /** Approve, reject and submit of manual actions (together with canRunDags). */
-  canExecuteForWorkspace: boolean;
   isAdmin: boolean;
   canManageProfiles: boolean;
   /** False on a remote node: the gate describes the local server only. */

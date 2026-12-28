@@ -14,7 +14,7 @@ import {
   NotificationProviderType,
   NotificationTargetProviderType,
 } from '../../../../../api/v1/schema';
-import { TOKEN_KEY } from '../../../../../contexts/AuthContext';
+import { getSessionHeaders } from '@/lib/authHeaders';
 
 export type NotificationSettings =
   components['schemas']['DAGNotificationSettings'];
@@ -539,10 +539,9 @@ export function subscriptionInput(
 }
 
 export function authHeaders(): HeadersInit {
-  const token = localStorage.getItem(TOKEN_KEY);
   return {
     'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...getSessionHeaders(),
   };
 }
 

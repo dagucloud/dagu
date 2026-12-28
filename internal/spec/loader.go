@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -7,20 +7,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"dario.cat/mergo"
-	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/cmn/yamlutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec/types"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/cmn/buildenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/cmn/yamlutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec/types"
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/goccy/go-yaml"
@@ -48,20 +49,21 @@ func WithBaseConfig(baseDAG string) LoadOption {
 	}
 }
 
+// WithBaseConfigFallback sets the base config files that apply, each over
+// the one before it, while the file of WithBaseConfig does not exist. A
+// fallback file that does not exist is skipped.
+func WithBaseConfigFallback(files ...string) LoadOption {
+	return func(o *buildOpts) {
+		o.BaseFallback = files
+	}
+}
+
 // WithBaseConfigContent sets the raw base config YAML content directly.
 // This is used in distributed mode where workers may not have local base config files.
 // When set, this takes precedence over the base config file path.
 func WithBaseConfigContent(content []byte) LoadOption {
 	return func(o *buildOpts) {
 		o.BaseConfigContent = content
-	}
-}
-
-// WithWorkspaceBaseConfigDir sets the directory containing workspace base configs.
-// Named workspace DAGs inherit <dir>/<workspace>/base.yaml after the global base config.
-func WithWorkspaceBaseConfigDir(dir string) LoadOption {
-	return func(o *buildOpts) {
-		o.WorkspaceBaseConfigDir = dir
 	}
 }
 
@@ -107,9 +109,9 @@ func WithoutEval() LoadOption {
 	}
 }
 
-// WithRunValues gives a param's eval the run's dates and context. Without
-// it, an eval that reads them waits for the run, and so does every eval
-// after it: see ir.DAG.DeferredParams.
+// WithRunValues makes the load evaluate every param's eval, with the run's
+// dates and context. Only the run itself loads its DAG so: see
+// ir.DAG.DeferredParams.
 func WithRunValues(dates []ir.DateValue, runContext cmnvalue.BuiltinContext) LoadOption {
 	return func(o *buildOpts) {
 		o.Flags |= buildFlagRunValues
@@ -118,20 +120,21 @@ func WithRunValues(dates []ir.DateValue, runContext cmnvalue.BuiltinContext) Loa
 	}
 }
 
-// DeferParamEvals makes every param's eval wait for the run, as one that
-// reads the run's values does, so the load runs no eval command.
-func DeferParamEvals() LoadOption {
+// DeferAllParamEvals makes every param's eval wait for the run, also when a
+// map-form worker_selector or queue reads a value. Those fields then stay as
+// written.
+func DeferAllParamEvals() LoadOption {
 	return func(o *buildOpts) {
-		o.Flags |= buildFlagDeferParamEval
+		o.Flags |= buildFlagDeferWorkerSelector | buildFlagDeferQueue
 	}
 }
 
-// DeferAllParamEvals makes every param's eval wait for the run, as
-// DeferParamEvals does, also when a map-form worker_selector reads a value.
-// The selector then stays as written, so the load runs no eval command.
-func DeferAllParamEvals() LoadOption {
+// DeferQueue leaves a queue that reads values as written, for a load that
+// lacks the run's values or of a run that already holds its queue. The other
+// fields resolve as usual.
+func DeferQueue() LoadOption {
 	return func(o *buildOpts) {
-		o.Flags |= buildFlagDeferParamEval | buildFlagDeferAllParamEvals | buildFlagDeferWorkerSelector
+		o.Flags |= buildFlagDeferQueue
 	}
 }
 
@@ -154,6 +157,14 @@ func OnlyMetadata() LoadOption {
 func WithName(name string) LoadOption {
 	return func(o *buildOpts) {
 		o.Name = name
+	}
+}
+
+// WithQueue makes queue the run's queue in place of the DAG's queue field,
+// which then is not resolved. An empty queue keeps the field.
+func WithQueue(queue string) LoadOption {
+	return func(o *buildOpts) {
+		o.QueueOverride = strings.TrimSpace(queue)
 	}
 }
 
@@ -193,6 +204,36 @@ func SkipSchemaValidation() LoadOption {
 	}
 }
 
+// WithoutSchemaFetch leaves unread a params schema that a path or a URL
+// names, so the load reads no file and makes no request for it. Such params
+// then take no value from the DAG, as when the schema declares none. It
+// serves a load that reads only what the steps declare.
+func WithoutSchemaFetch() LoadOption {
+	return func(o *buildOpts) {
+		o.Flags |= buildFlagNoSchemaFetch
+	}
+}
+
+// SkipSkillRead keeps the names of a skills list and reads no skill folder:
+// each skill holds its name only. It serves a load whose skills come from the
+// DAG of a stored run, or that never runs the steps.
+func SkipSkillRead() LoadOption {
+	return func(o *buildOpts) {
+		o.Flags |= buildFlagSkipSkillRead
+	}
+}
+
+// WithSkills gives the skills that a run received, such as those that a
+// dispatch carries. A skills list takes each skill it names from skills and
+// reads no skill folder. A name that skills does not hold is a validation
+// error. SkipSkillRead takes precedence.
+func WithSkills(skills []ir.SkillEntry) LoadOption {
+	return func(o *buildOpts) {
+		o.Flags |= buildFlagGivenSkills
+		o.Skills = skills
+	}
+}
+
 // WithSkipBaseHandlers skips merging handlerOn from base config.
 // This is used for sub-DAG runs to prevent handler inheritance from base config.
 // Sub-DAGs should have their own handlers defined explicitly if needed.
@@ -220,6 +261,16 @@ func WithDefaultWorkingDir(defaultWorkingDir string) LoadOption {
 func WithSourceFile(sourceFile string) LoadOption {
 	return func(o *buildOpts) {
 		o.SourceFile = strings.TrimSpace(sourceFile)
+	}
+}
+
+// WithEntryFile sets the path that the loaded file has in its DAG directory,
+// for a file that is loaded from where its symbolic links lead. It names the
+// DAG in its workload identities while the links lead to the loaded file, and
+// changes nothing else.
+func WithEntryFile(entryFile string) LoadOption {
+	return func(o *buildOpts) {
+		o.EntryFile = entryFile
 	}
 }
 
@@ -272,6 +323,22 @@ func LoadWithResult(ctx context.Context, nameOrPath string, opts ...LoadOption) 
 	}
 	ReportValueReferenceNotices(dag, &collector)
 	return &LoadResult{DAG: dag, ValueReferenceNotices: collector.Notices()}, nil
+}
+
+// LoadRunMetadata loads the current metadata of the DAG of a run whose saved
+// DAG is snapshot: the DAG of the file the run came from, or that file's
+// document of the local DAG the run ran. opts give the base configs and the
+// DAG directory. It fails with ErrNameOrPathRequired when the run records no
+// file.
+func LoadRunMetadata(ctx context.Context, snapshot *ir.DAG, opts ...LoadOption) (*ir.DAG, error) {
+	current, err := Load(ctx, snapshot.SourceFile, slices.Concat(opts, []LoadOption{OnlyMetadata(), WithoutEval(), SkipSchemaValidation()})...)
+	if err != nil {
+		return nil, err
+	}
+	if local, ok := current.LocalDAGs[snapshot.Name]; ok {
+		return local, nil
+	}
+	return current, nil
 }
 
 func loadBuildContext(ctx context.Context, opts ...LoadOption) buildContext {
@@ -518,7 +585,10 @@ func assembleLoadedDAGs(dags []*ir.DAG, emptyErr error) (*ir.DAG, error) {
 	return mainDAG, nil
 }
 
-// attachLocalDAGs registers secondary documents as named local DAGs.
+// attachLocalDAGs registers secondary documents as named local DAGs. A local
+// DAG runs only within a run of the main DAG, which disabled: true already
+// refuses, so a local DAG is never disabled by itself, whatever the base
+// config gave it.
 func attachLocalDAGs(mainDAG *ir.DAG, localDAGs []*ir.DAG) error {
 	if len(localDAGs) == 0 {
 		return nil
@@ -530,6 +600,7 @@ func attachLocalDAGs(mainDAG *ir.DAG, localDAGs []*ir.DAG) error {
 		if dag.Name == "" {
 			return fmt.Errorf("child ir.DAG at index %d must have a name", index)
 		}
+		dag.Disabled = false
 		mainDAG.LocalDAGs[dag.Name] = dag
 	}
 	return nil
@@ -574,37 +645,27 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 		return nil, err
 	}
 
-	fileBase := base
-	fileWorkspace := ""
-	if len(docs) > 0 {
-		fileWorkspace = workspaceNameFromDocument(docs[0].data)
-		fileBase, err = loadEffectiveBaseDefinition(ctx.opts, docs[0].data, base)
-		if err != nil {
-			return nil, documentError(docs, docs[0].index, err)
-		}
-	}
-
+	ctx.skillLoads = &skillLoads{}
+	// The files of the local DAGs go to the worker with those of the first.
+	ctx.sendsFiles = base != nil && sendsFiles(base.source.values) ||
+		slices.ContainsFunc(docs, func(doc dagDocument) bool { return sendsFiles(doc.data) })
 	dags := make([]*ir.DAG, 0, len(docs))
 	for _, doc := range docs {
-		docBase := fileBase
-		baseWorkspace := fileWorkspace
-		if name := workspaceNameFromDocument(doc.data); doc.index != 0 && name != "" {
-			baseWorkspace = name
-			docBase, err = loadEffectiveBaseDefinition(ctx.opts, doc.data, base)
-			if err != nil {
-				return nil, documentError(docs, doc.index, err)
-			}
+		dag, err := processDAGDocument(buildDocumentContext(ctx, doc.index), doc.data, base, filePath, data)
+		if err == nil && ctx.opts.Has(buildFlagGivenSkills) && !ctx.opts.Has(buildFlagSkipSkillRead) {
+			err = checkGivenSkills(dag, ctx.opts.Skills)
 		}
-
-		dag, err := processDAGDocument(buildDocumentContext(ctx, doc.index), doc.data, docBase, filePath, data)
 		if err != nil {
 			return nil, documentError(docs, doc.index, err)
 		}
-		dag.BaseConfigWorkspace = &baseWorkspace
 		dags = append(dags, dag)
 	}
 	if err := validateUniqueNames(dags); err != nil {
 		return nil, err
+	}
+	setIdentityFile(ctx, dags, filePath)
+	for _, dag := range dags {
+		dag.BuildWarnings = append(dag.BuildWarnings, ctx.skillLoads.warningList()...)
 	}
 	return dags, nil
 }
@@ -690,18 +751,49 @@ func readBaseDefinitionData(opts buildOpts) (*baseConfigSource, string, error) {
 	if len(opts.BaseConfigContent) > 0 {
 		return parseBaseConfig(opts.BaseConfigContent), "embedded base config", nil
 	}
-	if opts.Base == "" {
+	if opts.Base != "" {
+		source, err := baseConfigFiles.load(opts.Base, fileutil.ReadFile)
+		switch {
+		case err == nil:
+			return source, "base config", nil
+		case !errors.Is(err, os.ErrNotExist):
+			return nil, "", fmt.Errorf("failed to read base config: %w", err)
+		}
+	}
+	return readBaseFallback(opts.BaseFallback)
+}
+
+// readBaseFallback returns the base config that files make, each merged
+// over the one before it, or nil when none exists.
+func readBaseFallback(files []string) (*baseConfigSource, string, error) {
+	var merged *baseConfigSource
+	for _, file := range files {
+		source, err := baseConfigFiles.load(file, fileutil.ReadFile)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			continue
+		case err != nil:
+			return nil, "", fmt.Errorf("failed to read base config %s: %w", file, err)
+		case source.err != nil:
+			return nil, "", fmt.Errorf("failed to unmarshal base config %s: %w", file, source.err)
+		case merged == nil:
+			merged = source
+			continue
+		}
+		values, err := mergeDefinitionMaps(merged.values, source.values)
+		if err != nil {
+			return nil, "", err
+		}
+		raw, err := marshalDefinitionYAML(values)
+		if err != nil {
+			return nil, "", fmt.Errorf("failed to marshal merged base config: %w", err)
+		}
+		merged = &baseConfigSource{raw: raw, values: values}
+	}
+	if merged == nil {
 		return nil, "", nil
 	}
-
-	source, err := baseConfigFiles.load(opts.Base, fileutil.ReadFile)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, "", nil
-		}
-		return nil, "", fmt.Errorf("failed to read base config: %w", err)
-	}
-	return source, "base config", nil
+	return merged, "base config", nil
 }
 
 // processDAGDocument processes a single DAG document from the YAML file.
@@ -748,118 +840,18 @@ func processDAGDocument(
 	return dag, nil
 }
 
-// loadEffectiveBaseDefinition returns the base definition that applies to a document.
-// Embedded base configs are already effective for distributed workers, so local
-// workspace config files are only considered when loading from filesystem state.
-func loadEffectiveBaseDefinition(opts buildOpts, doc map[string]any, base *baseDefinition) (*baseDefinition, error) {
-	override, err := readWorkspaceBaseDefinitionData(opts, doc)
-	if err != nil {
-		return nil, err
-	}
-	if override == nil || len(override.raw) == 0 {
-		return base, nil
-	}
-	return mergeBaseDefinitionData(base, override)
-}
-
-// readWorkspaceBaseDefinitionData returns the base source for a named workspace DAG.
-func readWorkspaceBaseDefinitionData(opts buildOpts, doc map[string]any) (*baseConfigSource, error) {
-	if opts.WorkspaceBaseConfigDir == "" || len(opts.BaseConfigContent) > 0 {
-		return nil, nil
-	}
-
-	workspaceName := workspaceNameFromDocument(doc)
-	if workspaceName == "" {
-		return nil, nil
-	}
-
-	source, err := baseConfigFiles.load(filepath.Join(opts.WorkspaceBaseConfigDir, workspaceName, workspace.BaseConfigFileName), fileutil.ReadFile)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("failed to read workspace base config %q: %w", workspaceName, err)
-	}
-	return source, nil
-}
-
-func workspaceNameFromDocument(doc map[string]any) string {
-	for _, key := range []string{"labels", "tags"} {
-		labels, ok := labelsValueFromRaw(doc[key])
-		if !ok {
-			continue
-		}
-
-		var workspaceName string
-		for _, entry := range labels.Entries() {
-			labelKey := strings.ToLower(strings.TrimSpace(entry.Key()))
-			if labelKey != "workspace" {
-				continue
-			}
-
-			value := strings.TrimSpace(entry.Value())
-			if err := workspace.ValidateName(value); err != nil {
-				return ""
-			}
-			if workspaceName != "" && !strings.EqualFold(workspaceName, value) {
-				return ""
-			}
-			workspaceName = value
-		}
-		if workspaceName != "" {
-			return workspaceName
-		}
-	}
-	return ""
-}
-
-func labelsValueFromRaw(raw any) (types.LabelsValue, bool) {
-	if raw == nil {
-		return types.LabelsValue{}, false
-	}
-
-	data, err := yaml.Marshal(raw)
-	if err != nil {
-		return types.LabelsValue{}, false
-	}
-
-	var labels types.LabelsValue
-	if err := yaml.Unmarshal(data, &labels); err != nil {
-		return types.LabelsValue{}, false
-	}
-	if labels.IsZero() {
-		return types.LabelsValue{}, false
-	}
-	return labels, true
-}
-
-func mergeBaseDefinitionData(base *baseDefinition, override *baseConfigSource) (*baseDefinition, error) {
-	if base == nil {
-		return override.decode("workspace base config")
-	}
-	if override.err != nil {
-		return nil, fmt.Errorf("failed to unmarshal workspace base config: %w", override.err)
-	}
-
-	mergedMap, err := mergeDefinitionMaps(base.source.values, override.values)
-	if err != nil {
-		return nil, err
-	}
-	def, err := decode(mergedMap)
-	if err != nil {
-		return nil, fmt.Errorf("failed to decode merged base config: %w", err)
-	}
-	mergedRaw, err := yaml.Marshal(mergedMap)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal merged base config: %w", err)
-	}
-	return &baseDefinition{
-		definition: def,
-		source:     &baseConfigSource{raw: mergedRaw, values: mergedMap},
-	}, nil
-}
-
+// mergeDefinitionMaps merges the raw base config override over base. Maps
+// merge key by key, but for the few keys whose values belong together.
 func mergeDefinitionMaps(base, override map[string]any) (map[string]any, error) {
+	merged, err := mergeDefinitionValues(base, override)
+	if err != nil {
+		return nil, err
+	}
+	replaceMergedIdentities(merged, override)
+	return merged, nil
+}
+
+func mergeDefinitionValues(base, override map[string]any) (map[string]any, error) {
 	merged := cloneMap(base)
 	if merged == nil {
 		merged = make(map[string]any, len(override))
@@ -891,7 +883,7 @@ func mergeDefinitionMaps(base, override map[string]any) (map[string]any, error) 
 			continue
 		}
 		if ok && baseIsMap && overrideIsMap {
-			mergedNested, err := mergeDefinitionMaps(baseMap, overrideMap)
+			mergedNested, err := mergeDefinitionValues(baseMap, overrideMap)
 			if err != nil {
 				return nil, err
 			}
@@ -981,6 +973,11 @@ func prepareDocumentContext(ctx buildContext, baseDef, spec *dag) (buildContext,
 		return ctx, nil, err
 	}
 	ctx = ctx.WithCustomStepTypes(customStepTypes)
+	if ctx.index == 0 && placementReadsValues(ctx, spec, baseDef) {
+		opts := ctx.opts
+		opts.Flags |= buildFlagEvalPlacement
+		ctx = ctx.WithOpts(opts)
+	}
 
 	if baseDef == nil {
 		return ctx, new(ir.DAG), nil
@@ -991,6 +988,7 @@ func prepareDocumentContext(ctx buildContext, baseDef, spec *dag) (buildContext,
 		return ctx, nil, err
 	}
 	ctx.baseDAG = baseDAG
+	ctx.baseEnv = baseDef.Env
 	ctx.baseDefaults = baseDefaults
 	return ctx, baseDAG, nil
 }
@@ -1018,7 +1016,7 @@ func documentYAML(index int, doc map[string]any, fullData []byte) ([]byte, error
 	if index == 0 {
 		return fullData, nil
 	}
-	return yaml.Marshal(doc)
+	return marshalDefinitionYAML(doc)
 }
 
 // buildBaseDAG builds a new base DAG from the base definition.
@@ -1030,7 +1028,8 @@ func buildBaseDAG(ctx buildContext, baseDef *dag) (*ir.DAG, error) {
 	buildOpts := ctx.opts
 	buildOpts.Parameters = ""
 	buildOpts.ParametersList = nil
-	buildOpts.Flags |= buildFlagDeferWorkerSelector | buildFlagBaseDefinition
+	buildOpts.QueueOverride = ""
+	buildOpts.Flags |= buildFlagDeferWorkerSelector | buildFlagDeferQueue | buildFlagBaseDefinition
 
 	customStepTypes, err := buildCustomStepActionRegistry(stepTypesOf(baseDef), nil, actionsOf(baseDef), nil)
 	if err != nil {
@@ -1398,6 +1397,10 @@ func typedUnionDecodeHook() mapstructure.DecodeHookFunc {
 		if to == reflect.TypeFor[types.ContinueOnValue]() {
 			return decodeViaYAML[types.ContinueOnValue](data)
 		}
+		// Handle types.FailOnValue
+		if to == reflect.TypeFor[types.FailOnValue]() {
+			return decodeViaYAML[types.FailOnValue](data)
+		}
 		// Handle types.PortValue
 		if to == reflect.TypeFor[types.PortValue]() {
 			return decodeViaYAML[types.PortValue](data)
@@ -1442,7 +1445,7 @@ func decodeViaYAML[T any](data any) (T, error) {
 		return result, nil
 	}
 	// Convert the data to YAML bytes
-	yamlBytes, err := yaml.Marshal(data)
+	yamlBytes, err := marshalDefinitionYAML(data)
 	if err != nil {
 		return result, fmt.Errorf("failed to marshal to YAML: %w", err)
 	}
@@ -1451,6 +1454,23 @@ func decodeViaYAML[T any](data any) (T, error) {
 		return result, fmt.Errorf("failed to unmarshal from YAML: %w", err)
 	}
 	return result, nil
+}
+
+// marshalDefinitionYAML encodes definition values that are decoded again later.
+// The default encoder writes some floats with an exponent and no decimal point
+// (1e-05), which the decoder reads back as a string, so floats are written in
+// decimal form.
+func marshalDefinitionYAML(value any) ([]byte, error) {
+	return yaml.MarshalWithOptions(value, yaml.CustomMarshaler(func(v float64) ([]byte, error) {
+		if math.IsInf(v, 0) || math.IsNaN(v) {
+			return yaml.Marshal(v)
+		}
+		text := strconv.FormatFloat(v, 'f', -1, 64)
+		if !strings.Contains(text, ".") {
+			text += ".0" // keep it a float
+		}
+		return []byte(text), nil
+	}))
 }
 
 // merge merges the source ir.DAG into the destination DAG.

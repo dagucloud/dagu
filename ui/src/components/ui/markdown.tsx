@@ -7,6 +7,11 @@ import { MermaidBlock } from '@/components/ui/mermaid-block';
 interface MarkdownProps {
   content: string;
   className?: string;
+  /**
+   * Shows each image as a link. An image in untrusted text, such as the reply
+   * of a model, otherwise makes the browser contact its host unasked.
+   */
+  imagesAsLinks?: boolean;
 }
 
 const inlineCodeStyle: CSSProperties = {
@@ -41,12 +46,27 @@ const elementStyles = [
 ];
 
 // Compact markdown renderer for chat messages
-export function Markdown({ content, className }: MarkdownProps) {
+export function Markdown({
+  content,
+  className,
+  imagesAsLinks = false,
+}: MarkdownProps) {
   return (
     <div className={cn('text-xs break-words', elementStyles, className)}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
+          ...(imagesAsLinks && {
+            img: ({ src, alt }) => (
+              <a
+                href={typeof src === 'string' ? src : undefined}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {alt || src}
+              </a>
+            ),
+          }),
           // Custom code block rendering
           code({ className: codeClassName, children, style, ...props }) {
             const isInline = !codeClassName;

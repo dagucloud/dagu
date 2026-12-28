@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1272,7 +1272,7 @@ func TestValidateCustomStepInput_DefersRuntimeExpressionLeaves(t *testing.T) {
 			t.Parallel()
 
 			schema := mustResolveCustomStepInputSchema(t, tt.schema)
-			_, err := validateCustomStepInput("test", schema, "with", tt.input)
+			_, err := validateCustomStepInput("test", schema, tt.input)
 			tt.assertErr(t, err)
 		})
 	}

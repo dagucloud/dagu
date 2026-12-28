@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -23,7 +23,9 @@ import {
   NotificationEventType,
   NotificationProviderType,
 } from '../../../../api/v1/schema';
+import { useCanChangeNotificationChannels } from '../../../../contexts/AuthContext';
 import { useConfig } from '../../../../contexts/ConfigContext';
+import { useRequestNamespace } from '../../../../contexts/NamespaceContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import {
   DAGLocalTargetsSection,
@@ -47,13 +49,14 @@ import {
   testEventForTarget,
 } from './notifications/notificationDrafts';
 import { useNotificationSettings } from './notifications/useNotificationSettings';
+import { useNamespaceLabel } from '@/contexts/NamespaceContext';
+import { NAMESPACE_PARAM } from '@/lib/namespace';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 
 type NotificationsTabProps = {
   fileName: string;
-  workspaceName?: string;
   /** Called with the unsaved-changes state when it changes, and once on mount. */
   onDirtyChange?: (dirty: boolean) => void;
 };
@@ -87,6 +90,7 @@ function DAGNotificationHeader({
   onResetDAG,
   onSave,
 }: DAGNotificationHeaderProps) {
+  const canChangeChannels = useCanChangeNotificationChannels();
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-3 @3xl:flex-row @3xl:items-start @3xl:justify-between">
@@ -177,30 +181,31 @@ function DAGNotificationHeader({
           <RouteIcon className="h-4 w-4" />
           <I18nText text={'Rules'} />
         </Link>
-        <Link
-          to="/notification-channels"
-          className="inline-flex h-10 items-center gap-2 border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground"
-        >
-          <Mail className="h-4 w-4" />
-          <I18nText text={'Channels'} />
-        </Link>
+        {canChangeChannels && (
+          <Link
+            to="/notification-channels"
+            className="inline-flex h-10 items-center gap-2 border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground"
+          >
+            <Mail className="h-4 w-4" />
+            <I18nText text={'Channels'} />
+          </Link>
+        )}
       </div>
     </div>
   );
 }
 
-function NotificationsTab({
-  fileName,
-  workspaceName,
-  onDirtyChange,
-}: NotificationsTabProps) {
+function NotificationsTab({ fileName, onDirtyChange }: NotificationsTabProps) {
   const { ts } = useI18n();
   const config = useConfig();
   const remoteNode = useRemoteNode();
-  const query = useMemo(
-    () => `?remoteNode=${encodeURIComponent(remoteNode)}`,
-    [remoteNode]
-  );
+  const canChangeChannels = useCanChangeNotificationChannels();
+  const namespace = useRequestNamespace();
+  const query = useMemo(() => {
+    const params = new URLSearchParams({ remoteNode });
+    if (namespace) params.set(NAMESPACE_PARAM, namespace);
+    return `?${params.toString()}`;
+  }, [namespace, remoteNode]);
   const {
     draft,
     setDraft,
@@ -208,7 +213,6 @@ function NotificationsTab({
     setHasDAGSettings,
     channels,
     effectiveRoutes,
-    effectiveRouteSourceLabel,
     isLoading,
     error,
     loadError,
@@ -220,7 +224,6 @@ function NotificationsTab({
     apiURL: config.apiURL,
     fileName,
     query,
-    workspaceName,
   });
   const [isSaving, setIsSaving] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
@@ -230,12 +233,10 @@ function NotificationsTab({
   useEffect(() => {
     onDirtyChangeRef.current?.(hasUnsavedChanges);
   }, [hasUnsavedChanges]);
-  const localizedRouteSourceLabel =
-    effectiveRouteSourceLabel === 'Global rules'
-      ? ts('Global rules')
-      : ts('{workspace} workspace rules', {
-          workspace: workspaceName ?? '',
-        });
+  const namespaceLabel = useNamespaceLabel();
+  const localizedRouteSourceLabel = ts('{namespace} namespace rules', {
+    namespace: namespaceLabel,
+  });
   const [testingTargetId, setTestingTargetId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [resetVisible, setResetVisible] = useState(false);
@@ -549,7 +550,9 @@ function NotificationsTab({
           draft={draft}
           channels={channels}
           testingTargetId={testingTargetId}
-          manageChannelsHref="/notification-channels"
+          manageChannelsHref={
+            canChangeChannels ? '/notification-channels' : undefined
+          }
           onAdd={addSubscription}
           onUpdate={updateSubscription}
           onDelete={setDeleteSubscriptionIndex}
@@ -584,7 +587,7 @@ function NotificationsTab({
         >
           <I18nText
             text={
-              'Remove this workflow override and inherit workspace or Global notification rules?'
+              'Remove this workflow override and inherit the namespace notification rules?'
             }
           />
         </ConfirmDialog>

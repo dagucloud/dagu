@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package types_test
@@ -6,7 +6,7 @@ package types_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/spec/types"
+	"github.com/dagucloud/dagu/v3/internal/spec/types"
 	"github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -72,6 +72,15 @@ RATIO: 0.5
 `,
 			wantEntryCount: 3,
 			wantEntries:    map[string]string{"PORT": "8080", "ENABLED": "true", "RATIO": "0.5"},
+		},
+		{
+			name: "NumbersInDecimalForm",
+			input: `
+- RATE: 0.00001
+- BUDGET: 2500000.5
+`,
+			wantEntryCount: 2,
+			wantEntries:    map[string]string{"RATE": "0.00001", "BUDGET": "2500000.5"},
 		},
 		{
 			name: "ValueWithEqualsSign",

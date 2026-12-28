@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package engine
@@ -16,23 +16,24 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filematerialization "github.com/dagucloud/dagu/v2/internal/persis/file/materialization"
-	"github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/dagucloud/dagu/v2/internal/profile"
-	rtagent "github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/artifactpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logpath"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filematerialization "github.com/dagucloud/dagu/v3/internal/persis/file/materialization"
+	"github.com/dagucloud/dagu/v3/internal/proc"
+	"github.com/dagucloud/dagu/v3/internal/profile"
+	rtagent "github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 func (e *Engine) RunFile(ctx context.Context, path string, opts RunOptions) (*Run, error) {
@@ -51,6 +52,17 @@ func (e *Engine) RunYAML(ctx context.Context, data []byte, opts RunOptions) (*Ru
 		return nil, err
 	}
 	return e.runLoaded(ctx, dag, opts)
+}
+
+// runMode returns the execution mode of a run with opts.
+func (e *Engine) runMode(opts RunOptions) ExecutionMode {
+	if opts.Mode != "" {
+		return opts.Mode
+	}
+	if e.defaultMode != "" {
+		return e.defaultMode
+	}
+	return ExecutionModeLocal
 }
 
 func (e *Engine) Status(ctx context.Context, ref RunRef) (*Status, error) {
@@ -346,7 +358,6 @@ func (e *Engine) loadYAML(ctx context.Context, data []byte, opts RunOptions) (*i
 func (e *Engine) loadOptions(opts RunOptions) []spec.LoadOption {
 	loadOpts := []spec.LoadOption{
 		spec.WithBaseConfig(e.cfg.Paths.BaseConfig),
-		spec.WithWorkspaceBaseConfigDir(e.cfg.WorkspaceBaseConfigDir()),
 		spec.WithDAGsDir(e.cfg.Paths.DAGsDir),
 	}
 	if opts.Name != "" {
@@ -389,6 +400,9 @@ func (e *Engine) runLoaded(ctx context.Context, dag *ir.DAG, opts RunOptions) (*
 	if err := dag.Validate(); err != nil {
 		return nil, err
 	}
+	if err := dag.DisabledError(); err != nil {
+		return nil, err
+	}
 	runID := opts.RunID
 	if runID == "" {
 		id, err := ir.NewDAGRunID()
@@ -399,14 +413,7 @@ func (e *Engine) runLoaded(ctx context.Context, dag *ir.DAG, opts RunOptions) (*
 	} else if err := ir.ValidateDAGRunID(runID); err != nil {
 		return nil, err
 	}
-	mode := opts.Mode
-	if mode == "" {
-		mode = e.defaultMode
-	}
-	if mode == "" {
-		mode = ExecutionModeLocal
-	}
-	switch mode {
+	switch mode := e.runMode(opts); mode {
 	case ExecutionModeLocal:
 		return e.runLocal(ctx, dag, runID, opts)
 	case ExecutionModeDistributed:
@@ -427,7 +434,7 @@ func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts R
 		return nil, err
 	}
 	dagRepository, err := e.dagRepositoryFactory(ctx, e.cfg, DAGRepositoryFactoryOptions{
-		SearchPaths: []string{filepath.Dir(dag.Location)},
+		SearchPaths: dag.ChildDirs(),
 	})
 	if err != nil {
 		_ = logFile.Close()
@@ -453,6 +460,14 @@ func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts R
 	if attempt != nil {
 		attemptID = attempt.ID()
 	}
+	var conversations dagrun.ConversationStore
+	if e.dagRunRepository != nil {
+		conversations = e.dagRunRepository.Conversations()
+	}
+	var identitySource identity.Source
+	if stores.NewIdentitySource != nil {
+		identitySource = stores.NewIdentitySource(identity.Run{DAG: dag, ID: runID})
+	}
 	agentInstance := rtagent.New(
 		runID,
 		dag,
@@ -466,11 +481,13 @@ func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts R
 			AttemptID:                attemptID,
 			RunStateStore:            runStateStore,
 			StateStore:               e.stateStore,
+			Conversations:            conversations,
 			MaterializationStore:     stores.MaterializationStore,
 			NoReuse:                  opts.NoReuse,
 			SecretStore:              stores.SecretStore,
 			SecretReferenceResolver:  stores.secretResolver,
-			ConnectionChecker:        stores.connectionChecker,
+			ConnectionChecker:        stores.connectionCheckerOf(dag),
+			IdentitySource:           identitySource,
 			ProfileStore:             stores.ProfileStore,
 			ProfileResolver:          stores.profileResolver,
 			ServiceRegistry:          e.serviceRegistry,
@@ -480,6 +497,7 @@ func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts R
 			TriggerType:              ir.TriggerTypeManual,
 			DefaultExecMode:          configExecutionMode(e.defaultMode),
 			ArtifactDir:              artifactDir,
+			SkillsDir:                filepath.Join(e.cfg.Paths.DAGsDir, spec.SkillsDirName),
 		},
 	)
 
@@ -522,26 +540,29 @@ func (e *Engine) runDistributed(ctx context.Context, dag *ir.DAG, runID string, 
 	if dag.Type == ir.TypeBuild {
 		return nil, dispatch.ErrBuildRequiresLocal
 	}
-	dist := e.distributed
-	if len(opts.WorkerSelector) > 0 {
-		dist.WorkerSelector = cloneStringMap(opts.WorkerSelector)
+	// The load put the selector of the run's options, when it has one, in the DAG.
+	selector := dag.WorkerSelector
+	if len(opts.WorkerSelector) == 0 && len(e.distributed.WorkerSelector) > 0 {
+		selector = e.distributed.WorkerSelector
 	}
-	client, err := e.coordinatorClient(dist)
+	client, err := e.coordinatorClient(e.distributed)
 	if err != nil {
 		return nil, err
 	}
 	taskOpts := []runtimeexec.TaskOption{
-		runtimeexec.WithBaseConfig(runtimeexec.ResolveBaseConfig(dag.BaseConfigData, e.cfg.Paths.BaseConfig), dag.BaseConfigWorkspace),
+		runtimeexec.WithBaseConfig(runtimeexec.ResolveBaseConfig(dag.BaseConfigData, e.cfg.Paths.BaseConfig)),
 		runtimeexec.WithTriggerType(ir.TriggerTypeManual),
-	}
-	if len(dist.WorkerSelector) > 0 {
-		taskOpts = append(taskOpts, runtimeexec.WithWorkerSelector(dist.WorkerSelector))
+		runtimeexec.WithSkills(ir.SkillEntries(dag)),
+		// The worker loads the definition again, so the task carries the params
+		// that the run was given.
+		runtimeexec.WithTaskParams(spec.StartParams(dag)),
+		runtimeexec.WithWorkerSelector(selector),
 	}
 	if len(dag.Labels) > 0 {
 		taskOpts = append(taskOpts, runtimeexec.WithLabels(strings.Join(dag.Labels.Strings(), ",")))
 	}
 	if dag.SourceFile != "" {
-		taskOpts = append(taskOpts, runtimeexec.WithSourceFile(dag.SourceFile))
+		taskOpts = append(taskOpts, runtimeexec.WithSourceFile(dag.SourceFile, dag.IdentityFile))
 	} else if dag.WorkingDir != "" {
 		taskOpts = append(taskOpts, runtimeexec.WithSourceWorkDir(dag.WorkingDir))
 	}
@@ -552,9 +573,6 @@ func (e *Engine) runDistributed(ctx context.Context, dag *ir.DAG, runID string, 
 		runID,
 		taskOpts...,
 	)
-	if len(dag.Params) > 0 {
-		task.Params = strings.Join(dag.Params, " ")
-	}
 	if err := client.Dispatch(ctx, dispatch.DispatchRequest{Task: task}); err != nil {
 		_ = client.Cleanup(ctx)
 		return nil, fmt.Errorf("dispatch DAG run: %w", err)
@@ -725,19 +743,18 @@ func (e *Engine) runtimeStores(ctx context.Context) RuntimeStores {
 	}
 	switch {
 	case !e.cfg.ConnectionsEnabled:
-		stores.connectionChecker = rtagent.NewDisabledConnectionChecker()
+		disabled := rtagent.NewDisabledConnectionChecker()
+		stores.connectionChecker = func(*ir.DAG) rtagent.ConnectionChecker { return disabled }
 	case stores.OpenConnectionStore != nil:
-		// The embedded engine has no event store, so its status changes
-		// record no event, as its runs record none.
-		stores.connectionChecker = rtagent.NewStoreConnectionChecker(stores.OpenConnectionStore, stores.ConnectionLocks, nil)
+		stores.connectionChecker = func(dag *ir.DAG) rtagent.ConnectionChecker {
+			return newV2ConnectionChecker(dag, stores.OpenConnectionStore, stores.ConnectionLocks, stores.ConnectionCatalogLocks)
+		}
 	}
-	if e.cfg.ProjectsEnabled {
-		if stores.SecretStore != nil {
-			stores.secretResolver = secret.NewProjectReferenceResolver(stores.SecretStore)
-		}
-		if stores.ProfileStore != nil {
-			stores.profileResolver = profile.NewProjectResolver(stores.ProfileStore, stores.SecretStore)
-		}
+	if stores.SecretStore != nil {
+		stores.secretResolver = secret.NewNamespaceReferenceResolver(stores.SecretStore)
+	}
+	if stores.ProfileStore != nil {
+		stores.profileResolver = profile.NewNamespaceResolver(stores.ProfileStore, stores.SecretStore)
 	}
 	return stores
 }
@@ -760,7 +777,7 @@ func paramsMapToList(params map[string]string) []string {
 	sort.Strings(keys)
 	out := make([]string, 0, len(params))
 	for _, key := range keys {
-		out = append(out, key+"="+params[key])
+		out = append(out, key+"="+spec.QuoteParamValue(params[key]))
 	}
 	return out
 }

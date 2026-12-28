@@ -1,33 +1,30 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useMemo } from 'react';
 import {
   useCanExecute,
-  useCanExecuteForWorkspace,
   useCanManageNotifications,
   useCanManageProfiles,
   useCanManageWebhooks,
-  useCanWriteForWorkspace,
+  useCanWrite,
   useIsAdmin,
 } from '@/contexts/AuthContext';
-import { useConfig } from '@/contexts/ConfigContext';
 import { useWorkspaceData } from './context';
 import type { WorkspacePermissions } from './types';
 
-/** Each gate is today's gate of the action; no gate is merged into another. */
+/** The gates of the actions of a workflow, as the server checks them. */
 export function useWorkspacePermissions(): WorkspacePermissions {
-  const { workspaceName, remoteNode, standaloneRun } = useWorkspaceData(
+  const { remoteNode, standaloneRun } = useWorkspaceData(
     'useWorkspacePermissions'
   );
   // A run without its workflow file can be retried or stopped, but nothing
   // that writes the file or its settings applies to it.
   const fileWritable = !standaloneRun;
-  const config = useConfig();
-  const canWrite = useCanWriteForWorkspace(workspaceName) && fileWritable;
-  const canRunDags = config.permissions.runDags;
+  const canWrite = useCanWrite() && fileWritable;
   const canExecute = useCanExecute();
-  const canExecuteForWorkspace = useCanExecuteForWorkspace(workspaceName);
+  // The server lets the operator role in the namespace run the workflow.
+  const canRunDags = canExecute;
   const isAdmin = useIsAdmin();
   const canManageProfiles = useCanManageProfiles() && fileWritable;
   // The gate reads the local server only. A remote node can refuse the
@@ -40,7 +37,6 @@ export function useWorkspacePermissions(): WorkspacePermissions {
       canWrite,
       canRunDags,
       canExecute,
-      canExecuteForWorkspace,
       isAdmin,
       canManageProfiles,
       canManageWebhooks,
@@ -50,7 +46,6 @@ export function useWorkspacePermissions(): WorkspacePermissions {
       canWrite,
       canRunDags,
       canExecute,
-      canExecuteForWorkspace,
       isAdmin,
       canManageProfiles,
       canManageWebhooks,

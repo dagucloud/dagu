@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package value
 
 import (
+	"context"
 	"regexp"
 	"slices"
 	"sort"
@@ -49,6 +50,36 @@ type StepTextReference struct {
 	StepName string
 	// Field is the top-level output field read. It is empty for the whole output.
 	Field string
+}
+
+// JSONPathReference is a braced ${name.field...} reference whose field is not
+// a step property such as output or stdout. No step lookup resolves it, so it
+// reads only a JSON value bound to name.
+type JSONPathReference struct {
+	// Expression is the reference as written.
+	Expression string
+	// Name is the name the path is read from.
+	Name string
+	// Field is the first field of the path.
+	Field string
+	// Path is the text after Name, starting with a dot.
+	Path string
+}
+
+// StepPropertyReference is a braced ${id.property...} reference, the short form
+// that reads a property of a step such as its captured output or exit code.
+type StepPropertyReference struct {
+	// Expression is the reference as written.
+	Expression string
+	// StepID is the name the property is read from.
+	StepID string
+	// Property is the step property, such as "output" or "exit_code".
+	Property string
+	// Field is the first field of a path below the property. It is empty when
+	// the reference reads the whole property or an element of it by index.
+	Field string
+	// Path is the text after StepID, starting with a dot.
+	Path string
 }
 
 // scanReferences classifies strict references and eval refs. When escapes is
@@ -121,6 +152,36 @@ func HasAnyReference(raw string) bool {
 	return false
 }
 
+// HasReferenceBesides reports whether raw contains a reference, as
+// HasAnyReference reports one, that does not read the named scope.
+func HasReferenceBesides(raw, namespace string) bool {
+	for _, loc := range reVarSubstitution.FindAllStringIndex(raw, -1) {
+		if !isEscapedDollar(raw, loc[0]) && !HasReferenceToNamespace(raw[loc[0]:loc[1]], namespace) {
+			return true
+		}
+	}
+	return false
+}
+
+// referenceNamePart matches a name in the text of a reference.
+var referenceNamePart = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+
+// HasReferenceToName reports whether a reference in raw has one of names in it,
+// as $x, ${params.x.key}, and ${y:-$x} have x.
+func HasReferenceToName(raw string, names ...string) bool {
+	for _, loc := range reVarSubstitution.FindAllStringIndex(raw, -1) {
+		if isEscapedDollar(raw, loc[0]) {
+			continue
+		}
+		for _, part := range referenceNamePart.FindAllString(raw[loc[0]:loc[1]], -1) {
+			if slices.Contains(names, part) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // EnvReferenceNames returns the environment names that raw refers to with
 // ${NAME}, $NAME, ${NAME:-word}, ${#NAME} or ${env.NAME}, including those in
 // the word, in order and without duplicates. An escaped dollar is not a
@@ -153,46 +214,25 @@ func EnvReferenceNames(raw string) []string {
 	return names
 }
 
-// InsertedEnvNames returns the environment names whose value Dagu may write
-// into the text of raw, in order and without duplicates: the names of
-// EnvReferenceNames, and a variable read by a path, such as ${NAME.key}. When
-// shellReadsNames is set, a plain $NAME, with no braces and no path, is not
-// one: Dagu leaves it to the POSIX shell that runs the text, which reads the
-// value from its environment.
-func InsertedEnvNames(raw string, shellReadsNames bool) []string {
-	if shellReadsNames {
-		raw = withoutPlainShellVariables(raw)
-	}
-	names := EnvReferenceNames(raw)
+// ParamReferenceNames returns the param names that raw refers to with
+// ${params.NAME} or a path below it, such as ${params.NAME.key}, in order and
+// without duplicates. An escaped dollar and the unbraced $params.NAME are not
+// references.
+func ParamReferenceNames(raw string) []string {
+	var names []string
 	for _, ref := range scanReferences(raw, true) {
-		if ref.Kind != referenceEval {
+		if !ref.Braced || (ref.Kind != referenceStrict && ref.Kind != referenceEval) {
 			continue
 		}
-		if name, _, ok := referenceParts(ref.Raw); ok && !slices.Contains(names, name) {
+		if ref.Namespace != "params" || len(ref.Segments) < 2 {
+			continue
+		}
+		name := leadingEnvName(ref.Segments[1])
+		if name != "" && !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
 	return names
-}
-
-// withoutPlainShellVariables returns raw without each $NAME that has no braces
-// and no path.
-func withoutPlainShellVariables(raw string) string {
-	var b strings.Builder
-	last := 0
-	for _, loc := range reVarSubstitution.FindAllStringSubmatchIndex(raw, -1) {
-		if loc[4] < 0 {
-			continue
-		}
-		end := loc[1]
-		if end+1 < len(raw) && raw[end] == '.' && !unicode.IsSpace(rune(raw[end+1])) {
-			continue
-		}
-		b.WriteString(raw[last:loc[0]])
-		last = end
-	}
-	b.WriteString(raw[last:])
-	return b.String()
 }
 
 // addBracedEnvNames adds the names that the expression of a braced reference
@@ -404,6 +444,44 @@ func (f Field) HasStepRuntimeOutputReference(raw, stepID string) bool {
 	return false
 }
 
+// StepDependencyReference identifies a reference that may require an upstream
+// producer. An empty RuntimePath denotes a canonical declared-output reference;
+// a nonempty path denotes a legacy attempt-output or JSON environment reference.
+type StepDependencyReference struct {
+	StepName    string
+	RuntimePath string
+}
+
+// StepDependencyReferences collects canonical and legacy dependency references
+// in one scan, respecting the field's dollar-escape policy.
+func (f Field) StepDependencyReferences(raw string) []StepDependencyReference {
+	var out []StepDependencyReference
+	for _, ref := range scanReferences(raw, f.escapesDollar()) {
+		if ref.StepOutput != nil {
+			out = append(out, StepDependencyReference{StepName: ref.StepOutput.StepName})
+			continue
+		}
+		if ref.Kind != referenceEval {
+			continue
+		}
+		name, path, ok := referenceParts(ref.Raw)
+		if ok && isStepRuntimeOutputPath(path) {
+			out = append(out, StepDependencyReference{StepName: name, RuntimePath: path})
+		}
+	}
+	return out
+}
+
+// ResolvesLegacyStepReference checks a collected legacy reference with the
+// field's normal lookup, including its JSON environment fallback. It does not
+// evaluate command substitutions or the rest of the prompt.
+func (r Resolver) ResolvesLegacyStepReference(ctx context.Context, field Field, ref StepDependencyReference) bool {
+	ctx = r.withRuntimeEnv(ctx)
+	lookup := newResolver(ctx, buildOptions(r.optionsFor(policyForField(field))))
+	_, ok := lookup.resolveReference(ctx, ref.StepName, ref.RuntimePath)
+	return ok
+}
+
 // StepTextReferences returns the references in raw, read as a value of the
 // field, that insert text a step produced.
 func (f Field) StepTextReferences(raw string) []StepTextReference {
@@ -449,6 +527,61 @@ func stepTextPathField(path string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// JSONPathReferences returns the JSON path references in raw, read as a value
+// of the field.
+func (f Field) JSONPathReferences(raw string) []JSONPathReference {
+	var out []JSONPathReference
+	for _, ref := range scanReferences(raw, f.escapesDollar()) {
+		if !ref.Braced || ref.Kind != referenceEval {
+			continue
+		}
+		name, path, ok := referenceParts(ref.Raw)
+		if !ok {
+			continue
+		}
+		field := path[1:]
+		if end := strings.IndexAny(field, ".[:"); end >= 0 {
+			field = field[:end]
+		}
+		if !validOutputPathSegment(field) || isStepRuntimeOutputPath("."+field) {
+			continue
+		}
+		out = append(out, JSONPathReference{Expression: ref.Raw, Name: name, Field: field, Path: path})
+	}
+	return out
+}
+
+// StepPropertyReferences returns the short step references in raw, read as a
+// value of the field.
+func (f Field) StepPropertyReferences(raw string) []StepPropertyReference {
+	var out []StepPropertyReference
+	for _, ref := range scanReferences(raw, f.escapesDollar()) {
+		if !ref.Braced || ref.Kind != referenceEval {
+			continue
+		}
+		name, path, ok := referenceParts(ref.Raw)
+		if !ok || !isStepRuntimeOutputPath(path) {
+			continue
+		}
+		property, rest := path[1:], ""
+		if end := strings.IndexAny(property, ".[:"); end >= 0 {
+			property, rest = property[:end], property[end:]
+		}
+		field := ""
+		if after, ok := strings.CutPrefix(rest, "."); ok {
+			field = after
+			if end := strings.IndexAny(field, ".[:"); end >= 0 {
+				field = field[:end]
+			}
+		}
+		if !validOutputPathSegment(field) {
+			field = ""
+		}
+		out = append(out, StepPropertyReference{Expression: ref.Raw, StepID: name, Property: property, Field: field, Path: path})
+	}
+	return out
 }
 
 // unqualifiedItemFieldReferences returns each unescaped ${alias.field} token in

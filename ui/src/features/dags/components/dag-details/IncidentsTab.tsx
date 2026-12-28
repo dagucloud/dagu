@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { LicenseFeaturePrompt } from '@/components/LicenseFeaturePrompt';
@@ -31,10 +31,10 @@ import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
+import { useNamespaceLabel } from '@/contexts/NamespaceContext';
 
 type IncidentsTabProps = {
   fileName: string;
-  workspaceName?: string;
   /** Called with the unsaved-changes state when it changes, and once on mount. */
   onDirtyChange?: (dirty: boolean) => void;
 };
@@ -50,21 +50,16 @@ function apiErrorMessage(error: unknown, fallback: string): string | null {
 
 export default function IncidentsTab({
   fileName,
-  workspaceName,
   onDirtyChange,
 }: IncidentsTabProps): ReactElement {
+  const namespaceLabel = useNamespaceLabel();
   const license = useLicense();
   const licensed = hasActiveLicense(license);
   const remoteNode = useRemoteNode();
   const client = useClient();
   const { showToast } = useSimpleToast();
   const [draft, setDraft] = useState<DraftIncidentPolicySet>(() =>
-    policySetDraftFromAPI(
-      undefined,
-      IncidentPolicyScope.dag,
-      undefined,
-      fileName
-    )
+    policySetDraftFromAPI(undefined, IncidentPolicyScope.dag, fileName)
   );
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -120,14 +115,7 @@ export default function IncidentsTab({
 
   useEffect(() => {
     if (data) {
-      setDraft(
-        policySetDraftFromAPI(
-          data,
-          IncidentPolicyScope.dag,
-          undefined,
-          fileName
-        )
-      );
+      setDraft(policySetDraftFromAPI(data, IncidentPolicyScope.dag, fileName));
       setLocalOverrideStarted(false);
       setDirty(false);
     }
@@ -217,13 +205,11 @@ export default function IncidentsTab({
               <I18nTemplate
                 text="This workflow uses {source} routing unless you set a workflow override."
                 values={{
-                  source: workspaceName ? (
+                  source: (
                     <I18nText
-                      text="workspace {name}"
-                      values={{ name: workspaceName }}
+                      text="{namespace} namespace"
+                      values={{ namespace: namespaceLabel }}
                     />
-                  ) : (
-                    <I18nText text="Global" />
                   ),
                 }}
               />

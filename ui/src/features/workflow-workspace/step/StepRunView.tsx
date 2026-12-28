@@ -1,7 +1,6 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { NodeStatus } from '@/api/v1/schema';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import {
   ChatHistoryTab,
@@ -14,6 +13,7 @@ import {
 import { useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
+import { isUnstartedNodeStatus } from '@/lib/status-utils';
 import type { ApiDAGRunDetails, ApiNode } from '../contracts';
 import { useWorkspaceData } from '../data/context';
 import { StepDeclared } from './StepDeclared';
@@ -81,23 +81,38 @@ function useTargetRun(target: StepRunTarget): {
   return { holder: run.details, node: run.nodeByStep.get(target.step) };
 }
 
-/** The transcript of a chat or agent step that started. */
+/**
+ * The transcript of a chat or agent step that started, or of a chat step
+ * whose message waits for its turn.
+ */
 function StepChat({
   holder,
   node,
+  onChanged,
 }: {
   holder: ApiDAGRunDetails | null;
   node: ApiNode | undefined;
+  onChanged?(): void;
 }) {
   const { ts } = useI18n();
+  const { refresh } = useWorkspaceData('StepChat');
   if (!holder || !node || !hasChatHistory(node)) return null;
-  if (node.status === NodeStatus.NotStarted) return null;
+  if (isUnstartedNodeStatus(node.status) && !node.chat?.messagePending) {
+    return null;
+  }
   return (
     <section className="space-y-1" aria-label={ts('Chat')}>
       <div className="text-xs font-medium text-muted-foreground">
         {ts('Chat')}
       </div>
-      <ChatHistoryTab dagRun={holder} stepName={node.step.name} />
+      <ChatHistoryTab
+        dagRun={holder}
+        stepName={node.step.name}
+        onChanged={() => {
+          onChanged?.();
+          void refresh();
+        }}
+      />
     </section>
   );
 }
@@ -142,7 +157,7 @@ export function StepRunView({ target, variant, onOpenLogs }: StepRunViewProps) {
             onOpenLogs={onOpenLogs}
             onRunChanged={reread}
           />
-          <StepChat holder={holder} node={node} />
+          <StepChat holder={holder} node={node} onChanged={reread} />
         </div>
       )}
     </div>

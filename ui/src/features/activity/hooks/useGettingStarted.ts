@@ -1,11 +1,14 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useContext, useEffect } from 'react';
-import { APIKeyAllowedSurfaces } from '@/api/v1/schema';
+import {
+  APIKeyAllowedSurfaces,
+  SyncConfigResponseSource,
+} from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
-  useCanManageNotifications,
+  useCanChangeNotificationChannels,
   useCanWrite,
   useIsAdmin,
 } from '@/contexts/AuthContext';
@@ -14,17 +17,17 @@ import { useQuery } from '@/hooks/api';
 import { useLicenseState } from '@/hooks/useLicense';
 import { useStoredValue } from '@/hooks/useStoredValue';
 import { isLicenseManagedByEnv } from '@/lib/license';
-import { WorkspaceKind } from '@/lib/workspace';
-import {
-  LOCAL_NODE,
-  useConnectionAccess,
-  workspaceForSelection,
-} from '@/pages/connections/shared';
+import { LOCAL_NODE, useConnectionAccess } from '@/pages/connections/shared';
 import {
   DAG_SAMPLE_SIZE,
   progressFromSample,
   RETRY_EXAMPLE_FILE,
 } from '../lib/gettingStarted';
+
+/** Where the browser keeps the checklist's state for a server. */
+export function gettingStartedKey(remoteNode: string): string {
+  return `dagu.gettingStarted:${remoteNode}`;
+}
 
 /** Stored per server; unset until the checklist is first evaluated. */
 const STARTED = 'started';
@@ -35,8 +38,9 @@ export type GettingStartedStep =
   | { id: 'run'; done: boolean; exampleFile?: string }
   | { id: 'create'; done: boolean }
   | { id: 'schedule'; done: boolean }
+  | { id: 'git'; done: boolean }
   | { id: 'alert'; done: boolean; canConnect: boolean; canAddChannel: boolean }
-  | { id: 'account'; done: boolean; workspace: string }
+  | { id: 'account'; done: boolean }
   | { id: 'ai'; done: boolean; canUseCloud: boolean; canCreateKey: boolean };
 
 export type GettingStarted =
@@ -56,26 +60,22 @@ const FIRST_CALL_REFRESH_MS = 10_000;
  * pending; when a request fails it is hidden and nothing is remembered.
  */
 export function useGettingStarted(): GettingStarted {
-  const { selectedRemoteNode, workspaceSelection } = useContext(AppBarContext);
+  const { selectedRemoteNode } = useContext(AppBarContext);
   const remoteNode = selectedRemoteNode || 'local';
   const { authMode, connectionsEnabled } = useConfig();
   // Connections are kept on each server, so the step counts only the local
-  // server's, in the app bar's workspace, where a manager creates them. It
-  // shows only while the experimental connections are on.
-  const connectionWorkspace = workspaceForSelection(workspaceSelection);
-  const { canManage: canManageConnections } =
-    useConnectionAccess(connectionWorkspace);
+  // server's, in the selected namespace. It shows only while the experimental
+  // connections are on.
+  const { canManage: canManageConnections } = useConnectionAccess();
   const hasAccountStep =
     connectionsEnabled === true &&
     canManageConnections &&
     remoteNode === LOCAL_NODE;
   const canWrite = useCanWrite();
   const isAdmin = useIsAdmin();
-  const canAddChannel = useCanManageNotifications();
+  const canAddChannel = useCanChangeNotificationChannels();
   const { license, loading, error: licenseError } = useLicenseState();
-  const [stored, setStored] = useStoredValue(
-    `dagu.gettingStarted:${remoteNode}`
-  );
+  const [stored, setStored] = useStoredValue(gettingStartedKey(remoteNode));
   const active = canWrite && stored !== DISMISSED && stored !== DONE;
   const community = license.community;
   const canConnect = isAdmin && community && !isLicenseManagedByEnv(license);
@@ -96,7 +96,6 @@ export function useGettingStarted(): GettingStarted {
             query: {
               perPage: DAG_SAMPLE_SIZE,
               remoteNode,
-              workspace: WorkspaceKind.all,
             },
           },
         }
@@ -113,11 +112,16 @@ export function useGettingStarted(): GettingStarted {
               active: true,
               perPage: 1,
               remoteNode,
-              workspace: WorkspaceKind.all,
             },
           },
         }
       : null,
+    queryOptions
+  );
+  // Admins set up git sync on its page, which reads the same settings.
+  const { data: syncConfig, error: syncConfigError } = useQuery(
+    '/sync/config',
+    active && isAdmin ? { params: { query: { remoteNode } } } : null,
     queryOptions
   );
   const { data: channelList, error: channelsError } = useQuery(
@@ -145,7 +149,6 @@ export function useGettingStarted(): GettingStarted {
   );
   // The navigation badge's read, shared by key and kept current by its
   // stream, so this step reads the cache and fetches only when it is empty.
-  // It names every workspace, so a workspace switch sends no request.
   const { data: attention, error: attentionError } = useQuery(
     '/connection-attention',
     active && hasAccountStep
@@ -178,6 +181,7 @@ export function useGettingStarted(): GettingStarted {
     scheduled !== undefined &&
     !loading &&
     (!community || !canAddChannel || !!channelList) &&
+    (!isAdmin || !!syncConfig || !!syncConfigError) &&
     (!isAdmin || !online || !!remoteAccess || !!remoteAccessError) &&
     (!canCreateKey || !!keyList || !!keysError) &&
     (!hasAccountStep || !!attention || !!attentionError);
@@ -194,19 +198,21 @@ export function useGettingStarted(): GettingStarted {
       { id: 'create', done: progress.created },
       { id: 'schedule', done: scheduled },
     ];
+    // Left out, as the AI app step is, when the read fails, and while
+    // config.yaml turns git sync off, which the UI does not change.
+    if (
+      syncConfig &&
+      (syncConfig.enabled ||
+        syncConfig.source !== SyncConfigResponseSource.config)
+    ) {
+      steps.push({ id: 'git', done: syncConfig.enabled });
+    }
     if (hasAlertStep) {
       steps.push({ id: 'alert', done: alerted, canConnect, canAddChannel });
     }
-    // Left out, as the AI app step is, when the read fails or comes from a
-    // server too old to count signed-in connections.
-    if (hasAccountStep && attention?.signedIn) {
-      steps.push({
-        id: 'account',
-        done: attention.signedIn.some(
-          (entry) => entry.workspace === connectionWorkspace
-        ),
-        workspace: connectionWorkspace,
-      });
+    // Left out, as the AI app step is, when the read fails.
+    if (hasAccountStep && attention) {
+      steps.push({ id: 'account', done: attention.signedIn > 0 });
     }
     if ((canUseCloud || canCreateKey) && !aiUnknown) {
       steps.push({ id: 'ai', done: connectedAI, canUseCloud, canCreateKey });

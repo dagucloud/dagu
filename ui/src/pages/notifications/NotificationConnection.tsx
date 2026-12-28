@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -176,7 +176,7 @@ export function NotificationConnectionPanel({
       </div>
       <p className="text-sm text-muted-foreground">
         {ts(
-          'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.'
+          'Email notifications sign in through this connection. It belongs to no namespace, and no DAG can name it.'
         )}
       </p>
       {actionError && (

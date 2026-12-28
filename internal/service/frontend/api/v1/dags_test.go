@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -14,27 +14,23 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
-	"github.com/dagucloud/dagu/v2/internal/test"
-	"github.com/prometheus/client_golang/prometheus"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	persistestutil "github.com/dagucloud/dagu/v3/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	localapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/service/scheduler"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1488,6 +1484,29 @@ steps:
 	require.Equal(t, "test_name", body.Dags[0].Dag.Name)
 }
 
+// The DAG list marks a DAG that sets disabled: true, so the UI turns off its
+// Start and Retry, and leaves the field out for any other DAG.
+func TestListDAGsMarksADisabledDAG(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+
+	steps := "steps:\n  - run: echo ok\n"
+	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.DAGsDir, "list_off.yaml"), []byte("disabled: true\n"+steps), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.DAGsDir, "list_on.yaml"), []byte(steps), 0o600))
+
+	var body api.ListDAGs200JSONResponse
+	server.Client().Get("/api/v1/dags").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+
+	disabled := map[string]*bool{}
+	for _, item := range body.Dags {
+		disabled[item.FileName] = item.Dag.Disabled
+	}
+	on := true
+	assert.Equal(t, &on, disabled["list_off"])
+	require.Contains(t, disabled, "list_on")
+	assert.Nil(t, disabled["list_on"])
+}
+
 func TestRecursiveDAGDiscoveryUsesFileNameAPI(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
@@ -1532,57 +1551,6 @@ steps:
 	}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 }
 
-func TestExternalDAGFileSymlinkAPI(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.DAGDiscovery.Symlinks = true
-	}))
-
-	targetDir := t.TempDir()
-	targetPath := filepath.Join(targetDir, "resolved-target-name-that-is-not-the-entry.yaml")
-	dagSpec := fmt.Sprintf(`
-steps:
-  - %s
-`, test.ShellQuote("exit 0"))
-	require.NoError(t, os.WriteFile(targetPath, []byte(dagSpec), 0600))
-	if err := os.Symlink(targetPath, filepath.Join(server.Config.Paths.DAGsDir, "external-link.yaml")); err != nil {
-		t.Skipf("symlink creation is unavailable: %v", err)
-	}
-
-	resp := server.Client().Get("/api/v1/dags?name=external-link").
-		ExpectStatus(http.StatusOK).Send(t)
-	var listBody api.ListDAGs200JSONResponse
-	resp.Unmarshal(t, &listBody)
-	require.Len(t, listBody.Dags, 1)
-	assert.Equal(t, "external-link", listBody.Dags[0].Dag.Name)
-
-	resp = server.Client().Get("/api/v1/dags/external-link").
-		ExpectStatus(http.StatusOK).Send(t)
-	var details api.GetDAGDetails200JSONResponse
-	resp.Unmarshal(t, &details)
-	require.NotNil(t, details.Dag)
-	assert.Equal(t, "external-link", details.Dag.Name)
-
-	resp = server.Client().Post(
-		"/api/v1/dags/external-link/enqueue",
-		api.EnqueueDAGDAGRunJSONRequestBody{},
-	).ExpectStatus(http.StatusOK).Send(t)
-	var enqueueBody api.EnqueueDAGDAGRun200JSONResponse
-	resp.Unmarshal(t, &enqueueBody)
-	require.NotEmpty(t, enqueueBody.DagRunId)
-
-	resp = server.Client().Put("/api/v1/dags/external-link/spec", api.UpdateDAGSpecJSONRequestBody{
-		Spec: dagSpec,
-	}).ExpectStatus(http.StatusForbidden).Send(t)
-	var errorBody api.Error
-	resp.Unmarshal(t, &errorBody)
-	assert.Equal(t, api.ErrorCodeForbidden, errorBody.Code)
-	assert.Contains(t, errorBody.Message, "external file symlink")
-
-	server.Client().Delete("/api/v1/dags/external-link").
-		ExpectStatus(http.StatusForbidden).Send(t)
-}
-
 type stubSchedulerStateStore struct {
 	state *schedulerstate.State
 }
@@ -1605,47 +1573,6 @@ func (stubSchedulerStateStore) LoadCatchup(context.Context) (map[string][]time.T
 
 func (stubSchedulerStateStore) SaveCatchup(context.Context, map[string][]time.Time) error {
 	return nil
-}
-
-// A DAG's details, read or streamed, have the fields they had before the
-// slots a DAG missed moved to their own endpoint, so the live feed sends no
-// more on each update than it did then. A field added on purpose joins the
-// list here, after weighing what it adds to every update.
-func TestDAGDetailsPayloadShape(t *testing.T) {
-	t.Parallel()
-
-	helper := test.Setup(t)
-	dag := helper.DAG(t, `
-name: details-shape
-schedule: "0 * * * *"
-steps:
-  - run: ./load.sh ${context.run.scheduled_at}
-`)
-	apiImpl := localapi.New(
-		helper.DAGRepository,
-		helper.DAGRunRepository,
-		helper.QueueStore,
-		helper.ProcRepository,
-		helper.DAGRunMgr,
-		helper.Config,
-		nil,
-		helper.ServiceRegistry,
-		nil,
-		nil,
-	)
-
-	live, err := apiImpl.GetDAGDetailsData(context.Background(), dag.FileName())
-	require.NoError(t, err)
-	payload := reflect.TypeOf(live)
-	require.Equal(t, reflect.TypeFor[api.GetDAGDetails200JSONResponse](), payload, "the live feed sends the details as read")
-	var fields []string
-	for field := range payload.Fields() {
-		fields = append(fields, strings.Split(field.Tag.Get("json"), ",")[0])
-	}
-	assert.ElementsMatch(t, []string{
-		"dag", "editorHints", "errors", "latestBackfill", "latestDAGRun",
-		"localDags", "pinned", "spec", "suspended", "warnings",
-	}, fields)
 }
 
 func TestListDAGsDataPreservesNextRunAcrossSSEPath(t *testing.T) {
@@ -2338,43 +2265,6 @@ func TestUpdateDAGSuspensionState_RecordsPeriodBeforeResume(t *testing.T) {
 	assert.False(t, ended[0].To.Before(retried), "the period ends at %s, before the retry", ended[0].To)
 }
 
-func TestLegacySuspensionViaAPI(t *testing.T) {
-	t.Parallel()
-	helper := test.Setup(t, test.WithStatusPersistence())
-	dag := helper.DAG(t, "name: legacy-suspended\nsteps: []\n")
-	legacy := helper.Config.Paths.SuspendFlagsDirLegacy
-	require.NoError(t, os.MkdirAll(legacy, 0o750))
-	flag := filepath.Join(legacy, dag.FileName()+".suspend")
-	require.NoError(t, os.WriteFile(flag, nil, 0o600))
-	apiImpl := localapi.New(
-		helper.DAGRepository, helper.DAGRunRepository, helper.QueueStore,
-		helper.ProcRepository, helper.DAGRunMgr, helper.Config,
-		nil, helper.ServiceRegistry, nil, nil,
-	)
-	ctx := context.Background()
-	for _, suspended := range []bool{true, false} {
-		if !suspended {
-			resp, err := apiImpl.UpdateDAGSuspensionState(ctx, api.UpdateDAGSuspensionStateRequestObject{
-				FileName: dag.FileName(),
-				Body:     &api.UpdateDAGSuspensionStateJSONRequestBody{Suspend: false},
-			})
-			require.NoError(t, err)
-			require.IsType(t, api.UpdateDAGSuspensionState200Response{}, resp)
-		}
-		resp, err := apiImpl.ListDAGs(ctx, api.ListDAGsRequestObject{})
-		require.NoError(t, err)
-		list, ok := resp.(*api.ListDAGs200JSONResponse)
-		require.True(t, ok)
-		require.Len(t, list.Dags, 1)
-		assert.Equal(t, suspended, list.Dags[0].Suspended)
-	}
-	require.NoFileExists(t, flag)
-	require.NoError(t, helper.DAGRepository.MigrateSuspensionState(ctx))
-	suspended, err := helper.DAGRepository.IsSuspended(ctx, dag.FileName())
-	require.NoError(t, err)
-	assert.False(t, suspended)
-}
-
 func TestGetDAGDetails_EditorHintsIncludeInheritedLegacyDefinitions(t *testing.T) {
 	t.Parallel()
 
@@ -2505,6 +2395,88 @@ func TestGetDAGDetailsHidesEnvValuesBelowDeveloper(t *testing.T) {
 	assert.Contains(t, envFor(auth.RoleDeveloper), "BASE_TOKEN=base-secret")
 	assert.Contains(t, envFor(auth.RoleOperator), "BASE_TOKEN="+config.MaskedValue)
 	assert.Contains(t, envFor(auth.RoleViewer), "BASE_TOKEN="+config.MaskedValue)
+}
+
+// Loading a spec reads the files and the environment it names: a schema path
+// such as /x/${HOME}/s.json comes back expanded in the load error. So a spec
+// that a caller sends is loaded only for a caller who may write DAGs.
+func TestSubmittedSpecLoadRequiresDAGWrite(t *testing.T) {
+	t.Parallel()
+
+	helper := test.Setup(t)
+	apiImpl := localapi.New(
+		helper.DAGRepository,
+		helper.DAGRunRepository,
+		helper.QueueStore,
+		helper.ProcRepository,
+		helper.DAGRunMgr,
+		helper.Config,
+		nil,
+		helper.ServiceRegistry,
+		nil,
+		nil,
+		localapi.WithAuthService(stubAuthService{}),
+	)
+	ctxFor := func(role auth.Role) context.Context {
+		return auth.WithUser(context.Background(), &auth.User{Role: role, WorkspaceAccess: auth.AllWorkspaceAccess()})
+	}
+	spec := "params:\n  schema: /nonexistent/${HOME}/schema.json\nsteps:\n  - run: echo hi\n"
+	validate := func(role auth.Role) error {
+		_, err := apiImpl.ValidateDAGSpec(ctxFor(role), api.ValidateDAGSpecRequestObject{
+			Body: &api.ValidateDAGSpecJSONRequestBody{Spec: spec},
+		})
+		return err
+	}
+
+	requireAPIErrorStatus(t, validate(auth.RoleViewer), http.StatusForbidden)
+	requireAPIErrorStatus(t, validate(auth.RoleOperator), http.StatusForbidden)
+	require.NoError(t, validate(auth.RoleDeveloper))
+
+	_, err := apiImpl.CreateNewDAG(ctxFor(auth.RoleOperator), api.CreateNewDAGRequestObject{
+		Body: &api.CreateNewDAGJSONRequestBody{Name: "submitted-spec", Spec: &spec},
+	})
+	requireAPIErrorStatus(t, err, http.StatusForbidden)
+}
+
+// A reader cannot validate a spec, so the saved spec comes with the values
+// that its steps can reference. Const values stay with developers and above,
+// as a DAG inherits the consts of the global base config.
+func TestGetDAGSpecIncludesReferenceScope(t *testing.T) {
+	t.Parallel()
+
+	helper := test.Setup(t)
+	require.NoError(t, os.WriteFile(helper.Config.Paths.BaseConfig, []byte("consts:\n  - TOKEN: base-value\n"), 0o600))
+	dag := helper.DAG(t, "name: spec-scope\nparams:\n  - region: us\nsteps:\n  - run: echo hi\n")
+	apiImpl := localapi.New(
+		helper.DAGRepository,
+		helper.DAGRunRepository,
+		helper.QueueStore,
+		helper.ProcRepository,
+		helper.DAGRunMgr,
+		helper.Config,
+		nil,
+		helper.ServiceRegistry,
+		nil,
+		nil,
+		localapi.WithAuthService(stubAuthService{}),
+	)
+	scopeFor := func(role auth.Role) *api.ReferenceScope {
+		ctx := auth.WithUser(context.Background(), &auth.User{Role: role, WorkspaceAccess: auth.AllWorkspaceAccess()})
+		respObj, err := apiImpl.GetDAGSpec(ctx, api.GetDAGSpecRequestObject{FileName: dag.FileName()})
+		require.NoError(t, err)
+		resp := asGetDAGSpecResp(t, respObj)
+		require.NotNil(t, resp.ReferenceScope)
+		require.Len(t, resp.ReferenceScope.Params, 1)
+		require.Equal(t, "region", resp.ReferenceScope.Params[0].Name)
+		require.Len(t, resp.ReferenceScope.Consts, 1)
+		require.Equal(t, "TOKEN", resp.ReferenceScope.Consts[0].Name)
+		return resp.ReferenceScope
+	}
+
+	developer := scopeFor(auth.RoleDeveloper)
+	require.NotNil(t, developer.Consts[0].DefaultValue)
+	assert.Equal(t, "base-value", *developer.Consts[0].DefaultValue)
+	assert.Nil(t, scopeFor(auth.RoleViewer).Consts[0].DefaultValue)
 }
 
 func TestGetDAGDetails_EditorHintsKeepDistinctDescriptions(t *testing.T) {
@@ -2648,61 +2620,6 @@ func TestGetDAGDetails_NonExistent_Returns404(t *testing.T) {
 	require.Equal(t, api.ErrorCodeNotFound, apiErr.Code)
 }
 
-func TestGetDAGsListDataIncludingAltDirs(t *testing.T) {
-	t.Parallel()
-	t.Run("lists DAGs from both directories with query filters applied to the combined set", func(t *testing.T) {
-		baseDir := t.TempDir()
-		altDir := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(altDir, "alt-dag.yaml"), []byte("name: alt-dag\nsteps: []\n"), 0600))
-		require.NoError(t, os.WriteFile(filepath.Join(baseDir, "main-dag.yaml"), []byte("name: main-dag\nsteps: []\n"), 0600))
-
-		cfg := &config.Config{}
-		cfg.Paths.DAGsDir = baseDir
-		cfg.Paths.AltDAGsDir = altDir
-		cfg.Core.SkipExamples = true
-
-		repo, err := persisfile.NewDAGRepository(cfg, persisfile.WithDAGSearchPaths([]string{altDir}))
-		require.NoError(t, err)
-		apiImpl := localapi.New(repo, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil)
-
-		raw, err := apiImpl.GetDAGsListDataIncludingAltDirs(context.Background(), "")
-		require.NoError(t, err)
-		resp, ok := raw.(api.ListDAGs200JSONResponse)
-		require.True(t, ok)
-		var names []string
-		for _, dag := range resp.Dags {
-			names = append(names, dag.FileName)
-		}
-		require.ElementsMatch(t, []string{"alt-dag", "main-dag"}, names)
-
-		rawFiltered, err := apiImpl.GetDAGsListDataIncludingAltDirs(context.Background(), "name=alt-dag")
-		require.NoError(t, err)
-		filtered, ok := rawFiltered.(api.ListDAGs200JSONResponse)
-		require.True(t, ok)
-		var filteredNames []string
-		for _, dag := range filtered.Dags {
-			filteredNames = append(filteredNames, dag.FileName)
-		}
-		require.Equal(t, []string{"alt-dag"}, filteredNames)
-	})
-
-	t.Run("matches regular listing when no alternate directory is configured", func(t *testing.T) {
-		cfg := &config.Config{}
-		cfg.Paths.DAGsDir = t.TempDir()
-		cfg.Core.SkipExamples = true
-
-		repo, err := persisfile.NewDAGRepository(cfg)
-		require.NoError(t, err)
-		apiImpl := localapi.New(repo, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil)
-
-		raw, err := apiImpl.GetDAGsListDataIncludingAltDirs(context.Background(), "")
-		require.NoError(t, err)
-		resp, ok := raw.(api.ListDAGs200JSONResponse)
-		require.True(t, ok)
-		require.Empty(t, resp.Dags)
-	})
-}
-
 func TestGetDAGDetailsAndSpecIncludeNextRun(t *testing.T) {
 	t.Parallel()
 
@@ -2805,6 +2722,84 @@ steps:
 	require.NotNil(t, notice.Token)
 	require.Equal(t, "${consts.missing}", *notice.Token)
 	require.NotEmpty(t, notice.Message)
+}
+
+// The spec view loads the DAG with the skills directory of the DAGs
+// directory, so a DAG with a valid skill shows no error.
+func TestGetDAGSpecFindsSkills(t *testing.T) {
+	t.Parallel()
+
+	helper := test.Setup(t, test.WithStatusPersistence())
+	folder := filepath.Join(helper.Config.Paths.DAGsDir, "skills", "tone")
+	require.NoError(t, os.MkdirAll(folder, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "SKILL.md"),
+		[]byte("---\nname: tone\ndescription: Rules of the voice\n---\nBe kind.\n"), 0o600))
+	helper.CreateDAGFile(t, helper.Config.Paths.DAGsDir, "spec-skills", []byte(`
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      provider: local
+      model: m
+      prompt: hi
+      skills: [tone]
+`))
+
+	apiImpl := localapi.New(
+		helper.DAGRepository,
+		helper.DAGRunRepository,
+		helper.QueueStore,
+		helper.ProcRepository,
+		helper.DAGRunMgr,
+		helper.Config,
+		nil,
+		helper.ServiceRegistry,
+		nil,
+		nil,
+	)
+	specRespObj, err := apiImpl.GetDAGSpec(context.Background(), api.GetDAGSpecRequestObject{FileName: "spec-skills"})
+	require.NoError(t, err)
+	assert.Empty(t, asGetDAGSpecResp(t, specRespObj).Errors)
+}
+
+// An enqueue through the API reloads the DAG with its params and the skills
+// directory, so a DAG with a valid skill is queued and its run keeps the
+// skill.
+func TestEnqueueDAGWithSkills(t *testing.T) {
+	t.Parallel()
+
+	server := test.SetupServer(t)
+	folder := filepath.Join(server.Config.Paths.DAGsDir, "skills", "tone")
+	require.NoError(t, os.MkdirAll(folder, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "SKILL.md"),
+		[]byte("---\nname: tone\ndescription: Rules of the voice\n---\nBe kind.\n"), 0o600))
+	spec := `
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      provider: local
+      model: m
+      prompt: hi
+      skills: [tone]
+`
+	_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+		Name: "enqueue_skills",
+		Spec: &spec,
+	}).ExpectStatus(http.StatusCreated).Send(t)
+
+	var body api.EnqueueDAGDAGRun200JSONResponse
+	server.Client().Post("/api/v1/dags/enqueue_skills/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+	require.NotEmpty(t, body.DagRunId)
+
+	attempt, err := server.DAGRunRepository.FindAttempt(server.Context, ir.NewDAGRunRef("enqueue_skills", body.DagRunId))
+	require.NoError(t, err)
+	dag, err := attempt.ReadDAG(server.Context)
+	require.NoError(t, err)
+	require.Len(t, dag.Steps, 1)
+	require.Len(t, dag.Steps[0].LLM.Skills, 1)
+	assert.Equal(t, "Rules of the voice", dag.Steps[0].LLM.Skills[0].Description)
 }
 
 // A step-output reference without depends is reported as an inferred
@@ -3364,6 +3359,61 @@ func TestValidateIssuesBaseConfig(t *testing.T) {
 	assert.Equal(t, []string{"build"}, body.ReferenceScope.Steps[1].Upstream)
 }
 
+// The ssh of a base config runs the commands of a DAG on another host, so the
+// sandbox of the DAG is not their default, while an agent on the host keeps
+// it.
+func TestValidateSandboxDefaultBaseConfig(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	require.NoError(t, os.WriteFile(server.Config.Paths.BaseConfig, []byte("ssh: {host: example.com, user: deploy}\n"), 0600))
+	name := "validate_sandbox_default"
+
+	var body api.ValidateDAGSpec200JSONResponse
+	server.Client().Post("/api/v1/dags/validate", api.ValidateDAGSpecJSONRequestBody{
+		Name: &name,
+		Spec: `sandbox: true
+steps:
+  - name: build
+    run: make
+  - name: review
+    action: harness.run
+    with: {provider: claude, prompt: review}
+handler_on:
+  init:
+    action: harness.run
+    with: {provider: claude, prompt: prepare}
+  wait:
+    run: notify
+  exit:
+    run: make clean
+`,
+	}).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+
+	require.NotNil(t, body.Dag)
+	require.NotNil(t, body.Dag.Steps)
+	defaults := map[string]*bool{}
+	for _, step := range *body.Dag.Steps {
+		defaults[step.Name] = step.DagSandboxDefault
+	}
+	handlers := body.Dag.HandlerOn
+	require.NotNil(t, handlers)
+	for event, step := range map[string]*api.Step{
+		"init": handlers.Init,
+		"wait": handlers.Wait,
+		"exit": handlers.Exit,
+	} {
+		require.NotNil(t, step, event)
+		defaults[event] = step.DagSandboxDefault
+	}
+	assert.Equal(t, map[string]*bool{
+		"build":  new(false),
+		"review": new(true),
+		"init":   new(true),
+		"wait":   new(false),
+		"exit":   new(false),
+	}, defaults)
+}
+
 func dagDefinitionSpecSha256(t *testing.T, server test.Server) {
 	spec := "steps:\n  - run: echo hash\n"
 	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
@@ -3422,9 +3472,9 @@ func dagDefinitionUpdateConflict(t *testing.T, server test.Server) {
 	assert.Equal(t, spec, got.Spec)
 }
 
-// A run whose attempt exists before its first status is written reads as
-// not found yet, as a run whose status cannot be read does, instead of as a
-// server error. Clients poll a run they just started through this window.
+// A run whose attempt exists before its first status is written is not
+// absent: 404 would say it was never created, so it answers a server error
+// that tells a polling client to retry.
 func TestDAGRunDetailsBeforeFirstStatus(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)
@@ -3433,5 +3483,5 @@ func TestDAGRunDetailsBeforeFirstStatus(t *testing.T) {
 	require.NoError(t, err)
 
 	server.Client().Get("/api/v1/dags/first_status/dag-runs/starting").
-		ExpectStatus(http.StatusNotFound).Send(t)
+		ExpectStatus(http.StatusInternalServerError).Send(t)
 }

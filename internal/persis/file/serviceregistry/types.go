@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package serviceregistry
@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 )
 
 // instanceInfo represents the information stored for each service instance
@@ -22,11 +22,29 @@ type instanceInfo struct {
 	PID       int                           `json:"pid"`
 	Status    serviceregistry.ServiceStatus `json:"status"`
 	StartedAt time.Time                     `json:"startedAt"`
-	// ReleasedProjects lists the projects whose stores the instance has
-	// released.
-	ReleasedProjects []string `json:"releasedProjects,omitempty"`
+	// ReleasedNamespaces lists the delete marks of the namespaces whose stores
+	// the instance has released.
+	ReleasedNamespaces []string `json:"releasedNamespaces,omitempty"`
 	// TLS is "builtin" for a coordinator that serves built-in TLS.
 	TLS string `json:"tls,omitempty"`
+}
+
+// UnmarshalJSON also reads the key releasedProjects that older versions
+// wrote. When both keys are present, releasedNamespaces wins.
+func (i *instanceInfo) UnmarshalJSON(data []byte) error {
+	type plain instanceInfo
+	var decoded struct {
+		plain
+		LegacyReleasedNamespaces []string `json:"releasedProjects"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*i = instanceInfo(decoded.plain)
+	if i.ReleasedNamespaces == nil {
+		i.ReleasedNamespaces = decoded.LegacyReleasedNamespaces
+	}
+	return nil
 }
 
 // instanceFilePath returns the file path for an instance

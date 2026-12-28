@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package notification
@@ -17,10 +17,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
-	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	notificationmodel "github.com/dagucloud/dagu/v3/internal/notification"
+	"github.com/dagucloud/dagu/v3/internal/service/chatbridge"
 )
 
 const (
@@ -58,6 +58,16 @@ var commandEnvFields = []commandEnvField{
 	{"SUCCEEDED_STEPS", "run.succeeded_steps"},
 }
 
+// namespaceCommandEnvFields name a run's namespace. A run without one leaves
+// the variables as the server's environment has them.
+var namespaceCommandEnvFields = []commandEnvField{
+	{"NAMESPACE_NAME", "namespace.name"},
+	{"NAMESPACE_DISPLAY_NAME", "namespace.displayName"},
+	// The names of releases with projects, which scripts may still read.
+	{"PROJECT_NAME", "namespace.name"},
+	{"PROJECT_DISPLAY_NAME", "namespace.displayName"},
+}
+
 func (s *Service) sendCommand(ctx context.Context, target notificationmodel.Target, events []chatbridge.NotificationEvent) error {
 	if !s.commandChannelsEnabled {
 		return errors.New("command channels are disabled on this server")
@@ -65,12 +75,12 @@ func (s *Service) sendCommand(ctx context.Context, target notificationmodel.Targ
 	if target.Command == nil || strings.TrimSpace(target.Command.Command) == "" {
 		return errors.New("command is not configured")
 	}
-	publicURL := s.publicURL()
+	links := s.runLinks()
 	for _, event := range events {
 		if event.Status == nil && event.Connection == nil {
 			continue
 		}
-		if err := s.runNotificationCommand(ctx, target.Command.Command, event, publicURL); err != nil {
+		if err := s.runNotificationCommand(ctx, target.Command.Command, event, links); err != nil {
 			return err
 		}
 	}
@@ -81,9 +91,9 @@ func (s *Service) runNotificationCommand(
 	ctx context.Context,
 	command string,
 	event chatbridge.NotificationEvent,
-	publicURL string,
+	links runLinks,
 ) error {
-	values := notificationTemplateValues(event, publicURL)
+	values := notificationTemplateValues(event, links)
 
 	timeout := s.notificationCommandTimeout
 	if timeout <= 0 {
@@ -188,6 +198,11 @@ func commandEnvironment(base []string, values map[string]string, logPath string)
 	extra := make(map[string]string, len(commandEnvFields)+1)
 	for _, field := range commandEnvFields {
 		extra[field.env] = sanitizeEnvValue(values[field.token])
+	}
+	for _, field := range namespaceCommandEnvFields {
+		if value, ok := values[field.token]; ok {
+			extra[field.env] = sanitizeEnvValue(value)
+		}
 	}
 	extra["EXECUTION_LOG"] = sanitizeEnvValue(logPath)
 	skip := make(map[string]struct{}, len(extra))

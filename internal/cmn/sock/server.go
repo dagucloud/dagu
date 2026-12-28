@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sock
@@ -15,8 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
 )
 
 var ErrServerRequestedShutdown = errors.New(
@@ -51,12 +51,26 @@ func NewServer(
 	}, nil
 }
 
-// Serve starts listening and serving requests.
-func (srv *Server) Serve(ctx context.Context, listen chan error) error {
-	_ = os.Remove(srv.addr)
-	listener, err := net.Listen("unix", srv.addr)
+// listenPrivate listens on a new socket at addr. On Unix, only the account of
+// the process and root can connect to it.
+func listenPrivate(addr string) (net.Listener, error) {
+	_ = os.Remove(addr)
+	listener, err := net.Listen("unix", addr)
 	if err != nil {
-		err = wrapListenError(err)
+		return nil, wrapListenError(err)
+	}
+	if err := restrictToOwner(addr); err != nil {
+		_ = listener.Close()
+		return nil, err
+	}
+	return listener, nil
+}
+
+// Serve starts listening and serving requests. On Unix, only the account
+// of the process and root can connect.
+func (srv *Server) Serve(ctx context.Context, listen chan error) error {
+	listener, err := listenPrivate(srv.addr)
+	if err != nil {
 		if listen != nil {
 			listen <- err
 		}

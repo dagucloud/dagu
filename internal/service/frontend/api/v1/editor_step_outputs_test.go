@@ -1,23 +1,27 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
-	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	openapiv1 "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/sock"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	runtimepkg "github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -43,6 +47,42 @@ func newStepOutputsAPI(t *testing.T, nodes ...*ir.Node) *API {
 		dagRunMgr:        runtimepkg.NewManager(repository, nil, cfg),
 		config:           cfg,
 	}
+}
+
+// A running run answers for itself before it stores its status, and the page of the
+// run shows that answer. The outputs of a step that it shows as finished are there too.
+func TestStepOutputsOfRunningRun(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	cfg := &config.Config{}
+	a := &API{dagRunRepository: repository, dagRunMgr: runtimepkg.NewManager(repository, nil, cfg), config: cfg}
+	dag := &ir.DAG{Name: "demo"}
+	runID := uuid.NewString()
+	attempt, err := repository.CreateAttempt(ctx, dag, time.Now().UTC(), runID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	status := ir.InitialStatus(dag)
+	status.DAGRunID, status.AttemptID, status.Status = runID, attempt.ID(), ir.Running
+	status.Nodes = []*ir.Node{{Step: ir.Step{Name: "build"}, Status: ir.NodeRunning}}
+	require.NoError(t, attempt.Write(ctx, status))
+	require.NoError(t, attempt.Close(ctx))
+
+	status.Nodes = []*ir.Node{stepOutputsNode("build", "", map[string]any{"alpha": 3})}
+	live, err := json.Marshal(status)
+	require.NoError(t, err)
+	server, err := sock.NewServer(a.dagRunMgr.SocketAddr(status.DAGRun()), func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(live)
+	})
+	require.NoError(t, err)
+	listening := make(chan error, 1)
+	go func() { _ = server.Serve(ctx, listening) }()
+	require.NoError(t, <-listening)
+	t.Cleanup(func() { _ = server.Shutdown(context.Background()) })
+
+	got := requireStepOutputs(t, getStepOutputs(t, a, runID, "build"))
+	assert.Equal(t, openapiv1.NodeStatus(ir.NodeSucceeded), got.Status)
+	assert.Equal(t, []openapiv1.StepOutputValue{{Name: "alpha", Value: "3", Size: 1}}, got.Outputs)
 }
 
 func stepOutputsNode(name, id string, outputs map[string]any) *ir.Node {
@@ -428,6 +468,81 @@ func TestStepOutputsSizeLimit(t *testing.T) {
 				assert.True(t, utf8.ValidString(v.Value))
 				assert.True(t, strings.HasPrefix(tt.value, v.Value))
 			}
+		})
+	}
+}
+
+func TestStepOutputLinkFromRun(t *testing.T) {
+	t.Parallel()
+	const url = "https://jobs.example.com/123"
+	node := stepOutputsNode("submit", "submit", map[string]any{
+		"job": url, "plain": url, "masked": url,
+		"placeholder": url + "/" + masking.DefaultMaskString,
+		"long":        url + strings.Repeat("x", maxStepOutputBytes),
+	})
+	for _, name := range []string{"job", "masked", "placeholder", "long"} {
+		node.Step.Outputs = append(node.Step.Outputs, ir.StepOutputDeclaration{
+			Name: name, Type: ir.StepDeclaredOutputTypeString, Display: "link",
+		})
+	}
+	node.MaskedOutputs = &ir.MaskedOutputs{Published: []string{"masked"}}
+	a := newStepOutputsAPI(t, node)
+	got := requireStepOutputs(t, getStepOutputs(t, a, "run-1", "submit"))
+	require.Len(t, got.Outputs, 5)
+	for _, output := range got.Outputs {
+		if output.Name == "job" {
+			require.NotNil(t, output.Link)
+			assert.True(t, *output.Link)
+			assert.Equal(t, url, output.Value)
+		} else {
+			assert.Nil(t, output.Link, output.Name)
+		}
+	}
+	node.MaskedOutputs.AllPublished = true
+	for _, output := range toStepOutputs(node).Outputs {
+		assert.Nil(t, output.Link, output.Name)
+	}
+	node.MaskedOutputs = nil
+	node.Status = ir.NodeFailed
+	for _, output := range toStepOutputs(node).Outputs {
+		assert.Nil(t, output.Link, output.Name)
+	}
+}
+
+func TestStepOutputURLSafety(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{"https://jobs.example.com/123", true},
+		{"http://example.com/a?x=1#part", true},
+		{"HTTPS://example.com", true},
+		{"", false},
+		{"/relative", false},
+		{"//example.com", false},
+		{"https:example.com", false},
+		{"https:///example.com", false},
+		{"javascript:alert(1)", false},
+		{"data:text/html,test", false},
+		{"file:///tmp/test", false},
+		{"https://user:pass@example.com", false},
+		{"https://@example.com", false},
+		{"https://example.com/?q=%ZZ", false},
+		{"https://example.com/has space", false},
+		{"https://example.com/\npath", false},
+		{"https://example.com\\path", false},
+		{"https://", false},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			assert.Equal(t, tc.want, safeStepOutputURL(tc.value))
+			node := stepOutputsNode("submit", "submit", map[string]any{"job": tc.value})
+			node.Step.Outputs = []ir.StepOutputDeclaration{
+				{Name: "job", Type: ir.StepDeclaredOutputTypeString, Display: "link"},
+			}
+			got := toStepOutputs(node)
+			require.Len(t, got.Outputs, 1)
+			assert.Equal(t, tc.want, got.Outputs[0].Link != nil && *got.Outputs[0].Link)
 		})
 	}
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -29,9 +29,9 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 )
 
 const (
@@ -68,7 +68,6 @@ const (
 	sourceCACertFile  = "peer.ca_cert_file"
 	sourceDataDir     = "the coordinator's data directory"
 	sourceNoTLS       = "no TLS source"
-	sourceNetworkPath = "tls failed on the network path"
 )
 
 // h2cReasonMetadataKey carries, on each call over h2c, why the client uses
@@ -76,11 +75,12 @@ const (
 const h2cReasonMetadataKey = "dagu-peer-h2c-reason"
 
 // The h2c reasons a client sends, and the one the coordinator reports for a
-// call that carries none.
+// call that carries none. Only a v2 client sends h2cReasonNetworkPath: it
+// falls back to h2c where TLS fails.
 const (
 	h2cReasonInsecure     = "peer.insecure"
 	h2cReasonNoTLS        = sourceNoTLS
-	h2cReasonNetworkPath  = sourceNetworkPath
+	h2cReasonNetworkPath  = "tls failed on the network path"
 	h2cReasonOlderVersion = "older version"
 )
 
@@ -92,14 +92,10 @@ const requireTLSClientPrefix = "The coordinator requires TLS. "
 // coordinator.require_tls refuses its call over h2c from source: the
 // refusal and the change that puts the client on TLS.
 func requireTLSClientMessage(source string) string {
-	switch source {
-	case sourceInsecure:
+	if source == sourceInsecure {
 		return requireTLSClientPrefix + "Remove peer.insecure: true."
-	case sourceNetworkPath:
-		return requireTLSClientPrefix + "Let the network path to it pass TLS."
-	default:
-		return requireTLSClientPrefix + "Set peer.ca_cert_file to the coordinator's CA certificate."
 	}
+	return requireTLSClientPrefix + "Set peer.ca_cert_file to the coordinator's CA certificate."
 }
 
 // otherDaguFormat is what a worker with a worker certificate says about a
@@ -109,6 +105,10 @@ const otherDaguFormat = "%s belongs to a different Dagu than the one this worker
 // ownCertificatesFormat is what a worker with a worker certificate says
 // about a coordinator that serves TLS with its own certificates.
 const ownCertificatesFormat = "Coordinator at %s serves TLS with its own certificates, so this worker cannot use its worker certificate there. Remove peer.cert_file and peer.key_file from the coordinator's config, so it serves built-in TLS."
+
+// noTLSAnswer is what a client that has a TLS source says when the
+// connection ends before the coordinator's side of TLS starts.
+const noTLSAnswer = "The coordinator's address did not answer with TLS. If a proxy on the way passes only plaintext, let it pass TLS, or set peer.insecure: true to use plaintext."
 
 // transportChoice is a transport and the source that selected it.
 type transportChoice struct {
@@ -150,7 +150,7 @@ func (c *Config) startTransport() (transportChoice, error) {
 		return transportChoice{transportBuiltinTLS, sourceCACertFile}, nil
 	case c.canReadPublishedCA():
 		return transportChoice{transportBuiltinTLS, sourceDataDir}, nil
-	case c.usesTLSFiles():
+	case c.UsesTLSFiles():
 		return transportChoice{transportTLS, sourceTLSFiles}, nil
 	case !c.Insecure:
 		return transportChoice{}, ErrMissingTLSConfig
@@ -172,28 +172,10 @@ func (c *Config) hasTLSFiles() bool {
 	return c.CertFile != "" || c.KeyFile != "" || c.CAFile != ""
 }
 
-// UsesTLSFiles reports whether a client with peer.insecure unset dials a
-// coordinator that serves no built-in TLS with TLS from peer.cert_file,
-// peer.key_file, and peer.client_ca_file. It returns why not when the
-// client has those files but they do not load.
-func (c *Config) UsesTLSFiles() (bool, error) {
-	if !c.mayUseTLSFiles() {
-		return false, nil
-	}
-	if _, err := c.ownTLSConfig(); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-func (c *Config) usesTLSFiles() bool {
-	used, _ := c.UsesTLSFiles()
-	return used
-}
-
-// mayUseTLSFiles reports whether the TLS files select TLS for the client
-// once they load, which they may do only after it starts.
-func (c *Config) mayUseTLSFiles() bool {
+// UsesTLSFiles reports whether the client, with peer.insecure unset, dials
+// with TLS from peer.cert_file, peer.key_file, and peer.client_ca_file each
+// coordinator that has no other TLS source.
+func (c *Config) UsesTLSFiles() bool {
 	return c.InsecureUnset && !c.inviteWorker() && c.BuiltinCAFile == "" && c.hasTLSFiles()
 }
 
@@ -208,7 +190,8 @@ func (c *Config) ownTLSConfig() (*tls.Config, error) {
 }
 
 // picksTransportPerConnection reports whether the client picks the transport
-// for each connection, rows 3 to 6 of Spec 108 §Client Transport.
+// for each connection, by what its credential or its data directory says at
+// that time.
 func (c *Config) picksTransportPerConnection() bool {
 	return c.inviteWorker() || c.InsecureUnset || (!c.Insecure && !c.hasTLSSettings())
 }
@@ -242,17 +225,11 @@ type clientTransport struct {
 
 func newClientTransport(config *Config) *clientTransport {
 	start, _ := config.startTransport()
-	windows := sharedH2CWindows(config.FallbackFile)
-	if config.mayUseTLSFiles() {
-		// A handshake that the client's own files fail says nothing about
-		// the other clients that share the data directory.
-		windows = newH2CWindows("", "")
-	}
 	return &clientTransport{
 		config:  config,
 		start:   start,
 		now:     time.Now,
-		windows: windows,
+		windows: sharedH2CWindows(config.FallbackFile),
 		current: make(map[string]transportChoice),
 		refused: make(map[string]bool),
 	}
@@ -336,11 +313,6 @@ func (t *clientTransport) plan(ctx context.Context, address string) (connectionP
 	case t.config.invite != nil:
 		return connectionPlan{choice: transportChoice{transportBuiltinTLS, sourceInvite}, pin: t.config.invite.pin}, nil
 	}
-	if t.config.InsecureUnset {
-		if window, ok := t.windows.active(address, t.now()); ok {
-			return connectionPlan{choice: transportChoice{transportH2C, window.Source}, windowed: true, tlsError: window.Error}, nil
-		}
-	}
 	if file := t.config.BuiltinCAFile; file != "" {
 		roots, err := readCertPool(file)
 		if err != nil {
@@ -348,23 +320,45 @@ func (t *clientTransport) plan(ctx context.Context, address string) (connectionP
 		}
 		return connectionPlan{choice: transportChoice{transportBuiltinTLS, sourceCACertFile}, roots: roots}, nil
 	}
-	if t.config.PublishedCAFile != "" {
-		if roots, err := readCertPool(t.config.PublishedCAFile); err == nil {
-			if listed, builtin := t.builtinTLSAt(ctx, address); builtin {
-				return connectionPlan{choice: transportChoice{transportBuiltinTLS, sourceDataDir}, roots: roots, unlisted: !listed}, nil
+	published := t.publishedPlan(ctx, address)
+	switch {
+	case published.roots != nil && !published.unlisted:
+		return published, nil
+	case t.config.UsesTLSFiles():
+		own, err := t.config.ownTLSConfig()
+		if err != nil {
+			return connectionPlan{}, err
+		}
+		return connectionPlan{choice: transportChoice{transportTLS, sourceTLSFiles}, own: own}, nil
+	case published.roots != nil:
+		if t.config.InsecureUnset {
+			if window, ok := t.windows.active(address, t.now()); ok {
+				return connectionPlan{choice: transportChoice{transportH2C, window.Source}, windowed: true, tlsError: window.Error}, nil
 			}
 		}
-	}
-	if t.config.mayUseTLSFiles() {
-		// Files that do not load select no TLS, and the start warns.
-		if own, err := t.config.ownTLSConfig(); err == nil {
-			return connectionPlan{choice: transportChoice{transportTLS, sourceTLSFiles}, own: own}, nil
-		}
-	}
-	if !t.config.InsecureUnset {
+		return published, nil
+	case !t.config.InsecureUnset:
 		return connectionPlan{}, ErrMissingTLSConfig
 	}
 	return connectionPlan{choice: transportChoice{transportH2C, sourceNoTLS}}, nil
+}
+
+// publishedPlan returns the plan for built-in TLS that the CA certificate
+// published in the client's data directory selects for address, or the zero
+// plan when it selects none.
+func (t *clientTransport) publishedPlan(ctx context.Context, address string) connectionPlan {
+	if t.config.PublishedCAFile == "" {
+		return connectionPlan{}
+	}
+	roots, err := readCertPool(t.config.PublishedCAFile)
+	if err != nil {
+		return connectionPlan{}
+	}
+	listed, builtin := t.builtinTLSAt(ctx, address)
+	if !builtin {
+		return connectionPlan{}
+	}
+	return connectionPlan{choice: transportChoice{transportBuiltinTLS, sourceDataDir}, roots: roots, unlisted: !listed}
 }
 
 // builtinTLSAt reports whether a live entry of the local registry lists
@@ -404,61 +398,40 @@ func (t *clientTransport) use(address string, choice transportChoice) {
 	}
 }
 
-// failed handles a TLS handshake to address that failed with err. For a
-// client with peer.insecure unset, a transport-level failure, a certificate
-// that does not chain to the published CA certificate on an unlisted
-// address, or any failure of the peer TLS files but a timeout, opens an h2c
-// window for the address. The client that opens a window logs its warning.
-func (t *clientTransport) failed(address string, plan connectionPlan, conn *handshakeConn, err error) {
+// failed handles a TLS handshake to address that failed with err. When the
+// client falls back to h2c, as fallbackSource states, it opens an h2c window
+// for the address. first reports that no handshake failed on the connection
+// since the last one that did not.
+func (t *clientTransport) failed(address string, plan connectionPlan, conn *handshakeConn, err error, first bool) {
+	if source := t.config.fallbackSource(plan, conn, err); source != "" {
+		now := t.now()
+		t.windows.open(address, h2cWindow{Until: now.Add(h2cWindowLength), Source: source, Error: err.Error()}, now)
+		return
+	}
+	var message string
 	if format := foreignCoordinatorFormat(err); plan.cert != nil && format != "" {
-		t.mu.Lock()
-		defer t.mu.Unlock()
-		t.pending = append(t.pending, func(ctx context.Context) {
-			logger.Error(ctx, fmt.Sprintf(format, address), tag.Error(err))
-		})
-		return
+		message = fmt.Sprintf(format, address)
+	} else if first && !t.config.inviteWorker() && conn.transportLevelFailure(err) {
+		message = noTLSAnswer
 	}
-	source := t.config.fallbackSource(plan, conn, err)
-	if source == "" {
-		return
-	}
-	now := t.now()
-	window := h2cWindow{Until: now.Add(h2cWindowLength), Source: source, Error: err.Error()}
-	if !t.windows.open(address, window, now) {
-		return
-	}
-	var warning string
-	switch {
-	case plan.own != nil:
-		warning = "TLS with the peer TLS files failed; using h2c for 10 minutes"
-	case source == sourceNetworkPath:
-		warning = "Built-in TLS failed on the network path; using h2c for 10 minutes"
-	default:
+	if message == "" {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.pending = append(t.pending, func(ctx context.Context) {
-		logger.Warn(ctx, warning, tag.Addr(address), tag.Error(err))
+		logger.Error(ctx, message, tag.Addr(address), tag.Error(err))
 	})
 }
 
 // fallbackSource returns the source of the h2c a client falls back to after
-// a TLS handshake on plan ended with err, or "" when it does not fall back:
-// only a client with peer.insecure unset falls back, after a
-// transport-level failure, after a certificate on an unlisted address that
-// does not chain to the published CA certificate, or after any failure of
-// the peer TLS files but a timeout, as their certificates may not fit the
-// coordinator.
+// a TLS handshake on plan ended with err, or "" when it does not fall back.
+// A client that has a TLS source for the address never does. The published
+// CA certificate is no source for an unlisted address that turns out to
+// belong to another Dagu: one that answers without TLS, or whose certificate
+// does not chain to it. A client with peer.insecure unset uses h2c there.
 func (c *Config) fallbackSource(plan connectionPlan, conn *handshakeConn, err error) string {
-	switch {
-	case !c.InsecureUnset, c.inviteWorker():
-		return ""
-	case conn.transportLevelFailure(err):
-		return sourceNetworkPath
-	case plan.own != nil && !handshakeCut(err):
-		return sourceNoTLS
-	case plan.unlisted && isUnknownAuthority(err):
+	if c.InsecureUnset && plan.unlisted && (conn.transportLevelFailure(err) || isUnknownAuthority(err)) {
 		return sourceNoTLS
 	}
 	return ""
@@ -589,10 +562,14 @@ func (l *connLink) connected(plan connectionPlan) {
 	l.checked = l.transport.now()
 }
 
-func (l *connLink) handshakeFailed(err error) {
+// handshakeFailed records err, and reports whether the handshake before it
+// did not fail.
+func (l *connLink) handshakeFailed(err error) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	first := l.handshakeErr == nil
 	l.handshakeErr = err
+	return first
 }
 
 func (l *connLink) lastHandshakeError() error {
@@ -617,7 +594,7 @@ func (l *connLink) refuse() bool {
 // stale reports whether the client should replace the connection, since a
 // new one would pick another transport: a call on h2c was refused for TLS,
 // the h2c window ended, or a check, at most every replanInterval, finds a
-// TLS source.
+// TLS source for the address.
 func (l *connLink) stale() bool {
 	now := l.transport.now()
 	l.mu.Lock()
@@ -637,19 +614,19 @@ func (l *connLink) stale() bool {
 	case l.redial:
 		l.mu.Unlock()
 		return true
-	case !l.windowed && now.Sub(l.checked) < replanInterval:
-		l.mu.Unlock()
-		return false
 	}
-	windowed := l.windowed
-	l.checked = now
+	windowed, check := l.windowed, now.Sub(l.checked) >= replanInterval
+	if check {
+		l.checked = now
+	}
 	l.mu.Unlock()
 
 	var redial bool
 	if windowed {
 		_, open := l.transport.windows.active(l.address, now)
 		redial = !open
-	} else {
+	}
+	if !redial && check {
 		plan, err := l.transport.plan(context.Background(), l.address)
 		redial = err == nil && !plan.h2c()
 	}
@@ -890,8 +867,8 @@ func (c *connectionCredentials) ClientHandshake(ctx context.Context, _ string, r
 	// carries, not for it.
 	tlsConn, info, err := creds.ClientHandshake(ctx, address, conn)
 	if err != nil {
-		c.link.handshakeFailed(err)
-		t.failed(address, plan, conn, err)
+		first := c.link.handshakeFailed(err)
+		t.failed(address, plan, conn, err, first)
 		return nil, nil, err
 	}
 	c.link.handshakeFailed(nil)
@@ -939,7 +916,9 @@ func (c *handshakeConn) Read(p []byte) (int, error) {
 // the server sent anything, or the server's first byte starts neither a TLS
 // handshake record nor an alert.
 func (c *handshakeConn) transportLevelFailure(err error) bool {
-	if handshakeCut(err) {
+	var netErr net.Error
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		(errors.As(err, &netErr) && netErr.Timeout()) {
 		return false
 	}
 	if !c.received.Load() {
@@ -947,13 +926,6 @@ func (c *handshakeConn) transportLevelFailure(err error) bool {
 	}
 	first := c.first.Load()
 	return first != tlsHandshakeRecord && first != tlsAlertRecord
-}
-
-// handshakeCut reports a handshake that its context or a timeout ended.
-func handshakeCut(err error) bool {
-	var netErr net.Error
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
-		(errors.As(err, &netErr) && netErr.Timeout())
 }
 
 func isUnknownAuthority(err error) bool {

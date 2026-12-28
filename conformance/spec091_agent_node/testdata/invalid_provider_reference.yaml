@@ -1,0 +1,8 @@
+env:
+  - CLI: claude
+steps:
+  - id: review
+    action: agent.run
+    with:
+      provider: ${CLI}
+      prompt: hi

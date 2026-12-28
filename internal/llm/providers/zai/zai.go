@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package zai provides an LLM provider implementation for Z.AI's API.
@@ -14,15 +14,14 @@ import (
 	"io"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/llm/providers/chatcontent"
-	"github.com/dagucloud/dagu/v2/internal/llm/providers/chatusage"
+	"github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/llm/providers/chatcontent"
+	"github.com/dagucloud/dagu/v3/internal/llm/providers/chatusage"
 )
 
 const (
 	providerName        = "zai"
 	defaultChatEndpoint = "/chat/completions"
-	streamPrefix        = "data: "
 	streamDoneMarker    = "[DONE]"
 )
 
@@ -41,16 +40,18 @@ type Provider struct {
 
 // New creates a new Z.AI provider.
 func New(cfg llm.Config) (llm.Provider, error) {
-	if cfg.APIKey == "" {
+	if cfg.APIKey == "" && cfg.MissingKey == nil {
 		return nil, llm.ErrNoAPIKey
 	}
 
+	headers := map[string]string{}
+	if cfg.APIKey != "" {
+		headers["Authorization"] = "Bearer " + cfg.APIKey
+	}
 	return &Provider{
 		config:     cfg,
 		httpClient: llm.NewHTTPClient(cfg),
-		headers: map[string]string{
-			"Authorization": "Bearer " + cfg.APIKey,
-		},
+		headers:    headers,
 	}, nil
 }
 
@@ -87,6 +88,11 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 	content := choice.Message.Content
 	if choice.Message.ReasoningContent != "" {
 		content = choice.Message.ReasoningContent + content
+	}
+	if content == "" && choice.Message.Refusal != "" {
+		// The call is billed even though its answer cannot be used.
+		llm.RecordUsage(ctx, llm.UsageRecord{Provider: providerName, Model: req.Model, Usage: resp.Usage.LLM()})
+		return nil, declined(choice.Message.Refusal)
 	}
 	result := &llm.ChatResponse{
 		Content:      content,
@@ -227,6 +233,16 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	var usage *llm.Usage
 	var toolCalls []llm.ToolCall
 	var finishReason string
+	// A stream that sends only refusal text ends with that refusal as its
+	// error.
+	var refusal strings.Builder
+	answered := false
+	end := func() llm.StreamEvent {
+		if !answered && refusal.Len() > 0 {
+			return llm.StreamEvent{Error: declined(refusal.String()), Done: true, Usage: usage}
+		}
+		return llm.StreamEvent{Done: true, Usage: usage, ToolCalls: toolCalls, FinishReason: finishReason}
+	}
 
 	for scanner.Scan() {
 		select {
@@ -241,13 +257,12 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			continue
 		}
 
-		if !strings.HasPrefix(line, streamPrefix) {
+		data, ok := llm.ParseSSEDataLine(line)
+		if !ok {
 			continue
 		}
-
-		data := strings.TrimPrefix(line, streamPrefix)
 		if data == streamDoneMarker {
-			events <- llm.StreamEvent{Done: true, Usage: usage, ToolCalls: toolCalls, FinishReason: finishReason}
+			events <- end()
 			return
 		}
 
@@ -294,11 +309,16 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			// Emit whichever is non-empty; avoid allocating a concatenation on every chunk.
 			switch {
 			case delta.ReasoningContent != "" && delta.Content != "":
+				answered = true
 				events <- llm.StreamEvent{Delta: delta.ReasoningContent + delta.Content}
 			case delta.ReasoningContent != "":
+				answered = true
 				events <- llm.StreamEvent{Delta: delta.ReasoningContent}
 			case delta.Content != "":
+				answered = true
 				events <- llm.StreamEvent{Delta: delta.Content}
+			default:
+				refusal.WriteString(delta.Refusal)
 			}
 		}
 	}
@@ -308,8 +328,17 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 		return
 	}
 
-	// If we get here without [DONE], still signal completion
-	events <- llm.StreamEvent{Done: true, Usage: usage, ToolCalls: toolCalls, FinishReason: finishReason}
+	if finishReason == "" {
+		events <- llm.StreamEvent{Error: llm.WrapError(providerName, llm.ErrStreamClosed), Done: true, Usage: usage}
+		return
+	}
+
+	events <- end()
+}
+
+// declined is the error for a request the model refused to answer.
+func declined(refusal string) error {
+	return fmt.Errorf("%s: the model declined the request: %s", providerName, refusal)
 }
 
 // API request/response types (OpenAI-compatible with Z.AI thinking extension)
@@ -380,6 +409,7 @@ type chatCompletionResponse struct {
 type responseMessage struct {
 	Role             string     `json:"role"`
 	Content          string     `json:"content"`
+	Refusal          string     `json:"refusal,omitempty"`
 	ReasoningContent string     `json:"reasoning_content,omitempty"`
 	ToolCalls        []toolCall `json:"tool_calls,omitempty"`
 	ToolCallID       string     `json:"tool_call_id,omitempty"`
@@ -396,6 +426,7 @@ type streamChunk struct {
 		Delta struct {
 			Role             string     `json:"role,omitempty"`
 			Content          string     `json:"content,omitempty"`
+			Refusal          string     `json:"refusal,omitempty"`
 			ReasoningContent string     `json:"reasoning_content,omitempty"`
 			ToolCalls        []toolCall `json:"tool_calls,omitempty"`
 		} `json:"delta"`

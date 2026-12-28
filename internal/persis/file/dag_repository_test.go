@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file_test
@@ -17,10 +17,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+
+	// Registers the chat executor that the test workflow uses.
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin"
 )
 
 func TestDAGRepositoryPreservesLegacyFlags(t *testing.T) {
@@ -277,74 +280,130 @@ func assertListUsesDataDirIndex(t *testing.T, repo *persis.DAGRepository, dataDi
 	assert.Len(t, indexes, 1)
 }
 
-// With projects on, the default project's repository neither lists nor
-// finds by path a DAG in paths.projects_dir or paths.alt_dags_dir nested in
-// paths.dags_dir. With projects off, it reaches them as v2 does.
+// A repository neither lists nor finds by path a DAG in paths.namespaces_dir
+// or paths.alt_dags_dir nested in paths.dags_dir.
 func TestDAGRepositorySkipsNestedRoots(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct {
-		name     string
-		projects bool
-		want     []string
-	}{
-		{name: "Off", projects: false, want: []string{"alpha", "beta", "gamma"}},
-		{name: "On", projects: true, want: []string{"alpha"}},
+	home := t.TempDir()
+	data := filepath.Join(home, "data")
+	cfg := suspendFlagsTestConfig(home, data, filepath.Join(data, "suspend"), "")
+	cfg.DAGDiscovery.Recursive = true
+	cfg.Paths.NamespacesDir = filepath.Join(cfg.Paths.DAGsDir, "namespaces")
+	cfg.Paths.AltDAGsDir = filepath.Join(cfg.Paths.DAGsDir, "library")
+	for _, file := range []string{
+		filepath.Join(cfg.Paths.DAGsDir, "alpha.yaml"),
+		filepath.Join(cfg.Paths.NamespacesDir, "weather", "beta.yaml"),
+		filepath.Join(cfg.Paths.AltDAGsDir, "gamma.yaml"),
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			home := t.TempDir()
-			data := filepath.Join(home, "data")
-			cfg := suspendFlagsTestConfig(home, data, filepath.Join(data, "suspend"), "")
-			cfg.ProjectsEnabled = tc.projects
-			cfg.DAGDiscovery.Recursive = true
-			cfg.Paths.ProjectsDir = filepath.Join(cfg.Paths.DAGsDir, "projects")
-			cfg.Paths.AltDAGsDir = filepath.Join(cfg.Paths.DAGsDir, "library")
-			for _, file := range []string{
-				filepath.Join(cfg.Paths.DAGsDir, "alpha.yaml"),
-				filepath.Join(cfg.Paths.ProjectsDir, "weather", "beta.yaml"),
-				filepath.Join(cfg.Paths.AltDAGsDir, "gamma.yaml"),
-			} {
-				require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
-				require.NoError(t, os.WriteFile(file, []byte("steps: []\n"), 0o600))
-			}
-
-			repo, err := persisfile.NewDAGRepository(cfg, persisfile.WithDAGSkipExamples(true))
-			require.NoError(t, err)
-			result, _, err := repo.List(context.Background(), persis.DAGListOptions{})
-			require.NoError(t, err)
-			var names []string
-			for _, dag := range result.Items {
-				names = append(names, dag.Name)
-			}
-			assert.ElementsMatch(t, tc.want, names)
-
-			nestedFile := filepath.Join(cfg.Paths.ProjectsDir, "weather", "beta.yaml")
-			for _, path := range []string{"projects/weather/beta", nestedFile} {
-				_, err := repo.GetMetadata(context.Background(), path)
-				if tc.projects {
-					assert.ErrorIs(t, err, os.ErrNotExist, "path %s", path)
-				} else {
-					assert.NoError(t, err, "path %s", path)
-				}
-			}
-			_, err = repo.GetMetadata(context.Background(), "alpha")
-			assert.NoError(t, err)
-
-			t.Run("SymlinkIntoNestedRoot", func(t *testing.T) {
-				alias := filepath.Join(cfg.Paths.DAGsDir, "alias.yaml")
-				if err := os.Symlink(nestedFile, alias); err != nil {
-					t.Skipf("symlinks are unavailable: %v", err)
-				}
-				_, err := repo.GetMetadata(context.Background(), "./alias.yaml")
-				if tc.projects {
-					assert.ErrorIs(t, err, os.ErrNotExist)
-				} else {
-					assert.NoError(t, err)
-				}
-			})
-		})
+		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
+		require.NoError(t, os.WriteFile(file, []byte("steps: []\n"), 0o600))
 	}
+
+	repo, err := persisfile.NewDAGRepository(cfg, persisfile.WithDAGSkipExamples(true))
+	require.NoError(t, err)
+	result, _, err := repo.List(context.Background(), persis.DAGListOptions{})
+	require.NoError(t, err)
+	var names []string
+	for _, dag := range result.Items {
+		names = append(names, dag.Name)
+	}
+	assert.ElementsMatch(t, []string{"alpha"}, names)
+
+	nestedFile := filepath.Join(cfg.Paths.NamespacesDir, "weather", "beta.yaml")
+	for _, path := range []string{"namespaces/weather/beta", nestedFile} {
+		_, err := repo.GetMetadata(context.Background(), path)
+		assert.ErrorIs(t, err, os.ErrNotExist, "path %s", path)
+	}
+	_, err = repo.GetMetadata(context.Background(), "alpha")
+	assert.NoError(t, err)
+
+	t.Run("SymlinkIntoNestedRoot", func(t *testing.T) {
+		alias := filepath.Join(cfg.Paths.DAGsDir, "alias.yaml")
+		if err := os.Symlink(nestedFile, alias); err != nil {
+			t.Skipf("symlinks are unavailable: %v", err)
+		}
+		_, err := repo.GetMetadata(context.Background(), "./alias.yaml")
+		assert.ErrorIs(t, err, os.ErrNotExist)
+	})
+}
+
+// A renamed DAG is suspended since the same time, or active, as it was under
+// its old name, whatever flag an earlier DAG left under the new one.
+func TestRenameKeepsSuspension(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	homeDir := t.TempDir()
+	dataDir := filepath.Join(homeDir, "data")
+	flagsDir := filepath.Join(dataDir, "suspend")
+	legacyDir := filepath.Join(homeDir, "suspend")
+	require.NoError(t, os.MkdirAll(legacyDir, 0o750))
+	repo, err := persisfile.NewDAGRepository(
+		suspendFlagsTestConfig(homeDir, dataDir, flagsDir, legacyDir),
+		persisfile.WithDAGSkipExamples(true),
+	)
+	require.NoError(t, err)
+	since := func(id string) (time.Time, bool) {
+		t.Helper()
+		from, suspended, err := repo.SuspendedSince(ctx, id)
+		require.NoError(t, err)
+		return from, suspended
+	}
+
+	require.NoError(t, repo.Create(ctx, "report", []byte("steps: []\n")))
+	require.NoError(t, repo.SetSuspended(ctx, "report", true))
+	began, _ := since("report")
+	require.NoError(t, os.WriteFile(filepath.Join(legacyDir, "nightly.suspend"), nil, 0o600))
+
+	require.NoError(t, repo.Rename(ctx, "report.yaml", "nightly.yaml"))
+	got, suspended := since("nightly")
+	assert.True(t, suspended)
+	assert.True(t, began.Equal(got), "%s is not %s", got, began)
+	// Runs queued or retried under the old name stay held.
+	_, suspended = since("report")
+	assert.True(t, suspended)
+
+	require.NoError(t, repo.SetSuspended(ctx, "nightly", false))
+	require.NoError(t, repo.Rename(ctx, "nightly", "report"))
+	_, suspended = since("report")
+	assert.False(t, suspended, "an active DAG takes no flag left under its new name")
+}
+
+// A rename that fails leaves the suspensions of both names as they were.
+func TestFailedRenameKeepsSuspensions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions do not prevent a rename on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	t.Parallel()
+	ctx := context.Background()
+	homeDir := t.TempDir()
+	dataDir := filepath.Join(homeDir, "data")
+	cfg := suspendFlagsTestConfig(homeDir, dataDir, filepath.Join(dataDir, "suspend"), "")
+	repo, err := persisfile.NewDAGRepository(cfg, persisfile.WithDAGSkipExamples(true))
+	require.NoError(t, err)
+	for _, name := range []string{"report", "active"} {
+		require.NoError(t, repo.Create(ctx, name, []byte("steps: []\n")))
+	}
+	require.NoError(t, repo.SetSuspended(ctx, "report", true))
+	require.NoError(t, repo.SetSuspended(ctx, "leftover", true))
+	leftSince, _, err := repo.SuspendedSince(ctx, "leftover")
+	require.NoError(t, err)
+	require.NoError(t, os.Chmod(cfg.Paths.DAGsDir, 0o555))
+	t.Cleanup(func() { _ = os.Chmod(cfg.Paths.DAGsDir, 0o750) })
+
+	require.Error(t, repo.Rename(ctx, "report", "nightly"))
+	_, suspended, err := repo.SuspendedSince(ctx, "nightly")
+	require.NoError(t, err)
+	assert.False(t, suspended)
+
+	require.Error(t, repo.Rename(ctx, "active", "leftover"))
+	since, suspended, err := repo.SuspendedSince(ctx, "leftover")
+	require.NoError(t, err)
+	assert.True(t, suspended)
+	assert.True(t, leftSince.Equal(since), "%s is not %s", since, leftSince)
 }
 
 func suspendFlagsTestConfig(homeDir, dataDir, flagsDir, legacyDir string) *config.Config {
@@ -514,30 +573,27 @@ func newLegacyFlagsRepository(t *testing.T) (*persis.DAGRepository, *config.Conf
 }
 
 // TestDAGChangeMarkerPathMatchesStore verifies the path readers poll is the
-// file the DAG store bumps for the same configuration.
+// file the default namespace's DAG store bumps.
 func TestDAGChangeMarkerPathMatchesStore(t *testing.T) {
-	t.Parallel()
-	cfg, _ := newDAGIndexTestConfig(t)
-	repo, err := persisfile.NewDAGRepository(cfg, persisfile.WithDAGSkipExamples(true))
+	cfg := namespaceStoresConfig(t)
+	stores, err := persisfile.NewNamespaceStores(context.Background(), cfg, persisfile.NewServerStores(cfg),
+		namespace.Namespace{Name: namespace.DefaultName}, persisfile.NamespaceStoreOptions{})
 	require.NoError(t, err)
 
 	markerPath := defaultDAGChangeMarkerPath(t, cfg)
 	require.NotEmpty(t, markerPath)
-	assert.Equal(t, filepath.Join(cfg.Paths.DataDir, "cache", "dag-index"), filepath.Dir(markerPath))
+	assert.Equal(t, filepath.Join(stores.Paths.OtherStateDir, "cache", "dag-index"), filepath.Dir(markerPath))
 	require.NoFileExists(t, markerPath)
 
-	require.NoError(t, repo.Create(context.Background(), "beta", []byte("steps:\n  - name: s\n    command: echo hi\n")))
+	require.NoError(t, stores.DAGRepository.Create(context.Background(), "beta", []byte("steps:\n  - name: s\n    command: echo hi\n")))
 	assert.FileExists(t, markerPath)
-
-	cfg.Paths.DataDir = ""
-	assert.Empty(t, defaultDAGChangeMarkerPath(t, cfg), "no data directory, no marker")
 }
 
 // defaultDAGChangeMarkerPath returns the change marker that readers of the
-// default project's DAGs poll.
+// default namespace's DAGs poll.
 func defaultDAGChangeMarkerPath(t *testing.T, cfg *config.Config) string {
 	t.Helper()
-	settings, err := persisfile.NewProjectSettings(cfg, persisfile.NewServerStores(cfg), project.DefaultName)
+	settings, err := persisfile.NewNamespaceSettings(cfg, persisfile.NewServerStores(cfg), namespace.DefaultName)
 	require.NoError(t, err)
 	return settings.DAGChangeMarkerPath()
 }
@@ -601,4 +657,40 @@ func TestDAGRepositoryKeepsALegacySuspensionStart(t *testing.T) {
 			assert.True(t, written.Equal(since), "began at %s", since)
 		})
 	}
+}
+
+// A definition that has no file still finds the skills directory of the DAGs
+// directory. The loaded step keeps the skill.
+func TestDAGRepositoryLoadSpecFindsSkills(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	homeDir := t.TempDir()
+	dataDir := filepath.Join(homeDir, "data")
+	flagsDir := filepath.Join(dataDir, "suspend")
+	legacyDir := filepath.Join(homeDir, "suspend")
+	cfg := suspendFlagsTestConfig(homeDir, dataDir, flagsDir, legacyDir)
+
+	skill := filepath.Join(cfg.Paths.DAGsDir, "skills", "support")
+	require.NoError(t, os.MkdirAll(skill, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(skill, "SKILL.md"),
+		[]byte("---\nname: support\ndescription: Support rules\n---\nBe kind.\n"), 0o600))
+
+	repo, err := persisfile.NewDAGRepository(cfg, persisfile.WithDAGSkipExamples(true))
+	require.NoError(t, err)
+
+	source := []byte(`
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      provider: local
+      model: m
+      skills: [support]
+      prompt: hi
+`)
+	dag, err := repo.LoadSpec(ctx, source, "flow", persis.DAGLoadOptions{})
+	require.NoError(t, err)
+	require.Len(t, dag.Steps[0].LLM.Skills, 1)
+	assert.Equal(t, "support", dag.Steps[0].LLM.Skills[0].Name)
+	assert.Equal(t, "Support rules", dag.Steps[0].LLM.Skills[0].Description)
 }

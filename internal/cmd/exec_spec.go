@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -9,11 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/goccy/go-yaml"
 )
 
@@ -100,7 +100,7 @@ func buildExecDAG(ctx *Context, opts ExecOptions) (*ir.DAG, string, error) {
 		_ = os.Remove(tempPath)
 	}()
 
-	loadOpts := append([]spec.LoadOption{spec.WithName(name)}, ctx.projectBaseConfigOptions()...)
+	loadOpts := append([]spec.LoadOption{spec.WithName(name)}, ctx.namespaceBaseConfigOptions()...)
 	if opts.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfig(opts.BaseConfig))
 	}
@@ -117,6 +117,9 @@ func buildExecDAG(ctx *Context, opts ExecOptions) (*ir.DAG, string, error) {
 	}
 	dag.Location = ""
 	dag.SourceFile = ""
+	// A command run is no run of a DAG file, so a base config that disables
+	// DAGs does not disable it.
+	dag.Disabled = false
 
 	return dag, string(specYAML), nil
 }

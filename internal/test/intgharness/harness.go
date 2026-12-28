@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package intgharness
@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	testutil "github.com/dagucloud/dagu/v2/internal/test"
+	testutil "github.com/dagucloud/dagu/v3/internal/test"
 )
 
 // Harness provides semantic integration-test helpers with platform details hidden behind adapters.

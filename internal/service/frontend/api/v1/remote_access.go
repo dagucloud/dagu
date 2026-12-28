@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -7,11 +7,11 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
 )
 
 // GetLicenseRemoteAccess returns how far calls from Dagu Cloud may go on this
@@ -47,7 +47,7 @@ func (a *API) UpdateLicenseRemoteAccess(ctx context.Context, request api.UpdateL
 	case body.Level != nil && previous.LevelConfigured:
 		return nil, configuredError("cloud.remote_access in the configuration sets the remote access level.")
 	case body.Approvals != nil && previous.ApprovalsConfigured:
-		return nil, configuredError("cloud.remote_approvals in the configuration sets whether remote calls may decide waiting steps.")
+		return nil, configuredError("cloud.remote_approvals in the configuration sets whether remote calls may decide waiting steps, release held steps, and set the status of a step.")
 	}
 
 	var level *config.RemoteAccessLevel

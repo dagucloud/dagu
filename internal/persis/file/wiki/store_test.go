@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package wiki
@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/pagination"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	wikimodel "github.com/dagucloud/dagu/v2/internal/wiki"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
+	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
+	wikimodel "github.com/dagucloud/dagu/v3/internal/wiki"
 	"github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -800,6 +800,17 @@ func TestParsePageFileWithFrontmatter(t *testing.T) {
 	assert.Equal(t, "Helps the agent choose this page.", page.Description)
 	// Content now includes the full file with frontmatter.
 	assert.Equal(t, "---\ntitle: My Page\ndescription: Helps the agent choose this page.\n---\n# Content", page.Content)
+}
+
+func TestParsePageFileWithByteOrderMark(t *testing.T) {
+	input := "\ufeff---\r\ntitle: My Page\r\ndescription: Saved by a Windows editor.\r\ntags: [ops]\r\n---\r\n# Content"
+	page, err := parsePageFile([]byte(input), "test")
+	require.NoError(t, err)
+	assert.Equal(t, "My Page", page.Title)
+	assert.Equal(t, "Saved by a Windows editor.", page.Description)
+	assert.Equal(t, []string{"ops"}, page.Tags)
+	// The file content is returned unchanged.
+	assert.Equal(t, input, page.Content)
 }
 
 func TestListFlatIncludesDescriptionFromFrontmatter(t *testing.T) {

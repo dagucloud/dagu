@@ -3,6 +3,7 @@
 package filenotify
 
 import (
+	"errors"
 	"sync"
 
 	"github.com/fsnotify/fsnotify"
@@ -147,7 +148,14 @@ func (w *fsNotifyWatcher) pump(events <-chan fsnotify.Event, errs <-chan error) 
 				errs = nil
 				continue
 			}
-			if closing != nil {
+			switch {
+			case closing == nil:
+			case errors.Is(err, fsnotify.ErrEventOverflow):
+				// Events the backend dropped are reported as those the
+				// queue drops are, so the report never waits behind a full
+				// error queue.
+				overflowed = true
+			default:
 				errorQueue = enqueueError(errorQueue, err)
 			}
 		case sendEvent <- nextEvent:

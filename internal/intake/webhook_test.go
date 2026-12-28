@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package intake
@@ -15,6 +15,26 @@ func TestWebhookRuntimeParams(t *testing.T) {
 	t.Parallel()
 	got := WebhookRuntimeParams(`{"event":"push"}`, `{"x-github-event":["push"]}`)
 	assert.Equal(t, `WEBHOOK_PAYLOAD="{\"event\":\"push\"}" WEBHOOK_HEADERS="{\"x-github-event\":[\"push\"]}"`, got)
+}
+
+func TestWebhookRuntimeParamsTrailingBackslash(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		payload string
+		quoted  string
+	}{
+		{name: "one trailing backslash", payload: `body\`, quoted: `"body\x5c"`},
+		{name: "two trailing backslashes", payload: `two\\`, quoted: `"two\\\x5c"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := WebhookRuntimeParams(tt.payload, `{"x-test":["1"]}`)
+			want := `WEBHOOK_PAYLOAD=` + tt.quoted + ` WEBHOOK_HEADERS="{\"x-test\":[\"1\"]}"`
+			assert.Equal(t, want, got)
+		})
+	}
 }
 
 // Only the named headers are forwarded, never credentials, under lowercase

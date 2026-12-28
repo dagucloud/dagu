@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { ApiDAGDetails, DagDocModel, DagType } from '../contracts';
@@ -47,6 +47,7 @@ const NON_HEAD_KEYS: ReadonlySet<string> = new Set([
   'description',
   'labels',
   'tags',
+  'disabled',
   'schedule',
   'skip_if_successful',
   'catchup_window',

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package spec057_redis holds black-box conformance tests for Redis action configuration.
@@ -7,7 +7,7 @@ package spec057_redis_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 func TestRedisConfig(t *testing.T) {
@@ -18,6 +18,13 @@ func TestRedisConfig(t *testing.T) {
 
 		dagu := harness.NewRunner(t)
 		dagu.Run("validate", "configured.yaml").ExpectExitCode(0)
+	})
+
+	t.Run("leaves command steps alone", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := harness.NewRunner(t)
+		dagu.Run("start", "command_step.yaml").ExpectExitCode(0)
 	})
 
 	for _, tc := range []struct {

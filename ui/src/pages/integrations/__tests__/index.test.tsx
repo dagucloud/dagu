@@ -1,20 +1,38 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import IntegrationsPage from '..';
 
-function renderPage(connectionsEnabled: boolean) {
+const useCanManageWebhooksMock = vi.fn();
+const useIsAdminMock = vi.fn();
+
+vi.mock('@/contexts/AuthContext', () => ({
+  useCanManageWebhooks: () => useCanManageWebhooksMock(),
+  useIsAdmin: () => useIsAdminMock(),
+}));
+
+beforeEach(() => {
+  useCanManageWebhooksMock.mockReturnValue(true);
+  useIsAdminMock.mockReturnValue(false);
+});
+
+function renderPage(
+  connectionsEnabled: boolean,
+  authMode: Config['authMode'] = 'none'
+) {
   const setTitle = vi.fn();
 
   render(
     <MemoryRouter>
-      <ConfigContext.Provider value={{ connectionsEnabled } as Config}>
+      <ConfigContext.Provider
+        value={{ connectionsEnabled, authMode } as Config}
+      >
         <AppBarContext.Provider value={{ setTitle } as never}>
           <IntegrationsPage />
         </AppBarContext.Provider>
@@ -59,5 +77,30 @@ describe('IntegrationsPage', () => {
       screen.queryByRole('link', { name: /connections/i })
     ).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /webhooks/i })).toBeVisible();
+  });
+
+  it('leaves out Webhooks for users who cannot manage them', () => {
+    useCanManageWebhooksMock.mockReturnValue(false);
+    renderPage(true);
+
+    expect(
+      screen.queryByRole('link', { name: /webhooks/i })
+    ).not.toBeInTheDocument();
+  });
+
+  // Only an admin under built-in authentication creates the agent's key.
+  it('offers AI agents to an admin with built-in authentication', () => {
+    useIsAdminMock.mockReturnValue(true);
+    renderPage(true, 'builtin');
+
+    expect(screen.getByRole('button', { name: /ai agents/i })).toBeVisible();
+  });
+
+  it('leaves out AI agents for users who cannot create keys', () => {
+    renderPage(true, 'builtin');
+
+    expect(
+      screen.queryByRole('button', { name: /ai agents/i })
+    ).not.toBeInTheDocument();
   });
 });

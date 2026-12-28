@@ -14,6 +14,7 @@ import {
 import { User, LogOut, Key } from 'lucide-react';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import { useI18n } from '@/i18n/I18nProvider';
+import { isDesktopSession } from '@/lib/desktopSession';
 
 type UserMenuProps = {
   isCollapsed?: boolean;
@@ -23,6 +24,7 @@ type UserMenuProps = {
  * Renders a user dropdown menu with profile info, a change-password action, and sign-out.
  *
  * The menu is rendered only when built-in authentication is enabled and a user is authenticated.
+ * In a desktop session it offers neither action; both are in the browser (Spec 110).
  *
  * @returns The user menu JSX element when shown, or `null` when authentication is not available.
  */
@@ -75,29 +77,35 @@ export function UserMenu({ isCollapsed = false }: UserMenuProps) {
           <DropdownMenuLabel className="font-normal">
             <div className="flex flex-col space-y-1">
               <p className="text-sm font-medium">{user.username}</p>
-              <span className="text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground capitalize w-fit">
-                {user.role}
-              </span>
+              {user.role && (
+                <span className="text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground capitalize w-fit">
+                  {user.role}
+                </span>
+              )}
             </div>
           </DropdownMenuLabel>
-          <DropdownMenuSeparator />
-          {(!user.authProvider ||
-            user.authProvider === UserAuthProvider.builtin) && (
+          {!isDesktopSession() && (
             <>
-              <DropdownMenuItem onClick={() => setShowChangePassword(true)}>
-                <Key className="h-4 w-4 mr-2" />
-                {t('auth.changePassword')}
-              </DropdownMenuItem>
               <DropdownMenuSeparator />
+              {(!user.authProvider ||
+                user.authProvider === UserAuthProvider.builtin) && (
+                <>
+                  <DropdownMenuItem onClick={() => setShowChangePassword(true)}>
+                    <Key className="h-4 w-4 mr-2" />
+                    {t('auth.changePassword')}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <DropdownMenuItem
+                onClick={handleLogout}
+                className="text-error focus:text-error"
+              >
+                <LogOut className="h-4 w-4 mr-2" />
+                {t('auth.signOut')}
+              </DropdownMenuItem>
             </>
           )}
-          <DropdownMenuItem
-            onClick={handleLogout}
-            className="text-error focus:text-error"
-          >
-            <LogOut className="h-4 w-4 mr-2" />
-            {t('auth.signOut')}
-          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 

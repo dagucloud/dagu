@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package connection holds the domain model of connections: authorized
@@ -15,5 +15,5 @@
 //	            compare-and-swap
 //	Catalog     the tools one MCP service of a connection lists
 //
-// A connection is identified by its [Key]: its workspace and its name.
+// A connection is identified by its [Key]: its namespace and its name.
 package connection

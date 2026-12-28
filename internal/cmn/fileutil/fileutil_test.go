@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package fileutil
@@ -336,6 +336,18 @@ func TestIsFile(t *testing.T) {
 
 		require.False(t, IsFile(filepath.Join(tmpDir, "nonexistent")))
 	})
+}
+
+func TestFileExists(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file.txt")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+
+	assert.True(t, FileExists(file))
+	assert.True(t, FileExists(dir))
+	assert.False(t, FileExists(filepath.Join(dir, "missing")))
 }
 
 func TestCreateTempDAGFile(t *testing.T) {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package masking
@@ -131,6 +131,23 @@ func TestMasker_MaskString(t *testing.T) {
 			input:    `{"pem":"line one\nline two"}`,
 			expected: `{"pem":"*******"}`,
 		},
+		// Editors end a file with a line break, and $(...) in a shell drops it.
+		{
+			name: "secret with a line break at its end",
+			sources: SourcedEnvVars{
+				Secrets: []string{"TOKEN=secret123\n", "DOS=secret456\r\n"},
+			},
+			input:    "a secret123 b\nsecret123\n" + `{"t":"secret123","whole":"secret123\n"}` + "\nsecret456;\r\n",
+			expected: "a ******* b\n*******\n" + `{"t":"*******","whole":"*******\n"}` + "\n*******;\r\n",
+		},
+		{
+			name: "secret of line breaks only",
+			sources: SourcedEnvVars{
+				Secrets: []string{"BLANK=\r\n\n"},
+			},
+			input:    "one\r\n\ntwo\n",
+			expected: "one\r\n\ntwo\n",
+		},
 		{
 			name: "non-ASCII secret as unicode escapes",
 			sources: SourcedEnvVars{
@@ -155,6 +172,33 @@ func TestMasker_MaskString(t *testing.T) {
 			input:    `{"ascii_html":"h\u00e9llo\u003c\ud83d\udd11\u003e","html":"héllo\u003c🔑\u003e","ascii":"h\u00e9llo<\ud83d\udd11>"}`,
 			expected: `{"ascii_html":"*******","html":"*******","ascii":"*******"}`,
 		},
+		// Dagu quotes the value of a double-quoted reference this way, as in
+		// the params of a child run.
+		{
+			name: "secret as a quoted Go string",
+			sources: SourcedEnvVars{
+				Secrets: []string{"TOKEN=hé\u00a0llo\x1b\u3000\v"},
+			},
+			input:    `PW="hé\u00a0llo\x1b\u3000\v" NEXT="1"`,
+			expected: `PW="*******" NEXT="1"`,
+		},
+		{
+			name: "secret that ends in a backslash as a quoted param",
+			sources: SourcedEnvVars{
+				Secrets: []string{`TOKEN=a"b\`},
+			},
+			input:    `PW="a\"b\x5c" NEXT="1"`,
+			expected: `PW="*******" NEXT="1"`,
+		},
+		// The output of dag.enqueue holds the params of the child as JSON.
+		{
+			name: "secrets in quoted params inside JSON text",
+			sources: SourcedEnvVars{
+				Secrets: []string{`ONE=a"b\c<é`, `TWO=d"e\`},
+			},
+			input:    `{"params":"A=\"a\\\"b\\\\c<é\" B=\"d\\\"e\\x5c\""} {"html":"a\\\"b\\\\c\u003cé"}`,
+			expected: `{"params":"A=\"*******\" B=\"*******\""} {"html":"*******"}`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -170,6 +214,27 @@ func TestMasker_MaskString(t *testing.T) {
 }
 
 // A pattern match and a value that overlap are masked as one span.
+// Matches finds a value in each spelling that MaskString masks, a value that
+// equals the mask included, and nothing else.
+func TestMasker_Matches(t *testing.T) {
+	t.Parallel()
+
+	m := NewValueMasker([]string{`s3cr3t/"v"`, DefaultMaskString})
+	assert.True(t, m.Matches(`token s3cr3t/"v" here`))
+	assert.True(t, m.Matches(`{"token":"s3cr3t/\"v\""}`), "a JSON spelling")
+	assert.True(t, m.Matches("x"+DefaultMaskString+"y"), "a value equal to the mask")
+	assert.False(t, m.Matches("plain text"))
+	assert.False(t, NewValueMasker(nil).Matches("anything"))
+}
+
+func TestMasker_Ranges(t *testing.T) {
+	t.Parallel()
+
+	m := NewValueMasker([]string{"abc", "cde", `q"`})
+	assert.Equal(t, [][2]int{{1, 6}, {7, 10}, {11, 14}}, m.Ranges(`-abcde-abc-q\"`), "overlaps join, and a JSON spelling counts")
+	assert.Empty(t, m.Ranges("plain text"))
+}
+
 func TestNewValueMasker_JoinsPatternMatches(t *testing.T) {
 	t.Parallel()
 
@@ -185,6 +250,14 @@ func TestMasker_Add(t *testing.T) {
 	m.Add("", `later"value`)
 
 	assert.Equal(t, `******* ******* {"k":"*******"}`, m.MaskString(`first later"value {"k":"later\"value"}`))
+}
+
+func TestMasker_Remove(t *testing.T) {
+	t.Parallel()
+
+	m := NewValueMasker([]string{"first", "second"})
+	m.Remove("first", "unknown")
+	assert.Equal(t, "first *******", m.MaskString("first second"))
 }
 
 // Masking goroutines keep hiding the values held before Add while Add runs,

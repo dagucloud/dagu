@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -82,7 +82,7 @@ func TestBoundToOfflineWorkerNodeIsConflict(t *testing.T) {
 	writeFailedBoundRun(t, a, dag, "gw-1")
 
 	_, startErr := a.startDAGRun(ctx, dag, manualStart{dagRunID: "run-2", targetNodes: []string{"gw-1"}})
-	_, retryErr := a.retryDAGRun(ctx, dag.Name, "run-1", "", "", "", false, false)
+	_, retryErr := a.retryDAGRun(ctx, dag.Name, "run-1", retryDAGRunOptions{})
 	for _, err := range []error{startErr, retryErr} {
 		apiErr, ok := errors.AsType[*Error](err)
 		require.True(t, ok, "%v", err)
@@ -103,7 +103,7 @@ func TestRetryBoundToChangedWorkerNodeIsConflict(t *testing.T) {
 	a.coordinatorCli = recorder
 	writeFailedBoundRun(t, a, dag, "osaka-gw")
 
-	_, err := a.retryDAGRun(ctx, dag.Name, "run-1", "", "", "", false, false)
+	_, err := a.retryDAGRun(ctx, dag.Name, "run-1", retryDAGRunOptions{})
 	apiErr, ok := errors.AsType[*Error](err)
 	require.True(t, ok, "%v", err)
 	assert.Equal(t, http.StatusConflict, apiErr.HTTPStatus)
@@ -171,7 +171,7 @@ func TestRetryBoundToWorkerNodeDispatchesToWorker(t *testing.T) {
 
 	writeFailedBoundRun(t, a, dag, "gw-1")
 
-	_, err := a.retryDAGRun(ctx, dag.Name, "run-1", "", "", "", false, false)
+	_, err := a.retryDAGRun(ctx, dag.Name, "run-1", retryDAGRunOptions{})
 	require.NoError(t, err)
 	require.Len(t, recorder.dispatched, 1)
 	task := recorder.dispatched[0]

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -10,7 +10,15 @@ import {
 } from '@testing-library/react';
 import * as React from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { SearchStateProvider } from '@/contexts/SearchStateContext';
@@ -20,16 +28,10 @@ import {
   ViewSortField,
   ViewSortOrder,
   ViewSpecType,
-  ViewWorkspaceScope,
 } from '@/api/v1/schema';
 import { ACTIVITY_WINDOW_SECONDS } from '@/features/dags/components/dag-list/activityBarsModel';
 import { useQuery } from '@/hooks/api';
 import type { View, ViewSpec } from '@/hooks/useViews';
-import {
-  WorkspaceKind,
-  type WorkspaceSelection,
-  workspaceSelectionKey,
-} from '@/lib/workspace';
 import DagsPage from '../index';
 
 const {
@@ -46,7 +48,7 @@ const {
   showErrorMock,
   updateViewMock,
   userPreferences,
-  workspaceWriteCheckMock,
+  permissions,
 } = vi.hoisted(() => ({
   clientDeleteMock: vi.fn(),
   clientGetMock: vi.fn(),
@@ -63,7 +65,7 @@ const {
   userPreferences: {
     pageLimit: 200,
   },
-  workspaceWriteCheckMock: vi.fn(),
+  permissions: { write: true, views: true },
 }));
 
 vi.mock('@/contexts/UserPreference', () => ({
@@ -74,8 +76,8 @@ vi.mock('@/contexts/UserPreference', () => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => true,
-  useWorkspaceWriteCheck: () => workspaceWriteCheckMock,
+  useCanWrite: () => permissions.write,
+  useCanManageViews: () => permissions.views,
 }));
 
 vi.mock('@/components/ui/error-modal', () => ({
@@ -121,6 +123,8 @@ vi.mock('@/features/dags/components/dag-list', () => ({
     onSetDAGsPinned,
     canEditDAG,
     canPinDAG,
+    canManageWorkflowViews,
+    canDeleteDAGs,
   }: {
     dags: Array<{
       fileName: string;
@@ -158,8 +162,12 @@ vi.mock('@/features/dags/components/dag-list', () => ({
       fileName: string;
       dag: { name: string; workspace?: string };
     }) => boolean;
+    canManageWorkflowViews: boolean;
+    canDeleteDAGs: boolean;
   }) => (
     <div>
+      {canManageWorkflowViews && <span>Can manage views</span>}
+      {canDeleteDAGs && <span>Can delete workflows</span>}
       <input
         aria-label="Search DAGs"
         value={searchText}
@@ -359,7 +367,6 @@ function makeConfig(overrides: Partial<Config> = {}): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local,remote-a',
-    initialWorkspaces: [],
     authMode: 'none',
     setupRequired: false,
     oidcEnabled: false,
@@ -419,13 +426,7 @@ function LocationProbe() {
   );
 }
 
-function DagsPageHarness({
-  setTitle,
-  workspaceSelection,
-}: {
-  setTitle: (title: string) => void;
-  workspaceSelection: WorkspaceSelection;
-}) {
+function DagsPageHarness({ setTitle }: { setTitle: (title: string) => void }) {
   return (
     <ConfigContext.Provider value={makeConfig()}>
       <SearchStateProvider>
@@ -437,9 +438,6 @@ function DagsPageHarness({
             setRemoteNodes: () => undefined,
             selectedRemoteNode: 'remote-a',
             selectRemoteNode: () => undefined,
-            workspaces: [],
-            workspaceSelection,
-            selectWorkspace: () => undefined,
           }}
         >
           <DagsPage />
@@ -453,19 +451,13 @@ function renderPage(setTitle = vi.fn(), initialEntry = '/dags') {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       <LocationProbe />
-      <DagsPageHarness
-        setTitle={setTitle}
-        workspaceSelection={{ kind: WorkspaceKind.all }}
-      />
+      <DagsPageHarness setTitle={setTitle} />
     </MemoryRouter>
   );
 }
 
 function workflowViewScopeKey() {
-  return JSON.stringify({
-    remoteNode: 'remote-a',
-    workspace: workspaceSelectionKey({ kind: WorkspaceKind.all }),
-  });
+  return JSON.stringify({ remoteNode: 'remote-a' });
 }
 
 function makeWorkflowView(overrides: Partial<View> = {}): View {
@@ -473,8 +465,6 @@ function makeWorkflowView(overrides: Partial<View> = {}): View {
     id: 'production',
     name: 'Production operations',
     type: ViewSpecType.workflow,
-    workspace: '',
-    workspaceScope: ViewWorkspaceScope.all,
     labels: ['env=prod'],
     dagName: 'deploy',
     activeOnly: false,
@@ -518,8 +508,6 @@ describe('DagsPage', () => {
     clientPutMock.mockResolvedValue({});
     listMutateMock.mockReset();
     showErrorMock.mockReset();
-    workspaceWriteCheckMock.mockReset();
-    workspaceWriteCheckMock.mockReturnValue(true);
     sharedWorkflowViewState.views = [];
     createViewMock.mockReset();
     updateViewMock.mockReset();
@@ -528,8 +516,6 @@ describe('DagsPage', () => {
       const created = makeWorkflowView({
         id: 'created-view',
         name: spec.name,
-        workspace: spec.workspace,
-        workspaceScope: spec.workspaceScope,
         labels: spec.labels,
         dagName: spec.dagName,
         activeOnly: spec.activeOnly,
@@ -552,8 +538,6 @@ describe('DagsPage', () => {
         ...(index >= 0 ? sharedWorkflowViewState.views[index] : {}),
         id,
         name: spec.name,
-        workspace: spec.workspace,
-        workspaceScope: spec.workspaceScope,
         labels: spec.labels,
         dagName: spec.dagName,
         activeOnly: spec.activeOnly,
@@ -701,14 +685,6 @@ describe('DagsPage', () => {
 
   it('opens the default workflow view when the URL has no filters', () => {
     sharedWorkflowViewState.views.push(makeWorkflowView({ isDefault: true }));
-    sharedWorkflowViewState.views.push(
-      makeWorkflowView({
-        id: 'default-workspace',
-        dagName: 'wrong-scope',
-        workspaceScope: ViewWorkspaceScope.default,
-        isDefault: true,
-      })
-    );
 
     renderPage();
 
@@ -861,8 +837,6 @@ describe('DagsPage', () => {
     expect(createViewMock).toHaveBeenCalledWith({
       name: 'Production operations',
       type: ViewSpecType.workflow,
-      workspace: '',
-      workspaceScope: ViewWorkspaceScope.all,
       labels: [],
       dagName: ' deploy ',
       activeOnly: true,
@@ -1064,6 +1038,20 @@ describe('DagsPage', () => {
     ]);
   });
 
+  // Saved views and workflows are authorized by different roles, so a user
+  // may delete workflows without managing views.
+  it('allows deletion and view changes by their own roles', () => {
+    permissions.write = true;
+    permissions.views = false;
+    onTestFinished(() => {
+      permissions.views = true;
+    });
+    renderPage();
+
+    expect(screen.getByText('Can delete workflows')).toBeInTheDocument();
+    expect(screen.queryByText('Can manage views')).not.toBeInTheDocument();
+  });
+
   it('returns the individual delete error', async () => {
     clientDeleteMock.mockResolvedValueOnce({
       error: { message: 'workflow is read-only' },
@@ -1165,23 +1153,15 @@ describe('DagsPage', () => {
     expect(listMutateMock).toHaveBeenCalledTimes(reloadsBefore + 1);
   });
 
-  // In an all-workspaces view, write access differs between workflows.
-  it('checks edit and pin permission against each workflow workspace', () => {
-    dagsPageResponse.dags = [
-      { fileName: 'demo.yaml', dag: { name: 'demo' }, latestDAGRun: {} },
-      {
-        fileName: 'ops.yaml',
-        dag: { name: 'ops', workspace: 'ops' } as { name: string },
-        latestDAGRun: {},
-      },
-    ];
-    workspaceWriteCheckMock.mockImplementation(
-      (workspace?: string) => workspace === 'ops'
-    );
+  // The role in the namespace decides edits and pins of every workflow.
+  it('checks edit and pin permission against the write role', () => {
+    permissions.write = false;
+    onTestFinished(() => {
+      permissions.write = true;
+    });
     renderPage();
 
     for (const permission of ['data-can-edit', 'data-can-pin']) {
-      expect(screen.getByText('ops.yaml')).toHaveAttribute(permission, 'true');
       expect(screen.getByText('demo.yaml')).toHaveAttribute(
         permission,
         'false'
@@ -1216,26 +1196,6 @@ describe('DagsPage', () => {
     expect(screen.getByTestId('location-path')).toHaveTextContent(
       '/dags/demo.yaml'
     );
-  });
-
-  it('drops the peek when the workspace scope changes', () => {
-    const { rerender } = renderPage(vi.fn(), '/dags?view=all&peek=demo.yaml');
-
-    rerender(
-      <MemoryRouter initialEntries={['/dags?view=all&peek=demo.yaml']}>
-        <LocationProbe />
-        <DagsPageHarness
-          setTitle={vi.fn()}
-          workspaceSelection={{
-            kind: WorkspaceKind.workspace,
-            workspace: 'ops',
-          }}
-        />
-      </MemoryRouter>
-    );
-
-    expect(screen.getByTestId('location-search')).not.toHaveTextContent('peek');
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   // Links from before the workflow page replaced the side panel.
@@ -1320,6 +1280,22 @@ describe('DagsPage', () => {
             page: 2,
             perPage: 200,
           }),
+        },
+      })
+    );
+  });
+
+  it('reads the missed slots of the listed workflows on the selected node', async () => {
+    renderPage();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(clientGetMock).toHaveBeenCalledWith(
+      '/dag-list-missed-slots',
+      expect.objectContaining({
+        params: {
+          query: { fileName: ['demo.yaml'], remoteNode: 'remote-a' },
         },
       })
     );
@@ -1501,10 +1477,7 @@ describe('DagsPage', () => {
       view.rerender(
         <MemoryRouter initialEntries={['/dags']}>
           <LocationProbe />
-          <DagsPageHarness
-            setTitle={vi.fn()}
-            workspaceSelection={{ kind: WorkspaceKind.all }}
-          />
+          <DagsPageHarness setTitle={vi.fn()} />
         </MemoryRouter>
       );
       await act(settle);
@@ -1544,10 +1517,7 @@ describe('DagsPage', () => {
     });
     const tree = () => (
       <MemoryRouter initialEntries={['/dags?sort=lastRun&order=desc']}>
-        <DagsPageHarness
-          setTitle={vi.fn()}
-          workspaceSelection={{ kind: WorkspaceKind.all }}
-        />
+        <DagsPageHarness setTitle={vi.fn()} />
       </MemoryRouter>
     );
     const settle = async () => {

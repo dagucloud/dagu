@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config
@@ -9,10 +9,11 @@ import (
 )
 
 // fileOnlyBlocks lists the blocks that only the configuration file sets:
-// untrusted (Spec 103). Their keys are closed objects, so a variable of the
-// environment cannot set one of them.
+// agent_tools (Spec 090) and ai (Spec 093). Each is read as one object, so a
+// variable of the environment cannot set one of its keys.
 var fileOnlyBlocks = []struct{ block, variable string }{
-	{"untrusted", "DAGU_UNTRUSTED"},
+	{"agent_tools", "DAGU_AGENT_TOOLS"},
+	{"ai", "DAGU_AI"},
 }
 
 // checkFileOnlyBlocks stops Dagu at start when the environment has a variable

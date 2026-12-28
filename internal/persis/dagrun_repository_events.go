@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package persis
@@ -9,13 +9,13 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 type eventingAttempt struct {
@@ -108,6 +108,15 @@ func (a *eventingAttempt) Dir() string {
 		return p.Dir()
 	}
 	return ""
+}
+
+// ControlLog returns the control log of the wrapped attempt, or nil when it has
+// none.
+func (a *eventingAttempt) ControlLog() dagrun.ControlLog {
+	if p, ok := a.Attempt.(interface{ ControlLog() dagrun.ControlLog }); ok {
+		return p.ControlLog()
+	}
+	return nil
 }
 
 func (a *eventingAttempt) SetDAG(dag *ir.DAG) {

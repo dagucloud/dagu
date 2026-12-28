@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package worker_test
@@ -15,22 +15,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	workersvc "github.com/dagucloud/dagu/v2/internal/service/worker"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	secretpkg "github.com/dagucloud/dagu/v3/internal/secret"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	workersvc "github.com/dagucloud/dagu/v3/internal/service/worker"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	gossh "golang.org/x/crypto/ssh"
@@ -223,6 +223,7 @@ type secretResolvingRemoteCoordinatorClient struct {
 	resolved      []secretref.Ref
 	owners        []serviceregistry.HostInfo
 	runs          []coordinator.WorkerAttempt
+	checks        []bool
 	resolveSecret func(context.Context, secretref.Ref, string, bool) (string, error)
 }
 
@@ -332,8 +333,15 @@ func (c *secretResolvingRemoteCoordinatorClient) ResolveSecretReference(ctx cont
 	c.resolved = append(c.resolved, ref)
 	c.owners = append(c.owners, owner)
 	c.runs = append(c.runs, run)
+	c.checks = append(c.checks, checkOnly)
 	c.mu.Unlock()
 	return c.resolveSecret(ctx, ref, workspace, checkOnly)
+}
+
+func (c *secretResolvingRemoteCoordinatorClient) resolvedChecks() []bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]bool(nil), c.checks...)
 }
 
 func (c *secretResolvingRemoteCoordinatorClient) ResolveNodeSecretReference(_ context.Context, _ serviceregistry.HostInfo, node string, ref secretref.Ref, _ string, _ coordinator.WorkerAttempt) (string, error) {
@@ -399,3 +407,19 @@ func (c *secretTestStreamArtifactsClient) CloseSend() error             { return
 func (c *secretTestStreamArtifactsClient) Context() context.Context     { return c.ctx }
 func (c *secretTestStreamArtifactsClient) SendMsg(any) error            { return nil }
 func (c *secretTestStreamArtifactsClient) RecvMsg(any) error            { return nil }
+
+func (*secretResolvingRemoteCoordinatorClient) SendScreenTo(context.Context, *coordinatorv1.ScreenWatch) (coordinatorv1.CoordinatorService_SendScreenClient, error) {
+	return nil, nil
+}
+
+func (*secretResolvingRemoteCoordinatorClient) WatchScreens(context.Context, *coordinatorv1.WatchScreensRequest, func(*coordinatorv1.ScreenFrame) error) error {
+	return nil
+}
+
+func (*secretResolvingRemoteCoordinatorClient) CallSandbox(context.Context, *coordinatorv1.SandboxCall) (coordinatorv1.CoordinatorService_CallSandboxClient, error) {
+	return nil, nil
+}
+
+func (*secretResolvingRemoteCoordinatorClient) AnswerSandboxTo(context.Context, *coordinatorv1.SandboxTicket) (coordinatorv1.CoordinatorService_AnswerSandboxClient, error) {
+	return nil, nil
+}

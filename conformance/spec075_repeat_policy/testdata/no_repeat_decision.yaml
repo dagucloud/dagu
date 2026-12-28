@@ -1,0 +1,11 @@
+steps:
+  - id: poll
+    run: echo tick
+    repeat_policy:
+      interval_sec: 1
+      limit: 3
+  - id: off
+    run: echo tick
+    repeat_policy:
+      repeat: false
+      limit: 3

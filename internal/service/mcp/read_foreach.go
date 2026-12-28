@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mcp
@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"strconv"
 
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 )
 
 // Foreach items are addressed under their step: the items collection, one

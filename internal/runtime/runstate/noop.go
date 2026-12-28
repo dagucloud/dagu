@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runstate
@@ -6,8 +6,8 @@ package runstate
 import (
 	"context"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // NewNoopAttempt creates execution state for a run persisted outside this process.
@@ -35,8 +35,13 @@ func (a noopAttempt) RequestCancel(ctx context.Context) error {
 	return a.Abort(ctx)
 }
 
-func (a noopAttempt) CancelRequested(ctx context.Context) (bool, error) {
-	return a.IsAborting(ctx)
+func (a noopAttempt) Commands(ctx context.Context) (bool, []dagrun.Command, error) {
+	stop, err := a.IsAborting(ctx)
+	return stop, nil, err
+}
+
+func (noopAttempt) RemoveCommands(context.Context, []dagrun.Command) error {
+	return nil
 }
 
 func (noopAttempt) MaterializeWorkDir(context.Context) (string, error) {

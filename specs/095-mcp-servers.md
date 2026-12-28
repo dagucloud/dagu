@@ -1,271 +1,166 @@
 # Spec 095: MCP Servers
 
-## Status
-
-Not implemented.
-
-This spec describes planned behavior. No version of Dagu accepts a static
-credential for an `mcp` connection yet.
-
-**Open items.** These points are not decided:
-
-- The route by which the MCP gateway of a step on an agent worker reaches
-  a server: through the egress proxy with the proxy credential, as
-  [On an Agent Worker](#on-an-agent-worker) states, or through the
-  coordinator.
-- An adapter for the `opencode` CLI outside ACP, and one for pi.
-- Whether `mcp.call` takes a static connection, which needs Spec 098 to
-  state the static rules beside its OAuth ones.
-
-This spec extends the provider `mcp` of
-[Spec 107: Connections](107-connections.md). Steps use an MCP server
-through `mcp_servers` and the MCP gateway of
-[RFC 026](../rfcs/026-mcp-tools-for-ai-steps.md).
-[Spec 093](093-model-connections.md) gives the same steps their model.
+An MCP server is a program that offers tools to an AI agent through the Model Context Protocol, for
+example a search in an issue tracker. A workflow step gives its agent these tools with the key
+`mcp_servers`. Dagu stands between the agent and the servers: it holds the credentials, and lets through
+only the calls that the step allows.
 
 ## Scope
 
 This spec defines:
 
-- the grant `static` of an `mcp` connection: a bearer token or headers
-- the one key that names an MCP server in a step
-- which CLIs can use MCP servers, and the error for one that cannot
-- the UI that adds an MCP server with a static credential
+- the key `mcp_servers`, and which steps and agents can use it
+- when a tool can run although no person approves the call
+- MCP connections with a fixed token or fixed headers
+- the MCP gateway: the tools that it offers, its calls, its limits, its records and its errors
+- what changes when the step runs on a worker
+- how the UI adds an MCP server, and how the editor shows the servers of a step
 
-This spec does not define:
+Other specs define these neighbouring topics:
 
-- the MCP gateway, the tool allow-list, approvals, confirmations, and
-  tool catalogs. See RFC 026 and Spec 107.
-- the connect flow of an `mcp` connection with OAuth. See Spec 107.
-- the inline entry of `mcp_servers`, which names a server in the DAG
-  file. See Spec 090.
-- the model of a step. See Spec 093.
+| Topic | Spec |
+| --- | --- |
+| The keys of an entry that names a server by its URL | [Spec 090](090-agent-tools.md#mcp-servers) |
+| `chat.completion` | [Spec 059](059-chat-completion.md) |
+| `agent.run`, and what each agent does in its own way | [Spec 091](091-agent-node.md) |
+| `harness.run`, and its rules for an agent that uses MCP servers | [Spec 067](067-harness.md#mcp-servers) |
+| Connections in general, and the sign-in to an MCP server with OAuth | [Spec 107](107-connections.md) |
+| The model of a step | [Spec 093](093-model-connections.md) |
+| `mcp.call`, a step that calls one MCP tool with no agent | [Spec 098](098-mcp-call.md) |
+| Sandboxes | [Spec 117](117-sandbox.md#agents) |
 
 ## Goal
 
-- A workflow author names an MCP server the same way in every AI step and
-  for every CLI that supports MCP.
-- A manager adds a server that takes a static token once. No DAG or file
-  holds the token, and an isolated agent never sees it.
-- The agent sees only the tools that the step allows.
+- An author names an MCP server in the same way in every AI step and for every agent.
+- A manager stores the credential of a server once. No DAG holds it, and Dagu does not give it to the
+  agent.
+- The agent can use only the tools that the step allows.
 
-## Overview
-
-This section is informative. The sections after it state the rules.
-
-A manager adds an MCP server with its token or headers once, as a
-connection. A step names the connection in `mcp_servers`. The agent
-reaches the server only through the MCP gateway of its step, which adds
-the credential and offers only the tools that the step allows.
-
-```mermaid
-sequenceDiagram
-  participant A as Agent of the step
-  participant G as MCP gateway of the step
-  participant S as MCP server
-  A->>G: tools/list, gateway token
-  Note over G,S: On an agent worker, through the egress proxy
-  G->>S: tools/list, stored token or headers
-  S-->>G: every tool
-  G-->>A: only the tools that the step lists
-  A->>G: tools/call
-  alt listed, and in unattended or approved in an agent DAG
-    G->>S: tools/call, stored token or headers
-    S-->>G: result
-    G-->>A: result, stored values removed
-  else any other call
-    G-->>A: refused
-  end
-```
-
-## Static Credentials
-
-Spec 107 gives the provider `mcp` the grant `authorization_code`. This
-spec adds the grant `static`, for a server that takes a fixed token or
-fixed headers.
-
-| Field | Values and rules |
-| --- | --- |
-| `resource` | The server's URL, as in Spec 107. `https` only. A query is valid. No user information and no fragment |
-| `token` | Optional. Sent as `authorization: Bearer <token>` |
-| `headers` | Optional. A map from a header name to a write-only value. At most 16 entries |
-
-- A static connection has no `app`. Spec 107 lists the grant `static`.
-- Only `mcp_servers` uses a static connection, at its `resource`. Any
-  other consumer, such as `mcp.call` of [Spec 098](098-mcp-call.md) or
-  `http.request`, fails admission.
-- A connection has `token`, `headers`, or neither. It does not have both
-  `token` and a header `authorization`.
-- A header name matches `^[A-Za-z][A-Za-z0-9-]{0,63}$`, and Dagu keeps it
-  in lower case. Two names that differ by case are an error. A name is not
-  `host`, `content-length`, `content-type`, `accept`, `accept-encoding`,
-  `content-encoding`, `mcp-session-id`, `mcp-protocol-version`, or a
-  hop-by-hop header.
-- A value is not empty, has no control character, and has at most 8192
-  bytes.
-- The values are write-only. Pages show whether a token is set, and each
-  header name. They show no prefix or fingerprint, since a short value
-  could be guessed from one.
-- The values are stored as Spec 107 token state: encrypted, and never in
-  the secret store. `allow_token_export` is always off.
-- A rotation replaces the whole set, since no route returns a value. A
-  header that the new set lacks is deleted.
-- The bound host is the host of `resource`. The gateway sends the values
-  only there. The gateway, Test, Try it, and catalog reads send them only to
-  `resource` itself, and follow no redirect.
-- A step that runs as the Dagu user can read the values, as Spec 093
-  [Policy](093-model-connections.md#policy) states for keys. Creating a
-  connection on such a server says so.
-- `resource` is a credential past its host, since its path or query can
-  hold a secret. Dagu stores it encrypted, as the values. Responses,
-  errors, audit entries, and the check-only reply of a worker's admission
-  show only the host. A worker gets the rest only with the values.
-- Dagu removes the values, and `resource` past its host or any part of it
-  that can hold a secret, from everything the server returns before Dagu
-  stores it, shows it, or passes it on: tool listings, tool results,
-  errors, and confirmation requests.
-- On a connection with stored values, any change of `resource` needs the
-  credential again in the same request, so no one can send a stored value
-  to a URL of their choosing. The values and `resource` change together:
-  each request uses the `resource` saved with the values it sends.
-- Wherever a step runs, a server that trusts its network instead of a
-  credential is reachable from the agent only through the gateway. The
-  deployment arranges this. [On an Agent Worker](#on-an-agent-worker)
-  states the worker case.
-- A loopback `resource` names the Dagu host. A run on a worker fails
-  admission with such a connection, since the worker cannot reach it.
-
-### Connection Status
-
-| From | To | When |
-| --- | --- | --- |
-| none | `connected` | The connection is created, and its first `tools/list` succeeds |
-| none | `pending` | The connection is created, and its first `tools/list` fails. `status_reason` holds the error |
-| `pending` | `connected` | A rotation, or a Test, lists the tools |
-| `connected` | `needs_reconnect` | The server answers 401 to a request that carried the stored values |
-| `needs_reconnect` | `connected` | A rotation lists the tools |
-
-- A 401 causes no refresh and no retry. It changes the status only when
-  the rejected values, with their `resource`, are still the stored ones.
-- The change to `needs_reconnect` records the event
-  `connection.needs_attention` of Spec 107, once. The UI calls this
-  status "Credential rejected". The event points to Rotate credentials on
-  the Connections page, not to a reconnect.
-- A step that uses a connection that is not `connected` fails with
-  `reconnect_required`, as Spec 107 states.
-
-## Steps
-
-### One Key
-
-`mcp_servers` of RFC 026 is the one key that names an MCP server, in
-`chat.completion`, `agent.run`, `harness.run`, and agent DAGs. A static
-connection is named as an OAuth one is:
+In this example, an agent works with an issue tracker:
 
 ```yaml
-mcp_servers:
-  - docs
-  - connection: tracker
-    tools: [search_issues, get_issue, add_comment]
-    unattended: [add_comment]
+steps:
+  - id: triage
+    action: agent.run
+    with:
+      provider: claude
+      connection: team-anthropic
+      model: sonnet
+      prompt: Find earlier issues like issue 42, and link them in a comment on it.
+      mcp_servers:
+        - connection: tracker
+          tools: [search_issues, get_issue, add_comment]
+          unattended: [search_issues, get_issue, add_comment]
 ```
 
-- The gateway of RFC 026 offers the agent only the tools in `tools`, or
-  every listed tool when `tools` is left out. It refuses a call of another
-  tool. The agent never sees a tool that `tools` leaves out.
-- A server of a static connection is not a preset, so RFC 026 counts each
-  of its tools as a write tool. Only an agent DAG waits for a person before
-  a write tool. `chat.completion` and `harness.run` refuse a write tool
-  that `unattended` does not name, as RFC 026 states, and so does
-  `agent.run`, whose agent worker cannot wait for a person (Spec 092). The
-  editor warns about such a tool.
-- An entry with `url` in place of `connection` is the inline entry of
-  [Spec 090](090-agent-tools.md#mcp-servers). The DAG file names the
-  server, so the step needs no connection. The gateway sends its header
-  values only to its `url`, and the agent never sees them.
+`tracker` is the name of a connection to the MCP server of the issue tracker. The server has more tools,
+such as one that deletes an issue. The agent does not see them, because `tools` does not name them.
+
+## Terms
+
+- **AI step**: a step with the action `chat.completion`, `agent.run` or `harness.run`.
+- **Agent**: what calls the tools. In a `chat.completion` step, it is the model.
+- **Agent CLI**: an agent that runs as a command-line program, such as Claude Code.
+- **Local ACP agent**: an agent on the host of the step that Dagu talks to through the Agent Client
+  Protocol.
+- **Connection**: a service that Dagu stores under a name, with its credential
+  ([Spec 107](107-connections.md#terms)).
+- **MCP connection**: a connection to one MCP server. Its provider is `mcp`.
+- **Inline entry**: an entry of `mcp_servers` that names a server by its URL, with no connection.
+- **MCP gateway**: the part of Dagu that stands between the agent and the MCP servers of a step.
+- **Attempt**: one run of the agent for a step. Each provider that a step tries from `fallback` is a new
+  attempt, and so is each retry of the step. A `chat.completion` step makes one attempt, also when it
+  tries several models.
+- **Error result**: the answer to a tool call that failed. The agent reads the error, and the step goes
+  on.
+- **Worker** and **coordinator**: a worker is a Dagu process that runs steps on another host. The
+  coordinator is the Dagu process that sends runs to the workers.
+
+## The key `mcp_servers`
+
+`mcp_servers` is a list in the `with` of an AI step. An entry has one of these forms:
+
+- the name of an MCP connection, such as `docs`
+- an object with the key `connection`, as in the example above
+- an inline entry, with the keys of [Spec 090](090-agent-tools.md#mcp-servers)
+
+An object with `connection` has these keys:
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `connection` | string | Required. The name of an MCP connection in the namespace of the run. |
+| `tools` | list | The tools that the agent sees. Without this key, it sees every tool of the server. With an empty list, it sees none. |
+| `unattended` | list | The tools that can run although no person approves the call. |
+
+The connection must be an MCP connection. An entry for a service of a Google connection, such as
+`work-google/calendar`, is a validation error.
+
+### Tools that change something
+
+An MCP tool can change something, such as delete an issue. Dagu cannot know which tools do, and does not
+rely on what the server says about them. So it treats each tool as one that changes something and needs
+the approval of a person.
+
+An AI step cannot wait for this approval. So a call runs only when `unattended` names the tool. Any other
+call gets the error result `approval_required`.
+
+An entry without `unattended`, such as the name of a connection alone, offers tools that the agent sees
+but cannot use. The editor warns about each tool that `unattended` does not name.
+
+### When Dagu checks an entry
+
+| When | What Dagu checks |
+| --- | --- |
+| In `dagu validate`, which reads no connection | The keys and the types are right. Each name is written out, not a reference such as `${params.SERVER}`. No two entries have the same name. The agent of the step can use MCP servers. |
+| Before the first step of the run | The connection exists in the namespace of the run, and is an MCP connection ([Spec 107](107-connections.md#admission-checks)). |
+| When the step starts, before its agent | The connection works, and the server has the tools that the entry names. See [Errors at the start of a step](#errors-at-the-start-of-a-step). |
 
 ### CLIs
 
-| CLI | MCP servers |
+These steps can use `mcp_servers`:
+
+| Action | Agents |
 | --- | --- |
-| `claude` | A temporary `--mcp-config` file, as RFC 026 states |
-| `codex` | `-c mcp_servers` overrides, with `bearer_token_env_var`, as RFC 026 states |
-| A local ACP agent, such as `opencode acp` | HTTP MCP entries in `session/new`, as RFC 026 states |
-| A remote ACP agent | None. It cannot reach the gateway, and RFC 026 refuses it |
-| `opencode`, outside ACP | No adapter yet. See [Status](#status). An `opencode` step with a model connection runs the CLI (Spec 093), so it cannot use `mcp_servers` yet |
-| `pi` | No adapter yet. See [Status](#status) |
-| Another provider | None until it gains an adapter, as RFC 026 states |
+| `chat.completion` | Every model |
+| `agent.run` | Every [driven provider](091-agent-node.md#driven-providers), such as `claude`, `codex` and `gemini`, and a local ACP agent |
+| `harness.run` | `claude`, and a local ACP agent ([Spec 067](067-harness.md#mcp-servers)) |
 
-`dagu validate` rejects `mcp_servers` on a step whose CLI has no MCP
-adapter:
+With any other agent, the key is a validation error that names the provider.
 
-```text
-step "triage": harness provider "pi" cannot use mcp_servers: Dagu has no MCP adapter for pi; remove mcp_servers, or use claude, codex, or an ACP agent
-```
+The key is not valid in the `llm` block of a DAG. So the agent of a DAG with `type: agent` has no MCP
+servers of its own.
 
-### On an Agent Worker
+## Static credentials
 
-- The gateway runs in the Dagu worker process, which Spec 092 trusts, and
-  serves the agent on `127.0.0.1` only. The agent holds only the gateway
-  token of its step.
-- The gateway takes the values from the coordinator, as RFC 026 takes a
-  token on a worker. It reaches the server through the egress proxy, with
-  the proxy credential, so the proxy MUST allow the server's host only
-  with that credential (`--allow-with-credential` of Spec 105). The agent
-  cannot use the proxy credential, so it cannot reach the server past
-  the gateway. The deployment makes the server reachable from the agent
-  only through the gateway: not through any proxy route the agent can
-  use, such as `--allow` hosts and `--upstream`, and not directly.
+Many MCP servers let Dagu sign in with OAuth ([Spec 107](107-connections.md#any-mcp-server)). Others take
+a fixed token, or a fixed header such as an API key. For these, an MCP connection has the grant `static`.
+A grant is the way in which a connection gets its access.
 
-## User Interface
+A static connection has these fields:
 
-### Connections Page
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `resource` | string | Required. The URL of the server. It starts with `https`, and has no user name, password or fragment. It can have a query. |
+| `token` | string | A token. Dagu sends it in the header `authorization`, as `Bearer <token>`. |
+| `headers` | map | Other headers and their values, 16 at most. |
 
-- Add offers MCP server. After the URL, the credential choice is Sign in
-  (Spec 107), Token, Headers, or None. A token is one password field.
-  Headers are rows of a name and a password field, at most 16.
-- The password fields are not controlled. Dagu clears them after each
-  request, and keeps no value in a state, a URL, a storage, or an error
-  text.
-- A create lists the tools at once, and the row shows their count or the
-  error.
-- A row shows the name, the host of the URL, whether a token is set or
-  each header name, the status, the tool count, and the DAGs that name
-  the connection.
-- Rotate credentials asks for every value again, with the names of the
-  current headers.
+A connection to a server that needs no credential has neither `token` nor `headers`.
 
-### Step Forms
+These rules apply to the token and the headers:
 
-- The Tools section lists the project's MCP connections. A pick adds an
-  `mcp_servers` entry.
-- The entry shows the catalog's tools with check boxes. Each write tool
-  has a toggle "Run without a person", which writes `unattended`.
-- On a step whose CLI has no MCP adapter, the section says why, and offers
-  no pick.
+- A header name has 1 to 64 letters, digits and hyphens, and starts with a letter. Upper and lower case
+  are the same, so `X-Key` and `x-key` in one connection are an error.
+- A value has 1 to 8192 bytes and no control character.
+- A connection cannot have both `token` and a header `authorization`.
+- Dagu or HTTP itself sets some headers, so a connection cannot: `host`, `content-length`,
+  `content-type`, `accept`, `accept-encoding`, `content-encoding`, `mcp-session-id`,
+  `mcp-protocol-version`, and headers for a single network hop, such as `connection`.
 
-## Errors
+A request that breaks a rule fails with the status 400.
 
-`dagu validate` rejects:
+### Creating and reading a static connection
 
-- `mcp_servers` on a step whose CLI has no MCP adapter
-
-The routes refuse, with the status 400:
-
-- `token` with a header `authorization`
-- a header name or value that breaks a rule of
-  [Static Credentials](#static-credentials)
-
-A step fails at run time with:
-
-- `reconnect_required`: the connection is not `connected`
-- the failures of the MCP gateway of RFC 026
-
-## Examples
-
-### A Static MCP Connection
-
-A create request. The values are only in the request.
+`POST /connections` creates the connection:
 
 ```json
 {
@@ -277,7 +172,7 @@ A create request. The values are only in the request.
 }
 ```
 
-A read of it:
+A response has these fields, among others:
 
 ```json
 {
@@ -285,33 +180,318 @@ A read of it:
   "provider": "mcp",
   "grant": "static",
   "host": "docs.example.com",
+  "tokenSet": false,
   "headers": [
     { "name": "x-api-key", "updatedAt": "2026-11-04T10:00:00Z" }
   ],
-  "status": "connected",
-  "tools": 12
+  "status": "connected"
 }
 ```
 
-### A Step
+Nobody can read a value back. Responses, errors and the audit log show only whether a token is set, the
+names of the headers, and the host of the URL. The rest of the URL can hold a secret too.
 
-The tools of a static server count as write tools, so a harness step lists
-the ones it calls in `unattended`:
+The other routes of a connection work as in [Spec 107](107-connections.md#rest-api): the list of its
+tools, and Try it, with which a person calls one tool. Dagu [removes the credential](#credentials) from
+what they return.
 
-```yaml
-steps:
-  - id: answer
-    action: harness.run
-    with:
-      provider: claude
-      prompt: Answer the question from the docs.
-      mcp_servers:
-        - connection: docs
-          tools: [search, read_page]
-          unattended: [search, read_page]
+### Changing a static connection
+
+`PATCH /connections/{name}` takes `resource`, `token` and `headers`. A change of the token or the headers
+is called a rotation:
+
+- A rotation replaces the whole set. A token or a header that the request leaves out is deleted.
+- An empty `headers` with no token removes every value.
+- A blank `token` with no `headers` keeps the stored values.
+- A new `resource` needs the token or the headers again in the same request, if the connection has any.
+  So nobody can send a stored value to a server of their choice.
+
+### Where a static connection works
+
+Only `mcp_servers` uses a static connection. A run with another use of it, such as `mcp.call` or
+`http.request`, fails before its first step. A static connection has no OAuth app, and never exports its
+credential.
+
+### Connection status
+
+Dagu lists the tools of the server after a create, after a rotation, and in a Test
+(`POST /connections/{name}/test`). The result decides the status:
+
+| Status | Meaning | What changes it |
+| --- | --- | --- |
+| `connected` | The server listed its tools. | An answer 401 from the server, or a rotation to values that do not work |
+| `pending` | Dagu has not listed the tools with the current values, or could not. `statusReason` tells why. | A Test or a rotation that lists the tools |
+| `needs_reconnect` | The server answered 401 to values that worked before. The UI shows "Credential rejected". | Only a rotation |
+
+- A step that uses a connection with another status than `connected` fails when it starts, with
+  `reconnect_required`.
+- When a Test of a `connected` connection fails for another reason than a 401, the connection stays
+  `connected`.
+- A Test of a connection with the status `needs_reconnect` sends nothing, and fails.
+- A change to `needs_reconnect` records the event `connection.needs_attention`. A rotation that repairs the
+  connection records `connection.restored` ([Spec 107](107-connections.md#events)).
+
+## MCP gateway
+
+Each attempt of a step with `mcp_servers` has its own MCP gateway. The agent talks only to the gateway:
+
+1. The agent calls a tool of the gateway.
+2. The gateway checks that the step allows the call.
+3. The gateway sends the call to the MCP server, with the credential of the connection.
+4. The gateway removes the credential from the answer, and gives the answer to the agent.
+
+An agent CLI reaches the gateway at a local address, with a secret that Dagu makes for the attempt. The
+secret does not work after the attempt, and Dagu masks it in the output of the step.
+
+### Tools
+
+When an attempt starts, the gateway reads the list of tools of each server. For a connection, this list
+can be up to 10 minutes old ([Spec 107](107-connections.md#tool-catalog)). So a tool that was just added
+to a server can be missing.
+
+The agent sees the same tools during the whole attempt. A tool that the server adds later appears in the
+next attempt.
+
+**A tool that changes.** A server can change what a tool does during an attempt. The gateway therefore
+reads the list again while the agent makes calls. When the server removed a tool, or changed its
+definition, such as its description or its inputs, each later call of it gets `tool_changed`. Dagu notices
+a change within 13 minutes.
+
+**A list that cannot be read again.** Calls go on until the last list is 10 minutes old. After that, each
+call to that server gets `catalog_unavailable`.
+
+### Tool names
+
+The gateway names a tool after its connection and itself, as `<connection>__<tool>`. The tool `search` of
+the connection `docs` is `docs__search`. For an inline entry, the first part is its `name`. Each character
+other than an ASCII letter, a digit, `_` or `-` becomes `_`.
+
+`tools` and `unattended` take the name that the server gives a tool, such as `search`.
+
+Each name must follow these rules. Otherwise the step fails when it starts:
+
+- No other tool of the step can have the same name, for example a [DAG tool](090-agent-tools.md#tool-names).
+- In a `chat.completion` step, a name has at most 64 characters. An agent CLI has a limit of its own, and
+  can add a prefix that counts too.
+
+### Calls
+
+**What the agent gets.** The answer holds the text and the structured content that the server returned.
+For anything else, such as an image, the agent gets a line that names the type. The agent can use the
+tools of a server, but no other feature of MCP, such as resources and prompts.
+
+**A failed call.** The agent gets an error result, and decides what to do. When the tool itself reports an
+error, the agent gets the text of the server. [Errors in a call](#errors-in-a-call) lists the other
+errors.
+
+**Confirmations.** Some servers ask a person to confirm an action. The gateway declines such a request at
+once, and the call gets `confirmation_required`. [Spec 107](107-connections.md#confirmation-requests)
+lists the ways to let the action through.
+
+**Repeated calls.** The gateway sends a call a second time in one case only: the server rejected the OAuth
+token of the first try, and so did not run the tool. It does not try a rejected static credential again.
+
+**Rate limits.** When a server answers 429 with a wait time (`Retry-After`), the agent gets
+`rate_limited` with this time. Until the time has passed, the gateway refuses each call to that server,
+also in a later `fallback` attempt. When the wait is longer than 15 minutes, or than the time that the
+step has left, the step cannot call the server again. Without a wait time, the gateway holds no call back.
+
+### Credentials
+
+**Where the credential goes.** The gateway sends it only to the URL of the connection, over HTTPS with a
+valid certificate. It follows no redirect and uses no proxy.
+
+**What Dagu removes.** A server can repeat a credential in what it returns. Dagu removes the token, the
+header values, and the URL after its host from the descriptions of tools, from results and from errors.
+Sometimes this would change what a tool does or what a result says, for example when a value is part of a
+tool name. Then the list of tools fails with `catalog_unsafe`, or the call with `upstream_error`.
+
+**What this does not protect against:**
+
+- A server can encode a credential, for example in base64. Dagu does not find it then.
+- Steps run as the operating system user of Dagu. On the host that stores the connections, a step can
+  read them. A worker does not store them.
+- A server can trust its network instead of a credential. If the agent can reach such a server without
+  the gateway, the limits of the step do not apply. The network must prevent that.
+
+### Limits
+
+| Limit | Value |
+| --- | --- |
+| Calls in one attempt, refused calls included | 100 |
+| Calls to one server at the same time | 1. Later calls wait. |
+| Time for a call, with its wait for earlier calls | 35 seconds |
+| Time for the server to answer one request | 30 seconds |
+| Arguments of a call | 1 MiB |
+| Answer of the server | 8 MiB |
+
+The limit [`tool_result_max_bytes`](090-agent-tools.md#limits) also applies. A longer text is cut there.
+Structured content cannot be cut, so a call with more of it gets `result_too_large`.
+
+The list of tools of a server has limits of its own ([Spec 107](107-connections.md#tool-catalog)).
+
+### Records
+
+**Step log.** Each call has a line in the stderr of the step, with the connection, the tool, the outcome,
+the time and the sizes:
+
+```text
+mcp call tracker add_comment: ok in 412 ms, 96 bytes sent, 230 bytes received
 ```
 
-## Conformance
+The outcome is `ok`, `tool_error` when the tool itself reported an error, or an error of
+[Errors in a call](#errors-in-a-call). After the limit of 100 calls, one line gives the number of the
+calls over it.
 
-No test exists yet. Each change that implements a part of this spec adds
-its tests here and updates [Status](#status).
+**Log of the Dagu process.** It has a line for the same call, with `action=mcp_gateway_call`. For a step
+on a worker, the coordinator logs the calls that reach it too.
+
+**Run status.** For each server, the status of the step holds the outcome of the last call. It also holds
+the number of calls, and how many of them Dagu refused. A step can succeed although Dagu refused calls.
+[Spec 107](107-connections.md#run-records) defines the fields.
+
+None of these records holds the arguments or the result of a call. The output of an agent CLI and the
+messages of a `chat.completion` step can hold both.
+
+## On a worker
+
+For a step on a worker, the coordinator holds the credentials, lists the tools and sends the calls. The
+worker gets no token, no header value, and no part of the URL after the host. These rules follow:
+
+- The coordinator must be able to reach the MCP server. The worker need not.
+- The coordinator does not call a server at a loopback address, such as `https://localhost:8443/mcp`. The
+  run or the step fails. A server on the same host works at another address of that host.
+- When another step of the DAG uses the same connection in another way, such as with `mcp.call`, the
+  worker does get its OAuth token.
+
+An [inline entry](#inline-entries) is different: the worker itself reaches the server.
+
+**Child DAGs.** A child DAG can run in the same process as its parent. There, a step whose `mcp_servers`
+names a connection fails when it starts, with `connection_forbidden`. Send the child DAG to a worker of
+its own, for example with `worker_selector`.
+
+**Steps with the same name.** The coordinator tells steps apart by their names. Steps of a DAG that share
+a name, such as steps in two `foreach` bodies, need the same entry for a connection. With different
+entries, the step fails when it starts, or a call that only one of them allows is refused.
+
+**An older coordinator.** When the coordinator has no MCP gateway, a step whose `mcp_servers` names a
+connection fails when it starts, with `gateway_unavailable`. The error says to upgrade the coordinator.
+The other steps of the run are not affected.
+
+## Inline entries
+
+The gateway serves an inline entry by the rules above, with these differences:
+
+- The process that runs the step sends the requests, also on a worker. So an inline entry works in a child
+  DAG that runs in the process of its parent.
+- The URL can start with `http`.
+- The gateway asks the server for its tools at each start of an attempt.
+- There is no connection, so there is no status, no sign-in and no check before the first step. When the
+  server answers 401, the step fails at its start, or the call gets `auth_rejected`.
+
+When the host that runs the step sets `experimental_connections: false`, inline entries are off with all
+[connections](107-connections.md). A step with one fails when it starts, with `gateway_unavailable`.
+
+## UI contract
+
+### Connections page
+
+**Add.** "MCP server" is one of the choices. The form asks for the URL, and then for the credential:
+
+| Credential | What the form asks for |
+| --- | --- |
+| Sign in | A sign-in with OAuth ([Spec 107](107-connections.md#any-mcp-server)) |
+| Token | One password field |
+| Headers | Up to 16 rows, each with a name and a password field |
+| None | Nothing |
+
+The last three make a static connection. After the create, the row shows the number of tools, or why Dagu
+could not list them.
+
+**Row.** The row of a static connection shows its name, the host, whether a token is set or the names of
+its headers, the status, the number of tools, and the DAGs that name the connection.
+
+**Rotate credentials.** This action asks for every value again, and shows the names of the current
+headers.
+
+The password fields are empty after each request, also after one that failed.
+
+### Step forms
+
+The Tools section of an AI step lists the MCP connections of the namespace. The author picks one to add an
+entry. The entry shows the tools of the server, each with a check box for `tools` and the switch "Run
+without a person" for `unattended`.
+
+When the agent of the step cannot use MCP servers, the section says so and offers no connection.
+
+## Errors
+
+An error of a call starts with a code, such as `approval_required`. At the start of a step, `mcp_servers:`
+comes first. Except for the name of a missing permission and a wait time, its text comes from Dagu, not
+from the server.
+
+### Errors at the start of a step
+
+The attempt fails before its first request to the model, and before its agent CLI starts. Whether an entry
+of `fallback` runs next depends on the action ([`agent.run`](091-agent-node.md#fallback),
+[`harness.run`](067-harness.md#fallback)).
+
+These errors have no code. They name the tool, or both tools:
+
+- `tools` or `unattended` names a tool that the server does not have.
+- `unattended` names a tool that `tools` leaves out.
+- The [name of a tool](#tool-names) is too long, or another tool of the step has it.
+- A tool has an input with a name that the agent CLI uses itself.
+
+These errors have a code:
+
+| Error | Cause |
+| --- | --- |
+| `reconnect_required`, or `reconnect required` when the step does not run on a worker | A connection is not `connected`, or its OAuth app is `invalid`. |
+| `auth_rejected` | The server rejected a new OAuth token too, or the headers of an inline entry. |
+| `insufficient_scope` | The credential lacks a permission, which the error names. |
+| `connection_changed` | The connection changed while Dagu read the list of tools. |
+| `connection_forbidden` | A rule of [On a worker](#on-a-worker) forbids the use of the connection. |
+| `upstream_unavailable` | The server did not answer in time, could not be reached or answered with a 5xx status. |
+| `catalog_too_large` | The list of tools is over a [limit](107-connections.md#tool-catalog). |
+| `catalog_unsafe` | The list holds a credential that Dagu [cannot remove](#credentials). |
+| `gateway_unavailable` | The run has no MCP gateway, for example under an older coordinator, or the gateway could not start. |
+
+`gateway_unavailable` can also come at the end of an attempt. It then means that the agent ended normally
+but never connected to the gateway, so it worked without its tools.
+
+### Errors in a call
+
+The agent gets an error result. In the cases of this table, the gateway did not send the call to the
+server. When several apply, the agent gets the first one:
+
+| Error | Cause |
+| --- | --- |
+| `budget_exhausted` | The attempt already made 100 calls. |
+| `tool_not_offered` | An agent CLI called a tool that the gateway does not offer. In a `chat.completion` step, the error is the one of [Spec 090](090-agent-tools.md#the-effective-catalog). |
+| `request_too_large` | The arguments are over 1 MiB. |
+| `invalid_arguments` | The arguments are not a JSON object. |
+| `approval_required` | `unattended` does not name the tool. |
+| `connection_changed` | Since the attempt started, the connection got a new credential or was removed. |
+| `reconnect_required` | The connection needs a new sign-in or a rotation. |
+| `tool_changed` | The server [changed or removed the tool](#tools). |
+| `rate_limited` | The server asked to wait, and the time has not passed. |
+| `catalog_unavailable` | Dagu [could not read the list of tools](#tools) for 10 minutes. |
+
+`connection_changed`, `reconnect_required` and `tool_changed` last until the end of the attempt.
+
+In these cases, the gateway tried to send the call:
+
+| Error | Cause |
+| --- | --- |
+| `reconnect_required` | The server rejected the credential, and the connection now needs a new sign-in or a rotation. |
+| `auth_rejected` | The server rejected a new OAuth token too, or the headers of an inline entry. |
+| `insufficient_scope` | The credential lacks a permission, which the error names. |
+| `rate_limited` | The server answered 429. |
+| `confirmation_required` | The server asked a person to confirm the action. |
+| `connection_forbidden` | On a worker, the server has a loopback address, or the step ended during the call. |
+| `upstream_unavailable` | The server did not answer in time, could not be reached or answered with a 5xx status. |
+| `upstream_error` | The server answered with a redirect, with another HTTP error, or not as an MCP server. Or its answer holds a credential that Dagu [cannot remove](#credentials). |
+| `result_too_large` | The answer is over a [limit](#limits). |
+
+After `upstream_unavailable`, the server may have run the tool all the same.

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package auth
@@ -134,7 +134,7 @@ func TestUser_StorageRoundtrip(t *testing.T) {
 			AuthProvider:       AuthProviderProxy,
 			TrustedProxySource: "edge-cluster",
 			TrustedProxyUser:   "opaque-id",
-			ProjectGrants:      []ProjectGrant{{ProjectID: "project-a", Role: RoleDeveloper}},
+			NamespaceGrants:    []NamespaceGrant{{NamespaceID: "namespace-a", Role: RoleDeveloper}},
 		}
 
 		storage := original.ToStorage()
@@ -149,7 +149,7 @@ func TestUser_StorageRoundtrip(t *testing.T) {
 		assert.Equal(t, original.AuthProvider, recovered.AuthProvider)
 		assert.Equal(t, original.TrustedProxySource, recovered.TrustedProxySource)
 		assert.Equal(t, original.TrustedProxyUser, recovered.TrustedProxyUser)
-		assert.Equal(t, original.ProjectGrants, recovered.ProjectGrants)
+		assert.Equal(t, original.NamespaceGrants, recovered.NamespaceGrants)
 	})
 }
 
@@ -229,11 +229,11 @@ func TestUserForStorage_JSONSerialization(t *testing.T) {
 		assert.Contains(t, jsonStr, "password_hash")
 	})
 
-	// A user without project grants is stored as before projects existed.
-	t.Run("omits empty project grants", func(t *testing.T) {
+	// A user without namespace grants is stored as before namespaces existed.
+	t.Run("omits empty namespace grants", func(t *testing.T) {
 		data, err := json.Marshal((&User{ID: "id", Username: "user", Role: RoleViewer}).ToStorage())
 		require.NoError(t, err)
-		assert.NotContains(t, string(data), "project_grants")
+		assert.NotContains(t, string(data), "namespace_grants")
 	})
 
 	t.Run("roundtrip preserves all fields", func(t *testing.T) {

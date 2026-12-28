@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package statusevent records the status changes of connections and their
@@ -17,13 +17,12 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
 )
 
 // Audit actions of status changes.
@@ -32,18 +31,17 @@ const (
 	actionAppStatus        = "oauth_app_status_change"
 )
 
-// globalWorkspace names the connections of DAGs without a workspace label
-// in audit entries, as the REST API does.
-const globalWorkspace = "global"
-
 // Config is what a Recorder needs. Store and Audit open their stores on
 // each change, so a process that changes no status opens neither.
 type Config struct {
 	// Store opens the connection store, which names an app and its
 	// connections.
 	Store func() (connection.Store, error)
-	// Events receives the connection events. Nil records none.
-	Events *eventstore.Service
+	// Events returns the service that receives the event of a change made
+	// to the connections that owner holds: owner is the namespace of the
+	// changed connection's key, or "" for the change of an app or of the
+	// notification connection. Nil, or a nil service, records no event.
+	Events func(owner string) *eventstore.Service
 	// Audit opens the audit log. Nil writes no audit entry.
 	Audit  func() (audit.Store, error)
 	Source eventstore.Source
@@ -69,14 +67,18 @@ func New(cfg Config) *Recorder {
 func (r *Recorder) Record(ctx context.Context, change broker.StatusChange) {
 	occurredAt := time.Now().UTC()
 	eventType, reported := eventTypeOf(change)
-	reported = reported && r.cfg.Events != nil
+	var events *eventstore.Service
+	if reported {
+		events = r.events(change)
+	}
+	reported = reported && events != nil
 	if !reported && r.cfg.Audit == nil {
 		return
 	}
 	eventChange := r.eventChange(ctx, change, reported)
 	if reported {
 		event := eventstore.NewConnectionEvent(r.cfg.Source, eventType, *eventChange, occurredAt)
-		if err := r.cfg.Events.Emit(ctx, event); err != nil {
+		if err := events.Emit(ctx, event); err != nil {
 			logger.Warn(ctx, "Failed to record a connection event", tag.Error(err), slog.String("type", string(eventType)))
 		}
 	}
@@ -87,6 +89,18 @@ func (r *Recorder) Record(ctx context.Context, change broker.StatusChange) {
 	}
 }
 
+// events returns the service that receives the event of change, or nil.
+func (r *Recorder) events(change broker.StatusChange) *eventstore.Service {
+	if r.cfg.Events == nil {
+		return nil
+	}
+	owner := change.Connection.Namespace
+	if change.AppTo != "" {
+		owner = ""
+	}
+	return r.cfg.Events(owner)
+}
+
 // eventTypeOf returns the event type that reports change.
 func eventTypeOf(change broker.StatusChange) (eventstore.EventType, bool) {
 	switch {
@@ -94,6 +108,7 @@ func eventTypeOf(change broker.StatusChange) (eventstore.EventType, bool) {
 		change.AppTo == connection.AppStatusInvalid:
 		return eventstore.TypeConnectionNeedsAttention, true
 	case change.ConnectionFrom == connection.TokenStatusNeedsReconnect && change.ConnectionTo == connection.TokenStatusConnected,
+		change.Restored && change.ConnectionTo == connection.TokenStatusConnected,
 		change.AppFrom == connection.AppStatusInvalid && change.AppTo == connection.AppStatusOK:
 		return eventstore.TypeConnectionRestored, true
 	default:
@@ -110,6 +125,9 @@ func (r *Recorder) eventChange(ctx context.Context, change broker.StatusChange, 
 			Connections: []eventstore.ConnectionName{connectionName(change.Connection)},
 			Status:      string(change.ConnectionTo),
 			Reason:      change.Reason,
+			KeyRejected: change.KeyRejected,
+			// A static connection's rejected credential is rotated.
+			CredentialRejected: change.CredentialRejected,
 		}
 	}
 	result := &eventstore.ConnectionChange{
@@ -129,6 +147,7 @@ func (r *Recorder) eventChange(ctx context.Context, change broker.StatusChange, 
 	}
 	if app, err := store.GetApp(ctx, change.App); err == nil {
 		result.AppName = app.Name
+		result.SharedKey = app.Provider.HoldsModelKey()
 	} else {
 		logger.Warn(ctx, "Failed to read the app of a status change", tag.Error(err))
 	}
@@ -157,7 +176,7 @@ func (r *Recorder) audit(ctx context.Context, change broker.StatusChange, appNam
 	details := map[string]any{"app": change.App}
 	// An app's change names the connection whose refresh found it, if any.
 	if change.ConnectionID != "" {
-		details["workspace"] = auditWorkspace(change.Connection.Workspace)
+		details["namespace"] = change.Connection.Namespace
 		details["name"] = change.Connection.Name
 		details["id"] = change.ConnectionID
 	}
@@ -183,22 +202,10 @@ func (r *Recorder) audit(ctx context.Context, change broker.StatusChange, appNam
 	return store.Append(ctx, entry)
 }
 
-// connectionName names key in an event, where a connection of DAGs
-// without a workspace label has no workspace.
+// connectionName names key in an event.
 func connectionName(key connection.Key) eventstore.ConnectionName {
-	if key.Workspace == "" {
+	if key.Namespace == "" {
 		return eventstore.ConnectionName{Name: key.Name, Notification: true}
 	}
-	ws := key.Workspace
-	if ws == secret.GlobalWorkspace {
-		ws = ""
-	}
-	return eventstore.ConnectionName{Workspace: ws, Name: key.Name}
-}
-
-func auditWorkspace(ws string) string {
-	if ws == secret.GlobalWorkspace {
-		return globalWorkspace
-	}
-	return ws
+	return eventstore.ConnectionName{Namespace: key.Namespace, Name: key.Name}
 }

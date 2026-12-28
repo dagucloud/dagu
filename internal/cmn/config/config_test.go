@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config
@@ -31,6 +31,9 @@ func validBaseConfig() *Config {
 		Webhooks: WebhooksConfig{
 			MaxPayloadSize: DefaultWebhookMaxPayloadSize,
 		},
+		Conversations: ConversationsConfig{
+			MaxSize: DefaultConversationMaxSize,
+		},
 		UI: UI{MaxDashboardPageLimit: 100},
 	}
 }
@@ -51,6 +54,15 @@ func TestConfig_Validate(t *testing.T) {
 		err := cfg.Validate()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "webhooks.max_payload_size must be > 0")
+	})
+
+	t.Run("InvalidConversationMaxSize", func(t *testing.T) {
+		t.Parallel()
+		cfg := validBaseConfig()
+		cfg.Conversations.MaxSize = 0
+		err := cfg.Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "conversations.max_size must be > 0")
 	})
 
 	t.Run("InvalidPort_Negative", func(t *testing.T) {
@@ -701,6 +713,27 @@ func TestConfig_Validate(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("TunnelRateLimitingRequiresBuiltinAuth", func(t *testing.T) {
+		t.Parallel()
+		cfg := validBaseConfig()
+		cfg.Server.Auth = Auth{
+			Mode:  AuthModeBasic,
+			Basic: AuthBasic{Username: "admin", Password: "secret"},
+		}
+		cfg.Tunnel = TunnelConfig{
+			Enabled:   true,
+			Tailscale: TailscaleTunnelConfig{Funnel: true},
+			RateLimiting: TunnelRateLimitConfig{
+				Enabled:              true,
+				LoginAttempts:        5,
+				WindowSeconds:        300,
+				BlockDurationSeconds: 900,
+			},
+		}
+		err := cfg.Validate()
+		require.ErrorContains(t, err, `tunnel.rate_limiting.enabled requires auth.mode to be builtin (got "basic")`)
+	})
+
 	t.Run("TunnelPrivateNoAuthOK", func(t *testing.T) {
 		t.Parallel()
 		cfg := validBaseConfig()
@@ -767,6 +800,21 @@ func TestConfigValidateIPAccess(t *testing.T) {
 			},
 			wantError: `ip_access.trusted_proxies[0] "10.0.0.0/99"`,
 		},
+		{
+			name: "ValidTunnelAddressesAndNetworks",
+			configure: func(cfg *Config) {
+				cfg.Tunnel.Enabled = true
+				cfg.Tunnel.AllowedIPs = []string{"100.64.0.0/10", "203.0.113.10", "fd7a:115c:a1e0::/48"}
+			},
+		},
+		{
+			name: "InvalidTunnelAllowedIP",
+			configure: func(cfg *Config) {
+				cfg.Tunnel.Enabled = true
+				cfg.Tunnel.AllowedIPs = []string{"100.64.0.0/10", "tailnet"}
+			},
+			wantError: `tunnel.allowed_ips[1] "tailnet"`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -781,190 +829,6 @@ func TestConfigValidateIPAccess(t *testing.T) {
 				return
 			}
 			require.ErrorContains(t, err, tt.wantError)
-		})
-	}
-}
-
-func TestConfig_ValidateOIDCWorkspaceMappings(t *testing.T) {
-	t.Parallel()
-
-	newConfig := func() *Config {
-		cfg := validBaseConfig()
-		cfg.Server.Auth = Auth{
-			Mode: AuthModeBuiltin,
-			Builtin: AuthBuiltin{
-				Token: TokenConfig{Secret: "secret", TTL: 1},
-			},
-			OIDC: AuthOIDC{
-				ClientID:     "client-id",
-				ClientSecret: "secret",
-				ClientURL:    "https://example.com",
-				Issuer:       "https://issuer.example.com",
-				Scopes:       []string{"openid", "email"},
-				RoleMapping: OIDCRoleMapping{
-					DefaultRole:            "viewer",
-					DefaultWorkspaceAccess: OIDCDefaultWorkspaceAccessAll,
-				},
-			},
-		}
-		cfg.Paths.UsersDir = "/tmp/users"
-		return cfg
-	}
-
-	t.Run("Valid", func(t *testing.T) {
-		t.Parallel()
-		cfg := newConfig()
-		cfg.Server.Auth.OIDC.RoleMapping.WorkspaceMappings = map[string][]OIDCWorkspaceGrant{
-			"team-a": {
-				{Workspace: "payments", Role: "manager"},
-				{Workspace: "infra", Role: "developer"},
-				{Workspace: "operations", Role: "operator"},
-				{Workspace: "reports", Role: "viewer"},
-			},
-			"team-b": {{Workspace: "payments", Role: "viewer"}},
-		}
-
-		require.NoError(t, cfg.Validate())
-	})
-
-	t.Run("AllowsOmittedDefaultWithoutMappings", func(t *testing.T) {
-		t.Parallel()
-		cfg := newConfig()
-		cfg.Server.Auth.OIDC.RoleMapping.DefaultWorkspaceAccess = ""
-
-		require.NoError(t, cfg.Validate())
-	})
-
-	t.Run("RequiresExplicitDefaultWithMappings", func(t *testing.T) {
-		t.Parallel()
-		cfg := newConfig()
-		cfg.Server.Auth.OIDC.RoleMapping.DefaultWorkspaceAccess = ""
-		cfg.Server.Auth.OIDC.RoleMapping.WorkspaceMappings = map[string][]OIDCWorkspaceGrant{
-			"team": {{Workspace: "payments", Role: "viewer"}},
-		}
-
-		err := cfg.Validate()
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "defaultWorkspaceAccess must be explicitly set")
-	})
-
-	t.Run("InvalidMappingWithIncompleteOIDC", func(t *testing.T) {
-		t.Parallel()
-		cfg := newConfig()
-		cfg.Server.Auth.OIDC.ClientID = ""
-		cfg.Server.Auth.OIDC.RoleMapping.WorkspaceMappings = map[string][]OIDCWorkspaceGrant{
-			"team": {{Workspace: "bad/name", Role: "viewer"}},
-		}
-
-		err := cfg.Validate()
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "workspace")
-	})
-
-	tests := []struct {
-		name    string
-		mapping OIDCRoleMapping
-		wantErr string
-	}{
-		{
-			name: "InvalidDefaultWorkspaceAccess",
-			mapping: OIDCRoleMapping{
-				DefaultRole:            "viewer",
-				DefaultWorkspaceAccess: "restricted",
-			},
-			wantErr: "defaultWorkspaceAccess",
-		},
-		{
-			name: "BlankGroup",
-			mapping: OIDCRoleMapping{
-				DefaultRole:            "viewer",
-				DefaultWorkspaceAccess: OIDCDefaultWorkspaceAccessAll,
-				WorkspaceMappings: map[string][]OIDCWorkspaceGrant{
-					"  ": {{Workspace: "payments", Role: "viewer"}},
-				},
-			},
-			wantErr: "blank group",
-		},
-		{
-			name: "EmptyGrantList",
-			mapping: OIDCRoleMapping{
-				DefaultRole:            "viewer",
-				DefaultWorkspaceAccess: OIDCDefaultWorkspaceAccessAll,
-				WorkspaceMappings: map[string][]OIDCWorkspaceGrant{
-					"team": {},
-				},
-			},
-			wantErr: "at least one grant",
-		},
-		{
-			name: "InvalidWorkspace",
-			mapping: OIDCRoleMapping{
-				DefaultRole:            "viewer",
-				DefaultWorkspaceAccess: OIDCDefaultWorkspaceAccessAll,
-				WorkspaceMappings: map[string][]OIDCWorkspaceGrant{
-					"team": {{Workspace: "bad/name", Role: "viewer"}},
-				},
-			},
-			wantErr: "workspace",
-		},
-		{
-			name: "ReservedWorkspace",
-			mapping: OIDCRoleMapping{
-				DefaultRole:            "viewer",
-				DefaultWorkspaceAccess: OIDCDefaultWorkspaceAccessAll,
-				WorkspaceMappings: map[string][]OIDCWorkspaceGrant{
-					"team": {{Workspace: "global", Role: "viewer"}},
-				},
-			},
-			wantErr: "reserved",
-		},
-		{
-			name: "DuplicateWorkspaceWithinGroup",
-			mapping: OIDCRoleMapping{
-				DefaultRole:            "viewer",
-				DefaultWorkspaceAccess: OIDCDefaultWorkspaceAccessAll,
-				WorkspaceMappings: map[string][]OIDCWorkspaceGrant{
-					"team": {
-						{Workspace: "payments", Role: "viewer"},
-						{Workspace: "payments", Role: "operator"},
-					},
-				},
-			},
-			wantErr: "duplicate workspace",
-		},
-		{
-			name: "InvalidRole",
-			mapping: OIDCRoleMapping{
-				DefaultRole:            "viewer",
-				DefaultWorkspaceAccess: OIDCDefaultWorkspaceAccessAll,
-				WorkspaceMappings: map[string][]OIDCWorkspaceGrant{
-					"team": {{Workspace: "payments", Role: "owner"}},
-				},
-			},
-			wantErr: "invalid role",
-		},
-		{
-			name: "AdminRole",
-			mapping: OIDCRoleMapping{
-				DefaultRole:            "viewer",
-				DefaultWorkspaceAccess: OIDCDefaultWorkspaceAccessAll,
-				WorkspaceMappings: map[string][]OIDCWorkspaceGrant{
-					"team": {{Workspace: "payments", Role: "admin"}},
-				},
-			},
-			wantErr: "must not be admin",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			cfg := newConfig()
-			cfg.Server.Auth.OIDC.RoleMapping = tt.mapping
-
-			err := cfg.Validate()
-			require.Error(t, err)
-			require.Contains(t, err.Error(), tt.wantErr)
 		})
 	}
 }

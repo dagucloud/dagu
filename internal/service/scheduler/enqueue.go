@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -10,24 +10,24 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
-	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	queuedomain "github.com/dagucloud/dagu/v3/internal/queue"
 )
 
 // runDirs returns the log and artifact directories of the runs that the
-// scheduler queues: the default project's, where its stores open.
+// scheduler queues: the default namespace's, where its stores open.
 func runDirs(cfg *config.Config) (logDir, artifactDir string) {
-	// The default project always resolves.
-	p, _ := persisfile.ProjectStorePaths(cfg, project.DefaultName)
+	// The default namespace always resolves.
+	p, _ := persisfile.NamespaceStorePaths(cfg, namespace.DefaultName)
 	return p.LogDir, p.ArtifactDir
 }
 
@@ -51,7 +51,7 @@ func EnqueueCatchupRun(
 	baseLogDir string,
 	baseArtifactDir string,
 	baseConfig string,
-	workspaceBaseConfigDir string,
+	dagsDir string,
 	definitionID string,
 	dag *ir.DAG,
 	runID string,
@@ -89,7 +89,7 @@ func EnqueueCatchupRun(
 		return fmt.Errorf("failed to check existing run: %w", err)
 	}
 
-	fullDAG, err := rehydrateExecutionDAG(ctx, dag, params, baseConfig, workspaceBaseConfigDir)
+	fullDAG, err := rehydrateExecutionDAG(ctx, dag, params, baseConfig, dagsDir)
 	if err != nil {
 		return fmt.Errorf("failed to load full DAG for enqueue: %w", err)
 	}

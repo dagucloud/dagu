@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec_test
@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -178,6 +178,85 @@ steps:
 	}
 }
 
+// A step's limits reach the IR; a step with no key leaves them nil.
+func TestToolLimitsReachTheStep(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := loadToolDAG(t, `
+      dags: [{name: lookup}]
+      max_tools: 3
+      tool_result_max_bytes: 0
+`)
+	require.NoError(t, err)
+	require.NotNil(t, cfg.MaxTools)
+	require.NotNil(t, cfg.ToolResultMaxBytes)
+	assert.Equal(t, 3, *cfg.MaxTools)
+	assert.Equal(t, 0, *cfg.ToolResultMaxBytes)
+
+	// A step with no key leaves the limits to the configuration.
+	cfg, err = loadToolDAG(t, `
+      dags: [{name: lookup}]
+`)
+	require.NoError(t, err)
+	assert.Nil(t, cfg.MaxTools)
+	assert.Nil(t, cfg.ToolResultMaxBytes)
+}
+
+// A limit out of the range of Spec 090 fails validation and names the key, on
+// a step and in the llm block of the DAG. A step with no llm of its own takes
+// the limits of the llm block.
+func TestToolLimitErrors(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ limit, message string }{
+		{"max_tools: 0", "max_tools must be at least 1"},
+		{"tool_result_max_bytes: -1", "tool_result_max_bytes must not be negative"},
+	} {
+		_, err := loadToolDAG(t, "      "+tc.limit+"\n")
+		require.Error(t, err, tc.limit)
+		assert.Contains(t, err.Error(), "llm."+strings.SplitN(tc.limit, ":", 2)[0])
+		assert.Contains(t, err.Error(), tc.message)
+
+		_, err = spec.LoadYAML(t.Context(), []byte("llm:\n  provider: local\n  model: m\n  "+tc.limit+"\nsteps:\n  - type: chat\n    messages: [{role: user, content: hi}]\n"))
+		require.Error(t, err, tc.limit)
+		assert.Contains(t, err.Error(), tc.message)
+	}
+
+	dag, err := spec.LoadYAML(t.Context(), []byte("llm:\n  provider: local\n  model: m\n  max_tools: 5\nsteps:\n  - type: chat\n    messages: [{role: user, content: hi}]\n"))
+	require.NoError(t, err)
+	require.NotNil(t, dag.Steps[0].LLM.MaxTools)
+	assert.Equal(t, 5, *dag.Steps[0].LLM.MaxTools)
+}
+
+// On an agent.run step, the entries of dags take params and the tool map takes
+// the category builtin. An error names the key.
+func TestAgentRunToolEntryErrors(t *testing.T) {
+	t.Parallel()
+
+	const head = "provider: claude\n      prompt: hi\n      "
+	tests := []struct {
+		name    string
+		tools   string
+		message string
+	}{
+		{"unknown key", "dags:\n        - name: a\n          bogus: 1\n", `with.dags[0]: unknown field "bogus".`},
+		{"if on a dag entry", "dags:\n        - name: a\n          if: [\"true\"]\n", `with.dags[0]: unknown field "if".`},
+		{"description on a dag entry", "dags:\n        - name: a\n          description: d\n", `with.dags[0]: unknown field "description".`},
+		{"no name", "dags:\n        - params: {}\n", "with.dags[0].name': name is required and must be the name of a DAG"},
+		{"from_ai false", "dags:\n        - name: a\n          params:\n            x:\n              from_ai: false\n", "from_ai must be true"},
+		{"from_ai with another key", "dags:\n        - name: a\n          params:\n            x:\n              from_ai: true\n              description: d\n", `with.dags[0].params.x': an input with from_ai cannot have the key "description"`},
+		{"duplicate tool name", "dags:\n        - name: ops.refund\n        - name: ops_refund\n", `tool name "ops_refund" is also the tool name of with.dags[0]`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := loadAgentRunStep(t, t.TempDir(), head+tt.tools)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.message)
+		})
+	}
+}
+
 // An error names the path as the author wrote it, and never prints a value
 // other than a name.
 func TestToolMapErrors(t *testing.T) {
@@ -295,19 +374,39 @@ func TestToolEntryDAGKeys(t *testing.T) {
 	assert.Equal(t, ir.ToolParam{FromAI: true}, entry.Params["note"])
 }
 
-// Only an object whose only key is from_ai leaves the input to the model. An
-// object with another key is a fixed value (Spec 090, "params").
-func TestToolEntryObjectBesideFromAIIsFixed(t *testing.T) {
+// An object with the key from_ai takes no other key. The error names the
+// input and the other key, and never a value (Spec 090, "params").
+func TestToolEntryKeyBesideFromAI(t *testing.T) {
+	t.Parallel()
+
+	for name, params := range map[string]string{
+		"description beside true":   "{x: {from_ai: true, description: secret-text}}",
+		"description beside object": "{x: {from_ai: {description: d}, description: secret-text}}",
+		"description beside false":  "{x: {from_ai: false, description: secret-text}}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := loadToolDAG(t, "      dags:\n        - name: a\n          params: "+params+"\n")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), `field 'llm.dags[0].params.x': an input with from_ai cannot have the key "description"`)
+			assert.NotContains(t, err.Error(), "secret-text")
+		})
+	}
+}
+
+// The key from_ai counts only at the top of an input. An object deeper in a
+// fixed value may hold it, and stays fixed data.
+func TestToolEntryNestedFromAIIsFixed(t *testing.T) {
 	t.Parallel()
 
 	cfg, err := loadToolDAG(t, `
       dags:
         - name: refund
           params:
-            config: {from_ai: true, mode: strict}
+            config: {rule: {from_ai: true, mode: strict}}
 `)
 	require.NoError(t, err)
-	assert.Equal(t, ir.ToolParam{Value: map[string]any{"from_ai": true, "mode": "strict"}}, cfg.ToolEntries[0].Params["config"])
+	assert.Equal(t, ir.ToolParam{Value: map[string]any{"rule": map[string]any{"from_ai": true, "mode": "strict"}}}, cfg.ToolEntries[0].Params["config"])
 }
 
 // The step resolves the fixed inputs of a dags entry when it starts, the text
@@ -404,6 +503,15 @@ steps:
     with:
       prompt: hi
 `, `field 'steps[0].llm.dags[0].params.AUTH': step "ask": a fixed input of a DAG tool cannot refer to the secret "TOKEN"`},
+		{"agent.run step", secrets + `
+steps:
+  - id: ask
+    action: agent.run
+    with:
+      provider: claude
+      prompt: hi
+      dags: [{ name: lookup, params: { AUTH: '${TOKEN}' } }]
+`, `field 'steps[0].with.dags[0].params.AUTH': step "ask": a fixed input of a DAG tool cannot refer to the secret "TOKEN"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

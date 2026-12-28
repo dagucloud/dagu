@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -31,54 +31,55 @@ import (
 	"github.com/go-chi/httplog/v2"
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/backfill"
-	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	cmnschema "github.com/dagucloud/dagu/v2/internal/cmn/schema"
-	"github.com/dagucloud/dagu/v2/internal/cmn/signalctx"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/gitsync"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	_ "github.com/dagucloud/dagu/v2/internal/llm/allproviders" // Register LLM providers
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/remotenode"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
-	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/authmapping"
-	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/metrics"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
-	incidentservice "github.com/dagucloud/dagu/v2/internal/service/incident"
-	dagumcp "github.com/dagucloud/dagu/v2/internal/service/mcp"
-	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
-	"github.com/dagucloud/dagu/v2/internal/service/oidcprovision"
-	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
-	"github.com/dagucloud/dagu/v2/internal/service/resource"
-	"github.com/dagucloud/dagu/v2/internal/service/trustedproxyprovision"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/telemetry"
-	"github.com/dagucloud/dagu/v2/internal/tunnel"
-	"github.com/dagucloud/dagu/v2/internal/upgrade"
-	workspacepkg "github.com/dagucloud/dagu/v2/internal/workspace"
-	"github.com/dagucloud/dagu/v2/internal/workspace/deprecation"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	authmodel "github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/backfill"
+	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	cmnschema "github.com/dagucloud/dagu/v3/internal/cmn/schema"
+	"github.com/dagucloud/dagu/v3/internal/cmn/signalctx"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/gitsync"
+	"github.com/dagucloud/dagu/v3/internal/incident"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	_ "github.com/dagucloud/dagu/v3/internal/llm/allproviders" // Register LLM providers
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/notification"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/remotenode"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	authservice "github.com/dagucloud/dagu/v3/internal/service/auth"
+	"github.com/dagucloud/dagu/v3/internal/service/authmapping"
+	"github.com/dagucloud/dagu/v3/internal/service/chatbridge"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/api/pathutil"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/auth"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/extauthz"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/metrics"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/sse"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/terminal"
+	incidentservice "github.com/dagucloud/dagu/v3/internal/service/incident"
+	dagumcp "github.com/dagucloud/dagu/v3/internal/service/mcp"
+	"github.com/dagucloud/dagu/v3/internal/service/namespaceaccess"
+	notificationservice "github.com/dagucloud/dagu/v3/internal/service/notification"
+	"github.com/dagucloud/dagu/v3/internal/service/oidcprovision"
+	"github.com/dagucloud/dagu/v3/internal/service/resource"
+	"github.com/dagucloud/dagu/v3/internal/service/trustedproxyprovision"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/telemetry"
+	"github.com/dagucloud/dagu/v3/internal/tunnel"
+	"github.com/dagucloud/dagu/v3/internal/upgrade"
 )
 
 const (
@@ -100,6 +101,9 @@ const (
 	// when no run changes: each read moves the readAt of the feed, so a list
 	// learns that its rows are still current.
 	dagRunChangesMaxInterval = time.Minute
+	// dagRunNoticesMinInterval merges a burst of run changes into one
+	// refetch of the notices.
+	dagRunNoticesMinInterval = time.Second
 	// connectionAttentionMinInterval merges the wakes of a burst of
 	// connection status changes into one read of the connections.
 	connectionAttentionMinInterval = 5 * time.Second
@@ -128,6 +132,11 @@ const (
 	// backfillMaxInterval bounds how stale a backfill gets when no run event
 	// wakes it, such as when the scheduler ends it or queues no run yet.
 	backfillMaxInterval = 30 * time.Second
+	// queuesMaxInterval bounds how stale a queue list gets. A queue defined
+	// in config.yaml lists the runs of other namespaces, whose run events,
+	// such as a worker starting a run that holds a slot, wake only their own
+	// namespace's topics.
+	queuesMaxInterval = 30 * time.Second
 	// dagRunMaxInterval bounds how stale a run in progress gets when no run
 	// event wakes it: its steps change without an event, and a run event can
 	// come before the topic of a run that was just started exists. A run
@@ -164,6 +173,8 @@ type Server struct {
 	builtinOIDCCfg       *auth.BuiltinOIDCConfig
 	trustedProxyCfg      *auth.TrustedProxyLoginConfig
 	connectEngine        *connect.Engine
+	connectEvents        *ConnectEvents
+	oauthCallbacks       *callbackListeners
 	publicURL            func() string // The configured or tunnel URL, or empty
 	authService          *authservice.Service
 	auditService         *audit.Service
@@ -176,28 +187,55 @@ type Server struct {
 	notificationState    chatbridge.StateStore
 	newNotificationLease func() chatbridge.Lease
 	syncService          gitsync.Service
-	listener             net.Listener
-	onReady              func(url string)
-	onStopped            func()
-	appStream            *sse.AppStreamService
-	sseMultiplexer       *sse.Multiplexer
-	terminalManager      *terminal.Manager
-	metricsRegistry      *prometheus.Registry
-	tunnelAPIOpts        []apiv1.APIOption
-	tunnelService        *tunnel.Service
-	dagRepository        *persis.DAGRepository
-	dagRunRepository     *persis.DAGRunRepository
-	ephemeralCleanup     ephemeralCleanupConfig
-	licenseManager       *license.Manager
-	remoteNodeResolver   *remotenode.Resolver
-	upgradeStore         upgrade.CacheStore
-	restartRequested     <-chan struct{} // Closes once an upgrade needs a restart
-	routeRegistrars      []RouteRegistrar
-	workspaceDeprecation deprecation.Sources
+	// namespaceSyncs runs the namespaces' git syncs.
+	namespaceSyncs     *namespaceSyncs
+	listener           net.Listener
+	onReady            func(url string)
+	onStopped          func()
+	appStream          *sse.AppStreamService
+	sseMultiplexer     *sse.Multiplexer
+	terminalManager    *terminal.Manager
+	metricsRegistry    *prometheus.Registry
+	tunnelAPIOpts      []apiv1.APIOption
+	tunnel             tunnelEndpoint // nil without a tunnel
+	dagRepository      *persis.DAGRepository
+	dagRunRepository   *persis.DAGRunRepository
+	ephemeralCleanup   ephemeralCleanupConfig
+	licenseManager     *license.Manager
+	remoteNodeResolver *remotenode.Resolver
+	upgradeStore       upgrade.CacheStore
+	restartRequested   <-chan struct{} // Closes once an upgrade needs a restart
+	routeRegistrars    []RouteRegistrar
+	sandboxHost        SandboxHost // nil when the server serves no sandboxes
+	coordinatorClient  coordinator.Client
 
 	// notificationMonitorsDisabled leaves DAG-run notification and incident
 	// delivery to another service in the same process.
 	notificationMonitorsDisabled bool
+
+	// listenLocalSocket opens the local socket, when the server serves one.
+	listenLocalSocket func(context.Context) (net.Listener, error)
+	// socketUser gives the user that a request on the local socket without a
+	// credential acts as, or is nil.
+	socketUser auth.SocketUser
+
+	// namespaceAPIs serves the APIs of the namespaces other than the default
+	// one, and namespaceStreams their live updates.
+	namespaceAPIs    *namespaceAPIs
+	namespaceStreams *namespaceStreams
+	// socketServer serves the local socket while it listens, and
+	// socketServed closes once it stops serving.
+	socketServer *http.Server
+	socketServed chan struct{}
+	// tunnelServer serves the requests that come through the tunnel while it
+	// is connected.
+	tunnelServer *http.Server
+
+	// tcpOptional keeps the server running when TCP does not listen;
+	// tcpErr and socketErr say why TCP and the local socket do not listen.
+	tcpOptional bool
+	tcpErr      error
+	socketErr   error
 }
 
 // ServerOption is a functional option for configuring the Server.
@@ -211,10 +249,20 @@ func WithListener(l net.Listener) ServerOption {
 }
 
 // WithOnReady sets a function called once the server accepts connections,
-// with the URL that opens the web UI from this host.
+// with the URL that opens the web UI from this host, or empty when TCP does
+// not listen.
 func WithOnReady(fn func(url string)) ServerOption {
 	return func(s *Server) {
 		s.onReady = fn
+	}
+}
+
+// WithTCPOptional keeps the server running when its TCP listener cannot
+// listen, serving its local socket alone, if it has one, until its context
+// ends.
+func WithTCPOptional() ServerOption {
+	return func(s *Server) {
+		s.tcpOptional = true
 	}
 }
 
@@ -244,11 +292,12 @@ func WithLicenseManager(m *license.Manager) ServerOption {
 	}
 }
 
-// WithTunnelService enables real-time tunnel status via the API.
+// WithTunnelService serves the requests that come through the tunnel once
+// it is connected, and enables real-time tunnel status via the API.
 func WithTunnelService(ts *tunnel.Service) ServerOption {
 	return func(s *Server) {
 		if ts != nil {
-			s.tunnelService = ts
+			s.tunnel = ts
 			s.tunnelAPIOpts = append(s.tunnelAPIOpts, apiv1.WithTunnelService(ts))
 		}
 	}
@@ -282,23 +331,22 @@ func toOIDCWorkspaceMappings(mappings map[string][]config.OIDCWorkspaceGrant) ma
 	return result
 }
 
-// toOIDCPolicy converts policy. projects is the project registry, which is
-// nil while projects are off.
-func toOIDCPolicy(policy config.OIDCPolicy, projects project.Registry) oidcprovision.Policy {
+// toOIDCPolicy converts policy. The namespace mappings name namespaces of
+// namespaces, the namespace registry.
+func toOIDCPolicy(policy config.OIDCPolicy, namespaces namespace.Registry) oidcprovision.Policy {
 	roleMapping := oidcprovision.RoleMapperConfig{
-		GroupsClaim:            policy.RoleMapping.GroupsClaim,
-		GroupMappings:          policy.RoleMapping.GroupMappings,
-		WorkspaceMappings:      toOIDCWorkspaceMappings(policy.RoleMapping.WorkspaceMappings),
-		DefaultWorkspaceAccess: policy.RoleMapping.DefaultWorkspaceAccess,
-		RoleAttributePath:      policy.RoleMapping.RoleAttributePath,
-		RoleAttributeStrict:    policy.RoleMapping.RoleAttributeStrict,
-		SkipOrgRoleSync:        policy.RoleMapping.SkipOrgRoleSync,
-		DefaultRole:            authmodel.Role(policy.RoleMapping.DefaultRole),
-	}
-	if projects != nil {
-		roleMapping.Projects = projects
-		roleMapping.ProjectMappings = toProjectGrantConfigs(policy.RoleMapping.ProjectMappings)
-		roleMapping.DefaultProjectAccess = policy.RoleMapping.DefaultProjectAccess
+		GroupsClaim:                   policy.RoleMapping.GroupsClaim,
+		GroupMappings:                 policy.RoleMapping.GroupMappings,
+		WorkspaceMappings:             toOIDCWorkspaceMappings(policy.RoleMapping.WorkspaceMappings),
+		DefaultWorkspaceAccess:        policy.RoleMapping.DefaultWorkspaceAccess,
+		RoleAttributePath:             policy.RoleMapping.RoleAttributePath,
+		RoleAttributeStrict:           policy.RoleMapping.RoleAttributeStrict,
+		SkipOrgRoleSync:               policy.RoleMapping.SkipOrgRoleSync,
+		DefaultRole:                   authmodel.Role(policy.RoleMapping.DefaultRole),
+		Namespaces:                    namespaces,
+		NamespaceMappings:             toNamespaceGrantConfigs(policy.RoleMapping.NamespaceMappings),
+		DefaultNamespaceAccess:        policy.RoleMapping.DefaultNamespaceAccess,
+		DefaultAccessFromWorkspaceKey: policy.RoleMapping.DefaultAccessFromWorkspaceKey,
 	}
 	return oidcprovision.Policy{
 		AutoSignup:     policy.AutoSignup,
@@ -308,15 +356,15 @@ func toOIDCPolicy(policy config.OIDCPolicy, projects project.Registry) oidcprovi
 	}
 }
 
-func toProjectGrantConfigs(mappings map[string][]config.ProjectMappingGrant) map[string][]authmapping.ProjectGrantConfig {
+func toNamespaceGrantConfigs(mappings map[string][]config.NamespaceMappingGrant) map[string][]authmapping.NamespaceGrantConfig {
 	if len(mappings) == 0 {
 		return nil
 	}
-	result := make(map[string][]authmapping.ProjectGrantConfig, len(mappings))
+	result := make(map[string][]authmapping.NamespaceGrantConfig, len(mappings))
 	for group, grants := range mappings {
-		converted := make([]authmapping.ProjectGrantConfig, len(grants))
+		converted := make([]authmapping.NamespaceGrantConfig, len(grants))
 		for i, grant := range grants {
-			converted[i] = authmapping.ProjectGrantConfig{Project: grant.Project, Role: authmodel.Role(grant.Role)}
+			converted[i] = authmapping.NamespaceGrantConfig{Namespace: grant.Namespace, Role: authmodel.Role(grant.Role)}
 		}
 		result[group] = converted
 	}
@@ -351,20 +399,22 @@ func toConfigOIDCMapping(mapping oidcprovision.RoleMapperConfig) config.OIDCRole
 		RoleAttributeStrict:    mapping.RoleAttributeStrict,
 		SkipOrgRoleSync:        mapping.SkipOrgRoleSync,
 		DefaultRole:            string(mapping.DefaultRole),
-		ProjectMappings:        toConfigProjectMappings(mapping.ProjectMappings),
-		DefaultProjectAccess:   mapping.DefaultProjectAccess,
+		NamespaceMappings:      toConfigNamespaceMappings(mapping.NamespaceMappings),
+		DefaultNamespaceAccess: mapping.DefaultNamespaceAccess,
+
+		DefaultAccessFromWorkspaceKey: mapping.DefaultAccessFromWorkspaceKey,
 	}
 }
 
-func toConfigProjectMappings(mappings map[string][]authmapping.ProjectGrantConfig) map[string][]config.ProjectMappingGrant {
+func toConfigNamespaceMappings(mappings map[string][]authmapping.NamespaceGrantConfig) map[string][]config.NamespaceMappingGrant {
 	if len(mappings) == 0 {
 		return nil
 	}
-	result := make(map[string][]config.ProjectMappingGrant, len(mappings))
+	result := make(map[string][]config.NamespaceMappingGrant, len(mappings))
 	for group, grants := range mappings {
-		converted := make([]config.ProjectMappingGrant, len(grants))
+		converted := make([]config.NamespaceMappingGrant, len(grants))
 		for i, grant := range grants {
-			converted[i] = config.ProjectMappingGrant{Project: grant.Project, Role: string(grant.Role)}
+			converted[i] = config.NamespaceMappingGrant{Namespace: grant.Namespace, Role: string(grant.Role)}
 		}
 		result[group] = converted
 	}
@@ -431,9 +481,9 @@ type ServerConfig struct {
 	LicenseManager       *license.Manager
 	ResourceService      *resource.Service
 	Stores               Stores
-	// ProjectStores holds the stores of every project while projects are
-	// on. It is nil while they are off.
-	ProjectStores *persisfile.ProjectStoreCache
+	// NamespaceStores holds the stores of every namespace, which NewServer
+	// requires.
+	NamespaceStores *persisfile.NamespaceStoreCache
 }
 
 // NewServer constructs a Server from the provided configuration, stores, and services.
@@ -494,15 +544,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		oidcEnabled     bool
 		oidcButtonLabel string
 		setupRequired   bool
+		socketUser      auth.SocketUser
 	)
-	defaultPaths, err := persisfile.ProjectStorePaths(cfg, project.DefaultName)
+	defaultPaths, err := persisfile.NamespaceStorePaths(cfg, namespace.DefaultName)
 	if err != nil {
 		return nil, err
 	}
 	apiOpts = append(apiOpts, apiv1.WithRunDirs(defaultPaths.LogDir, defaultPaths.ArtifactDir))
-	if stores.WorkspaceBaseConfig != nil {
-		apiOpts = append(apiOpts, apiv1.WithWorkspaceBaseConfigProvider(stores.WorkspaceBaseConfig))
-	}
 	if stores.PublicWebhooks != nil {
 		apiOpts = append(apiOpts, apiv1.WithPublicWebhookStore(stores.PublicWebhooks))
 	}
@@ -516,9 +564,35 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		auditStore = closer
 	}
 	eventSvc := stores.Event
-	syncSvc := initSyncService(ctx, cfg)
+	if setup.NamespaceStores == nil {
+		return nil, errors.New("namespace stores are not configured")
+	}
+	// git_sync's settings are those the default namespace keeps, unless
+	// config.yaml sets them. git_sync leaves out what the namespaces sync,
+	// and starts once the namespaces are known.
+	gitSync := gitsync.NewConfigFromGlobal(cfg.GitSync)
+	if !cfg.GitSync.IsSet() && stores.DefaultGitSync != nil {
+		stored, err := storedGitSync(ctx, stores.DefaultGitSync)
+		if err != nil {
+			return nil, err
+		}
+		gitSync = stored
+	}
+	var gitSyncOn atomic.Bool
+	gitSyncOn.Store(gitSync.Enabled)
+	running := *gitSync
+	namespaceGitSyncs := newNamespaceSyncs(ctx, cfg, setup.NamespaceStores, &running, stores.DefaultGitSync)
+	var gitSyncTokens gitsync.TokenSource
+	if stores.Connections != nil && stores.ConnectionTokens != nil {
+		namespaceGitSyncs.connections, namespaceGitSyncs.tokens = stores.Connections, stores.ConnectionTokens
+		gitSyncTokens = gitsync.ConnectionTokens(stores.Connections, stores.ConnectionTokens, namespace.DefaultName)
+	}
+	syncSvc := initSyncService(ctx, cfg, gitSync, stores.Inventory, namespaceGitSyncs, gitSyncTokens, dr)
 	if syncSvc != nil {
-		apiOpts = append(apiOpts, apiv1.WithSyncService(syncSvc))
+		// A change of git_sync's settings must not conflict with a
+		// namespace's git sync.
+		apiOpts = append(apiOpts, apiv1.WithSyncService(checkedGitSync{Service: syncSvc, namespaces: namespaceGitSyncs}))
+		namespaceGitSyncs.gitSyncService = syncSvc
 	}
 
 	if stores.BaseConfig != nil {
@@ -528,31 +602,32 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		apiOpts = append(apiOpts, apiv1.WithCalendarStore(stores.Calendar))
 	}
 
-	// Initialize the workspace store before OIDC provisioning so login-time
-	// mapping can report dormant grants without making workspace existence a
-	// prerequisite for authentication.
 	wsStore := stores.Workspace
-	var workspaceExists func(context.Context, string) (bool, error)
 	if wsStore != nil {
 		apiOpts = append(apiOpts, apiv1.WithWorkspaceStore(wsStore))
-		workspaceExists = func(ctx context.Context, name string) (bool, error) {
-			_, err := wsStore.GetByName(ctx, name)
-			switch {
-			case err == nil:
-				return true, nil
-			case errors.Is(err, workspacepkg.ErrWorkspaceNotFound):
-				return false, nil
-			default:
-				return false, err
-			}
-		}
 	}
 
-	if cfg.ProjectsEnabled && stores.Projects == nil {
-		return nil, errors.New("project registry is not configured")
+	if stores.Namespaces == nil {
+		return nil, errors.New("namespace registry is not configured")
 	}
-	if stores.Projects != nil {
-		apiOpts = append(apiOpts, apiv1.WithProjectAccess(projectaccess.New(stores.Projects)))
+	apiOpts = append(apiOpts, apiv1.WithNamespaceAccess(namespaceaccess.New(stores.Namespaces)))
+	if stores.NamespaceLifecycle != nil {
+		lifecycle := followingLifecycle{NamespaceLifecycle: stores.NamespaceLifecycle, stores: setup.NamespaceStores, wait: followWait}
+		apiOpts = append(apiOpts, apiv1.WithNamespaceLifecycle(lifecycle))
+	}
+
+	var externalAuthz *extauthz.Authorizer
+	if cfg.Server.Auth.External.Enabled {
+		authz, err := extauthz.New(cfg.Server.Auth.External)
+		if err != nil {
+			return nil, fmt.Errorf("external authorization: %w", err)
+		}
+		externalAuthz = authz
+		apiOpts = append(apiOpts, apiv1.WithExternalAuthorizer(externalAuthz))
+		logger.Info(ctx, "External authorization hook enabled",
+			slog.String("tokenHeader", cfg.Server.Auth.External.Token.Header),
+			slog.String("pdp", cfg.Server.Auth.External.AuthZEN.BaseURL),
+			slog.Duration("cacheTTL", cfg.Server.Auth.External.AuthZEN.CacheTTL))
 	}
 
 	var authSvc *authservice.Service
@@ -563,39 +638,47 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		authSvc = stores.AuthService
 		setupRequired = stores.AuthSetupRequired
 		apiOpts = append(apiOpts, apiv1.WithAuthService(stores.AuthService))
+		switch username := cfg.Server.LocalSocketUser; {
+		case stores.BoundUser != nil:
+			socketUser = stores.BoundUser.Resolve
+			apiOpts = append(apiOpts, apiv1.WithDesktopUser(stores.BoundUser))
+		case cfg.Server.LocalSocket && username != "":
+			socketUser = authservice.NewNamedUser(stores.UserStore, username).Resolve
+			logger.Info(ctx, "Requests on the local socket without a credential act as a user", tag.User(username))
+		}
+		if socketUser != nil {
+			apiOpts = append(apiOpts, apiv1.WithSocketUser(socketUser))
+		}
 
 		trustedProxy := cfg.Server.Auth.Proxy
 		if trustedProxy.Enabled {
 			roleMapping := authmapping.Config{
-				DefaultRole:            authmodel.Role(trustedProxy.RoleMapping.DefaultRole),
-				GroupMappings:          toTrustedProxyGroupMappings(trustedProxy.RoleMapping.GroupMappings),
-				WorkspaceMappings:      toTrustedProxyWorkspaceMappings(trustedProxy.RoleMapping.WorkspaceMappings),
-				DefaultWorkspaceAccess: trustedProxy.RoleMapping.DefaultWorkspaceAccess,
-				Strict:                 trustedProxy.RoleMapping.RequireMapping,
-			}
-			if cfg.ProjectsEnabled {
-				roleMapping.Projects = stores.Projects
-				roleMapping.ProjectMappings = toProjectGrantConfigs(trustedProxy.RoleMapping.ProjectMappings)
-				roleMapping.DefaultProjectAccess = trustedProxy.RoleMapping.DefaultProjectAccess
+				DefaultRole:                   authmodel.Role(trustedProxy.RoleMapping.DefaultRole),
+				GroupMappings:                 toTrustedProxyGroupMappings(trustedProxy.RoleMapping.GroupMappings),
+				WorkspaceMappings:             toTrustedProxyWorkspaceMappings(trustedProxy.RoleMapping.WorkspaceMappings),
+				Strict:                        trustedProxy.RoleMapping.RequireMapping,
+				Namespaces:                    stores.Namespaces,
+				NamespaceMappings:             toNamespaceGrantConfigs(trustedProxy.RoleMapping.NamespaceMappings),
+				DefaultNamespaceAccess:        trustedProxy.RoleMapping.DefaultNamespaceAccess,
+				DefaultAccessFromWorkspaceKey: trustedProxy.RoleMapping.DefaultAccessFromWorkspaceKey,
 			}
 			trustedProvisionSvc, err := trustedproxyprovision.New(stores.UserStore, trustedproxyprovision.Config{
 				UsersDir:        cfg.Paths.UsersDir,
 				Source:          trustedProxy.Source,
 				AutoSignup:      trustedProxy.AutoSignup,
 				SkipOrgRoleSync: trustedProxy.RoleMapping.SkipOrgRoleSync,
-				WorkspaceExists: workspaceExists,
 				RoleMapping:     roleMapping,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("failed to create proxy authentication provisioning service: %w", err)
 			}
-			proxySources, err := newIPAccessPolicy(cfg.Server.IPAccess)
+			proxySources, err := newIPAccessPolicy(cfg.Server.IPAccess, nil)
 			if err != nil {
 				return nil, fmt.Errorf("configure IP access: %w", err)
 			}
 			groupsRequired := len(trustedProxy.RoleMapping.GroupMappings) > 0 ||
 				len(trustedProxy.RoleMapping.WorkspaceMappings) > 0 ||
-				len(trustedProxy.RoleMapping.ProjectMappings) > 0
+				len(trustedProxy.RoleMapping.NamespaceMappings) > 0
 			trustedProxyCfg = &auth.TrustedProxyLoginConfig{
 				Enabled:        true,
 				UserHeader:     trustedProxy.Headers.User,
@@ -622,12 +705,8 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			oidcEnabled = true
 			oidcButtonLabel = oidcCfg.ButtonLabel
 			configPolicy := oidcCfg.Policy()
-			policy := toOIDCPolicy(configPolicy, stores.Projects)
-			loader := config.NewOIDCPolicyLoader(
-				cfg.Paths.ConfigFilesUsed,
-				configPolicy,
-				cfg.ProjectsEnabled,
-			)
+			policy := toOIDCPolicy(configPolicy, stores.Namespaces)
+			loader := config.NewOIDCPolicyLoader(cfg.Paths.ConfigFilesUsed, configPolicy)
 
 			provisionCfg := oidcprovision.Config{
 				Issuer:         oidcCfg.Issuer,
@@ -641,10 +720,9 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 					if err != nil {
 						return oidcprovision.Policy{}, err
 					}
-					return toOIDCPolicy(policy, stores.Projects), nil
+					return toOIDCPolicy(policy, stores.Namespaces), nil
 				},
 			}
-			provisionCfg.WorkspaceExists = workspaceExists
 			provisionSvc, err := oidcprovision.New(stores.UserStore, provisionCfg)
 			if err != nil {
 				return nil, fmt.Errorf("failed to create OIDC provisioning service: %w", err)
@@ -698,14 +776,14 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	if stores.Secret != nil {
 		apiOpts = append(apiOpts, apiv1.WithSecretStore(stores.Secret))
 	}
+	apiOpts = append(apiOpts, apiv1.WithWorkloadIdentity(stores.Identity), apiv1.WithIdentityProber(stores.IdentityProber))
 	if stores.Connections != nil && stores.Connect != nil {
 		apiOpts = append(apiOpts,
-			apiv1.WithConnections(stores.Connections, stores.Connect, stores.ToolCatalog),
+			apiv1.WithConnections(stores.Connections, stores.Connect, stores.ToolCatalog, stores.StaticMCP),
+			apiv1.WithCloud(stores.Cloud),
+			apiv1.WithModelCatalog(stores.ModelCatalog),
 			apiv1.WithConnectionStatusRecorder(stores.RecordConnectionStatus),
 		)
-	}
-	if stores.StoredConnections != nil {
-		apiOpts = append(apiOpts, apiv1.WithStoredConnections(stores.StoredConnections))
 	}
 	if stores.Profile != nil {
 		apiOpts = append(apiOpts, apiv1.WithProfileStore(stores.Profile))
@@ -736,19 +814,51 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		apiOpts = append(apiOpts, apiv1.WithWorkerNodeStore(stores.WorkerNodes))
 	}
 
-	var notificationSvc *notificationservice.Service
-	if stores.Notification != nil && eventSvc != nil && stores.NotificationState != nil {
+	// Each namespace's API reads and changes the routes and policies in its
+	// own store through services built the same way.
+	notificationsAvailable := eventSvc != nil && stores.NotificationState != nil
+	newNotificationService := func(
+		store notification.Store,
+		dags *persis.DAGRepository,
+		runs *persis.DAGRunRepository,
+		namespaceName string,
+	) *notificationservice.Service {
 		notificationOpts := []notificationservice.Option{
 			notificationservice.WithPublicURL(cfg.Server.PublicURL),
-			notificationservice.WithProjectsEnabled(cfg.ProjectsEnabled),
 			notificationservice.WithConnections(stores.NotificationConnections),
+			notificationservice.WithNamespace(namespaceName),
+		}
+		if setup.NamespaceStores != nil && stores.Namespaces != nil {
+			namespaces := namespaceSnapshot{Registry: stores.Namespaces, stores: setup.NamespaceStores}
+			notificationOpts = append(notificationOpts, notificationservice.WithNamespaceDisplayName(func() string {
+				p, err := namespaces.Get(ctx, namespaceName)
+				if err != nil {
+					return ""
+				}
+				return p.DisplayName
+			}))
 		}
 		// Command channels run shell commands, so they need the same server
 		// permissions as writing and running DAGs.
 		if cfg.Server.Permissions[config.PermissionWriteDAGs] && cfg.Server.Permissions[config.PermissionRunDAGs] {
-			notificationOpts = append(notificationOpts, notificationservice.WithCommandChannels(cfg.Core.BaseEnv.WithoutCredentials(), dagRunRepository))
+			notificationOpts = append(notificationOpts, notificationservice.WithCommandChannels(cfg.Core.BaseEnv.WithoutCredentials(), runs))
 		}
-		notificationSvc = notificationservice.New(stores.Notification, dr, notificationOpts...)
+		return notificationservice.New(store, dags, notificationOpts...)
+	}
+	newIncidentService := func(store incident.Store, namespaceID, namespaceName string) *incidentservice.Service {
+		return incidentservice.New(
+			store,
+			incidentservice.WithIncidentsEnabled(func() bool {
+				return license.HasActiveLicense(licenseChecker)
+			}),
+			incidentservice.WithPublicURL(cfg.Server.PublicURL),
+			incidentservice.WithNamespace(namespaceID, namespaceName),
+		)
+	}
+
+	var notificationSvc *notificationservice.Service
+	if stores.Notification != nil && notificationsAvailable {
+		notificationSvc = newNotificationService(stores.Notification, dr, dagRunRepository, namespace.DefaultName)
 		apiOpts = append(apiOpts, apiv1.WithNotificationService(notificationSvc))
 	} else if stores.Notification != nil {
 		slog.Default().Warn("Notification delivery is unavailable because the event or state store is disabled")
@@ -756,14 +866,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 
 	var incidentSvc *incidentservice.Service
 	if stores.Incident != nil {
-		incidentSvc = incidentservice.New(
-			stores.Incident,
-			incidentservice.WithIncidentsEnabled(func() bool {
-				return license.HasActiveLicense(licenseChecker)
-			}),
-			incidentservice.WithPublicURL(cfg.Server.PublicURL),
-			incidentservice.WithProjectsEnabled(cfg.ProjectsEnabled),
-		)
+		incidentSvc = newIncidentService(stores.Incident, "", namespace.DefaultName)
 		apiOpts = append(apiOpts, apiv1.WithIncidentService(incidentSvc))
 	}
 
@@ -776,17 +879,17 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	apiOpts = append(apiOpts, apiv1.WithSelfUpgrader(upgrader))
 	updateInfoChecker := newUpdateChecker(ctx, upgradeStore, upgrader.available)
 
-	workspaceDeprecation := workspaceDeprecationSources(cfg, dr, stores, authSvc)
-	apiOpts = append(apiOpts, apiv1.WithWorkspaceDeprecation(workspaceDeprecation))
-
 	// Note: SSO/OIDC gating is applied after opts are processed (see below)
 
 	srv := &Server{
 		config:               cfg,
+		coordinatorClient:    cc,
 		builtinOIDCCfg:       builtinOIDCCfg,
 		trustedProxyCfg:      trustedProxyCfg,
 		connectEngine:        stores.Connect,
+		connectEvents:        stores.ConnectEvents,
 		authService:          authSvc,
+		socketUser:           socketUser,
 		auditService:         auditSvc,
 		auditStore:           auditStore,
 		eventService:         eventSvc,
@@ -797,13 +900,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		notificationState:    stores.NotificationState,
 		newNotificationLease: stores.NewNotificationLease,
 		syncService:          syncSvc,
+		namespaceSyncs:       namespaceGitSyncs,
 		metricsRegistry:      mr,
 		dagRepository:        dr,
 		dagRunRepository:     dagRunRepository,
 		remoteNodeResolver:   remoteNodeResolver,
 		upgradeStore:         upgradeStore,
 		restartRequested:     restartRequested,
-		workspaceDeprecation: workspaceDeprecation,
 		funcsConfig: funcsConfig{
 			NavbarColor:           cfg.UI.NavbarColor,
 			NavbarTitle:           cfg.UI.NavbarTitle,
@@ -821,9 +924,8 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			ProxyEnabled:          cfg.Server.Auth.Proxy.Enabled,
 			ProxyButtonLabel:      cfg.Server.Auth.Proxy.ButtonLabel,
 			TerminalEnabled:       cfg.Server.Terminal.Enabled && authSvc != nil,
-			GitSyncEnabled:        cfg.GitSync.Enabled,
+			GitSyncEnabled:        gitSyncOn.Load,
 			ConnectionsEnabled:    cfg.ConnectionsEnabled,
-			WorkspaceStore:        wsStore,
 			SetupRequiredChecker:  &setupChecker{authSvc: authSvc, fallback: setupRequired},
 			UpdateChecker:         updateInfoChecker,
 		},
@@ -836,8 +938,8 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		if srv.config.Server.PublicURL != "" {
 			return srv.config.Server.PublicURL
 		}
-		if srv.tunnelService != nil {
-			return publicURLWithBasePath(srv.tunnelService.PublicURL(), evaluatedBasePath)
+		if srv.tunnel != nil {
+			return publicURLWithBasePath(srv.tunnel.PublicURL(), evaluatedBasePath)
 		}
 		return ""
 	}
@@ -851,6 +953,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	apiOpts = append(apiOpts, apiv1.WithPublicURLResolver(resolvePublicURL))
 
 	srv.funcsConfig.APIBasePath = srv.config.Server.APIBasePath
+	if srv.sandboxesOn() {
+		apiOpts = append(apiOpts, apiv1.WithSandboxHost(srv.sandboxHost))
+		srv.funcsConfig.SandboxSupported = srv.sandboxHost.Unsupported() == nil
+		if workers := srv.workerSandboxes(); workers != nil {
+			apiOpts = append(apiOpts, apiv1.WithWorkerSandboxes(workers))
+		}
+	}
 
 	// Populate license checker and manager in funcsConfig after opts
 	if srv.licenseManager != nil {
@@ -871,6 +980,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	if srv.licenseManager != nil && srv.trustedProxyCfg != nil && srv.trustedProxyCfg.Enabled && !srv.licenseManager.Checker().IsFeatureEnabled(license.FeatureSSO) {
 		logger.Warn(ctx, "Proxy authentication is configured but currently unavailable because the active license does not enable it")
 	}
+	if externalAuthz != nil {
+		manager := srv.licenseManager
+		externalAuthz.RequireLicense(func() bool { return externalAuthzLicensed(manager) })
+		if !externalAuthzLicensed(manager) {
+			logger.Warn(ctx, "External authorization is configured but denies every request because the active license does not enable SSO and RBAC")
+		}
+	}
 
 	if srv.auditService != nil {
 		apiOpts = append(apiOpts, apiv1.WithAuditService(srv.auditService))
@@ -878,53 +994,86 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	if eventSvc != nil {
 		apiOpts = append(apiOpts, apiv1.WithEventService(eventSvc))
 	}
-	apiOpts = append(apiOpts, apiv1.WithDAGMutationNotifier(func(fileName string) {
-		if srv.sseMultiplexer == nil {
-			return
-		}
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGsList)
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeServiceDAGs)
-		srv.sseMultiplexer.WakeTopic(sse.TopicTypeDAG, fileName)
-	}))
-	apiOpts = append(apiOpts, apiv1.WithWikiMutationNotifier(func() {
-		if srv.sseMultiplexer == nil {
-			return
-		}
-		srv.wakeWikiTopics()
-	}))
-	apiOpts = append(apiOpts, apiv1.WithConnectionChangedNotifier(srv.wakeConnectionAttention))
+	apiOpts = append(apiOpts,
+		apiv1.WithDAGMutationNotifier(srv.dagMutationWakes("")),
+		apiv1.WithWikiMutationNotifier(srv.wikiMutationWakes("")))
 	// Pass license manager to API
 	if srv.licenseManager != nil {
 		apiOpts = append(apiOpts, apiv1.WithLicenseManager(srv.licenseManager))
 	}
 
 	allAPIOptions := append(apiOpts, srv.tunnelAPIOpts...)
-	if stores.Projects != nil {
-		if setup.ProjectStores == nil {
-			return nil, errors.New("project stores are not configured")
+	apis := &namespaceAPIs{
+		ctx:     ctx,
+		stores:  setup.NamespaceStores,
+		root:    func() *apiv1.API { return srv.apiV1 },
+		apis:    make(map[namespaceAPIKey]namespaceAPI),
+		forgets: make(map[string]int),
+	}
+	// A namespace's API takes the read-only mode of its git sync when
+	// built, so a save of its settings builds it again.
+	namespaceGitSyncs.onSave = apis.forget
+	namespaceGitSyncs.onRelease = func(ctx context.Context, ns namespace.Namespace, removed []string) {
+		for _, itemID := range removed {
+			srv.apiV1.LogAudit(ctx, audit.CategoryGitSync, "sync_handoff_remove", map[string]any{
+				"item_id": itemID,
+				"from":    namespace.DefaultName,
+				"to":      ns.Name,
+			})
 		}
-		apis := &projectAPIs{
-			ctx:    ctx,
-			stores: setup.ProjectStores,
-			root:   func() *apiv1.API { return srv.apiV1 },
-			apis:   make(map[string]projectAPI),
+	}
+	srv.namespaceAPIs = apis
+	srv.namespaceStreams = newNamespaceStreams(srv, setup.NamespaceStores, stores.NamespaceWikiDir)
+	setup.NamespaceStores.OnChange(srv.namespaceStreams.changed)
+	snapshot := namespaceSnapshot{Registry: stores.Namespaces, stores: setup.NamespaceStores}
+	allAPIOptions = append(allAPIOptions, apiv1.WithNamespaceAPIs(snapshot, apis.get, apis.dags, apis.library))
+	base := allAPIOptions
+	settings := namespaceSettingServices{
+		publicURL: resolvePublicURL,
+		wiki:      stores.NamespaceWiki,
+		missing:   namespaceMissing(stores.NamespaceLifecycle),
+	}
+	if srv.notificationService != nil {
+		settings.notifications = newNotificationService
+	}
+	if srv.incidentService != nil {
+		settings.incidents = newIncidentService
+	}
+	apis.build = func(p namespace.Namespace, stores *persisfile.NamespaceStores, library bool) (*apiv1.API, error) {
+		pcfg := namespaceConfig(cfg, stores)
+		opts, err := namespaceAPIOptions(ctx, pcfg, stores, base)
+		if err != nil {
+			return nil, err
 		}
-		snapshot := projectSnapshot{Registry: stores.Projects, stores: setup.ProjectStores}
-		allAPIOptions = append(allAPIOptions, apiv1.WithProjectAPIs(snapshot, apis.get, apis.dags))
-		base := allAPIOptions
-		apis.build = func(p project.Project, stores *persisfile.ProjectStores) (*apiv1.API, error) {
-			pcfg := projectConfig(cfg, stores)
-			opts, err := projectAPIOptions(ctx, pcfg, stores, base)
-			if err != nil {
+		opts = append(opts, settings.options(ctx, p, stores)...)
+		opts = append(opts,
+			apiv1.WithRestartBackoffStore(namespaceBackoff(setup.RestartBackoffStore, p)),
+			apiv1.WithDAGMutationNotifier(srv.dagMutationWakes(p.ID)),
+			apiv1.WithWikiMutationNotifier(srv.wikiMutationWakes(p.ID)))
+		dags, runs := stores.DAGRepository, stores
+		if library {
+			if dags, runs, err = libraryStores(stores); err != nil {
 				return nil, err
 			}
-			opts = append(opts, apiv1.WithRestartBackoffStore(projectBackoff(setup.RestartBackoffStore, p)))
-			return apiv1.New(stores.DAGRepository, stores.DAGRunRepository, stores.QueueStore, stores.ProcRepository,
-				projectRunManager(pcfg, p, stores), pcfg, projectCoordinator(cc, p), sr, mr, rs, opts...), nil
+			pcfg = namespaceConfig(cfg, runs)
+			opts = append(opts, libraryAPIOptions(runs)...)
+		} else {
+			pcfg.GitSync = namespaceGitSyncMode(ctx, p, stores)
+			opts = append(opts, apiv1.WithSyncService(namespaceSyncService{syncs: namespaceGitSyncs, namespace: p}))
 		}
+		return apiv1.New(dags, runs.DAGRunRepository, runs.QueueStore, runs.ProcRepository,
+			namespaceRunManager(pcfg, p, runs, library), pcfg, namespaceCoordinator(cc, p, library), sr, mr, rs, opts...), nil
 	}
 
 	srv.apiV1 = apiv1.New(dr, dagRunRepository, qs, processes, drm, cfg, cc, sr, mr, rs, allAPIOptions...)
+	// git_sync's settings may be those the default namespace keeps, which
+	// change with each save.
+	srv.apiV1.SetGitSyncMode(gitSync.Enabled, gitSync.PushEnabled)
+	onGitSyncSave := func(settings *gitsync.Config) {
+		srv.apiV1.SetGitSyncMode(settings.Enabled, settings.PushEnabled)
+		gitSyncOn.Store(settings.Enabled)
+	}
+	namespaceGitSyncs.onGitSyncSave = onGitSyncSave
 	if stores.ConnectEvents != nil {
 		stores.ConnectEvents.HandleRevoked(srv.apiV1.AuditRevocation)
 	}
@@ -964,9 +1113,10 @@ func (u *updateChecker) UpdateStatus() UpdateStatus {
 		if cache := upgrade.GetCachedUpdateInfo(u.store); cache != nil {
 			status.UpdateAvailable = cache.UpdateAvailable
 			status.LatestVersion = cache.LatestVersion
+			// A new major version is installed on the host alone.
+			status.WebUpgradeAvailable = u.webUpgrade && cache.UpdateAvailable && !cache.MajorUpgrade() && !status.RestartRequired
 		}
 	}
-	status.WebUpgradeAvailable = u.webUpgrade && status.UpdateAvailable && !status.RestartRequired
 	// The service is read only once a restart is due or offered, so the
 	// notice reflects changes made to it since, such as keeping runs.
 	if status.RestartRequired || status.WebUpgradeAvailable {
@@ -981,10 +1131,10 @@ func (u *updateChecker) UpdateStatus() UpdateStatus {
 
 // tunnelHosts returns the tunnel's host name while one is connected.
 func (srv *Server) tunnelHosts() []string {
-	if srv.tunnelService == nil {
+	if srv.tunnel == nil {
 		return nil
 	}
-	tunnelURL, err := url.Parse(srv.tunnelService.PublicURL())
+	tunnelURL, err := url.Parse(srv.tunnel.PublicURL())
 	if err != nil || tunnelURL.Hostname() == "" {
 		return nil
 	}
@@ -1017,29 +1167,32 @@ func (s *setupChecker) IsSetupRequired(ctx context.Context) bool {
 	return true
 }
 
-// initSyncService creates and returns a Git sync service if enabled.
-func initSyncService(ctx context.Context, cfg *config.Config) gitsync.Service {
-	if !cfg.GitSync.Enabled {
-		return nil
+// initSyncService returns git_sync's service, with settings syncCfg.
+// inventories are the default namespace's node inventories, or nil, and
+// tokens hand out the tokens of its GitHub connections, or are nil. The
+// service leaves out what namespaces sync, and namespaces start it, also once
+// a save turns it on. The service writes DAG files under the write locks
+// of dags.
+func initSyncService(ctx context.Context, cfg *config.Config, syncCfg *gitsync.Config, inventories gitsync.InventoryStore, namespaces *namespaceSyncs, tokens gitsync.TokenSource, dags *persis.DAGRepository) gitsync.Service {
+	opts := []gitsync.ServiceOption{
+		gitsync.WithA2ADir(cfg.Paths.A2ADir),
+		gitsync.WithDAGFileLocks(dags.WithFileLocks),
+		gitsync.WithDAGData(dags),
 	}
-
-	syncCfg := gitsync.NewConfigFromGlobal(cfg.GitSync)
-	svc := gitsync.NewService(syncCfg, cfg.Paths.DAGsDir, cfg.Paths.WikiDir, cfg.Paths.CalendarsDir, cfg.Paths.DataDir)
-
-	if syncCfg.AutoSync.Enabled {
-		if err := svc.Start(ctx); err != nil {
-			logger.Error(ctx, "Failed to start git sync auto-sync", tag.Error(err))
-		} else {
-			logger.Info(ctx, "Git sync auto-sync started",
-				slog.String("repository", syncCfg.Repository),
-				slog.String("branch", syncCfg.Branch),
-				slog.Int("interval", syncCfg.AutoSync.Interval))
-		}
+	if inventories != nil {
+		opts = append(opts, gitsync.WithInventories(inventories))
 	}
+	if tokens != nil {
+		opts = append(opts, gitsync.WithTokenSource(tokens))
+	}
+	opts = append(opts, gitsync.WithExcludedPaths(namespaces.excluded))
+	svc := gitsync.NewService(syncCfg, cfg.Paths.DAGsDir, cfg.Paths.WikiDir, cfg.Paths.CalendarsDir, cfg.Paths.DataDir, opts...)
 
-	logger.Info(ctx, "Git sync service initialized",
-		slog.String("repository", syncCfg.Repository),
-		slog.String("branch", syncCfg.Branch))
+	if syncCfg.Enabled {
+		logger.Info(ctx, "Git sync service initialized",
+			slog.String("repository", gitsync.DisplayURL(syncCfg.Repository)),
+			slog.String("branch", syncCfg.Branch))
+	}
 
 	return svc
 }
@@ -1157,11 +1310,11 @@ func skipPathsMiddleware(mw func(http.Handler) http.Handler, skip map[string]str
 func (srv *Server) Serve(ctx context.Context) error {
 	r := chi.NewMux()
 	apiV1BasePath := srv.configureAPIPath(ctx)
-	ipAccessPolicy, err := newIPAccessPolicy(srv.config.Server.IPAccess)
+	ipAccessPolicy, err := newIPAccessPolicy(srv.config.Server.IPAccess, srv.config.Tunnel.AllowedIPs)
 	if err != nil {
 		return fmt.Errorf("configure IP access: %w", err)
 	}
-	r.Use(auth.PreserveRawRemoteAddr)
+	r.Use(ipAccessPolicy.identifyClient)
 	r.Use(middleware.Compress(5))
 	if srv.config.Server.AccessLog != config.AccessLogNone {
 		logLevel := slog.LevelInfo
@@ -1193,11 +1346,11 @@ func (srv *Server) Serve(ctx context.Context) error {
 	}
 	r.Use(middleware.Recoverer)
 	r.Use(securityHeadersMiddleware(srv.config.Server.TLS != nil))
-	r.Use(ipAccessPolicy.middleware)
+	r.Use(tcpOnly(ipAccessPolicy.middleware))
 	setupPath := path.Join(apiV1BasePath, "auth/setup")
 	machineHostname, _ := os.Hostname()
 	hostNamePolicy := newHostPolicy(srv.config, setupPath, machineHostname, srv.tunnelHosts)
-	r.Use(hostNamePolicy.middleware)
+	r.Use(tcpOnly(hostNamePolicy.middleware))
 	crossOriginPolicy := corsPolicy{
 		allowedOrigins: srv.config.Server.CORSAllowedOrigins,
 		publicURL:      srv.config.Server.PublicURL,
@@ -1206,8 +1359,9 @@ func (srv *Server) Serve(ctx context.Context) error {
 	for _, warning := range crossOriginPolicy.originWarnings() {
 		logger.Warn(ctx, warning)
 	}
-	r.Use(crossOriginPolicy.middleware)
+	r.Use(tcpOnly(crossOriginPolicy.middleware))
 	r.Use(middleware.RedirectSlashes)
+	r.Use(namespaceAliases(apiV1BasePath))
 
 	if err := srv.setupRoutes(ctx, r); err != nil {
 		return err
@@ -1219,19 +1373,26 @@ func (srv *Server) Serve(ctx context.Context) error {
 		return err
 	}
 
-	if srv.config.Server.Terminal.Enabled && srv.authService != nil {
+	// The terminal needs built-in authentication, which tells apart and
+	// names the people who use it.
+	if srv.authService != nil && (srv.config.Server.Terminal.Enabled || srv.sandboxesOn()) {
 		srv.setupTerminalRoute(ctx, r, apiV1BasePath)
 	}
 
 	srv.setupSSERoute(ctx, r, apiV1BasePath)
 	srv.setupMCPRoute(ctx, r)
+	srv.setupA2ARoute(r)
 
 	addr := net.JoinHostPort(srv.config.Server.Host, strconv.Itoa(srv.config.Server.Port))
+	handler := http.Handler(r)
+	if srv.oauthCallbacks != nil {
+		handler = srv.oauthCallbacks.onMain(r)
+	}
 	srv.httpServer = &http.Server{
 		BaseContext: func(net.Listener) context.Context {
 			return ctx
 		},
-		Handler:           r,
+		Handler:           handler,
 		Addr:              addr,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -1239,27 +1400,48 @@ func (srv *Server) Serve(ctx context.Context) error {
 	}
 
 	if err := srv.listen(addr); err != nil {
-		return err
+		if !srv.tcpOptional {
+			return err
+		}
+		srv.tcpErr = err
+		logger.Warn(ctx, "Serving without TCP", tag.Error(err))
+	}
+	if srv.oauthCallbacks != nil && srv.listener != nil {
+		srv.oauthCallbacks.useMain(srv.listener.Addr(), srv.config.Server.TLS != nil)
 	}
 	if !srv.notificationMonitorsDisabled {
 		if err := srv.startMonitors(ctx); err != nil {
-			_ = srv.listener.Close()
+			if srv.listener != nil {
+				_ = srv.listener.Close()
+			}
 			return err
 		}
 	}
 
-	webURL := localURL(srv.listener.Addr(), srv.config.Server.TLS != nil, srv.funcsConfig.BasePath)
+	// The syncs start once the server listens, so a server that fails to
+	// start leaves no pull running after it unregisters.
+	srv.namespaceSyncs.follow(srv.syncService)
+
+	srv.startLocalSocket(ctx)
+	srv.startTunnel(ctx, r)
+	var webURL string
+	if srv.listener != nil {
+		webURL = LocalURL(srv.listener.Addr(), srv.config.Server.TLS != nil, srv.funcsConfig.BasePath)
+	}
 	metrics.StartUptime(ctx)
-	logger.Info(ctx, "Server is starting", tag.Addr(srv.listener.Addr().String()), tag.URL(webURL))
+	if srv.listener != nil {
+		logger.Info(ctx, "Server is starting", tag.Addr(srv.listener.Addr().String()), tag.URL(webURL))
+	}
 	srv.startPeriodicUpdateCheck(ctx)
 	srv.startEphemeralRunCleanup(ctx)
 
 	serveErr := make(chan error, 1)
-	go srv.startServer(ctx, serveErr)
+	if srv.listener != nil {
+		go srv.startServer(ctx, serveErr)
+	}
 	if srv.onReady != nil {
 		srv.onReady(webURL)
 	}
-	srv.warnWorkspaceDeprecation(ctx)
 	return srv.setupGracefulShutdown(ctx, serveErr)
 }
 
@@ -1287,9 +1469,9 @@ func (srv *Server) listen(addr string) error {
 	return nil
 }
 
-// localURL returns the URL that opens the web UI from this host for a server
+// LocalURL returns the URL that opens the web UI from this host for a server
 // listening on addr. An unspecified address is reached through localhost.
-func localURL(addr net.Addr, useTLS bool, basePath string) string {
+func LocalURL(addr net.Addr, useTLS bool, basePath string) string {
 	hostPort := addr.String()
 	if tcpAddr, ok := addr.(*net.TCPAddr); ok && tcpAddr.IP.IsUnspecified() {
 		hostPort = net.JoinHostPort("localhost", strconv.Itoa(tcpAddr.Port))
@@ -1462,15 +1644,31 @@ func (srv *Server) setupRoutes(ctx context.Context, r *chi.Mux) error {
 	srv.setupAssetRoutes(r, basePath)
 	srv.setupOIDCRoutes(r, basePath)
 
-	indexHandler := srv.useTemplate(ctx, "index.gohtml", "index")
+	indexHandler := srv.useTemplate(ctx, "index.gohtml", "index", &srv.funcsConfig)
+	tunnelIndexHandler := srv.useTemplate(ctx, "index.gohtml", "index", srv.tunnelPageConfig())
 	r.Route("/", func(r chi.Router) {
-		r.Get("/*", func(w http.ResponseWriter, _ *http.Request) {
+		r.Get("/*", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+			if _, ok := auth.TunnelClient(r.Context()); ok {
+				tunnelIndexHandler(w, nil)
+				return
+			}
 			indexHandler(w, nil)
 		})
 	})
 
 	return nil
+}
+
+// tunnelPageConfig returns what a page shows to a client of the tunnel: the
+// shell of the host stays closed there unless tunnel.allow_terminal.
+func (srv *Server) tunnelPageConfig() *funcsConfig {
+	cfg := srv.funcsConfig
+	if cfg.TerminalEnabled && !srv.config.Tunnel.AllowTerminal {
+		cfg.TerminalEnabled = false
+		cfg.TunnelBlocksTerminal = true
+	}
+	return &cfg
 }
 
 // HealthPath returns the path of the health endpoint that a server with cfg
@@ -1481,6 +1679,12 @@ func HealthPath(ctx context.Context, cfg *config.Config) (string, error) {
 		return "", err
 	}
 	return pathutil.BuildMountedAPIEndpointPath(basePath, cfg.Server.APIBasePath, "health"), nil
+}
+
+// BasePath returns the path under which a server with cfg serves the web UI,
+// empty for the root.
+func BasePath(ctx context.Context, cfg *config.Config) (string, error) {
+	return evaluateConfiguredBasePath(ctx, cfg.Server.BasePath)
 }
 
 // APIPath returns the path under which a server with cfg serves its REST
@@ -1620,15 +1824,19 @@ func (srv *Server) setupTrustedProxyRoute(r *chi.Mux, basePath string) {
 
 // setupOAuthCallbackRoute serves the public callback of connect sessions
 // and the Client ID Metadata Document that authorization servers fetch,
-// which need no Dagu login.
+// which need no Dagu login. The callback is also served at apps' recorded
+// localhost callbacks that the main listener does not take.
 func (srv *Server) setupOAuthCallbackRoute(r *chi.Mux, basePath string) {
 	if srv.connectEngine == nil {
 		return
 	}
-	r.Get(pathutil.BuildPublicEndpointPath(basePath, connect.CallbackPath), oauthCallbackHandler(srv.connectEngine, func() {
-		srv.apiV1.ConnectionsChanged()
-		srv.wakeConnectionAttention()
-	}))
+	callbackPath := pathutil.BuildPublicEndpointPath(basePath, connect.CallbackPath)
+	callback := oauthCallbackHandler(srv.connectEngine)
+	r.Get(callbackPath, callback)
+	// A callback-only listener checks requests as the main listener does,
+	// such as against the IP allowlist.
+	srv.oauthCallbacks = newCallbackListeners(r.Middlewares().Handler(callback))
+	srv.connectEngine.ServeCallbacks(srv.oauthCallbacks)
 	if srv.publicURL != nil {
 		r.Get(pathutil.BuildPublicEndpointPath(basePath, connect.ClientMetadataPath), clientMetadataHandler(srv.publicURL))
 	}
@@ -1659,29 +1867,40 @@ func (srv *Server) setupRegisteredRoutes(ctx context.Context, r chi.Router, apiV
 	}
 }
 
+// setupTerminalRoute serves the web terminal: shells in the sandboxes that
+// the server serves, and a shell on its host only while terminal.enabled is
+// on.
 func (srv *Server) setupTerminalRoute(ctx context.Context, r *chi.Mux, apiV1BasePath string) {
-	shell := srv.config.Core.DefaultShell
-	if shell == "" {
-		shell = terminal.GetDefaultShell()
+	var shell string
+	if srv.config.Server.Terminal.Enabled {
+		shell = srv.config.Core.DefaultShell
+		if shell == "" {
+			shell = terminal.GetDefaultShell()
+		}
 	}
 	srv.terminalManager = terminal.NewManager(ctx, srv.config.Server.Terminal.MaxSessions)
 	var auditChecker license.Checker
 	if srv.licenseManager != nil {
 		auditChecker = srv.licenseManager.Checker()
 	}
-	termHandler := terminal.NewHandler(srv.authService, srv.auditService, auditChecker, srv.terminalManager, shell)
+	termHandler := terminal.NewHandler(srv.authService, srv.auditService, auditChecker, srv.terminalManager, shell, srv.config.Tunnel.AllowTerminal, srv.sandboxShells())
 	wsPath := path.Join(apiV1BasePath, "terminal/ws")
-	r.Get(wsPath, termHandler.ServeHTTP)
-	logger.Info(ctx, "Terminal WebSocket route configured", slog.String("path", wsPath))
+	r.With(auth.SocketUserMiddleware(srv.socketUser)).Get(wsPath, termHandler.ServeHTTP)
+	logger.Info(ctx, "Terminal WebSocket route configured", slog.String("path", wsPath), slog.Bool("hostShell", shell != ""))
 }
 
-// newAppStream watches the default project's state where its stores keep it.
+// newAppStream watches the default namespace's state where its stores keep it,
+// and the queues that every namespace shares.
 func newAppStream(cfg *config.Config) (*sse.AppStreamService, error) {
-	paths, err := persisfile.ProjectStorePaths(cfg, project.DefaultName)
+	paths, err := persisfile.NamespaceStorePaths(cfg, namespace.DefaultName)
 	if err != nil {
 		return nil, err
 	}
-	return sse.NewAppStreamService(sse.AppStreamConfig{Paths: cfg.Paths, Project: paths})
+	return sse.NewAppStreamService(sse.AppStreamConfig{
+		Paths:          cfg.Paths,
+		Namespace:      paths,
+		SharedQueueDir: persisfile.SharedQueueDir(cfg.Paths),
+	})
 }
 
 func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath string) {
@@ -1697,33 +1916,54 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 		sseMetrics = sse.NewMetrics(srv.metricsRegistry)
 	}
 
-	srv.sseMultiplexer = sse.NewMultiplexer(sse.StreamConfig{
+	streamConfig := sse.StreamConfig{
 		MaxTopicsPerConnection: srv.config.Server.SSE.MaxTopicsPerConnection,
 		MaxClients:             srv.config.Server.SSE.MaxClients,
 		HeartbeatInterval:      srv.config.Server.SSE.HeartbeatInterval,
 		WriteBufferSize:        srv.config.Server.SSE.WriteBufferSize,
 		SlowClientTimeout:      srv.config.Server.SSE.SlowClientTimeout,
-	}, sseMetrics)
+		RedactRemoteDAG:        srv.redactRemoteStreamDAG,
+	}
+	streamConfig.WatchScope = srv.namespaceStreams.watch
+	streamConfig.RecheckStream = srv.streamRecheck()
+	srv.sseMultiplexer = sse.NewMultiplexer(streamConfig, sseMetrics)
 	srv.registerDedicatedSSEFetchers(srv.sseMultiplexer)
+	// The connection store reports the changes that this process makes, and
+	// the events below those of other processes. The handler is set once
+	// the topic exists; no count is read before the routes serve.
+	if srv.connectEvents != nil {
+		srv.connectEvents.HandleChanged(srv.wakeConnectionAttention)
+	}
 	srv.startAppStreamInvalidationBridge(ctx)
 	if srv.eventService != nil {
 		var serviceDAGs sse.ServiceDAGNames
 		if srv.dagRepository != nil {
 			serviceDAGs = srv.dagRepository.SavedServiceDAGNames
 		}
-		sse.StartDAGRunEventInvalidation(srv.sseMultiplexer.Context(), srv.eventService, srv.sseMultiplexer, serviceDAGs, srv.apiV1.DAGRunsChanged, srv.apiV1.ConnectionsChanged, slog.Default(), time.Second)
+		sse.StartDAGRunEventInvalidation(srv.sseMultiplexer.Context(), "", srv.eventService, srv.sseMultiplexer, serviceDAGs, srv.apiV1.DAGRunsChanged, srv.connectionsChanged, slog.Default(), time.Second)
 	}
 
-	multiplexHandler := sse.NewMultiplexHandler(srv.sseMultiplexer, srv.remoteNodeResolver)
+	multiplexHandler := sse.NewMultiplexHandler(srv.sseMultiplexer, srv.remoteNodeResolver, srv.resolveStreamNamespace)
 
 	authOpts := srv.buildStreamAuthOptions("restricted")
 
+	admission := []func(http.Handler) http.Handler{
+		auth.QueryTokenMiddleware(),
+		auth.Middleware(authOpts),
+		srv.injectDefaultStreamUserMiddleware(),
+		srv.apiV1.RemoteNodeStreamAuthorization,
+	}
 	r.Route(path.Join(apiV1BasePath, "events"), func(r chi.Router) {
-		r.Use(auth.QueryTokenMiddleware())
-		r.Use(auth.ClientIPMiddleware())
-		r.Use(auth.Middleware(authOpts))
-		r.Use(srv.injectDefaultStreamUserMiddleware())
-		r.Use(srv.apiV1.RemoteNodeStreamAuthorization)
+		// A stream admits its caller again at each heartbeat, and a topic as
+		// it fetches, so a revoked credential or remote-node access closes
+		// the stream, a changed role applies to its topics, and a revoked
+		// namespace grant ends them.
+		r.Use(streamCallerMiddleware(admission...))
+		r.Use(admission...)
+		// The external check stays out of admission: a stream outlives its
+		// short identity token, so its heartbeats ask the PDP again with
+		// the subject the token named instead of verifying it again.
+		r.Use(srv.apiV1.ExternalStreamAuthorization)
 
 		r.Get("/stream", multiplexHandler.HandleStream)
 		r.Post("/stream/topics", multiplexHandler.HandleTopicMutation)
@@ -1737,85 +1977,152 @@ func (srv *Server) startAppStreamInvalidationBridge(ctx context.Context) {
 		return
 	}
 
-	bridgeCtx := srv.sseMultiplexer.Context()
-	events, unsubscribe := srv.appStream.Subscribe(bridgeCtx)
-	go func() {
-		defer unsubscribe()
-		for {
-			select {
-			case <-bridgeCtx.Done():
-				return
-			case event, ok := <-events:
-				if !ok {
-					return
-				}
-				srv.wakeMultiplexedTopicsForAppEvent(event)
-			}
-		}
-	}()
+	srv.bridgeAppEvents(srv.sseMultiplexer.Context(), srv.appStream.Subscribe)
 	logger.Info(ctx, "SSE invalidation stream configured for multiplexed topics")
 }
 
-func (srv *Server) wakeMultiplexedTopicsForAppEvent(event sse.AppEvent) {
+// bridgeAppEvents wakes, until ctx ends, the topics that the file changes
+// of the default namespace's directories reach: the default namespace's, and
+// those of the watched namespaces that a migration made from a v2 workspace,
+// whose files may stay there. A change of the queues every namespace shares
+// reaches the queue topics of every namespace. subscribe subscribes to the
+// changes; after a burst that drops the subscription, every file-backed
+// topic reads again.
+func (srv *Server) bridgeAppEvents(ctx context.Context, subscribe func(context.Context) (<-chan sse.AppEvent, func())) {
+	events, unsubscribe := subscribe(ctx)
+	go followAppEvents(ctx, subscribe, events, unsubscribe, func(event sse.AppEvent) {
+		if event.Type == sse.AppEventTypeSharedQueue {
+			srv.wakeSharedQueueTopics()
+			return
+		}
+		if event.Type == sse.AppEventTypeReset {
+			// The changes a reset stands for may include the shared queues'.
+			srv.wakeSharedQueueTopics()
+		}
+		srv.wakeMultiplexedTopicsForAppEvent("", event)
+		if wakesInPlaceNamespaces(event.Type) {
+			for _, scope := range srv.namespaceStreams.inPlaceScopes() {
+				srv.wakeMultiplexedTopicsForAppEvent(scope, event)
+			}
+		}
+	})
+}
+
+// wakeSharedQueueTopics wakes the queue topics of every namespace for a change
+// of a queue that every namespace shares, since each namespace's queue pages
+// show it.
+func (srv *Server) wakeSharedQueueTopics() {
+	if srv.sseMultiplexer == nil {
+		return
+	}
+	srv.sseMultiplexer.WakeTopicTypeInEveryScope(sse.TopicTypeQueues)
+	srv.sseMultiplexer.WakeTopicTypeInEveryScope(sse.TopicTypeQueueItems)
+}
+
+// wakeMultiplexedTopicsForAppEvent wakes the topics of scope that a file
+// change of its namespace reaches.
+func (srv *Server) wakeMultiplexedTopicsForAppEvent(scope string, event sse.AppEvent) {
 	if srv.sseMultiplexer == nil {
 		return
 	}
 
+	mux := srv.sseMultiplexer
 	switch event.Type {
 	case sse.AppEventTypeDAGChanged:
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGsList)
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeServiceDAGs)
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAG)
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGHistory)
+		mux.WakeTopicType(scope, sse.TopicTypeDAGsList)
+		mux.WakeTopicType(scope, sse.TopicTypeServiceDAGs)
+		mux.WakeTopicType(scope, sse.TopicTypeDAG)
+		mux.WakeTopicType(scope, sse.TopicTypeDAGHistory)
 	case sse.AppEventTypeScheduler:
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGsList)
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAG)
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeServiceDAGs)
-	case sse.AppEventTypeQueue:
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeQueues)
+		mux.WakeTopicType(scope, sse.TopicTypeDAGsList)
+		mux.WakeTopicType(scope, sse.TopicTypeDAG)
+		mux.WakeTopicType(scope, sse.TopicTypeServiceDAGs)
+	case sse.AppEventTypeQueue, sse.AppEventTypeSharedQueue:
+		mux.WakeTopicType(scope, sse.TopicTypeQueues)
 		if event.QueueName != "" {
-			srv.sseMultiplexer.WakeTopic(sse.TopicTypeQueueItems, event.QueueName)
+			mux.WakeTopic(scope, sse.TopicTypeQueueItems, event.QueueName)
 		} else {
-			srv.sseMultiplexer.WakeTopicType(sse.TopicTypeQueueItems)
+			mux.WakeTopicType(scope, sse.TopicTypeQueueItems)
 		}
 	case sse.AppEventTypeWiki:
-		srv.wakeWikiTopics()
+		srv.wakeWikiTopics(scope)
 	case sse.AppEventTypeReset:
-		srv.wakeAllMultiplexedFileBackedTopics()
+		srv.wakeAllMultiplexedFileBackedTopics(scope)
 	}
 }
 
-func (srv *Server) wakeAllMultiplexedFileBackedTopics() {
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGRun)
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeSubDAGRun)
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAG)
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGHistory)
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGRuns)
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeQueueItems)
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeQueues)
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGsList)
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeServiceDAGs)
-	srv.wakeWikiTopics()
+func (srv *Server) wakeAllMultiplexedFileBackedTopics(scope string) {
+	for _, topicType := range []sse.TopicType{
+		sse.TopicTypeDAGRun,
+		sse.TopicTypeSubDAGRun,
+		sse.TopicTypeDAG,
+		sse.TopicTypeDAGHistory,
+		sse.TopicTypeDAGRuns,
+		sse.TopicTypeQueueItems,
+		sse.TopicTypeQueues,
+		sse.TopicTypeDAGsList,
+		sse.TopicTypeServiceDAGs,
+	} {
+		srv.sseMultiplexer.WakeTopicType(scope, topicType)
+	}
+	srv.wakeWikiTopics(scope)
 }
 
-// wakeConnectionAttention refreshes the attention topic after a change that
-// records no connection event.
+// dagMutationWakes returns what wakes the topics of scope that a DAG change
+// through the API reaches.
+func (srv *Server) dagMutationWakes(scope string) func(fileName string) {
+	return func(fileName string) {
+		if srv.sseMultiplexer == nil {
+			return
+		}
+		srv.sseMultiplexer.WakeTopicType(scope, sse.TopicTypeDAGsList)
+		srv.sseMultiplexer.WakeTopicType(scope, sse.TopicTypeServiceDAGs)
+		srv.sseMultiplexer.WakeTopic(scope, sse.TopicTypeDAG, fileName)
+	}
+}
+
+// wikiMutationWakes returns what wakes the wiki topics of scope after a
+// wiki change through the API.
+func (srv *Server) wikiMutationWakes(scope string) func() {
+	return func() {
+		if srv.sseMultiplexer == nil {
+			return
+		}
+		srv.wakeWikiTopics(scope)
+	}
+}
+
+// connectionsChanged tells the API of each namespace that a connection's
+// status may have changed.
+func (srv *Server) connectionsChanged() {
+	if srv.namespaceAPIs != nil {
+		srv.namespaceAPIs.connectionsChanged()
+		return
+	}
+	srv.apiV1.ConnectionsChanged()
+}
+
+// wakeConnectionAttention refreshes the attention topic after this process
+// changes a connection's status or refresh token expiry, or removes one.
+// Each namespace counts again, since every count includes the server-wide
+// notification connection.
 func (srv *Server) wakeConnectionAttention() {
+	srv.connectionsChanged()
 	if srv.sseMultiplexer == nil {
 		return
 	}
-	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeConnectionAttention)
+	srv.sseMultiplexer.WakeTopicTypeInEveryScope(sse.TopicTypeConnectionAttention)
 }
 
-func (srv *Server) wakeWikiTopics() {
+func (srv *Server) wakeWikiTopics(scope string) {
 	for _, topicType := range wikiSSETopicTypes {
-		srv.sseMultiplexer.WakeTopicType(topicType)
+		srv.sseMultiplexer.WakeTopicType(scope, topicType)
 	}
 }
 
 func (srv *Server) setupMCPRoute(ctx context.Context, r *chi.Mux) {
 	mcpPath := pathutil.BuildPublicEndpointPath(srv.funcsConfig.BasePath, "mcp")
-	mcpHandler := dagumcp.NewHTTPHandler(srv.apiV1)
+	mcpHandler := dagumcp.NewHTTPHandler(srv.apiV1, srv.watchMCPTopic)
 	authOpts := srv.buildStreamAuthOptions("Dagu MCP")
 	authOpts.RequiredAPIKeySurface = authmodel.APIKeySurfaceMCP
 	authOpts.OnDenied = srv.logMCPAuthDenied
@@ -1823,8 +2130,8 @@ func (srv *Server) setupMCPRoute(ctx context.Context, r *chi.Mux) {
 	r.Group(func(r chi.Router) {
 		r.Use(srv.mcpAuditSeedMiddleware())
 		r.Use(auth.QueryTokenMiddleware())
-		r.Use(auth.ClientIPMiddleware())
 		r.Use(auth.Middleware(authOpts))
+		r.Use(srv.apiV1.ExternalMCPAuthorization)
 		r.Use(srv.injectDefaultStreamUserMiddleware())
 		r.Use(srv.mcpAuditSubjectMiddleware())
 		r.Use(clearWriteDeadlineMiddleware)
@@ -1838,7 +2145,7 @@ func (srv *Server) setupMCPRoute(ctx context.Context, r *chi.Mux) {
 // this server. approvals reports whether those calls may decide steps waiting
 // for a person.
 func (srv *Server) CloudMCPHandler(approvals func(context.Context) bool) http.Handler {
-	return dagumcp.NewCloudHandler(srv.apiV1, approvals)
+	return dagumcp.NewCloudHandler(srv.apiV1, approvals, srv.watchMCPTopic)
 }
 
 func clearWriteDeadlineMiddleware(next http.Handler) http.Handler {
@@ -1855,35 +2162,37 @@ func clearWriteDeadlineMiddleware(next http.Handler) http.Handler {
 }
 
 func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
-	registrar.RegisterFetcher(sse.TopicTypeDAGRun, srv.apiV1.GetDAGRunDetailsData)
-	registrar.RegisterFetcher(sse.TopicTypeSubDAGRun, srv.apiV1.GetSubDAGRunDetailsData)
-	registrar.RegisterFetcher(sse.TopicTypeDAG, srv.apiV1.GetDAGDetailsData)
-	registrar.RegisterFetcher(sse.TopicTypeDAGHistory, srv.apiV1.GetDAGHistoryData)
-	registrar.RegisterFetcher(sse.TopicTypeDAGRunLogs, srv.apiV1.GetDAGRunLogsData)
-	registrar.RegisterFetcher(sse.TopicTypeStepLog, srv.apiV1.GetStepLogData)
-	registrar.RegisterFetcher(sse.TopicTypeDAGRuns, srv.apiV1.GetDAGRunsListData)
-	registrar.RegisterValidator(sse.TopicTypeDAGRuns, srv.apiV1.ValidateDAGRunsListQuery)
-	registrar.RegisterFetcher(sse.TopicTypeDAGRunActivity, srv.apiV1.GetDAGRunActivityData)
-	registrar.RegisterValidator(sse.TopicTypeDAGRunActivity, srv.apiV1.ValidateDAGRunActivityQuery)
+	// Each namespace topic reads with the API of its stream's namespace.
+	registrar.RegisterFetcher(sse.TopicTypeDAGRun, srv.streamFetch((*apiv1.API).GetDAGRunDetailsData))
+	registrar.RegisterFetcher(sse.TopicTypeSubDAGRun, srv.streamFetch((*apiv1.API).GetSubDAGRunDetailsData))
+	registrar.RegisterFetcher(sse.TopicTypeDAG, srv.streamFetch((*apiv1.API).GetDAGDetailsData))
+	registrar.RegisterFetcher(sse.TopicTypeDAGHistory, srv.streamFetch((*apiv1.API).GetDAGHistoryData))
+	registrar.RegisterFetcher(sse.TopicTypeDAGRunLogs, srv.streamFetch((*apiv1.API).GetDAGRunLogsData))
+	registrar.RegisterFetcher(sse.TopicTypeStepLog, srv.streamFetch((*apiv1.API).GetStepLogData))
+	registrar.RegisterFetcher(sse.TopicTypeStepErrorLog, srv.streamFetch((*apiv1.API).GetStepErrorLogData))
+	registrar.RegisterFetcher(sse.TopicTypeDAGRuns, srv.streamFetch((*apiv1.API).GetDAGRunsListData))
+	registrar.RegisterValidator(sse.TopicTypeDAGRuns, srv.streamValidate((*apiv1.API).ValidateDAGRunsListQuery))
+	registrar.RegisterFetcher(sse.TopicTypeDAGRunActivity, srv.streamFetch((*apiv1.API).GetDAGRunActivityData))
+	registrar.RegisterValidator(sse.TopicTypeDAGRunActivity, srv.streamValidate((*apiv1.API).ValidateDAGRunActivityQuery))
 	// Each activity refetch scans the whole window, so bursts of run events
 	// are merged into at most one refetch per interval.
 	registrar.SetMinInterval(sse.TopicTypeDAGRunActivity, dagRunActivityMinInterval)
 	registrar.SetMaxInterval(sse.TopicTypeDAGRunActivity, dagRunActivityMaxInterval)
 	registrar.SetMaxInterval(sse.TopicTypeDAGRuns, dagRunsMaxInterval)
-	registrar.RegisterFetcher(sse.TopicTypeQueues, srv.apiV1.GetQueuesListData)
-	registrar.RegisterFetcher(sse.TopicTypeDAGsList, srv.apiV1.GetDAGsListData)
-	registrar.RegisterFetcher(sse.TopicTypeServiceDAGs, srv.apiV1.GetServiceDAGsData)
+	registrar.RegisterFetcher(sse.TopicTypeQueues, srv.streamFetch((*apiv1.API).GetQueuesListData))
+	registrar.RegisterFetcher(sse.TopicTypeDAGsList, srv.streamFetch((*apiv1.API).GetDAGsListData))
+	registrar.RegisterFetcher(sse.TopicTypeServiceDAGs, srv.streamFetch((*apiv1.API).GetServiceDAGsData))
 	// A service DAG restarts all the time, and a refetch reads the latest run
 	// of every service DAG, so bursts of run events are merged into one refetch.
 	registrar.SetMinInterval(sse.TopicTypeServiceDAGs, serviceDAGsMinInterval)
 	registrar.SetMaxInterval(sse.TopicTypeServiceDAGs, serviceDAGsMaxInterval)
-	registrar.RegisterFetcher(sse.TopicTypeBackfill, srv.apiV1.GetBackfillData)
+	registrar.RegisterFetcher(sse.TopicTypeBackfill, srv.streamFetch((*apiv1.API).GetBackfillData))
 	registrar.SetMinInterval(sse.TopicTypeBackfill, backfillMinInterval)
 	for _, topicType := range []sse.TopicType{sse.TopicTypeWikiPage, sse.TopicTypeLegacyDoc} {
-		registrar.RegisterFetcher(topicType, srv.apiV1.GetWikiPageContentData)
+		registrar.RegisterFetcher(topicType, srv.streamFetch((*apiv1.API).GetWikiPageContentData))
 	}
 	for _, topicType := range []sse.TopicType{sse.TopicTypeWikiTree, sse.TopicTypeLegacyDocTree} {
-		registrar.RegisterFetcher(topicType, srv.apiV1.GetWikiPageTreeData)
+		registrar.RegisterFetcher(topicType, srv.streamFetch((*apiv1.API).GetWikiPageTreeData))
 	}
 
 	appStreamAvailable := srv.appStream != nil
@@ -1917,15 +2226,22 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		}
 		// Only the run events feed the change feed, so without them the
 		// topic is unsupported and a list polls the activity instead.
-		registrar.RegisterFetcher(sse.TopicTypeDAGRunChanges, srv.apiV1.GetDAGRunChangesData)
+		registrar.RegisterFetcher(sse.TopicTypeDAGRunChanges, srv.streamFetch((*apiv1.API).GetDAGRunChangesData))
 		registrar.SetRefreshMode(sse.TopicTypeDAGRunChanges, sse.TopicRefreshModeOnDemand)
 		registrar.SetMinInterval(sse.TopicTypeDAGRunChanges, dagRunChangesMinInterval)
 		registrar.SetMaxInterval(sse.TopicTypeDAGRunChanges, dagRunChangesMaxInterval)
-		// Connection events and removals wake the attention topic. Without
-		// the event store it is unsupported, and the badge polls instead.
+		// The run events alone fill the notices, so only a change of a run
+		// wakes the topic, and a refetch reads no runs.
+		registrar.RegisterFetcher(sse.TopicTypeDAGRunNotices, srv.streamFetch((*apiv1.API).GetDAGRunNoticesData))
+		registrar.SetRefreshMode(sse.TopicTypeDAGRunNotices, sse.TopicRefreshModeOnDemand)
+		registrar.SetMinInterval(sse.TopicTypeDAGRunNotices, dagRunNoticesMinInterval)
+		// The connection store's reports of this process's changes and the
+		// connection events of other processes wake the attention topic.
+		// Without the event store it is unsupported, and the badge polls
+		// instead.
 		// While connections are off, the topic does not exist.
 		if srv.config != nil && srv.config.ConnectionsEnabled {
-			registrar.RegisterFetcher(sse.TopicTypeConnectionAttention, srv.apiV1.GetConnectionAttentionData)
+			registrar.RegisterFetcher(sse.TopicTypeConnectionAttention, srv.streamFetch((*apiv1.API).GetConnectionAttentionData))
 			registrar.SetRefreshMode(sse.TopicTypeConnectionAttention, sse.TopicRefreshModeOnDemand)
 			registrar.SetMinInterval(sse.TopicTypeConnectionAttention, connectionAttentionMinInterval)
 			registrar.SetMaxInterval(sse.TopicTypeConnectionAttention, connectionAttentionMaxInterval)
@@ -1943,6 +2259,38 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		}
 		registrar.SetPublishOnWake(sse.TopicTypeDAGRuns, true)
 		registrar.SetPublishOnWake(sse.TopicTypeQueues, true)
+		registrar.SetMaxInterval(sse.TopicTypeQueues, queuesMaxInterval)
+	}
+}
+
+// externalAuthzLicensed reports whether the license of manager enables the
+// external authorization hook, which stands in for SSO and RBAC.
+func externalAuthzLicensed(manager *license.Manager) bool {
+	if manager == nil {
+		return false
+	}
+	checker := manager.Checker()
+	return checker.IsFeatureEnabled(license.FeatureSSO) && checker.IsFeatureEnabled(license.FeatureRBAC)
+}
+
+// streamRecheck returns the check that an event stream runs at each
+// heartbeat: that of its caller, and the external check while the external
+// authorization hook is on.
+// A stream that the external policy no longer allows is closed rather than
+// emptied: its session then takes no new topics, and reopening it asks the
+// PDP again.
+func (srv *Server) streamRecheck() func(context.Context) error {
+	if !srv.config.Server.Auth.External.Enabled {
+		return srv.recheckStream
+	}
+	return func(ctx context.Context) error {
+		if err := srv.recheckStream(ctx); err != nil {
+			return err
+		}
+		if err := srv.apiV1.RecheckExternalStream(ctx); err != nil {
+			return fmt.Errorf("%w: %w", sse.ErrUnauthenticated, err)
+		}
+		return nil
 	}
 }
 
@@ -2006,6 +2354,7 @@ func (srv *Server) buildStreamAuthOptions(realm string) auth.Options {
 		if srv.authService.HasAPIKeyStore() {
 			opts.APIKeyValidator = srv.authService
 		}
+		opts.SocketUser = srv.socketUser
 	}
 
 	return opts
@@ -2071,14 +2420,10 @@ func newShutdownPhaseContext(parent context.Context, budget time.Duration) (cont
 func (srv *Server) shutdownActions(ctx context.Context) shutdownActions {
 	actions := shutdownActions{}
 
-	if srv.syncService != nil {
-		actions.stopSync = func() error {
-			if err := srv.syncService.Stop(); err != nil {
-				logger.Warn(ctx, "Failed to stop git sync service", tag.Error(err))
-				return err
-			}
-			return nil
-		}
+	actions.stopSync = func() error {
+		// The namespaces' syncs start and stop git_sync.
+		srv.namespaceSyncs.stop()
+		return nil
 	}
 	if srv.appStream != nil && srv.sseMultiplexer == nil {
 		actions.shutdownSSEMultiplexer = func() {
@@ -2104,12 +2449,19 @@ func (srv *Server) shutdownActions(ctx context.Context) shutdownActions {
 			if srv.apiV1 != nil {
 				srv.apiV1.CancelToolCalls()
 			}
+			if srv.oauthCallbacks != nil {
+				srv.oauthCallbacks.close()
+			}
 		}
 		actions.disableHTTPKeepAlives = func() {
-			srv.httpServer.SetKeepAlivesEnabled(false)
+			for _, server := range srv.httpServers() {
+				server.SetKeepAlivesEnabled(false)
+			}
 		}
 		actions.shutdownHTTP = func(shutdownCtx context.Context) error {
-			return srv.httpServer.Shutdown(shutdownCtx)
+			err := shutdownHTTPServers(shutdownCtx, srv.httpServers())
+			srv.awaitLocalSocket(shutdownCtx)
+			return err
 		}
 	}
 	if srv.terminalManager != nil {

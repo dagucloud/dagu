@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagrun
@@ -6,7 +6,7 @@ package dagrun
 import (
 	"errors"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // FailedAutoRetryCancelEligibility describes whether a failed DAG-run can be
@@ -48,7 +48,7 @@ func FailedAutoRetryCancelEligibilityOf(status *ir.DAGRunStatus) FailedAutoRetry
 		return FailedAutoRetryCancelNotPending
 	case !status.Parent.Zero():
 		return FailedAutoRetryCancelNotRoot
-	case status.AutoRetryLimit <= 0 || status.AutoRetryCount >= status.AutoRetryLimit:
+	case !status.AwaitsAutoRetry():
 		return FailedAutoRetryCancelNotPending
 	default:
 		return FailedAutoRetryCancelEligible

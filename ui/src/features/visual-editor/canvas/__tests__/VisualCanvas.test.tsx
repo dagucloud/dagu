@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -7,6 +7,7 @@ import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeStatus } from '@/api/v1/schema';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
+import { CLI_PROVIDERS } from '@/test/cliProviders';
 import type { CanvasViewHandle, VisualCanvasProps } from '../../contracts';
 import {
   catalogSample,
@@ -22,6 +23,12 @@ import { buildCanvasGraph } from '../graph';
 import { CANVAS_DETAILS_KEY } from '../useCanvasDetails';
 import { statusCardClass } from '../statusStyle';
 import { agentColumns } from '../layout';
+import {
+  SLOT_CARD_LINE,
+  SUB_ICON_SIZE,
+  SUB_LEAF_HEIGHT,
+  SUB_LEAF_WIDTH,
+} from '../subRow';
 import { AUTO_FIT_SETTLE_MS } from '../useAutoFit';
 import { neighbourStep } from '../neighbours';
 import type { CanvasKeyHandlers } from '../useCanvasKeymap';
@@ -2433,5 +2440,294 @@ describe('VisualCanvas ghost step', () => {
       ghost: { target: { mode: 'after' }, look },
     });
     expect(screen.queryByTestId('ve-canvas-ghost')).toBeNull();
+  });
+});
+
+describe('VisualCanvas AI slots', () => {
+  const agentModel = makeModel([
+    makeStep({
+      key: 'steps[0]',
+      explicitName: 'ask',
+      kind: 'action',
+      action: 'agent.run',
+      value: {
+        name: 'ask',
+        action: 'agent.run',
+        with: { provider: 'tooled', connection: 'main', model: 'opus' },
+      },
+    }),
+  ]);
+  const agentGraph = buildCanvasGraph({
+    model: agentModel,
+    names: makeNames(agentModel),
+    issues: { byStep: {}, dag: [] },
+  });
+
+  it('opens the Model section from the Model node', () => {
+    const { props } = renderCanvas({ graph: agentGraph });
+    fireEvent.click(screen.getByRole('button', { name: 'Model: opus, main' }));
+    expect(props.onCommand).toHaveBeenCalledWith({
+      kind: 'openInspector',
+      step: 'steps[0]',
+      focus: 'with.model',
+    });
+  });
+
+  it('opens the add control of an empty slot from its "+"', () => {
+    const { props } = renderCanvas({ graph: agentGraph });
+    fireEvent.click(screen.getByRole('button', { name: 'Add a skill to ask' }));
+    expect(props.onCommand).toHaveBeenCalledWith({
+      kind: 'openInspector',
+      step: 'steps[0]',
+      focus: 'with.skills',
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add a tool to ask' }));
+    expect(props.onCommand).toHaveBeenLastCalledWith({
+      kind: 'openInspector',
+      step: 'steps[0]',
+      focus: 'with.dags',
+    });
+  });
+
+  it('draws the Model node without "+" in a read-only view', () => {
+    renderCanvas({ graph: agentGraph, readOnly: true });
+    expect(
+      screen.getByRole('button', { name: 'Model: opus, main' })
+    ).toBeInTheDocument();
+    expect(document.querySelector('[data-shape="add"]')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Add a / })).toBeNull();
+  });
+
+  // A YAML error freezes the last valid graph: its "+" keep their place and
+  // open nothing.
+  it('disables the "+" of a frozen canvas', () => {
+    const { props } = renderCanvas({ graph: agentGraph, frozen: true });
+    const add = screen.getByRole('button', { name: 'Add a tool to ask' });
+    expect(add).toBeDisabled();
+    fireEvent.click(add);
+    expect(props.onCommand).not.toHaveBeenCalled();
+  });
+
+  // The Model link ends at the round icon and never crosses its text: top to
+  // bottom at the side of the icon, left to right under it, where the text
+  // sits over the icon.
+  it('ends the Model link at its icon', () => {
+    const key = 'slot:steps[0]:model';
+    const end = () => {
+      const d = document
+        .getElementById(`${key}>link`)!
+        .getAttribute('d')!
+        .split(/[ ,]/)
+        .map(Number);
+      const at = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(
+        nodeWrapper(key).style.transform
+      )!;
+      return {
+        x: d[d.length - 2]! - Number(at[1]),
+        y: d[d.length - 1]! - Number(at[2]),
+      };
+    };
+    const { rerender, props } = renderCanvas({ graph: agentGraph });
+    expect(end()).toEqual({ x: SUB_LEAF_WIDTH / 2, y: SUB_LEAF_HEIGHT });
+    expect(nodeCard(key).lastElementChild).toBe(
+      screen.getByTestId('ve-model-icon')
+    );
+
+    rerender(
+      <UserPreferencesProvider>
+        <VisualCanvas {...props} direction="TB" />
+      </UserPreferencesProvider>
+    );
+    expect(end()).toEqual({
+      x: (SUB_LEAF_WIDTH + SUB_ICON_SIZE) / 2,
+      y: SUB_ICON_SIZE / 2,
+    });
+    expect(nodeCard(key).firstElementChild).toBe(
+      screen.getByTestId('ve-model-icon')
+    );
+  });
+
+  /** A graph of one agent step `ask` with these keys in its `with`. */
+  function askGraph(values: Record<string, unknown>) {
+    const model = makeModel([
+      makeStep({
+        key: 'steps[0]',
+        explicitName: 'ask',
+        kind: 'action',
+        action: 'agent.run',
+        value: {
+          name: 'ask',
+          action: 'agent.run',
+          with: { provider: 'tooled', ...values },
+        },
+      }),
+    ]);
+    return buildCanvasGraph({
+      model,
+      names: makeNames(model),
+      issues: { byStep: {}, dag: [] },
+      clis: CLI_PROVIDERS,
+    });
+  }
+
+  const toolGraph = askGraph({
+    dags: [{ name: 'lookup' }],
+    mcp_servers: ['github'],
+    tools: { builtin: { read: true } },
+    skills: ['review'],
+  });
+
+  const opened = (focus: string) => ({
+    kind: 'openInspector',
+    step: 'steps[0]',
+    focus,
+  });
+
+  // Spec 090 UI contract: one label for each kind of tool.
+  it('lists the tools by kind and opens the form at a row', () => {
+    const { props } = renderCanvas({ graph: toolGraph });
+    const tools = screen.getByRole('group', { name: 'Tools of ask' });
+    expect(
+      within(tools)
+        .getAllByTestId('ve-slot-heading')
+        .map((heading) => heading.textContent)
+    ).toEqual(['DAG', 'MCP', 'Built-in']);
+    fireEvent.click(within(tools).getByRole('button', { name: 'github' }));
+    expect(props.onCommand).toHaveBeenLastCalledWith(
+      opened('with.mcp_servers[0]')
+    );
+    fireEvent.click(within(tools).getByRole('button', { name: 'read' }));
+    expect(props.onCommand).toHaveBeenLastCalledWith(
+      opened('with.tools.builtin.read')
+    );
+
+    const skills = screen.getByRole('group', { name: 'Skills of ask' });
+    expect(within(skills).queryByTestId('ve-slot-heading')).toBeNull();
+    fireEvent.click(within(skills).getByRole('button', { name: 'review' }));
+    expect(props.onCommand).toHaveBeenLastCalledWith(opened('with.skills[0]'));
+    expect(document.querySelector('[data-shape="add"]')).toBeNull();
+  });
+
+  it('shows the label of a single kind in the header', () => {
+    renderCanvas({ graph: askGraph({ dags: [{ name: 'lookup' }] }) });
+    const tools = screen.getByRole('group', { name: 'Tools of ask' });
+    expect(within(tools).queryByTestId('ve-slot-heading')).toBeNull();
+    expect(within(tools).getByText('DAG')).toBeInTheDocument();
+  });
+
+  it('opens the first entry it does not list from "+N more"', () => {
+    const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    const { props } = renderCanvas({ graph: askGraph({ skills: names }) });
+    const skills = screen.getByRole('group', { name: 'Skills of ask' });
+    expect(within(skills).getAllByTestId('ve-slot-row')).toHaveLength(5);
+    expect(within(skills).getByTestId('ve-slot-count')).toHaveTextContent('7');
+    fireEvent.click(within(skills).getByRole('button', { name: '+2 more' }));
+    expect(props.onCommand).toHaveBeenLastCalledWith(opened('with.skills[5]'));
+  });
+
+  // The run view opens the read-only form of the step at the row.
+  it('draws the same cards in a read-only view', () => {
+    const { props } = renderCanvas({ graph: toolGraph, readOnly: true });
+    const tools = screen.getByRole('group', { name: 'Tools of ask' });
+    fireEvent.click(within(tools).getByRole('button', { name: 'lookup' }));
+    expect(props.onCommand).toHaveBeenLastCalledWith(opened('with.dags[0]'));
+    expect(
+      screen.getByRole('group', { name: 'Skills of ask' })
+    ).toBeInTheDocument();
+  });
+
+  // A frozen view of a run is frozen too.
+  it.each([
+    ['edit', false],
+    ['run', true],
+  ])('keeps the cards of a frozen %s view and opens nothing', (_, readOnly) => {
+    const { props, unmount } = renderCanvas({
+      graph: toolGraph,
+      frozen: true,
+      readOnly,
+    });
+    const row = within(
+      screen.getByRole('group', { name: 'Tools of ask' })
+    ).getByRole('button', { name: 'lookup' });
+    expect(row).toBeDisabled();
+    fireEvent.click(row);
+    unmount();
+
+    window.localStorage.setItem(CANVAS_DETAILS_KEY, '0');
+    try {
+      renderCanvas({ ...props, graph: toolGraph });
+      const tile = screen.getByRole('button', { name: 'Tools of ask' });
+      expect(tile).toBeDisabled();
+      fireEvent.click(tile);
+    } finally {
+      window.localStorage.removeItem(CANVAS_DETAILS_KEY);
+    }
+    expect(props.onCommand).not.toHaveBeenCalled();
+  });
+
+  it('shows no raw value of an MCP entry that is not a connection', () => {
+    renderCanvas({
+      graph: askGraph({ mcp_servers: ['https://u:secret@h/mcp'] }),
+    });
+    const tools = screen.getByRole('group', { name: 'Tools of ask' });
+    expect(tools.outerHTML).not.toContain('secret');
+    expect(
+      within(tools).getByRole('button', { name: 'Edit this in YAML' })
+    ).toBeEnabled();
+  });
+
+  // A card that gets a line on a mounted canvas is laid out again: the
+  // Skills card keeps clear of the Tools card under it.
+  it('lays out a card again when it grows', () => {
+    const top = (key: string) =>
+      Number(
+        /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(
+          nodeWrapper(key).style.transform
+        )![2]
+      );
+    const skills = 'slot:steps[0]:skills';
+    const tools = 'slot:steps[0]:tools';
+    const graphWith = (names: string[]) =>
+      askGraph({ dags: [{ name: 'lookup' }], skills: names });
+    const { rerender, props } = renderCanvas({
+      graph: graphWith(['a']),
+      direction: 'TB',
+    });
+    const gap = top(tools) - top(skills);
+
+    rerender(
+      <UserPreferencesProvider>
+        <VisualCanvas {...props} graph={graphWith(['a', 'b'])} />
+      </UserPreferencesProvider>
+    );
+    expect(top(tools) - top(skills)).toBe(gap + SLOT_CARD_LINE);
+  });
+
+  // On a canvas of a run, node keys are step names.
+  it('keeps the gestures of a step named like a sub-node', () => {
+    const { props } = renderCanvas({
+      graph: {
+        nodes: [
+          {
+            key: 'slot:prepare',
+            label: 'slot:prepare',
+            kind: 'run',
+            lane: 'main',
+            issues: { errors: 0, warnings: 0 },
+          },
+        ],
+        edges: [],
+        editableEdges: true,
+      },
+    });
+    fireEvent.click(nodeCard('slot:prepare'));
+    expect(props.onSelect).toHaveBeenLastCalledWith('slot:prepare');
+    fireEvent.doubleClick(nodeCard('slot:prepare'));
+    expect(props.onCommand).toHaveBeenCalledWith({
+      kind: 'openInspector',
+      step: 'slot:prepare',
+    });
+    expect(fireEvent.contextMenu(nodeCard('slot:prepare'))).toBe(false);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
   });
 });

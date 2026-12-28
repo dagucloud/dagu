@@ -29,7 +29,10 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { TOKEN_KEY, useCanManageWebhooks } from '@/contexts/AuthContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
+import { NAMESPACE_PARAM } from '@/lib/namespace';
+import { useCanManageWebhooks } from '@/contexts/AuthContext';
+import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -109,22 +112,27 @@ export default function WebhooksPage() {
   }, [appBarContext]);
 
   const getAuthHeaders = useCallback(() => {
-    const token = localStorage.getItem(TOKEN_KEY);
     return {
-      Authorization: `Bearer ${token}`,
+      ...getSessionHeaders(),
       'Content-Type': 'application/json',
     };
   }, []);
 
-  const getRemoteNodeParam = useCallback(() => {
-    return appBarContext.selectedRemoteNode || 'local';
-  }, [appBarContext.selectedRemoteNode]);
+  // The webhooks of the namespace shown.
+  const namespace = useRequestNamespace();
+  const getRequestQuery = useCallback(() => {
+    const query = new URLSearchParams({
+      remoteNode: appBarContext.selectedRemoteNode || 'local',
+    });
+    if (namespace) query.set(NAMESPACE_PARAM, namespace);
+    return query.toString();
+  }, [appBarContext.selectedRemoteNode, namespace]);
 
   const fetchWebhooks = useCallback(async () => {
     try {
-      const remoteNode = getRemoteNodeParam();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/webhooks?remoteNode=${remoteNode}`,
+        `${config.apiURL}/webhooks?${requestQuery}`,
         { headers: getAuthHeaders() }
       );
 
@@ -139,7 +147,7 @@ export default function WebhooksPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [config.apiURL, getAuthHeaders, getRemoteNodeParam]);
+  }, [config.apiURL, getAuthHeaders, getRequestQuery]);
 
   useEffect(() => {
     fetchWebhooks();
@@ -153,9 +161,9 @@ export default function WebhooksPage() {
     if (!togglingWebhook) return;
     try {
       setError(null);
-      const remoteNode = getRemoteNodeParam();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(togglingWebhook.webhook.dagName)}/webhook/toggle?remoteNode=${remoteNode}`,
+        `${config.apiURL}/dags/${encodeURIComponent(togglingWebhook.webhook.dagName)}/webhook/toggle?${requestQuery}`,
         {
           method: 'POST',
           headers: getAuthHeaders(),
@@ -181,9 +189,9 @@ export default function WebhooksPage() {
 
     try {
       setError(null);
-      const remoteNode = getRemoteNodeParam();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(regeneratingWebhook.dagName)}/webhook/regenerate?remoteNode=${remoteNode}`,
+        `${config.apiURL}/dags/${encodeURIComponent(regeneratingWebhook.dagName)}/webhook/regenerate?${requestQuery}`,
         {
           method: 'POST',
           headers: getAuthHeaders(),
@@ -210,9 +218,9 @@ export default function WebhooksPage() {
     if (!deletingWebhook) return;
 
     try {
-      const remoteNode = getRemoteNodeParam();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(deletingWebhook.dagName)}/webhook?remoteNode=${remoteNode}`,
+        `${config.apiURL}/dags/${encodeURIComponent(deletingWebhook.dagName)}/webhook?${requestQuery}`,
         {
           method: 'DELETE',
           headers: getAuthHeaders(),

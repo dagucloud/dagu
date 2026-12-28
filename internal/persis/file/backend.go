@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file
@@ -14,9 +14,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 // Backend maps logical control-plane collections to the released file layout.
@@ -53,8 +53,14 @@ func SchedulerProcessDir(paths config.PathsConfig) string {
 	return SchedulerStateDir(paths)
 }
 
+// SharedQueueDir returns the file-backend directory for the queues defined
+// in config.yaml, which every namespace shares.
+func SharedQueueDir(paths config.PathsConfig) string {
+	return filepath.Join(paths.DataDir, "server", "queues")
+}
+
 // The record IDs each collection accepts where a server-wide collection and
-// a project collection share a directory, so neither reads the other's.
+// a namespace collection share a directory, so neither reads the other's.
 var (
 	incidentProviderIDPrefixes    = []string{"providers/"}
 	incidentIDPrefixes            = []string{"policies/", "states/"}
@@ -69,7 +75,7 @@ var (
 // filesystem; collections create directories lazily.
 func NewBackend(paths config.PathsConfig) *Backend {
 	specs := serverCollectionSpecs(paths)
-	maps.Copy(specs, projectCollectionSpecs(config.ProjectPaths{
+	maps.Copy(specs, namespaceCollectionSpecs(config.NamespacePaths{
 		SettingsDir:   paths.DataDir,
 		OtherStateDir: paths.DataDir,
 		DAGStateDir:   paths.DAGStateDir,
@@ -81,15 +87,15 @@ func NewBackend(paths config.PathsConfig) *Backend {
 }
 
 // newServerBackend creates a file backend for the collections that every
-// project shares.
+// namespace shares.
 func newServerBackend(paths config.PathsConfig) *Backend {
 	return &Backend{dataDir: paths.DataDir, specs: serverCollectionSpecs(paths)}
 }
 
-// newProjectBackend creates a file backend for the collections of the
-// project whose directories are p.
-func newProjectBackend(p config.ProjectPaths) *Backend {
-	return &Backend{dataDir: p.OtherStateDir, specs: projectCollectionSpecs(p)}
+// NewNamespaceBackend creates a file backend for the collections of the
+// namespace whose directories are p. It does not access the filesystem.
+func NewNamespaceBackend(p config.NamespacePaths) *Backend {
+	return &Backend{dataDir: p.OtherStateDir, specs: namespaceCollectionSpecs(p)}
 }
 
 func serverCollectionSpecs(paths config.PathsConfig) map[string]collectionSpec {
@@ -97,9 +103,9 @@ func serverCollectionSpecs(paths config.PathsConfig) map[string]collectionSpec {
 	return map[string]collectionSpec{
 		persis.CollectionAPIKeys:               {dir: paths.APIKeysDir, indented: true},
 		persis.CollectionActiveDistributedRuns: {dir: filepath.Join(distributedDir, "active-runs")},
-		persis.CollectionConnectionCatalogs:    {dir: filepath.Join(paths.DataDir, "connection-catalogs")},
-		persis.CollectionConnectionTokens:      {dir: filepath.Join(paths.DataDir, "connection-tokens")},
-		persis.CollectionConnections:           {dir: filepath.Join(paths.DataDir, "connections"), indented: true},
+		persis.CollectionConnectionCatalogs:    {dir: filepath.Join(paths.DataDir, connectionCatalogsDirName)},
+		persis.CollectionConnectionTokens:      {dir: filepath.Join(paths.DataDir, connectionTokensDirName)},
+		persis.CollectionConnections:           {dir: filepath.Join(paths.DataDir, connectionsDirName), indented: true},
 		persis.CollectionDAGRunLeases:          {dir: filepath.Join(distributedDir, "leases")},
 		persis.CollectionDispatchTasks: {
 			dir:        distributedDir,
@@ -116,10 +122,13 @@ func serverCollectionSpecs(paths config.PathsConfig) map[string]collectionSpec {
 			idPrefixes: notificationChannelIDPrefixes,
 			indented:   true,
 		},
-		persis.CollectionOAuthApps:        {dir: filepath.Join(paths.DataDir, "oauth-apps"), indented: true},
-		persis.CollectionPublicWebhooks:   {dir: filepath.Join(paths.DataDir, "public-webhooks"), indented: true},
+		persis.CollectionOAuthApps:      {dir: filepath.Join(paths.DataDir, "oauth-apps"), indented: true},
+		persis.CollectionPublicWebhooks: {dir: filepath.Join(paths.DataDir, "public-webhooks"), indented: true},
+		// The queues defined in config.yaml, which every namespace shares.
+		persis.CollectionQueue:            {dir: SharedQueueDir(paths)},
 		persis.CollectionRemoteNodes:      {dir: paths.RemoteNodesDir, indented: true},
 		persis.CollectionSchedulerProcess: {dir: SchedulerProcessDir(paths), idPrefixes: schedulerProcessIDPrefixes, indented: true},
+		persis.CollectionServiceAccounts:  {dir: filepath.Join(paths.DataDir, "service-accounts"), indented: true},
 		persis.CollectionUpgradeCheck:     {dir: filepath.Join(paths.DataDir, "upgrade"), indented: true},
 		persis.CollectionUsers:            {dir: paths.UsersDir, indented: true},
 		persis.CollectionWorkerHeartbeats: {dir: filepath.Join(distributedDir, "workers")},
@@ -132,9 +141,9 @@ func serverCollectionSpecs(paths config.PathsConfig) map[string]collectionSpec {
 	}
 }
 
-// projectCollectionSpecs places a project's settings in p.SettingsDir and
+// namespaceCollectionSpecs places a namespace's settings in p.SettingsDir and
 // its other collections in p.OtherStateDir, unless p names their directory.
-func projectCollectionSpecs(p config.ProjectPaths) map[string]collectionSpec {
+func namespaceCollectionSpecs(p config.NamespacePaths) map[string]collectionSpec {
 	settings := func(name string) string { return filepath.Join(p.SettingsDir, name) }
 	other := func(name string) string { return filepath.Join(p.OtherStateDir, name) }
 	return map[string]collectionSpec{
@@ -142,6 +151,7 @@ func projectCollectionSpecs(p config.ProjectPaths) map[string]collectionSpec {
 		persis.CollectionDAGPins:              {dir: other("dag-pins"), indented: true},
 		persis.CollectionDAGSettings:          {dir: other("dag-settings"), indented: true},
 		persis.CollectionDAGState:             {dir: p.DAGStateDir},
+		persis.CollectionGitSync:              {dir: settings("git-sync"), indented: true},
 		persis.CollectionHostKeys:             {dir: settings("host-keys"), indented: true},
 		persis.CollectionIncidents:            {dir: settings(incidentsDirName), idPrefixes: incidentIDPrefixes, indented: true},
 		persis.CollectionInventories:          {dir: settings("inventories"), indented: true},

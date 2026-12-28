@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -13,13 +13,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/service/healthcheck"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 	"google.golang.org/grpc/health/grpc_health_v1"
@@ -79,6 +79,17 @@ func NewService(
 // DisableHealthServer disables the dedicated HTTP health check server.
 func (srv *Service) DisableHealthServer() {
 	srv.disableHealthServer = true
+}
+
+// Addr returns the address the coordinator listens on.
+func (srv *Service) Addr() string {
+	return srv.hostPort
+}
+
+// AdvertisedAddr returns the address the coordinator registers for clients.
+func (srv *Service) AdvertisedAddr() string {
+	_, port, _ := net.SplitHostPort(srv.hostPort)
+	return net.JoinHostPort(srv.configuredHost, port)
 }
 
 // ServeBuiltinTLS makes the registry entry report built-in TLS with ca.
@@ -219,12 +230,6 @@ func (srv *Service) Stop(ctx context.Context) error {
 	srv.grpcHealthServer.SetServingStatus(coordinatorv1.CoordinatorService_ServiceDesc.ServiceName, grpc_health_v1.HealthCheckResponse_NOT_SERVING)
 	srv.grpcHealthServer.SetServingStatus("", grpc_health_v1.HealthCheckResponse_NOT_SERVING)
 
-	// Unregister from service registry if monitor is available
-	if srv.registry != nil {
-		srv.registry.Unregister(ctx)
-		logger.Info(ctx, "Unregistered from service registry", tag.ServiceID(srv.instanceID))
-	}
-
 	t := time.AfterFunc(2*time.Second, func() {
 		logger.Info(ctx, "ShutdownHandler: Drain time expired, stopping all traffic")
 		srv.server.Stop()
@@ -232,6 +237,13 @@ func (srv *Service) Stop(ctx context.Context) error {
 
 	srv.server.GracefulStop()
 	t.Stop()
+
+	// Listed until it accepts no call, so a namespace delete waits for a
+	// coordinator that may still take work for the namespace.
+	if srv.registry != nil {
+		srv.registry.Unregister(ctx)
+		logger.Info(ctx, "Unregistered from service registry", tag.ServiceID(srv.instanceID))
+	}
 
 	// Cancel the internal context to signal zombie detector to stop
 	srv.mu.Lock()

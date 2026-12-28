@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package masking
@@ -249,7 +249,7 @@ func TestMaskingWriter_MultilineSecret(t *testing.T) {
 func TestMaskingWriter_SplitSecret(t *testing.T) {
 	t.Parallel()
 
-	masker := NewValueMasker([]string{"s3cr3t", pemKey})
+	masker := NewValueMasker([]string{"s3cr3t\n", pemKey})
 	input := "a s3cr3t b " + pemKey + " c\n"
 	for _, chunks := range splits(input) {
 		assert.Equal(t, "a ******* b ******* c\n", maskChunks(t, false, masker, chunks...), "chunks %q", chunks)

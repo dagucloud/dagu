@@ -1,18 +1,18 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import React from 'react';
 import { components } from '@/api/v1/schema';
+import { namespaceOf } from '@/lib/namespace';
 
 export type QueueSelectionItem = Pick<
   components['schemas']['DAGRunSummary'],
-  'name' | 'dagRunId'
+  'name' | 'dagRunId' | 'namespace'
 >;
 
-export const getQueueSelectionKey = ({
-  name,
-  dagRunId,
-}: QueueSelectionItem): string => `${name}\u0000${dagRunId}`;
+/** Tells runs apart: runs of two namespaces can share a name and a run ID. */
+export const getQueueSelectionKey = (item: QueueSelectionItem): string =>
+  `${namespaceOf(item) ?? ''}\u0000${item.name}\u0000${item.dagRunId}`;
 
 const areSetsEqual = (a: Set<string>, b: Set<string>): boolean => {
   if (a.size !== b.size) {
@@ -93,6 +93,7 @@ export function useQueueSelection(
         .map((dagRun) => ({
           name: dagRun.name,
           dagRunId: dagRun.dagRunId,
+          namespace: namespaceOf(dagRun),
         })),
     [dagRuns, selectedKeys]
   );

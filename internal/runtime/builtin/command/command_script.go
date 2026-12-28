@@ -1,19 +1,18 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package command
 
 import (
-	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
 )
 
 // setupScript creates a temporary executable script file containing the provided script.
@@ -21,7 +20,49 @@ func setupScript(workDir, script, command string, shell []string) (string, error
 	return setupScriptForExecution(workDir, script, command, shell, false)
 }
 
+// scriptDirPattern names the folder of the script of a sandboxed step.
+const scriptDirPattern = "dagu_script-*"
+
+// setupScript writes the script of cfg to a new file. A sandbox shares
+// folders, so the file of a sandboxed step is alone in a folder of its own,
+// which the sandbox can see without the rest of the temporary directory.
+func (cfg *commandConfig) setupScript() (string, error) {
+	if !cfg.Sandboxed {
+		return setupScriptForExecution(cfg.Dir, cfg.Script, cfg.Command, cfg.Shell, cfg.UserSpecifiedShell)
+	}
+	dir, err := os.MkdirTemp("", scriptDirPattern)
+	if err != nil {
+		return "", fmt.Errorf("failed to create script folder: %w", err)
+	}
+	file, err := writeScript(cfg.Script, cfg.Command, cfg.Shell, cfg.UserSpecifiedShell, func(pattern string) (*os.File, error) {
+		return os.CreateTemp(dir, pattern)
+	})
+	if err != nil {
+		_ = fileutil.RemoveAll(dir)
+		return "", err
+	}
+	return file, nil
+}
+
+// removeScript removes the script file that setupScript wrote. The folder
+// of a sandboxed step was shared, so a program of the sandbox may have put
+// symbolic links in it.
+func (cfg *commandConfig) removeScript(file string) error {
+	if cfg.Sandboxed {
+		return sandbox.RemoveAll(filepath.Dir(file))
+	}
+	return fileutil.Remove(file)
+}
+
 func setupScriptForExecution(workDir, script, command string, shell []string, userSpecifiedShell bool) (string, error) {
+	return writeScript(script, command, shell, userSpecifiedShell, func(pattern string) (*os.File, error) {
+		return createScriptTemp(workDir, pattern)
+	})
+}
+
+// writeScript writes script to the file that create makes with a name of
+// the pattern it gets, and returns the path of the file.
+func writeScript(script, command string, shell []string, userSpecifiedShell bool, create func(pattern string) (*os.File, error)) (string, error) {
 	// Determine file extension based on the actual execution path. Scripts that
 	// are passed to an explicit command or directly to a shebang interpreter should
 	// preserve their original first line so the intended interpreter can handle them.
@@ -32,7 +73,7 @@ func setupScriptForExecution(workDir, script, command string, shell []string, us
 	ext := cmdutil.GetScriptExtension(shellCmd)
 	pattern := "dagu_script-*" + ext
 
-	file, err := createScriptTemp(workDir, pattern)
+	file, err := create(pattern)
 	if err != nil {
 		return "", fmt.Errorf("failed to create script file: %w", err)
 	}
@@ -56,8 +97,9 @@ func setupScriptForExecution(workDir, script, command string, shell []string, us
 		return "", fmt.Errorf("failed to sync script file: %w", err)
 	}
 
-	// Add execute permissions to the script file
-	if err = os.Chmod(file.Name(), 0750); err != nil { // nolint: gosec
+	// Add execute permissions to the script file, for its owner alone: the
+	// script can hold the values of secrets.
+	if err = os.Chmod(file.Name(), 0o700); err != nil { // nolint: gosec
 		cleanup()
 		return "", fmt.Errorf("failed to set execute permissions on script file: %w", err)
 	}
@@ -152,19 +194,6 @@ func preprocessScript(script, ext string) string {
 	default:
 		return script
 	}
-}
-
-// createDirectCommand returns an *exec.Cmd that invokes cmd with the provided args.
-// If scriptFile is non-empty it is appended to the argument list. The returned command
-// is bound to ctx.
-func createDirectCommand(ctx context.Context, cmd string, args []string, scriptFile string) *exec.Cmd {
-	clonedArgs := cloneArgs(args)
-	if scriptFile != "" {
-		clonedArgs = append(clonedArgs, scriptFile)
-	}
-	command := exec.CommandContext(ctx, cmdutil.ResolveExecutable(cmd), clonedArgs...) // nolint: gosec
-	cmdutil.SetupCommand(command)
-	return command
 }
 
 // validateCommandStep checks that a Step has a valid command configuration.

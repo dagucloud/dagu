@@ -1,0 +1,409 @@
+/*
+Copyright The Dagu Authors
+SPDX-License-Identifier: GPL-3.0-or-later
+
+Colors follow the web UI's theme tokens (ui/src/styles/global.css).
+*/
+:root {
+  color-scheme: light dark;
+  --background: #f9f9fa;
+  --foreground: #111114;
+  --card: #fff;
+  --muted: #60606b;
+  --border: #e2e2e6;
+  --control: #ceced5;
+  --hover: #f1f1f4;
+  --primary: #5d4fe0;
+  --ring: #5d4fe0;
+  --success: #14753a;
+  --error: #bb3029;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0e0e11;
+    --foreground: #ededf0;
+    --card: #17171b;
+    --muted: #a6a6b1;
+    --border: #2a2a30;
+    --control: #414149;
+    --hover: #24242a;
+    --primary: #6a5ce8;
+    --ring: #a69bff;
+    --success: #43cf75;
+    --error: #ff7872;
+  }
+}
+
+[hidden] {
+  display: none !important;
+}
+
+:empty:is(.hint, #status), #status:not(:empty) ~ .shortcut {
+  display: none;
+}
+
+body {
+  margin: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+  color: var(--foreground);
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  cursor: default;
+  overflow-wrap: anywhere;
+}
+
+main {
+  flex: 1;
+  padding: 18px 22px;
+  overflow: auto;
+}
+
+fieldset {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+h1, h2, h3, p, dl, dd {
+  margin: 0;
+}
+
+h1 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+
+h1::before, .copy::before {
+  content: '';
+  display: block;
+  width: 26px;
+  height: 26px;
+  background: currentColor;
+  -webkit-mask: url(mark.svg) center / contain no-repeat;
+  mask: url(mark.svg) center / contain no-repeat;
+}
+
+header p {
+  margin-top: 10px;
+}
+
+section {
+  margin-top: 16px;
+}
+
+h2 {
+  margin: 0 0 6px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+h3, label {
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.group {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}
+
+.group > * {
+  padding: 10px 14px;
+}
+
+.group > :not([hidden]) ~ :not([hidden]) {
+  border-top: 1px solid var(--border);
+}
+
+.row, .actions, .value, .check, footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.row {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.row > :first-child {
+  min-width: 0;
+}
+
+.actions, button, input, select {
+  flex-shrink: 0;
+}
+
+.hint, dt, #availability, .shortcut {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.hint:not(:first-child) {
+  margin-top: 4px;
+}
+
+.muted-name {
+  overflow-wrap: anywhere;
+}
+
+code, kbd, input[type="number"], .check {
+  font: 12px/1.45 ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+}
+
+dl {
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 5px 14px;
+}
+
+.value {
+  min-height: 22px;
+  gap: 4px;
+}
+
+.value code {
+  user-select: text;
+}
+
+#availability::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: var(--muted);
+}
+
+#availability.online::before {
+  background: var(--success);
+}
+
+#worker-details, #credentials, #profile-folders {
+  margin-top: 10px;
+}
+
+#keep {
+  margin-top: 8px;
+}
+
+.check {
+  padding: 3px 0;
+}
+
+button, input, select, kbd {
+  box-sizing: border-box;
+  margin: 0;
+  border: 1px solid var(--control);
+  border-radius: 6px;
+  padding: 0 9px;
+  min-height: 29px;
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+  accent-color: var(--primary);
+}
+
+button {
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+button:enabled:hover, select:enabled:hover {
+  background: var(--hover);
+}
+
+button:enabled:active {
+  filter: brightness(0.89);
+}
+
+button.primary:not([disabled]) {
+  background: var(--primary);
+  border-color: transparent;
+  color: white;
+}
+
+button.primary:enabled:hover {
+  filter: brightness(0.94);
+}
+
+button.danger, #status[data-state="error"], #port-hint.invalid {
+  color: var(--error);
+}
+
+button[disabled], fieldset:disabled:not([aria-busy]) {
+  opacity: 0.55;
+}
+
+/* Keep WebKit's disabled styles from flashing during a save. */
+fieldset[aria-busy] :is(button, input, select):not([disabled]) {
+  opacity: 1;
+  -webkit-text-fill-color: currentColor;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+#port {
+  width: 94px;
+  background: var(--background);
+}
+
+#port-hint {
+  text-align: right;
+}
+
+input[type="checkbox"] {
+  min-height: 0;
+  width: 16px;
+  height: 16px;
+}
+
+label.row:has(input[disabled]) {
+  opacity: 0.55;
+}
+
+input.switch {
+  appearance: none;
+  border: 0;
+  width: 32px;
+  height: 19px;
+  padding: 2px;
+  border-radius: 12px;
+  background: var(--muted);
+}
+
+input.switch::before {
+  content: '';
+  display: block;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: white;
+}
+
+input.switch:checked {
+  background: var(--primary);
+}
+
+input.switch:checked::before {
+  margin-left: auto;
+}
+
+.copy, .reveal {
+  border: 0;
+  min-height: 22px;
+  padding: 4px;
+  color: var(--muted);
+}
+
+.copy::before {
+  width: 14px;
+  height: 14px;
+  -webkit-mask-image: url(copy.svg);
+  mask-image: url(copy.svg);
+}
+
+.reveal::before {
+  content: '';
+  display: block;
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  -webkit-mask: url(folder.svg) center / contain no-repeat;
+  mask: url(folder.svg) center / contain no-repeat;
+}
+
+.copy:hover, .reveal:hover {
+  color: var(--ring);
+}
+
+footer {
+  background: var(--card);
+  min-height: 18px;
+  padding: 12px 22px;
+  border-top: 1px solid var(--border);
+}
+
+#status {
+  font-size: 12px;
+  white-space: pre-line;
+  max-height: 24vh;
+  overflow: auto;
+  flex: 1;
+}
+
+#status[data-state="success"] {
+  color: var(--success);
+}
+
+#status[data-state="pending"] {
+  color: var(--ring);
+}
+
+#done {
+  min-width: 76px;
+  margin-left: auto;
+}
+
+kbd {
+  margin-left: 4px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--background);
+}
+
+#bindings button {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  outline-offset: -2px;
+}
+
+#bindings button + button {
+  border-top: 1px solid var(--border);
+}
+
+#bindings button:hover, #bindings button[aria-pressed="true"] {
+  background: var(--hover);
+}
+
+#bindings button[aria-pressed="true"] kbd {
+  color: var(--ring);
+  border-color: currentColor;
+}
+
+.row kbd {
+  min-width: 52px;
+  min-height: 0;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+}
+
+@media (max-width: 500px) {
+  .row, .actions {
+    flex-wrap: wrap;
+  }
+
+  .actions {
+    flex-shrink: 1;
+  }
+}

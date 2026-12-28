@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -6,47 +6,16 @@ package frontend
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"testing"
 	"text/template"
 	"time"
 
-	apiv1 "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	workspacepkg "github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/license"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-type stubWorkspaceStore struct {
-	items []*workspacepkg.Workspace
-}
-
-func (s stubWorkspaceStore) Create(context.Context, *workspacepkg.Workspace) error {
-	return nil
-}
-
-func (s stubWorkspaceStore) GetByID(context.Context, string) (*workspacepkg.Workspace, error) {
-	return nil, nil
-}
-
-func (s stubWorkspaceStore) GetByName(context.Context, string) (*workspacepkg.Workspace, error) {
-	return nil, nil
-}
-
-func (s stubWorkspaceStore) List(context.Context) ([]*workspacepkg.Workspace, error) {
-	return s.items, nil
-}
-
-func (s stubWorkspaceStore) Update(context.Context, *workspacepkg.Workspace) error {
-	return nil
-}
-
-func (s stubWorkspaceStore) Delete(context.Context, string) error {
-	return nil
-}
 
 const testBundleHash = "0123456789abcdef"
 
@@ -83,40 +52,17 @@ func TestCurrentAssetVersionUsesReleaseVersionAndBundleHashWhenSet(t *testing.T)
 	assert.Equal(t, formatAssetVersion("1.2.3", hashBundle(data)), currentAssetVersion())
 }
 
-func TestDefaultFunctionsExposeInitialWorkspacesJSON(t *testing.T) {
+// A page reports whether git sync is on as it is when the page renders,
+// so a save of its settings shows without a restart.
+func TestDefaultFunctionsExposeCurrentGitSync(t *testing.T) {
 	t.Parallel()
-
-	createdAt := time.Date(2026, time.March, 1, 10, 0, 0, 0, time.UTC)
-	updatedAt := time.Date(2026, time.March, 2, 10, 0, 0, 0, time.UTC)
-	funcs := defaultFunctions(&funcsConfig{
-		WorkspaceStore: stubWorkspaceStore{
-			items: []*workspacepkg.Workspace{
-				{
-					ID:          "ws-1",
-					Name:        "ops",
-					Description: "Operations",
-					CreatedAt:   createdAt,
-					UpdatedAt:   updatedAt,
-				},
-			},
-		},
-	})
-
-	initialWorkspacesJSON, ok := funcs["initialWorkspacesJSON"].(func() string)
+	on := false
+	funcs := defaultFunctions(&funcsConfig{GitSyncEnabled: func() bool { return on }})
+	enabled, ok := funcs["gitSyncEnabled"].(func() string)
 	require.True(t, ok)
-
-	var workspaces []apiv1.WorkspaceResponse
-	err := json.Unmarshal([]byte(initialWorkspacesJSON()), &workspaces)
-	require.NoError(t, err)
-	require.Len(t, workspaces, 1)
-	assert.Equal(t, "ws-1", workspaces[0].Id)
-	assert.Equal(t, "ops", workspaces[0].Name)
-	require.NotNil(t, workspaces[0].Description)
-	assert.Equal(t, "Operations", *workspaces[0].Description)
-	require.NotNil(t, workspaces[0].CreatedAt)
-	assert.True(t, workspaces[0].CreatedAt.Equal(createdAt))
-	require.NotNil(t, workspaces[0].UpdatedAt)
-	assert.True(t, workspaces[0].UpdatedAt.Equal(updatedAt))
+	assert.Equal(t, "false", enabled())
+	on = true
+	assert.Equal(t, "true", enabled())
 }
 
 func TestDefaultFunctionsExposeLicensedTrustedProxyLogin(t *testing.T) {
@@ -253,6 +199,34 @@ func TestDefaultFunctionsExposeLicenseGraceEndsAt(t *testing.T) {
 
 		assert.Equal(t, "2026-03-29T12:00:00Z", graceEndsAtFn())
 	})
+}
+
+// A license date built from a JWT claim is in the server's local zone, so the
+// rendered value must name the same instant whatever that zone is.
+func TestDefaultFunctionsKeepLicenseDateInstants(t *testing.T) {
+	t.Parallel()
+
+	expiry := time.Date(2026, time.March, 15, 20, 0, 0, 0, time.UTC)
+	graceDays := 30
+	var checker license.State
+	checker.Update(&license.LicenseClaims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			ExpiresAt: jwt.NewNumericDate(expiry.In(time.FixedZone("UTC+9", 9*60*60))),
+		},
+		GraceDays: &graceDays,
+	}, "tok")
+	funcs := defaultFunctions(&funcsConfig{LicenseChecker: &checker})
+
+	for name, want := range map[string]time.Time{
+		"licenseExpiry":      expiry,
+		"licenseGraceEndsAt": expiry.AddDate(0, 0, graceDays),
+	} {
+		fn, ok := funcs[name].(func() string)
+		require.True(t, ok)
+		got, err := time.Parse(time.RFC3339, fn())
+		require.NoError(t, err)
+		assert.True(t, want.Equal(got), "%s: want %s, got %s", name, want, got)
+	}
 }
 
 func TestDefaultFunctionsExposeConfiguredLicenseFailure(t *testing.T) {

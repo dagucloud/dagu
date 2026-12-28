@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec031_human_task_test
@@ -6,7 +6,7 @@ package spec031_human_task_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 func TestHumanTaskShapeValidation(t *testing.T) {
@@ -42,7 +42,7 @@ func TestHumanTaskShapeValidation(t *testing.T) {
 		{file: "invalid_artifacts_path.yaml", parts: []string{"with.artifacts", "parent directory"}},
 		{file: "invalid_artifacts_reference_path.yaml", parts: []string{"with.artifacts", "parent directory"}},
 		{file: "invalid_form_null.yaml", parts: []string{"with.form", "object"}},
-		{file: "invalid_form_root.yaml", parts: []string{"form", "type"}},
+		{file: "invalid_form_root.yaml", parts: []string{"form", "unexpected"}},
 		{file: "invalid_form_property.yaml", parts: []string{"1invalid", "property"}},
 		{file: "invalid_form_required.yaml", parts: []string{"required", "region"}},
 		{file: "invalid_form_additional_properties.yaml", parts: []string{"additionalProperties", "boolean"}},

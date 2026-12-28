@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -24,8 +24,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/test/nettest"
 )
 
 // The authorization code and state that the fake provider redirects with.
@@ -37,7 +39,8 @@ const (
 
 // fakeConnectionAPI serves the connections REST API from canned replies
 // and records each request it gets. A reply that is an int is that error
-// status, and a rawReply is sent as it is.
+// status, a rawReply is sent as it is, and an http.HandlerFunc answers the
+// request itself.
 type fakeConnectionAPI struct {
 	mu       sync.Mutex
 	requests []string
@@ -78,6 +81,8 @@ func (f *fakeConnectionAPI) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"code": "error", "message": http.StatusText(reply)})
 	case rawReply:
 		_, _ = w.Write(reply)
+	case http.HandlerFunc:
+		reply(w, r)
 	default:
 		_ = json.NewEncoder(w).Encode(reply)
 	}
@@ -122,25 +127,25 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// testConnectionCLI returns a CLI in workspace ops whose person types
+// testConnectionCLI returns a CLI in namespace ops whose person types
 // input, and the output it prints.
 func testConnectionCLI(client *remoteClient, input io.Reader, browser func(string) error) (*connectionCLI, *syncBuffer) {
 	out := &syncBuffer{}
 	t := &connectionTerm{in: bufio.NewReader(input), out: out, openBrowser: browser}
 	t.readSecret = t.readAnswer
-	return &connectionCLI{client: client, workspace: "ops", term: t, sessionLifetime: sessionLifetime}, out
+	return &connectionCLI{client: client, owner: connectionOwner{namespace: "ops"}, term: t, sessionLifetime: sessionLifetime}, out
 }
 
 func testApp(clientType api.OAuthClientType) api.OAuthApp {
 	return api.OAuthApp{
 		Id: "app-1", Name: "google-agent", Provider: api.ConnectionProviderNameGoogle,
-		ClientId: "123-abc.apps.googleusercontent.com", ClientType: clientType, Agent: true, Status: api.OAuthAppStatusOk,
+		ClientId: new("123-abc.apps.googleusercontent.com"), ClientType: &clientType, Agent: true, Status: api.OAuthAppStatusOk,
 	}
 }
 
 func testConnection(status api.ConnectionStatus, account string) api.Connection {
 	return api.Connection{
-		Name: "work", Workspace: "ops", Provider: api.ConnectionProviderNameGoogle, App: "app-1",
+		Name: "work", Namespace: "ops", Provider: api.ConnectionProviderNameGoogle, App: "app-1",
 		Services: []api.ConnectionService{{Name: "gmail", Access: api.ConnectionAccessRead}},
 		Status:   status, Account: &account,
 	}
@@ -212,8 +217,8 @@ func TestConnectionAddPaste(t *testing.T) {
 	var confirm api.ConfirmConnectionAuthorizationRequest
 	fake.body(t, "POST /connections/work/authorization/confirm", &confirm)
 	assert.Equal(t, "s1", confirm.Session)
-	assert.Contains(t, fake.sent(), "POST /connections?workspace=ops")
-	assert.NotContains(t, fake.sent(), "DELETE /connections/work/authorization?session=s1&workspace=ops")
+	assert.Contains(t, fake.sent(), "POST /connections?namespace=ops&project=ops")
+	assert.NotContains(t, fake.sent(), "DELETE /connections/work/authorization?namespace=ops&project=ops&session=s1")
 
 	printed := out.String()
 	assert.Contains(t, printed, "Register this redirect URI in the client: http://127.0.0.1:1/oauth/callback")
@@ -223,13 +228,13 @@ func TestConnectionAddPaste(t *testing.T) {
 	assert.Contains(t, printed, "Signed in as ops@example.com. Is this the right account? [Y/n]")
 	assert.Contains(t, printed, "Warning: work-google in ops already holds ops@example.com on this client.")
 	assert.Contains(t, printed, "gmail  read  ok  (2 MCP tools)")
-	assert.Contains(t, printed, "Connection work is ready. Try: dagu connection tools work --workspace ops")
+	assert.Contains(t, printed, "Connection work is ready. Try: dagu connection tools work --namespace ops")
 	assert.NotContains(t, printed, fakeCode)
 	assert.NotContains(t, printed, fakeState)
 }
 
 // Declining the account cancels the session, and the new connection stays
-// pending, with commands for the same workspace.
+// pending, with commands for the same namespace.
 func TestConnectionAddDeclined(t *testing.T) {
 	t.Parallel()
 	fake, client := newFakeConnectionAPI(t, pasteReplies())
@@ -238,9 +243,9 @@ func TestConnectionAddDeclined(t *testing.T) {
 	err := c.addGoogle(context.Background(), googleAddRequest{name: "work", services: testServices, appRef: "app-1", noBrowser: true})
 
 	require.ErrorContains(t, err, "ops@example.com was not confirmed")
-	assert.ErrorContains(t, err, "Connection work stays pending. Sign in again with 'dagu connection reconnect work --workspace ops'")
-	assert.Contains(t, fake.sent(), "DELETE /connections/work/authorization?session=s1&workspace=ops")
-	assert.NotContains(t, fake.sent(), "POST /connections/work/authorization/confirm?workspace=ops")
+	assert.ErrorContains(t, err, "Connection work stays pending. Sign in again with 'dagu connection reconnect work --namespace ops'")
+	assert.Contains(t, fake.sent(), "DELETE /connections/work/authorization?namespace=ops&project=ops&session=s1")
+	assert.NotContains(t, fake.sent(), "POST /connections/work/authorization/confirm?namespace=ops&project=ops")
 }
 
 // An interrupt while the account question waits cancels the session, so
@@ -272,8 +277,8 @@ func TestConnectionInterruptCancels(t *testing.T) {
 	require.True(t, <-asked, out.String())
 	require.ErrorIs(t, err, context.Canceled)
 	assert.ErrorContains(t, err, "Connection work stays pending")
-	assert.Contains(t, fake.sent(), "DELETE /connections/work/authorization?session=s1&workspace=ops")
-	assert.NotContains(t, fake.sent(), "POST /connections/work/authorization/confirm?workspace=ops")
+	assert.Contains(t, fake.sent(), "DELETE /connections/work/authorization?namespace=ops&project=ops&session=s1")
+	assert.NotContains(t, fake.sent(), "POST /connections/work/authorization/confirm?namespace=ops&project=ops")
 }
 
 // A reconnect on this host listens on 127.0.0.1 for the browser's redirect
@@ -329,12 +334,12 @@ func TestConnectionReconnectLoopback(t *testing.T) {
 	var complete api.CompleteConnectionAuthorizationRequest
 	fake.body(t, "POST /connections/work/authorization/complete", &complete)
 	assert.Contains(t, *complete.RedirectUrl, "code="+url.QueryEscape(fakeCode))
-	assert.Contains(t, fake.sent(), "POST /connections/work/test?workspace=ops")
+	assert.Contains(t, fake.sent(), "POST /connections/work/test?namespace=ops&project=ops")
 	assert.Contains(t, <-pages, "Signed in")
 
 	printed := out.String()
 	assert.Contains(t, printed, "Opening the sign-in page in your browser")
-	assert.Contains(t, printed, "dagu connection reconnect work --workspace ops --no-browser")
+	assert.Contains(t, printed, "dagu connection reconnect work --namespace ops --no-browser")
 	assert.Contains(t, printed, "Signed in as ops@example.com, the expected account.")
 	assert.NotContains(t, printed, "Is this the right account?")
 	assert.NotContains(t, printed, "Warning")
@@ -405,7 +410,7 @@ func TestConnectionUnsettledOutcome(t *testing.T) {
 		{name: "Ended", cancel: http.StatusConflict, want: "The sign-in may have completed", notWant: "stays pending"},
 		{
 			name: "Unreachable", cancel: http.StatusBadGateway,
-			want:    "To drop them, run 'dagu connection reconnect work --workspace ops', which replaces the session, or 'dagu connection remove work --workspace ops'",
+			want:    "To drop them, run 'dagu connection reconnect work --namespace ops', which replaces the session, or 'dagu connection remove work --namespace ops'",
 			notWant: "stays pending",
 		},
 	}
@@ -426,7 +431,7 @@ func TestConnectionUnsettledOutcome(t *testing.T) {
 				assert.NotContains(t, err.Error(), tt.notWant)
 			}
 			assert.Equal(t, 1, strings.Count(out.String(), "Could not reach the server"), out.String())
-			assert.Contains(t, fake.sent(), "DELETE /connections/work/authorization?session=s1&workspace=ops")
+			assert.Contains(t, fake.sent(), "DELETE /connections/work/authorization?namespace=ops&project=ops&session=s1")
 		})
 	}
 }
@@ -547,33 +552,28 @@ func TestConnectionRemoveNeedsYes(t *testing.T) {
 	c, out := testConnectionCLI(client, strings.NewReader(""), nil)
 
 	require.ErrorContains(t, c.remove(context.Background(), "work", false), "pass --yes")
-	assert.NotContains(t, fake.sent(), "DELETE /connections/work?workspace=ops")
+	assert.NotContains(t, fake.sent(), "DELETE /connections/work?namespace=ops&project=ops")
 	assert.Contains(t, out.String(), "Connections on other servers that use any OAuth client in the same Google Cloud project may lose access.")
 
 	require.NoError(t, c.remove(context.Background(), "work", true))
-	assert.Contains(t, fake.sent(), "DELETE /connections/work?workspace=ops")
+	assert.Contains(t, fake.sent(), "DELETE /connections/work?namespace=ops&project=ops")
 }
 
-// The command group stays out of the root help while connections are
-// experimental, and its own help still answers.
-func TestConnectionHidden(t *testing.T) {
+// remove says that a model connection's key is deleted here and stays
+// valid at the provider, with no refresh token warning.
+func TestConnectionRemoveModel(t *testing.T) {
 	t.Parallel()
-	help := func(args ...string) string {
-		t.Helper()
-		root := &cobra.Command{Use: "dagu"}
-		root.AddCommand(Connection(), &cobra.Command{Use: "status", Short: "Show status", Run: func(*cobra.Command, []string) {}})
-		var out bytes.Buffer
-		root.SetOut(&out)
-		root.SetErr(&out)
-		root.SetArgs(args)
-		require.NoError(t, root.Execute())
-		return out.String()
-	}
+	fake, client := newFakeConnectionAPI(t, map[string]any{
+		"GET /connections/anthropic-main":    testModelConnection(),
+		"DELETE /connections/anthropic-main": nil,
+	})
+	c, out := testConnectionCLI(client, strings.NewReader(""), nil)
 
-	rootHelp := help("--help")
-	assert.Contains(t, rootHelp, "status")
-	assert.NotContains(t, rootHelp, "connection")
-	assert.Contains(t, help("connection", "--help"), "Work with connections")
+	require.NoError(t, c.remove(context.Background(), "anthropic-main", true))
+
+	assert.Contains(t, fake.sent(), "DELETE /connections/anthropic-main?namespace=ops&project=ops")
+	assert.Contains(t, out.String(), "Removing anthropic-main deletes its key from this server. The key stays valid at the provider.\n")
+	assert.NotContains(t, out.String(), "refresh token")
 }
 
 // A server with connections off, or one that predates them, answers every
@@ -621,14 +621,19 @@ func TestLocalServerClient(t *testing.T) {
 	cfg.Server.Auth.Mode = config.AuthModeBasic
 	cfg.Server.Auth.Basic = config.AuthBasic{Username: "admin", Password: "pw"}
 
-	client, base, err := localServerClient(context.Background(), cfg)
+	client, _, err := localServerClient(context.Background(), cfg)
 	require.NoError(t, err)
 	_, err = client.oauthApps(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, "/dagu/api/v1/oauth-apps", gotPath)
 	assert.Equal(t, "admin", gotUser)
 
-	server.Close()
+	cfg.Server.Host, port, err = net.SplitHostPort(nettest.RefusedAddr)
+	require.NoError(t, err)
+	cfg.Server.Port, err = strconv.Atoi(port)
+	require.NoError(t, err)
+	client, base, err := localServerClient(context.Background(), cfg)
+	require.NoError(t, err)
 	c := &connectionCLI{client: client, localServer: base}
 	_, err = client.oauthApps(context.Background())
 	assert.ErrorContains(t, c.explain(err), "No Dagu server answers at http://"+cfg.Server.Host+":"+port+"/dagu/api/v1")
@@ -647,4 +652,35 @@ func TestLocalServerClientEveryAddress(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "http://localhost:8080/api/v1", base, host)
 	}
+}
+
+// A command in the local context acts on the connections of the namespace
+// it addresses and names that namespace.
+func TestConnectionCLIInNamespace(t *testing.T) {
+	t.Parallel()
+	conn := testModelConnection()
+	fake, client := newFakeConnectionAPI(t, map[string]any{
+		"GET /api/v1/connections":                api.ConnectionListResponse{Connections: []api.Connection{}},
+		"GET /api/v1/connections/anthropic-main": conn,
+	})
+	served, err := url.Parse(client.baseURL)
+	require.NoError(t, err)
+	cfg := &config.Config{}
+	cfg.Server.Host = served.Hostname()
+	cfg.Server.Port, err = strconv.Atoi(served.Port())
+	require.NoError(t, err)
+	ctx := &Context{Context: context.Background(), Command: &cobra.Command{}, Config: cfg, namespace: namespace.Namespace{Name: "ops"}}
+
+	c, err := newConnectionCLI(ctx)
+	require.NoError(t, err)
+	out := &syncBuffer{}
+	c.term = &connectionTerm{out: out}
+	require.NoError(t, c.list(ctx))
+	assert.Equal(t, []string{"GET /api/v1/connections?namespace=ops&project=ops"}, fake.sent())
+	assert.Equal(t, "No connections in namespace ops. Add one with 'dagu connection add google --namespace ops'.\n", out.String())
+
+	out = &syncBuffer{}
+	c.term = &connectionTerm{out: out}
+	require.NoError(t, c.show(ctx, "anthropic-main"))
+	assert.Regexp(t, `Namespace:\s+ops\n`, out.String())
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -7,8 +7,8 @@ import (
 	"context"
 	"testing"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/spec/types"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/spec/types"
 	"github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -46,6 +46,11 @@ func TestParseKeyValue(t *testing.T) {
 			name:     "FloatValue",
 			input:    map[string]any{"RATIO": 3.14},
 			expected: []pair{{key: "RATIO", val: "3.14"}},
+		},
+		{
+			name:     "FloatValueInDecimalForm",
+			input:    map[string]any{"RATE": 0.00001},
+			expected: []pair{{key: "RATE", val: "0.00001"}},
 		},
 		{
 			name:  "MultipleValues",

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Each module belongs to one task. Base catalog entries in i18n/locales win
@@ -104,6 +104,9 @@ import rp1 from './rp1';
 import nr1 from './nr1';
 import n24 from './n24';
 import c31 from './c31';
+import sb1 from './sb1';
+import sn1 from './sn1';
+import si1 from './si1';
 
 export const workspaceModules = {
   q2,
@@ -207,6 +210,9 @@ export const workspaceModules = {
   nr1,
   n24,
   c31,
+  sb1,
+  sn1,
+  si1,
 } as const;
 
 export const workspaceMessages = {
@@ -312,6 +318,9 @@ export const workspaceMessages = {
     ...nr1.en,
     ...n24.en,
     ...c31.en,
+    ...sb1.en,
+    ...sn1.en,
+    ...si1.en,
   },
   'zh-CN': {
     ...q2['zh-CN'],
@@ -415,6 +424,9 @@ export const workspaceMessages = {
     ...nr1['zh-CN'],
     ...n24['zh-CN'],
     ...c31['zh-CN'],
+    ...sb1['zh-CN'],
+    ...sn1['zh-CN'],
+    ...si1['zh-CN'],
   },
   ja: {
     ...q2.ja,
@@ -518,6 +530,9 @@ export const workspaceMessages = {
     ...nr1.ja,
     ...n24.ja,
     ...c31.ja,
+    ...sb1.ja,
+    ...sn1.ja,
+    ...si1.ja,
   },
   de: {
     ...q2.de,
@@ -621,6 +636,9 @@ export const workspaceMessages = {
     ...nr1.de,
     ...n24.de,
     ...c31.de,
+    ...sb1.de,
+    ...sn1.de,
+    ...si1.de,
   },
   fr: {
     ...q2.fr,
@@ -724,5 +742,8 @@ export const workspaceMessages = {
     ...nr1.fr,
     ...n24.fr,
     ...c31.fr,
+    ...sb1.fr,
+    ...sn1.fr,
+    ...si1.fr,
   },
 } as const;

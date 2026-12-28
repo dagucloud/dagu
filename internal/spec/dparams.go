@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -6,10 +6,12 @@ package spec
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -28,10 +30,20 @@ type dagParamPlan struct {
 	schema           *jsonschema.Resolved
 	schemaOrder      []string
 	schemaProperties map[string]*jsonschema.Schema
-	schemaClosed     bool
+	// schemaPatterns holds the patternProperties patterns of a params
+	// schema, also when the load skips schema validation.
+	schemaPatterns []string
+	// schemaOpen marks a schema whose additionalProperties admits names
+	// beyond its properties.
+	schemaOpen bool
 	// inheritedNames holds the named params the base config declares and the
 	// DAG does not. Overrides of them pass through without validation.
 	inheritedNames map[string]struct{}
+	// namesUnknown marks a plan that cannot list the declared names: one
+	// that stands in for an external schema the load did not read, or a
+	// schema that declares its properties through $ref or composition. The
+	// schema's validation decides which names a run passes.
+	namesUnknown bool
 }
 
 type dagParamEntry struct {
@@ -41,18 +53,13 @@ type dagParamEntry struct {
 	Eval     string
 	// Deferred marks an eval that waits for the run's values.
 	Deferred bool
+	// Evaluated marks a value that the load's eval decided.
+	Evaluated bool
 }
 
 func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
-	// A map-form worker selector resolves as the DAG loads and routes the
-	// run, so it needs the params' values: a load that would defer every eval
-	// keeps evaluating when the selector reads a value, unless it leaves the
-	// selector unresolved.
-	if ctx.opts.Has(buildFlagDeferParamEval) && !ctx.opts.Has(buildFlagDeferAllParamEvals) &&
-		workerSelectorReadsValues(ctx, d) {
-		opts := ctx.opts
-		opts.Flags &^= buildFlagDeferParamEval
-		ctx = ctx.WithOpts(opts)
+	if err := validateRawParamsUTF8(ctx.opts.Parameters, ctx.opts.ParametersList); err != nil {
+		return nil, err
 	}
 	plan, err := buildDAGParamPlan(ctx, d)
 	if err != nil {
@@ -67,14 +74,14 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 	defaultEntries := cloneParamEntries(plan.entries)
 	defaultPairs := runtimePairsFromEntries(defaultEntries)
 	finalPairs := defaultPairs
-	var deferred []string
+	var deferred, evaluated []string
 
 	switch plan.kind {
 	case dagParamKindLegacy:
 		if plan.schema == nil {
 			finalPairs = defaultPairs
 			if resolveRuntimeParams {
-				finalPairs, err = resolveLegacyRuntimePairs(plan.entries, plan.inheritedNames, ctx.opts.Parameters, ctx.opts.ParametersList)
+				finalPairs, err = resolveLegacyRuntimePairs(plan, ctx.opts.Parameters, ctx.opts.ParametersList)
 				if err != nil {
 					return nil, err
 				}
@@ -88,7 +95,7 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 				return nil, err
 			}
 			finalPairs = runtimePairsFromEntries(finalEntries)
-			deferred = deferredParamNames(finalEntries)
+			deferred, evaluated = evalParamNames(finalEntries)
 
 			// Eval-backed inline params may depend on mutable state or perform command
 			// execution, so reuse the execution-time resolution instead of running
@@ -106,7 +113,7 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 		defaultPairs = runtimePairsFromEntries(defaultEntries)
 		if !resolveRuntimeParams {
 			finalPairs = defaultPairs
-			deferred = deferredParamNames(defaultEntries)
+			deferred, evaluated = evalParamNames(defaultEntries)
 		}
 
 	case dagParamKindExternalSchema:
@@ -126,6 +133,10 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 			}
 			finalPairs = runtimePairsFromEntries(finalEntries)
 		}
+	}
+
+	if err := validateParamPairsUTF8(finalPairs); err != nil {
+		return nil, err
 	}
 
 	defaultParts := make([]string, 0, len(defaultPairs))
@@ -154,40 +165,88 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 	}
 
 	return &paramsResult{
-		Params:         params,
-		DefaultParams:  defaultParams,
-		ParamDefs:      cloneParamDefs(plan.paramDefs),
-		ParamSchema:    paramSchema,
-		ParamsJSON:     paramsJSON,
-		DeferredParams: deferred,
+		Params:          params,
+		DefaultParams:   defaultParams,
+		ParamDefs:       cloneParamDefs(plan.paramDefs),
+		ParamSchema:     paramSchema,
+		ParamsJSON:      paramsJSON,
+		DeferredParams:  deferred,
+		EvaluatedParams: evaluated,
+		AcceptedParams:  plan.closedParamNames(),
 	}, nil
 }
 
-// workerSelectorReadsValues reports whether the map-form worker selector the
-// DAG resolves as it loads, its own or its base config's, reads any value.
-func workerSelectorReadsValues(ctx buildContext, d *dag) bool {
-	readsValues := func(selector map[string]string) bool {
-		for key, value := range selector {
-			if cmnvalue.HasAnyReference(key) || cmnvalue.HasAnyReference(value) {
+// placementReadsValues reports whether the map-form worker selector or the
+// top-level queue that the load resolves for d, its own or its base config's,
+// may read a param, or the working directory whose files go to a worker. These
+// fields matter before the run starts, so the load evaluates the params for
+// them. base may be nil.
+func placementReadsValues(ctx buildContext, d, base *dag) bool {
+	if !ctx.opts.Has(buildFlagDeferWorkerSelector) {
+		if selectorReadsValues(ctx, d) || base != nil && selectorReadsValues(ctx, base) {
+			return true
+		}
+		if ctx.sendsFiles && (mayReadParam(d.WorkingDir) || d.WorkingDir == "" && base != nil && mayReadParam(base.WorkingDir)) {
+			return true
+		}
+	}
+	if ctx.opts.Has(buildFlagDeferQueue) || ctx.opts.QueueOverride != "" {
+		return false
+	}
+	queue := d.Queue
+	if queue == nil && base != nil {
+		queue = base.Queue
+	}
+	return queue != nil && mayReadParam(*queue)
+}
+
+func selectorReadsValues(ctx buildContext, d *dag) bool {
+	selector, _, err := buildWorkerSelector(ctx, d)
+	if err != nil {
+		return false // The build of d reports the invalid selector.
+	}
+	for key, value := range selector {
+		if mayReadParam(key) || mayReadParam(value) {
+			return true
+		}
+	}
+	return false
+}
+
+// sendsFiles reports whether a step in the raw definition value names files that
+// Dagu packs for the worker that runs it.
+func sendsFiles(value any) bool {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, field := range v {
+			if key == "dependencies" || key == "prompt_files" || sendsFiles(field) {
 				return true
 			}
 		}
-		return false
+	case []any:
+		return slices.ContainsFunc(v, sendsFiles)
 	}
-	if own, _, err := buildWorkerSelector(ctx, d); err == nil && readsValues(own) {
-		return true
-	}
-	return ctx.baseDAG != nil && readsValues(ctx.baseDAG.WorkerSelector)
+	return false
 }
 
-func deferredParamNames(entries []dagParamEntry) []string {
-	var names []string
+// mayReadParam reports whether raw has a reference that may read a param. One to
+// a constant does not; one to an env entry may, through the entry.
+func mayReadParam(raw string) bool {
+	return cmnvalue.HasReferenceBesides(raw, "consts")
+}
+
+// evalParamNames returns the names of the params whose eval waits for the run,
+// and of those whose eval ran.
+func evalParamNames(entries []dagParamEntry) (deferred, evaluated []string) {
 	for i, entry := range entries {
-		if entry.Deferred {
-			names = append(names, paramScopeName(entry, i))
+		switch {
+		case entry.Deferred:
+			deferred = append(deferred, paramScopeName(entry, i))
+		case entry.Evaluated:
+			evaluated = append(evaluated, paramScopeName(entry, i))
 		}
 	}
-	return names
+	return deferred, evaluated
 }
 
 func shouldResolveRuntimeParams(ctx buildContext) bool {
@@ -253,8 +312,14 @@ func inheritedParamNames(base *ir.DAG, plan *dagParamPlan) map[string]struct{} {
 		add(def.Name)
 	}
 	for _, param := range base.Params {
-		if name, _, ok := strings.Cut(param, "="); ok {
-			add(name)
+		name, value, ok := strings.Cut(param, "=")
+		if !ok {
+			continue
+		}
+		add(name)
+		// A bare word in the base's params list declares its name too.
+		if isPositionalName(name) && isParamReferenceName(value) {
+			add(value)
 		}
 	}
 	for _, entry := range plan.entries {
@@ -282,9 +347,17 @@ func paramPlanHasEval(plan *dagParamPlan) bool {
 }
 
 func buildDAGParamPlan(ctx buildContext, d *dag) (*dagParamPlan, error) {
-	if _, ok := extractParamsSchemaDeclaration(d.Params); ok {
+	if decl, ok := extractParamsSchemaDeclaration(d.Params); ok {
 		if ctx.opts.Has(buildFlagSkipSchemaValidation) {
-			return buildLegacyParamPlan(extractSchemaValues(d.Params))
+			plan, err := buildLegacyParamPlan(extractSchemaValues(d.Params))
+			if err != nil {
+				return nil, err
+			}
+			plan.namesUnknown = true
+			return plan, nil
+		}
+		if _, isRef := decl.(string); isRef && ctx.opts.Has(buildFlagNoSchemaFetch) {
+			return &dagParamPlan{kind: dagParamKindExternalSchema}, nil
 		}
 		// A relative schema path is anchored to the file the author wrote, not
 		// to the temporary copy a worker or an in-process child runs from.
@@ -407,7 +480,7 @@ func buildLegacyParamPlan(input any) (*dagParamPlan, error) {
 func buildExternalSchemaParamPlan(input any, workingDir, dagLocation string) (*dagParamPlan, error) {
 	resolvedSchema, err := resolveSchemaFromParams(input, workingDir, dagLocation)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get JSON schema: %w", err)
+		return nil, ir.NewValidationError("params", nil, fmt.Errorf("failed to get JSON schema: %w", err))
 	}
 	if resolvedSchema == nil {
 		return &dagParamPlan{kind: dagParamKindExternalSchema}, nil
@@ -445,6 +518,9 @@ func buildExternalSchemaParamPlan(input any, workingDir, dagLocation string) (*d
 		schema:           resolvedSchema,
 		schemaOrder:      schemaOrder,
 		schemaProperties: schemaProperties,
+		schemaPatterns:   schemaPatternKeys(root),
+		schemaOpen:       schemaAdmitsAdditionalProperties(root),
+		namesUnknown:     schemaComposesProperties(root),
 		entries:          entries,
 	}
 
@@ -541,4 +617,37 @@ func validateSchemaBackedEntries(entries []dagParamEntry, schema *jsonschema.Res
 	}
 
 	return mergeTypedMapIntoEntries(entries, typedMap, schemaOrder), nil
+}
+
+func validateRawParamsUTF8(rawParams string, paramsList []string) error {
+	if !utf8.ValidString(rawParams) {
+		return ir.NewValidationError(
+			"params",
+			rawParams,
+			fmt.Errorf("%w: parameter must be valid UTF-8", ErrInvalidParamValue),
+		)
+	}
+	for _, p := range paramsList {
+		if !utf8.ValidString(p) {
+			return ir.NewValidationError(
+				"params",
+				p,
+				fmt.Errorf("%w: parameter must be valid UTF-8", ErrInvalidParamValue),
+			)
+		}
+	}
+	return nil
+}
+
+func validateParamPairsUTF8(pairs []paramPair) error {
+	for _, pair := range pairs {
+		if !utf8.ValidString(pair.Name) || !utf8.ValidString(pair.Value) {
+			return ir.NewValidationError(
+				"params",
+				pair.String(),
+				fmt.Errorf("%w: parameter %q must be valid UTF-8", ErrInvalidParamValue, pair.Name),
+			)
+		}
+	}
+	return nil
 }

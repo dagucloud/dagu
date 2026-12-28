@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -7,8 +7,8 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec/types"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec/types"
 	"github.com/go-viper/mapstructure/v2"
 )
 
@@ -35,7 +35,7 @@ func decodeDefaults(raw any) (*defaults, error) {
 		return nil, nil
 	}
 	if rawMap, ok := raw.(map[string]any); ok {
-		if err := rejectStepTrustKeys("defaults", rawMap, "defaults", "set it on each step"); err != nil {
+		if err := rejectStepTrustKeys("defaults", rawMap, "defaults", defaultsTrustHints); err != nil {
 			return nil, err
 		}
 	}

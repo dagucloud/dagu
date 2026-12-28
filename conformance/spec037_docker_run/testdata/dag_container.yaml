@@ -1,0 +1,6 @@
+container:
+  image: alpine:3
+steps:
+  - action: docker.run
+    with:
+      command: echo hello

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -12,10 +12,10 @@ import (
 	"slices"
 	"strings"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
 )
 
 // CreateInventory stores a new inventory from its record.
@@ -248,7 +248,7 @@ func decodeNodeRecord(record map[string]any) (inventory.Node, error) {
 	return inventory.DecodeNode(raw)
 }
 
-// withNewNode returns inventory id, and every node of the project resolved
+// withNewNode returns inventory id, and every node of the namespace resolved
 // as it would be with node added to that inventory. It fails with
 // inventory.ErrNotFound for an unknown inventory, inventory.ErrNodeExists
 // for a name the inventory holds, and inventory.ErrInvalid for a broken
@@ -314,7 +314,7 @@ func (a *API) requireInventoryWrite(ctx context.Context) error {
 	if a.inventoryStore == nil {
 		return inventoryStoreUnavailable()
 	}
-	return a.requireDeveloperOrAbove(ctx)
+	return a.requireDeveloperInScope(ctx)
 }
 
 // decodeInventoryChange reads the inventory record of a create or replace.

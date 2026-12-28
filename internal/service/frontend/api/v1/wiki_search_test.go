@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -7,13 +7,13 @@ import (
 	"context"
 	"testing"
 
-	apigen "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/wiki"
-	workspacepkg "github.com/dagucloud/dagu/v2/internal/workspace"
+	apigen "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/wiki"
+	workspacepkg "github.com/dagucloud/dagu/v3/internal/workspace"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -148,50 +148,6 @@ func TestSearchWikiPagesWithMatches(t *testing.T) {
 		assert.Equal(t, "hello world", (*item.Matches)[0].Line)
 		assert.Equal(t, 2, (*item.Matches)[0].LineNumber)
 	})
-}
-
-func TestSearchWikiPageMatchesAcceptsAggregateCursorForWorkspaceResult(t *testing.T) {
-	t.Parallel()
-
-	setup := newWikiPageTestSetupWithWorkspaces(t, "ops")
-	setup.store.pages["ops/deploy"] = &wiki.Page{
-		ID:      "ops/deploy",
-		Title:   "deploy",
-		Content: "needle one\nneedle two\nneedle three\n",
-	}
-
-	feedResp, err := setup.api.SearchWikiPageFeed(adminCtx(), apigen.SearchWikiPageFeedRequestObject{
-		Params: apigen.SearchWikiPageFeedParams{
-			Q: "needle",
-		},
-	})
-	require.NoError(t, err)
-
-	feedPage, ok := feedResp.(apigen.SearchWikiPageFeed200JSONResponse)
-	require.True(t, ok)
-	require.Len(t, feedPage.Results, 1)
-	assert.Equal(t, "ops/deploy", feedPage.Results[0].Id)
-	require.NotNil(t, feedPage.Results[0].NextMatchesCursor)
-
-	workspace := apigen.Workspace("ops")
-	limit := apigen.SearchMatchLimit(2)
-	matchesResp, err := setup.api.SearchWikiPageMatches(adminCtx(), apigen.SearchWikiPageMatchesRequestObject{
-		Params: apigen.SearchWikiPageMatchesParams{
-			Path:      "deploy",
-			Q:         "needle",
-			Limit:     &limit,
-			Cursor:    feedPage.Results[0].NextMatchesCursor,
-			Workspace: &workspace,
-		},
-	})
-	require.NoError(t, err)
-
-	matchesPage, ok := matchesResp.(apigen.SearchWikiPageMatches200JSONResponse)
-	require.True(t, ok)
-	assert.Len(t, matchesPage.Matches, 2)
-	assert.False(t, matchesPage.HasMore)
-	assert.Equal(t, 2, matchesPage.Matches[0].LineNumber)
-	assert.Equal(t, 3, matchesPage.Matches[1].LineNumber)
 }
 
 func TestSearchWikiPageFeedSupportsPrefixAndCursor(t *testing.T) {

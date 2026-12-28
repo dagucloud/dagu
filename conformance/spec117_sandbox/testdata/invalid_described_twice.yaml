@@ -1,0 +1,7 @@
+steps:
+  - id: a
+    sandbox: { name: dev, image: node:22 }
+    run: ls
+  - id: b
+    sandbox: { name: dev, image: node:24 }
+    run: ls

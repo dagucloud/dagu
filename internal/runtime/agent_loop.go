@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime
@@ -13,15 +13,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agentloop"
-	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agentloop"
+	"github.com/dagucloud/dagu/v3/internal/runtime/modelusage"
 )
 
 // observationLogLines bounds how much of a step's output is reported back to the
@@ -52,6 +53,10 @@ func (r *Runner) runAgentLoop(ctx context.Context, plan *Plan, progressCh chan P
 		r.failAgent(ctx, plan, agentNode, err, progressCh)
 		return
 	}
+	// The agent resolves its own fields with its env, which holds no secret
+	// in a DAG with step scope (Spec 103). Each action takes its own scope
+	// from the run context, so that context stays whole.
+	agentCtx = WithDAGContext(agentCtx, GetDAGContext(ctx))
 	agentNode.SetStatus(ir.NodeRunning)
 	if err := r.prepareNode(agentCtx, agentNode); err != nil {
 		r.failAgent(agentCtx, plan, agentNode, err, progressCh)
@@ -131,7 +136,7 @@ func (r *Runner) runAgentLoop(ctx context.Context, plan *Plan, progressCh chan P
 			if action.Question != "" {
 				if answer, ok := askUserAnswer(answered, answeredState.HumanTaskInput); ok {
 					state.RecordAnswer(action.Question, limitAgentObservation(
-						answer, dag.AgentObservationMaxBytes()))
+						maskRunSecrets(agentCtx, answer), dag.AgentObservationMaxBytes()))
 				}
 			}
 		}
@@ -373,10 +378,16 @@ func (r *Runner) askUser(
 		ctx, question, cmnvalue.WorkflowField("ask_user.question")); rerr == nil {
 		question = resolved
 	}
+	// The question is shown to a person and kept in the run status and the
+	// agent state. Masking can make different questions read the same, so a
+	// question that held a secret records no answer and is always asked.
+	masked := maskRunSecrets(ctx, question)
+	reusable := masked == question
+	question = masked
 
 	// Hold the agent to an answer it already has, rather than putting the
 	// same question to a person twice.
-	if prior, ok := state.PriorAnswer(question); ok {
+	if prior, ok := state.PriorAnswer(question); ok && reusable {
 		state.Append(toolResult(ctx, decision.ToolCallID, fmt.Sprintf(
 			"You already asked this and were told: %s", prior)))
 		return false, nil
@@ -406,12 +417,15 @@ func (r *Runner) askUser(
 	})
 	r.report(ctx, progressCh, node)
 
-	state.SetPendingBatch([]agentloop.PendingAction{{
+	pending := agentloop.PendingAction{
 		ToolCallID: decision.ToolCallID,
 		ToolName:   decision.ToolName,
 		Step:       ir.AskUserStepName,
-		Question:   question,
-	}})
+	}
+	if reusable {
+		pending.Question = question
+	}
+	state.SetPendingBatch([]agentloop.PendingAction{pending})
 	return true, nil
 }
 
@@ -466,19 +480,19 @@ func (r *Runner) runAgentAction(
 	attempt := state.RecordStepRun(decision.Step)
 
 	logger.Info(ctx, "Agent running action", tag.Step(decision.Step))
-	node.SetStatus(ir.NodeRunning)
+	node.start(false)
 
 	actionCtx, err := r.setupVariables(ctx, plan, node)
 	if err != nil {
 		node.MarkError(preferMaskedRead(actionCtx, node, err))
 		r.report(ctx, progressCh, node)
-		recordActionEvent(state, decision.ToolCallID, decision.Step, attempt, node)
+		recordActionEvent(ctx, state, decision.ToolCallID, decision.Step, attempt, node)
 		state.Append(observe(ctx, node, decision.ToolCallID))
 		return false, nil
 	}
 
 	r.executeAgentAction(actionCtx, plan, node, progressCh)
-	recordActionEvent(state, decision.ToolCallID, decision.Step, attempt, node)
+	recordActionEvent(ctx, state, decision.ToolCallID, decision.Step, attempt, node)
 
 	// The agent has taken responsibility for the outcome: it is reported as
 	// an observation, not as a run-level error. Leaving the error set would make
@@ -501,6 +515,7 @@ func (r *Runner) runAgentAction(
 // recordActionEvent puts one run of a step on the decision timeline, carrying
 // the status and timing the UI needs to render it.
 func recordActionEvent(
+	ctx context.Context,
 	state *agentloop.State,
 	toolCallID string,
 	step string,
@@ -520,7 +535,7 @@ func recordActionEvent(
 		event.FinishedAt = stringutil.FormatTime(nodeState.FinishedAt)
 	}
 	if nodeState.Error != nil {
-		event.Reason = nodeState.Error.Error()
+		event.Reason = maskRunSecrets(ctx, nodeState.Error.Error())
 	}
 	// The child run this attempt produced, so the timeline can link to it.
 	if len(nodeState.SubRuns) > 0 {
@@ -589,6 +604,7 @@ func (r *Runner) skipUnusedActions(ctx context.Context, plan *Plan) {
 			continue
 		}
 		logger.Debug(ctx, "Agent never ran step", tag.Step(node.Name()))
+		node.dropEarlierChildRuns()
 		node.SetStatus(ir.NodeSkipped)
 	}
 }
@@ -612,8 +628,10 @@ func (r *Runner) persistAgent(ctx context.Context, node *Node, state *agentloop.
 	} else {
 		node.SetAgentState(raw)
 	}
-	node.SetChatMessages(state.Messages())
-	r.saveChatMessages(ctx, node)
+	node.recordChatMessages(state.Messages())
+	if err := r.saveChatMessages(ctx, node); err != nil {
+		logger.Warn(ctx, "Failed to write chat messages", tag.Error(err))
+	}
 	r.report(ctx, progressCh, node)
 }
 
@@ -625,13 +643,17 @@ func (r *Runner) persistAgent(ctx context.Context, node *Node, state *agentloop.
 // A failed persist is logged and does not alter the run outcome: the terminal
 // status write at the end of the run is the one that decides that.
 func (r *Runner) report(ctx context.Context, progressCh chan ProgressUpdate, node *Node) {
+	reportProgress(ctx, progressCh, ProgressUpdate{Node: node})
+}
+
+func reportProgress(ctx context.Context, progressCh chan ProgressUpdate, update ProgressUpdate) {
 	if progressCh == nil {
 		return
 	}
-	ack := make(chan error, 1)
-	progressCh <- ProgressUpdate{Node: node, ack: ack}
+	update.ack = make(chan error, 1)
+	progressCh <- update
 	select {
-	case err := <-ack:
+	case err := <-update.ack:
 		if err != nil {
 			logger.Error(ctx, "Failed to persist node status", tag.Error(err))
 		}
@@ -728,7 +750,7 @@ func childRunSummary(ctx context.Context, childRunID string, outputsReported boo
 		if outputs := childOutputs(status.Nodes); len(outputs) > 0 {
 			sb.WriteString("outputs:\n")
 			for _, key := range slices.Sorted(maps.Keys(outputs)) {
-				fmt.Fprintf(&sb, "  %s=%s\n", key, stringutil.TruncUTF8Bytes(outputs[key], 2000))
+				fmt.Fprintf(&sb, "  %s=%s\n", key, stringutil.TruncUTF8Bytes(maskRunSecrets(ctx, outputs[key]), 2000))
 			}
 		}
 	}
@@ -797,8 +819,26 @@ func toolResult(ctx context.Context, toolCallID, content string) ir.LLMMessage {
 	return ir.LLMMessage{
 		Role:       ir.LLMRoleTool,
 		ToolCallID: toolCallID,
-		Content:    limitAgentObservation(content, maxBytes),
+		Content:    limitAgentObservation(maskRunSecrets(ctx, content), maxBytes),
 	}
+}
+
+// maskRunSecrets masks the value of each secret of the run (Spec 103) before
+// text enters the agent state, which the run persists, shows, and sends to the
+// model. The values are the secrets resolved when the run started and each
+// registry secret that a step fetched when it started; a later process that
+// resumes the run does not know a fetched one. Callers mask before cutting
+// text to length, so a cut cannot leave part of a value.
+func maskRunSecrets(ctx context.Context, text string) string {
+	rCtx := GetDAGContext(ctx)
+	pairs := rCtx.RunSecrets.Pairs()
+	for name, value := range rCtx.EnvScope.AllSecrets() {
+		pairs = append(pairs, name+"="+value)
+	}
+	if len(pairs) == 0 {
+		return text
+	}
+	return masking.NewMasker(masking.SourcedEnvVars{Secrets: pairs}).MaskString(text)
 }
 
 func limitAgentObservation(content string, maxBytes int) string {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -178,7 +178,6 @@ function Workspace({ children }: { children: ReactNode }) {
       fileName={FILE_NAME}
       dagData={server.dag}
       refreshDag={h.refreshDag}
-      workspaceName={null}
     >
       <WorkspaceRunHosts>
         <DockProvider>
@@ -653,6 +652,44 @@ describe('dock tab bodies', () => {
       );
     });
 
+    it('shows the approval resume alert for a queued run with an unpublished approval resume', async () => {
+      const queuedPending = run(
+        'run-queued',
+        [node('gate', NodeStatus.Success, { step: { approval: {} } })],
+        Status.Queued,
+        { approvalResumePending: true }
+      );
+      setLatest(queuedPending);
+      await renderBody('actions');
+      expect(screen.getByTestId('leaf-approvalResume')).toBeInTheDocument();
+    });
+
+    it('shows the approval resume alert on the approval step for a queued unpublished approval resume', async () => {
+      const queuedPending = run(
+        'run-queued',
+        [node('gate', NodeStatus.Success, { step: { approval: {} } })],
+        Status.Queued,
+        { approvalResumePending: true }
+      );
+      setLatest(queuedPending);
+      await renderBody('actions', `/dags/${FILE_NAME}`, 'gate');
+      expect(screen.getByTestId('leaf-approvalResume')).toBeInTheDocument();
+    });
+
+    it('hides the approval resume alert for a healthy indexed queued run', async () => {
+      setLatest(
+        run(
+          'run-queued-healthy',
+          [node('gate', NodeStatus.Success, { step: { approval: {} } })],
+          Status.Queued
+        )
+      );
+      await renderBody('actions');
+      expect(
+        screen.queryByTestId('leaf-approvalResume')
+      ).not.toBeInTheDocument();
+    });
+
     it('refreshes the run when a human task changes', async () => {
       setLatest(waiting);
       await renderBody('actions');
@@ -828,6 +865,20 @@ describe('dock tab bodies', () => {
       expect(props.dagRunId).toBe('run-1');
       expect((props.dagRun as ApiDAGRunDetails).dagRunId).toBe('run-1');
       expect(screen.queryByTestId('leaf-stepRun')).not.toBeInTheDocument();
+    });
+
+    it('shows why a run failed that no step made fail', async () => {
+      setLatest(
+        run('run-1', [node('a', NodeStatus.NotStarted)], Status.Failed, {
+          error: 'failed to initialize log file',
+        })
+      );
+      await renderBody('log');
+
+      expect(screen.getByTestId('dag-run-error')).toHaveTextContent(
+        'failed to initialize log file'
+      );
+      expect(screen.getByTestId('leaf-executionLog')).toBeInTheDocument();
     });
 
     // The first row stays clear of the dock edges: the log scrolls inside a

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -105,6 +105,26 @@ export function invalidScopes(scopes: string[]): string[] {
 }
 
 /**
+ * The authorization parameters typed one key=value per line, split at the
+ * first '=' and not decoded, as the CLI's --auth-param takes them, so a
+ * value may hold '=' and '&'. It is null when a line has no key or no
+ * '=', or a key comes twice. The server checks the names and values.
+ */
+export function parseAuthorizationParams(
+  raw: string
+): Record<string, string> | null {
+  const params = new Map<string, string>();
+  for (const line of raw.split(/\r?\n/)) {
+    if (line.trim() === '') continue;
+    const at = line.indexOf('=');
+    const key = line.slice(0, at).trim();
+    if (at < 0 || key === '' || params.has(key)) return null;
+    params.set(key, line.slice(at + 1));
+  }
+  return Object.fromEntries(params);
+}
+
+/**
  * The items of hosts that are not a hostname or host:port, with no scheme,
  * user, path, or wildcard.
  */
@@ -133,18 +153,33 @@ export function canSignIn(
 }
 
 /**
+ * Whether app signs in an account with a code entered on another device:
+ * a public client with a device authorization URL.
+ */
+export function canUseDeviceCode(app: OAuthApp): boolean {
+  return (
+    app.clientType === OAuthClientType.public && !!app.endpoints?.deviceUrl
+  );
+}
+
+/**
  * Whether a new oauth2 connection can use app: to sign in an account, or,
  * for an admin, with the client credentials grant, which needs a secret.
+ * With deviceCode, an app that signs in only with the device code grant
+ * fits too; the notification connection refuses that grant.
  */
 export function fitsOAuth2(
   app: OAuthApp,
   isAdmin: boolean,
-  redirects: ConnectionRedirect[]
+  redirects: ConnectionRedirect[],
+  { deviceCode = false }: { deviceCode?: boolean } = {}
 ): boolean {
   return (
     app.provider === ConnectionProviderName.oauth2 &&
     app.kind === OAuthAppKind.byo &&
     app.status === OAuthAppStatus.ok &&
-    (canSignIn(app, redirects) || (isAdmin && app.clientSecretConfigured))
+    (canSignIn(app, redirects) ||
+      (deviceCode && canUseDeviceCode(app)) ||
+      (isAdmin && app.clientSecretConfigured))
   );
 }

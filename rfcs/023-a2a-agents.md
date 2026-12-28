@@ -146,6 +146,7 @@ Rules:
   Removing or moving the file revokes the agent.
 - Each DAG has at most one publishing file.
 - Unknown fields are invalid.
+- A UTF-8 byte order mark at the start of the file is ignored.
 - `dagu validate` checks a publishing file: the DAG exists, no other file
   publishes it, and `text_param` names one of its parameters.
 
@@ -294,8 +295,8 @@ because its task store keeps task state of its own.
 }
 ```
 
-- The interface URL is `public_url` joined with the base path and the
-  agent's path.
+- The interface URL is `public_url`, which includes the base path, joined
+  with the agent's path.
 - `version` is a short digest of the publishing file and the DAG definition,
   so a client can tell when the contract changed.
 - A2A skills carry no input schema, so the parameter schema and the result
@@ -316,11 +317,12 @@ existing API key, sent as `Authorization: Bearer`.
 - **Subject.** The owner of a task is the key's subject, not the key: the
   owner user for a `user_owned` key, or the service account for a
   `service_account` key. Rotating a key keeps the owner and its tasks.
-- **Service accounts.** Today a service-account key's account ID is derived
-  from the key (`api_key:<key id>`, `internal/auth/apikey.go`), so a new key
-  is a new account. This RFC depends on service accounts that own several
-  keys, designed in their own RFC. Migrating each existing key to an account
-  whose ID is its current derived ID keeps today's audit subjects valid.
+- **Service accounts.** A service account holds several keys under one ID
+  (RFC 036), so a new key of the account is the same subject. A
+  service-account key stored before RFC 036 belongs to an account whose ID
+  is the one derived from the key (`api_key:<key id>`), so its audit
+  subjects stay valid. The A2A server
+  ships after it.
 - **Run attribute.** The run status records the subject as
   `triggerSubject: {type, id}`, and every later attempt keeps it.
   `triggerActor` stays for display. The field is general, not an A2A one:
@@ -577,7 +579,7 @@ changes Spec 099 so that a retry resends the same ID.
   unchanged.
 - **Idle cost.** Nothing runs when no request arrives.
 - **Upgrade.** No index version changes and no migration runs, apart from the
-  service-account migration in its own RFC.
+  service-account migration of RFC 036.
 
 ## Compatibility and rollout
 
@@ -601,7 +603,11 @@ changes Spec 099 so that a retry resends the same ID.
 
 Order:
 
-1. Service accounts that own several API keys (separate RFC).
+1. Service accounts that own several API keys (RFC 036). Step 4 reads the
+   subject the same way before and after it, so the two can be built in
+   parallel. Step 4 ships after it, so a rotated key never loses its tasks.
+   Done: every key of an account runs as the account, and a task created
+   with one key is read and canceled with another.
 2. DAG-level `outputs` and its validation.
 3. `triggerSubject`, `retryDisabled`, and the retry admission rule.
 4. The A2A server: settings, publishing files with discovery, git sync, and
@@ -692,6 +698,8 @@ agents then points to it.
 - **The SDK's default request handler.** Its task store must persist every
   update it is given, which needs that second record.
 - **Ownership by API key.** A rotated key would lose its tasks.
+- **Shipping before service accounts.** Until RFC 036, a rotated
+  service-account key would be a new subject and lose the old key's tasks.
 - **Deciding retries by `triggerType: a2a`.** It ties two separate facts
   together, and a retry overwrites the trigger type of the newest attempt.
 - **Starting instead of enqueuing.** A start skips queues, and external
@@ -705,12 +713,10 @@ agents then points to it.
 
 ## Open questions
 
-1. **Service accounts.** Their design, the migration of existing keys, and
-   whether A2A ships before them.
-2. **Public cards.** Whether an operator may serve a public card with only
+1. **Public cards.** Whether an operator may serve a public card with only
    the name and security scheme, with details in the extended card.
-3. **Catalog identifiers.** The card URL changes when `public_url` changes.
+2. **Catalog identifiers.** The card URL changes when `public_url` changes.
    An `urn:air:` identifier would survive that but needs a configured
    publisher name.
-4. **The extension URI** and the shape of its `params`.
-5. **`ListTasks`.** Whether a lookup of runs by subject is worth an index.
+3. **The extension URI** and the shape of its `params`.
+4. **`ListTasks`.** Whether a lookup of runs by subject is worth an index.

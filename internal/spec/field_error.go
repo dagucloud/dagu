@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/yamlutil"
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/parser"
@@ -37,7 +38,7 @@ func ErrorMessages(data []byte, errs []error) []string {
 		message := err.Error()
 		if fieldErr, ok := errors.AsType[*FieldError](err); ok {
 			if file == nil {
-				file, _ = parser.ParseBytes(data, 0)
+				file, _ = parser.ParseBytes(yamlutil.TrimByteOrderMark(data), 0)
 			}
 			if line, column, ok := fieldPosition(file, fieldErr.Path); ok {
 				message = fmt.Sprintf("[%d:%d] %s", line, column, message)

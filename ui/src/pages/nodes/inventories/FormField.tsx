@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Label } from '@/components/ui/label';
@@ -25,5 +25,19 @@ export function Field({
         id,
       })}
     </div>
+  );
+}
+
+/** How a node signs in when neither it nor its inventory sets a key or a
+ * password. It spans both columns of a form's grid. */
+export function CredentialsHint(): React.ReactElement {
+  return (
+    <p className="text-xs text-muted-foreground sm:col-span-2">
+      <I18nText
+        text={
+          'A node with no key or password, of its own or from the inventory, signs in with the default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects. A key file can be the .pub file of a key in ssh-agent.'
+        }
+      />
+    </p>
   );
 }

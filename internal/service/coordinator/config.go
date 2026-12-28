@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	appconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	appconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 )
 
 // Config holds configuration for the coordinator client
@@ -26,7 +26,7 @@ type Config struct {
 	SkipTLSVerify bool   // Skip server certificate verification
 
 	// InsecureUnset reports that Insecure came from no setting, so a TLS
-	// source still selects built-in TLS.
+	// source still selects built-in TLS, and TLS files select TLS.
 	InsecureUnset bool
 	// BuiltinCAFile is the CA certificate, peer.ca_cert_file, that every
 	// coordinator certificate on built-in TLS chains to.
@@ -41,6 +41,14 @@ type Config struct {
 	// directory. The published CA certificate selects built-in TLS only
 	// while it lists a coordinator that serves built-in TLS.
 	LocalRegistry serviceregistry.ServiceRegistry
+	// LocalAddress, when set, returns the address to dial in place of the
+	// advertised address of a coordinator on this host, or "" for any other
+	// address.
+	LocalAddress func(advertised string) string
+	// Namespaces reports a worker that runs every namespace's tasks, which takes
+	// no task from a coordinator that answers without namespaces. Check fails
+	// such a coordinator.
+	Namespaces bool
 
 	// invite is the worker.invite of an invite worker that holds no worker
 	// certificate yet. Its connections verify coordinators against the

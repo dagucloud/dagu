@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd_test
@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/cmn/artifactpath"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -38,7 +38,7 @@ func TestPruneArtifactsCommand(t *testing.T) {
 		t.Parallel()
 
 		th := test.SetupCommand(t)
-		dir := pruneArtifactRunDir(t, th.Config.Paths.ArtifactDir, "gone-dag", "gone-run")
+		dir := pruneArtifactRunDir(t, th.NamespacePaths.ArtifactDir, "gone-dag", "gone-run")
 
 		th.RunCommand(t, cmd.PruneArtifacts(), test.CmdTest{
 			Args: []string{"prune-artifacts", "--yes"},
@@ -64,8 +64,8 @@ func TestPruneArtifactsCommand(t *testing.T) {
 		}))
 		require.NoError(t, attempt.Close(th.Context))
 
-		live := pruneArtifactRunDir(t, th.Config.Paths.ArtifactDir, dag.Name, "live-run")
-		stale := pruneArtifactRunDir(t, th.Config.Paths.ArtifactDir, "gone-dag", "gone-run")
+		live := pruneArtifactRunDir(t, th.NamespacePaths.ArtifactDir, dag.Name, "live-run")
+		stale := pruneArtifactRunDir(t, th.NamespacePaths.ArtifactDir, "gone-dag", "gone-run")
 
 		th.RunCommand(t, cmd.PruneArtifacts(), test.CmdTest{
 			Args: []string{"prune-artifacts", "--yes"},
@@ -79,7 +79,7 @@ func TestPruneArtifactsCommand(t *testing.T) {
 		t.Parallel()
 
 		th := test.SetupCommand(t)
-		dir := pruneArtifactRunDir(t, th.Config.Paths.ArtifactDir, "gone-dag", "gone-run")
+		dir := pruneArtifactRunDir(t, th.NamespacePaths.ArtifactDir, "gone-dag", "gone-run")
 
 		th.RunCommand(t, cmd.PruneArtifacts(), test.CmdTest{
 			Args: []string{"prune-artifacts", "--dry-run"},
@@ -144,7 +144,7 @@ func TestPruneArtifactsCommand(t *testing.T) {
 // os.Stdin to answer the prompt, so it does not run in parallel.
 func TestPruneArtifactsQuietConfirmation(t *testing.T) {
 	th := test.SetupCommand(t)
-	dir := pruneArtifactRunDir(t, th.Config.Paths.ArtifactDir, "gone-dag", "gone-run")
+	dir := pruneArtifactRunDir(t, th.NamespacePaths.ArtifactDir, "gone-dag", "gone-run")
 
 	stdin, input, err := os.Pipe()
 	require.NoError(t, err)

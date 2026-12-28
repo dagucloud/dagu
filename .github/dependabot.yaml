@@ -4,6 +4,11 @@ updates:
     directory: /
     schedule:
       interval: quarterly
+    ignore:
+      # Stay on Ubuntu LTS releases: skip the interim ones before 28.04.
+      - dependency-name: "ubuntu"
+        versions:
+          - "> 26.04, < 28.04"
   - package-ecosystem: docker-compose
     directory: /
     schedule:
@@ -60,6 +65,46 @@ updates:
         update-types:
           - patch
       ui-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+  - package-ecosystem: cargo
+    directory: /desktop/src-tauri
+    schedule:
+      interval: monthly
+    groups:
+      desktop-cargo-patch:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - patch
+      desktop-cargo-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+  - package-ecosystem: npm
+    directory: /desktop
+    schedule:
+      interval: monthly
+    groups:
+      desktop-npm-patch:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - patch
+      desktop-npm-security:
         applies-to: security-updates
         patterns:
           - "*"

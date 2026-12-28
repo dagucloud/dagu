@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/samples"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/samples"
 )
 
 // The scheduler records one sample for each service run that ends
@@ -39,7 +39,7 @@ const (
 	historyOpenRetry = 30 * time.Second
 
 	// historySeenRuns is how many ended runs of a DAG the history remembers, to
-	// not record a run twice. It is more than restartRecentRuns.
+	// not record a run twice. It is more than ir.RestartRecentRuns.
 	historySeenRuns = 64
 
 	// historyMessageBytes is the longest message of a sample.

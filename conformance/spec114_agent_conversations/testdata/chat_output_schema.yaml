@@ -1,0 +1,11 @@
+steps:
+  - action: chat.completion
+    with:
+      provider: local
+      model: test-model
+      prompt: Propose a plan.
+      chat: true
+    output_schema:
+      type: object
+      properties:
+        plan: {type: string}

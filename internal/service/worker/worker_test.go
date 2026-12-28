@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package worker_test
@@ -19,15 +19,15 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
-	"github.com/dagucloud/dagu/v2/internal/service/resource"
-	"github.com/dagucloud/dagu/v2/internal/service/worker"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/test"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/healthcheck"
+	"github.com/dagucloud/dagu/v3/internal/service/resource"
+	"github.com/dagucloud/dagu/v3/internal/service/worker"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/test"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -461,6 +461,38 @@ func TestWorkerRejectsInvalidLabels(t *testing.T) {
 	}
 }
 
+// A worker runs each task with its configuration, also when the context of
+// its caller carries none, as an embedded worker's does.
+func TestWorkerRunsTasksWithItsConfig(t *testing.T) {
+	t.Parallel()
+
+	cli := newMockCoordinatorCli()
+	var polls atomic.Int32
+	cli.SetPollFunc(func(ctx context.Context, _ backoff.RetryPolicy, _ *coordinatorv1.PollRequest) (*coordinatorv1.Task, error) {
+		if polls.Add(1) == 1 {
+			return &coordinatorv1.Task{DagRunId: "run-1", Target: "test.yaml"}, nil
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	cfg := &config.Config{}
+	w := worker.NewWorker("own-config", 1, cli, nil, cfg, nil)
+	got := make(chan *config.Config, 1)
+	w.SetHandler(&mockHandler{ExecuteFunc: func(ctx context.Context, _ *coordinatorv1.Task) error {
+		got <- config.GetConfig(ctx)
+		return nil
+	}})
+	go func() { _ = w.Start(context.Background()) }()
+
+	select {
+	case seen := <-got:
+		assert.Same(t, cfg, seen)
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker did not run the task")
+	}
+	require.NoError(t, w.Stop(context.Background()))
+}
+
 func TestWorkerHeartbeat(t *testing.T) {
 	t.Run("SendsHeartbeats", func(t *testing.T) {
 		// Setup test environment
@@ -836,6 +868,95 @@ func TestWorkerStopDeadline(t *testing.T) {
 		require.GreaterOrEqual(t, time.Since(begin), 200*time.Millisecond, "the signal waits for the drain")
 		require.Equal(t, syscall.SIGTERM, <-received)
 	})
+}
+
+// A signal can stop a worker that has not finished its start.
+func TestStopWhileStarting(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	w := worker.NewWorker("test-worker", 1, newMockCoordinatorCli(), nil, &config.Config{}, nil)
+	w.SetHandler(&mockHandler{})
+	w.SetSandboxCheck(func() error { return w.Stop(ctx) })
+
+	require.NoError(t, w.Start(ctx))
+	require.NoError(t, ctx.Err(), "the worker went on after the stop")
+}
+
+// A worker that waits for its runs to end before it stops still reports the
+// host of its sandboxes, so it still answers the calls of the server to
+// them.
+func TestSandboxCallsWhileDraining(t *testing.T) {
+	t.Parallel()
+	cli := newMockCoordinatorCli()
+	var dispatched atomic.Bool
+	// The end of the other poller's poll shows that Stop ended polling, so
+	// the test stops the worker only once that poll is under way.
+	polling, pollingStopped := make(chan struct{}), make(chan struct{})
+	var pollingOnce, stopOnce sync.Once
+	cli.SetPollFunc(func(ctx context.Context, _ backoff.RetryPolicy, _ *coordinatorv1.PollRequest) (*coordinatorv1.Task, error) {
+		if !dispatched.Swap(true) {
+			return &coordinatorv1.Task{DagRunId: "run-1", AttemptKey: "attempt-1"}, nil
+		}
+		pollingOnce.Do(func() { close(polling) })
+		<-ctx.Done()
+		stopOnce.Do(func() { close(pollingStopped) })
+		return nil, ctx.Err()
+	})
+	// Heartbeats hand the worker a call once the test asks.
+	asked := make(chan struct{})
+	cli.SetHeartbeatFunc(func(context.Context, *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
+		select {
+		case <-asked:
+			return &coordinatorv1.HeartbeatResponse{SandboxCalls: []*coordinatorv1.SandboxTicket{{CallId: "call-1"}}}, nil
+		default:
+			return &coordinatorv1.HeartbeatResponse{}, nil
+		}
+	})
+	answered := make(chan string, 1)
+	cli.SetAnswerSandboxFunc(func(_ context.Context, ticket *coordinatorv1.SandboxTicket) (coordinatorv1.CoordinatorService_AnswerSandboxClient, error) {
+		answered <- ticket.CallId
+		return nil, errors.New("the test answers no call")
+	})
+
+	cfg := &config.Config{}
+	cfg.SignalHandling.DrainTimeout = time.Minute
+	started, release := make(chan struct{}), make(chan struct{})
+	w := worker.NewWorker("test-worker", 2, cli, map[string]string{}, cfg, nil)
+	w.SetHandler(&mockHandler{ExecuteFunc: func(context.Context, *coordinatorv1.Task) error {
+		close(started)
+		<-release
+		return nil
+	}})
+	w.SetSandboxHost("host-a", "test-worker", nil)
+	go func() { _ = w.Start(context.Background()) }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run did not start")
+	}
+	select {
+	case <-polling:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the other poller did not poll")
+	}
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- w.Stop(context.Background()) }()
+	select {
+	case <-pollingStopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the worker did not stop polling")
+	}
+	close(asked)
+	select {
+	case call := <-answered:
+		assert.Equal(t, "call-1", call)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the draining worker did not answer the call")
+	}
+	close(release)
+	require.NoError(t, <-stopped)
 }
 
 func TestWorkerDefaultID(t *testing.T) {

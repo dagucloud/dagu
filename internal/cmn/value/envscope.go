@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package value
@@ -14,7 +14,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
 )
 
 // internalSecretPrefix must match secrets.PresolvedEnvPrefix.
@@ -39,6 +41,7 @@ const (
 	EnvSourcePresolved EnvSource = "presolved_build" // From presolved build env transport
 	EnvSourceSecret    EnvSource = "secret"          // From secrets
 	EnvSourceStepEnv   EnvSource = "step_env"        // From step.env field
+	EnvSourceTools     EnvSource = "tools"           // From the tools of the DAG on this host
 )
 
 // EnvSourceStep is deprecated: use EnvSourceOutput instead
@@ -67,6 +70,9 @@ type EnvScope struct {
 	// holdsMaskedOutput is set when this scope or a parent holds an entry
 	// marked Masked.
 	holdsMaskedOutput bool
+	// dollarMasker is what dollarSecrets returns, built on its first call.
+	dollarMasker *masking.Masker
+	dollarOnce   sync.Once
 }
 
 func (e *EnvScope) hasMaskedOutput() bool {
@@ -106,13 +112,24 @@ func hiddenFromWorkflows(key string) bool {
 		config.IsCredentialEnv(key)
 }
 
-// lookupProcessEnv looks name up in the process environment as a workflow
-// sees it: the expansion fallback when no scope applies.
-func lookupProcessEnv(name string) (string, bool) {
+// LookupProcessEnv looks name up in the process environment as a workflow
+// sees it: a credential of Dagu and an internal variable count as not set.
+// Code that looks up a name that a workflow chose must use it in place of
+// os.LookupEnv.
+func LookupProcessEnv(name string) (string, bool) {
 	if hiddenFromWorkflows(name) {
 		return "", false
 	}
 	return os.LookupEnv(name)
+}
+
+// ResolvePath is fileutil.ResolvePath for a path that a workflow gives: it
+// expands the variables that LookupProcessEnv finds.
+func ResolvePath(path string) (string, error) {
+	return fileutil.ResolvePathLiteral(os.Expand(path, func(name string) string {
+		value, _ := LookupProcessEnv(name)
+		return value
+	}))
 }
 
 // WithEntry returns a new EnvScope with the given entry added.
@@ -257,20 +274,46 @@ func (e *EnvScope) ToSliceWithoutOriginOrSources(origin string, sources ...EnvSo
 	return result
 }
 
-// Without returns a scope with one layer: the effective entries of this scope
-// except the entries that drop reports. The decision applies to the entry that
-// wins the scope chain, so a dropped name is absent, and no value that it
-// shadows takes its place. Each kept entry keeps its source and origin, and
-// the values added with WithMaskedSecrets stay.
+// Without returns a scope with the effective entries of this scope except the
+// entries that drop reports. The decision applies to the entry that wins the
+// scope chain, so a dropped name is absent, and no value that it shadows takes
+// its place. Each kept entry keeps its source and origin, and the values added
+// with WithMaskedSecrets stay. The entries of EnvSourceTools stay a layer above
+// the rest, so that Except(EnvSourceTools) still finds the entries they shadow.
 func (e *EnvScope) Without(drop func(EnvEntry) bool) *EnvScope {
 	result := &EnvScope{entries: make(map[string]EnvEntry), masked: make(map[string]string)}
 	if e == nil {
 		return result
 	}
+	winners := make(map[string]EnvEntry)
+	tools := make(map[string]EnvEntry)
 	for key, entry := range e.collectAllEntries() {
-		if drop(entry) {
+		winners[envScopeKeyID(key)] = entry
+		if entry.Source == EnvSourceTools && !drop(entry) {
+			tools[key] = entry
+		}
+	}
+	for key, entry := range e.collectMatchingEntries(func(entry EnvEntry) bool { return entry.Source != EnvSourceTools }) {
+		if drop(entry) || drop(winners[envScopeKeyID(key)]) {
 			continue
 		}
+		result.entries[key] = entry
+		result.holdsMaskedOutput = result.holdsMaskedOutput || entry.Masked
+	}
+	e.collectMasked(result.masked)
+	return result.WithEnvEntries(slices.Collect(maps.Values(tools)))
+}
+
+// Except returns a scope with one layer: the effective entries of this scope
+// as if the entries of sources were absent, so that a name whose entry is
+// excluded keeps the entry that it shadows, if any. Each entry keeps its
+// source and origin, and the values added with WithMaskedSecrets stay.
+func (e *EnvScope) Except(sources ...EnvSource) *EnvScope {
+	result := &EnvScope{entries: make(map[string]EnvEntry), masked: make(map[string]string)}
+	if e == nil {
+		return result
+	}
+	for key, entry := range e.collectMatchingEntries(func(entry EnvEntry) bool { return !slices.Contains(sources, entry.Source) }) {
 		result.entries[key] = entry
 		result.holdsMaskedOutput = result.holdsMaskedOutput || entry.Masked
 	}
@@ -446,6 +489,24 @@ func (e *EnvScope) AllSecrets() map[string]string {
 	secrets := e.AllBySource(EnvSourceSecret)
 	e.collectMasked(secrets)
 	return secrets
+}
+
+// dollarSecrets finds the secrets of the scope that contain a "$", in each
+// spelling that masking knows.
+func (e *EnvScope) dollarSecrets() *masking.Masker {
+	if e == nil {
+		return masking.NewValueMasker(nil)
+	}
+	e.dollarOnce.Do(func() {
+		var secrets []string
+		for _, secret := range e.AllSecrets() {
+			if strings.Contains(secret, "$") {
+				secrets = append(secrets, secret)
+			}
+		}
+		e.dollarMasker = masking.NewValueMasker(secrets)
+	})
+	return e.dollarMasker
 }
 
 func (e *EnvScope) collectMasked(result map[string]string) {

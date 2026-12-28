@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, render, screen, waitFor, within } from '@testing-library/react';
@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
-import { defaultWorkspaceSelection } from '@/lib/workspace';
+import { namespacesOn, WithNamespacesOn } from '@/test/namespaces';
 import NotificationsTab from '../NotificationsTab';
 
 const commandAccess = vi.hoisted(() => ({ canManage: true }));
@@ -18,6 +18,7 @@ vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/contexts/AuthContext')>()),
   useCanManageCommandChannels: () => commandAccess.canManage,
   useCommandChannelsEnabled: () => true,
+  useCanChangeNotificationChannels: () => true,
 }));
 
 const fetchMock = vi.fn();
@@ -33,7 +34,6 @@ const config: Config = {
   version: 'test',
   maxDashboardPageLimit: 100,
   remoteNodes: 'local',
-  initialWorkspaces: [],
   authMode: 'builtin',
   setupRequired: false,
   oidcEnabled: false,
@@ -98,18 +98,14 @@ function emptyResponse(status: number): Promise<Response> {
 // node selected in the toolbar.
 function renderTab(
   toolbarRemoteNode = 'local',
-  onDirtyChange?: (dirty: boolean) => void
+  onDirtyChange?: (dirty: boolean) => void,
+  wrapper?: React.JSXElementConstructor<{ children: React.ReactNode }>
 ) {
   return render(
     <MemoryRouter>
       <ConfigContext.Provider value={config}>
         <AppBarContext.Provider
-          value={
-            {
-              selectedRemoteNode: toolbarRemoteNode,
-              workspaceSelection: defaultWorkspaceSelection(),
-            } as never
-          }
+          value={{ selectedRemoteNode: toolbarRemoteNode } as never}
         >
           <RemoteNodeProvider remoteNode="local">
             <NotificationsTab
@@ -119,7 +115,8 @@ function renderTab(
           </RemoteNodeProvider>
         </AppBarContext.Provider>
       </ConfigContext.Provider>
-    </MemoryRouter>
+    </MemoryRouter>,
+    { wrapper }
   );
 }
 
@@ -146,11 +143,9 @@ beforeEach(() => {
         ],
       });
     }
-    if (url === '/api/v1/notification-routes/global?remoteNode=local') {
+    if (url === '/api/v1/notification-routes/namespace?remoteNode=local') {
       return jsonResponse({
-        scope: 'global',
         enabled: true,
-        inheritGlobal: true,
         routes: [
           {
             id: 'route-1',
@@ -355,7 +350,7 @@ describe('NotificationsTab', () => {
 
     expect(await screen.findByText('Inherited')).toBeVisible();
     expect(
-      screen.getByText('This workflow inherits Global rules.')
+      screen.getByText('This workflow inherits default namespace rules.')
     ).toBeVisible();
     expect(screen.getByText('Effective Inherited Routes')).toBeVisible();
     expect(await screen.findByText('Slack Ops')).toBeVisible();
@@ -363,6 +358,25 @@ describe('NotificationsTab', () => {
       screen.getByRole('button', { name: /configure workflow override/i })
     ).toBeVisible();
     expect(screen.queryByText('Send to')).not.toBeInTheDocument();
+  });
+
+  it('names the namespace whose rules it inherits', async () => {
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input: RequestInfo | URL) =>
+      answer(String(input).replace(`&namespace=${namespacesOn.namespace}`, ''))
+    );
+    renderTab('local', undefined, WithNamespacesOn);
+
+    expect(
+      await screen.findByText(
+        'This workflow inherits Payments namespace rules.'
+      )
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then namespace.'
+      )
+    ).toBeVisible();
   });
 
   // parity:notif-test-results

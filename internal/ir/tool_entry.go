@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -13,7 +13,7 @@ const (
 	ToolEntryDAG ToolEntryKind = "dag"
 )
 
-// ToolEntry is one tool entry of a chat step.
+// ToolEntry is one tool entry of a chat or agent.run step.
 type ToolEntry struct {
 	Kind ToolEntryKind `json:"kind"`
 	// Name is the key name of the entry: the name of the DAG. The tool name
@@ -35,6 +35,12 @@ const MaxToolNameLen = 64
 // ToolName returns the tool name that the name of the entry gives: each
 // character outside [A-Za-z0-9_-] becomes an underscore.
 func (e ToolEntry) ToolName() string {
+	return toolName(e.Name)
+}
+
+// toolName returns name with each character outside [A-Za-z0-9_-] replaced
+// by an underscore.
+func toolName(name string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-':
@@ -42,7 +48,43 @@ func (e ToolEntry) ToolName() string {
 		default:
 			return '_'
 		}
-	}, e.Name)
+	}, name)
+}
+
+// BuiltinTools is the neutral choice of the built-in tools of an agent.run
+// step (Spec 090, "The builtin category"). The CLI runs these tools itself.
+type BuiltinTools struct {
+	Read   bool `json:"read,omitempty"`
+	Write  bool `json:"write,omitempty"`
+	Edit   bool `json:"edit,omitempty"`
+	Search bool `json:"search,omitempty"`
+	// Shell is nil when the shell tool is not selected.
+	Shell *BuiltinShell `json:"shell,omitempty"`
+}
+
+// Names returns the names of the built-in tools that b turns on, in the
+// order read, write, edit, search, shell. A nil b turns on none.
+func (b *BuiltinTools) Names() []string {
+	if b == nil {
+		return nil
+	}
+	var names []string
+	for _, tool := range []struct {
+		name string
+		on   bool
+	}{{"read", b.Read}, {"write", b.Write}, {"edit", b.Edit}, {"search", b.Search}, {"shell", b.Shell != nil}} {
+		if tool.on {
+			names = append(names, tool.name)
+		}
+	}
+	return names
+}
+
+// BuiltinShell holds the command patterns of the shell tool. A pattern is a
+// command prefix. A final " *" means any arguments.
+type BuiltinShell struct {
+	Allow []string `json:"allow"`
+	Deny  []string `json:"deny,omitempty"`
 }
 
 // ToolParam is the value of one input of a tool entry.

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -6,7 +6,6 @@ package ir
 import (
 	"errors"
 	"fmt"
-	"slices"
 )
 
 // ErrNodeListOnWorkers refuses a dag.run child of a narrowed run that selects
@@ -60,19 +59,16 @@ const (
 )
 
 // NodeStepChild returns the DAG that a bound child run of the command step
-// stepName runs on one node (RFC 013): that step alone, in a node: required
-// DAG that keeps this DAG's settings. The parent step keeps its
-// dependencies, preconditions, continue_on, and output, and the node gives
-// the connection, so the child drops them along with every other step,
-// handler, and schedule.
+// stepName, a step or a handler, runs on one node (RFC 013): that step alone,
+// in a node: required DAG that keeps this DAG's settings. The parent step
+// keeps its dependencies, preconditions, continue_on, and output, and the
+// node gives the connection, so the child drops them along with every other
+// step, handler, and schedule. The child runs within this DAG's run, so it is
+// never disabled by itself.
 func (d *DAG) NodeStepChild(stepName string) (*DAG, error) {
-	idx := slices.IndexFunc(d.Steps, func(s Step) bool { return s.Name == stepName })
-	if idx < 0 {
-		return nil, fmt.Errorf("step %q not found in DAG %q", stepName, d.Name)
-	}
-	step := d.Steps[idx]
-	if step.Nodes == nil || step.SubDAG != nil {
-		return nil, fmt.Errorf("step %q is not a command step with nodes", stepName)
+	step, err := d.nodeStep(stepName)
+	if err != nil {
+		return nil, err
 	}
 	step.Nodes = nil
 	step.Depends, step.Dependencies, step.InferredDepends = nil, nil, nil
@@ -84,13 +80,42 @@ func (d *DAG) NodeStepChild(stepName string) (*DAG, error) {
 	child := d.Clone()
 	child.Steps = []Step{step}
 	child.NodeRequired = true
+	child.Disabled = false
 	child.SSH, child.Container = nil, nil
 	child.WorkerSelector, child.ForceLocal = nil, false
 	child.HandlerOn = HandlerOn{}
-	// A command step names no connection, so the child declares none.
-	child.Connections = nil
+	child.Outputs = nil
+	// A command step names no connection, so the child declares only those of
+	// the identities of the DAG's secrets, which stay with the child.
+	child.Connections = d.identityConnections()
+	child.MCPConnections, child.InheritedConnections = nil, nil
 	child.Preconditions = nil
 	child.Schedule, child.StopSchedule, child.RestartSchedule = nil, nil, nil
 	child.LocalDAGs = nil
 	return child, nil
+}
+
+// nodeStep returns the command step with nodes named name: a step or a
+// handler. Validation keeps a handler with nodes from sharing its name with a
+// step with nodes, so at most one step matches.
+func (d *DAG) nodeStep(name string) (Step, error) {
+	handlers := d.handlerSteps()
+	candidates := make([]*Step, 0, len(d.Steps)+len(handlers))
+	for i := range d.Steps {
+		candidates = append(candidates, &d.Steps[i])
+	}
+	named := false
+	for _, step := range append(candidates, handlers...) {
+		if step == nil || step.Name != name {
+			continue
+		}
+		if step.Nodes != nil && step.SubDAG == nil {
+			return *step, nil
+		}
+		named = true
+	}
+	if named {
+		return Step{}, fmt.Errorf("step %q is not a command step with nodes", name)
+	}
+	return Step{}, fmt.Errorf("step %q not found in DAG %q", name, d.Name)
 }

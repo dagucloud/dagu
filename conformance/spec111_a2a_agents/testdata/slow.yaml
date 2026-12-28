@@ -1,0 +1,3 @@
+# Runs until it is canceled, so CancelTask has a run to stop.
+steps:
+  - run: sleep 60

@@ -1,0 +1,8 @@
+steps:
+  - id: both_keys
+    action: state.get
+    with:
+      scope: custom
+      store: orders
+      namespace: orders
+      key: cursor

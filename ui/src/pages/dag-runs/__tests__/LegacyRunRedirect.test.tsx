@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { cleanup, render, screen } from '@testing-library/react';
@@ -52,11 +52,12 @@ afterEach(cleanup);
 
 // parity:run-page-route
 describe('LegacyRunRedirect', () => {
+  // A v2 link's ?workspace names no namespace, so the redirect drops it.
   it('sends the run page to the workflow page with ?run', () => {
     renderAt('/dag-runs/etl/run-1?remoteNode=edge&workspace=ops');
 
     expect(screen.getByTestId('location')).toHaveTextContent(
-      '/dags/etl?remoteNode=edge&workspace=ops&run=run-1'
+      '/dags/etl?remoteNode=edge&run=run-1'
     );
   });
 
@@ -84,6 +85,24 @@ describe('LegacyRunRedirect', () => {
     ]);
     expect(screen.getByTestId('location')).toHaveTextContent(
       '/dags/nightly?remoteNode=local&run=run-9'
+    );
+  });
+
+  // A notification or incident link names the run's namespace.
+  it('reads and keeps the namespace of the link', () => {
+    h.latest = { data: { dagRunDetails: { dagRunId: 'run-9' } } };
+    renderAt('/dag-runs/nightly/latest?namespace=ops');
+
+    expect(h.calls).toEqual([
+      {
+        params: {
+          path: { name: 'nightly', dagRunId: 'latest' },
+          query: { remoteNode: 'local', namespace: 'ops' },
+        },
+      },
+    ]);
+    expect(screen.getByTestId('location')).toHaveTextContent(
+      '/dags/nightly?remoteNode=local&run=run-9&namespace=ops'
     );
   });
 

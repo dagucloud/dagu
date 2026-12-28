@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package writegate
@@ -7,7 +7,7 @@ import (
 	"encoding/base64"
 	"testing"
 
-	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
+	cmnconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/text/encoding"
@@ -19,10 +19,15 @@ func TestClassify(t *testing.T) {
 	t.Parallel()
 
 	r := newRules(Policy{
-		SignIn:     []Rule{{Host: "login.example.com", Path: "/session", Secret: "PW"}, {Host: "sso.example.com", Path: "/oauth/*"}},
+		SignIn: []Rule{
+			{Host: "login.example.com", Path: "/session", Secret: "PW"},
+			{Host: "login.example.com", Path: "/file", Secret: "FILE"},
+			{Host: "login.example.com", Path: "/blank", Secret: "BLANK"},
+			{Host: "sso.example.com", Path: "/oauth/*"},
+		},
 		Writes:     []Rule{{Host: "app.example.com", Path: "/items/delete"}},
 		NoiseHosts: []string{"*.stats.example.com"},
-	}, map[string]string{"PW": "p@ss word"})
+	}, map[string]string{"PW": "p@ss word", "FILE": "p@ss file\n", "BLANK": "\n"})
 	cases := []struct {
 		name  string
 		req   request
@@ -36,6 +41,8 @@ func TestClassify(t *testing.T) {
 		{"sign-in with its secret", request{Method: "POST", URL: "https://login.example.com/session", Body: []byte("pw=p%40ss+word")}, ClassSignIn, true},
 		{"sign-in without it", request{Method: "POST", URL: "https://login.example.com/session", Body: []byte("pw=guess")}, ClassWrite, true},
 		{"sign-in elsewhere", request{Method: "POST", URL: "https://login.example.com/profile", Body: []byte("pw=p@ss word")}, ClassWrite, true},
+		{"sign-in without the line break of its secret", request{Method: "POST", URL: "https://login.example.com/file", Body: []byte("pw=p%40ss+file")}, ClassSignIn, true},
+		{"sign-in with a blank secret", request{Method: "POST", URL: "https://login.example.com/blank", Body: []byte("pw=guess")}, ClassWrite, true},
 		{"sign-in under a path", request{Method: "POST", URL: "https://sso.example.com/oauth/token"}, ClassSignIn, true},
 		{"beacon", request{Method: "POST", URL: "https://app.example.com/log", ResourceType: "Ping"}, ClassNoise, true},
 		{"report", request{Method: "POST", URL: "https://app.example.com/csp", ResourceType: "CSPViolationReport"}, ClassNoise, true},
@@ -91,7 +98,8 @@ func TestForeign(t *testing.T) {
 }
 
 // The writes of one kind sign alike however their values change between
-// runs, and writes of other kinds sign apart.
+// runs, and writes of other kinds sign apart. A body cut short signs by the
+// keys it shows, nested ones too.
 func TestSignatureStaysAcrossRuns(t *testing.T) {
 	t.Parallel()
 
@@ -106,6 +114,8 @@ func TestSignatureStaysAcrossRuns(t *testing.T) {
 				Body: []byte(`{"operationName":"CreateDeal","variables":{"input":{"ref":"Xk9fQ2LmPz"}}}`)},
 			{Method: "PUT", URL: "https://app.example.com/api/r/MRCgAOBiKR/rows/fe2949", ContentType: "application/json",
 				Body: []byte(`{"rows":{"YMDiNH":{"amount":1}}}`)},
+			{Method: "POST", URL: "https://app.example.com/api/notes", ContentType: "application/json",
+				Body: []byte(`{"note":{"title":"Q3","tags":["a"]},"text":"Long te`), BodyBytes: 1 << 20},
 		},
 		{
 			{Method: "POST", URL: "https://app.example.com/api/companies/987/deals/1f0e2d3c-4b5a-6978-8a9b-abcdefabcdef?_=1761469999&company_id=987",
@@ -116,6 +126,8 @@ func TestSignatureStaysAcrossRuns(t *testing.T) {
 				Body: []byte(`{"operationName":"CreateDeal","variables":{"input":{"ref":"Qr7tUv0WxY"}}}`)},
 			{Method: "PUT", URL: "https://app.example.com/api/r/bHLLPDa9il/rows/7d4527", ContentType: "application/json",
 				Body: []byte(`{"rows":{"Z5Igg4":{"amount":2}}}`)},
+			{Method: "POST", URL: "https://app.example.com/api/notes", ContentType: "application/json",
+				Body: []byte(`{"note":{"title":"Q4 plan","tags":["b","c"]},"text":"Other te`), BodyBytes: 1 << 20},
 		},
 	}
 	sign := func(reqs []request) []string {
@@ -132,6 +144,7 @@ func TestSignatureStaysAcrossRuns(t *testing.T) {
 		"POST https://app.example.com/Default.aspx?sid {__EVENTTARGET,__VIEWSTATE,rows[][amount]} __EVENTTARGET=ctl00$Save",
 		"POST https://app.example.com/graphql? {operationName,variables.input.ref} operationName=CreateDeal",
 		"PUT https://app.example.com/api/r/{id}/rows/{id}? {rows.{key}.amount}",
+		"POST https://app.example.com/api/notes? {note,tags,text,title}",
 	}, first)
 
 	other := r.describe(request{Method: "POST", URL: "https://app.example.com/graphql", ContentType: "application/json",
@@ -142,7 +155,7 @@ func TestSignatureStaysAcrossRuns(t *testing.T) {
 func TestDescribeHidesSensitiveValues(t *testing.T) {
 	t.Parallel()
 
-	r := newRules(Policy{}, map[string]string{"KEY": "sk-live-42"})
+	r := newRules(Policy{}, map[string]string{"KEY": "sk-live-42", "FILE": "p@ss file\n"})
 	cases := []struct {
 		name, contentType, body, url, keeps, hides string
 	}{
@@ -152,14 +165,32 @@ func TestDescribeHidesSensitiveValues(t *testing.T) {
 		{"form pin", "application/x-www-form-urlencoded", "user=a&pin=0000", "https://x/y", "user=a", "0000"},
 		{"multipart", "multipart/form-data; boundary=B", "--B\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nhello\r\n--B\r\nContent-Disposition: form-data; name=\"authenticity_token\"\r\n\r\nzzz\r\n--B--\r\n", "https://x/y", "hello", "zzz"},
 		{"cut json", "application/json", `{"user":"a","password":"hunt`, "https://x/y", `"user":"a"`, "hunt"},
+		{"nested json object", "application/json", `{"auth":{"user":"a","password":"hunter2"}}`, "https://x/y", `"user":"a"`, "hunter2"},
+		{"nested json first key", "application/json", `{"auth":{"password":"hunter2"},"user":"a"}`, "https://x/y", `"user":"a"`, "hunter2"},
+		{"nested json spaced", "application/json", `{"auth": {"password": "hunter2", "user": "a"}}`, "https://x/y", `"user": "a"`, "hunter2"},
+		{"nested json array", "application/json", `{"items":[{"user":"a","token":"secret-jwt","otp":123456}]}`, "https://x/y", `"user":"a"`, "secret-jwt"},
+		{"nested json array otp", "application/json", `{"items":[{"user":"a","token":"secret-jwt","otp":123456}]}`, "https://x/y", `"user":"a"`, "123456"},
+		{"sensitive json object value", "application/json", `{"user":"a","token":{"access":"abc-secret","refresh":"xyz-secret"}}`, "https://x/y", `"user":"a"`, "xyz-secret"},
+		{"cut nested json", "application/json", `{"auth":{"user":"a","password":"hunt`, "https://x/y", `"user":"a"`, "hunt"},
+		{"stray quote in json", "application/json", `{"user":"a","note":ab"c, "password":"hunter2"}`, "https://x/y", `"user":"a"`, "hunter2"},
 		{"query", "", "", "https://x/y?user=a&access_token=abc", "user=a", "abc"},
+		{"query malformed escape", "", "", "https://x/y?user=a&access_token=secret-tok&bad=%ZZ", "user=a", "secret-tok"},
+		{"url userinfo", "", "", "https://alice:hunter2@x/y?user=a", "user=a", "hunter2"},
+		{"url userinfo username", "", "", "https://alice:hunter2@x/y?user=a", "user=a", "alice"},
+		{"form malformed key escape", "application/x-www-form-urlencoded", "user=a&password%ZZ=hunter2", "https://x/y", "user=a", "hunter2"},
 		{"secret", "text/plain", "key is sk-live-42", "https://x/y?k=sk-live-42", "key is", "sk-live-42"},
+		{"encoded secret without its line break", "application/x-www-form-urlencoded", "user=a&note=p%40ss+file", "https://x/y", "user=a", "p%40ss"},
 	}
 	for _, tc := range cases {
 		d := r.describe(request{Method: "POST", URL: tc.url, ContentType: tc.contentType, Body: []byte(tc.body), BodyBytes: int64(len(tc.body))})
 		assert.Contains(t, d.URL+" "+d.Body, tc.keeps, tc.name)
 		assert.NotContains(t, d.URL+" "+d.Body, tc.hides, tc.name)
 	}
+
+	// An unparseable URL still masks configured secrets in Signature as well as URL.
+	bad := r.describe(request{Method: "POST", URL: "https://x/y?k=sk-live-42\x7f"})
+	assert.NotContains(t, bad.URL, "sk-live-42")
+	assert.NotContains(t, bad.Signature, "sk-live-42")
 }
 
 // An answer the browser hands over as bytes reads as text in the charset

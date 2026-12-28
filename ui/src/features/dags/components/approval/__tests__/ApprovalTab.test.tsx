@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // parity:test-approval-tab-untested parity:api-manual-actions
@@ -18,6 +18,7 @@ import {
   Status,
   StatusLabel,
 } from '@/api/v1/schema';
+import { useCanExecute } from '@/contexts/AuthContext';
 import { useClient } from '@/hooks/api';
 import { ApprovalTab } from '../ApprovalTab';
 
@@ -36,8 +37,16 @@ vi.mock('@/hooks/api', () => ({
   }),
 }));
 
+vi.mock('@/hooks/useStepLogSSE', () => ({
+  useStepLogSSE: () => ({ data: null, isConnected: false }),
+}));
+
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'worker-a',
+}));
+
+vi.mock('@/contexts/AuthContext', () => ({
+  useCanExecute: vi.fn(),
 }));
 
 function approvalNode(name: string, extra: Partial<Node> = {}): Node {
@@ -99,6 +108,7 @@ function approvalRun(extra: Partial<Details> = {}): Details {
 }
 
 beforeEach(() => {
+  vi.mocked(useCanExecute).mockReturnValue(true);
   postMock.mockResolvedValue({ error: undefined });
   vi.mocked(useClient).mockReturnValue({
     POST: postMock,
@@ -145,6 +155,35 @@ describe('ApprovalTab', () => {
     expect(container.querySelector('.rounded-lg')).toBeNull();
   });
 
+  // Its chat takes the change that a person wants; a retry would send the
+  // prompt of the step again.
+  it('offers no retry for a chat step whose retry takes no input', () => {
+    const chat = approvalNode('plan', { chat: { endedAt: 'x' } });
+    chat.step = { ...chat.step, chat: true, approval: { prompt: 'Proceed?' } };
+    render(
+      <ApprovalTab dagRun={approvalRun({ nodes: [chat] })} dagName="release" />
+    );
+
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('disables the actions without execute permission', () => {
+    vi.mocked(useCanExecute).mockReturnValue(false);
+    render(
+      <ApprovalTab dagRun={approvalRun()} dagName="release" stepName="gate-a" />
+    );
+
+    for (const name of ['Approve', 'Retry', 'Reject']) {
+      expect(screen.getByRole('button', { name })).toBeDisabled();
+    }
+    expect(
+      screen.getByText(
+        'Execute permission is required to act on this approval.'
+      )
+    ).toBeVisible();
+  });
+
   it('shows the empty state for a step filter that waits for nothing', () => {
     render(
       <ApprovalTab dagRun={approvalRun()} dagName="release" stepName="build" />
@@ -176,7 +215,7 @@ describe('ApprovalTab', () => {
         {
           params: {
             path: { name: 'release', dagRunId: 'run-1', stepName: 'gate-a' },
-            query: { remoteNode: 'worker-a' },
+            query: { remoteNode: 'worker-a', expectedIteration: 0 },
           },
           body: { inputs: { reason: 'checked' } },
         }
@@ -209,7 +248,7 @@ describe('ApprovalTab', () => {
         {
           params: {
             path: { name: 'release', dagRunId: 'run-1', stepName: 'gate-a' },
-            query: { remoteNode: 'worker-a' },
+            query: { remoteNode: 'worker-a', expectedIteration: 0 },
           },
           body: { reason: 'not now' },
         }
@@ -239,7 +278,7 @@ describe('ApprovalTab', () => {
         {
           params: {
             path: { name: 'release', dagRunId: 'run-1', stepName: 'gate-b' },
-            query: { remoteNode: 'worker-a' },
+            query: { remoteNode: 'worker-a', expectedIteration: 2 },
           },
           body: { inputs: { reason: 'flaky test fixed' } },
         }
@@ -279,7 +318,7 @@ describe('ApprovalTab', () => {
               stepName: 'gate-a',
               subDAGRunId: 'sub-1',
             },
-            query: { remoteNode: 'worker-a' },
+            query: { remoteNode: 'worker-a', expectedIteration: 0 },
           },
           body: { inputs: { reason: 'checked' } },
         }
@@ -289,8 +328,14 @@ describe('ApprovalTab', () => {
 
   it('keeps the dialog open and shows a refused approval', async () => {
     postMock.mockResolvedValue({ error: { message: 'not waiting' } });
+    const onChanged = vi.fn();
     render(
-      <ApprovalTab dagRun={approvalRun()} dagName="release" stepName="gate-a" />
+      <ApprovalTab
+        dagRun={approvalRun()}
+        dagName="release"
+        stepName="gate-a"
+        onChanged={onChanged}
+      />
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
@@ -301,7 +346,41 @@ describe('ApprovalTab', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Approve' }));
 
     expect(await within(dialog).findByText('not waiting')).toBeVisible();
+    // A refresh now could take the dialog and its error away.
+    expect(onChanged).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(onChanged).toHaveBeenCalledOnce();
   });
+
+  // A push back runs the step again while a dialog is open. What the person
+  // reviewed is the earlier result, so the server must refuse the decision.
+  it.each(['Approve', 'Retry', 'Reject'])(
+    'sends the reviewed iteration with %s after a push back',
+    async (action) => {
+      const run = (approvalIteration: number) =>
+        approvalRun({
+          nodes: [
+            approvalNode('gate-a', {
+              approvalIteration,
+              step: { name: 'gate-a', approval: {} },
+            }),
+          ],
+        });
+      const { rerender } = render(
+        <ApprovalTab dagRun={run(1)} dagName="release" />
+      );
+      fireEvent.click(screen.getByRole('button', { name: action }));
+      rerender(<ApprovalTab dagRun={run(2)} dagName="release" />);
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.click(within(dialog).getByRole('button', { name: action }));
+
+      await waitFor(() => expect(postMock).toHaveBeenCalledOnce());
+      expect(postMock.mock.calls[0]?.[1].params.query).toEqual({
+        remoteNode: 'worker-a',
+        expectedIteration: 1,
+      });
+    }
+  );
 });
 
 const BASE_ALL =

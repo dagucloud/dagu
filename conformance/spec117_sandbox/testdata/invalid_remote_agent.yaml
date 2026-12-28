@@ -1,0 +1,11 @@
+harnesses:
+  remote:
+    protocol: acp
+    transport: websocket
+    url: wss://agent.example.com/acp
+    cwd: /work
+steps:
+  - id: a
+    sandbox: { image: node:22 }
+    action: harness.run
+    with: { provider: remote, prompt: Fix it. }

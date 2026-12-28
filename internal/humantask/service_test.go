@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package humantask
@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -171,13 +171,19 @@ func TestInterruptedAdmission(t *testing.T) {
 				stored, err = attempt.ReadStatusUncached(t.Context())
 				require.NoError(t, err)
 				assert.Equal(t, admissionID, stored.ResumeAdmission.ID)
-				assert.True(t, stored.ResumeAdmission.Admitted)
+				assert.False(t, stored.ResumeAdmission.Admitted)
+				unpublished, err := queue.ResumeAdmissionUnpublished(t.Context(), fixture.service.QueueStore, fixture.dag, stored)
+				require.NoError(t, err)
+				assert.False(t, unpublished)
 				assert.Equal(t, completedAt, stored.Nodes[0].FinishedAt)
 				assert.Equal(t, "alice", stored.Nodes[0].HumanTaskCompletedBy)
 				assert.Equal(t, "user-1", stored.Nodes[0].HumanTaskCompletedByID)
 				assert.JSONEq(t, `{}`, string(stored.Nodes[0].HumanTaskInput))
-				_, err = fixture.completeReview(t)
+				repeatResult, err := fixture.completeReview(t)
 				require.NoError(t, err)
+				assert.True(t, repeatResult.AlreadyCompleted)
+				assert.False(t, repeatResult.ResumeRequested)
+				assert.False(t, repeatResult.Queued)
 				repeated, err := fixture.service.QueueStore.List(t.Context(), fixture.dag.ProcGroup())
 				require.NoError(t, err)
 				require.Len(t, repeated, 1)
@@ -197,7 +203,7 @@ func TestConcurrentAdmissionRecovery(t *testing.T) {
 		wg.Go(func() {
 			service := &Service{
 				DAGRunRepository: testutil.NewFileDAGRunRepository(history, persis.DAGRunRepositoryOptions{}),
-				QueueStore:       store.NewQueueStore(file.NewCollection(queueDir)), ProcRepository: serviceProcRepository{},
+				QueueStore:       store.NewQueueStore(file.NewCollection(queueDir)), ProcRepository: serviceProcRepository{}, Owner: serviceOwner{},
 			}
 			var result Result
 			var err error
@@ -244,15 +250,34 @@ func TestAdmissionIndexFailure(t *testing.T) {
 	status, err := attempt.ReadStatus(t.Context())
 	require.NoError(t, err)
 	assert.True(t, queue.ResumeAdmissionPending(status))
-	page, err := queueStore.ListCursor(t.Context(), fixture.dag.ProcGroup(), "", 10)
+	assert.True(t, ResumePending(status))
+	unpublished, err := queue.ResumeAdmissionUnpublished(t.Context(), queueStore, fixture.dag, status)
 	require.NoError(t, err)
-	require.Len(t, page.Items, 1)
+	assert.True(t, unpublished)
+	// Approval-only runs with a pending resume admission are not human-task resumes.
+	approvalOnly := &ir.DAGRunStatus{
+		Name: "approval-only", DAGRunID: "run-a", AttemptID: "att-1",
+		Status: ir.Queued, Resume: true, QueuedAt: status.QueuedAt,
+		ResumeAdmission: &ir.ResumeAdmission{ID: "approval-admission"},
+		Nodes: []*ir.Node{{
+			Step:   ir.Step{Name: "gate", Approval: &ir.ApprovalConfig{Prompt: "Approve"}},
+			Status: ir.NodeSucceeded, ApprovedAt: "2026-10-22T01:02:03Z",
+		}},
+	}
+	assert.False(t, ResumePending(approvalOnly))
 
 	fixture.service.QueueStore = store.NewQueueStore(file.NewCollection(queueDir))
 	result, err := fixture.service.Resume(t.Context(), fixture.dag.Name, fixture.status.DAGRunID)
 	require.NoError(t, err)
 	assert.False(t, result.Queued, "reuse the already written item")
-	page, err = fixture.service.QueueStore.ListCursor(t.Context(), fixture.dag.ProcGroup(), "", 10)
+	// Checked before the list below, which repairs a stale index itself.
+	status, err = attempt.ReadStatusUncached(t.Context())
+	require.NoError(t, err)
+	assert.False(t, status.ResumeAdmission.Admitted)
+	unpublished, err = queue.ResumeAdmissionUnpublished(t.Context(), fixture.service.QueueStore, fixture.dag, status)
+	require.NoError(t, err)
+	assert.False(t, unpublished)
+	page, err := fixture.service.QueueStore.ListCursor(t.Context(), fixture.dag.ProcGroup(), "", 10)
 	require.NoError(t, err)
 	require.Len(t, page.Items, 2)
 	matches := 0
@@ -264,9 +289,6 @@ func TestAdmissionIndexFailure(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, matches)
-	status, err = attempt.ReadStatusUncached(t.Context())
-	require.NoError(t, err)
-	assert.True(t, status.ResumeAdmission.Admitted)
 }
 
 type failedQueueIndexCollection struct{ persis.Collection }
@@ -291,6 +313,7 @@ func TestAdmissionProcessExit(t *testing.T) {
 		service := &Service{
 			DAGRunRepository: testutil.NewFileDAGRunRepository(filepath.Join(root, "history"), persis.DAGRunRepositoryOptions{}),
 			QueueStore:       store.NewQueueStore(&exitingQueueCollection{Collection: file.NewCollection(filepath.Join(root, "queue"))}),
+			Owner:            serviceOwner{},
 		}
 		_, err := service.Complete(t.Context(), CompleteRequest{
 			DAGName: "deploy", DAGRunID: "run-1", StepID: "review", Input: Input{Values: map[string]any{}},
@@ -310,7 +333,11 @@ func TestAdmissionProcessExit(t *testing.T) {
 	require.Equal(t, 73, exitError.ExitCode(), "%s", output)
 
 	fixture.service.DAGRunRepository = testutil.NewFileDAGRunRepository(history, persis.DAGRunRepositoryOptions{})
-	fixture.service.QueueStore = store.NewQueueStore(file.NewCollection(queueDir))
+	// A recovery call can run out of time after it creates the item, as a
+	// slow first lock acquisition does on Windows. The call that records the
+	// admission then finds the item present, so Result.Queued depends on
+	// timing; the stored admission and its single item do not.
+	fixture.service.QueueStore = store.NewQueueStore(&timedOutQueueCollection{Collection: file.NewCollection(queueDir)})
 	fixture.service.EnqueueTimeout = 200 * time.Millisecond
 	// The existing file-store lock lease lasts 30 seconds after an abrupt
 	// exit. Recovery retries it normally; the test never deletes the lock.
@@ -320,10 +347,40 @@ func TestAdmissionProcessExit(t *testing.T) {
 		return err == nil
 	}, 40*time.Second, 100*time.Millisecond)
 	require.NoError(t, err)
-	assert.True(t, result.Queued)
+	assert.True(t, result.ResumeRequested)
+	attempt, err := fixture.service.DAGRunRepository.FindAttempt(t.Context(), fixture.status.DAGRun())
+	require.NoError(t, err)
+	stored, err := attempt.ReadStatusUncached(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, stored.ResumeAdmission)
+	assert.False(t, stored.ResumeAdmission.Admitted)
+	unpublished, err := queue.ResumeAdmissionUnpublished(t.Context(), fixture.service.QueueStore, fixture.dag, stored)
+	require.NoError(t, err)
+	assert.False(t, unpublished)
 	items, err := fixture.service.QueueStore.List(t.Context(), fixture.dag.ProcGroup())
 	require.NoError(t, err)
-	assert.Len(t, items, 1)
+	require.Len(t, items, 1)
+	item, ok := items[0].(queue.RetryAdmissionItem)
+	require.True(t, ok)
+	require.NotNil(t, item.RetryAdmission())
+	assert.True(t, queue.MatchesRetryAdmission(items[0], stored))
+	ref, err := items[0].Data()
+	require.NoError(t, err)
+	assert.Equal(t, fixture.status.DAGRun(), *ref)
+}
+
+// timedOutQueueCollection reports a deadline from its first successful Create.
+type timedOutQueueCollection struct {
+	persis.Collection
+	timedOut bool
+}
+
+func (c *timedOutQueueCollection) Create(ctx context.Context, record *persis.Record) error {
+	if err := c.Collection.Create(ctx, record); err != nil || c.timedOut {
+		return err
+	}
+	c.timedOut = true
+	return context.DeadlineExceeded
 }
 
 type exitingQueueCollection struct{ persis.Collection }
@@ -521,7 +578,6 @@ func TestCompleteResumesUnblockedBranch(t *testing.T) {
 			waitingApprovalNode(),
 			stepNode("after", ir.NodeNotStarted, "Review"),
 		}},
-		// Router targets continue past a skipped route.
 		{name: "skipped dependency continues", nodes: []*ir.Node{
 			waitingHumanTaskNode("Other"),
 			continuedSkip,
@@ -532,6 +588,24 @@ func TestCompleteResumesUnblockedBranch(t *testing.T) {
 			retrySkip,
 			stepNode("after", ir.NodeNotStarted, "Review", "side"),
 		}},
+		// ok runs after pick, so after joins the route pick picked.
+		{name: "joins picked route", nodes: append(routedBranches(),
+			waitingHumanTaskNode("Other"),
+			stepNode("after", ir.NodeNotStarted, "Review", "ok", "side"),
+		)},
+		// Only a retry runs a step again that has ended.
+		{name: "failed step elsewhere", nodes: []*ir.Node{
+			waitingHumanTaskNode("Other"),
+			stepNode("lint", ir.NodeFailed),
+			stepNode("deploy", ir.NodeAborted, "lint"),
+			stepNode("after", ir.NodeNotStarted, "Review"),
+		}},
+		// mid is not routed once Review completes, which lets join run.
+		{name: "joins picked route after a step not routed", nodes: append(routedBranches(),
+			waitingHumanTaskNode("Other"),
+			stepNode("mid", ir.NodeNotStarted, "side", "Review"),
+			stepNode("join", ir.NodeNotStarted, "mid", "ok"),
+		)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -562,9 +636,10 @@ func TestCompleteKeepsWaitingWhenNoStepIsReady(t *testing.T) {
 		}},
 		// Build inputs can add producer edges that the stored status does not record.
 		{name: "build inputs", nodes: []*ir.Node{waitingHumanTaskNode("Other"), buildConsumer}},
-		// Agent DAG steps declare no dependencies.
-		{name: "no dependencies", nodes: []*ir.Node{
+		// The steps of an agent DAG declare no dependencies.
+		{name: "agent DAG", nodes: []*ir.Node{
 			waitingHumanTaskNode("Other"),
+			stepNode(ir.AgentStepName, ir.NodeNotStarted),
 			stepNode("next", ir.NodeNotStarted),
 		}},
 		// The resumed attempt would only mark the step skipped.
@@ -573,16 +648,15 @@ func TestCompleteKeepsWaitingWhenNoStepIsReady(t *testing.T) {
 			stepNode("side", ir.NodeSkipped),
 			stepNode("after", ir.NodeNotStarted, "Review", "side"),
 		}},
-		// Every resume re-runs failed steps, so they run once after the last task.
-		{name: "failed step elsewhere", nodes: []*ir.Node{
+		// Review does not run after pick, so after is off its route.
+		{name: "dependency not routed", nodes: append(routedBranches(),
+			waitingHumanTaskNode("Other"),
+			stepNode("after", ir.NodeNotStarted, "Review", "side"),
+		)},
+		{name: "after a failed step", nodes: []*ir.Node{
 			waitingHumanTaskNode("Other"),
 			stepNode("lint", ir.NodeFailed),
-			stepNode("after", ir.NodeNotStarted, "Review"),
-		}},
-		{name: "aborted step elsewhere", nodes: []*ir.Node{
-			waitingHumanTaskNode("Other"),
-			stepNode("lint", ir.NodeAborted),
-			stepNode("after", ir.NodeNotStarted, "Review"),
+			stepNode("after", ir.NodeNotStarted, "Review", "lint"),
 		}},
 	}
 	for _, tt := range tests {
@@ -668,51 +742,6 @@ func TestResumePendingUntilUnblockedStepRuns(t *testing.T) {
 	_, err = fixture.service.Resume(t.Context(), fixture.dag.Name, fixture.status.DAGRunID)
 	require.Error(t, err)
 	assert.Equal(t, ErrorConflict, KindOf(err))
-}
-
-// Approving a step resumes the branches it unblocks even while another manual
-// step keeps waiting, unless the resume would re-run a retryable step.
-func TestUnblockedNodeReady(t *testing.T) {
-	tests := []struct {
-		name  string
-		nodes []*ir.Node
-		want  bool
-	}{
-		{name: "approved gate unblocks dependent", want: true, nodes: []*ir.Node{
-			{Step: ir.Step{ID: "gate", Name: "gate", Approval: &ir.ApprovalConfig{}}, Status: ir.NodeSucceeded},
-			waitingApprovalNode(),
-			stepNode("after", ir.NodeNotStarted, "gate"),
-		}},
-		{name: "dependent still blocked", want: false, nodes: []*ir.Node{
-			{Step: ir.Step{ID: "gate", Name: "gate", Approval: &ir.ApprovalConfig{}}, Status: ir.NodeSucceeded},
-			waitingApprovalNode(),
-			stepNode("after", ir.NodeNotStarted, "Approval"),
-		}},
-		{name: "nothing to run", want: false, nodes: []*ir.Node{
-			{Step: ir.Step{ID: "gate", Name: "gate", Approval: &ir.ApprovalConfig{}}, Status: ir.NodeSucceeded},
-			waitingApprovalNode(),
-		}},
-		// Every resume re-runs failed steps, so they run once after the last
-		// manual step resolves instead of once per approval.
-		{name: "failed step elsewhere", want: false, nodes: []*ir.Node{
-			{Step: ir.Step{ID: "gate", Name: "gate", Approval: &ir.ApprovalConfig{}}, Status: ir.NodeSucceeded},
-			waitingApprovalNode(),
-			stepNode("lint", ir.NodeFailed),
-			stepNode("after", ir.NodeNotStarted, "gate"),
-		}},
-		{name: "partially succeeded step elsewhere", want: true, nodes: []*ir.Node{
-			{Step: ir.Step{ID: "gate", Name: "gate", Approval: &ir.ApprovalConfig{}}, Status: ir.NodeSucceeded},
-			waitingApprovalNode(),
-			stepNode("lint", ir.NodePartiallySucceeded),
-			stepNode("after", ir.NodeNotStarted, "gate"),
-		}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, UnblockedNodeReady(&ir.DAGRunStatus{Status: ir.Waiting, Nodes: tt.nodes}))
-		})
-	}
-	assert.False(t, UnblockedNodeReady(nil))
 }
 
 func TestCompleteEnqueuesRemoteResume(t *testing.T) {
@@ -870,6 +899,7 @@ func newServiceFixture(t *testing.T, form json.RawMessage) *serviceFixture {
 			DAGRunRepository: persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{}),
 			QueueStore:       queue,
 			ProcRepository:   serviceProcRepository{},
+			Owner:            serviceOwner{},
 			Now:              func() time.Time { return now },
 		},
 	}
@@ -894,6 +924,19 @@ func waitingApprovalNode() *ir.Node {
 		Step:   ir.Step{ID: "approval", Name: "Approval", Approval: &ir.ApprovalConfig{}},
 		Status: ir.NodeWaiting,
 	}
+}
+
+// routedBranches returns a router, pick, that routed ok and did not route
+// side.
+func routedBranches() []*ir.Node {
+	pick := stepNode("pick", ir.NodeSucceeded)
+	pick.Step.Router = &ir.RouterConfig{Value: "ok", Routes: []ir.RouteEntry{
+		{Pattern: "ok", Targets: []string{"ok"}},
+		{Pattern: "side", Targets: []string{"side"}},
+	}}
+	side := stepNode("side", ir.NodeSkipped, "pick")
+	side.NotRoutedBy = []string{"pick"}
+	return []*ir.Node{pick, stepNode("ok", ir.NodeSucceeded, "pick"), side}
 }
 
 func stepNode(name string, status ir.NodeStatus, depends ...string) *ir.Node {
@@ -1025,4 +1068,13 @@ func (s *serviceQueueStore) Enqueue(_ context.Context, _ string, _ queue.QueuePr
 	}
 	s.enqueued = append(s.enqueued, ref)
 	return nil
+}
+
+// serviceOwner is the owner of runs that no process runs.
+type serviceOwner struct{}
+
+func (serviceOwner) RingRun(context.Context, *ir.DAGRunStatus, dagrun.Command) error { return nil }
+
+func (serviceOwner) ResolveRootStatus(_ context.Context, _ dagrun.Attempt, status *ir.DAGRunStatus) *ir.DAGRunStatus {
+	return status
 }

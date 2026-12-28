@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -6,13 +6,15 @@ package api_test
 import (
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/proc"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/require"
 )
 
@@ -293,4 +295,210 @@ func TestServiceDAGFollowsCurrentDefinition(t *testing.T) {
 			server.Client().Post(tt.path, tt.body).ExpectStatus(http.StatusConflict).Send(t)
 		})
 	}
+}
+
+// A DAG disabled after a run gets no new run from any request. The run's own
+// DAG is found by the file the run came from, which names it otherwise.
+func TestDisabledDAGFollowsCurrentDefinition(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+
+	const file = "disabled_file"
+	const name = "disabled_renamed"
+	steps := "name: " + name + "\nsteps:\n  - name: main\n    run: echo ok\n"
+	path := filepath.Join(server.Config.Paths.DAGsDir, file+".yaml")
+	require.NoError(t, os.WriteFile(path, []byte(steps), 0o600))
+
+	var started api.ExecuteDAG200JSONResponse
+	server.Client().Post("/api/v1/dags/"+file+"/start", api.ExecuteDAGJSONRequestBody{}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
+	ended := started.DagRunId
+	waitForDAGRunStatus(t, server, name, ended, 10*time.Second, func(status *ir.DAGRunStatus) bool {
+		return status.Status == ir.Succeeded
+	})
+
+	require.NoError(t, os.WriteFile(path, []byte("disabled: true\n"+steps), 0o600))
+	for _, tt := range []struct {
+		name string
+		path string
+		body any
+	}{
+		{"Start", "/api/v1/dags/" + file + "/start", api.ExecuteDAGJSONRequestBody{}},
+		{"StartSync", "/api/v1/dags/" + file + "/start-sync", api.ExecuteDAGSyncJSONRequestBody{Timeout: 5}},
+		{"Enqueue", "/api/v1/dags/" + file + "/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{}},
+		{"Retry", "/api/v1/dag-runs/" + name + "/" + ended + "/retry", api.RetryDAGRunJSONRequestBody{DagRunId: ended}},
+		{"Reschedule", "/api/v1/dag-runs/" + name + "/" + ended + "/reschedule", api.RescheduleDAGRunJSONRequestBody{}},
+		{"EditRetry", "/api/v1/dag-runs/" + name + "/" + ended + "/edit-retry", api.EditRetryDAGRunJSONRequestBody{Spec: steps}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server.Client().Post(tt.path, tt.body).ExpectStatus(http.StatusConflict).Send(t)
+		})
+	}
+}
+
+// A definition in a request that sets disabled: true gets no run, though the
+// DAG's file does not.
+func TestDisabledDefinitionInRequest(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+
+	const name = "disabled_in_request"
+	const steps = "steps:\n  - name: main\n    run: echo ok\n"
+	spec := steps
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: name, Spec: &spec}).
+		ExpectStatus(http.StatusCreated).Send(t)
+	var started api.ExecuteDAG200JSONResponse
+	server.Client().Post("/api/v1/dags/"+name+"/start", api.ExecuteDAGJSONRequestBody{}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
+	ended := started.DagRunId
+	waitForDAGRunStatus(t, server, name, ended, 10*time.Second, func(status *ir.DAGRunStatus) bool {
+		return status.Status == ir.Succeeded
+	})
+
+	disabled := "disabled: true\n" + steps
+	specName := name
+	for _, tt := range []struct {
+		name string
+		path string
+		body any
+	}{
+		{"EditRetry", "/api/v1/dag-runs/" + name + "/" + ended + "/edit-retry", api.EditRetryDAGRunJSONRequestBody{Spec: "name: " + name + "\n" + disabled}},
+		{"StartFromSpec", "/api/v1/dag-runs", api.ExecuteDAGRunFromSpecJSONRequestBody{Spec: disabled, Name: &specName}},
+		{"EnqueueFromSpec", "/api/v1/dag-runs/enqueue", api.EnqueueDAGRunFromSpecJSONRequestBody{Spec: disabled, Name: &specName}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server.Client().Post(tt.path, tt.body).ExpectStatus(http.StatusConflict).Send(t)
+		})
+	}
+}
+
+// A queue that reads a param gives each device its own queue, and singleton
+// checks the queue that the request's params resolve.
+func TestDynamicQueue(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+
+	const queueSpec = "params:\n  - DEVICE_ID\nqueue: \"bench-${params.DEVICE_ID}\"\n"
+	const quickSteps = "steps:\n  - run: \"true\"\n"
+	singleton := true
+	device := func(id string) *string {
+		params := "DEVICE_ID=" + id
+		return &params
+	}
+	createDAG := func(t *testing.T, name, spec string) {
+		t.Helper()
+		_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: name, Spec: &spec}).
+			ExpectStatus(http.StatusCreated).Send(t)
+	}
+	requireQueued := func(t *testing.T, queueName string) {
+		t.Helper()
+		items, err := server.QueueStore.List(server.Context, queueName)
+		require.NoError(t, err)
+		require.Len(t, items, 1, queueName)
+	}
+
+	t.Run("EnqueueSingletonPerQueue", func(t *testing.T) {
+		t.Parallel()
+		createDAG(t, "dyn_queue_enqueue", queueSpec+quickSteps)
+		enqueue := func(id string, want int) {
+			t.Helper()
+			server.Client().Post("/api/v1/dags/dyn_queue_enqueue/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{
+				Params: device(id), Singleton: &singleton,
+			}).ExpectStatus(want).Send(t)
+		}
+
+		enqueue("enq-1", http.StatusOK)
+		enqueue("enq-1", http.StatusConflict)
+		enqueue("enq-2", http.StatusOK)
+		requireQueued(t, "bench-enq-1")
+		requireQueued(t, "bench-enq-2")
+	})
+
+	t.Run("OverrideReplacesTemplate", func(t *testing.T) {
+		t.Parallel()
+		createDAG(t, "dyn_queue_override", queueSpec+quickSteps)
+		enqueue := func(id, queueName string, want int) {
+			t.Helper()
+			server.Client().Post("/api/v1/dags/dyn_queue_override/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{
+				Params: device(id), Queue: &queueName,
+			}).ExpectStatus(want).Send(t)
+		}
+
+		// The template would resolve to an invalid name; the override is used
+		// instead.
+		enqueue("a/b", "dyn-override", http.StatusOK)
+		requireQueued(t, "dyn-override")
+		enqueue("ovr-1", "../escape", http.StatusBadRequest)
+	})
+
+	t.Run("InlineSpecEnqueue", func(t *testing.T) {
+		t.Parallel()
+		name := "dyn_queue_inline"
+		enqueue := func(want int) {
+			t.Helper()
+			server.Client().Post("/api/v1/dag-runs/enqueue", api.EnqueueDAGRunFromSpecJSONRequestBody{
+				Spec: queueSpec + quickSteps, Name: &name, Params: device("inline-1"), Singleton: &singleton,
+			}).ExpectStatus(want).Send(t)
+		}
+
+		enqueue(http.StatusOK)
+		enqueue(http.StatusConflict)
+		requireQueued(t, "bench-inline-1")
+	})
+
+	// Rescheduling from the stored snapshot and from the current file both
+	// resolve the queue from the params of the run they reschedule.
+	t.Run("RescheduleResolvesQueue", func(t *testing.T) {
+		t.Parallel()
+		createDAG(t, "dyn_queue_reschedule", queueSpec+quickSteps)
+		for _, useCurrentFile := range []bool{false, true} {
+			id := fmt.Sprintf("resched-%t", useCurrentFile)
+			resp := server.Client().Post("/api/v1/dags/dyn_queue_reschedule/start", api.ExecuteDAGJSONRequestBody{
+				Params: device(id),
+			}).ExpectStatus(http.StatusOK).Send(t)
+			var started api.ExecuteDAG200JSONResponse
+			resp.Unmarshal(t, &started)
+			waitForDAGRunStatus(t, server, "dyn_queue_reschedule", started.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
+				return status.Status == ir.Succeeded
+			})
+
+			server.Client().Post("/api/v1/dag-runs/dyn_queue_reschedule/"+started.DagRunId+"/reschedule",
+				api.RescheduleDAGRunJSONRequestBody{UseCurrentDagFile: &useCurrentFile},
+			).ExpectStatus(http.StatusOK).Send(t)
+			requireQueued(t, "bench-"+id)
+		}
+	})
+
+	t.Run("StartSingletonPerQueue", func(t *testing.T) {
+		t.Parallel()
+		release := newHoldFile(t)
+		createDAG(t, "dyn_queue_start", queueSpec+fmt.Sprintf("steps:\n  - name: hold\n    run: |\n%s",
+			indentCommandBlock(holdUntilFileExistsCommand(release), 6)))
+		start := func(id string, want int) string {
+			t.Helper()
+			resp := server.Client().Post("/api/v1/dags/dyn_queue_start/start", api.ExecuteDAGJSONRequestBody{
+				Params: device(id), Singleton: &singleton,
+			}).ExpectStatus(want).Send(t)
+			if want != http.StatusOK {
+				return ""
+			}
+			var started api.ExecuteDAG200JSONResponse
+			resp.Unmarshal(t, &started)
+			return started.DagRunId
+		}
+
+		first := start("start-1", http.StatusOK)
+		waitForDAGRunStatus(t, server, "dyn_queue_start", first, 5*time.Second, func(status *ir.DAGRunStatus) bool {
+			return status.Status == ir.Running
+		})
+		start("start-1", http.StatusConflict)
+		second := start("start-2", http.StatusOK)
+
+		releaseHoldFile(t, release)
+		for _, runID := range []string{first, second} {
+			waitForDAGRunStatus(t, server, "dyn_queue_start", runID, 10*time.Second, func(status *ir.DAGRunStatus) bool {
+				return status.Status == ir.Succeeded
+			})
+		}
+	})
 }

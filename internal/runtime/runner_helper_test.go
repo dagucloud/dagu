@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime_test
@@ -10,17 +10,19 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/chat"
-	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/chat"
+	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
@@ -128,6 +130,12 @@ func withDepends(depends ...string) stepOption {
 func withContinueOn(c ir.ContinueOn) stepOption {
 	return func(step *ir.Step) {
 		step.ContinueOn = c
+	}
+}
+
+func withFailOn(f ir.FailOn) stepOption {
+	return func(step *ir.Step) {
+		step.FailOn = f
 	}
 }
 
@@ -425,8 +433,10 @@ func setupRunner(t *testing.T, opts ...runnerOption) testHelper {
 	th := test.Setup(t)
 
 	cfg := &runtime.Config{
-		LogDir:   th.Config.Paths.LogDir,
-		DAGRunID: uuid.Must(uuid.NewV7()).String(),
+		LogDir:     th.Config.Paths.LogDir,
+		DAGRunID:   uuid.Must(uuid.NewV7()).String(),
+		AttemptID:  testAttemptID,
+		SaveStatus: func(context.Context) error { return nil },
 	}
 	for _, opt := range opts {
 		opt(cfg)
@@ -438,6 +448,44 @@ func setupRunner(t *testing.T, opts ...runnerOption) testHelper {
 		runner: r,
 		cfg:    cfg,
 	}
+}
+
+const testAttemptID = "attempt"
+
+// failureOf returns the name of the failure that a step ended with, or "".
+func failureOf(plan *runtime.Plan, step string) string {
+	state := plan.GetNodeByName(step).State()
+	if state.Status != ir.NodeFailed {
+		return ""
+	}
+	return ir.FailureID(testAttemptID, state.Epoch)
+}
+
+// rerun asks the running plan to run a failed step again until it decides, and
+// returns the answer.
+func (th testHelper) rerun(ctx context.Context, plan *runtime.Plan, step, failure string) ir.CommandAnswer {
+	cmd, err := dagrun.NewRerunCommand(dagrun.Target{Step: step, Failure: failure}, dagrun.RerunOptions{}, "", time.Now())
+	return th.answer(ctx, plan, cmd, err)
+}
+
+// setResult does the same for a result that replaces the failure of a step.
+func (th testHelper) setResult(ctx context.Context, plan *runtime.Plan, step, failure string, result dagrun.StepResult) ir.CommandAnswer {
+	cmd, err := dagrun.NewResultCommand(dagrun.Target{Step: step, Failure: failure}, result, "", time.Now())
+	return th.answer(ctx, plan, cmd, err)
+}
+
+func (th testHelper) answer(ctx context.Context, plan *runtime.Plan, cmd dagrun.Command, err error) ir.CommandAnswer {
+	for err == nil && ctx.Err() == nil {
+		err := th.runner.AnswerCommand(ctx, plan, cmd)
+		if errors.Is(err, dagrun.ErrStepsEnded) {
+			break
+		}
+		if err == nil {
+			answers := th.runner.Answers()
+			return answers[slices.IndexFunc(answers, func(a ir.CommandAnswer) bool { return a.ID == cmd.ID })]
+		}
+	}
+	return ir.CommandAnswer{Verdict: ir.CommandRefused, Reason: dagrun.RefusedEnded}
 }
 
 func platformTestDuration(nonWindows, windows time.Duration) time.Duration {
@@ -468,14 +516,18 @@ type planHelper struct {
 	steps []ir.Step
 	// localDAGs are the local DAGs of the DAG the run context carries.
 	localDAGs map[string]*ir.DAG
+	// handlerOn are the handlers of the DAG the run context carries.
+	handlerOn ir.HandlerOn
 	// contextOpts are applied to the run context.
 	contextOpts []runtime.ContextOption
+	// maxOutputSize is the max output size of the DAG the run context carries.
+	maxOutputSize int
 }
 
 func (ph planHelper) assertRun(t *testing.T, expectedStatus ir.Status) runResult {
 	t.Helper()
 
-	dag := &ir.DAG{Name: "test_dag", WorkingDir: ph.workDir, Steps: ph.steps, LocalDAGs: ph.localDAGs}
+	dag := &ir.DAG{Name: "test_dag", WorkingDir: ph.workDir, Steps: ph.steps, LocalDAGs: ph.localDAGs, HandlerOn: ph.handlerOn, MaxOutputSize: ph.maxOutputSize}
 	logFilename := fmt.Sprintf("%s_%s.log", dag.Name, ph.cfg.DAGRunID)
 	logFilePath := path.Join(ph.cfg.LogDir, logFilename)
 
@@ -579,10 +631,12 @@ func (rr runResult) nodeByName(t *testing.T, stepName string) *runtime.Node {
 
 // mockMessagesHandler is a mock implementation of ChatMessagesHandler for testing.
 type mockMessagesHandler struct {
-	messages   map[string][]ir.LLMMessage
-	readErr    error
-	writeErr   error
-	writeCalls int
+	messages map[string][]ir.LLMMessage
+	readErr  error
+	// readFailures is how many reads fail before reads succeed.
+	readFailures int
+	writeErr     error
+	writeCalls   int
 }
 
 var _ runtime.ChatMessagesHandler = (*mockMessagesHandler)(nil)
@@ -594,6 +648,10 @@ func newMockMessagesHandler() *mockMessagesHandler {
 }
 
 func (m *mockMessagesHandler) ReadStepMessages(_ context.Context, stepName string) ([]ir.LLMMessage, error) {
+	if m.readFailures > 0 {
+		m.readFailures--
+		return nil, errors.New("read")
+	}
 	if m.readErr != nil {
 		return nil, m.readErr
 	}

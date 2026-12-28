@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agentstep_test
@@ -6,7 +6,7 @@ package agentstep_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 	"github.com/stretchr/testify/require"
 )
 
@@ -30,11 +30,16 @@ func TestCheckTextSecrets(t *testing.T) {
 		"a secret with an empty name is still a secret")
 	err = agentstep.CheckSecrets("browser", []agentstep.OperationTexts{{Kind: "act", Texts: []string{"Use tok-12345"}}}, map[string]string{"": "tok-12345"})
 	require.ErrorContains(t, err, "contains the value of secret ,")
+
+	fromFiles := map[string]string{"FILE": "tok-54321\r\n", "PIN": "123\n"}
+	err = agentstep.CheckTextSecrets("xlsx", "instruction", "Use tok-54321 to find the total", fromFiles)
+	require.ErrorContains(t, err, "secret FILE", "a program drops the line break at the end of a secret")
+	require.NoError(t, agentstep.CheckTextSecrets("xlsx", "instruction", "Find the pin 123", fromFiles), "a line break does not make a secret longer")
 }
 
 func TestCheckValueSecrets(t *testing.T) {
 	t.Parallel()
-	secrets := map[string]string{"SHOP_TOKEN": "tok-98765", "PIN": "123", "EMPTY": ""}
+	secrets := map[string]string{"SHOP_TOKEN": "tok-98765", "PIN": "123\n", "EMPTY": "", "BLANK": "\n"}
 
 	err := agentstep.CheckValueSecrets("computer", "variables.code", "PIN: 123", secrets)
 	require.EqualError(t, err, "computer: with.variables.code contains the value of secret PIN, which would be sent to the model",

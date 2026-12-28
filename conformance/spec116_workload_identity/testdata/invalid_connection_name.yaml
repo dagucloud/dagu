@@ -1,0 +1,4 @@
+steps:
+  - id: load
+    identity: Backup_S3
+    run: ./load.sh

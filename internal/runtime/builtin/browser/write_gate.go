@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package browser
@@ -12,11 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/browserhost/writegate"
-	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
+	cmnconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/yamlutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 	"github.com/goccy/go-yaml"
 )
 
@@ -154,7 +155,7 @@ func loadWritePolicy(path string) (writegate.Policy, error) {
 	if err != nil {
 		return policy, fmt.Errorf("read the write policy: %w", err)
 	}
-	if err := yaml.UnmarshalWithOptions(data, &policy, yaml.Strict()); err != nil {
+	if err := yaml.UnmarshalWithOptions(yamlutil.TrimByteOrderMark(data), &policy, yaml.Strict()); err != nil {
 		return policy, fmt.Errorf("read the write policy %s: %w", path, err)
 	}
 	if err := policy.Validate(); err != nil {

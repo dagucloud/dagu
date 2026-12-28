@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package desktop
@@ -9,7 +9,7 @@ import (
 	"image/png"
 	"math/bits"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/imagefit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/imagefit"
 )
 
 // Crop returns the part of an image inside a rectangle, clipped to the

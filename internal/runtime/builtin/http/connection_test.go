@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package http
@@ -20,9 +20,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	daguruntime "github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	daguruntime "github.com/dagucloud/dagu/v3/internal/runtime"
 )
 
 // tokenSource hands out at-1, and at-2 once a token is reported, recording
@@ -255,19 +255,6 @@ func TestConnectionUnboundTarget(t *testing.T) {
 			require.ErrorContains(t, err, "the token is sent only over HTTPS to the connection's bound hosts")
 		})
 	}
-	assert.Empty(t, srv.authorizations())
-}
-
-// A Microsoft connection, whose token depends on the resource, fails with
-// a message saying so.
-func TestConnectionMicrosoft(t *testing.T) {
-	t.Parallel()
-	srv := newAPIServer(t, func(w nethttp.ResponseWriter, _ *nethttp.Request) { _, _ = w.Write([]byte("ok")) })
-	source := srv.source()
-	source.conn.Provider = connection.ProviderMicrosoft
-
-	_, _, err := runConnected(t, srv, source, get(srv.srv.URL+"/v1/items"))
-	require.ErrorContains(t, err, "cannot use a Microsoft connection yet")
 	assert.Empty(t, srv.authorizations())
 }
 

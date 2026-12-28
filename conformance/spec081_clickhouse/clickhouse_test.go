@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package spec081_clickhouse holds black-box conformance tests for ClickHouse action configuration.
@@ -7,7 +7,7 @@ package spec081_clickhouse_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 func TestClickHouseConfig(t *testing.T) {

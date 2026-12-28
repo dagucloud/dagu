@@ -75,6 +75,90 @@ describe('UpdateBanner', () => {
     ).toBeInTheDocument();
   });
 
+  // An install-owner marker leaves updates to its owner, whose instruction
+  // takes the place of a command.
+  it.each([
+    ['desktop', 'Update from Dagu Desktop'],
+    ['managed-copy', 'Update from Dagu Desktop'],
+    ['apt', 'Update with apt'],
+    ['dnf', 'Update with dnf'],
+  ] as const)('tells a %s install how to update', (method, instruction) => {
+    renderBanner({ installMethod: method, upgradeCommand: '' });
+
+    expect(screen.getByText(new RegExp(instruction))).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Copy command' })
+    ).not.toBeInTheDocument();
+  });
+
+  // In the Dagu Desktop window, a button has the app update itself.
+  it('updates Dagu Desktop from its window', async () => {
+    const updateApp = vi.fn(() => Promise.resolve());
+    window.daguDesktop = {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+      updateApp,
+    } as unknown as NonNullable<typeof window.daguDesktop>;
+    try {
+      renderBanner({ installMethod: 'desktop', upgradeCommand: '' });
+
+      await userEvent.click(screen.getByRole('button', { name: 'Update now' }));
+      expect(updateApp).toHaveBeenCalledOnce();
+      expect(
+        screen.queryByText(/Update from Dagu Desktop/)
+      ).not.toBeInTheDocument();
+    } finally {
+      delete window.daguDesktop;
+    }
+  });
+
+  // The card then offers the restart, which asks about unsaved edits.
+  it('has Dagu Desktop show the update without a restart', async () => {
+    const updateApp = vi.fn(() => Promise.resolve());
+    const showUpdate = vi.fn(() => Promise.resolve());
+    window.daguDesktop = {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+      updateApp,
+      showUpdate,
+    } as unknown as NonNullable<typeof window.daguDesktop>;
+    try {
+      renderBanner({ installMethod: 'desktop', upgradeCommand: '' });
+
+      await userEvent.click(screen.getByRole('button', { name: 'Update now' }));
+      expect(showUpdate).toHaveBeenCalledOnce();
+      expect(updateApp).not.toHaveBeenCalled();
+    } finally {
+      delete window.daguDesktop;
+    }
+  });
+
+  // The card of the window tells of the update instead.
+  it('leaves a ready update to the card of Dagu Desktop', () => {
+    window.daguDesktop = {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+      updateApp: vi.fn(),
+      update: {
+        stage: 'ready',
+        version: '2.1.0',
+        shown: false,
+        updatedTo: null,
+      },
+      followUpdate: () => () => {},
+    } as unknown as NonNullable<typeof window.daguDesktop>;
+    try {
+      const { container } = renderBanner({
+        installMethod: 'desktop',
+        upgradeCommand: '',
+      });
+
+      expect(container).toBeEmptyDOMElement();
+    } finally {
+      delete window.daguDesktop;
+    }
+  });
+
   it('renders nothing when Dagu is up to date', () => {
     const { container } = renderBanner({ updateAvailable: false });
 
@@ -97,6 +181,18 @@ describe('UpdateBanner', () => {
       renderBanner({ upgradeCommand: 'brew upgrade dagu' });
       expect(screen.getByText(/v2\.0\.0 → v2\.1\.0/)).toBeInTheDocument();
       expect(screen.queryByText('brew upgrade dagu')).not.toBeInTheDocument();
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
+  // The owner's instruction needs no terminal.
+  it("keeps the owner's instruction on a phone", () => {
+    const width = window.innerWidth;
+    window.innerWidth = 390;
+    try {
+      renderBanner({ installMethod: 'apt', upgradeCommand: '' });
+      expect(screen.getByText(/Update with apt/)).toBeInTheDocument();
     } finally {
       window.innerWidth = width;
     }

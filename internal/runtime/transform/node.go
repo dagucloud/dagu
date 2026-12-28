@@ -1,17 +1,45 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package transform
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
+
+// RetryNodes restores attempt state using the DAG definition's step configuration.
+func RetryNodes(dag *ir.DAG, previous []*ir.Node) ([]*runtime.Node, error) {
+	steps := make(map[string]ir.Step, len(dag.Steps))
+	for _, step := range dag.Steps {
+		steps[step.Name] = step
+	}
+
+	nodes := make([]*runtime.Node, 0, len(previous))
+	for _, node := range previous {
+		if node == nil {
+			continue
+		}
+		step, ok := steps[node.Step.Name]
+		if !ok {
+			return nil, fmt.Errorf("%w: %s", runtime.ErrMissingNode, node.Step.Name)
+		}
+		// Carry the persisted human-task snapshot; the retry plan decides
+		// whether the task keeps it.
+		if step.HumanTask != nil && node.Step.HumanTask != nil {
+			step.HumanTask = node.Step.HumanTask
+		}
+		nodes = append(nodes, ToNodeWithStep(node, step))
+	}
+	return nodes, nil
+}
 
 // ToNode converts a persistence Node back to a runtime Node
 func ToNode(n *ir.Node) *runtime.Node {
@@ -35,6 +63,9 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 	var err error
 	if n.Error != "" {
 		err = errors.New(n.Error)
+		if n.Unsettled {
+			err = executor.Unsettled(err)
+		}
 	}
 	return runtime.NewNode(step, runtime.NodeState{
 		Status:                 n.Status,
@@ -45,13 +76,17 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 		FinishedAt:             finishedAt,
 		RetriedAt:              retriedAt,
 		RetryCount:             n.RetryCount,
+		Hold:                   n.Hold,
 		DoneCount:              n.DoneCount,
 		Repeated:               n.Repeated,
 		Continuous:             n.Continuous,
 		SkippedByRetry:         n.SkippedByRetry,
 		SkippedByNodeList:      n.SkippedByNodeList,
+		NotRoutedBy:            slices.Clone(n.NotRoutedBy),
 		RetryNodeRunsDir:       n.RetryNodeRunsDir,
 		Error:                  err,
+		Unsettled:              n.Unsettled,
+		ContinueOnMatched:      n.ContinueOnMatched,
 		PreconditionResults:    slices.Clone(n.PreconditionResults),
 		StatusDetails:          append([]ir.NodeStatusDetail(nil), n.StatusDetails...),
 		Build:                  n.Build,
@@ -68,10 +103,16 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 		HumanTaskCompletedByID: n.HumanTaskCompletedByID,
 		ChatMessages:           n.ChatMessages,
 		ToolDefinitions:        n.ToolDefinitions,
+		SkillDefinitions:       n.SkillDefinitions,
 		AgentSession:           ir.CloneAgentSession(n.AgentSession),
 		ModelUsage:             ir.CloneStepModelUsage(n.ModelUsage),
 		Connection:             n.Connection.Clone(),
+		Identities:             slices.Clone(n.Identities),
 		ConnectionCause:        slices.Clone(n.ConnectionCause),
+		MCPConnections:         slices.Clone(n.MCPConnections),
+		MCPCalls:               n.MCPCalls,
+		MCPRefused:             n.MCPRefused,
+		Sandbox:                n.Sandbox.Clone(),
 		ApprovalInputs:         n.ApprovalInputs,
 		ApprovedAt:             n.ApprovedAt,
 		ApprovedBy:             n.ApprovedBy,
@@ -84,6 +125,8 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 		PushBackInputs:         n.PushBackInputs,
 		PushBackHistory:        dagrun.ClonePushBackHistory(n.PushBackHistory),
 		PushBackPreviousStdout: n.PushBackPreviousStdout,
+		ReplacedSubRuns:        n.ReplacedSubRuns,
+		Chat:                   n.Chat.Clone(),
 	})
 }
 
@@ -114,14 +157,21 @@ func newNode(node runtime.NodeData) *ir.Node {
 		Status:                 node.State.Status,
 		RetriedAt:              stringutil.FormatTime(node.State.RetriedAt),
 		RetryCount:             node.State.RetryCount,
+		Epoch:                  node.State.Epoch,
+		RetryQueued:            node.State.RetryQueued,
+		Hold:                   node.State.Hold,
 		DoneCount:              node.State.DoneCount,
 		Repeated:               node.State.Repeated,
 		Continuous:             node.State.Continuous,
 		SkippedByRetry:         node.State.SkippedByRetry,
 		SkippedByNodeList:      node.State.SkippedByNodeList,
+		NotRoutedBy:            slices.Clone(node.State.NotRoutedBy),
 		RetryNodeRunsDir:       node.State.RetryNodeRunsDir,
 		Error:                  errText,
+		Unsettled:              node.State.Unsettled || executor.IsUnsettled(node.State.Error),
+		ContinueOnMatched:      node.State.ContinueOnMatched,
 		StatusDetails:          append([]ir.NodeStatusDetail(nil), node.State.StatusDetails...),
+		ToolProgress:           slices.Clone(node.State.ToolProgress),
 		Build:                  node.State.Build,
 		SubRuns:                children,
 		SubRunsRepeated:        childrenRepeated,
@@ -134,12 +184,18 @@ func newNode(node runtime.NodeData) *ir.Node {
 		AgentState:             append([]byte(nil), node.State.AgentState...),
 		HumanTaskCompletedBy:   node.State.HumanTaskCompletedBy,
 		HumanTaskCompletedByID: node.State.HumanTaskCompletedByID,
-		ChatMessages:           node.State.ChatMessages,
+		ChatMessages:           statusChatMessages(node),
 		ToolDefinitions:        node.State.ToolDefinitions,
+		SkillDefinitions:       node.State.SkillDefinitions,
 		AgentSession:           ir.CloneAgentSession(node.State.AgentSession),
 		ModelUsage:             ir.CloneStepModelUsage(node.State.ModelUsage),
 		Connection:             node.State.Connection.Clone(),
+		Identities:             slices.Clone(node.State.Identities),
 		ConnectionCause:        slices.Clone(node.State.ConnectionCause),
+		MCPConnections:         slices.Clone(node.State.MCPConnections),
+		MCPCalls:               node.State.MCPCalls,
+		MCPRefused:             node.State.MCPRefused,
+		Sandbox:                node.State.Sandbox.Clone(),
 		ApprovalInputs:         node.State.ApprovalInputs,
 		ApprovedAt:             node.State.ApprovedAt,
 		ApprovedBy:             node.State.ApprovedBy,
@@ -152,5 +208,18 @@ func newNode(node runtime.NodeData) *ir.Node {
 		PushBackInputs:         node.State.PushBackInputs,
 		PushBackHistory:        dagrun.ClonePushBackHistory(node.State.PushBackHistory),
 		PushBackPreviousStdout: node.State.PushBackPreviousStdout,
+		ReplacedSubRuns:        node.State.ReplacedSubRuns,
+		Chat:                   node.State.Chat.Clone(),
 	}
+}
+
+// statusChatMessages returns the messages that a status record of node holds.
+// A step that talks with a person leaves it out of its records, since it
+// grows with every turn: the run's messages store keeps it, and a run on a
+// worker sends it with the status that it pushes.
+func statusChatMessages(node runtime.NodeData) []ir.LLMMessage {
+	if node.Step.TalksWithPerson() {
+		return nil
+	}
+	return node.State.ChatMessages
 }

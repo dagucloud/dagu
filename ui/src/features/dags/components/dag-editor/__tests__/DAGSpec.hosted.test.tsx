@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -43,8 +43,13 @@ vi.mock('@/hooks/api', () => ({
 }));
 vi.mock('@/lib/clipboard', () => ({ copyText: mocks.copyText }));
 const auth = vi.hoisted(() => ({ canWrite: true }));
+// These tests read no connections; useEditorConnections has its own suite.
+vi.mock('../useEditorConnections', async () => {
+  const { NO_CONNECTIONS } = await import('../connectionSchema');
+  return { useEditorConnections: () => NO_CONNECTIONS };
+});
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => auth.canWrite,
+  useCanWrite: () => auth.canWrite,
 }));
 vi.mock('@/components/ui/error-modal', () => ({
   useErrorModal: () => ({ showError: mocks.showError }),
@@ -233,6 +238,7 @@ function fakeVisualHandle(): VisualEditorHandle {
     openYaml: vi.fn(() => true),
     copySelection: vi.fn(() => 'steps: []\n'),
     paste: vi.fn(() => ({ ok: true as const, text: 'pasted', edits: [] })),
+    edit: vi.fn(() => ({ ok: true as const, text: 'edited', edits: [] })),
     duplicateSelection: vi.fn(() => ({
       ok: true as const,
       text: 'duplicated',
@@ -402,7 +408,10 @@ describe('DAGSpec host props', () => {
     });
     expect(drawer.panelId).toBeUndefined();
 
-    fireEvent.click(screen.getByRole('tab', { name: 'child' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+      key: 'Enter',
+    });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
     await settle();
     expect(drawer.panelId).toBe('subdag-step');
   });
@@ -441,7 +450,10 @@ describe('a child workflow of the file', () => {
   it('edits its own document in place', async () => {
     await renderSpec({ localDags });
 
-    fireEvent.click(screen.getByRole('tab', { name: 'child' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+      key: 'Enter',
+    });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
     await settle();
     expect(visual.props?.text).toBe(
       'name: child\nsteps:\n  - command: echo child\n'
@@ -463,22 +475,49 @@ describe('a child workflow of the file', () => {
     await renderSpec({ localDags });
     act(() => visual.props?.onWorkflowOpenChange?.(true));
 
-    fireEvent.click(screen.getByRole('tab', { name: 'child' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+      key: 'Enter',
+    });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
     await settle();
     expect(visual.props?.initialWorkflowOpen).toBe(true);
 
     act(() => visual.props?.onWorkflowOpenChange?.(false));
-    // The first tab is the parent document.
-    fireEvent.click(screen.getAllByRole('tab')[0]!);
+    // The first item is the parent document.
+    fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+      key: 'Enter',
+    });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /main$/ }));
     await settle();
     expect(visual.props?.initialWorkflowOpen).toBe(false);
+  });
+
+  // The handle reaches the editor of the parent only.
+  it('reports no visual editor while it shows the child', async () => {
+    const onEditorStateChange = vi.fn<(s: WorkspaceEditorState) => void>();
+    await renderSpec({ localDags, onEditorStateChange });
+    expect(onEditorStateChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hasVisualEditor: true })
+    );
+
+    fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+      key: 'Enter',
+    });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
+    await settle();
+    expect(onEditorStateChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hasVisualEditor: false })
+    );
   });
 
   it('clears the step of the parent that the host shows', async () => {
     const onSelectedStepNameChange = vi.fn();
     await renderSpec({ localDags, onSelectedStepNameChange });
 
-    fireEvent.click(screen.getByRole('tab', { name: 'child' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+      key: 'Enter',
+    });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
 
     expect(onSelectedStepNameChange).toHaveBeenCalledWith(null);
   });
@@ -776,7 +815,7 @@ describe('DAGSpec editor handle', () => {
     handle().addStep({ mode: 'first' });
     handle().openWorkflowPanel(true);
     handle().openLauncher('cron');
-    expect(handle().openForm('extract')).toBe(true);
+    expect(handle().openForm('extract', 'with.filter')).toBe(true);
     expect(handle().openYaml('extract')).toBe(true);
     expect(handle().copySelection()).toBe('steps: []\n');
     expect(handle().paste('x')).toMatchObject({ ok: true, text: 'pasted' });
@@ -792,7 +831,7 @@ describe('DAGSpec editor handle', () => {
     expect(ve.addStep).toHaveBeenCalledWith({ mode: 'first' });
     expect(ve.openWorkflowPanel).toHaveBeenCalledWith(true);
     expect(ve.openLauncher).toHaveBeenCalledWith('cron');
-    expect(ve.openForm).toHaveBeenCalledWith('extract');
+    expect(ve.openForm).toHaveBeenCalledWith('extract', 'with.filter');
     expect(ve.openYaml).toHaveBeenCalledWith('extract');
     expect(ve.paste).toHaveBeenCalledWith('x');
     expect(ve.duplicateSelection).toHaveBeenCalledOnce();
@@ -889,7 +928,8 @@ describe('DAGSpec editor state', () => {
     const onEditorStateChange = vi.fn<(s: WorkspaceEditorState) => void>();
     const view = await renderSpec({ onEditorStateChange });
 
-    expect(onEditorStateChange).toHaveBeenCalledTimes(1);
+    // The second report has the visual editor, which binds once it loads.
+    expect(onEditorStateChange).toHaveBeenCalledTimes(2);
     expect(onEditorStateChange).toHaveBeenLastCalledWith({
       ...defaults,
       loaded: true,
@@ -899,12 +939,13 @@ describe('DAGSpec editor state', () => {
       saveState: 'clean',
       hasDraft: false,
       conflict: false,
+      hasVisualEditor: true,
     });
 
     // A render that changes no field reports nothing.
     view.rerender(tree({ onEditorStateChange }));
     await settle();
-    expect(onEditorStateChange).toHaveBeenCalledTimes(1);
+    expect(onEditorStateChange).toHaveBeenCalledTimes(2);
 
     fireEvent.click(screen.getByText('Visual edit'));
     expect(onEditorStateChange).toHaveBeenLastCalledWith(

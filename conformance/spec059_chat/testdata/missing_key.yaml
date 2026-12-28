@@ -1,0 +1,11 @@
+working_dir: .
+env:
+  - LLM_BASE_URL: ${LLM_BASE_URL}
+steps:
+  - action: chat.completion
+    with:
+      prompt: hello
+      provider: openai
+      model: test-model
+      base_url: $LLM_BASE_URL
+      api_key_name: GATEWAY_KEY

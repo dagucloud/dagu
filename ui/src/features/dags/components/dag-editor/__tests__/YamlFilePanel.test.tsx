@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -202,6 +202,49 @@ describe('YamlFilePanel', () => {
     }
   });
 
+  // The frame stays mounted while another tab of the column covers its own.
+  // Its tools must neither show nor take the focus then.
+  it('hides with the YAML tab of the right column', () => {
+    const observers: (() => void)[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          observers.push(callback);
+        }
+        observe() {}
+        disconnect() {}
+      }
+    );
+    const yaml = document.createElement('div');
+    const layer = document.createElement('div');
+    document.body.append(yaml, layer);
+    const setWidth = (width: number) => {
+      yaml.getBoundingClientRect = () => new DOMRect(0, 0, width, width);
+    };
+    try {
+      setWidth(400);
+      renderPanel(
+        { tools: <button data-testid="yaml-format">Format</button> },
+        document.createElement('div'),
+        { workflow: null, yaml, launcher: null, layer }
+      );
+      expect(screen.getByTestId('yaml-format')).toBeVisible();
+
+      setWidth(0);
+      act(() => observers.forEach((notify) => notify()));
+      expect(screen.getByTestId('yaml-format')).not.toBeVisible();
+
+      setWidth(400);
+      act(() => observers.forEach((notify) => notify()));
+      expect(screen.getByTestId('yaml-format')).toBeVisible();
+    } finally {
+      yaml.remove();
+      layer.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
   // The zone keeps a slot free for the Close button only while the panel is
   // open: a closed frame stays in the tree.
   it('has the Close slot of the row only while it is open', () => {
@@ -273,6 +316,49 @@ describe('YamlFilePanel', () => {
     renderPanel({ readOnly: true, onChange: readOnlyChange });
     expect(screen.getByTestId('yaml-editor')).toHaveAttribute('readonly');
     expect(editor.props?.onChange).toBeUndefined();
+  });
+
+  it('keeps the YAML buffer mounted across fullscreen and browser exit', () => {
+    const enabled = Object.getOwnPropertyDescriptor(
+      document,
+      'fullscreenEnabled'
+    );
+    const current = Object.getOwnPropertyDescriptor(
+      document,
+      'fullscreenElement'
+    );
+    const restore = (key: string, descriptor?: PropertyDescriptor) => {
+      if (descriptor) Object.defineProperty(document, key, descriptor);
+      else Reflect.deleteProperty(document, key);
+    };
+    try {
+      Object.defineProperty(document, 'fullscreenEnabled', {
+        configurable: true,
+        value: true,
+      });
+      renderPanel({ text: 'name: unsaved' });
+      const body = screen.getByTestId('yaml-file-body');
+      const buffer = screen.getByTestId('yaml-editor');
+      const toggle = within(body).getByRole('button', { name: 'Full screen' });
+      body.requestFullscreen = vi.fn().mockResolvedValue(undefined);
+      fireEvent.click(toggle);
+      expect(body.requestFullscreen).toHaveBeenCalledOnce();
+      for (const element of [body, null]) {
+        Object.defineProperty(document, 'fullscreenElement', {
+          configurable: true,
+          value: element,
+        });
+        fireEvent(document, new Event('fullscreenchange'));
+        expect(toggle).toHaveAccessibleName(
+          element === body ? 'Exit full screen' : 'Full screen'
+        );
+        expect(screen.getByTestId('yaml-editor')).toBe(buffer);
+        expect(buffer).toHaveValue('name: unsaved');
+      }
+    } finally {
+      restore('fullscreenEnabled', enabled);
+      restore('fullscreenElement', current);
+    }
   });
 
   it('copies the text from the overlay and shows when it is done', async () => {

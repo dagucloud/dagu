@@ -1,0 +1,4 @@
+ai:
+  models_refresh_hours: 12
+  relay:
+    port: 9000

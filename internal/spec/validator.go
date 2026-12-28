@@ -1,18 +1,21 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // Constants for validation limits.
@@ -46,13 +49,15 @@ func ValidateSteps(dag *ir.DAG) error {
 	resolveStepDependencies(dag)
 	resolveForeachStepDependencies(dag.Steps)
 	validateDependenciesExist(dag, stepNames, &errs)
+	validateAcyclicDependencies("steps", dag.Steps, &errs)
 	inferStepOutputDependencies(dag, &errs)
+	validateConversationSteps(dag, &errs)
 	validateApprovalRewindTargets(dag, stepNames, &errs)
 	validateHumanTaskRewindTargets(dag, stepNames, &errs)
 	validateBuildSteps(dag, &errs)
 
 	for _, step := range dag.Steps {
-		errs = append(errs, validateStep(step)...)
+		addStepErrors(&errs, builtLocation(step), "steps", step.Name, validateStep(step))
 		validateForeachConfig(step, stepNames, stepIDs, &errs)
 	}
 	for _, handler := range []*ir.Step{
@@ -64,7 +69,7 @@ func ValidateSteps(dag *ir.DAG) error {
 		dag.HandlerOn.Wait,
 	} {
 		if handler != nil {
-			errs = append(errs, validateFileDependencies(*handler)...)
+			addStepErrors(&errs, handlerLocation(*handler), "handler_on", handler.Name, validateFileDependencies(*handler))
 		}
 	}
 
@@ -72,6 +77,48 @@ func ValidateSteps(dag *ir.DAG) error {
 		return nil
 	}
 	return errs
+}
+
+// validateAcyclicDependencies reports the first cycle that the depends entries
+// of steps form, as an error on field, the list that holds them. A graph with
+// a cycle cannot execute. Cycles that an inferred dependency would close are
+// reported where the dependency is inferred.
+func validateAcyclicDependencies(field string, steps []ir.Step, errs *ir.ErrorList) {
+	depends := make(map[string][]string, len(steps))
+	for _, step := range steps {
+		depends[step.Name] = step.Depends
+	}
+
+	const visiting, done = 1, 2
+	state := make(map[string]int, len(steps))
+	var path []string
+	var visit func(name string) []string
+	visit = func(name string) []string {
+		switch state[name] {
+		case done:
+			return nil
+		case visiting:
+			return append(slices.Clone(path[slices.Index(path, name):]), name)
+		}
+		state[name] = visiting
+		path = append(path, name)
+		for _, dep := range depends[name] {
+			if cycle := visit(dep); cycle != nil {
+				return cycle
+			}
+		}
+		path = path[:len(path)-1]
+		state[name] = done
+		return nil
+	}
+
+	for _, step := range steps {
+		if cycle := visit(step.Name); cycle != nil {
+			*errs = append(*errs, ir.NewValidationError(field+"."+cycle[0]+".depends", nil,
+				fmt.Errorf("cyclic dependency: %s", strings.Join(cycle, " -> "))))
+			return
+		}
+	}
 }
 
 func validateBuildSteps(dag *ir.DAG, errs *ir.ErrorList) {
@@ -84,7 +131,9 @@ func validateBuildSteps(dag *ir.DAG, errs *ir.ErrorList) {
 		}
 	}
 	for _, step := range dag.Steps {
-		validateBuildStep(dag, step, errs)
+		var stepErrs ir.ErrorList
+		validateBuildStep(dag, step, &stepErrs)
+		addStepErrors(errs, builtLocation(step), "steps", step.Name, stepErrs)
 	}
 	if dag.Type == ir.TypeBuild {
 		validateBuildRuntimeOutputReferences(dag, errs)
@@ -98,7 +147,9 @@ func validateBuildSteps(dag *ir.DAG, errs *ir.ErrorList) {
 		dag.HandlerOn.Wait,
 	} {
 		if handler != nil {
-			validateUnsupportedBuildPaths(*handler, "handler_on", "lifecycle handlers", errs)
+			var stepErrs ir.ErrorList
+			validateUnsupportedBuildPaths(*handler, "handler_on", "lifecycle handlers", &stepErrs)
+			addStepErrors(errs, handlerLocation(*handler), "handler_on", handler.Name, stepErrs)
 		}
 	}
 }
@@ -118,11 +169,11 @@ func validateBuildStep(dag *ir.DAG, step ir.Step, errs *ir.ErrorList) {
 	if hasPaths {
 		if dag.Type != ir.TypeBuild {
 			*errs = append(*errs, ir.NewValidationError("type", dag.Type,
-				fmt.Errorf("step %s declares build paths but ir.DAG type is not %q", step.Name, ir.TypeBuild)))
+				fmt.Errorf("declares build paths but ir.DAG type is not %q", ir.TypeBuild)))
 		}
 		if pathOutputs > 1 {
 			*errs = append(*errs, ir.NewValidationError("outputs", step.Outputs,
-				fmt.Errorf("step %s declares more than one path output", step.Name)))
+				fmt.Errorf("declares more than one path output")))
 		}
 		if dag.Container != nil || step.Container != nil {
 			*errs = append(*errs, ir.NewValidationError("container", step.Name,
@@ -142,9 +193,10 @@ func validateBuildStep(dag *ir.DAG, step ir.Step, errs *ir.ErrorList) {
 		validateNoPreExecutionPathReferences(errs, "shell_args", step.ShellArgs)
 		validateNoPreExecutionPathReferences(errs, "shell_packages", step.ShellPackages)
 		validateNoAttemptOutputReferences(errs, "continue_on.output", step.ContinueOn.Output)
+		validateNoAttemptOutputReferences(errs, "fail_on.output", step.FailOn.Output)
 		if pathOutputs > 0 && step.ContinueOn.MarkSuccess {
 			*errs = append(*errs, ir.NewValidationError("continue_on.mark_success", true,
-				fmt.Errorf("build path output step %s cannot mark a failed attempt as successful", step.Name)))
+				fmt.Errorf("a step with a build path output cannot mark a failed attempt as successful")))
 		}
 		validateNoPreExecutionPathReference(errs, "signal_on_stop", step.SignalOnStop)
 		validateNoPreExecutionPathReference(errs, "retry_policy.limit", step.RetryPolicy.LimitStr)
@@ -176,28 +228,20 @@ func validateBuildRuntimeOutputReferences(dag *ir.DAG, errs *ir.ErrorList) {
 			if !field.Field.HasStepRuntimeOutputReference(field.Value, producer.ID) {
 				continue
 			}
-			*errs = append(*errs, ir.NewValidationError(field.Path, field.Value,
+			// The text of agent.run can hold private data, so its error
+			// names only the field.
+			var value any = field.Value
+			if field.agentText {
+				value = nil
+			}
+			*errs = append(*errs, ir.NewValidationError(field.Path, value,
 				fmt.Errorf("runtime outputs from reusable build step %s are unavailable on reuse; use ${steps.%s.outputs.<name>}", producer.Name, producer.ID)))
 		}
 	}
 }
 
 func isPotentiallyReusableBuildStep(dag *ir.DAG, step ir.Step) bool {
-	if dag.Type != ir.TypeBuild || step.ID == "" || len(step.Outputs) != 1 || step.Outputs[0].Path == "" {
-		return false
-	}
-	if step.Output != "" || len(step.StructuredOutput) > 0 || step.StdoutOutputs != nil {
-		return false
-	}
-	if step.HumanTask != nil || step.Approval != nil || step.RepeatPolicy.RepeatMode != "" ||
-		step.Parallel != nil || step.Foreach != nil || step.SubDAG != nil {
-		return false
-	}
-	if dag.Container != nil || step.Container != nil {
-		return false
-	}
-	executorType := step.ExecutorConfig.Type
-	return executorType == "" || executorType == "command" || executorType == "shell"
+	return ir.IsPotentiallyReusableBuildStep(dag, step)
 }
 
 func validateUnsupportedBuildPaths(step ir.Step, field, scope string, errs *ir.ErrorList) {
@@ -398,10 +442,30 @@ func validateDependenciesExist(dag *ir.DAG, stepNames map[string]struct{}, errs 
 	for _, step := range dag.Steps {
 		for _, dep := range step.Depends {
 			if _, exists := stepNames[dep]; !exists {
-				*errs = append(*errs, ir.NewValidationError("depends", dep, fmt.Errorf("step %s depends on non-existent step %s", step.Name, dep)))
+				*errs = append(*errs, unknownStepRef("depends", dep, dag.Steps, canDependOn(dag.Steps, step.Name),
+					fmt.Errorf("step %s depends on non-existent step %s", step.Name, dep)))
 			}
 		}
 	}
+}
+
+// unknownStepRef returns err, the error of ref, which field gives and no step
+// of steps has as name or id. It suggests the step that ref may mean, among
+// the ones whose name fits. Only a name close to ref is checked, since fits
+// can walk the graph.
+func unknownStepRef(field, ref string, steps []ir.Step, fits func(name string) bool, err error) error {
+	var known []string
+	for i := range steps {
+		names := slices.Compact([]string{steps[i].Name, steps[i].ID})
+		if stringutil.Closest(ref, names) != "" && fits(steps[i].Name) {
+			known = append(known, names...)
+		}
+	}
+	if len(known) == 0 {
+		return ir.NewValidationError(field, ref, err)
+	}
+	// The message names ref already, so nothing follows the suggestion.
+	return ir.NewValidationError(field, nil, suggest(err, ref, known))
 }
 
 func validateApprovalRewindTargets(dag *ir.DAG, stepNames map[string]struct{}, errs *ir.ErrorList) {
@@ -417,7 +481,9 @@ func validateApprovalRewindTargets(dag *ir.DAG, stepNames map[string]struct{}, e
 
 		target := step.Approval.RewindTo
 		if _, exists := stepNames[target]; !exists {
-			*errs = append(*errs, ir.NewValidationError("approval.rewind_to", target,
+			upstream := upstreamSteps(stepByName, step.Name)
+			fits := func(name string) bool { return name == step.Name || upstream()[name] }
+			*errs = append(*errs, unknownStepRef("approval.rewind_to", target, dag.Steps, fits,
 				fmt.Errorf("step %s approval.rewind_to references non-existent step %s", step.Name, target)))
 			continue
 		}
@@ -447,7 +513,10 @@ func validateHumanTaskRewindTargets(dag *ir.DAG, stepNames map[string]struct{}, 
 		var err error
 		switch _, exists := stepNames[target]; {
 		case !exists:
-			err = fmt.Errorf("step %s with.push_back.rewind_to references non-existent step %s", step.Name, target)
+			upstream := upstreamSteps(stepByName, step.Name)
+			fits := func(name string) bool { return name != step.Name && upstream()[name] }
+			*errs = append(*errs, unknownStepRef("with.push_back.rewind_to", target, dag.Steps, fits,
+				fmt.Errorf("step %s with.push_back.rewind_to references non-existent step %s", step.Name, target)))
 		case target == step.Name:
 			err = fmt.Errorf("step %s with.push_back.rewind_to must reference an upstream dependency, not the task itself", step.Name)
 		case !isUpstreamDependency(stepByName, step.Name, target):
@@ -459,11 +528,72 @@ func validateHumanTaskRewindTargets(dag *ir.DAG, stepNames map[string]struct{}, 
 	}
 }
 
+// canDependOn returns the check of the steps that the step named name can
+// depend on: every step but itself and the ones that depend on it.
+func canDependOn(steps []ir.Step, name string) func(other string) bool {
+	downstream := sync.OnceValue(func() map[string]bool {
+		dependents := make(map[string][]string, len(steps))
+		for i := range steps {
+			for _, dep := range steps[i].AllDepends() {
+				dependents[dep] = append(dependents[dep], steps[i].Name)
+			}
+		}
+		return linkedSteps(name, func(from string) []string { return dependents[from] })
+	})
+	return func(other string) bool { return other != name && !downstream()[other] }
+}
+
+// upstreamSteps returns the steps that the step named name depends on,
+// directly or through other steps. The first call of the result finds them.
+func upstreamSteps(stepByName map[string]ir.Step, name string) func() map[string]bool {
+	return sync.OnceValue(func() map[string]bool {
+		return linkedSteps(name, func(from string) []string {
+			step := stepByName[from]
+			return step.AllDepends()
+		})
+	})
+}
+
+// linkedSteps returns the steps that next leads to from the step named name,
+// directly or through other steps.
+func linkedSteps(name string, next func(from string) []string) map[string]bool {
+	linked := make(map[string]bool)
+	queue := slices.Clone(next(name))
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		if linked[current] {
+			continue
+		}
+		linked[current] = true
+		queue = append(queue, next(current)...)
+	}
+	return linked
+}
+
 func isUpstreamDependency(stepByName map[string]ir.Step, stepName, target string) bool {
 	return reachesStep(func(name string) (ir.Step, bool) {
 		step, ok := stepByName[name]
 		return step, ok
 	}, stepName, target)
+}
+
+// builtLocation names a built step in an error, by its id or else its name.
+func builtLocation(step ir.Step) string {
+	return fmt.Sprintf("Step %q", cmp.Or(step.ID, step.Name))
+}
+
+// handlerLocation names a built handler in an error.
+func handlerLocation(handler ir.Step) string {
+	return builtStepLocation(nil, 0, handler.Name)
+}
+
+// addStepErrors adds found, the errors of the step or handler at location, to
+// errs. field and value are the ones locateStep takes.
+func addStepErrors(errs *ir.ErrorList, location, field string, value any, found ir.ErrorList) {
+	for _, err := range found {
+		*errs = append(*errs, locateStep(location, field, value, err))
+	}
 }
 
 func validateStep(step ir.Step) ir.ErrorList {
@@ -540,6 +670,7 @@ func validateForeachConfig(step ir.Step, visibleNames, visibleIDs map[string]str
 	validateNameIDConflicts(bodyDAG, bodyNames, bodyIDs, errs)
 	validateForeachBodyCollisions(step, bodyDAG.Steps, visibleNames, visibleIDs, errs)
 	validateForeachBodyDependencies(step, bodyDAG.Steps, bodyNames, visibleNames, visibleIDs, errs)
+	validateAcyclicDependencies("foreach.steps", bodyDAG.Steps, errs)
 	validateApprovalRewindTargets(bodyDAG, bodyNames, errs)
 
 	for _, bodyStep := range bodyDAG.Steps {
@@ -547,7 +678,13 @@ func validateForeachConfig(step ir.Step, visibleNames, visibleIDs map[string]str
 			*errs = append(*errs, ir.NewValidationError("foreach.steps", bodyStep.ID,
 				fmt.Errorf("human.task cannot be used inside foreach.steps")))
 		}
-		*errs = append(*errs, validateStep(bodyStep)...)
+		// The check of a nested foreach reaches its own bodies.
+		if bodyStep.HoldsConversation() {
+			*errs = append(*errs, ir.NewValidationError("foreach.steps", bodyStep.ID,
+				fmt.Errorf("%s cannot be used inside foreach.steps", conversationSteps(bodyStep))))
+		}
+		addStepErrors(errs, within(builtLocation(step))("foreach")+": "+builtLocation(bodyStep),
+			"foreach.steps", nil, validateStep(bodyStep))
 		validateForeachConfig(bodyStep, bodyNames, bodyIDs, errs)
 	}
 }
@@ -589,7 +726,7 @@ func validateForeachBodyDependencies(parent ir.Step, bodySteps []ir.Step, bodyNa
 					fmt.Errorf("foreach step %s body step %s depends on visible top-level step ID %s; body dependencies must stay inside foreach.steps", parent.Name, bodyStep.Name, dep)))
 				continue
 			}
-			*errs = append(*errs, ir.NewValidationError("foreach.steps.depends", dep,
+			*errs = append(*errs, unknownStepRef("foreach.steps.depends", dep, bodySteps, canDependOn(bodySteps, bodyStep.Name),
 				fmt.Errorf("foreach step %s body step %s depends on non-existent body step %s", parent.Name, bodyStep.Name, dep)))
 		}
 	}

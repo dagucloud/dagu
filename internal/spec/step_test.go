@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	cmnschema "github.com/dagucloud/dagu/v2/internal/cmn/schema"
+	cmnschema "github.com/dagucloud/dagu/v3/internal/cmn/schema"
 
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec/types"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec/types"
 	"github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,13 +31,13 @@ func TestMain(m *testing.M) {
 	// Command executors: support command, multiple commands, script, shell, stdin
 	for _, t := range []string{"", "shell", "command"} {
 		registry.RegisterExecutorCapabilities(t, registry.ExecutorCapabilities{
-			Command: true, MultipleCommands: true, Script: true, Shell: true, Stdin: true,
+			Command: true, MultipleCommands: true, Script: true, Shell: true, Stdin: true, Identity: true,
 		})
 	}
 	// Docker: supports command, multiple commands, and container
 	for _, t := range []string{"docker", "container"} {
 		registry.RegisterExecutorCapabilities(t, registry.ExecutorCapabilities{
-			Command: true, MultipleCommands: true, Container: true,
+			Command: true, MultipleCommands: true, Container: true, Identity: true,
 		})
 	}
 	// SSH: supports command, multiple commands, and shell
@@ -80,6 +80,10 @@ func TestMain(m *testing.M) {
 	registry.RegisterExecutorCapabilities("mail", registry.ExecutorCapabilities{Command: true})
 	// log: no command support
 	registry.RegisterExecutorCapabilities("log", registry.ExecutorCapabilities{})
+	// template: supports script and takes a path input
+	registry.RegisterExecutorCapabilities("template", registry.ExecutorCapabilities{
+		Script: true, PathInputs: []string{"output"},
+	})
 	// outputs: supports write command
 	registry.RegisterExecutorCapabilities("outputs", registry.ExecutorCapabilities{Command: true})
 	// state: supports operation commands only
@@ -721,6 +725,17 @@ func TestBuildStepRetryPolicy(t *testing.T) {
 			expected: ir.RetryPolicy{
 				LimitStr: "${RETRY_LIMIT}",
 				Interval: 5 * time.Second,
+			},
+		},
+		{
+			name: "PolicyWithStringInterval",
+			retryPolicy: &retryPolicy{
+				Limit:       3,
+				IntervalSec: "${RETRY_INTERVAL}",
+			},
+			expected: ir.RetryPolicy{
+				Limit:          3,
+				IntervalSecStr: "${RETRY_INTERVAL}",
 			},
 		},
 		{

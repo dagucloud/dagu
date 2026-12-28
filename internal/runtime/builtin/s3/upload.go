@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package s3
@@ -35,8 +35,9 @@ type UploadResult struct {
 
 func (e *executorImpl) runUpload(ctx context.Context) error {
 	start := time.Now()
+	sourcePath := e.sourcePath
 
-	sourceInfo, err := os.Stat(e.cfg.Source)
+	sourceInfo, err := os.Stat(sourcePath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return fmt.Errorf("%w: source file %q does not exist", ErrSourceNotFound, e.cfg.Source)
@@ -49,7 +50,7 @@ func (e *executorImpl) runUpload(ctx context.Context) error {
 
 	contentType := e.resolveContentType()
 
-	source, err := os.Open(e.cfg.Source)
+	source, err := os.Open(sourcePath) //nolint:gosec // source path is resolved from step working_dir and configured by the workflow
 	if err != nil {
 		return fmt.Errorf("%w: cannot open source file %q: %v", ErrSourceNotFound, e.cfg.Source, err)
 	}

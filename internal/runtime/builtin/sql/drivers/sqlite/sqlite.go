@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package sqlite provides the SQLite driver for the SQL executor.
@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	sqlexec "github.com/dagucloud/dagu/v2/internal/runtime/builtin/sql"
+	sqlexec "github.com/dagucloud/dagu/v3/internal/runtime/builtin/sql"
 	"github.com/gofrs/flock"
 
 	_ "modernc.org/sqlite" // Pure Go SQLite driver
@@ -137,6 +137,13 @@ func (d *SQLiteDriver) PlaceholderFormat() string {
 // This handles reserved words and special characters by wrapping in double quotes.
 func (d *SQLiteDriver) QuoteIdentifier(name string) string {
 	return sqlexec.QuoteIdentifier(name)
+}
+
+// MaxParams returns the default SQLITE_MAX_VARIABLE_NUMBER of SQLite before
+// 3.32. Later versions allow 32766, but the time to bind a statement grows
+// with the square of its parameters.
+func (d *SQLiteDriver) MaxParams() int {
+	return 999
 }
 
 // BuildInsertQuery generates a multi-row INSERT statement for SQLite.

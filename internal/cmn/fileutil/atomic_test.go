@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package fileutil
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -181,4 +182,95 @@ func TestReplaceFileWithRetryReplacesExistingFile(t *testing.T) {
 
 	_, err = os.Stat(source)
 	assert.True(t, os.IsNotExist(err))
+}
+
+func TestWriteFileAtomicNoDirSync(t *testing.T) {
+	t.Parallel()
+
+	t.Run("replaces the file through the given temp creator", func(t *testing.T) {
+		t.Parallel()
+		filePath := filepath.Join(t.TempDir(), "state.bin")
+		require.NoError(t, os.WriteFile(filePath, []byte("old"), 0600))
+
+		calls := 0
+		err := WriteFileAtomicNoDirSync(filePath, []byte("new"), 0600, func(dir, pattern string) (*os.File, error) {
+			calls++
+			return os.CreateTemp(dir, pattern)
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 1, calls)
+
+		data, err := ReadFile(filePath)
+		require.NoError(t, err)
+		assert.Equal(t, []byte("new"), data)
+
+		entries, err := os.ReadDir(filepath.Dir(filePath))
+		require.NoError(t, err)
+		assert.Len(t, entries, 1)
+	})
+
+	t.Run("create error keeps the cause", func(t *testing.T) {
+		t.Parallel()
+		filePath := filepath.Join(t.TempDir(), "state.bin")
+
+		err := WriteFileAtomicNoDirSync(filePath, []byte("x"), 0600, func(string, string) (*os.File, error) {
+			return nil, os.ErrNotExist
+		})
+		require.ErrorIs(t, err, os.ErrNotExist)
+		assert.NoFileExists(t, filePath)
+	})
+
+	t.Run("retries a transient create error on Windows", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS != "windows" {
+			t.Skip("transient file errors only exist on Windows")
+		}
+		filePath := filepath.Join(t.TempDir(), "state.bin")
+
+		calls := 0
+		err := WriteFileAtomicNoDirSync(filePath, []byte("x"), 0600, func(dir, pattern string) (*os.File, error) {
+			calls++
+			if calls == 1 {
+				return nil, &os.PathError{Op: "open", Path: dir, Err: errors.New("Access is denied.")}
+			}
+			return os.CreateTemp(dir, pattern)
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 2, calls)
+	})
+}
+
+// A check that fails once the new contents are staged, as a lease that
+// lapsed while they were written, leaves the destination as it was and no
+// staged file behind, whether the write replaces or creates.
+func TestWriteFileAtomicChecked(t *testing.T) {
+	t.Parallel()
+	for _, exclusive := range []bool{false, true} {
+		t.Run(map[bool]string{false: "Replace", true: "Create"}[exclusive], func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			filePath := filepath.Join(dir, "record.json")
+			if !exclusive {
+				require.NoError(t, os.WriteFile(filePath, []byte("old"), 0o600))
+			}
+			lapsed := errors.New("lease lapsed")
+			err := WriteFileAtomicChecked(filePath, []byte("new"), 0o600, exclusive, func() error {
+				staged, err := filepath.Glob(filepath.Join(dir, "record.json.tmp.*"))
+				require.NoError(t, err)
+				require.Len(t, staged, 1, "the check runs once the contents are staged")
+				return lapsed
+			})
+			require.ErrorIs(t, err, lapsed)
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			if exclusive {
+				assert.Empty(t, entries)
+				return
+			}
+			require.Len(t, entries, 1)
+			data, err := os.ReadFile(filePath)
+			require.NoError(t, err)
+			assert.Equal(t, "old", string(data))
+		})
+	}
 }

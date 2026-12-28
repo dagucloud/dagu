@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
@@ -148,6 +148,10 @@ const statusColors: Record<NodeStatus, { bg: string; border: string }> = {
   [NodeStatus.Waiting]: {
     bg: 'var(--status-warning)',
     border: 'var(--status-warning)',
+  },
+  [NodeStatus.OnHold]: {
+    bg: 'var(--status-hold)',
+    border: 'var(--status-hold)',
   },
   [NodeStatus.Rejected]: {
     bg: 'var(--status-error)',

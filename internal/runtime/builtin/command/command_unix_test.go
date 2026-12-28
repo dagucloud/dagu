@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //go:build !windows
@@ -17,10 +17,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/stepprocess"
 	"github.com/stretchr/testify/require"
 )
 
@@ -170,7 +171,7 @@ func TestCommandExecutor_StopBeforeStart(t *testing.T) {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		err := exec.Run(ctx)
-		require.ErrorIs(t, err, errStoppedBeforeStart)
+		require.ErrorIs(t, err, stepprocess.ErrStoppedBeforeStart)
 		require.NoError(t, ctx.Err(), "the command ran instead of honouring the stop")
 	})
 
@@ -188,7 +189,51 @@ func TestCommandExecutor_StopBeforeStart(t *testing.T) {
 		require.NoError(t, exec.Kill(syscall.SIGTERM))
 
 		err = exec.Run(ctx)
-		require.ErrorIs(t, err, errStoppedBeforeStart)
+		require.ErrorIs(t, err, stepprocess.ErrStoppedBeforeStart)
+		require.NoFileExists(t, marker)
+	})
+
+	// A FIFO as stdin holds Run in its setup until the FIFO is opened for
+	// writing, so the stop lands after Run has begun and before the start.
+	t.Run("TerminationDuringSetupSkipsTheCommand", func(t *testing.T) {
+		dir := t.TempDir()
+		workDir := filepath.Join(dir, "work")
+		stdin := filepath.Join(dir, "stdin")
+		marker := filepath.Join(dir, "ran")
+		require.NoError(t, syscall.Mkfifo(stdin, 0o600))
+		ctx := setupTestContext(t, nil, ir.Step{})
+		env := runtime.GetEnv(ctx)
+		env.WorkingDir = workDir
+		ctx = runtime.WithEnv(ctx, env)
+		exec, err := NewCommand(ctx, ir.Step{
+			Name:     "touch",
+			Stdin:    stdin,
+			Commands: []ir.CommandEntry{{Command: "touch", Args: []string{marker}, CmdWithArgs: "touch " + marker}},
+		})
+		require.NoError(t, err)
+
+		runErr := make(chan error, 1)
+		go func() { runErr <- exec.Run(ctx) }()
+		// Run creates the working directory, then waits to open stdin.
+		require.Eventually(t, func() bool {
+			_, err := os.Stat(workDir)
+			return err == nil
+		}, 5*time.Second, time.Millisecond)
+
+		stopped := make(chan error, 1)
+		go func() { stopped <- exec.Kill(syscall.SIGTERM) }()
+		select {
+		case err := <-stopped:
+			require.NoError(t, err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("the stop waited for the command's setup")
+		}
+		// O_RDWR does not wait for a reader, and lets Run open stdin.
+		fifo, err := os.OpenFile(stdin, os.O_RDWR, 0)
+		require.NoError(t, err)
+		defer func() { _ = fifo.Close() }()
+
+		require.ErrorIs(t, <-runErr, stepprocess.ErrStoppedBeforeStart)
 		require.NoFileExists(t, marker)
 	})
 

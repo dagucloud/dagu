@@ -1,9 +1,9 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package migration moves v2 state into the state directories of projects
-// on the first start with projects on, and on the first start of a release
-// that plans more moves. One process migrates under a lock; every other
+// Package migration moves v2 state into the state directories of namespaces
+// on the first start, and on the first start of a release that plans more
+// moves. One process migrates under a lock; every other
 // process waits for it.
 //
 //	<data_dir>/migration/
@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -27,11 +28,17 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 const (
@@ -49,9 +56,16 @@ const (
 	// planVersion identifies the moves that this release plans. A release
 	// that plans moves an earlier one did not make raises it, so the
 	// migration runs again where the earlier one finished. Version 1 planned
-	// no moves; version 2 moves the default project's state; version 3
-	// makes each workspace a project and moves its DAGs' state on into it.
-	planVersion = 3
+	// no moves; version 2 moves the default namespace's state; version 3
+	// makes each workspace a namespace and moves its DAGs' state on into it;
+	// version 4 gives each such namespace its workspace's settings and grants
+	// and puts the logs of sub-DAG runs beside their records; version 5
+	// moves the items of the queues defined in config.yaml from the default
+	// namespace's queues into the server-wide store; version 6 moves each
+	// workspace's connections into its namespace, and those of DAGs without
+	// a workspace label into the default namespace; version 7 renames the
+	// hidden folder in which v2.32 kept the state of a path set apart.
+	planVersion = 7
 	// firstPlanVersion is the first version that plans moves. Each version
 	// from it to planVersion is planned in turn, once the one before it is
 	// finished, since each moves state that the one before placed.
@@ -70,6 +84,9 @@ const (
 	// phaseStoppingRuns cancels the runs whose process is live and waits
 	// for those processes to exit.
 	phaseStoppingRuns Phase = "stopping-runs"
+	// phaseWaitingForRuns waits, cancelling none, until no run's process is
+	// live.
+	phaseWaitingForRuns Phase = "waiting-for-runs"
 	// phaseMoving moves state.
 	phaseMoving Phase = "moving"
 	// phaseWaitingForSpace waits for free space to copy state to another
@@ -106,9 +123,7 @@ type Migrator struct {
 	lock     dirlock.DirLock
 	services serviceregistry.ServiceRegistry
 	mover    mover
-	// stopRuns cancels each run whose process is live, once per run, and
-	// returns the runs whose process has not exited yet.
-	stopRuns func(context.Context) ([]string, error)
+	runs     Runs
 	// planMoves returns the moves of a plan version. It runs once per
 	// version, under the lock, before the first move of that version.
 	planMoves func(ctx context.Context, version int) ([]move, error)
@@ -127,9 +142,74 @@ type Migrator struct {
 	// finished is the last plan version that the journal records as
 	// finished. Only the process that holds the lock sets it.
 	finished int
+	// held fences the writes a planner makes: it fails once this process
+	// lost the lock. It is set while the process holds the lock.
+	held func() error
+	// fromV2 reports that the data directory held v2 state. Only the
+	// process that holds the lock sets it.
+	fromV2 *bool
+	// hasV2Records reports whether a user, API key, or v2 workspace that
+	// its store can read exists, which only an install that ran before
+	// holds when migration starts.
+	hasV2Records func(context.Context) bool
+	// runsDirs are v2's directories of run records, ephemeral ones too.
+	runsDirs []string
+	// dataDir holds the namespace registry.
+	dataDir string
+	// renameLegacy gives the state that an earlier release left the names
+	// that this one uses.
+	renameLegacy func(ctx context.Context, held func() error) error
+	// legacyRuns lists the runs whose process is live in the state that an
+	// earlier release left under those names.
+	legacyRuns func(ctx context.Context) ([]string, error)
+	// report builds the report of the migration from the install as it is;
+	// runs lists the runs that the migration cancelled.
+	report func(ctx context.Context, runs AttentionGroup) (*Report, error)
+	// cancelled names the runs that the migration cancelled. Only the
+	// process that holds the lock sets it.
+	cancelled []string
+	// claimed is called once Run finds the lock held, by this process or
+	// another, or nil.
+	claimed func()
 
 	mu       sync.Mutex
 	progress Progress
+}
+
+// Runs is how a Migrator makes sure that no run's process is live before it
+// moves state.
+type Runs struct {
+	// check returns the runs whose process is live, and the runs cancelled
+	// so far.
+	check func(context.Context) (live, cancelled []string, err error)
+	phase Phase
+	// waiting is logged whenever the runs waited for change.
+	waiting string
+}
+
+// StopRuns cancels each run whose process is live and waits for those
+// processes to exit. stop cancels each such run, once per run, as dagu stop
+// does, and returns the runs whose process has not exited yet and every run
+// it has cancelled so far, those on workers included.
+func StopRuns(stop func(context.Context) (live, cancelled []string, err error)) Runs {
+	return Runs{
+		check:   stop,
+		phase:   phaseStoppingRuns,
+		waiting: "Waiting for cancelled runs to exit before migrating state to namespaces",
+	}
+}
+
+// AwaitRuns cancels no run: it waits until live, which returns the runs
+// whose process is live, returns none.
+func AwaitRuns(live func(context.Context) ([]string, error)) Runs {
+	return Runs{
+		check: func(ctx context.Context) ([]string, []string, error) {
+			runs, err := live(ctx)
+			return runs, nil, err
+		},
+		phase:   phaseWaitingForRuns,
+		waiting: "Waiting for runs to finish before migrating state to namespaces",
+	}
 }
 
 // move moves the file or directory From to To.
@@ -141,14 +221,9 @@ type move struct {
 // New returns the Migrator of cfg's paths.data_dir. services lists the live
 // schedulers and coordinators, each of which is a v2 process while the
 // migration is not done, since a v3.0 process registers only after it.
-// Before it moves anything, the Migrator calls stopRuns until it returns no
-// run: stopRuns cancels each run whose process is live, as dagu stop does,
-// and returns the runs whose process has not exited yet.
-func New(
-	cfg *config.Config,
-	services serviceregistry.ServiceRegistry,
-	stopRuns func(context.Context) ([]string, error),
-) *Migrator {
+// Before it moves anything, the Migrator waits, as runs states, until no
+// run's process is live. A Migrator that only reports Done needs neither.
+func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs) *Migrator {
 	dir := filepath.Join(cfg.Paths.DataDir, dirName)
 	m := &Migrator{
 		journal: journal{dir: dir},
@@ -158,14 +233,34 @@ func New(
 		}),
 		services:  services,
 		mover:     newMover(),
-		stopRuns:  stopRuns,
+		runs:      runs,
 		pollTicks: newPollTicker,
 		now:       time.Now,
 		progress:  Progress{Phase: phaseStarting},
+
+		hasV2Records: v2RecordsReader(cfg),
+		runsDirs:     v2RunsDirs(cfg),
+		dataDir:      cfg.Paths.DataDir,
+		renameLegacy: func(ctx context.Context, held func() error) error {
+			return renameLegacyLayout(ctx, cfg, held)
+		},
+		legacyRuns: func(ctx context.Context) ([]string, error) {
+			return legacyLiveRuns(ctx, cfg)
+		},
+		report: func(ctx context.Context, runs AttentionGroup) (*Report, error) {
+			return buildReport(ctx, cfg, runs)
+		},
 	}
 	// The planner asks the mover, which tests replace, which paths share a
 	// file system.
-	m.planMoves = versionPlanner(cfg, func(a, b string) (bool, error) { return m.mover.sameFileSystem(a, b) })
+	m.planMoves = versionPlanner(cfg,
+		func(a, b string) (bool, error) { return m.mover.sameFileSystem(a, b) },
+		func() error {
+			if m.held == nil {
+				return fmt.Errorf("plan the migration: %w", dirlock.ErrLockNotHeld)
+			}
+			return m.held()
+		})
 	return m
 }
 
@@ -175,13 +270,15 @@ func newPollTicker() (<-chan time.Time, func()) {
 }
 
 // Done reports whether the state is migrated, up to the moves that this
-// release plans. It changes nothing on disk.
+// release plans and the names it gives the state. It changes nothing on
+// disk.
 func (m *Migrator) Done() (bool, error) {
 	status, found, err := m.journal.readStatus()
-	if err != nil || !found {
+	if err != nil || !found || !status.done() {
 		return false, err
 	}
-	return status.done(), nil
+	legacy, err := legacyLayout(m.dataDir)
+	return !legacy, err
 }
 
 // Progress returns the progress of the migration, whichever process runs it.
@@ -209,19 +306,37 @@ func (m *Migrator) Run(ctx context.Context) error {
 		}
 		err := m.lock.TryLock()
 		if err == nil {
+			m.claim()
 			return m.migrateLocked(ctx, ticks)
 		}
 		if !errors.Is(err, dirlock.ErrLockConflict) {
 			return fmt.Errorf("take the migration lock: %w", err)
 		}
+		m.claim()
 		if !waitLogged {
-			logger.Info(ctx, "Waiting for another process to migrate state to projects",
+			logger.Info(ctx, "Waiting for another process to migrate state to namespaces",
 				tag.Dir(m.journal.dir))
 			waitLogged = true
 		}
 		if err := waitTick(ctx, ticks); err != nil {
 			return err
 		}
+	}
+}
+
+// OnClaim makes Run call claimed once it holds the migration lock or finds
+// that another process holds it, so that no process can begin the
+// migration after that while the holder lives. Run does not call it when
+// the state is migrated before then. Call OnClaim before Run.
+func (m *Migrator) OnClaim(claimed func()) {
+	m.claimed = claimed
+}
+
+// claim calls the function that OnClaim set, the first time only.
+func (m *Migrator) claim() {
+	if claimed := m.claimed; claimed != nil {
+		m.claimed = nil
+		claimed()
 	}
 }
 
@@ -233,12 +348,18 @@ func (m *Migrator) checkDone() (bool, error) {
 		return false, err
 	}
 	m.setProgress(status.Progress)
-	return status.done(), nil
+	if !status.done() {
+		return false, nil
+	}
+	legacy, err := legacyLayout(m.dataDir)
+	return !legacy, err
 }
 
 func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) error {
 	held, stopRenewing := m.keepLock(ctx)
+	m.held = held
 	defer func() {
+		m.held = nil
 		stopRenewing()
 		_ = m.lock.Unlock()
 	}()
@@ -247,39 +368,100 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 	if done, err := m.checkDone(); err != nil || done {
 		return err
 	}
-	status, _, err := m.journal.readStatus()
+	status, found, err := m.journal.readStatus()
 	if err != nil {
 		return err
 	}
-	m.finished = status.Version
+	m.finished, m.fromV2 = status.Version, status.FromV2
+	// A release with namespaces that finished a migration here before the
+	// moves of the default namespace's state were planned ran with namespaces
+	// on, so the accounts and runs since then are no v2 evidence: the
+	// origin is unknown, and access stays as namespaces give it.
+	if found && status.Phase == phaseDone && status.Version < firstPlanVersion && m.fromV2 == nil {
+		unknown := false
+		m.fromV2 = &unknown
+	}
 	if err := m.waitForV2(ctx, ticks, held); err != nil {
 		return err
 	}
 	if err := m.waitForRuns(ctx, ticks, held); err != nil {
 		return err
 	}
+	if err := m.waitForLegacyRuns(ctx, ticks, held); err != nil {
+		return err
+	}
+	// A release with projects finished the moves; only their names are left.
+	if found && status.done() {
+		if err := m.renameLegacy(ctx, held); err != nil {
+			return err
+		}
+		// A wait above published its progress in place of the finished status.
+		return m.publishHeld(status.Progress, held)
+	}
+	if err := m.recordReport(ctx, held); err != nil {
+		return err
+	}
+	// moves counts the moves of every plan, so an install with nothing to
+	// move logs nothing at info level.
+	moves := 0
 	for {
 		plan, err := m.loadOrPlan(ctx, max(m.finished+1, firstPlanVersion), held)
 		if err != nil {
 			return err
 		}
+		// The plan of the default namespace's state records whether v2 left
+		// state here. A plan an earlier release recorded without it shows
+		// an upgrade only through the runs it moves: accounts made since
+		// may come from a release with namespaces.
+		if plan.Version == firstPlanVersion && m.fromV2 == nil {
+			m.fromV2 = plan.FromV2
+			if plan.FromV2 == nil {
+				held, err := m.heldV2State(ctx, plan, false, false)
+				if err != nil {
+					return err
+				}
+				// Without runs the origin stays unknown, and the namespaces
+				// made of v2 workspaces decide it.
+				if held {
+					m.fromV2 = &held
+				}
+			}
+		}
 		progress, err := m.makeMoves(ctx, ticks, plan.Moves, held)
 		if err != nil {
 			return err
 		}
+		moves += len(plan.Moves)
 		m.finished = plan.Version
 		if plan.Version >= planVersion {
+			// The plan may be one a release with projects left, whose
+			// moves kept its names.
+			if err := m.renameLegacy(ctx, held); err != nil {
+				return err
+			}
+			// The origin is fixed when migration finishes, so a namespace
+			// deleted later does not change it.
+			if m.fromV2 == nil {
+				migrated, err := hasMigratedNamespace(ctx, m.dataDir)
+				if err != nil {
+					return err
+				}
+				m.fromV2 = &migrated
+			}
 			progress.Phase = phaseDone
 			if err := m.publishHeld(progress, held); err != nil {
 				return err
 			}
-			logger.Info(ctx, "Migrated state to projects", slog.Int("moves", len(plan.Moves)))
+			if moves > 0 {
+				logger.Info(ctx, "Migrated state to namespaces", slog.Int("moves", moves))
+			}
+			m.logReport(ctx)
 			return nil
 		}
 		// A plan of an earlier version is finished; plan the next one. The
 		// status records the finished version before its plan goes, so a
 		// crash in between plans the next version, not this one again.
-		logger.Info(ctx, "Planning the next moves of the migration",
+		logger.Debug(ctx, "Planning the next moves of the migration",
 			slog.Int("from-version", plan.Version), slog.Int("version", planVersion))
 		if err := m.publishHeld(progress, held); err != nil {
 			return err
@@ -311,8 +493,10 @@ func (m *Migrator) makeMoves(ctx context.Context, ticks <-chan time.Time, moves 
 	if err := m.publishHeld(progress, held); err != nil {
 		return Progress{}, err
 	}
-	logger.Info(ctx, "Migrating state to projects",
-		slog.Int("moves", len(moves)), slog.Int("done", len(moved)))
+	if len(moves) > 0 {
+		logger.Info(ctx, "Migrating state to namespaces",
+			slog.Int("moves", len(moves)), slog.Int("done", len(moved)))
+	}
 
 	for i := 0; i < len(moves); {
 		if _, ok := moved[i]; ok {
@@ -431,7 +615,7 @@ func (m *Migrator) waitForV2(ctx context.Context, ticks <-chan time.Time, held f
 			return nil
 		}
 		if !slices.Equal(live, reported) {
-			logger.Info(ctx, "Waiting for v2 processes to stop before migrating state to projects",
+			logger.Info(ctx, "Waiting for v2 processes to stop before migrating state to namespaces",
 				slog.Any("processes", live))
 			if err := m.publishHeld(Progress{Phase: phaseWaitingForV2, WaitingFor: live}, held); err != nil {
 				return err
@@ -444,25 +628,57 @@ func (m *Migrator) waitForV2(ctx context.Context, ticks <-chan time.Time, held f
 	}
 }
 
-// waitForRuns returns once no run's process is live, after it cancels each
-// such run, so no process writes the state while it moves.
+// waitForRuns returns once no run's process is live, so no process writes
+// the state while it moves. It fails once ctx ends, even when the last run
+// has just exited, so a stop during the wait moves nothing.
 func (m *Migrator) waitForRuns(ctx context.Context, ticks <-chan time.Time, held func() error) error {
 	var reported []string
 	for {
 		if err := held(); err != nil {
 			return err
 		}
-		live, err := m.stopRuns(ctx)
+		live, cancelled, err := m.runs.check(ctx)
 		if err != nil {
-			return fmt.Errorf("cancel the runs whose process is live: %w", err)
+			return fmt.Errorf("check the runs whose process is live: %w", err)
 		}
+		m.cancelled = cancelled
 		if len(live) == 0 {
-			return nil
+			return ctx.Err()
 		}
 		if !slices.Equal(live, reported) {
-			logger.Info(ctx, "Waiting for cancelled runs to exit before migrating state to projects",
+			logger.Info(ctx, m.runs.waiting, slog.Any("runs", live))
+			if err := m.publishHeld(Progress{Phase: m.runs.phase, WaitingFor: live}, held); err != nil {
+				return err
+			}
+			reported = live
+		}
+		if err := waitTick(ctx, ticks); err != nil {
+			return err
+		}
+	}
+}
+
+// waitForLegacyRuns returns once no run is live in the state that an earlier
+// release left, so no run writes under a name that the migration replaces.
+// It cancels none, since this release cannot address them.
+func (m *Migrator) waitForLegacyRuns(ctx context.Context, ticks <-chan time.Time, held func() error) error {
+	var reported []string
+	for {
+		if err := held(); err != nil {
+			return err
+		}
+		live, err := m.legacyRuns(ctx)
+		if err != nil {
+			return fmt.Errorf("check the runs whose process is live: %w", err)
+		}
+		if len(live) == 0 {
+			return ctx.Err()
+		}
+		if !slices.Equal(live, reported) {
+			logger.Info(ctx, "Waiting for runs that an earlier release started to finish before "+
+				"renaming their state to namespaces; stopping a run's process lets migration go on",
 				slog.Any("runs", live))
-			if err := m.publishHeld(Progress{Phase: phaseStoppingRuns, WaitingFor: live}, held); err != nil {
+			if err := m.publishHeld(Progress{Phase: phaseWaitingForRuns, WaitingFor: live}, held); err != nil {
 				return err
 			}
 			reported = live
@@ -499,6 +715,11 @@ func (m *Migrator) loadOrPlan(ctx context.Context, version int, held func() erro
 	if err != nil || found {
 		return plan, err
 	}
+	// The moves are planned in the layout of namespaces, so a release with
+	// projects that left no plan has its names replaced first.
+	if err := m.renameLegacy(ctx, held); err != nil {
+		return planFile{}, err
+	}
 	moves, err := m.planMoves(ctx, version)
 	if err != nil {
 		return planFile{}, fmt.Errorf("plan the migration: %w", err)
@@ -506,10 +727,17 @@ func (m *Migrator) loadOrPlan(ctx context.Context, version int, held func() erro
 	if err := checkPlan(moves); err != nil {
 		return planFile{}, err
 	}
+	plan = planFile{Version: version, Moves: moves}
+	if version == firstPlanVersion {
+		fromV2, err := m.heldV2State(ctx, plan, true, true)
+		if err != nil {
+			return planFile{}, err
+		}
+		plan.FromV2 = &fromV2
+	}
 	if err := held(); err != nil {
 		return planFile{}, err
 	}
-	plan = planFile{Version: version, Moves: moves}
 	if err := m.journal.writePlan(plan); err != nil {
 		return planFile{}, err
 	}
@@ -660,7 +888,185 @@ func (m *Migrator) publishHeld(progress Progress, held func() error) error {
 		return err
 	}
 	m.setProgress(progress)
-	return m.journal.writeStatus(statusFile{Progress: progress, Version: m.finished})
+	return m.journal.writeStatus(statusFile{Progress: progress, Version: m.finished, FromV2: m.fromV2})
+}
+
+// heldV2State reports whether the data directory held v2 state when
+// migration started: a run that plan moves, or, when accounts is set, a
+// user, API key, or v2 workspace, which a fresh install creates only after
+// migration. A move's destination counts only when destinations is set: a
+// release with namespaces may have written runs there since.
+func (m *Migrator) heldV2State(ctx context.Context, plan planFile, accounts, destinations bool) (bool, error) {
+	if accounts && m.hasV2Records(ctx) {
+		return true, nil
+	}
+	// Of the state that moves, a run that the run store finds in v2's run
+	// directory is v2's mark: a log, a backup, or another file a deployment
+	// placed is not.
+	for _, mv := range plan.Moves {
+		for _, dir := range m.runsDirs {
+			var layout []string
+			switch {
+			case planKey(mv.From) == planKey(dir):
+				layout = runLayout
+			case planKey(filepath.Dir(mv.From)) == planKey(dir):
+				layout = runLayout[1:]
+			default:
+				continue
+			}
+			roots := []string{mv.From}
+			if destinations {
+				roots = append(roots, mv.To)
+			}
+			for _, root := range roots {
+				if hasRun(ctx, root, layout) {
+					return true, nil
+				}
+				if err := ctx.Err(); err != nil {
+					return false, err
+				}
+			}
+		}
+	}
+	return false, nil
+}
+
+// runLayout is where the run store finds runs below its directory:
+// <DAG>/dag-runs/YYYY/MM/DD/dag-run_....
+var runLayout = []string{
+	"*", "dag-runs", "[0-9][0-9][0-9][0-9]", "[0-9][0-9]", "[0-9][0-9]", filedagrun.DAGRunDirPrefix + "*",
+}
+
+// hasRun reports whether root holds, at layout below it, a run with an
+// attempt whose status reads. It stops at the first such run, skips a
+// directory that cannot be read, so the check never stops a migration,
+// and stops when ctx ends.
+func hasRun(ctx context.Context, root string, layout []string) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if len(layout) == 0 {
+		return hasReadableAttempt(ctx, root)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if ok, err := filepath.Match(layout[0], entry.Name()); err != nil || !ok {
+			continue
+		}
+		path := filepath.Join(root, entry.Name())
+		// A link to a directory counts as the directory.
+		if !entry.IsDir() {
+			if info, err := os.Stat(path); err != nil || !info.IsDir() {
+				continue
+			}
+		}
+		if hasRun(ctx, path, layout[1:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasReadableAttempt reports whether the run in dir has an attempt whose
+// status reads, skipping each one that does not.
+func hasReadableAttempt(ctx context.Context, dir string) bool {
+	run, err := filedagrun.NewDAGRun(dir)
+	if err != nil {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !filedagrun.IsAttemptDirName(entry.Name()) {
+			continue
+		}
+		attempt, err := run.AttemptByDir(entry.Name(), nil)
+		if err != nil {
+			continue
+		}
+		if status, err := attempt.ReadStatus(ctx); err == nil && status.DAGRunID != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// v2RecordsReader returns a check for a user, API key, or v2 workspace in
+// the stores of cfg. Only a record the store reads counts, and an account
+// with a namespace grant, which only a release with namespaces gives, does
+// not; a stray or
+// unreadable file, or a store that cannot open, counts as none, so the
+// check never stops migration.
+func v2RecordsReader(cfg *config.Config) func(context.Context) bool {
+	return func(ctx context.Context) bool {
+		server := persisfile.NewServerStores(cfg)
+		if cfg.Paths.UsersDir != "" {
+			if users, err := server.UserStore(); err == nil {
+				list, err := users.List(ctx)
+				if err == nil && slices.ContainsFunc(list, func(u *auth.User) bool { return u.ID != "" && u.Username != "" && len(u.NamespaceGrants) == 0 }) {
+					return true
+				}
+			}
+		}
+		if cfg.Paths.APIKeysDir != "" {
+			if keys, err := server.APIKeyStore(); err == nil {
+				list, err := keys.List(ctx)
+				if err == nil && slices.ContainsFunc(list, func(k *auth.APIKey) bool { return k.ID != "" && k.Name != "" && len(k.NamespaceGrants) == 0 }) {
+					return true
+				}
+			}
+		}
+		if cfg.Paths.WorkspacesDir == "" {
+			return false
+		}
+		// A record without an ID, such as a hand-made backup, is no
+		// workspace v2 made.
+		workspaces, err := server.WorkspaceStore()
+		if err != nil {
+			return false
+		}
+		list, err := workspaces.List(ctx)
+		return err == nil && slices.ContainsFunc(list, func(ws *workspace.Workspace) bool { return ws.ID != "" && ws.Name != "" })
+	}
+}
+
+// v2RunsDirs returns v2's directories of run records of cfg.
+func v2RunsDirs(cfg *config.Config) []string {
+	if cfg.Paths.DAGRunsDir == "" {
+		return nil
+	}
+	return []string{cfg.Paths.DAGRunsDir, persisfile.EphemeralDAGRunsDir(cfg.Paths.DAGRunsDir)}
+}
+
+// UpgradedFromV2 reports whether the data directory of cfg was migrated
+// from a v2 install, as opposed to made by a release with namespaces. It is
+// false until migration finishes.
+func UpgradedFromV2(cfg *config.Config) (bool, error) {
+	status, found, err := (journal{dir: filepath.Join(cfg.Paths.DataDir, dirName)}).readStatus()
+	if err != nil || !found || !status.done() {
+		return false, err
+	}
+	if status.FromV2 != nil {
+		return *status.FromV2, nil
+	}
+	// A release that did not record it migrated this directory; a namespace
+	// made from a v2 workspace marks the upgrade.
+	return hasMigratedNamespace(context.Background(), cfg.Paths.DataDir)
+}
+
+// hasMigratedNamespace reports whether the registry in dataDir holds a
+// namespace made from a v2 workspace.
+func hasMigratedNamespace(ctx context.Context, dataDir string) (bool, error) {
+	namespaces, err := namespaceregistry.New(dataDir).List(ctx)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(namespaces, func(p namespace.Namespace) bool { return p.MigratedFrom != "" }), nil
 }
 
 func (m *Migrator) setProgress(progress Progress) {

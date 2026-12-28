@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import React, { useMemo } from 'react';
@@ -17,11 +17,10 @@ interface Props {
 export function ViewPanel({ view }: Props): React.ReactElement {
   const filters = useMemo<KanbanFilters>(
     () => ({
-      workspace: view.workspace ?? '',
       labels: view.labels ?? [],
       name: view.dagName ?? '',
     }),
-    [view.workspace, view.labels, view.dagName]
+    [view.labels, view.dagName]
   );
 
   switch (view.type) {

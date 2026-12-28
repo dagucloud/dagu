@@ -1,15 +1,16 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec031_human_task_test
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,7 +33,7 @@ func startWaitingWithScheduler(
 	extraArgs ...string,
 ) *harness.Process {
 	t.Helper()
-	queueProcessor := dagu.StartWithEnv(env, "scheduler", "--dags="+dagu.ProjectPath("."))
+	queueProcessor := startScheduler(dagu, env)
 	select {
 	case <-queueProcessor.Done():
 		require.FailNowf(t, "scheduler exited during startup", "%s", queueProcessor.FailureOutput())
@@ -48,6 +49,17 @@ func startWaitingWithScheduler(
 	status := dagu.WaitForStatus(env, runID, file, "Waiting")
 	status.ExpectStderr("")
 	return queueProcessor
+}
+
+// startScheduler starts the scheduler that runs queued resumes. Stopping it
+// waits for the runs it started, so a run still writing its status after a
+// test's last check cannot race the removal of the test's home.
+func startScheduler(dagu *harness.Runner, env []string) *harness.Process {
+	// The foreground scheduler logs to its captured streams. Keep startup
+	// diagnostics in FailureOutput without enabling debug on the CLI calls
+	// whose output the fixtures assert.
+	env = append(slices.Clip(env), "DAGU_SIGNAL_DRAIN_TIMEOUT=1m", "DAGU_DEBUG=true")
+	return dagu.StartWithEnv(env, "scheduler", "--dags="+dagu.ProjectPath("."))
 }
 
 func complete(t *testing.T, dagu *harness.Runner, env []string, runID, step, file string, inputs ...string) *harness.Result {
