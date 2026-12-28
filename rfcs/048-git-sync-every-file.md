@@ -198,8 +198,8 @@ never carries a wrong name.
   publishes them as plain files, without `.git`.
 - **A YAML file is a DAG only where Dagu loads it.** Elsewhere, such as
   `.github/workflows/test.yml`, it is a file. Today a pull turns it into a DAG.
-- **Never listed:** ignored files, `.git`, Dagu's own state and keys, folders that
-  another namespace syncs, symbolic links, `.DS_Store`, and the `dagu_script-*`
+- **Never listed:** ignored files, `.git`, Dagu's own state and keys, the folders of
+  other [namespaces](#namespaces), symbolic links, `.DS_Store`, and the `dagu_script-*`
   files that Dagu left in working directories before v2.8.0. Dagu does not open
   these folders or count what is in them.
 
@@ -357,6 +357,28 @@ pull changes live DAGs that the caller did not name. A publish still never pulls
 It adds its commit to the newest one, and the other changes wait under [Pull
 changes](#pull-changes).
 
+## Namespaces
+
+Each namespace has its own DAG directory, Git sync, list, and roles, as [Spec
+102](../specs/102-namespaces.md#git-sync) defines. The page shows one namespace. MCP and
+REST calls take `namespace`, which is `default` when left out:
+
+```json
+{"action": "pull", "mode": "preview", "namespace": "intraday"}
+```
+
+- **Paths stay inside.** `etl.yaml` in a call for `intraday` is the file in the DAG
+  directory of `intraday`. No path reaches another namespace, also not from `default`
+  when `<namespaces_dir>` lies in its DAG directory.
+- **One commit, one namespace.** A change in two namespaces takes two publishes.
+- **The library is not synced.** When a DAG calls a library DAG, the publish says that the
+  other server needs it too. It does not ask, since nothing can be added.
+- **`base.yaml` is the base config.** It applies to every DAG of its namespace, so
+  `target: file` and `upsert_file` need the rights for base configs, and a write is checked
+  as one. `default` keeps its base config elsewhere, so the name is
+  refused there.
+- **`dagu sync`** works on `default` only, as today.
+
 ## States and errors
 
 | State | API value | Meaning |
@@ -505,6 +527,8 @@ being run it is 6%, so only those cause a warning.
 - An agent adds a script and a DAG that runs it with one `upsert_file`, then publishes
   both by passing its `git.items` on unchanged.
 - An `upsert_file` with an invalid DAG writes no file, also not the script.
+- An `upsert_file` for `default` with a path into another namespace is refused. So is one
+  on `base.yaml` without the right to change base configs.
 - `upsert_dag` and `delete_dag` work as before, and the result repeats the old name.
 - With Git sync off, an agent reads a script, changes it, and sends its `revision`. After
   another edit in between, the change is refused.
