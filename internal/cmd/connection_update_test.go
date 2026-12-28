@@ -147,7 +147,7 @@ func TestConnectionUpdateRefusals(t *testing.T) {
 		"NotValid":        {conn: testIdentityConnection(), args: []string{"--scope", "team"}, wantErr: "--scope "},
 		"Google": {
 			conn: mail, args: []string{"--region", "us-east-1"},
-			wantErr: "connection work is a google connection, and only an identity connection has settings to update",
+			wantErr: "connection work has the provider google, and update changes only identity connections",
 		},
 		"Model": {
 			conn: testModelConnection(), args: []string{"--region", "us-east-1"},

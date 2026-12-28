@@ -38,7 +38,7 @@ settings stays at the provider until you remove it there.`,
 			return err
 		}
 		if len(given) == 0 {
-			return withUsageLine(ctx.Command, errors.New("name a setting to change, such as --role-arn"))
+			return withUsageLine(ctx.Command, errors.New("name a setting to change, such as --scope"))
 		}
 		return c.updateIdentity(ctx, args[0], given)
 	})
@@ -101,5 +101,5 @@ func (c *connectionCLI) notUpdatable(conn *api.Connection) error {
 	case conn.Provider == api.ConnectionProviderNameOauth2:
 		instead = "; change its scopes and hosts on its page in the web UI"
 	}
-	return fmt.Errorf("connection %s is a %s connection, and only an identity connection has settings to update%s", conn.Name, conn.Provider, instead)
+	return fmt.Errorf("connection %s has the provider %s, and update changes only identity connections%s", conn.Name, conn.Provider, instead)
 }
