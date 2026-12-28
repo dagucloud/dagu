@@ -6,6 +6,8 @@ package telemetry
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +20,6 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/prometheus/client_golang/prometheus"
-	promtestutil "github.com/prometheus/client_golang/prometheus/testutil"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -522,47 +523,136 @@ func (i sharedItem) ID() string                   { return i.dagRun.ID }
 func (i sharedItem) Data() (*ir.DAGRunRef, error) { return &i.dagRun, nil }
 func (i sharedItem) NamespaceID() string          { return i.namespaceID }
 
-// A namespace whose stores fail leaves out only what they hold: the other
-// namespaces, their runs that wait in the shared queues, and the totals over
-// them still count, and the scrape succeeds.
+// A store that fails leaves out the metrics it gives and every total that
+// they are part of, so that no total reads as a drop. The other namespaces
+// keep their series, and the scrape succeeds.
 func TestCollector_NamespaceFailure(t *testing.T) {
-	brokenDAGs, brokenRuns, brokenQueues := &mockDAGLister{}, &mockDAGRunStore{}, &mockQueueStore{}
-	brokenDAGs.On("List", mock.Anything, mock.Anything).Return(pagination.PaginatedResult[persis.DAGListItem]{}, []string{}, assert.AnError)
-	brokenRuns.On("ListStatuses", mock.Anything, mock.Anything).Return(nil, assert.AnError)
-	brokenQueues.On("All", mock.Anything).Return(nil, assert.AnError)
+	complete := map[string]float64{
+		`dagu_dags_total`:                                                                 3,
+		`dagu_dag_runs_currently_running`:                                                 0,
+		`dagu_dag_runs_total{status="succeeded"}`:                                         3,
+		`dagu_dag_runs_currently_running_by_dag{dag="etl",namespace="sales"}`:             0,
+		`dagu_dag_runs_currently_running_by_dag{dag="report",namespace="billing"}`:        0,
+		`dagu_dag_runs_total_by_dag{dag="etl",namespace="sales",status="succeeded"}`:      2,
+		`dagu_dag_runs_total_by_dag{dag="report",namespace="billing",status="succeeded"}`: 1,
+		`dagu_dag_runs_queued_total`:                                                      2,
+		`dagu_dag_runs_queued_by_dag{dag="etl",namespace="sales"}`:                        1,
+		`dagu_dag_runs_queued_by_dag{dag="report",namespace="billing"}`:                   1,
+	}
+	salesRuns := []string{
+		`dagu_dag_runs_currently_running`,
+		`dagu_dag_runs_total{status="succeeded"}`,
+		`dagu_dag_runs_currently_running_by_dag{dag="etl",namespace="sales"}`,
+		`dagu_dag_runs_total_by_dag{dag="etl",namespace="sales",status="succeeded"}`,
+	}
+	for _, tc := range []struct {
+		name    string
+		failing string
+		leftOut []string
+	}{
+		{name: "NoFailure"},
+		{name: "LibraryRuns", failing: "sales library runs", leftOut: salesRuns},
+		{name: "DAGs", failing: "sales DAGs", leftOut: []string{`dagu_dags_total`}},
+		{name: "OwnQueues", failing: "sales queues", leftOut: []string{
+			`dagu_dag_runs_queued_total`,
+			`dagu_dag_runs_queued_by_dag{dag="etl",namespace="sales"}`,
+		}},
+		{name: "SharedQueues", failing: "shared queues", leftOut: []string{
+			`dagu_dag_runs_queued_total`,
+			`dagu_dag_runs_queued_by_dag{dag="etl",namespace="sales"}`,
+			`dagu_dag_runs_queued_by_dag{dag="report",namespace="billing"}`,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			errOf := func(store string) error {
+				if store == tc.failing {
+					return assert.AnError
+				}
+				return nil
+			}
+			namespaces := func() []Namespace {
+				return []Namespace{
+					{
+						Name: "sales", ID: "sales-id",
+						DAGs: dagsOf(1, errOf("sales DAGs")),
+						Runs: []*persis.DAGRunRepository{
+							runsOf(nil, &ir.DAGRunStatus{Name: "etl", Status: ir.Succeeded}),
+							runsOf(errOf("sales library runs"), &ir.DAGRunStatus{Name: "etl", Status: ir.Succeeded}),
+						},
+						Queues: queueOf(errOf("sales queues"), sharedItem{dagRun: ir.NewDAGRunRef("etl", "queued-1")}),
+					},
+					{
+						Name: "billing", ID: "billing-id",
+						DAGs:   dagsOf(2, nil),
+						Runs:   []*persis.DAGRunRepository{runsOf(nil, &ir.DAGRunStatus{Name: "report", Status: ir.Succeeded})},
+						Queues: queueOf(nil),
+					},
+				}
+			}
+			shared := queueOf(errOf("shared queues"),
+				sharedItem{namespaceID: "billing-id", dagRun: ir.NewDAGRunRef("report", "queued-2")})
+			want := maps.Clone(complete)
+			for _, key := range tc.leftOut {
+				delete(want, key)
+			}
 
-	billingDAGs, billingRuns, billingQueues := &mockDAGLister{}, &mockDAGRunStore{}, &mockQueueStore{}
-	billingDAGs.On("List", mock.Anything, mock.Anything).Return(pagination.PaginatedResult[persis.DAGListItem]{TotalCount: 2}, []string{}, nil)
-	billingRuns.On("ListStatuses", mock.Anything, mock.Anything).Return([]*ir.DAGRunStatus{{Name: "report", Status: ir.Succeeded}}, nil)
-	billingQueues.On("All", mock.Anything).Return([]queue.QueuedItemData{}, nil)
+			assert.Equal(t, want, dagSamples(t, NewCollector("1.0.0", namespaces, shared, nil)))
+		})
+	}
+}
 
-	shared := &mockQueueStore{}
-	shared.On("All", mock.Anything).Return([]queue.QueuedItemData{
-		sharedItem{namespaceID: "billing-id", dagRun: ir.NewDAGRunRef("report", "queued-1")},
-	}, nil)
+// dagsOf returns a DAG store that holds count DAGs, or fails with err.
+func dagsOf(count int, err error) *mockDAGLister {
+	dags := &mockDAGLister{}
+	dags.On("List", mock.Anything, mock.Anything).Return(pagination.PaginatedResult[persis.DAGListItem]{TotalCount: count}, []string{}, err)
+	return dags
+}
 
-	namespaces := func() []Namespace {
-		return []Namespace{
-			{Name: "broken", ID: "broken-id", DAGs: brokenDAGs, Runs: []*persis.DAGRunRepository{brokenRuns.repository()}, Queues: brokenQueues},
-			{Name: "billing", ID: "billing-id", DAGs: billingDAGs, Runs: []*persis.DAGRunRepository{billingRuns.repository()}, Queues: billingQueues},
+// runsOf returns a run store that lists statuses, or fails with err.
+func runsOf(err error, statuses ...*ir.DAGRunStatus) *persis.DAGRunRepository {
+	runs := &mockDAGRunStore{}
+	runs.On("ListStatuses", mock.Anything, mock.Anything).Return(statuses, err)
+	return runs.repository()
+}
+
+// queueOf returns a queue store that holds items, or fails with err.
+func queueOf(err error, items ...queue.QueuedItemData) *mockQueueStore {
+	queues := &mockQueueStore{}
+	queues.On("All", mock.Anything).Return(items, err)
+	return queues
+}
+
+// dagSamples gathers collector and returns the value of each sample of the
+// DAG and run gauges and counters, keyed as name{labels}.
+func dagSamples(t *testing.T, collector prometheus.Collector) map[string]float64 {
+	t.Helper()
+	registry := prometheus.NewRegistry()
+	require.NoError(t, registry.Register(collector))
+	families, err := registry.Gather()
+	require.NoError(t, err)
+	samples := make(map[string]float64)
+	for _, family := range families {
+		if !strings.HasPrefix(family.GetName(), "dagu_dag") {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			labels := make([]string, 0, len(metric.GetLabel()))
+			for _, pair := range metric.GetLabel() {
+				labels = append(labels, fmt.Sprintf("%s=%q", pair.GetName(), pair.GetValue()))
+			}
+			key := family.GetName()
+			if len(labels) > 0 {
+				key += "{" + strings.Join(labels, ",") + "}"
+			}
+			switch {
+			case metric.GetGauge() != nil:
+				samples[key] = metric.GetGauge().GetValue()
+			case metric.GetCounter() != nil:
+				samples[key] = metric.GetCounter().GetValue()
+			}
 		}
 	}
-	collector := NewCollector("1.0.0", namespaces, shared, nil)
-
-	require.NoError(t, promtestutil.CollectAndCompare(collector, strings.NewReader(`
-# HELP dagu_dags_total Total number of DAGs
-# TYPE dagu_dags_total gauge
-dagu_dags_total 2
-# HELP dagu_dag_runs_total_by_dag Total number of DAG runs by namespace, DAG, and status (today)
-# TYPE dagu_dag_runs_total_by_dag counter
-dagu_dag_runs_total_by_dag{dag="report",namespace="billing",status="succeeded"} 1
-# HELP dagu_dag_runs_queued_total Total number of DAG runs in queue
-# TYPE dagu_dag_runs_queued_total gauge
-dagu_dag_runs_queued_total 1
-# HELP dagu_dag_runs_queued_by_dag Number of queued DAG runs per namespace and DAG
-# TYPE dagu_dag_runs_queued_by_dag gauge
-dagu_dag_runs_queued_by_dag{dag="report",namespace="billing"} 1
-`), "dagu_dags_total", "dagu_dag_runs_total_by_dag", "dagu_dag_runs_queued_total", "dagu_dag_runs_queued_by_dag"))
+	return samples
 }
 
 func TestNewRegistry(t *testing.T) {
