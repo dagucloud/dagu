@@ -365,19 +365,26 @@ func (a *API) GetSyncItemDiff(ctx context.Context, req api.GetSyncItemDiffReques
 }
 
 // syncItemDiff returns the local and remote versions of a sync item to a
-// caller who may read git sync. A base config can hold credentials, so its
-// content takes the access that the base config itself takes.
+// caller who may read git sync and the text of that item.
 func (a *API) syncItemDiff(ctx context.Context, itemID string) (*gitsync.SyncItemDiff, error) {
 	diff, err := a.syncService.GetSyncItemDiff(ctx, itemID)
 	if err != nil {
 		return nil, err
 	}
-	if diff.Kind == gitsync.SyncItemKindBaseConfig {
-		if err := a.requireSyncAccess(ctx, a.requireDeveloperInScope, extauthz.ActionBaseConfigRead); err != nil {
-			return nil, err
-		}
+	if err := a.requireSyncItemText(ctx, diff.Kind); err != nil {
+		return nil, err
 	}
 	return diff, nil
+}
+
+// requireSyncItemText allows reading the text of an item of kind to whoever
+// may read git sync. A base config can hold credentials, so its text takes
+// the access that the base config itself takes.
+func (a *API) requireSyncItemText(ctx context.Context, kind gitsync.SyncItemKind) error {
+	if kind != gitsync.SyncItemKindBaseConfig {
+		return nil
+	}
+	return a.requireSyncAccess(ctx, a.requireDeveloperInScope, extauthz.ActionBaseConfigRead)
 }
 
 // syncConfigUpdates makes each settings update read, change, and save the

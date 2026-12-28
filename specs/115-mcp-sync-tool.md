@@ -171,8 +171,8 @@ While publishing is off, only `pull` works:
 - **Namespaces.** The role of the caller in the [namespace](102-namespaces.md) counts.
 - **External authorization.** A server can ask an external service what a caller may do. That service must then
   allow both `sync.read` and `sync.write` on the namespace, also for a preview. The permission to use MCP is not
-  enough. The targets `sync` and `sync_item` of `dagu_read` need `sync.read`. For a base config,
-  `sync_item` also needs `base_config.read`.
+  enough. The targets `sync` and `sync_item` of `dagu_read` need `sync.read`. To show the text
+  of a base config, `sync_item` and a preview also need `base_config.read`.
 - **Approval in the client.** The tool is marked as one that can destroy data and that acts outside Dagu. A
   client can use this mark to ask a person before each call.
 - **Audit log.** Each successful `publish`, `pull` and `discard` with `mode: apply` adds an entry with the item

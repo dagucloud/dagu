@@ -35,6 +35,7 @@ type mockSyncService struct {
 	getSyncItemDiff  func(ctx context.Context, itemID string) (*gitsync.SyncItemDiff, error)
 	publishChanges   func(ctx context.Context, changes gitsync.ChangeSet) (*gitsync.ChangeResult, error)
 	discardErr       error
+	planned          []gitsync.PlannedItem
 }
 
 func (m *mockSyncService) Items(context.Context, []gitsync.ItemSelector) ([]gitsync.ItemView, error) {
@@ -42,7 +43,7 @@ func (m *mockSyncService) Items(context.Context, []gitsync.ItemSelector) ([]gits
 }
 
 func (m *mockSyncService) PlanChanges(context.Context, gitsync.ChangeSet) (*gitsync.ChangePlan, error) {
-	return &gitsync.ChangePlan{}, nil
+	return &gitsync.ChangePlan{Items: m.planned}, nil
 }
 
 func (m *mockSyncService) PublishChanges(ctx context.Context, changes gitsync.ChangeSet) (*gitsync.ChangeResult, error) {
@@ -53,7 +54,7 @@ func (m *mockSyncService) PublishChanges(ctx context.Context, changes gitsync.Ch
 }
 
 func (m *mockSyncService) DiscardItems(context.Context, []gitsync.ItemRevision, bool) ([]gitsync.PlannedItem, error) {
-	return nil, nil
+	return m.planned, nil
 }
 
 func (m *mockSyncService) PreviewPull(context.Context) (*gitsync.PullPreview, error) {
