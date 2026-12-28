@@ -458,6 +458,8 @@ namespace, the higher of the two counts.
   manages API keys and service accounts.
 - For people without a role in a namespace, it does not exist. Requests for its DAGs, runs, logs and wiki
   pages get `404`, and no list or search names it.
+- The Prometheus metrics name the DAGs of every namespace. Unless they are public, reading them needs a
+  server-wide role, and any role is enough. A caller with grants alone gets `403`.
 - When sign-in is turned off, every caller counts as an admin.
 
 To change these settings of a namespace, a person needs this role in it, or a higher one:
