@@ -15,6 +15,9 @@ export const identityMessages = defineMessages({
     'Issuer (iss)': 'Issuer (iss)',
     'Subject (sub)': 'Subject (sub)',
     'Audience (aud)': 'Audience (aud)',
+    'Token ID (jti)': 'Token ID (jti)',
+    'The last attempt used {count} tokens. This is the ID of the first.':
+      'The last attempt used {count} tokens. This is the ID of the first.',
     'Trust this server': 'Trust this server',
     'DAG to trust': 'DAG to trust',
     'Anyone who can write DAGs on this server can use this identity. To separate teams, use separate servers.':
@@ -147,6 +150,9 @@ export const identityMessages = defineMessages({
     'Issuer (iss)': '签发者 (iss)',
     'Subject (sub)': '主体 (sub)',
     'Audience (aud)': '受众 (aud)',
+    'Token ID (jti)': '令牌 ID (jti)',
+    'The last attempt used {count} tokens. This is the ID of the first.':
+      '最后一次尝试使用了 {count} 个令牌。这是第一个令牌的 ID。',
     'Trust this server': '信任此服务器',
     'DAG to trust': '要信任的 DAG',
     'Anyone who can write DAGs on this server can use this identity. To separate teams, use separate servers.':
@@ -274,6 +280,9 @@ export const identityMessages = defineMessages({
     'Issuer (iss)': '発行者 (iss)',
     'Subject (sub)': 'サブジェクト (sub)',
     'Audience (aud)': 'オーディエンス (aud)',
+    'Token ID (jti)': 'トークン ID (jti)',
+    'The last attempt used {count} tokens. This is the ID of the first.':
+      '最後の試行では {count} 個のトークンを使いました。これは最初のトークンの ID です。',
     'Trust this server': 'このサーバーを信頼させる',
     'DAG to trust': '信頼する DAG',
     'Anyone who can write DAGs on this server can use this identity. To separate teams, use separate servers.':
@@ -409,6 +418,9 @@ export const identityMessages = defineMessages({
     'Issuer (iss)': 'Aussteller (iss)',
     'Subject (sub)': 'Subjekt (sub)',
     'Audience (aud)': 'Zielgruppe (aud)',
+    'Token ID (jti)': 'Token-ID (jti)',
+    'The last attempt used {count} tokens. This is the ID of the first.':
+      'Der letzte Versuch hat {count} Tokens verwendet. Das ist die ID des ersten.',
     'Trust this server': 'Diesem Server vertrauen',
     'DAG to trust': 'DAG, dem vertraut wird',
     'Anyone who can write DAGs on this server can use this identity. To separate teams, use separate servers.':
@@ -546,6 +558,9 @@ export const identityMessages = defineMessages({
     'Issuer (iss)': 'Émetteur (iss)',
     'Subject (sub)': 'Sujet (sub)',
     'Audience (aud)': 'Audience (aud)',
+    'Token ID (jti)': 'ID du jeton (jti)',
+    'The last attempt used {count} tokens. This is the ID of the first.':
+      'La dernière tentative a utilisé {count} jetons. Voici l’ID du premier.',
     'Trust this server': 'Faire confiance à ce serveur',
     'DAG to trust': 'DAG de confiance',
     'Anyone who can write DAGs on this server can use this identity. To separate teams, use separate servers.':

@@ -60,6 +60,7 @@ MCP](#publish-from-an-agent).
 | Disk not mounted, or folder not readable | **Delete all missing** deletes the files in Git | Nothing is deleted |
 | Someone else pushed first | Publish refused | Publish works if they changed other files |
 | Pull from the page | Goes live at once | Shows what goes live first |
+| Pull while a script runs | The run can mix both versions and still succeed | The running script finishes unchanged |
 | `a.yaml` beside `a.yml` in Git | The whole pull fails | Only that DAG is held back |
 | Empty repository | Pull and publish both fail | The first publish creates the branch |
 
@@ -178,7 +179,7 @@ connecting a repository. An agent gets an error that says so.
 | File | Selected |
 | --- | --- |
 | You added, edited, renamed, or deleted it in Dagu | Yes |
-| A selected DAG needs it | Yes, with the reason |
+| A selected DAG [needs](#check-that-a-dag-has-its-files) it | Yes, with the reason, unless it is over 1 MiB or blocked as a secret |
 | Someone else, or an agent, changed it | No |
 | Changed on disk, so the author is unknown | Only if sign-in is off or one account may publish |
 | Other new files and folders | No |
@@ -203,6 +204,13 @@ never carries a wrong name.
   files that Dagu left in working directories before v2.8.0. Dagu does not open
   these folders or count what is in them.
 
+### Files that Git filters change
+
+Git LFS and other filters, which `.gitattributes` names with `filter=`, store something
+else in Git than what lies on the disk. Dagu does not run them, so it does not sync these
+files. Their row says `Git LFS file, publish it with git`, a publish that lists one is
+refused with `filter_unsupported`, and a pull leaves the file here as it is and names it.
+
 ### Ignore a file
 
 Git sync follows `.gitignore`, also in subfolders. **Ignore** on a row shows the
@@ -221,17 +229,27 @@ where the file always exists.
 | The DAG names | Example | If the commit lacks it |
 | --- | --- | --- |
 | A declared file | `dependencies`, `prompt_files`, a sub-DAG, a skill | The publish asks |
-| A file that exists here | `./extract.sh` in `run`, also through `consts` or `env` | The publish asks |
+| A script that exists here | `./extract.sh` or `python fit.py` in `run`, also through `consts` or `env` | The publish asks |
+| Another file that exists here | `data/raw.csv` in `python fit.py data/raw.csv` | A note with its size. Never selected |
 | A script that exists nowhere | `python build.py` | Warning, since the run may create it |
 | A path that cannot be resolved | `$DIR/load.sh` | One hint for all of them |
 
-Dagu also reads the shell scripts it finds and checks the files that they call,
+**A DAG needs what it declares and what it runs.** A file that a script only gets as an
+argument may be a small config or gigabytes of data, and Dagu cannot tell which. So it
+is named, and the author decides. `neededBy` over MCP follows the same rule, so an agent
+never adds a data file by itself. To make such a file needed, declare it in
+`dependencies`.
+
+Dagu also reads the shell scripts it finds and checks the scripts that they call,
 up to 5 levels and 200 files. Deleting or renaming a file runs the same check on
 the DAGs that stay in Git.
 
 It does not look into containers, steps with `nodes`, or Python and Node.js
 imports. The page names the steps it did not check, and never says that a DAG is
 complete.
+
+The preview of a publish that moves a DAG file also says when the DAG [can lose its
+access](#pull-changes).
 
 ## Reach a script from any server
 
@@ -276,9 +294,11 @@ The server checks each file before the commit, whoever publishes.
 Only text that Git does not hold yet counts, and references such as `${env.TOKEN}`
 are fine.
 
-**Publish anyway** takes one file and a reason, and the audit log keeps both. The
-secret is never shown, and never sent to a provider to test it. `.gitignore` cannot
-turn the check off. If the check fails to run, nothing is published.
+**Publish anyway** takes one file and a reason. Both go into the commit message as the
+trailer `Dagu-Allowed`, since the audit log needs a license and keeps 7 days by default.
+The commit message is checked for secrets too. The secret is never shown, and never sent
+to a provider to test it. `.gitignore` cannot turn the check off. If the check fails to
+run, nothing is published.
 
 ## Pull changes
 
@@ -288,17 +308,34 @@ live, then applies exactly that commit:
 ```text
 Git has 3 changes that are not on this server
 
-  etl.yaml        changed    running now, this run keeps its version
-  nightly.yaml    new        will run daily at 02:00
-  legacy.yaml     deleted    will be removed here
+  scripts/load.sh   changed    etl.yaml is running and has not started it yet
+  nightly.yaml      new        will run daily at 02:00
+  legacy.yaml       deleted    will be removed here
 
-                                      [Cancel]   [Pull 3 changes]
+                                        [Cancel]   [Pull 3 changes]
 ```
 
-- **Auto sync** keeps pulling on its schedule without asking.
+- **A running script never changes.** Dagu writes a new version to a temporary file and
+  renames it, so a script that has started ends as it began. `upsert_file` does the same.
+- **A step that starts later uses the new file.** A run keeps its own copy of its YAML,
+  but reads scripts and the files of sub-DAGs when a step starts. So the preview names
+  each changed file that a running DAG has yet to start. A DAG with `dependencies` keeps
+  copies of those files, and is not affected.
+
+- **Auto sync** keeps pulling on its schedule without asking. When it starts to fail, such
+  as after a token expired, the notification routes of the namespace get one message, and
+  another when it works again. Without it, a server that only follows Git would keep
+  running old files and nobody would know.
 - **A conflict** shows the last synced version, this server's, and Git's. Choose
   **Use Git's version** or **Keep this server's version**. Until then, this
   server's version keeps running, and no conflict markers reach the DAG directory.
+- **A moved DAG can lose its access.** When an identity in its file has the scope `dag`,
+  the provider refuses the DAG under the new path until someone sets up trust again. The
+  preview says so, as [a rename does](../specs/116-workload-identity.md#when-a-subject-changes).
+- **The replaced version is kept.** When **Use Git's version** or a discard replaces an
+  edit that Git does not hold, Dagu keeps that edit for 30 days, and **Restore my
+  version** brings it back. Over MCP, the result of `discard` names the copy, and
+  `dagu_read` returns it.
 - **If the synced folder is suddenly empty in Git,** the pull stops and changes
   nothing.
 
@@ -330,7 +367,9 @@ Dagu compares the branch with the DAG directory before it writes anything.
 | Holds other code | Dagu proposes the folder that contains the DAGs |
 
 Then choose what the server is for. **People edit here** allows publishing. **This
-server only follows Git** turns editing off and **Auto sync** on.
+server only follows Git** turns off editing of every file that Git sync copies, and turns
+**Auto sync** on. The base config of `default` is not one of them, so it can still be
+edited there, and the dialog says so.
 
 ## Publish from the CLI or REST
 
@@ -398,6 +437,8 @@ REST calls take `namespace`, which is `default` when left out:
 | --- | --- | --- |
 | `needed_file_missing` | A DAG would lack a file in Git | Add it, or name it in `accept` |
 | `secret_blocked` | A file holds a secret | Remove it. A person can allow it |
+| `filter_unsupported` | A Git filter such as LFS handles the file | Publish it with `git` |
+| `auth_failed` | The host refused the token or key, such as one that expired | An admin sets a new one |
 | `stale_revision` | A file changed after the preview | Read it again |
 | `conflict` | The same file changed in Git | Settle the conflict |
 | `push_rejected` | The host refused, as for a protected branch | See the host's message |
@@ -410,10 +451,12 @@ After any error, the branch, the files here, and the selection are as before.
 1. A publish makes one commit with the listed files and versions, or changes
    nothing. Its trailers name the person and the client, from every caller.
 2. A file that could not be read is never deleted on either side.
-3. A pull never overwrites an edit that Git does not hold.
+3. A pull never overwrites an edit that Git does not hold. When a person or an agent
+   chooses to replace one, a copy stays for 30 days.
 4. A publish never changes a live file. When the branch has moved, the commit goes
    on top of it, unless a listed file changed there.
 5. A file that Dagu knows a DAG needs is never left out without a word.
+6. A script that has started is never changed while it runs.
 
 ## Rollout
 
@@ -421,13 +464,13 @@ Each step ships for the page, MCP, REST, and the CLI together.
 
 | Step | Result | When |
 | --- | --- | --- |
-| 1. Missing is not deleted | An unmounted disk no longer deletes files in Git | Now, also on `release/v2.x` |
+| 1. Safe today | An unmounted disk no longer deletes files in Git, and a pull no longer changes a running script | Now, also on `release/v2.x` |
 | 2. New names and answers | The breaking changes below | Before the first v3 tag |
-| 3. One way to publish | Edits, deletions, and renames in one commit, from every caller, and `dagu sync` for every namespace | v3.0.0 |
-| 4. Every file | Every file listed, with the selection rules, `.gitignore`, the secret check, `upsert_file`, and `target: file`. These ship together | v3.0.0 |
+| 3. One way to publish | Edits, deletions, and renames in one commit, from every caller, `dagu sync` for every namespace, copies of replaced edits, and `auth_failed` | v3.0.0 |
+| 4. Every file | Every file listed, with the selection rules, `.gitignore`, the refusal of filtered files, the secret check, `upsert_file`, and `target: file`. These ship together | v3.0.0 |
 | 5. First connection | Empty repositories, missing branches, existing files | v3.0.0 |
 | 6. Files a DAG needs | Scripts selected with their DAG, the check, and the `dependencies` change | v3.0.0 if the trial goes well, otherwise later |
-| 7. Preview before a pull | Incoming changes shown first, publishing on top of newer commits | v3.0.0 or later |
+| 7. Preview before a pull | Incoming changes shown first, publishing on top of newer commits, a message when **Auto sync** fails | v3.0.0 or later |
 
 Until step 7, a publish is refused when the branch has moved, as today. Steps 3 and 7
 build on `PlanChanges`, `PublishChanges`, `DiscardItems`, and `PreviewPull`, which
@@ -459,8 +502,8 @@ file on disk about twice.
   With no page open, only **Auto sync** asks.
 - **Checking a publish.** Reads the selected files, and the DAGs and scripts among
   them, cached by hash. A `dagu_change` reads only the changed DAG and its scripts.
-- **Storage.** About 100 bytes per unpublished edit. The state file is rewritten
-  once on upgrade.
+- **Storage.** About 100 bytes per unpublished edit, and one copy of each replaced edit
+  for 30 days. The state file is rewritten once on upgrade.
 - **Runs and the scheduler** do no extra work.
 
 The design is for up to 10,000 synced files. Above that, the page suggests a
@@ -498,7 +541,10 @@ so a file in review needs a state of its own.
 
 **Dagu.** Tests on `main` reproduced the wrong deletion, for a folder that cannot be
 read and for an empty mount point. They also reproduced the failed connections: an
-empty repository, and a mistyped branch that passes the connection test. No user has
+empty repository, and a mistyped branch that passes the connection test. A pull during a
+run made a shell script print lines of both versions and one error, and still end with
+exit code 0. A pull put the pointer text of a Git LFS file in place of the data, and a
+publish committed the data itself. No user has
 asked for scripts in the list. #2277 asks where scripts belong.
 
 **Script detection.** In one real DAG directory, all 8 references to scripts go
@@ -558,5 +604,14 @@ being run it is 6%, so only those cause a warning.
 - A DAG with the offered `dependencies` change runs on a worker without a DAG
   directory.
 - A second open tab causes no more file checks.
+- A pull that changes a script while it runs does not change its output. The next step
+  that starts it uses the new version.
+- `python fit.py data/raw.csv` selects `fit.py` and names `data/raw.csv` with its size.
+  `neededBy` lists only `fit.py`.
+- A file with `filter=lfs` is not published, and a pull does not touch it here.
+- After **Use Git's version**, **Restore my version** brings the edit back.
+- A blocked file that a person allowed is named with its reason in the commit message,
+  also without a license.
+- An expired token gives `auth_failed`, and a failing **Auto sync** sends one message.
 
 </details>

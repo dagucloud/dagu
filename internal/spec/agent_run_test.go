@@ -1136,13 +1136,15 @@ func TestAgentRunFallback(t *testing.T) {
 
 // A later step can refer to tool_calls only when the step runs a driven CLI,
 // since a text or ACP agent publishes none, whatever its fallback names
-// (Spec 091, "Fallback"). The step declares its outputs with output_schema,
-// so a reference to another name is a defect.
+// (Spec 091, "Fallback"). The step declares its outputs with output_schema
+// and outputs, so a reference to another name is a defect. Without outputs,
+// its agent could write any name to its output file.
 func TestAgentRunToolCallsOutput(t *testing.T) {
 	t.Parallel()
 	for provider, published := range map[string]bool{"claude": true, "cursor": false} {
 		yaml := agentRunLLM + "steps:\n  - id: review\n    action: agent.run\n" +
 			"    output_schema: { type: object, additionalProperties: false, properties: { verdict: { type: string } } }\n" +
+			"    outputs: [{ name: summary }]\n" +
 			"    with: { provider: " + provider + ", prompt: hi, fallback: [{ provider: codex }] }\n" +
 			"  - id: report\n    depends: [review]\n    run: echo \"${review.outputs.tool_calls}\"\n"
 		result, err := spec.LoadYAMLWithResult(t.Context(), []byte(yaml), spec.WithoutEval())

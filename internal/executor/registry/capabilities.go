@@ -78,6 +78,9 @@ type ExecutorCapabilities struct {
 	// named outputs of its own, which the run collects. It is nil when no
 	// operation of the executor publishes any.
 	ActionPublishesOutputs func(step ir.Step) bool
+	// WritesOutputFile indicates whether the executor runs a program that can
+	// write any name to the step's output file (DAGU_OUTPUT_FILE).
+	WritesOutputFile bool
 	// Connection returns the name of the connection whose token the step
 	// of dag sends, or "" when it uses none or names it only through a
 	// value known at run time. Dagu gets the token before the step's output
@@ -203,4 +206,14 @@ func StepConfigWarnings(s ir.Step) []string {
 		return nil
 	}
 	return caps.ConfigWarnings(s)
+}
+
+// WritesUndeclaredOutputs reports whether a run of the step can publish names
+// that only the run reveals: its executor runs a program, which can write any
+// name to the output file, and the step declares no outputs.
+func WritesUndeclaredOutputs(s ir.Step) bool {
+	if s.HumanTask != nil || s.DeclaresOutputs() {
+		return false
+	}
+	return executorCapabilities.Get(s.ExecutorConfig.Type).WritesOutputFile
 }

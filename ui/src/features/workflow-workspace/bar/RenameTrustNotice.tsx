@@ -33,7 +33,8 @@ function namesFile({
  * file name of the DAG. Nothing shows when no identity in the file has the
  * scope dag. A DAG has only the name of an identity connection, so the notice
  * reads the connection's scope when the dialog opens. While that scope cannot
- * be read, the notice shows: its text holds for every scope.
+ * be read, or once the connection is gone, the notice shows: its text holds for
+ * every scope.
  */
 export function RenameTrustNotice(): React.ReactElement | null {
   const { ts } = useI18n();
@@ -53,11 +54,17 @@ export function RenameTrustNotice(): React.ReactElement | null {
       params: { query: { remoteNode } },
     })
   );
-  const used = data?.connections.filter(({ name }) => names.includes(name));
+  const trusted =
+    data &&
+    names.some((name) => {
+      const connection = data.connections.find((conn) => conn.name === name);
+      // A provider can still trust what a removed connection named.
+      return !connection || namesFile(connection);
+    });
   // After a failed read, an earlier answer may be out of date.
   const unread = names.length > 0 && (!local || !!error);
 
-  if (!known && !unread && !used?.some(namesFile)) return null;
+  if (!known && !unread && !trusted) return null;
   return (
     <p className="rounded-md bg-warning/10 p-2 text-xs">
       {ts(

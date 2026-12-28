@@ -198,10 +198,10 @@ func (b *caseBuilder) defaultScript(t *stepTarget, m mockSpec, results []labeled
 
 // defaultOutputs makes each successful result of the default mock publish
 // every known output of the step, as an empty string or as null for a json
-// output. A step with runtime outputs publishes none.
+// output, also when a run of the step can publish more names.
 func defaultOutputs(step ir.Step, results []Result) []Result {
-	known, runtime := stepOutputs(step)
-	if runtime || len(known) == 0 {
+	known, _ := stepOutputs(step)
+	if len(known) == 0 {
 		return results
 	}
 	if len(results) == 0 {

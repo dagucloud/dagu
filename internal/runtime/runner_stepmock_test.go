@@ -314,6 +314,30 @@ func TestStepMockPublishesDeclaredOutputs(t *testing.T) {
 	assert.JSONEq(t, `{"risk":"low","notes":"first\nlast","meta":"{\"replicas\":2}","color":"\"blue\""}`, *outputs)
 }
 
+// Mocked outputs are checked against their schema as a real run's are. A
+// mismatch fails the step and publishes nothing.
+func TestStepMockChecksOutputSchema(t *testing.T) {
+	t.Parallel()
+
+	r := setupRunner(t, withStepMocks(map[string]stepmock.Step{
+		"plan": {Results: []stepmock.Result{{Outputs: map[string]any{
+			"meta": map[string]any{"replicas": "two"},
+		}}}},
+	}))
+	plan := newStep("plan", withID("plan"), withCommand("exit 0"))
+	plan.Outputs = []ir.StepOutputDeclaration{{
+		Name: "meta", Type: ir.StepDeclaredOutputTypeJSON,
+		Schema: map[string]any{"properties": map[string]any{"replicas": map[string]any{"type": "integer"}}},
+	}}
+	result := r.newPlan(t, plan).assertRun(t, ir.Failed)
+
+	result.assertNodeStatus(t, "plan", ir.NodeFailed)
+	node := result.nodeByName(t, "plan")
+	assert.Nil(t, node.State().StepOutputsValue)
+	require.Error(t, node.Error())
+	assert.Contains(t, node.Error().Error(), `step output "meta" does not match its schema`)
+}
+
 // A successful mocked execution publishes its outputs whatever the source of
 // the step's named outputs. A later step resolves them, and they reach
 // ${<step>.output} and the outputs the run collects where a real run of the
