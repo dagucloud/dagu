@@ -391,6 +391,44 @@ func TestRecheckEndsStream(t *testing.T) {
 	}
 }
 
+// The authorizer of each topic of a stream is asked again at each heartbeat,
+// with the context its topics fetch with. A topic that it refuses ends with
+// the code unauthorized, and the stream keeps its other topics.
+func TestRecheckReauthorizesTopics(t *testing.T) {
+	t.Parallel()
+	var revoked atomic.Bool
+	mux, _ := newNamespaceMux(t, StreamConfig{
+		HeartbeatInterval: 20 * time.Millisecond,
+		RecheckStream:     func(context.Context) error { return nil },
+	})
+	mux.RegisterAuthorizer(TopicTypeDAG, func(ctx context.Context, identifier string) error {
+		if ctx.Value(namespaceKey{}) != "a" {
+			return errors.New("authorized outside the stream's namespace")
+		}
+		if identifier == "payroll" && revoked.Load() {
+			return errors.New("access to payroll ended")
+		}
+		return nil
+	})
+	server := newNamespaceServer(t, mux)
+	control, reader := openNamespaceStream(t, server, url.Values{"namespace": {"a"}, "topic": {"dag:etl", "dag:payroll"}})
+	require.Equal(t, []string{"dag:etl", "dag:payroll"}, control.Subscribed)
+
+	revoked.Store(true)
+	var frame testStreamFrame
+	for frame.event != "topic_error" {
+		frame = readTestFrame(t, reader)
+	}
+	var topicErr TopicMutationError
+	require.NoError(t, json.Unmarshal(frame.data, &topicErr))
+	assert.Equal(t, TopicMutationError{Topic: "dag:payroll", Code: "unauthorized", Message: "access to payroll ended"}, topicErr)
+	mux.mu.RLock()
+	for _, session := range mux.sessions {
+		assert.Equal(t, []string{"dag:etl"}, session.topicKeys())
+	}
+	mux.mu.RUnlock()
+}
+
 // First snapshots that take longer than a heartbeat to read are checked
 // before any is sent: a caller whose access ended meanwhile gets the topic
 // error and none of them.
