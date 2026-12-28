@@ -4,6 +4,7 @@
 package spec
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -84,4 +85,58 @@ func (s *baseConfigSource) decode(description string) (*baseDefinition, error) {
 		return nil, fmt.Errorf("failed to decode %s: %w", description, err)
 	}
 	return &baseDefinition{definition: def, source: s}, nil
+}
+
+// InvalidBaseConfigError reports a base config file that is no valid YAML.
+type InvalidBaseConfigError struct {
+	Path string
+	Err  error
+}
+
+func (e *InvalidBaseConfigError) Error() string {
+	return fmt.Sprintf("failed to unmarshal base config %s: %v", e.Path, e.Err)
+}
+
+func (e *InvalidBaseConfigError) Unwrap() error { return e.Err }
+
+// MergeBaseConfigFiles returns the content of one base config with the
+// settings of files, each over the one before it. A file that does not exist
+// or that sets nothing is left out. The content of a file that is left alone
+// is returned as it is, and a merged one has no comments. The content is nil
+// when no file sets anything. An *InvalidBaseConfigError names a file that is
+// no valid YAML.
+func MergeBaseConfigFiles(files ...string) ([]byte, error) {
+	var merged *baseConfigSource
+	for _, file := range files {
+		data, err := fileutil.ReadFile(file)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to read base config %s: %w", file, err)
+		}
+		source := parseBaseConfig(data)
+		switch {
+		case source.err != nil:
+			return nil, &InvalidBaseConfigError{Path: file, Err: source.err}
+		case len(source.values) == 0:
+			continue
+		case merged == nil:
+			merged = source
+			continue
+		}
+		values, err := mergeDefinitionMaps(merged.values, source.values)
+		if err != nil {
+			return nil, fmt.Errorf("failed to merge base config %s: %w", file, err)
+		}
+		raw, err := marshalDefinitionYAML(values)
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal merged base config: %w", err)
+		}
+		merged = &baseConfigSource{raw: raw, values: values}
+	}
+	if merged == nil {
+		return nil, nil
+	}
+	return merged.raw, nil
 }

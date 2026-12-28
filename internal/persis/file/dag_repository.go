@@ -85,9 +85,6 @@ func NewDAGRepository(cfg *config.Config, opts ...DAGRepositoryOption) (*persis.
 type dagSource struct {
 	paths      config.NamespacePaths
 	baseConfig string
-	// baseConfigFallback is the base config while baseConfig does not
-	// exist, as v2 read it for a migrated namespace.
-	baseConfigFallback []string
 	// calendars serves the store and the repository, so every load shares
 	// the parsed calendars.
 	calendars *spec.CalendarSource
@@ -142,7 +139,6 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 		filedag.WithIndexDir(dagIndexDir(src.paths.OtherStateDir)),
 		filedag.WithSearchPaths(options.SearchPaths),
 		filedag.WithBaseConfig(src.baseConfig),
-		filedag.WithBaseConfigFallback(src.baseConfigFallback...),
 		filedag.WithCalendars(src.calendars),
 		filedag.WithFileCache(options.Cache),
 		filedag.WithSkipExamples(skipExamples),
@@ -172,10 +168,9 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 		loadDir = src.loadDir
 	}
 	return persis.NewDAGRepository(dagStore, persis.DAGRepositoryOptions{
-		BaseConfigPath:     src.baseConfig,
-		BaseConfigFallback: src.baseConfigFallback,
-		DAGsDir:            loadDir,
-		Calendars:          src.calendars,
+		BaseConfigPath: src.baseConfig,
+		DAGsDir:        loadDir,
+		Calendars:      src.calendars,
 	}), nil
 }
 

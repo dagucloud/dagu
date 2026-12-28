@@ -13782,10 +13782,10 @@ export interface components {
             displayName: string;
             /** @description The workspace's DAG files, which run in place as the namespace's */
             files: string[];
-            /** @description The base config files the namespace reads, in order */
+            /** @description The namespace's base.yaml when it had one before the migration, or else v2's base configs that its base.yaml was made from, each over the one before it */
             baseConfig: string[];
-            /** @description The namespace reads its base config in v2's order until its own base.yaml exists */
-            baseConfigV2Order: boolean;
+            /** @description The migration made the namespace's base.yaml from the files of baseConfig */
+            baseConfigCopied: boolean;
             /** @description The directory of the namespace's state */
             stateDir: string;
             /** @description The directory of the namespace's runs, outside stateDir when a path in config.yaml sets it apart */
@@ -36914,6 +36914,7 @@ export enum MigrationAttentionGroupKind {
     cancelled_run = "cancelled-run",
     renamed_workspace = "renamed-workspace",
     file_in_place = "file-in-place",
+    copied_base_config = "copied-base-config",
     copied_global_setting = "copied-global-setting",
     library_in_dags_dir = "library-in-dags-dir",
     link_out_of_dags_dir = "link-out-of-dags-dir",

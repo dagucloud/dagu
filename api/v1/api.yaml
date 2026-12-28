@@ -31555,7 +31555,7 @@ components:
         - displayName
         - files
         - baseConfig
-        - baseConfigV2Order
+        - baseConfigCopied
         - stateDir
         - runsDir
         - logDir
@@ -31579,12 +31579,12 @@ components:
             type: string
         baseConfig:
           type: array
-          description: "The base config files the namespace reads, in order"
+          description: "The namespace's base.yaml when it had one before the migration, or else v2's base configs that its base.yaml was made from, each over the one before it"
           items:
             type: string
-        baseConfigV2Order:
+        baseConfigCopied:
           type: boolean
-          description: "The namespace reads its base config in v2's order until its own base.yaml exists"
+          description: "The migration made the namespace's base.yaml from the files of baseConfig"
         stateDir:
           type: string
           description: "The directory of the namespace's state"
@@ -31651,6 +31651,7 @@ components:
             - cancelled-run
             - renamed-workspace
             - file-in-place
+            - copied-base-config
             - copied-global-setting
             - library-in-dags-dir
             - link-out-of-dags-dir

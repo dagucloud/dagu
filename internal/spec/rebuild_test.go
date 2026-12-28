@@ -26,11 +26,9 @@ func TestRefreshBaseSMTP(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	basePath := filepath.Join(root, "base.yaml")
-	workspacePath := filepath.Join(root, "workspaces", "ops", "base.yaml")
-	require.NoError(t, os.MkdirAll(filepath.Dir(workspacePath), 0750))
 	require.NoError(t, os.WriteFile(basePath, []byte("smtp:\n  host: old.example\n  password: old-secret\nenv:\n  ORIGINAL: original\n"), 0600))
 	definition := []byte("name: parent\nsteps:\n  - run: echo parent\n---\nname: child\nsteps:\n  - run: echo child\n")
-	opts := []spec.LoadOption{spec.WithBaseConfigFallback(basePath, workspacePath)}
+	opts := []spec.LoadOption{spec.WithBaseConfig(basePath)}
 	dag, err := spec.LoadYAML(ctx, definition, opts...)
 	require.NoError(t, err)
 	snapshot, err := spec.PrepareDAGSnapshot(dag)
@@ -44,7 +42,6 @@ func TestRefreshBaseSMTP(t *testing.T) {
 		assert.Contains(t, current.Env, "ORIGINAL=original")
 	})
 	require.NoError(t, os.WriteFile(basePath, []byte("smtp:\n  host: global.example\n  password: global-secret\nenv:\n  ORIGINAL: changed\n"), 0600))
-	require.NoError(t, os.WriteFile(workspacePath, []byte("smtp:\n  host: workspace.example\n"), 0600))
 
 	for _, legacy := range []bool{false, true} {
 		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
@@ -59,7 +56,7 @@ func TestRefreshBaseSMTP(t *testing.T) {
 				rebuilt, err := spec.RebuildFromYAML(ctx, candidate)
 				require.NoError(t, err)
 				require.NotNil(t, rebuilt.SMTP)
-				assert.Equal(t, "workspace.example", rebuilt.SMTP.Host)
+				assert.Equal(t, "global.example", rebuilt.SMTP.Host)
 				assert.Equal(t, "global-secret", rebuilt.SMTP.Password)
 				assert.Contains(t, rebuilt.Env, "ORIGINAL=original")
 			}
@@ -71,16 +68,10 @@ func TestRefreshBaseSMTP(t *testing.T) {
 	require.NoError(t, err)
 	child, err = spec.RebuildFromYAML(ctx, child)
 	require.NoError(t, err)
-	assert.Equal(t, "workspace.example", child.SMTP.Host)
+	assert.Equal(t, "global.example", child.SMTP.Host)
 
-	require.NoError(t, os.Remove(workspacePath))
-	current, err := spec.RefreshBaseSMTP(snapshot, opts...)
-	require.NoError(t, err)
-	current, err = spec.RebuildFromYAML(ctx, current)
-	require.NoError(t, err)
-	assert.Equal(t, "global.example", current.SMTP.Host)
 	require.NoError(t, os.Remove(basePath))
-	current, err = spec.RefreshBaseSMTP(snapshot, opts...)
+	current, err := spec.RefreshBaseSMTP(snapshot, opts...)
 	require.NoError(t, err)
 	current, err = spec.RebuildFromYAML(ctx, current)
 	require.NoError(t, err)

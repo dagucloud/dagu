@@ -50,15 +50,6 @@ func WithBaseConfig(baseDAG string) LoadOption {
 	}
 }
 
-// WithBaseConfigFallback sets the base config files that apply, each over
-// the one before it, while the file of WithBaseConfig does not exist. A
-// fallback file that does not exist is skipped.
-func WithBaseConfigFallback(files ...string) LoadOption {
-	return func(o *buildOpts) {
-		o.BaseFallback = files
-	}
-}
-
 // WithBaseConfigContent sets the raw base config YAML content directly.
 // This is used in distributed mode where workers may not have local base config files.
 // When set, this takes precedence over the base config file path.
@@ -761,40 +752,7 @@ func readBaseDefinitionData(opts buildOpts) (*baseConfigSource, string, error) {
 			return nil, "", fmt.Errorf("failed to read base config: %w", err)
 		}
 	}
-	return readBaseFallback(opts.BaseFallback)
-}
-
-// readBaseFallback returns the base config that files make, each merged
-// over the one before it, or nil when none exists.
-func readBaseFallback(files []string) (*baseConfigSource, string, error) {
-	var merged *baseConfigSource
-	for _, file := range files {
-		source, err := baseConfigFiles.load(file, fileutil.ReadFile)
-		switch {
-		case errors.Is(err, os.ErrNotExist):
-			continue
-		case err != nil:
-			return nil, "", fmt.Errorf("failed to read base config %s: %w", file, err)
-		case source.err != nil:
-			return nil, "", fmt.Errorf("failed to unmarshal base config %s: %w", file, source.err)
-		case merged == nil:
-			merged = source
-			continue
-		}
-		values, err := mergeDefinitionMaps(merged.values, source.values)
-		if err != nil {
-			return nil, "", err
-		}
-		raw, err := marshalDefinitionYAML(values)
-		if err != nil {
-			return nil, "", fmt.Errorf("failed to marshal merged base config: %w", err)
-		}
-		merged = &baseConfigSource{raw: raw, values: values}
-	}
-	if merged == nil {
-		return nil, "", nil
-	}
-	return merged, "base config", nil
+	return nil, "", nil
 }
 
 // processDAGDocument processes a single DAG document from the YAML file.

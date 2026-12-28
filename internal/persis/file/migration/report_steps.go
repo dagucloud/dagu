@@ -17,7 +17,6 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 	"github.com/dagucloud/dagu/v3/internal/spec"
-	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 // stepItems are the report's items that the steps of the DAG files of a
@@ -57,15 +56,22 @@ func readSteps(ctx context.Context, cfg *config.Config, plan workspacePlan) step
 		}
 		r.byPath[dag.path] = dag
 	}
+	// Each DAG loads with the base config v2 gave it, whose handlers it also
+	// runs. One that cannot be read kept the DAGs from loading.
+	bases := make(map[string][]byte)
+	for _, ws := range append([]string{""}, plan.workspaces...) {
+		if base, err := spec.MergeBaseConfigFiles(v2BaseConfigFiles(cfg, ws)...); err == nil {
+			bases[ws] = base
+		}
+	}
 	for _, dag := range plan.dags {
-		if dag.unsure() {
+		base, readable := bases[dag.workspace]
+		if dag.unsure() || !readable {
 			continue
 		}
-		// Each DAG loads with the base config v2 gave it, whose handlers it
-		// also runs.
 		loaded, err := spec.Load(ctx, dag.path,
 			spec.SkipSkillRead(), spec.WithoutEval(), spec.SkipSchemaValidation(),
-			v2BaseConfig(cfg, dag.workspace))
+			spec.WithBaseConfigContent(base))
 		if err != nil {
 			continue
 		}
@@ -77,19 +83,6 @@ func readSteps(ctx context.Context, cfg *config.Config, plan workspacePlan) step
 			fmt.Sprintf("%s (called by %s)", path, strings.Join(r.callers[path], ", ")))
 	}
 	return r.items
-}
-
-// v2BaseConfig returns the option that loads a DAG of v2 workspace ws with
-// the base config files v2 applied to it: paths.base_config, then the
-// workspace's own.
-func v2BaseConfig(cfg *config.Config, ws string) spec.LoadOption {
-	var files []string
-	for _, file := range []string{cfg.Paths.BaseConfig, workspace.BaseConfigPath(cfg.Paths.DAGsDir, ws)} {
-		if file != "" {
-			files = append(files, file)
-		}
-	}
-	return spec.WithBaseConfigFallback(files...)
 }
 
 // stepReader collects the items of readSteps.

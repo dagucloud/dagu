@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
-	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 	"github.com/dagucloud/dagu/v3/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
@@ -211,17 +210,14 @@ func TestNamespaceStoresBaseConfig(t *testing.T) {
 	assert.Empty(t, auction.BaseConfigData)
 }
 
-// A namespace made from a v2 workspace reads its base config in v2's order,
-// paths.base_config and then the workspace's, until base.yaml in its DAG
-// directory exists. From then on that file alone applies, without opening
-// the stores again.
+// A namespace made from a v2 workspace inherits no base config either: not
+// that of the default namespace, and not the workspace's own.
 func TestNamespaceStoresMigratedBaseConfig(t *testing.T) {
 	ctx := context.Background()
 	cfg := namespaceStoresConfig(t)
 	cfg.Paths.BaseConfig = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "base.yaml")
-	writeBaseConfigWith(t, cfg.Paths.BaseConfig, "default", "max_active_runs: 3\n")
-	writeBaseConfigWith(t, filepath.Join(cfg.Paths.DAGsDir, "workspaces", "accounts", "base.yaml"), "accounts",
-		"max_active_runs: 5\n")
+	writeBaseConfig(t, cfg.Paths.BaseConfig, "default")
+	writeBaseConfig(t, filepath.Join(cfg.Paths.DAGsDir, "workspaces", "accounts", "base.yaml"), "accounts")
 	billing, err := namespaceregistry.New(cfg.Paths.DataDir).RegisterMigrated(ctx,
 		namespace.CreateInput{Name: "billing", MigratedFrom: "accounts"})
 	require.NoError(t, err)
@@ -229,45 +225,14 @@ func TestNamespaceStoresMigratedBaseConfig(t *testing.T) {
 	require.NoError(t, err)
 	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "invoice.yaml"))
 
-	loads := map[string]func() (*ir.DAG, error){
-		"metadata": func() (*ir.DAG, error) { return stores.DAGRepository.GetMetadata(ctx, "invoice") },
-		"details": func() (*ir.DAG, error) {
-			return stores.DAGRepository.GetDetails(ctx, "invoice", persis.DAGLoadOptions{})
-		},
-	}
-	for name, load := range loads {
-		dag, err := load()
-		require.NoError(t, err, name)
-		assert.ElementsMatch(t, []string{"FROM_DEFAULT=yes", "FROM_ACCOUNTS=yes"}, dag.Env, name)
-		assert.Equal(t, 5, dag.MaxActiveRuns, name)
-	}
+	dag, err := stores.DAGRepository.GetMetadata(ctx, "invoice")
+	require.NoError(t, err)
+	assert.Empty(t, dag.Env)
 
 	writeBaseConfig(t, filepath.Join(stores.Paths.DAGsDir, "base.yaml"), "billing")
-	for name, load := range loads {
-		dag, err := load()
-		require.NoError(t, err, name)
-		assert.Equal(t, []string{"FROM_BILLING=yes"}, dag.Env, name)
-		assert.NotEqual(t, 5, dag.MaxActiveRuns, name)
-	}
-}
-
-// A namespace made from a v2 workspace whose name broke v2's workspace name
-// rules, as default does, reads paths.base_config alone, as v2 did.
-func TestNamespaceStoresMigratedReservedName(t *testing.T) {
-	ctx := context.Background()
-	cfg := namespaceStoresConfig(t)
-	cfg.Paths.BaseConfig = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "base.yaml")
-	writeBaseConfig(t, cfg.Paths.BaseConfig, "default")
-	legacy, err := namespaceregistry.New(cfg.Paths.DataDir).RegisterMigrated(ctx,
-		namespace.CreateInput{Name: "legacy", MigratedFrom: "default"})
+	dag, err = stores.DAGRepository.GetMetadata(ctx, "invoice")
 	require.NoError(t, err)
-	stores, err := persisfile.NewNamespaceStores(ctx, cfg, persisfile.NewServerStores(cfg), legacy, persisfile.NamespaceStoreOptions{})
-	require.NoError(t, err)
-	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "cleanup.yaml"))
-
-	dag, err := stores.DAGRepository.GetMetadata(ctx, "cleanup")
-	require.NoError(t, err)
-	assert.Equal(t, []string{"FROM_DEFAULT=yes"}, dag.Env)
+	assert.Equal(t, []string{"FROM_BILLING=yes"}, dag.Env)
 }
 
 // Where the file system ignores case, a namespace's base config is no DAG by
@@ -291,12 +256,6 @@ func TestNamespaceStoresBaseConfigIgnoresCase(t *testing.T) {
 // writeBaseConfig writes a base config that sets FROM_<SOURCE> to yes.
 func writeBaseConfig(t *testing.T, path, source string) {
 	t.Helper()
-	writeBaseConfigWith(t, path, source, "")
-}
-
-// writeBaseConfigWith is writeBaseConfig with extra appended to the file.
-func writeBaseConfigWith(t *testing.T, path, source, extra string) {
-	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
-	require.NoError(t, os.WriteFile(path, []byte("env:\n  - FROM_"+strings.ToUpper(source)+": \"yes\"\n"+extra), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte("env:\n  - FROM_"+strings.ToUpper(source)+": \"yes\"\n"), 0o600))
 }

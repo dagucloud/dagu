@@ -127,9 +127,6 @@ const (
 type buildOpts struct {
 	// Base specifies the Base configuration file for the DAG.
 	Base string
-	// BaseFallback holds the base config files that apply, each over the
-	// one before it, while Base does not exist.
-	BaseFallback []string
 	// BaseConfigContent is the raw base config YAML content.
 	// When set, this takes precedence over Base file path.
 	BaseConfigContent []byte
@@ -183,7 +180,7 @@ func (o buildOpts) Has(flag buildFlag) bool {
 // namesBaseConfig reports whether the load was told where the base config is.
 // Without it, settings that the base config gives are missing from the DAG.
 func (o buildOpts) namesBaseConfig() bool {
-	return o.Base != "" || len(o.BaseFallback) > 0 || len(o.BaseConfigContent) > 0
+	return o.Base != "" || len(o.BaseConfigContent) > 0
 }
 
 // parsePrecondition parses the precondition field.

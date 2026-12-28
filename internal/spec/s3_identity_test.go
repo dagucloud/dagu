@@ -66,7 +66,7 @@ func TestS3IdentityConflicts(t *testing.T) {
 	}
 
 	_, err := spec.LoadYAML(t.Context(), []byte(listStepYAML),
-		spec.WithBaseConfigFallback(writeBaseConfig(t, awsIdentityYAML), writeBaseConfig(t, s3KeysYAML)))
+		mergedBaseConfig(t, writeBaseConfig(t, awsIdentityYAML), writeBaseConfig(t, s3KeysYAML)))
 	require.ErrorContains(t, err, "s3.access_key_id", "two base configs")
 }
 

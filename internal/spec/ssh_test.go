@@ -129,7 +129,7 @@ steps:
 `), 0600))
 
 	dag, err := spec.Load(context.Background(), dagPath,
-		spec.WithBaseConfigFallback(globalBase, filepath.Join(workspaceDir, "ops", "base.yaml")),
+		mergedBaseConfig(t, globalBase, filepath.Join(workspaceDir, "ops", "base.yaml")),
 	)
 	require.NoError(t, err)
 

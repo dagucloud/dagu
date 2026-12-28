@@ -60,13 +60,12 @@ import (
 // - HandleJob(): Entry point for new scheduled jobs (handles persistence)
 // - ExecuteDAG(): Executes/dispatches already-persisted jobs (no persistence)
 type DAGExecutor struct {
-	coordinatorCli     dispatch.Dispatcher
-	subCmdBuilder      *launcher.SubCmdBuilder
-	defaultExecMode    config.ExecutionMode
-	baseConfigPath     string
-	baseConfigFallback []string // The base config while baseConfigPath does not exist
-	profileResolver    DAGProfileResolver
-	openCodeHost       *opencodehost.Host
+	coordinatorCli  dispatch.Dispatcher
+	subCmdBuilder   *launcher.SubCmdBuilder
+	defaultExecMode config.ExecutionMode
+	baseConfigPath  string
+	profileResolver DAGProfileResolver
+	openCodeHost    *opencodehost.Host
 	// nodes reads the node a queued run is bound to, so a run bound to a
 	// worker node goes to that worker. Nil binds no run to a worker.
 	nodes runtime.NodeSelector
@@ -81,14 +80,6 @@ type DAGExecutorOption func(*DAGExecutor)
 func WithDAGExecutorProfileResolver(resolver DAGProfileResolver) DAGExecutorOption {
 	return func(e *DAGExecutor) {
 		e.profileResolver = resolver
-	}
-}
-
-// withDAGExecutorBaseConfigFallback sets the base config files that apply
-// while the base config file does not exist.
-func withDAGExecutorBaseConfigFallback(files []string) DAGExecutorOption {
-	return func(e *DAGExecutor) {
-		e.baseConfigFallback = files
 	}
 }
 
@@ -267,10 +258,7 @@ func (e *DAGExecutor) executeDAG(
 		if dag.Type == ir.TypeBuild {
 			return dispatch.ErrBuildRequiresLocal
 		}
-		dag, err = spec.RefreshBaseSMTP(dag,
-			spec.WithBaseConfig(e.baseConfigPath),
-			spec.WithBaseConfigFallback(e.baseConfigFallback...),
-		)
+		dag, err = spec.RefreshBaseSMTP(dag, spec.WithBaseConfig(e.baseConfigPath))
 		if err != nil {
 			return err
 		}

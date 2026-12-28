@@ -64,8 +64,9 @@ const (
 	// namespace's queues into the server-wide store; version 6 moves each
 	// workspace's connections into its namespace, and those of DAGs without
 	// a workspace label into the default namespace; version 7 renames the
-	// hidden folder in which v2.32 kept the state of a path set apart.
-	planVersion = 7
+	// hidden folder in which v2.32 kept the state of a path set apart;
+	// version 8 gives each namespace made from a workspace a base.yaml.
+	planVersion = 8
 	// firstPlanVersion is the first version that plans moves. Each version
 	// from it to planVersion is planned in turn, once the one before it is
 	// finished, since each moves state that the one before placed.

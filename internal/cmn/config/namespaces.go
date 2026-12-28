@@ -280,7 +280,7 @@ func (c *Config) NamespaceWarnings() []string {
 				"cannot tell whether paths.namespaces_dir and paths.dags_dir share a file system: %v", err))
 		case !same:
 			warnings = append(warnings, fmt.Sprintf(
-				"paths.namespaces_dir %q and paths.dags_dir %q are on different file systems; a container that mounts only the DAGs directory loses every namespace's DAG files when it is recreated",
+				"paths.namespaces_dir %q and paths.dags_dir %q are on different file systems; a container that mounts only the DAGs directory loses the DAG files and the base config of every other namespace when it is recreated",
 				c.Paths.NamespacesDir, c.Paths.DAGsDir))
 		}
 	}

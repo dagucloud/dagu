@@ -161,7 +161,6 @@ type API struct {
 	namespaceLifecycle   NamespaceLifecycle
 	runLogDir            string                   // Logs of the runs that the API queues
 	runArtifactDir       string                   // Artifacts of the runs that the API queues
-	baseConfigFallback   []string                 // The base config while paths.base_config does not exist
 	namespaceRequests    *namespaceaccess.Checker // Decides the namespaces a request may name
 	namespaceAPIs        func(namespace.Namespace) (*API, bool)
 	libraryAPIs          func(namespace.Namespace) (*API, bool)
@@ -555,14 +554,6 @@ func WithArtifactRepository(ar *persis.ArtifactRepository) APIOption {
 func WithWorkspaceStore(s workspace.Store) APIOption {
 	return func(a *API) {
 		a.workspaceStore = s
-	}
-}
-
-// WithBaseConfigFallback sets the base config files that apply while the
-// file at paths.base_config does not exist; see spec.WithBaseConfigFallback.
-func WithBaseConfigFallback(files ...string) APIOption {
-	return func(a *API) {
-		a.baseConfigFallback = files
 	}
 }
 

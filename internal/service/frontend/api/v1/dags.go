@@ -146,7 +146,6 @@ func (a *API) definitionAfter(ctx context.Context, dag, prior *ir.DAG) *ir.DAG {
 	}
 	current, err := spec.LoadRunMetadata(ctx, prior,
 		spec.WithBaseConfig(a.config.Paths.BaseConfig),
-		spec.WithBaseConfigFallback(a.baseConfigFallback...),
 		spec.WithDAGsDir(a.config.Paths.DAGsDir),
 	)
 	if err != nil {
@@ -436,7 +435,6 @@ func (a *API) GetDAGSpec(ctx context.Context, request api.GetDAGSpecRequestObjec
 	if a.config.Paths.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfig(a.config.Paths.BaseConfig))
 	}
-	loadOpts = append(loadOpts, spec.WithBaseConfigFallback(a.baseConfigFallback...))
 
 	loadResult, err := spec.LoadYAMLWithResult(ctx, []byte(yamlSpec), loadOpts...)
 	var dag *ir.DAG

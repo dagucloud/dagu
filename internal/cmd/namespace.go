@@ -661,10 +661,7 @@ func (c *Context) namespaceBaseConfigOptions() []spec.LoadOption {
 	if c.namespaceStores == nil {
 		return baseConfigOptions(c.Config)
 	}
-	return []spec.LoadOption{
-		spec.WithBaseConfig(c.namespaceStores.BaseConfig()),
-		spec.WithBaseConfigFallback(c.namespaceStores.BaseConfigFallback()...),
-	}
+	return []spec.LoadOption{spec.WithBaseConfig(c.namespaceStores.BaseConfig())}
 }
 
 // namespaceBaseConfigFile returns the addressed namespace's base config file,

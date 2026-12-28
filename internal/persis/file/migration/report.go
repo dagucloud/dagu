@@ -63,11 +63,13 @@ type ReportNamespace struct {
 	// Files are the workspace's DAG files, which run in place as the
 	// namespace's.
 	Files []string `json:"files"`
-	// BaseConfig lists the base config files the namespace reads, in order.
+	// BaseConfig lists the namespace's base.yaml when it had one before the
+	// migration, or else v2's base configs that its base.yaml is made from,
+	// each over the one before it.
 	BaseConfig []string `json:"baseConfig"`
-	// BaseConfigV2Order reports that the namespace reads its base config in
-	// v2's order, until its own base.yaml exists.
-	BaseConfigV2Order bool `json:"baseConfigV2Order"`
+	// BaseConfigCopied reports that the migration makes the namespace's
+	// base.yaml from the files of BaseConfig.
+	BaseConfigCopied bool `json:"baseConfigCopied"`
 	// Secrets, ProfileDefaults, NotificationRoutes, IncidentPolicies, and
 	// Views count the workspace's own settings and saved views that move
 	// into the namespace. The global settings the namespace gets a copy of are
@@ -121,6 +123,7 @@ const (
 	attentionCancelledRun     = "cancelled-run"
 	attentionRenamed          = "renamed-workspace"
 	attentionInPlace          = "file-in-place"
+	attentionCopiedBaseConfig = "copied-base-config"
 	attentionCopiedSetting    = "copied-global-setting"
 	attentionLibraryInDAGsDir = "library-in-dags-dir"
 	attentionLinkOut          = "link-out-of-dags-dir"
@@ -328,8 +331,17 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 	add(attentionInPlace, "Files that run in place",
 		"Each file keeps running where it is, as its namespace's DAG, with the base config listed with the namespace. "+
 			"To move one, move it to "+namespaceDir+" by hand or in git; a DAG that sets no working_dir then runs in "+
-			"its new directory. A namespace reads its base config in v2's order until "+namespaceDir+"base.yaml exists.",
+			"its new directory.",
 		inPlace)
+	baseConfigs, err := copiedBaseConfigs(cfg, report.Namespaces)
+	if err != nil {
+		return nil, err
+	}
+	add(attentionCopiedBaseConfig, "Base configs copied into namespaces",
+		"Each namespace made from a workspace now has a base.yaml of its own, with the settings and credentials that "+
+			"the workspace's DAGs got from the base configs of v2. A change to those files no longer reaches the "+
+			"namespace. Change its base.yaml instead, in the file or on the Base Config page.",
+		baseConfigs)
 	copied, err := copiedSettings(ctx, cfg, report.Namespaces)
 	if err != nil {
 		return nil, err
@@ -524,7 +536,7 @@ func reportNamespaces(cfg *config.Config, plan workspacePlan) ([]ReportNamespace
 				p.Files = append(p.Files, dag.path)
 			}
 		}
-		if p.BaseConfig, p.BaseConfigV2Order, err = namespaceBaseConfig(cfg, name, ws); err != nil {
+		if p.BaseConfig, p.BaseConfigCopied, err = namespaceBaseConfig(cfg, name, ws); err != nil {
 			return nil, err
 		}
 		namespaces = append(namespaces, p)
@@ -533,10 +545,10 @@ func reportNamespaces(cfg *config.Config, plan workspacePlan) ([]ReportNamespace
 	return namespaces, nil
 }
 
-// namespaceBaseConfig returns the base config files that exist and that the
-// namespace called name, made from workspace ws, reads in order, and whether
-// it reads them in v2's order: the global base config, then the
-// workspace's, until the namespace's own base.yaml exists.
+// namespaceBaseConfig returns the base.yaml of the namespace called name when
+// it exists, or else v2's base configs of workspace ws that exist, in the
+// order v2 applied them, and whether the migration makes the namespace's
+// base.yaml from them.
 func namespaceBaseConfig(cfg *config.Config, name, ws string) ([]string, bool, error) {
 	own, err := cfg.NamespaceBaseConfig(name)
 	if err != nil {
@@ -547,10 +559,7 @@ func namespaceBaseConfig(cfg *config.Config, name, ws string) ([]string, bool, e
 		return []string{own}, false, err
 	}
 	files := []string{}
-	for _, file := range []string{cfg.Paths.BaseConfig, workspace.BaseConfigPath(cfg.Paths.DAGsDir, ws)} {
-		if file == "" {
-			continue
-		}
+	for _, file := range v2BaseConfigFiles(cfg, ws) {
 		found, err := exists(file)
 		if err != nil {
 			return nil, false, err
@@ -559,7 +568,24 @@ func namespaceBaseConfig(cfg *config.Config, name, ws string) ([]string, bool, e
 			files = append(files, file)
 		}
 	}
-	return files, true, nil
+	return files, len(files) > 0, nil
+}
+
+// copiedBaseConfigs describes the base.yaml that the migration makes for each
+// of namespaces, and the files it is made from.
+func copiedBaseConfigs(cfg *config.Config, namespaces []ReportNamespace) ([]string, error) {
+	var copied []string
+	for _, p := range namespaces {
+		if !p.BaseConfigCopied {
+			continue
+		}
+		path, err := cfg.NamespaceBaseConfig(p.Name)
+		if err != nil {
+			return nil, err
+		}
+		copied = append(copied, fmt.Sprintf("%s (from %s)", path, strings.Join(p.BaseConfig, ", then ")))
+	}
+	return copied, nil
 }
 
 // renamedWorkspaces describes each workspace of plan whose namespace gets
