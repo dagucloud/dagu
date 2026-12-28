@@ -409,13 +409,18 @@ func TestBuildJobOutputFile(t *testing.T) {
 }
 
 // After a retry, the output file comes from the Pod that succeeded, and from
-// its step container among those of sidecars.
+// its step container among those of sidecars. The kubelet shares 12,288 bytes
+// of termination messages among the four containers of that Pod.
 func TestGetSucceededStepResult(t *testing.T) {
 	pod := func(name string, phase corev1.PodPhase, statuses ...corev1.ContainerStatus) *corev1.Pod {
-		return &corev1.Pod{
+		p := &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", Labels: map[string]string{"job-name": "job-1"}},
 			Status:     corev1.PodStatus{Phase: phase, ContainerStatuses: statuses},
 		}
+		for _, status := range statuses {
+			p.Spec.Containers = append(p.Spec.Containers, corev1.Container{Name: status.Name})
+		}
+		return p
 	}
 	terminated := func(container, message string, exitCode int32) corev1.ContainerStatus {
 		return corev1.ContainerStatus{
@@ -424,18 +429,19 @@ func TestGetSucceededStepResult(t *testing.T) {
 		}
 	}
 
+	succeeded := pod("job-1-b", corev1.PodSucceeded, terminated("istio-proxy", "proxy done", 0), terminated("step", "version=1.2.3\n", 0))
+	succeeded.Spec.InitContainers = []corev1.Container{{Name: "istio-init"}}
+	succeeded.Spec.EphemeralContainers = []corev1.EphemeralContainer{{EphemeralContainerCommon: corev1.EphemeralContainerCommon{Name: "debugger"}}}
+
 	client := &Client{
-		clientset: fake.NewSimpleClientset(
-			pod("job-1-a", corev1.PodFailed, terminated("step", "version=0\n", 1)),
-			pod("job-1-b", corev1.PodSucceeded, terminated("istio-proxy", "proxy done", 0), terminated("step", "version=1.2.3\n", 0)),
-		),
+		clientset: fake.NewSimpleClientset(pod("job-1-a", corev1.PodFailed, terminated("step", "version=0\n", 1)), succeeded),
 		namespace: "default",
 	}
 	client.setJobName("job-1")
 
 	result, err := client.GetSucceededStepResult(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, "version=1.2.3\n", result.output)
+	assert.Equal(t, stepResult{podSucceeded: true, output: "version=1.2.3\n", outputLimit: 3072}, result)
 }
 
 // Truncating to 50 characters leaves the hyphen at index 49 at the end.

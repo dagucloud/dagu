@@ -410,6 +410,7 @@ func TestKubernetesExecutorKillBeforeRun(t *testing.T) {
 // the step shows. Dagu lists the Pods only after a retry.
 func TestKubernetesExecutorCopiesOutputFile(t *testing.T) {
 	const output = "version=1.2.3\n"
+	completed := stepResult{podSucceeded: true, output: output, outputLimit: 4096}
 	failed := stepResult{exitCode: 1, output: "version=0\n"}
 	podGone := func() (stepResult, error) {
 		return stepResult{}, errors.New("the pod that completed the job no longer exists")
@@ -425,17 +426,17 @@ func TestKubernetesExecutorCopiesOutputFile(t *testing.T) {
 		wantFile  string
 		wantErr   string
 	}{
-		{name: "FollowedPod", followed: stepResult{podSucceeded: true, output: output}, wantFile: output},
+		{name: "FollowedPod", followed: completed, wantFile: output},
 		{
 			name:      "RetriedPod",
 			followed:  failed,
-			succeeded: func() (stepResult, error) { return stepResult{podSucceeded: true, output: output}, nil },
+			succeeded: func() (stepResult, error) { return completed, nil },
 			wantFile:  output,
 		},
 		{
 			name:     "SizeLimit",
-			followed: stepResult{podSucceeded: true, output: strings.Repeat("x", terminationMessageLimit)},
-			wantErr:  "4096 bytes or more",
+			followed: stepResult{podSucceeded: true, output: strings.Repeat("x", 3072), outputLimit: 3072},
+			wantErr:  "3072 bytes or more",
 		},
 		{name: "PodGoneWithOutputs", outputs: declared, followed: failed, succeeded: podGone, wantErr: "cannot read DAGU_OUTPUT_FILE"},
 		{name: "PodGoneWithoutOutputs", followed: failed, succeeded: podGone},

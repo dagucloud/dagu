@@ -404,7 +404,17 @@ type stepResult struct {
 	// output is what the program wrote to its output file, as the kubelet
 	// reports it.
 	output string
+	// outputLimit is the size from which the kubelet can have cut output.
+	outputLimit int
 }
+
+// The kubelet keeps the last 4,096 bytes of a termination message. It then
+// keeps the first bytes of each message within an even share of 12,288 bytes
+// among all containers of the Pod.
+const (
+	containerTerminationMessageLimit = 4096
+	podTerminationMessageLimit       = 12288
+)
 
 // GetStepResult returns how the step container of the Pod ended.
 func (c *Client) GetStepResult(ctx context.Context, podName string) (stepResult, error) {
@@ -437,10 +447,18 @@ func stepResultOf(pod *corev1.Pod) (stepResult, error) {
 				podSucceeded: pod.Status.Phase == corev1.PodSucceeded,
 				exitCode:     int(cs.State.Terminated.ExitCode),
 				output:       cs.State.Terminated.Message,
+				outputLimit:  terminationMessageLimit(pod),
 			}, nil
 		}
 	}
 	return stepResult{}, fmt.Errorf("container exit code not available")
+}
+
+// terminationMessageLimit returns the size from which the kubelet can have
+// cut the termination message of a container of pod.
+func terminationMessageLimit(pod *corev1.Pod) int {
+	containers := len(pod.Spec.Containers) + len(pod.Spec.InitContainers) + len(pod.Spec.EphemeralContainers)
+	return min(containerTerminationMessageLimit, podTerminationMessageLimit/containers)
 }
 
 // DeleteJob deletes the Job and its Pods using background propagation.

@@ -64,13 +64,18 @@ the environment of the container, and `${context.paths.step_output_file}`
 get its path there.
 
 - The file is the termination message file of the container
-  (`terminationMessagePath`), in place of `/dev/termination-log`. Any user
-  can write it, also with a read-only root filesystem.
+  (`terminationMessagePath`). Any user can write it, also with a read-only
+  root filesystem.
+- The container has no `/dev/termination-log`. A program without root
+  rights that writes it gets an error, since it cannot create files in
+  `/dev`.
 - After the Job succeeds, Dagu reads the file from the status of the Pod
   that completed the Job. With `backoff_limit`, that can be a later Pod
   than the one whose logs the step shows.
-- Kubernetes keeps at most 4,096 bytes of the file, so a file of 4,096
-  bytes or more fails the step.
+- Kubernetes keeps at most 4,096 bytes of the file. In a Pod with more
+  than three containers, init and ephemeral containers included, it keeps
+  only an even share of 12,288 bytes. A file that reaches the limit fails
+  the step.
 - The status of the Pod holds the file. Anyone who can read the Pod can
   read the outputs until the Pod is deleted, which `cleanup_policy: delete`
   does when the step ends.
@@ -119,7 +124,7 @@ it reaches a terminal state:
 - `with.active_deadline` (and the other non-negative numeric fields this
   action accepts) is negative: DAG build fails config-schema validation
   before the DAG starts running.
-- The output file in the container holds 4,096 bytes or more: the step
+- The output file in the container reaches the limit of its Pod: the step
   fails, and the error names the limit.
 - The command exits non-zero: with the default `backoff_limit: 0`, the Job
   is marked failed after that single Pod attempt, and the step fails with

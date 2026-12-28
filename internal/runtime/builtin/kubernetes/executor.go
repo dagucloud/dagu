@@ -70,10 +70,6 @@ const jobCleanupTimeout = 30 * time.Second
 // writable for any user and reports in the status of the Pod.
 const outputFilePath = "/dev/dagu-output"
 
-// terminationMessageLimit is the size above which the kubelet cuts a
-// termination message, keeping its last bytes.
-const terminationMessageLimit = 4096
-
 type kubernetesExecutor struct {
 	step     ir.Step
 	stdout   io.Writer
@@ -229,12 +225,12 @@ func (e *kubernetesExecutor) copyOutputFile(ctx context.Context, client jobClien
 	if result.output == "" {
 		return nil
 	}
-	if len(result.output) >= terminationMessageLimit {
-		return fmt.Errorf("%s in the pod holds %d bytes or more, but Kubernetes keeps only its last %d bytes; write less to it",
-			runenv.EnvKeyDAGUOutputFile, terminationMessageLimit, terminationMessageLimit)
+	if len(result.output) >= result.outputLimit {
+		return fmt.Errorf("%s in the pod holds %d bytes or more, but Kubernetes keeps only %d bytes of it in this pod; write less to it",
+			runenv.EnvKeyDAGUOutputFile, result.outputLimit, result.outputLimit)
 	}
 	if err := os.WriteFile(runtime.GetEnv(ctx).OutputFile, []byte(result.output), 0o600); err != nil {
-		return e.outputFileUnavailable(ctx, err)
+		return fmt.Errorf("failed to write the output file of the step: %w", err)
 	}
 	return nil
 }
