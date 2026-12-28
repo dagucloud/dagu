@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/persis/store"
 	"github.com/dagucloud/dagu/v3/internal/profile"
 	"github.com/dagucloud/dagu/v3/internal/publicwebhook"
+	"github.com/dagucloud/dagu/v3/internal/queue"
 	"github.com/dagucloud/dagu/v3/internal/remotenode"
 	"github.com/dagucloud/dagu/v3/internal/secret"
 	authservice "github.com/dagucloud/dagu/v3/internal/service/auth"
@@ -69,6 +70,9 @@ type Stores struct {
 	PublicWebhooks       publicwebhook.Store
 	// Namespaces is the namespace registry, which NewServer requires.
 	Namespaces namespace.Registry
+	// SharedQueues holds the queues defined in config.yaml, which every
+	// namespace shares, with the runs of each namespace.
+	SharedQueues queue.QueueStore
 	// DefaultGitSync opens the default namespace's git sync settings, which
 	// the UI and API set when git_sync in config.yaml does not.
 	DefaultGitSync func() (*store.GitSyncStore, error)

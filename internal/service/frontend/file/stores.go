@@ -113,6 +113,9 @@ func initStores(
 
 	stores.DefaultGitSync = namespace.GitSyncStore
 	stores.Namespaces = namespaceregistry.New(cfg.Paths.DataDir)
+	if server.QueueStore != nil {
+		stores.SharedQueues = server.QueueStore
+	}
 
 	var apiKeyStore authmodel.APIKeyStore
 	if cfg.Server.Auth.Mode == config.AuthModeBuiltin {

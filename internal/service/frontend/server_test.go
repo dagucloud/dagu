@@ -912,14 +912,15 @@ func startServeTestServer(t *testing.T, cfg *config.Config, configure func(*Serv
 }
 
 // namespaceSetup places cfg's state in a test directory and returns the setup
-// of a server with cfg and stores, given the namespace registry, with the
-// default namespace registered as the first start registers it, and the
-// namespace stores that NewServer requires.
+// of a server with cfg and stores, given the namespace registry and the shared
+// queues, with the default namespace registered as the first start registers
+// it, and the namespace stores that NewServer requires.
 func namespaceSetup(t *testing.T, ctx context.Context, cfg *config.Config, stores Stores) ServerConfig {
 	t.Helper()
 	root := t.TempDir()
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
+	cfg.Paths.NamespacesDir = filepath.Join(root, "namespaces")
 	cfg.Core.SkipExamples = true
 	server := persisfile.NewServerStores(cfg)
 	open := func(ctx context.Context, p namespace.Namespace) (*persisfile.NamespaceStores, error) {
@@ -931,6 +932,7 @@ func namespaceSetup(t *testing.T, ctx context.Context, cfg *config.Config, store
 	_, err = registry.EnsureDefault(ctx)
 	require.NoError(t, err)
 	stores.Namespaces = registry
+	stores.SharedQueues = server.QueueStore
 	return ServerConfig{
 		Context:         ctx,
 		Config:          cfg,

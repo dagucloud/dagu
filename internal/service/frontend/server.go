@@ -504,7 +504,10 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	rs := setup.ResourceService
 	stores := setup.Stores
 
-	collector := telemetry.NewCollector(config.Version, dr, dagRunRepository, qs, sr)
+	if setup.NamespaceStores == nil {
+		return nil, errors.New("namespace stores are not configured")
+	}
+	collector := telemetry.NewCollector(config.Version, metricNamespaces(setup.NamespaceStores), stores.SharedQueues, sr)
 	collector.SetWorkerHeartbeatStore(setup.WorkerHeartbeatStore)
 	for _, cache := range setup.Caches {
 		collector.RegisterCache(cache)
@@ -564,9 +567,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		auditStore = closer
 	}
 	eventSvc := stores.Event
-	if setup.NamespaceStores == nil {
-		return nil, errors.New("namespace stores are not configured")
-	}
 	// git_sync's settings are those the default namespace keeps, unless
 	// config.yaml sets them. git_sync leaves out what the namespaces sync,
 	// and starts once the namespaces are known.
