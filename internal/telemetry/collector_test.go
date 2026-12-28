@@ -656,18 +656,32 @@ func samples(t *testing.T, collector prometheus.Collector, prefix string) map[st
 }
 
 // A namespace whose stores use up the scrape's deadline cannot make a running
-// scheduler read as down.
+// scheduler read as down, and no store call starts after the deadline. What
+// it leaves unread is left out with its totals.
 func TestCollector_SlowNamespace(t *testing.T) {
 	slowRuns := &mockDAGRunStore{}
 	slowRuns.On("ListStatuses", mock.Anything, mock.Anything).Return(nil, context.DeadlineExceeded).
 		Run(func(args mock.Arguments) { <-args.Get(0).(context.Context).Done() })
+	libraryRuns, nextRuns := &mockDAGRunStore{}, &mockDAGRunStore{}
+	for _, runs := range []*mockDAGRunStore{libraryRuns, nextRuns} {
+		runs.On("ListStatuses", mock.Anything, mock.Anything).Return(nil, nil)
+	}
+	dags, queues, nextDAGs, nextQueues := dagsOf(1, nil), queueOf(nil), dagsOf(1, nil), queueOf(nil)
 	namespaces := func() []Namespace {
-		return []Namespace{{Name: "slow", DAGs: dagsOf(1, nil), Runs: []*persis.DAGRunRepository{slowRuns.repository()}, Queues: queueOf(nil)}}
+		return []Namespace{
+			{Name: "slow", DAGs: dags, Runs: []*persis.DAGRunRepository{slowRuns.repository(), libraryRuns.repository()}, Queues: queues},
+			{Name: "next", DAGs: nextDAGs, Runs: []*persis.DAGRunRepository{nextRuns.repository()}, Queues: nextQueues},
+		}
 	}
 	collector := NewCollector("1.0.0", namespaces, nil, &activeUntilDeadline{})
 	collector.timeout = 50 * time.Millisecond
 
-	assert.Equal(t, float64(1), samples(t, collector, "dagu_")["dagu_scheduler_running"])
+	got := samples(t, collector, "dagu_")
+	assert.Equal(t, float64(1), got["dagu_scheduler_running"])
+	assert.NotContains(t, got, "dagu_dags_total")
+	for _, store := range []*mock.Mock{&libraryRuns.Mock, &dags.Mock, &queues.Mock, &nextRuns.Mock, &nextDAGs.Mock, &nextQueues.Mock} {
+		assert.Empty(t, store.Calls)
+	}
 }
 
 // activeUntilDeadline reports one active scheduler until ctx is done, and

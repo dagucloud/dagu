@@ -400,11 +400,11 @@ type namespaceTotals struct {
 }
 
 // collectNamespaceMetrics reports the DAGs, runs, and queued runs of each
-// namespace, one after another, and their totals over every namespace. What
-// the stores of a namespace fail to give, as they do once the scrape's
-// deadline has passed, is left out with every total it is part of, and is
-// logged with the namespace that took longest. The other namespaces still
-// count.
+// namespace, one after another, and their totals over every namespace. No
+// store call starts once the scrape's deadline has passed. What the stores
+// of a namespace fail to give, or leave unread, is left out with every total
+// it is part of, and is logged with the namespace that took longest. The
+// other namespaces still count.
 func (c *Collector) collectNamespaceMetrics(ctx context.Context, ch chan<- prometheus.Metric) {
 	shared, sharedRead := c.sharedQueueItems(ctx)
 	totals := namespaceTotals{statusCounts: make(map[string]float64), queuedPartial: !sharedRead}
@@ -416,10 +416,7 @@ func (c *Collector) collectNamespaceMetrics(ctx context.Context, ch chan<- prome
 	)
 	for _, ns := range c.namespaces() {
 		started := time.Now()
-		err := ctx.Err()
-		if err == nil {
-			err = c.collectNamespace(ctx, ch, ns, shared[ns.ID], sharedRead, &totals)
-		}
+		err := c.collectNamespace(ctx, ch, ns, shared[ns.ID], sharedRead, &totals)
 		if took := time.Since(started); took > longest {
 			slowest, longest = ns.Name, took
 		}
@@ -447,7 +444,11 @@ func (c *Collector) sharedQueueItems(ctx context.Context) (map[string][]queue.Qu
 	if c.sharedQueues == nil {
 		return nil, true
 	}
-	items, err := c.sharedQueues.All(ctx)
+	var items []queue.QueuedItemData
+	err := ctx.Err()
+	if err == nil {
+		items, err = c.sharedQueues.All(ctx)
+	}
 	if err != nil {
 		logger.Warn(ctx, "Failed to list the queues that every namespace shares for metrics", tag.Error(err))
 		return nil, false
@@ -497,6 +498,9 @@ func (c *Collector) collectDAGRunMetrics(ctx context.Context, ch chan<- promethe
 	// at most 1000 runs of each repository
 	var statuses []*ir.DAGRunStatus
 	for _, runs := range ns.Runs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		listed, err := runs.ListStatuses(ctx, persis.DAGRunListOptions{})
 		if err != nil {
 			return err
@@ -579,6 +583,9 @@ func (c *Collector) collectDAGRunMetrics(ctx context.Context, ch chan<- promethe
 }
 
 func (c *Collector) collectDAGMetrics(ctx context.Context, ns Namespace, totals *namespaceTotals) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	// Get all DAGs using List with empty options to get all
 	result, _, err := ns.DAGs.List(ctx, persis.DAGListOptions{})
 	if err != nil {
@@ -597,6 +604,9 @@ func (c *Collector) collectQueueMetrics(
 	shared []queue.QueuedItemData,
 	totals *namespaceTotals,
 ) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	items, err := ns.Queues.All(ctx)
 	if err != nil {
 		return err
