@@ -29,13 +29,16 @@ vi.mock('@/pages/remote-nodes', () => ({
   default: () => <h2 id="remote-nodes">Remote Nodes</h2>,
 }));
 vi.mock('@/features/identities/SigningKeys', () => ({
-  SigningKeys: () => <h2>Signing keys</h2>,
+  SigningKeys: ({ connected }: { connected: boolean }) => (
+    <h2>{connected ? 'Keys, connected' : 'Keys, not connected'}</h2>
+  ),
 }));
 
 const scrollIntoView = vi.fn();
 
 beforeEach(() => {
   licenseState.loading = false;
+  licenseState.license = { serverId: undefined };
   Element.prototype.scrollIntoView = scrollIntoView;
 });
 
@@ -57,7 +60,7 @@ function renderPage(path = '/settings', children?: React.ReactNode) {
 }
 
 describe('SettingsPage', () => {
-  it('shows the plan, remote nodes, and signing keys on one page', () => {
+  it('shows the plan and remote nodes on one page', () => {
     const { setTitle } = renderPage();
 
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
@@ -67,9 +70,21 @@ describe('SettingsPage', () => {
       screen.getByRole('heading', { name: 'Plan & features' })
     ).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Remote Nodes' })).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'Signing keys' })).toBeVisible();
     expect(setTitle).toHaveBeenCalledWith('Settings');
   });
+
+  // Only a license that checks in with Dagu Cloud has a server ID.
+  it.each([
+    [undefined, 'Keys, not connected'],
+    ['0198', 'Keys, connected'],
+  ])(
+    'tells the signing keys whether server ID %s connects',
+    (serverId, name) => {
+      licenseState.license = { serverId };
+      renderPage();
+      expect(screen.getByRole('heading', { name })).toBeVisible();
+    }
+  );
 
   // The plan section changes height when the license status arrives, so the
   // page scrolls to remote nodes only after that.

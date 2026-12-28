@@ -22,7 +22,7 @@ import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useClock } from '@/hooks/useClock';
 import { useI18n } from '@/i18n/I18nProvider';
-import dayjs from '@/lib/dayjs';
+import { formatAbsoluteTime } from '@/lib/dagRunTiming';
 import { getQueryErrorMessage } from '@/lib/queryErrors';
 
 type CloudUpload = components['schemas']['IdentityCloudUpload'];
@@ -32,8 +32,6 @@ type CloudUpload = components['schemas']['IdentityCloudUpload'];
  * the new keys to Dagu Cloud only after its answer, and this is mostly enough.
  */
 const UPLOAD_MS = 3_000;
-
-const TIME_FORMAT = 'YYYY-MM-DD HH:mm';
 
 /** What each state means, as keys of the static messages. */
 const STATE_TEXTS: Record<IdentityKeyState, string> = {
@@ -45,8 +43,9 @@ const STATE_TEXTS: Record<IdentityKeyState, string> = {
 /**
  * The keys that sign the server's identity tokens, whether Dagu Cloud has
  * them, and the steps of a rotation with what an admin does at the providers.
- * Only an admin can read them. Nothing shows for a server that never needed a
- * key. connected says whether the server is connected to Dagu Cloud.
+ * Only an admin can read them. For a server without a key that it can read,
+ * it shows only why the server signs no token, and nothing when it can sign or
+ * is not connected to Dagu Cloud, which connected says.
  */
 export function SigningKeys({
   connected,
@@ -86,8 +85,8 @@ export function SigningKeys({
     }
   }
 
-  // A server that is not connected has an error even if it never needed a key.
-  // The error of a connected one can be that its keys cannot be read.
+  // A server that is not connected has an error even if it never needed a key,
+  // and nobody who uses no identity should see it.
   if (!status || (!status.keys.length && !(status.error && connected))) {
     return null;
   }
@@ -182,6 +181,14 @@ export function SigningKeys({
         </div>
       )}
 
+      {/* A server that signs no token sends no keys, and tells no upload. */}
+      {status.error && status.keys.length > 0 && (
+        <p className="text-sm text-warning">
+          {ts(
+            'Dagu Cloud gets no new keys until the error above is fixed. It serves the ones before.'
+          )}
+        </p>
+      )}
       {status.cloudUpload && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <CloudUploadText upload={status.cloudUpload} />
@@ -204,7 +211,7 @@ export function SigningKeys({
             </li>
             <li>
               {ts(
-                'AWS, Azure, and other services fetch it from Dagu Cloud once their copy of the keys expires.'
+                'AWS, Azure, and other services fetch it once Dagu Cloud has it and their copy of the keys expires.'
               )}
             </li>
           </ul>
@@ -237,7 +244,7 @@ export function SigningKeys({
             </li>
             <li>
               {ts(
-                'AWS, Azure, and other services trust the old keys until their copy of the keys expires.'
+                'AWS, Azure, and other services trust the old keys until Dagu Cloud has the new key and their copy of the keys expires.'
               )}
             </li>
             <li>
@@ -275,7 +282,7 @@ function CloudUploadText({
     return (
       <span className="text-muted-foreground">
         {ts('Dagu Cloud has had the keys since {time}.', {
-          time: dayjs(acknowledgedAt).format(TIME_FORMAT),
+          time: formatAbsoluteTime(acknowledgedAt, { seconds: false }) ?? '',
         })}
       </span>
     );
@@ -315,7 +322,9 @@ function Activate({
       {!due && (
         <span id={id} className="text-muted-foreground">
           {from
-            ? ts('From {time}', { time: dayjs(from).format(TIME_FORMAT) })
+            ? ts('From {time}', {
+                time: formatAbsoluteTime(from, { seconds: false }) ?? '',
+              })
             : ts('One hour after Dagu Cloud has it')}
         </span>
       )}

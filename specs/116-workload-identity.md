@@ -1000,20 +1000,24 @@ and the names of its `steps` and `secrets`. When the server is not connected to 
   for the DAG.
 - **Settings page.** Under **Signing keys**, it shows an admin the [keys](#signing-keys) of the server.
 
-**Signing keys** appears once the server has a key. It shows:
+**Signing keys** shows:
 
 - each published key with its state and its age
 - whether Dagu Cloud has the keys, or why not
-- why the server signs no token, when it signs none
+- why the server signs no token, when it signs none, and that Dagu Cloud gets no new keys meanwhile
 
-When a connected server cannot read its keys, **Signing keys** shows only the reason.
+It shows less for a server without a key, or with keys that it cannot read:
+
+- When the server is connected to Dagu Cloud, **Signing keys** shows only why the server signs no token.
+  When the server can sign, **Signing keys** is not there.
+- When the server is not connected, **Signing keys** is not there.
 
 The buttons make the steps of a [rotation](#rotating-the-keys):
 
 | Button | What it does |
 | --- | --- |
 | **Add next key** | Adds the next key. It is not there while a next key waits. |
-| **Activate** | Makes the next key sign. It works once Dagu Cloud has had the key for one hour. Until then, the time from which it works stands beside it. |
+| **Activate** | Makes the next key sign. It works once Dagu Cloud has had the key for one hour. Until then, the time from which it works stands beside it. As long as Dagu Cloud does not have the key, there is no such time, and the page says that it is one hour after Dagu Cloud has the key. |
 | **Replace all keys** | Replaces every key, for a key that [leaked](#when-a-key-leaked). It asks first, and says which providers trust the old keys for how long, and that running steps can fail. |
 
 While a next key waits, and after a replacement, the page says how each provider gets the new key.

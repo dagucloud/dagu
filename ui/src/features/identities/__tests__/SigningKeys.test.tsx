@@ -129,13 +129,15 @@ describe('SigningKeys', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it('shows the keys of a server that is no longer connected', async () => {
+  // Dagu Cloud then goes on serving a key that leaked and was replaced here.
+  it('says that a server that is not connected sends no keys', async () => {
     mocks.status = statusOf([current], {
       error: 'it is not connected to Dagu Cloud',
     });
     await renderKeys({ connected: false });
     expect(screen.getByRole('alert')).toHaveTextContent('not connected');
     expect(row('kid-current')).toBeVisible();
+    expect(screen.getByText(/^Dagu Cloud gets no new keys/)).toBeVisible();
   });
 
   it('shows each key with its state and age', async () => {
@@ -245,6 +247,9 @@ describe('SigningKeys', () => {
     await press('Replace all keys');
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent(/trust the old keys, also a leaked one/);
+    expect(dialog).toHaveTextContent(
+      /AWS, Azure.*until Dagu Cloud has the new key and their copy/
+    );
     expect(dialog).toHaveTextContent(/A running step can fail/);
     await userEvent.click(
       within(dialog).getByRole('button', { name: 'Cancel' })
@@ -266,7 +271,7 @@ describe('SigningKeys', () => {
     ]);
     expect(row('kid-new')).toBeVisible();
     expect(screen.getByRole('status')).toHaveTextContent(
-      /until it has the new key.*Google Cloud and Vault.*Keys only/
+      /until it has the new key.*Keys only.*once Dagu Cloud has it and their copy/
     );
   });
 });

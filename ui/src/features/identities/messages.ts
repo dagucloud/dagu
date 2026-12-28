@@ -61,20 +61,22 @@ export const identityMessages = defineMessages({
       'Dagu Cloud does not have the keys: {reason}',
     'Dagu Cloud does not have the keys yet. The server is sending them.':
       'Dagu Cloud does not have the keys yet. The server is sending them.',
+    'Dagu Cloud gets no new keys until the error above is fixed. It serves the ones before.':
+      'Dagu Cloud gets no new keys until the error above is fixed. It serves the ones before.',
     'Every provider needs the next key before you activate it:':
       'Every provider needs the next key before you activate it:',
     'Each provider trusts the old keys, also a leaked one, until it has the new key:':
       'Each provider trusts the old keys, also a leaked one, until it has the new key:',
     'Google Cloud and Vault get it only from you. Run the script under “Keys only” in the setup of an identity, on the page of a DAG or a connection. Do this once for each pool provider and auth mount. If Terraform manages it, apply the configuration under “Terraform” again.':
       'Google Cloud and Vault get it only from you. Run the script under “Keys only” in the setup of an identity, on the page of a DAG or a connection. Do this once for each pool provider and auth mount. If Terraform manages it, apply the configuration under “Terraform” again.',
-    'AWS, Azure, and other services fetch it from Dagu Cloud once their copy of the keys expires.':
-      'AWS, Azure, and other services fetch it from Dagu Cloud once their copy of the keys expires.',
+    'AWS, Azure, and other services fetch it once Dagu Cloud has it and their copy of the keys expires.':
+      'AWS, Azure, and other services fetch it once Dagu Cloud has it and their copy of the keys expires.',
     'Do this if a key leaked. One new key replaces all keys at once.':
       'Do this if a key leaked. One new key replaces all keys at once.',
     'Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key.':
       'Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key.',
-    'AWS, Azure, and other services trust the old keys until their copy of the keys expires.':
-      'AWS, Azure, and other services trust the old keys until their copy of the keys expires.',
+    'AWS, Azure, and other services trust the old keys until Dagu Cloud has the new key and their copy of the keys expires.':
+      'AWS, Azure, and other services trust the old keys until Dagu Cloud has the new key and their copy of the keys expires.',
     'Each provider refuses new tokens until it has the new key. A running step can fail until it gets a new token.':
       'Each provider refuses new tokens until it has the new key. A running step can fail until it gets a new token.',
     'Accepted as {principal}': 'Accepted as {principal}',
@@ -190,20 +192,22 @@ export const identityMessages = defineMessages({
       'Dagu Cloud 没有这些密钥：{reason}',
     'Dagu Cloud does not have the keys yet. The server is sending them.':
       'Dagu Cloud 还没有这些密钥。服务器正在发送。',
+    'Dagu Cloud gets no new keys until the error above is fixed. It serves the ones before.':
+      '在上述错误解决之前，Dagu Cloud 收不到新密钥，并继续提供之前的密钥。',
     'Every provider needs the next key before you activate it:':
       '激活下一个密钥之前，所有提供方都需要先获得它：',
     'Each provider trusts the old keys, also a leaked one, until it has the new key:':
       '在获得新密钥之前，各提供方仍信任旧密钥，包括已泄露的密钥：',
     'Google Cloud and Vault get it only from you. Run the script under “Keys only” in the setup of an identity, on the page of a DAG or a connection. Do this once for each pool provider and auth mount. If Terraform manages it, apply the configuration under “Terraform” again.':
       'Google Cloud 和 Vault 只能由你提供密钥。请在 DAG 或连接的页面上打开身份的设置，运行“仅密钥”下的脚本。每个池提供方和认证挂载路径各运行一次。如果由 Terraform 管理，请重新应用“Terraform”下的配置。',
-    'AWS, Azure, and other services fetch it from Dagu Cloud once their copy of the keys expires.':
-      'AWS、Azure 和其他服务会在其密钥副本过期后，从 Dagu Cloud 获取密钥。',
+    'AWS, Azure, and other services fetch it once Dagu Cloud has it and their copy of the keys expires.':
+      'AWS、Azure 和其他服务会在 Dagu Cloud 收到密钥，且它们自身的密钥副本过期后，获取该密钥。',
     'Do this if a key leaked. One new key replaces all keys at once.':
       '请在密钥泄露时执行此操作。一个新密钥会立即替换所有密钥。',
     'Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key.':
       '在你发送新密钥之前，Google Cloud 和 Vault 仍信任旧密钥，包括已泄露的密钥。',
-    'AWS, Azure, and other services trust the old keys until their copy of the keys expires.':
-      '在其密钥副本过期之前，AWS、Azure 和其他服务仍信任旧密钥。',
+    'AWS, Azure, and other services trust the old keys until Dagu Cloud has the new key and their copy of the keys expires.':
+      'AWS、Azure 和其他服务会一直信任旧密钥，直到 Dagu Cloud 收到新密钥，且它们自身的密钥副本过期。',
     'Each provider refuses new tokens until it has the new key. A running step can fail until it gets a new token.':
       '各提供方在获得新密钥之前会拒绝新令牌。正在运行的步骤在获得新令牌之前可能会失败。',
     'Accepted as {principal}': '被接受为 {principal}',
@@ -316,20 +320,22 @@ export const identityMessages = defineMessages({
       'Dagu Cloud に鍵がありません: {reason}',
     'Dagu Cloud does not have the keys yet. The server is sending them.':
       'Dagu Cloud にはまだ鍵がありません。サーバーが送信しています。',
+    'Dagu Cloud gets no new keys until the error above is fixed. It serves the ones before.':
+      '上のエラーが解消するまで、Dagu Cloud に新しい鍵は届かず、以前の鍵が提供され続けます。',
     'Every provider needs the next key before you activate it:':
       '次の鍵は、有効化する前にすべてのプロバイダーに行き渡っている必要があります。',
     'Each provider trusts the old keys, also a leaked one, until it has the new key:':
       '新しい鍵が届くまで、各プロバイダーは漏えいした鍵も含めて古い鍵を信頼し続けます。',
     'Google Cloud and Vault get it only from you. Run the script under “Keys only” in the setup of an identity, on the page of a DAG or a connection. Do this once for each pool provider and auth mount. If Terraform manages it, apply the configuration under “Terraform” again.':
       'Google Cloud と Vault には、自分で鍵を送る必要があります。DAG または接続のページでアイデンティティのセットアップを開き、「鍵のみ」のスクリプトを実行してください。プールのプロバイダーと認証のマウントごとに 1 回ずつ必要です。Terraform で管理している場合は、「Terraform」の設定をもう一度適用してください。',
-    'AWS, Azure, and other services fetch it from Dagu Cloud once their copy of the keys expires.':
-      'AWS、Azure、その他のサービスは、手元にある鍵のコピーの期限が切れると、Dagu Cloud から鍵を取得します。',
+    'AWS, Azure, and other services fetch it once Dagu Cloud has it and their copy of the keys expires.':
+      'AWS、Azure、その他のサービスは、Dagu Cloud に鍵が届き、手元にある鍵のコピーの期限が切れると、その鍵を取得します。',
     'Do this if a key leaked. One new key replaces all keys at once.':
       '鍵が漏えいした場合に実行してください。すべての鍵が、すぐに一つの新しい鍵に置き換わります。',
     'Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key.':
       'Google Cloud と Vault は、新しい鍵を送るまで、漏えいした鍵も含めて古い鍵を信頼し続けます。',
-    'AWS, Azure, and other services trust the old keys until their copy of the keys expires.':
-      'AWS、Azure、その他のサービスは、手元にある鍵のコピーの期限が切れるまで、古い鍵を信頼し続けます。',
+    'AWS, Azure, and other services trust the old keys until Dagu Cloud has the new key and their copy of the keys expires.':
+      'AWS、Azure、その他のサービスは、Dagu Cloud に新しい鍵が届き、手元にある鍵のコピーの期限が切れるまで、古い鍵を信頼し続けます。',
     'Each provider refuses new tokens until it has the new key. A running step can fail until it gets a new token.':
       '各プロバイダーは、新しい鍵が届くまで新しいトークンを拒否します。実行中のステップは、新しいトークンを受け取るまで失敗することがあります。',
     'Accepted as {principal}': '{principal} として受け入れられました',
@@ -451,20 +457,22 @@ export const identityMessages = defineMessages({
       'Dagu Cloud hat die Schlüssel nicht: {reason}',
     'Dagu Cloud does not have the keys yet. The server is sending them.':
       'Dagu Cloud hat die Schlüssel noch nicht. Der Server sendet sie gerade.',
+    'Dagu Cloud gets no new keys until the error above is fixed. It serves the ones before.':
+      'Dagu Cloud bekommt keine neuen Schlüssel, bis der Fehler oben behoben ist. Bis dahin stellt es die bisherigen bereit.',
     'Every provider needs the next key before you activate it:':
       'Jeder Anbieter braucht den nächsten Schlüssel, bevor Sie ihn aktivieren:',
     'Each provider trusts the old keys, also a leaked one, until it has the new key:':
       'Jeder Anbieter vertraut den alten Schlüsseln, auch einem kompromittierten, bis er den neuen hat:',
     'Google Cloud and Vault get it only from you. Run the script under “Keys only” in the setup of an identity, on the page of a DAG or a connection. Do this once for each pool provider and auth mount. If Terraform manages it, apply the configuration under “Terraform” again.':
       'Google Cloud und Vault bekommen ihn nur von Ihnen. Führen Sie das Skript unter „Nur Schlüssel“ in der Einrichtung einer Identität aus, auf der Seite eines DAG oder einer Verbindung. Tun Sie das einmal für jeden Pool-Anbieter und jeden Auth-Mount. Wenn Terraform ihn verwaltet, wenden Sie die Konfiguration unter „Terraform“ erneut an.',
-    'AWS, Azure, and other services fetch it from Dagu Cloud once their copy of the keys expires.':
-      'AWS, Azure und andere Dienste holen ihn von Dagu Cloud, sobald ihre Kopie der Schlüssel abläuft.',
+    'AWS, Azure, and other services fetch it once Dagu Cloud has it and their copy of the keys expires.':
+      'AWS, Azure und andere Dienste holen ihn, sobald Dagu Cloud ihn hat und ihre Kopie der Schlüssel abläuft.',
     'Do this if a key leaked. One new key replaces all keys at once.':
       'Tun Sie dies, wenn ein Schlüssel kompromittiert wurde. Ein neuer Schlüssel ersetzt sofort alle Schlüssel.',
     'Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key.':
       'Google Cloud und Vault vertrauen den alten Schlüsseln, auch einem kompromittierten, bis Sie ihnen den neuen senden.',
-    'AWS, Azure, and other services trust the old keys until their copy of the keys expires.':
-      'AWS, Azure und andere Dienste vertrauen den alten Schlüsseln, bis ihre Kopie der Schlüssel abläuft.',
+    'AWS, Azure, and other services trust the old keys until Dagu Cloud has the new key and their copy of the keys expires.':
+      'AWS, Azure und andere Dienste vertrauen den alten Schlüsseln, bis Dagu Cloud den neuen hat und ihre Kopie der Schlüssel abläuft.',
     'Each provider refuses new tokens until it has the new key. A running step can fail until it gets a new token.':
       'Jeder Anbieter lehnt neue Tokens ab, bis er den neuen Schlüssel hat. Ein laufender Schritt kann fehlschlagen, bis er ein neues Token bekommt.',
     'Accepted as {principal}': 'Akzeptiert als {principal}',
@@ -586,20 +594,22 @@ export const identityMessages = defineMessages({
       'Dagu Cloud n’a pas les clés\u00a0: {reason}',
     'Dagu Cloud does not have the keys yet. The server is sending them.':
       'Dagu Cloud n’a pas encore les clés. Le serveur est en train de les envoyer.',
+    'Dagu Cloud gets no new keys until the error above is fixed. It serves the ones before.':
+      'Dagu Cloud ne reçoit aucune nouvelle clé tant que l’erreur ci-dessus n’est pas corrigée. Il fournit les clés précédentes.',
     'Every provider needs the next key before you activate it:':
       'Chaque fournisseur a besoin de la clé suivante avant que vous ne l’activiez\u00a0:',
     'Each provider trusts the old keys, also a leaked one, until it has the new key:':
       'Chaque fournisseur accepte les anciennes clés, même une clé compromise, tant qu’il n’a pas la nouvelle\u00a0:',
     'Google Cloud and Vault get it only from you. Run the script under “Keys only” in the setup of an identity, on the page of a DAG or a connection. Do this once for each pool provider and auth mount. If Terraform manages it, apply the configuration under “Terraform” again.':
       'Google Cloud et Vault ne la reçoivent que de vous. Exécutez le script sous «\u00a0Clés seules\u00a0» dans la configuration d’une identité, sur la page d’un DAG ou d’une connexion. Faites-le une fois pour chaque fournisseur de pool et chaque point de montage. Si Terraform les gère, appliquez de nouveau la configuration sous «\u00a0Terraform\u00a0».',
-    'AWS, Azure, and other services fetch it from Dagu Cloud once their copy of the keys expires.':
-      'AWS, Azure et les autres services la récupèrent auprès de Dagu Cloud quand leur copie des clés expire.',
+    'AWS, Azure, and other services fetch it once Dagu Cloud has it and their copy of the keys expires.':
+      'AWS, Azure et les autres services la récupèrent une fois que Dagu Cloud l’a reçue et que leur copie des clés a expiré.',
     'Do this if a key leaked. One new key replaces all keys at once.':
       'Faites-le si une clé est compromise. Une nouvelle clé remplace aussitôt toutes les clés.',
     'Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key.':
       'Google Cloud et Vault acceptent les anciennes clés, même une clé compromise, tant que vous ne leur envoyez pas la nouvelle.',
-    'AWS, Azure, and other services trust the old keys until their copy of the keys expires.':
-      'AWS, Azure et les autres services acceptent les anciennes clés jusqu’à l’expiration de leur copie des clés.',
+    'AWS, Azure, and other services trust the old keys until Dagu Cloud has the new key and their copy of the keys expires.':
+      'AWS, Azure et les autres services acceptent les anciennes clés tant que Dagu Cloud n’a pas reçu la nouvelle et que leur copie des clés n’a pas expiré.',
     'Each provider refuses new tokens until it has the new key. A running step can fail until it gets a new token.':
       'Chaque fournisseur refuse les nouveaux jetons tant qu’il n’a pas la nouvelle clé. Une étape en cours peut échouer tant qu’elle n’a pas reçu de nouveau jeton.',
     'Accepted as {principal}': 'Accepté en tant que {principal}',
