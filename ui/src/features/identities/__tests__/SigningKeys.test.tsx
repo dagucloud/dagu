@@ -129,7 +129,6 @@ describe('SigningKeys', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
-  // Dagu Cloud then goes on serving a key that leaked and was replaced here.
   it('says that a server that is not connected sends no keys', async () => {
     mocks.status = statusOf([current], {
       error: 'it is not connected to Dagu Cloud',

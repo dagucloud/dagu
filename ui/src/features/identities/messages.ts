@@ -64,8 +64,8 @@ export const identityMessages = defineMessages({
       'Dagu Cloud does not have the keys: {reason}',
     'Dagu Cloud does not have the keys yet. The server is sending them.':
       'Dagu Cloud does not have the keys yet. The server is sending them.',
-    'Dagu Cloud gets no new keys until the error above is fixed. It serves the ones before.':
-      'Dagu Cloud gets no new keys until the error above is fixed. It serves the ones before.',
+    'Dagu Cloud gets no new keys until the error above is fixed.':
+      'Dagu Cloud gets no new keys until the error above is fixed.',
     'Every provider needs the next key before you activate it:':
       'Every provider needs the next key before you activate it:',
     'Each provider trusts the old keys, also a leaked one, until it has the new key:':
@@ -198,8 +198,8 @@ export const identityMessages = defineMessages({
       'Dagu Cloud 没有这些密钥：{reason}',
     'Dagu Cloud does not have the keys yet. The server is sending them.':
       'Dagu Cloud 还没有这些密钥。服务器正在发送。',
-    'Dagu Cloud gets no new keys until the error above is fixed. It serves the ones before.':
-      '在上述错误解决之前，Dagu Cloud 收不到新密钥，并继续提供之前的密钥。',
+    'Dagu Cloud gets no new keys until the error above is fixed.':
+      '在上述错误解决之前，Dagu Cloud 收不到新密钥。',
     'Every provider needs the next key before you activate it:':
       '激活下一个密钥之前，所有提供方都需要先获得它：',
     'Each provider trusts the old keys, also a leaked one, until it has the new key:':
@@ -329,8 +329,8 @@ export const identityMessages = defineMessages({
       'Dagu Cloud に鍵がありません: {reason}',
     'Dagu Cloud does not have the keys yet. The server is sending them.':
       'Dagu Cloud にはまだ鍵がありません。サーバーが送信しています。',
-    'Dagu Cloud gets no new keys until the error above is fixed. It serves the ones before.':
-      '上のエラーが解消するまで、Dagu Cloud に新しい鍵は届かず、以前の鍵が提供され続けます。',
+    'Dagu Cloud gets no new keys until the error above is fixed.':
+      '上のエラーが解消するまで、Dagu Cloud に新しい鍵は届きません。',
     'Every provider needs the next key before you activate it:':
       '次の鍵は、有効化する前にすべてのプロバイダーに行き渡っている必要があります。',
     'Each provider trusts the old keys, also a leaked one, until it has the new key:':
@@ -469,8 +469,8 @@ export const identityMessages = defineMessages({
       'Dagu Cloud hat die Schlüssel nicht: {reason}',
     'Dagu Cloud does not have the keys yet. The server is sending them.':
       'Dagu Cloud hat die Schlüssel noch nicht. Der Server sendet sie gerade.',
-    'Dagu Cloud gets no new keys until the error above is fixed. It serves the ones before.':
-      'Dagu Cloud bekommt keine neuen Schlüssel, bis der Fehler oben behoben ist. Bis dahin stellt es die bisherigen bereit.',
+    'Dagu Cloud gets no new keys until the error above is fixed.':
+      'Dagu Cloud bekommt keine neuen Schlüssel, bis der Fehler oben behoben ist.',
     'Every provider needs the next key before you activate it:':
       'Jeder Anbieter braucht den nächsten Schlüssel, bevor Sie ihn aktivieren:',
     'Each provider trusts the old keys, also a leaked one, until it has the new key:':
@@ -609,8 +609,8 @@ export const identityMessages = defineMessages({
       'Dagu Cloud n’a pas les clés\u00a0: {reason}',
     'Dagu Cloud does not have the keys yet. The server is sending them.':
       'Dagu Cloud n’a pas encore les clés. Le serveur est en train de les envoyer.',
-    'Dagu Cloud gets no new keys until the error above is fixed. It serves the ones before.':
-      'Dagu Cloud ne reçoit aucune nouvelle clé tant que l’erreur ci-dessus n’est pas corrigée. Il fournit les clés précédentes.',
+    'Dagu Cloud gets no new keys until the error above is fixed.':
+      'Dagu Cloud ne reçoit aucune nouvelle clé tant que l’erreur ci-dessus n’est pas corrigée.',
     'Every provider needs the next key before you activate it:':
       'Chaque fournisseur a besoin de la clé suivante avant que vous ne l’activiez\u00a0:',
     'Each provider trusts the old keys, also a leaked one, until it has the new key:':

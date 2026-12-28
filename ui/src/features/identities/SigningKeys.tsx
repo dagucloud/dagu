@@ -184,9 +184,7 @@ export function SigningKeys({
       {/* A server that signs no token sends no keys, and tells no upload. */}
       {status.error && status.keys.length > 0 && (
         <p className="text-sm text-warning">
-          {ts(
-            'Dagu Cloud gets no new keys until the error above is fixed. It serves the ones before.'
-          )}
+          {ts('Dagu Cloud gets no new keys until the error above is fixed.')}
         </p>
       )}
       {status.cloudUpload && (
