@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  ConnectionProviderName,
   NodeConnectionFailure,
   NodeStatus,
   NodeStatusLabel,
@@ -542,6 +543,58 @@ describe('StepFacts connection', () => {
 
     expect(screen.getByText('Reconnect required')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Reconnect' })).toBeNull();
+  });
+});
+
+describe('StepFacts identities', () => {
+  const role = 'arn:aws:iam::111122223333:role/dagu-etl';
+  const subject = 'server:s1:namespace:default:dag:etl';
+
+  it('shows whom a step acted as and opens to the subject and token ID', () => {
+    renderFacts(
+      node('load', NodeStatus.Success, {
+        identities: [
+          {
+            provider: ConnectionProviderName.aws,
+            target: role,
+            subject,
+            tokenId: 'jti-1',
+            tokens: 3,
+          },
+          {
+            provider: ConnectionProviderName.oidc,
+            target: 'inventory',
+            subject,
+            tokenId: 'jti-2',
+            tokens: 1,
+          },
+        ],
+      })
+    );
+
+    const [aws, oidc] = within(
+      screen.getByRole('region', { name: 'Identities' })
+    ).getAllByRole('group');
+    expect(within(aws!).getByText('jti-1')).not.toBeVisible();
+    fireEvent.click(within(aws!).getByText(role));
+    expect(within(aws!).getByText('jti-1')).toBeVisible();
+    expect(within(aws!).getByText(subject)).toBeVisible();
+    expect(
+      within(aws!).getByRole('button', { name: 'Copy Token ID (jti)' })
+    ).toBeVisible();
+    expect(aws).toHaveTextContent(
+      'The last attempt used 3 tokens. This is the ID of the first.'
+    );
+
+    expect(oidc).toHaveTextContent('OpenID Connect inventory');
+    expect(oidc).toHaveTextContent('jti-2');
+    expect(oidc).not.toHaveTextContent('tokens');
+  });
+
+  it('shows no identities for a step without one', () => {
+    renderFacts(node('copy', NodeStatus.Success));
+
+    expect(screen.queryByText('Identities')).toBeNull();
   });
 });
 
