@@ -743,6 +743,19 @@ func toNode(node *ir.Node) api.Node {
 			Failure: ptrOf(api.NodeConnectionFailure(conn.Failure)),
 		}
 	}
+	if len(node.Identities) > 0 {
+		identities := make([]api.NodeIdentity, len(node.Identities))
+		for i, identity := range node.Identities {
+			identities[i] = api.NodeIdentity{
+				Provider: api.ConnectionProviderName(identity.Provider),
+				Target:   identity.Target,
+				Subject:  identity.Subject,
+				TokenId:  identity.TokenID,
+				Tokens:   identity.Tokens,
+			}
+		}
+		result.Identities = &identities
+	}
 	result.ConnectionCause = ptrOf(node.ConnectionCause)
 	if len(node.MCPConnections) > 0 {
 		conns := make([]api.NodeMCPConnection, len(node.MCPConnections))

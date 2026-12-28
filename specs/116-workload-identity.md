@@ -389,8 +389,9 @@ of the step.
 - The files that an agent CLI keeps of a [conversation](114-agent-conversations.md) can hold a token that
   the agent saw. No API returns these files.
 
-The record of the step holds the provider, the target, the subject, the ID of the first token and the
-number of tokens. It never holds a token.
+The record of the step holds, for each identity that got a token in its latest attempt, the provider, the
+target, the subject, the ID of the first token and the number of tokens. It never holds a token. The REST
+API returns it as the [identities of the step](#identities-in-the-details-of-a-run), and the UI shows it.
 
 ## S3 actions
 
@@ -988,12 +989,33 @@ The details of a DAG list its identities in `identities`. Each entry has the `na
 and the names of its `steps` and `secrets`. When the server is not connected to Dagu Cloud,
 `identityErrorCode` is `not_connected`.
 
+### Identities in the details of a run
+
+In the details of a run, each step and handler lists in `identities` whom its latest attempt acted as:
+
+| Field | Value |
+| --- | --- |
+| `provider` | The provider |
+| `target` | The role ARN for `aws`. The service account for `gcp`, or `pool_provider` without one. The tenant and the client ID for `azure`. The address, the mount and the role for `vault`. The audience for `oidc`. |
+| `subject` | The [subject](#the-subject) of the tokens |
+| `tokenId` | The claim `jti` of the first token |
+| `tokens` | The number of tokens. A long step gets [several](#life-of-a-token). |
+
+- The list comes from the run and not from the DAG. So it stays the same when the DAG changes later.
+- An identity is listed once it has a token, also when the provider refuses this token.
+- A step that got no token has no `identities`.
+- An identity that only [reads secrets](#secrets) is not listed. Dagu reads secrets before the first step,
+  and the run keeps no record of these tokens.
+
 ## User interface
 
 - **Page of a DAG.** It lists the identities of the DAG with their steps and secrets. Each one shows its
   setup, and has a button to test it. The page warns when the server is not connected to Dagu Cloud.
 - **Page of an identity connection.** It shows the setup and the test too. For the scope `dag`, it asks
   for the DAG.
+- **Details of a step in a run.** They show the provider and the target of each identity that the step used.
+  Each one opens to its subject and the ID of its first token, to copy into a search in the logs of the
+  provider.
 
 ## Permissions
 
@@ -1003,6 +1025,7 @@ A role counts in the namespace of the DAG or the connection.
 | --- | --- |
 | Read the setup of an identity | `viewer` or higher |
 | Read a setup that creates the first key of the server | `manager` or higher |
+| See which identities a step of a run used | `viewer` or higher |
 | Test an identity | `developer` or higher |
 | Test an identity of a DAG in the library | `admin` |
 | Create, change or remove an identity connection | `manager` or higher |
