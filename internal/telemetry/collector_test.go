@@ -596,7 +596,7 @@ func TestCollector_NamespaceFailure(t *testing.T) {
 				delete(want, key)
 			}
 
-			assert.Equal(t, want, dagSamples(t, NewCollector("1.0.0", namespaces, shared, nil)))
+			assert.Equal(t, want, samples(t, NewCollector("1.0.0", namespaces, shared, nil), "dagu_dag"))
 		})
 	}
 }
@@ -622,9 +622,9 @@ func queueOf(err error, items ...queue.QueuedItemData) *mockQueueStore {
 	return queues
 }
 
-// dagSamples gathers collector and returns the value of each sample of the
-// DAG and run gauges and counters, keyed as name{labels}.
-func dagSamples(t *testing.T, collector prometheus.Collector) map[string]float64 {
+// samples gathers collector and returns the value of each gauge and counter
+// sample whose name starts with prefix, keyed as name{labels}.
+func samples(t *testing.T, collector prometheus.Collector, prefix string) map[string]float64 {
 	t.Helper()
 	registry := prometheus.NewRegistry()
 	require.NoError(t, registry.Register(collector))
@@ -632,7 +632,7 @@ func dagSamples(t *testing.T, collector prometheus.Collector) map[string]float64
 	require.NoError(t, err)
 	samples := make(map[string]float64)
 	for _, family := range families {
-		if !strings.HasPrefix(family.GetName(), "dagu_dag") {
+		if !strings.HasPrefix(family.GetName(), prefix) {
 			continue
 		}
 		for _, metric := range family.GetMetric() {
@@ -653,6 +653,34 @@ func dagSamples(t *testing.T, collector prometheus.Collector) map[string]float64
 		}
 	}
 	return samples
+}
+
+// A namespace whose stores use up the scrape's deadline cannot make a running
+// scheduler read as down.
+func TestCollector_SlowNamespace(t *testing.T) {
+	slowRuns := &mockDAGRunStore{}
+	slowRuns.On("ListStatuses", mock.Anything, mock.Anything).Return(nil, context.DeadlineExceeded).
+		Run(func(args mock.Arguments) { <-args.Get(0).(context.Context).Done() })
+	namespaces := func() []Namespace {
+		return []Namespace{{Name: "slow", DAGs: dagsOf(1, nil), Runs: []*persis.DAGRunRepository{slowRuns.repository()}, Queues: queueOf(nil)}}
+	}
+	collector := NewCollector("1.0.0", namespaces, nil, &activeUntilDeadline{})
+	collector.timeout = 50 * time.Millisecond
+
+	assert.Equal(t, float64(1), samples(t, collector, "dagu_")["dagu_scheduler_running"])
+}
+
+// activeUntilDeadline reports one active scheduler until ctx is done, and
+// ctx's error after, as the file registry does once its cache expires.
+type activeUntilDeadline struct {
+	mockServiceRegistry
+}
+
+func (*activeUntilDeadline) GetServiceMembers(ctx context.Context, _ serviceregistry.ServiceName) ([]serviceregistry.HostInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return []serviceregistry.HostInfo{{Host: "localhost", Status: serviceregistry.ServiceStatusActive}}, nil
 }
 
 func TestNewRegistry(t *testing.T) {

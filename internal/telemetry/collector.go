@@ -53,6 +53,8 @@ type Collector struct {
 	workerHeartbeatStore dispatch.WorkerHeartbeatStore
 	caches               []fileutil.CacheMetrics
 	now                  func() time.Time
+	// timeout bounds the reads of one scrape.
+	timeout time.Duration
 
 	// Metric descriptors (aggregate - backward compatible)
 	infoDesc               *prometheus.Desc
@@ -126,6 +128,7 @@ func NewCollector(
 		sharedQueues:    sharedQueues,
 		serviceRegistry: serviceRegistry,
 		now:             func() time.Time { return time.Now().UTC() },
+		timeout:         5 * time.Second,
 
 		// Initialize metric descriptors
 		infoDesc: prometheus.NewDesc(
@@ -316,7 +319,7 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 
 	// Create a context with timeout for metrics collection
 	// This prevents metrics collection from hanging indefinitely
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
 	defer cancel()
 
 	// System info
@@ -334,8 +337,6 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 		prometheus.GaugeValue,
 		time.Since(c.startTime).Seconds(),
 	)
-
-	c.collectNamespaceMetrics(ctx, ch)
 
 	// Scheduler status
 	schedulerRunning := float64(0)
@@ -364,6 +365,10 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 	)
 
 	c.collectWorkerMetrics(ctx, ch)
+
+	// The namespaces are read last, so that slow storage cannot use up the
+	// deadline and make a running scheduler read as down.
+	c.collectNamespaceMetrics(ctx, ch)
 
 	// Collect cache metrics
 	c.collectCacheMetrics(ch)
