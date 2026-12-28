@@ -316,6 +316,8 @@ func executeAuditMetadata(input executeInput) toolAuditMetadata {
 		return addWorkerAuditMetadata(input)
 	case executeActionStopSandbox, executeActionDeleteSandbox:
 		return sandboxAuditMetadata(input)
+	case executeActionSetupIdentity, executeActionTestIdentity:
+		return identityAuditMetadata(input)
 	case executeActionUpgrade:
 		return toolAuditMetadata{Action: action, ResourceType: "system", Attributes: map[string]any{"action": action}}
 	}

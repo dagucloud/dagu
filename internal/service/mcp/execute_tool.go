@@ -120,6 +120,10 @@ type executeInput struct {
 	AddWorker addWorkerInput
 	// Host is the ID of the worker host whose sandbox the action is on.
 	Host string
+	// Identity picks an identity of the DAG, or names an identity connection.
+	Identity string
+	// Format names the document that setup_identity returns.
+	Format string
 	// Namespace names the namespace of the action.
 	Namespace string
 	// Library addresses the library DAGs that run in the namespace.
@@ -132,8 +136,8 @@ func executeToolInputSchema() json.RawMessage {
 		"properties": {
 			"action": {
 				"type": "string",
-				"enum": ["start", "enqueue", "retry", "stop", "approve", "reject", "push_back", "send_message", "end_chat", "hold", "release", "set_status", "backfill", "backfill_resume", "backfill_cancel", "add_worker", "upgrade", "stop_sandbox", "delete_sandbox"],
-				"description": "Execution action. approve, reject, and push_back decide a step that waits for a person: an approval gate or a human task, as listed under the steps of dagu_read target=run. approve completes a human task; human tasks cannot be rejected. send_message and end_chat act on a step whose chat waits: send_message sends message, which the step's next turn answers, and end_chat ends the chat, after which the step succeeds or waits for its approval. hold keeps a step that has not started from starting until release; other steps go on. set_status gives a step status, such as succeeded with its outputs once its work was done by hand; while the run is running, only a failed step takes one, with its failureId, and the steps that its failure blocked go on. A run that is waiting refuses it: release the held step or decide the waiting one first. Call release and set_status only when the user asks for it. backfill plans and submits runs of the DAG for past schedule slots, oldest first; backfill_resume runs again a backfill's slots that have not succeeded; backfill_cancel cancels one. add_worker, admin only, returns whether the coordinators accept workers from other hosts and what to change, and with address creates a worker invite once they do; it takes no name. upgrade, admin only, upgrades Dagu to the latest release and restarts it; it takes no other field. stop_sandbox and delete_sandbox act on the named sandbox called name, as dagu_read target=sandboxes lists it: a stop keeps its files, and delete_sandbox, admin only, deletes them with the tools and sign-ins in it."
+				"enum": ["start", "enqueue", "retry", "stop", "approve", "reject", "push_back", "send_message", "end_chat", "hold", "release", "set_status", "backfill", "backfill_resume", "backfill_cancel", "add_worker", "upgrade", "stop_sandbox", "delete_sandbox", "setup_identity", "test_identity"],
+				"description": "Execution action. approve, reject, and push_back decide a step that waits for a person: an approval gate or a human task, as listed under the steps of dagu_read target=run. approve completes a human task; human tasks cannot be rejected. send_message and end_chat act on a step whose chat waits: send_message sends message, which the step's next turn answers, and end_chat ends the chat, after which the step succeeds or waits for its approval. hold keeps a step that has not started from starting until release; other steps go on. set_status gives a step status, such as succeeded with its outputs once its work was done by hand; while the run is running, only a failed step takes one, with its failureId, and the steps that its failure blocked go on. A run that is waiting refuses it: release the held step or decide the waiting one first. Call release and set_status only when the user asks for it. backfill plans and submits runs of the DAG for past schedule slots, oldest first; backfill_resume runs again a backfill's slots that have not succeeded; backfill_cancel cancels one. add_worker, admin only, returns whether the coordinators accept workers from other hosts and what to change, and with address creates a worker invite once they do; it takes no name. upgrade, admin only, upgrades Dagu to the latest release and restarts it; it takes no other field. stop_sandbox and delete_sandbox act on the named sandbox called name, as dagu_read target=sandboxes lists it: a stop keeps its files, and delete_sandbox, admin only, deletes them with the tools and sign-ins in it. setup_identity returns what makes AWS, Google Cloud, Azure, Vault, or another service trust the identity of a DAG. It changes nothing there itself: what it returns changes the user's cloud account, so run it only when the user asks for that. test_identity sends the provider the token that a run of the DAG gets, and returns the answer; for an oidc identity, it sends the token nowhere and returns what the service must check."
 			},
 			"targetType": {
 				"type": "string",
@@ -142,7 +146,7 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"name": {
 				"type": "string",
-				"description": "DAG name, or the sandbox name for stop_sandbox and delete_sandbox. Required for every execution action except add_worker and upgrade."
+				"description": "DAG name, or the sandbox name for stop_sandbox and delete_sandbox. Required for every execution action except add_worker and upgrade. setup_identity and test_identity take the name of the DAG file, and need none when identity names an identity connection whose scope is namespace or server."
 			},
 			"spec": {
 				"type": "string",
@@ -305,6 +309,15 @@ func executeToolInputSchema() json.RawMessage {
 				"type": "string",
 				"description": "For stop_sandbox and delete_sandbox: the id of the worker host that has the sandbox, from dagu_read target=sandboxes. Omit it for the host of this server."
 			},
+			"identity": {
+				"type": "string",
+				"description": "For setup_identity and test_identity: which identity, when the DAG has several: the name of an identity connection, or the target, such as the ARN of a role. It can name a connection that the DAG does not use yet."
+			},
+			"format": {
+				"type": "string",
+				"enum": ["cli", "terraform", "keys"],
+				"description": "For setup_identity: cli, the default, for a shell script that calls the provider's CLI, terraform for a Terraform configuration, or keys for a script that only sends the server's keys to Google Cloud or Vault, as after a rotation."
+			},
 			"waitTimeoutSeconds": {
 				"type": "integer",
 				"minimum": 1,
@@ -413,6 +426,12 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	}
 	if isSandboxAction(input.Action) {
 		return svc.actOnSandbox(ctx, input)
+	}
+	switch input.Action {
+	case executeActionSetupIdentity:
+		return svc.setUpIdentity(ctx, input)
+	case executeActionTestIdentity:
+		return svc.testIdentity(ctx, input)
 	}
 
 	var (
@@ -763,6 +782,10 @@ func parseExecuteToolInput(raw json.RawMessage) (executeInput, *executeToolError
 			input.FailureID, parseErr = executeStringField(field, value)
 		case executeFieldHost:
 			input.Host, parseErr = executeStringField(field, value)
+		case executeFieldIdentity:
+			input.Identity, parseErr = executeStringField(field, value)
+		case executeFieldFormat:
+			input.Format, parseErr = executeStringField(field, value)
 		case executeFieldBypassPreconditions:
 			input.BypassPreconditions, parseErr = executeBoolField(field, value)
 		case fieldNamespace:
@@ -843,6 +866,8 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 		return validateBackfillInput(input, provided)
 	case executeActionStopSandbox, executeActionDeleteSandbox:
 		return validateSandboxInput(input, provided)
+	case executeActionSetupIdentity, executeActionTestIdentity:
+		return validateIdentityInput(input, provided)
 	case executeActionAddWorker:
 		// The fields are checked after the caller's access, in addWorker.
 		input.AddWorker.Fields = provided
@@ -873,6 +898,12 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 		}
 		if field == executeFieldHost {
 			return executeInputError("The host field is only valid for stop_sandbox and delete_sandbox.", field)
+		}
+		if field == executeFieldIdentity {
+			return executeInputError("The identity field is only valid for setup_identity and test_identity.", field)
+		}
+		if field == executeFieldFormat {
+			return executeInputError("The format field is only valid for setup_identity.", field)
 		}
 	}
 	waitingStep := isWaitingStepAction(input.Action)
@@ -1031,8 +1062,8 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 
 // validateExecuteNamespace checks the namespace fields of input, as the REST
 // path of its action takes them: every action but add_worker and upgrade
-// takes namespace, and only a start of a DAG, a retry, and a stop take
-// library.
+// takes namespace, and only a start of a DAG, a retry, a stop, and the identity
+// actions take library.
 func validateExecuteNamespace(input executeInput, provided map[string]bool) *executeToolError {
 	if isServerAction(input.Action) {
 		for _, field := range []string{fieldNamespace, fieldLibrary} {
@@ -1047,7 +1078,7 @@ func validateExecuteNamespace(input executeInput, provided map[string]bool) *exe
 	}
 	switch {
 	case input.Action == executeActionStart && input.TargetType == executeTargetTypeDAG,
-		input.Action == executeActionRetry, input.Action == executeActionStop:
+		input.Action == executeActionRetry, input.Action == executeActionStop, isIdentityAction(input.Action):
 		return nil
 	case input.Action == executeActionEnqueue:
 		return executeInputError("The library field does not apply to enqueue: library runs are not queued; start the library DAG with action=start instead.", fieldLibrary)

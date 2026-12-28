@@ -637,5 +637,10 @@ func TestTestIdentityOfLibraryDAG(t *testing.T) {
 		resp := server.Client().Post("/api/v1/identity/test?namespace=infra&library=true", api.IdentityRequest{Dag: new("shared")}).
 			WithBearerToken(token).Send(t)
 		assert.Equal(t, status, resp.Response.StatusCode(), "%s: %s", role, resp.Body)
+
+		// An agent needs the same role.
+		output, _ := callMCP(t, connectMCP(t, server, token), "dagu_execute",
+			map[string]any{"action": "test_identity", "name": "shared", "namespace": "infra", "library": true})
+		assert.Equal(t, map[int]any{http.StatusForbidden: "unauthorized"}[status], output["code"], "%s: %v", role, output)
 	}
 }

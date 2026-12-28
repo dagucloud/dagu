@@ -149,18 +149,39 @@ func (a *API) externalAuthorizationMiddleware(takesNamespace map[string]bool, de
 					tag.Operation(operationID))
 				return nil, errExternalDenied
 			}
-			for _, check := range checks {
-				resource, applies := a.externalResource(ctx, r, request, check.scope, takes)
-				if !applies {
-					continue
-				}
-				if err := a.checkExternal(ctx, subject, check.action, resource); err != nil {
-					return nil, externalCheckError(err)
-				}
+			if err := a.requireExternalChecks(ctx, subject, r, request, checks, takes); err != nil {
+				return nil, err
 			}
 			return next(ctx, w, r, request)
 		}
 	}
+}
+
+// requireExternalChecks asks the PDP each of checks for a request of subject.
+// r may be nil when no check has a scope that the path of the request names.
+func (a *API) requireExternalChecks(ctx context.Context, subject extauthz.Subject, r *http.Request, request any, checks []externalCheck, takesNamespace bool) error {
+	for _, check := range checks {
+		resource, applies := a.externalResource(ctx, r, request, check.scope, takesNamespace)
+		if !applies {
+			continue
+		}
+		if err := a.checkExternal(ctx, subject, check.action, resource); err != nil {
+			return externalCheckError(err)
+		}
+	}
+	return nil
+}
+
+// requireExternalIdentityAccess asks the PDP the checks of operationID, the
+// REST operation that sets up or tests an identity, for a caller outside REST,
+// where the hook asks only for the surface, such as mcp.use. It passes a
+// request without a subject; see externalSubject.
+func (a *API) requireExternalIdentityAccess(ctx context.Context, operationID string, request any) error {
+	subject, ok := a.externalSubject(ctx)
+	if !ok {
+		return nil
+	}
+	return a.requireExternalChecks(ctx, subject, nil, request, externalOperations[operationID], true)
 }
 
 // externalResource returns the resource a check of scope is asked on for a
