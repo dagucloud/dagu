@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v3/internal/executor/registry"
 
@@ -56,6 +58,18 @@ func openStepFile(ctx context.Context, path string, sandboxed bool) (*os.File, e
 	}
 	// #nosec G304 -- the runtime creates DAGU_OUTPUT_FILE, and the workflow spec names the file of an output.
 	return os.Open(path)
+}
+
+// OutputFileUnavailable handles err, the reason that the program of the step of
+// ctx has no output file where it runs, or that Dagu cannot read that file. It
+// returns err when the step declares outputs. For any other step, it logs err
+// as a warning and returns nil.
+func OutputFileUnavailable(ctx context.Context, err error) error {
+	if len(GetEnv(ctx).Step.ValueOutputs()) > 0 {
+		return err
+	}
+	logger.Warn(ctx, "The step publishes no outputs", tag.Error(err))
+	return nil
 }
 
 func parseDeclaredStepOutputs(data []byte, declarations []ir.StepOutputDeclaration) (map[string]string, error) {
