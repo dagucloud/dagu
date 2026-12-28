@@ -1086,7 +1086,7 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 		if err != nil {
 			return nil, err
 		}
-		if item.kind == SyncItemKindDAG {
+		if s.locksDAGFiles(item.kind) {
 			dagIDs = append(dagIDs, item.id)
 		}
 		if item.revision != pinned.Revision {

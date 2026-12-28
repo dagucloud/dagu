@@ -348,7 +348,8 @@ type DAGFileLocks func(ctx context.Context, paths []string, fn func() error) err
 
 // WithDAGFileLocks makes the service hold the DAG store's write locks of a
 // DAG's file while it checks the file and then writes or removes it, so that
-// no save of the DAG lands in between and is lost.
+// no save of the DAG lands in between and is lost. The same holds for the
+// base config, see WithBaseConfig.
 func WithDAGFileLocks(locks DAGFileLocks) ServiceOption {
 	return func(s *serviceImpl) {
 		s.dagFileLocks = locks
@@ -692,20 +693,25 @@ func (s *serviceImpl) firstSuspended(ctx context.Context, ids []string) (string,
 // locksDAGFiles reports whether the files of items of kind have write locks
 // that the service holds.
 func (s *serviceImpl) locksDAGFiles(kind SyncItemKind) bool {
-	return kind == SyncItemKindDAG && s.dagFileLocks != nil
+	return (kind == SyncItemKindDAG || kind == SyncItemKindBaseConfig) && s.dagFileLocks != nil
 }
 
 // withDAGLocks runs fn while holding the write locks of the files of the
 // DAGs ids, each under both of its extensions, since a DAG is saved under
-// either. Items of another kind have no such lock.
+// either. The base config, whose ID no DAG has, is locked like a DAG. Items
+// of another kind have no such lock.
 func (s *serviceImpl) withDAGLocks(ctx context.Context, kind SyncItemKind, fn func() error, ids ...string) error {
 	if !s.locksDAGFiles(kind) {
 		return fn()
 	}
 	paths := make([]string, 0, 2*len(ids))
 	for _, id := range ids {
-		for _, extension := range []string{dagYAMLExtension, dagYMLExtension} {
-			filePath, err := s.safeItemFilePath(id, SyncItemKindDAG, extension)
+		idKind, extensions := SyncItemKindDAG, []string{dagYAMLExtension, dagYMLExtension}
+		if id == baseConfigID {
+			idKind, extensions = SyncItemKindBaseConfig, []string{baseConfigFileExtension}
+		}
+		for _, extension := range extensions {
+			filePath, err := s.safeItemFilePath(id, idKind, extension)
 			if err != nil {
 				return err
 			}
@@ -1051,8 +1057,8 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 		// A DAG's file is written under its locks, and so is the file of a
 		// DAG that a remote kind change replaces.
 		lockKind := item.kind
-		if known != nil && known.Kind == SyncItemKindDAG {
-			lockKind = SyncItemKindDAG
+		if known != nil && s.locksDAGFiles(known.Kind) {
+			lockKind = known.Kind
 		}
 		// step syncs the item. Unless locked is set, it stops where it would
 		// write a local file and reports that it needs the locks.

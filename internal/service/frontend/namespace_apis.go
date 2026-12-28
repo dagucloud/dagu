@@ -509,6 +509,7 @@ func namespaceBaseConfigStore(
 		// the scheduler on other hosts as DAG edits do.
 		onChange: filedag.NewChangeMarker(stores.DAGChangeMarkerPath()).Bump,
 		missing:  missing,
+		locks:    stores.DAGRepository.WithFileLocks,
 		readOnly: syncMode.Enabled && !syncMode.PushEnabled,
 	}
 }
@@ -538,6 +539,8 @@ type namespaceBaseConfig struct {
 	file      string
 	onChange  func(context.Context)
 	missing   func(context.Context, namespace.Namespace) (bool, error)
+	// locks orders writes of the file with git sync's.
+	locks gitsync.DAGFileLocks
 	// readOnly refuses every write.
 	readOnly bool
 
@@ -590,7 +593,10 @@ func (b *namespaceBaseConfig) UpdateSpec(ctx context.Context, spec []byte) error
 	}
 	// The write makes no directory, so a DAG directory removed since the
 	// check, as by a namespace delete, stays removed and the write fails.
-	if err := fileutil.WriteFileAtomic(b.file, spec, baseConfigFileMode); err != nil {
+	err = b.locks(ctx, []string{b.file}, func() error {
+		return fileutil.WriteFileAtomic(b.file, spec, baseConfigFileMode)
+	})
+	if err != nil {
 		return fmt.Errorf("write the base config: %w", err)
 	}
 	b.onChange(ctx)
