@@ -26,7 +26,11 @@ import {
   PROVIDER_LABELS,
 } from '@/pages/connections/shared';
 import { IdentityTester } from './IdentityTester';
-import { SETUP_ERROR_TEXTS, TRUST_BOUNDARY_TEXT } from './settings';
+import {
+  type IdentityTarget,
+  SETUP_ERROR_TEXTS,
+  TRUST_BOUNDARY_TEXT,
+} from './settings';
 import {
   type IdentityQuery,
   type IdentityRequest,
@@ -60,6 +64,7 @@ export function IdentitySetup({
   identity,
   provider,
   scope,
+  settings,
   dag,
   remoteNode,
   notConnectedShown = false,
@@ -69,6 +74,8 @@ export function IdentitySetup({
   /** The identity's provider, or undefined while the page does not know it. */
   provider?: ConnectionProviderName;
   scope?: ConnectionIdentityScope;
+  /** The settings of a connection, a change of which makes another setup. */
+  settings?: IdentityTarget;
   /** The file name of the DAG whose tokens the setup is for. */
   dag?: string;
   remoteNode: string;
@@ -90,7 +97,8 @@ export function IdentitySetup({
   };
   const { setup, error, retry } = useIdentitySetup(
     ready ? request : null,
-    query
+    query,
+    settings
   );
   const canWrite = useCanWrite();
   const canRun = useCanExecute();
@@ -124,7 +132,7 @@ export function IdentitySetup({
         >
           {canTest && !notConnected(setup) && (
             <IdentityTester
-              key={JSON.stringify([request, query])}
+              key={JSON.stringify([request, query, settings])}
               request={request}
               query={query}
             />

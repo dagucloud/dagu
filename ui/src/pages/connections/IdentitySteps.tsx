@@ -47,6 +47,32 @@ export function IdentityConnectionStep({
   onDraft: (draft: IdentityDraft) => void;
 }): React.ReactElement {
   const { ts } = useI18n();
+  return (
+    <div className="space-y-3">
+      <p>{ts('No secret is stored. Set up trust on the next page.')}</p>
+      <NameField
+        name={name}
+        nameValid={nameValid}
+        taken={taken}
+        onName={onName}
+        placeholder={`${draft.provider}-main`}
+      />
+      <IdentityFields fields={fields} draft={draft} onDraft={onDraft} />
+    </div>
+  );
+}
+
+/** Asks for the settings of an identity: fields, as the server lists them. */
+export function IdentityFields({
+  fields,
+  draft,
+  onDraft,
+}: {
+  fields: IdentityField[];
+  draft: IdentityDraft;
+  onDraft: (draft: IdentityDraft) => void;
+}): React.ReactElement {
+  const { ts } = useI18n();
   const scope = draftScope(draft, fields);
   // Both parts keep the server's order.
   const ordered = [
@@ -60,14 +86,6 @@ export function IdentityConnectionStep({
 
   return (
     <div className="space-y-3">
-      <p>{ts('No secret is stored. Set up trust on the next page.')}</p>
-      <NameField
-        name={name}
-        nameValid={nameValid}
-        taken={taken}
-        onName={onName}
-        placeholder={`${draft.provider}-main`}
-      />
       {ordered.map((field) => {
         const id = `identity-${field.name}`;
         const text = settingText(field.name);

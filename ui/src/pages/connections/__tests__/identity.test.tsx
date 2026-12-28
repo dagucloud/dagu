@@ -41,6 +41,7 @@ const mocks = vi.hoisted(() => ({
   bodies: {} as Record<string, unknown[]>,
   isAdmin: false,
   canWrite: true,
+  role: 'manager',
 }));
 
 function call(method: string) {
@@ -70,6 +71,7 @@ vi.mock('@/hooks/api', async () => {
   const client = {
     GET: call('GET'),
     POST: call('POST'),
+    PATCH: call('PATCH'),
     DELETE: call('DELETE'),
   };
   return {
@@ -88,7 +90,7 @@ vi.mock('@/hooks/api', async () => {
   };
 });
 vi.mock('@/contexts/AuthContext', () => ({
-  useAuth: () => ({ user: { role: UserRole.manager } }),
+  useAuth: () => ({ user: { role: mocks.role } }),
   useIsAdmin: () => mocks.isAdmin,
   useCanWrite: () => mocks.canWrite,
   useCanExecute: () => true,
@@ -228,6 +230,7 @@ beforeEach(() => {
   mocks.bodies = {};
   mocks.isAdmin = false;
   mocks.canWrite = true;
+  mocks.role = UserRole.manager;
 });
 
 describe('identity connection wizard', () => {
@@ -313,6 +316,106 @@ describe('identity connection wizard', () => {
       )
     ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(dialog.getByText(/^Each DAG needs its own setup/)).toBeVisible();
+  });
+});
+
+describe('identity connection edit', () => {
+  const OTHER_ROLE = 'arn:aws:iam::111122223333:role/dagu-load';
+  const TRUST_NOTICE = 'Set up trust for the new settings.';
+  let stored: Connection;
+
+  beforeEach(() => {
+    stored = identityConnection({
+      identity: {
+        roleArn: ROLE,
+        region: 'us-east-1',
+        scope: ConnectionIdentityScope.namespace,
+      },
+    });
+    mocks.routes['GET /connections/{name}'] = () => stored;
+    mocks.routes['PATCH /connections/{name}'] = ({ body }) => {
+      stored = { ...stored, ...(body as Partial<Connection>) };
+      return stored;
+    };
+    mocks.routes['POST /identity/setup'] = ({ body }) => ({
+      ...awsSetup(body as SetupRequest),
+      cli: `script for ${stored.identity?.roleArn}`,
+    });
+  });
+
+  it('changes a role, keeps the rest, and shows the new setup', async () => {
+    const user = userEvent.setup();
+    mocks.routes['POST /identity/test'] = () => FORBIDDEN;
+    renderAt('/connections/warehouse');
+    expect(await screen.findByText(`script for ${ROLE}`)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Test' }));
+    expect(await screen.findByText('Insufficient permissions')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    const role = await screen.findByLabelText('Role ARN');
+    expect(role).toHaveValue(ROLE);
+    expect(screen.queryByLabelText('Name')).toBeNull();
+    await user.clear(role);
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await fill(user, role, OTHER_ROLE);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText(TRUST_NOTICE)).toBeVisible();
+    expect(mocks.bodies['PATCH /connections/{name}']).toEqual([
+      {
+        identity: {
+          roleArn: OTHER_ROLE,
+          region: 'us-east-1',
+          scope: 'namespace',
+        },
+      },
+    ]);
+    expect(await screen.findByText(`script for ${OTHER_ROLE}`)).toBeVisible();
+    // The script and the test of the old role are gone.
+    expect(screen.queryByText(`script for ${ROLE}`)).toBeNull();
+    expect(screen.queryByText('Insufficient permissions')).toBeNull();
+  });
+
+  // The region is in no token and in no setup.
+  it('removes a setting that the person empties', async () => {
+    const user = userEvent.setup();
+    renderAt('/connections/warehouse');
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.clear(await screen.findByLabelText('Region (optional)'));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByRole('button', { name: 'Edit' })).toBeVisible();
+    expect(mocks.bodies['PATCH /connections/{name}']).toEqual([
+      { identity: { roleArn: ROLE, scope: 'namespace' } },
+    ]);
+    expect(screen.queryByText('us-east-1')).toBeNull();
+    expect(screen.queryByText(TRUST_NOTICE)).toBeNull();
+  });
+
+  it('keeps what the person typed when the server refuses it', async () => {
+    const user = userEvent.setup();
+    mocks.routes['PATCH /connections/{name}'] = () => FORBIDDEN;
+    renderAt('/connections/warehouse');
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await fill(user, await screen.findByLabelText('Audience (optional)'), 'x');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Insufficient permissions')).toBeVisible();
+    expect(screen.getByLabelText('Audience (optional)')).toHaveValue('x');
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByText('us-east-1')).toBeVisible();
+    expect(screen.queryByText(TRUST_NOTICE)).toBeNull();
+  });
+
+  it.each([
+    ['a developer', UserRole.developer, true],
+    ['a manager who cannot change DAGs', UserRole.manager, false],
+  ])('offers no edit to %s', async (_, role, canWrite) => {
+    mocks.role = role;
+    mocks.canWrite = canWrite;
+    renderAt('/connections/warehouse');
+    expect(await screen.findByText('us-east-1')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
   });
 });
 
