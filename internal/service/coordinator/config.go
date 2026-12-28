@@ -19,14 +19,14 @@ type Config struct {
 	WorkspaceBundleDir string
 
 	// TLS configuration
-	Insecure      bool   // h2c, unless InsecureUnset and a TLS source select built-in TLS
+	Insecure      bool   // h2c, unless InsecureUnset and a TLS source or the TLS files select TLS
 	CertFile      string // Client certificate
 	KeyFile       string // Client key
 	CAFile        string // CA certificate
 	SkipTLSVerify bool   // Skip server certificate verification
 
 	// InsecureUnset reports that Insecure came from no setting, so a TLS
-	// source still selects built-in TLS.
+	// source still selects built-in TLS, and TLS files select TLS.
 	InsecureUnset bool
 	// BuiltinCAFile is the CA certificate, peer.ca_cert_file, that every
 	// coordinator certificate on built-in TLS chains to.

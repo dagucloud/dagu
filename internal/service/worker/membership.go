@@ -472,6 +472,12 @@ func (m *Membership) StartTransport() (string, error) {
 	return m.config.StartTransport()
 }
 
+// UsesTLSFiles reports whether the peer TLS files select TLS for the worker
+// although peer.insecure is unset.
+func (m *Membership) UsesTLSFiles() bool {
+	return m.config.UsesTLSFiles()
+}
+
 // Connect returns the worker's client of its coordinators. A worker with
 // worker.invite that holds no worker certificate enrolls for one first: it
 // tries each coordinator in worker.coordinators, and retries while none is

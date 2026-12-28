@@ -854,7 +854,7 @@ For self-hosted production deployments, treat network exposure and execution bou
 - Keep `metrics: private` unless the metrics endpoint is reachable only on a trusted private network.
 - Bind Dagu to loopback or a private interface when possible. If you must use `0.0.0.0`, place it behind a trusted reverse proxy, TLS, and network-level access controls.
 - Leave `terminal.enabled: false` unless the instance is admin-only and tightly scoped.
-- In distributed deployments, set `peer.insecure=false` and configure peer TLS when coordinator and workers communicate across host or network boundaries.
+- In distributed deployments, add workers on other hosts with an invite, or configure peer TLS, so that they do not call the coordinator over plaintext.
 - Treat Docker socket mounts, root containers, and host-level executors as privileged access to the underlying machine.
 
 See [Server Configuration](https://docs.dagu.sh/server-admin/configuration), [Docker deployment](https://docs.dagu.sh/server-admin/deployment/docker), and [Distributed execution](https://docs.dagu.sh/server-admin/distributed/) for operator-focused guidance.
@@ -1214,7 +1214,7 @@ Each file holds one complete key, such as the output of `echo "dagu_$(openssl ra
 | `DAGU_PEER_CERT_FILE` | - | Peer TLS certificate |
 | `DAGU_PEER_KEY_FILE` | - | Peer TLS private key |
 | `DAGU_PEER_CLIENT_CA_FILE` | - | CA for client verification |
-| `DAGU_PEER_INSECURE` | Unset | Calls to a coordinator: `true` h2c; `false` TLS only; unset built-in TLS when its CA is known, else h2c |
+| `DAGU_PEER_INSECURE` | Unset | Calls to a coordinator: `true` h2c; `false` TLS only; unset TLS when peer TLS files are set or the coordinator's CA is known, else h2c |
 | `DAGU_PEER_SKIP_TLS_VERIFY` | - | Skip TLS certificate verification |
 
 ### Git Sync

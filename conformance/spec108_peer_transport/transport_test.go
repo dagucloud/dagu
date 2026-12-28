@@ -17,7 +17,7 @@ import (
 const (
 	h2cNoSource   = "Peer transport: h2c (from no TLS source)"
 	h2cInsecure   = "Peer transport: h2c (from peer.insecure: true)"
-	ignoredFileCA = "Peer TLS setting ignored: peer.client_ca_file (/etc/dagu/ca.crt) has no effect while peer.insecure is not false; set peer.insecure: false to use it"
+	ignoredFileCA = "Peer TLS setting ignored: peer.client_ca_file (/etc/dagu/ca.crt) has no effect while peer.insecure is true; remove peer.insecure: true to use it"
 )
 
 // A worker logs the transport it uses, and what selected it, at start
@@ -50,16 +50,26 @@ func TestWorkerCACertFileFlag(t *testing.T) {
 	waitForOutput(t, worker, "Peer transport: built-in TLS (from peer.ca_cert_file)")
 }
 
-// A TLS file without peer.insecure: false selects no TLS, as before Spec 108,
-// and the worker says how to use it (Spec 108 §Ignored File).
-func TestWorkerIgnoredFile(t *testing.T) {
+// A TLS file selects TLS without peer.insecure: false (Spec 108 §TLS or
+// plaintext).
+func TestWorkerTLSFile(t *testing.T) {
 	t.Parallel()
 	dagu := harness.NewRunner(t)
 	worker := startWorker(t, dagu, "--config", dagu.ProjectPath("client-ca.yaml"))
-	output := waitForOutput(t, worker, h2cNoSource)
+	output := waitForOutput(t, worker, "Peer transport: TLS (from peer TLS files)")
+	assert.NotContains(t, output, "Peer TLS setting ignored:")
+}
+
+// peer.insecure: true leaves a TLS file unused, and the worker says so
+// (Spec 108 §Log lines).
+func TestWorkerIgnoredFile(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	worker := startWorker(t, dagu, "--config", dagu.ProjectPath("client-ca.yaml"), "--peer.insecure")
+	output := waitForOutput(t, worker, h2cInsecure)
 	warning := strings.Index(output, ignoredFileCA)
 	assert.GreaterOrEqual(t, warning, 0, output)
-	assert.Less(t, warning, strings.Index(output, h2cNoSource), "the warning comes before the start line")
+	assert.Less(t, warning, strings.Index(output, h2cInsecure), "the warning comes before the start line")
 }
 
 // peer.insecure: false without a TLS setting still fails at start (Spec 108

@@ -110,6 +110,7 @@ func TestCheckTransport(t *testing.T) {
 		// published CA certificate and a registry that reports built-in TLS.
 		config        func(config *Config)
 		window        bool
+		unlisted      bool
 		wantTransport string
 		wantTLS       bool
 		wantFallback  string
@@ -124,11 +125,11 @@ func TestCheckTransport(t *testing.T) {
 		{name: "NoTLSSource", serve: builtin,
 			config:        func(config *Config) { config.PublishedCAFile = "" },
 			wantTransport: "h2c (from no TLS source)", wantReason: h2cReasonNoTLS},
-		{name: "OpenWindow", serve: builtin, window: true,
-			wantTransport: "h2c (from tls failed on the network path)", wantReason: h2cReasonNetworkPath},
-		{name: "FallbackOnNetworkPath", serve: plaintext,
+		{name: "OpenWindow", serve: builtin, window: true, unlisted: true,
+			wantTransport: "h2c (from no TLS source)", wantReason: h2cReasonNoTLS},
+		{name: "UnlistedPlaintext", serve: plaintext, unlisted: true,
 			wantTransport: "built-in TLS (from the coordinator's data directory)", wantTLS: true,
-			wantFallback: sourceNetworkPath, wantReason: h2cReasonNetworkPath},
+			wantFallback: sourceNoTLS, wantReason: h2cReasonNoTLS},
 		{name: "RequireTLS", serve: strict,
 			config:        func(config *Config) { *config = *DefaultConfig() },
 			wantTransport: "h2c (from peer.insecure: true)",
@@ -145,7 +146,11 @@ func TestCheckTransport(t *testing.T) {
 			member := checkCoordinatorMember(t, coord.addr)
 			config := unset(*DefaultConfig())
 			config.PublishedCAFile = publishedCA(t, ca)
-			config.LocalRegistry = &mutableRegistry{members: []serviceregistry.HostInfo{member}}
+			listed := member
+			if tc.unlisted {
+				listed = otherCoordinator
+			}
+			config.LocalRegistry = &mutableRegistry{members: []serviceregistry.HostInfo{listed}}
 			if tc.config != nil {
 				tc.config(&config)
 			}
@@ -153,7 +158,7 @@ func TestCheckTransport(t *testing.T) {
 			if tc.window {
 				now := time.Now()
 				sharedH2CWindows(config.FallbackFile).open(coord.addr,
-					h2cWindow{Until: now.Add(h2cWindowLength), Source: sourceNetworkPath, Error: "EOF"}, now)
+					h2cWindow{Until: now.Add(h2cWindowLength), Source: sourceNoTLS, Error: "EOF"}, now)
 			}
 			before, _ := os.ReadFile(config.FallbackFile)
 
