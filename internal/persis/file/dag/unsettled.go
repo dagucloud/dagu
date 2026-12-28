@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/dagucloud/dagu/v3/internal/auth"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
@@ -186,11 +187,14 @@ func (o *Owners) migratedLabelError(target, name string) error {
 // caller may not read. It looks up the record of each labelled file by its
 // path alone, and finds the file's owner only for a recorded file or one
 // whose label names a namespace made from a v2 workspace. It
-// decides once per listing whether the caller is fallback-only.
+// decides once per listing whether the caller is fallback-only, and reads
+// the namespace registry at most once per listing.
 type unsettledFilter struct {
 	store *Store
 	// fallback holds the answer of Owners.fallbackOnly, once asked.
 	fallback *bool
+	// namespaces holds the registry as the listing read it, once read.
+	namespaces *registrySnapshot
 }
 
 // check returns whether the listing for ctx leaves out dag, and the issue
@@ -225,7 +229,7 @@ func (f *unsettledFilter) check(ctx context.Context, dag *ir.DAG) (bool, string,
 			return false, "", err
 		}
 	}
-	owner, _, err := scope.owners.of(ctx, real, &firstLabel{value: value, state: state})
+	owner, _, err := scope.owners.of(ctx, real, &firstLabel{value: value, state: state}, f.registry())
 	if err != nil {
 		return false, "", err
 	}
@@ -250,4 +254,45 @@ func (f *unsettledFilter) check(ctx context.Context, dag *ir.DAG) (bool, string,
 	default:
 		return access == unsettledHidden, "", nil
 	}
+}
+
+// registry returns the namespace registry that the owner lookups of the
+// listing read, or nil when the store's owners have none.
+func (f *unsettledFilter) registry() namespace.Registry {
+	registry := f.store.namespace.owners.registry
+	if registry == nil {
+		return nil
+	}
+	if f.namespaces == nil {
+		f.namespaces = &registrySnapshot{Registry: registry}
+	}
+	return f.namespaces
+}
+
+// registrySnapshot answers Get from one read of the registry, made on the
+// first call.
+type registrySnapshot struct {
+	namespace.Registry
+	namespaces []namespace.Namespace
+	err        error
+	read       bool
+}
+
+// Get returns the namespace whose name matches name without regard to case,
+// as the read found it, or an error wrapping namespace.ErrNotFound when none
+// does.
+func (s *registrySnapshot) Get(ctx context.Context, name string) (namespace.Namespace, error) {
+	if !s.read {
+		s.namespaces, s.err = s.List(ctx)
+		s.read = true
+	}
+	if s.err != nil {
+		return namespace.Namespace{}, s.err
+	}
+	for _, p := range s.namespaces {
+		if strings.EqualFold(p.Name, name) {
+			return p, nil
+		}
+	}
+	return namespace.Namespace{}, fmt.Errorf("%w: %q", namespace.ErrNotFound, name)
 }

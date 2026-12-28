@@ -5,6 +5,8 @@ package telemetry
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"runtime"
 	"sort"
 	"sync"
@@ -45,13 +47,14 @@ var _ prometheus.Collector = (*Collector)(nil)
 type Collector struct {
 	startTime            time.Time
 	version              string
-	dagRepository        dagLister
-	dagRunRepository     *persis.DAGRunRepository
-	queueStore           queue.QueueStore
+	namespaces           func() []Namespace
+	sharedQueues         queueLister
 	serviceRegistry      serviceregistry.ServiceRegistry
 	workerHeartbeatStore dispatch.WorkerHeartbeatStore
 	caches               []fileutil.CacheMetrics
 	now                  func() time.Time
+	// timeout bounds the reads of one scrape.
+	timeout time.Duration
 
 	// Metric descriptors (aggregate - backward compatible)
 	infoDesc               *prometheus.Desc
@@ -85,26 +88,47 @@ type Collector struct {
 	mu sync.RWMutex
 }
 
+// Namespace holds the stores of one namespace that a scrape reads.
+type Namespace struct {
+	// Name is the value of the namespace label of the namespace's series.
+	Name string
+	// ID is the namespace's ID as queue.NamespaceItem reports it.
+	ID   string
+	DAGs dagLister
+	// Runs lists the runs of the namespace's DAGs and of the library DAGs
+	// that run in it.
+	Runs []*persis.DAGRunRepository
+	// Queues holds the namespace's own queues, without the queues that every
+	// namespace shares.
+	Queues queueLister
+}
+
 type dagLister interface {
 	List(context.Context, persis.DAGListOptions) (pagination.PaginatedResult[persis.DAGListItem], []string, error)
 }
 
-// NewCollector creates a new metrics collector
+type queueLister interface {
+	All(context.Context) ([]queue.QueuedItemData, error)
+}
+
+// NewCollector creates a new metrics collector. Each scrape reports the
+// namespaces that namespaces returns, which must read no file, and their runs
+// that wait in sharedQueues, the queues that every namespace shares.
+// sharedQueues may be nil.
 func NewCollector(
 	version string,
-	dagRepository dagLister,
-	dagRunRepository *persis.DAGRunRepository,
-	queueStore queue.QueueStore,
+	namespaces func() []Namespace,
+	sharedQueues queueLister,
 	serviceRegistry serviceregistry.ServiceRegistry,
 ) *Collector {
 	return &Collector{
-		startTime:        time.Now(),
-		version:          version,
-		dagRepository:    dagRepository,
-		dagRunRepository: dagRunRepository,
-		queueStore:       queueStore,
-		serviceRegistry:  serviceRegistry,
-		now:              func() time.Time { return time.Now().UTC() },
+		startTime:       time.Now(),
+		version:         version,
+		namespaces:      namespaces,
+		sharedQueues:    sharedQueues,
+		serviceRegistry: serviceRegistry,
+		now:             func() time.Time { return time.Now().UTC() },
+		timeout:         5 * time.Second,
 
 		// Initialize metric descriptors
 		infoDesc: prometheus.NewDesc(
@@ -171,32 +195,32 @@ func NewCollector(
 		// Per-DAG metric descriptors
 		dagRunsCurrentlyByDAGDesc: prometheus.NewDesc(
 			"dagu_dag_runs_currently_running_by_dag",
-			"Number of currently running DAG runs per DAG",
-			[]string{"dag"},
+			"Number of currently running DAG runs per namespace and DAG",
+			[]string{"namespace", "dag"},
 			nil,
 		),
 		dagRunsQueuedByDAGDesc: prometheus.NewDesc(
 			"dagu_dag_runs_queued_by_dag",
-			"Number of queued DAG runs per DAG",
-			[]string{"dag"},
+			"Number of queued DAG runs per namespace and DAG",
+			[]string{"namespace", "dag"},
 			nil,
 		),
 		dagRunsTotalByDAGDesc: prometheus.NewDesc(
 			"dagu_dag_runs_total_by_dag",
-			"Total number of DAG runs by DAG and status (today)",
-			[]string{"dag", "status"},
+			"Total number of DAG runs by namespace, DAG, and status (today)",
+			[]string{"namespace", "dag", "status"},
 			nil,
 		),
 		dagRunDurationDesc: prometheus.NewDesc(
 			"dagu_dag_run_duration_seconds",
 			"Duration of completed DAG runs in seconds",
-			[]string{"dag"},
+			[]string{"namespace", "dag"},
 			nil,
 		),
 		queueWaitTimeDesc: prometheus.NewDesc(
 			"dagu_queue_wait_seconds",
 			"Time spent waiting in queue before execution starts",
-			[]string{"dag"},
+			[]string{"namespace", "dag"},
 			nil,
 		),
 
@@ -295,7 +319,7 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 
 	// Create a context with timeout for metrics collection
 	// This prevents metrics collection from hanging indefinitely
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
 	defer cancel()
 
 	// System info
@@ -313,12 +337,6 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 		prometheus.GaugeValue,
 		time.Since(c.startTime).Seconds(),
 	)
-
-	// Collect DAG run metrics
-	c.collectDAGRunMetrics(ctx, ch)
-
-	// Collect DAG metrics
-	c.collectDAGMetrics(ctx, ch)
 
 	// Scheduler status
 	schedulerRunning := float64(0)
@@ -348,6 +366,10 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 
 	c.collectWorkerMetrics(ctx, ch)
 
+	// The namespaces are read last, so that slow storage cannot use up the
+	// deadline and make a running scheduler read as down.
+	c.collectNamespaceMetrics(ctx, ch)
+
 	// Collect cache metrics
 	c.collectCacheMetrics(ch)
 }
@@ -363,17 +385,128 @@ func (c *Collector) collectCacheMetrics(ch chan<- prometheus.Metric) {
 	}
 }
 
-func (c *Collector) collectDAGRunMetrics(ctx context.Context, ch chan<- prometheus.Metric) {
-	// Get all DAG run statuses
-	// NOTE: ListStatuses by default returns only today's data (from midnight)
-	statuses, err := c.dagRunRepository.ListStatuses(ctx, persis.DAGRunListOptions{})
-	if err != nil {
-		return
-	}
+// namespaceTotals sums the metrics of the namespaces that a scrape read.
+type namespaceTotals struct {
+	statusCounts map[string]float64
+	running      float64
+	dags         float64
+	queued       float64
+	// runsPartial, dagsPartial, and queuedPartial report that some
+	// namespace's part of the total of runs, of DAGs, or of queued runs is
+	// missing.
+	runsPartial   bool
+	dagsPartial   bool
+	queuedPartial bool
+}
 
-	// Aggregate metrics (backward compatible)
-	statusCounts := make(map[string]float64)
-	var currentlyRunning float64
+// collectNamespaceMetrics reports the DAGs, runs, and queued runs of each
+// namespace, one after another, and their totals over every namespace. No
+// store call starts once the scrape's deadline has passed. What the stores
+// of a namespace fail to give, or leave unread, is left out with every total
+// it is part of, and is logged with the namespace that took longest. The
+// other namespaces still count.
+func (c *Collector) collectNamespaceMetrics(ctx context.Context, ch chan<- prometheus.Metric) {
+	shared, sharedRead := c.sharedQueueItems(ctx)
+	totals := namespaceTotals{statusCounts: make(map[string]float64), queuedPartial: !sharedRead}
+	var (
+		leftOut  []string
+		firstErr error
+		slowest  string
+		longest  time.Duration
+	)
+	for _, ns := range c.namespaces() {
+		started := time.Now()
+		err := c.collectNamespace(ctx, ch, ns, shared[ns.ID], sharedRead, &totals)
+		if took := time.Since(started); took > longest {
+			slowest, longest = ns.Name, took
+		}
+		if err != nil {
+			leftOut = append(leftOut, ns.Name)
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	if len(leftOut) > 0 {
+		logger.Warn(ctx, "Failed to read some namespaces for metrics; the metrics and totals that need them are left out",
+			slog.Any("namespaces", leftOut),
+			slog.String("slowest_namespace", slowest),
+			slog.Duration("slowest_duration", longest),
+			tag.Error(firstErr))
+	}
+	c.emitNamespaceTotals(ch, totals)
+}
+
+// sharedQueueItems returns the items of the queues that every namespace
+// shares, by the ID of the namespace that each item records, and whether
+// they were read.
+func (c *Collector) sharedQueueItems(ctx context.Context) (map[string][]queue.QueuedItemData, bool) {
+	if c.sharedQueues == nil {
+		return nil, true
+	}
+	var items []queue.QueuedItemData
+	err := ctx.Err()
+	if err == nil {
+		items, err = c.sharedQueues.All(ctx)
+	}
+	if err != nil {
+		logger.Warn(ctx, "Failed to list the queues that every namespace shares for metrics", tag.Error(err))
+		return nil, false
+	}
+	byNamespace := make(map[string][]queue.QueuedItemData)
+	for _, item := range items {
+		var id string
+		if owned, ok := item.(queue.NamespaceItem); ok {
+			id = owned.NamespaceID()
+		}
+		byNamespace[id] = append(byNamespace[id], item)
+	}
+	return byNamespace, true
+}
+
+// collectNamespace reports the DAGs, runs, and queued runs of ns, given its
+// items in the queues that every namespace shares when sharedRead, and adds
+// them to totals. A store that fails leaves out the metrics it gives and
+// marks their total partial, and its error is returned. Without the shared
+// queues, the queued runs of ns are partial and are not read.
+func (c *Collector) collectNamespace(
+	ctx context.Context,
+	ch chan<- prometheus.Metric,
+	ns Namespace,
+	shared []queue.QueuedItemData,
+	sharedRead bool,
+	totals *namespaceTotals,
+) error {
+	runsErr := c.collectDAGRunMetrics(ctx, ch, ns, totals)
+	dagsErr := c.collectDAGMetrics(ctx, ns, totals)
+	var queuesErr error
+	if sharedRead {
+		queuesErr = c.collectQueueMetrics(ctx, ch, ns, shared, totals)
+	}
+	totals.runsPartial = totals.runsPartial || runsErr != nil
+	totals.dagsPartial = totals.dagsPartial || dagsErr != nil
+	totals.queuedPartial = totals.queuedPartial || queuesErr != nil
+	return errors.Join(runsErr, dagsErr, queuesErr)
+}
+
+// collectDAGRunMetrics reports the runs of ns per DAG. A library DAG and a
+// DAG of the namespace that share a name share its series. When a run store
+// fails, ns reports no run, since its counters would drop.
+func (c *Collector) collectDAGRunMetrics(ctx context.Context, ch chan<- prometheus.Metric, ns Namespace, totals *namespaceTotals) error {
+	// Get all DAG run statuses
+	// NOTE: ListStatuses by default returns only today's data (from midnight),
+	// at most 1000 runs of each repository
+	var statuses []*ir.DAGRunStatus
+	for _, runs := range ns.Runs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		listed, err := runs.ListStatuses(ctx, persis.DAGRunListOptions{})
+		if err != nil {
+			return err
+		}
+		statuses = append(statuses, listed...)
+	}
 
 	// Per-DAG aggregations
 	type dagMetrics struct {
@@ -394,11 +527,11 @@ func (c *Collector) collectDAGRunMetrics(ctx context.Context, ch chan<- promethe
 		dm := perDAG[dagName]
 
 		statusLabel := st.Status.String()
-		statusCounts[statusLabel]++
+		totals.statusCounts[statusLabel]++
 		dm.statusCounts[statusLabel]++
 
 		if st.Status == ir.Running {
-			currentlyRunning++
+			totals.running++
 			dm.running++
 		}
 
@@ -417,22 +550,6 @@ func (c *Collector) collectDAGRunMetrics(ctx context.Context, ch chan<- promethe
 		}
 	}
 
-	// Emit aggregate metrics (backward compatible)
-	ch <- prometheus.MustNewConstMetric(
-		c.dagRunsCurrentlyDesc,
-		prometheus.GaugeValue,
-		currentlyRunning,
-	)
-
-	for status, count := range statusCounts {
-		ch <- prometheus.MustNewConstMetric(
-			c.dagRunsTotalDesc,
-			prometheus.CounterValue,
-			count,
-			status,
-		)
-	}
-
 	// Emit per-DAG metrics
 	for dagName, dm := range perDAG {
 		// Currently running per DAG
@@ -440,6 +557,7 @@ func (c *Collector) collectDAGRunMetrics(ctx context.Context, ch chan<- promethe
 			c.dagRunsCurrentlyByDAGDesc,
 			prometheus.GaugeValue,
 			dm.running,
+			ns.Name,
 			dagName,
 		)
 
@@ -449,64 +567,52 @@ func (c *Collector) collectDAGRunMetrics(ctx context.Context, ch chan<- promethe
 				c.dagRunsTotalByDAGDesc,
 				prometheus.CounterValue,
 				count,
+				ns.Name,
 				dagName,
 				status,
 			)
 		}
 
 		// Duration histogram per DAG
-		emitHistogram(ch, c.dagRunDurationDesc, dm.durations, dagRunDurationBuckets, dagName)
+		emitHistogram(ch, c.dagRunDurationDesc, dm.durations, dagRunDurationBuckets, ns.Name, dagName)
 
 		// Queue wait time histogram per DAG
-		emitHistogram(ch, c.queueWaitTimeDesc, dm.queueWaits, queueWaitBuckets, dagName)
+		emitHistogram(ch, c.queueWaitTimeDesc, dm.queueWaits, queueWaitBuckets, ns.Name, dagName)
 	}
-
-	// Collect queue metrics
-	c.collectQueueMetrics(ctx, ch)
+	return nil
 }
 
-func (c *Collector) collectDAGMetrics(ctx context.Context, ch chan<- prometheus.Metric) {
+func (c *Collector) collectDAGMetrics(ctx context.Context, ns Namespace, totals *namespaceTotals) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	// Get all DAGs using List with empty options to get all
-	result, _, err := c.dagRepository.List(ctx, persis.DAGListOptions{})
+	result, _, err := ns.DAGs.List(ctx, persis.DAGListOptions{})
 	if err != nil {
-		return
+		return err
 	}
-
-	totalDAGs := float64(result.TotalCount)
-
-	ch <- prometheus.MustNewConstMetric(
-		c.dagsTotalDesc,
-		prometheus.GaugeValue,
-		totalDAGs,
-	)
+	totals.dags += float64(result.TotalCount)
+	return nil
 }
 
-func (c *Collector) collectQueueMetrics(ctx context.Context, ch chan<- prometheus.Metric) {
-	if c.queueStore == nil {
-		ch <- prometheus.MustNewConstMetric(
-			c.dagRunsQueuedDesc,
-			prometheus.GaugeValue,
-			0,
-		)
-		return
+// collectQueueMetrics reports per DAG the runs of ns that wait in its own
+// queues and, given as shared, in the queues that every namespace shares.
+func (c *Collector) collectQueueMetrics(
+	ctx context.Context,
+	ch chan<- prometheus.Metric,
+	ns Namespace,
+	shared []queue.QueuedItemData,
+	totals *namespaceTotals,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-
-	items, err := c.queueStore.All(ctx)
+	items, err := ns.Queues.All(ctx)
 	if err != nil {
-		ch <- prometheus.MustNewConstMetric(
-			c.dagRunsQueuedDesc,
-			prometheus.GaugeValue,
-			0,
-		)
-		return
+		return err
 	}
-
-	// Emit aggregate queue count (backward compatible)
-	ch <- prometheus.MustNewConstMetric(
-		c.dagRunsQueuedDesc,
-		prometheus.GaugeValue,
-		float64(len(items)),
-	)
+	items = append(items, shared...)
+	totals.queued += float64(len(items))
 
 	// Aggregate per-DAG queue counts
 	perDAGQueue := make(map[string]float64)
@@ -527,7 +633,44 @@ func (c *Collector) collectQueueMetrics(ctx context.Context, ch chan<- prometheu
 			c.dagRunsQueuedByDAGDesc,
 			prometheus.GaugeValue,
 			count,
+			ns.Name,
 			dagName,
+		)
+	}
+	return nil
+}
+
+// emitNamespaceTotals reports each total that every namespace gave its part
+// of. A partial total is left out, since it reads as a drop, and a drop of a
+// counter as a reset.
+func (c *Collector) emitNamespaceTotals(ch chan<- prometheus.Metric, totals namespaceTotals) {
+	if !totals.runsPartial {
+		ch <- prometheus.MustNewConstMetric(
+			c.dagRunsCurrentlyDesc,
+			prometheus.GaugeValue,
+			totals.running,
+		)
+		for status, count := range totals.statusCounts {
+			ch <- prometheus.MustNewConstMetric(
+				c.dagRunsTotalDesc,
+				prometheus.CounterValue,
+				count,
+				status,
+			)
+		}
+	}
+	if !totals.dagsPartial {
+		ch <- prometheus.MustNewConstMetric(
+			c.dagsTotalDesc,
+			prometheus.GaugeValue,
+			totals.dags,
+		)
+	}
+	if !totals.queuedPartial {
+		ch <- prometheus.MustNewConstMetric(
+			c.dagRunsQueuedDesc,
+			prometheus.GaugeValue,
+			totals.queued,
 		)
 	}
 }

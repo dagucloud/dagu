@@ -863,12 +863,12 @@ See [Server Configuration](https://docs.dagu.sh/server-admin/configuration), [Do
 
 ### Prometheus Metrics
 
-Dagu exposes Prometheus-compatible metrics:
+Dagu exposes Prometheus-compatible metrics. The metrics per DAG have `namespace` and `dag` labels, and the totals count every namespace:
 
 - `dagu_info`: Build information (version, Go version)
 - `dagu_uptime_seconds`: Server uptime
 - `dagu_dag_runs_total`: Total DAG runs by status
-- `dagu_dag_runs_total_by_dag`: Per-DAG run counts
+- `dagu_dag_runs_total_by_dag`: Run counts per namespace and DAG
 - `dagu_dag_run_duration_seconds`: Histogram of run durations
 - `dagu_dag_runs_currently_running`: Active DAG runs
 - `dagu_dag_runs_queued_total`: Queued runs
