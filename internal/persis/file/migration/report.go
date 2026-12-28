@@ -327,21 +327,13 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 			inPlace = append(inPlace, fmt.Sprintf("%s (namespace %s)", file, p.Name))
 		}
 	}
-	namespaceDir := filepath.Join(cfg.Paths.NamespacesDir, "<namespace>") + string(filepath.Separator)
-	add(attentionInPlace, "Files that run in place",
-		"Each file keeps running where it is, as its namespace's DAG, with the base config listed with the namespace. "+
-			"To move one, move it to "+namespaceDir+" by hand or in git; a DAG that sets no working_dir then runs in "+
-			"its new directory.",
-		inPlace)
+	namespaceDir := namespaceDirPattern(cfg)
+	add(attentionInPlace, "Files that run in place", inPlaceAction(cfg), inPlace)
 	baseConfigs, err := copiedBaseConfigs(cfg, report.Namespaces)
 	if err != nil {
 		return nil, err
 	}
-	add(attentionCopiedBaseConfig, "Base configs copied into namespaces",
-		"Each namespace made from a workspace now has a base.yaml of its own, with the settings and credentials that "+
-			"the workspace's DAGs got from the base configs of v2. A change to those files no longer reaches the "+
-			"namespace. Change its base.yaml instead, in the file or on the Base Config page.",
-		baseConfigs)
+	add(attentionCopiedBaseConfig, copiedBaseConfigTitle, copiedBaseConfigAction, baseConfigs)
 	copied, err := copiedSettings(ctx, cfg, report.Namespaces)
 	if err != nil {
 		return nil, err
@@ -559,7 +551,11 @@ func namespaceBaseConfig(cfg *config.Config, name, ws string) ([]string, bool, e
 		return []string{own}, false, err
 	}
 	files := []string{}
-	for _, file := range v2BaseConfigFiles(cfg, ws) {
+	global, workspaceOwn := v2BaseConfigFiles(cfg, ws)
+	for _, file := range []string{global, workspaceOwn} {
+		if file == "" {
+			continue
+		}
 		found, err := exists(file)
 		if err != nil {
 			return nil, false, err
@@ -569,6 +565,76 @@ func namespaceBaseConfig(cfg *config.Config, name, ws string) ([]string, bool, e
 		}
 	}
 	return files, len(files) > 0, nil
+}
+
+const (
+	copiedBaseConfigTitle  = "Base configs copied into namespaces"
+	copiedBaseConfigAction = "Each namespace made from a workspace now has a base.yaml of its own, with the settings and " +
+		"credentials that the workspace's DAGs got from the base configs of v2. A change to those files no longer " +
+		"reaches the namespace. Change its base.yaml instead, in the file or on the Base Config page."
+)
+
+// namespaceDirPattern is the DAG directory of any namespace but the default
+// one, as a report names it.
+func namespaceDirPattern(cfg *config.Config) string {
+	return filepath.Join(cfg.Paths.NamespacesDir, "<namespace>") + string(filepath.Separator)
+}
+
+func inPlaceAction(cfg *config.Config) string {
+	return "Each file keeps running where it is, as its namespace's DAG, with the base config listed with the namespace. " +
+		"To move one, move it to " + namespaceDirPattern(cfg) +
+		" by hand or in git; a DAG that sets no working_dir then runs in its new directory."
+}
+
+// reportBaseConfigs adds the base.yaml of each namespace in sources, which
+// maps it to the files its base.yaml is made from, to the recorded report. A
+// release that let these namespaces read v2's files recorded a report that
+// says so. A report that cannot be read or written is logged and left as it
+// is, since it does not hold up the migration.
+func reportBaseConfigs(ctx context.Context, cfg *config.Config, sources map[string][]string, held func() error) error {
+	report, found, err := ReadReport(cfg)
+	if err != nil {
+		logger.Warn(ctx, "Failed to read the report of the migration to namespaces", tag.Error(err))
+		return nil
+	}
+	if !found || len(sources) == 0 {
+		return nil
+	}
+	for i := range report.Namespaces {
+		p := &report.Namespaces[i]
+		if files, ok := sources[p.Name]; ok {
+			p.BaseConfig, p.BaseConfigCopied = files, true
+		}
+	}
+	items, err := copiedBaseConfigs(cfg, report.Namespaces)
+	if err != nil {
+		return err
+	}
+	// The groups that a report lists before this one.
+	earlier := []string{attentionPathOverlap, attentionCancelledRun, attentionRenamed, attentionInPlace}
+	groups := slices.DeleteFunc(report.Attention, func(g AttentionGroup) bool { return g.Kind == attentionCopiedBaseConfig })
+	at := 0
+	for i := range groups {
+		if groups[i].Kind == attentionInPlace {
+			groups[i].Action = inPlaceAction(cfg)
+		}
+		if slices.Contains(earlier, groups[i].Kind) {
+			at = i + 1
+		}
+	}
+	if len(items) > 0 {
+		groups = slices.Insert(groups, at, AttentionGroup{
+			Kind: attentionCopiedBaseConfig, Title: copiedBaseConfigTitle, Action: copiedBaseConfigAction, Items: items,
+		})
+	}
+	report.Attention = groups
+	if err := held(); err != nil {
+		return err
+	}
+	if err := (journal{dir: filepath.Join(cfg.Paths.DataDir, dirName)}).writeJSON(reportFileName, report); err != nil {
+		logger.Warn(ctx, "Failed to record the report of the migration to namespaces", tag.Error(err))
+	}
+	return nil
 }
 
 // copiedBaseConfigs describes the base.yaml that the migration makes for each

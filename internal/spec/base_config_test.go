@@ -15,10 +15,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// mergedBaseConfig loads a DAG with the base config that files make together.
-func mergedBaseConfig(t *testing.T, files ...string) spec.LoadOption {
+// mergedBaseConfig loads a DAG with the base config that two files make
+// together.
+func mergedBaseConfig(t *testing.T, base, override string) spec.LoadOption {
 	t.Helper()
-	content, err := spec.MergeBaseConfigFiles(files...)
+	content, err := spec.MergeBaseConfigFiles(base, override)
 	require.NoError(t, err)
 	return spec.WithBaseConfigContent(content)
 }
@@ -29,11 +30,11 @@ func TestMergeBaseConfigFiles(t *testing.T) {
 	t.Parallel()
 	settings := writeBaseConfig(t, "# keep me\nqueue: batch\n")
 	comments := writeBaseConfig(t, "# queue: batch\n")
-	invalid := writeBaseConfig(t, "queue: [\n")
+	env := writeBaseConfig(t, "env:\n  - REGION: eu\n")
 	missing := filepath.Join(t.TempDir(), "base.yaml")
 
-	for _, files := range [][]string{{settings}, {missing, settings}, {comments, settings}, {settings, comments}} {
-		content, err := spec.MergeBaseConfigFiles(files...)
+	for _, files := range [][2]string{{settings, ""}, {missing, settings}, {comments, settings}, {settings, comments}} {
+		content, err := spec.MergeBaseConfigFiles(files[0], files[1])
 		require.NoError(t, err)
 		assert.Equal(t, "# keep me\nqueue: batch\n", string(content))
 	}
@@ -42,10 +43,15 @@ func TestMergeBaseConfigFiles(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, content)
 
-	_, err = spec.MergeBaseConfigFiles(settings, invalid)
-	var invalidErr *spec.InvalidBaseConfigError
-	require.ErrorAs(t, err, &invalidErr)
-	assert.Equal(t, invalid, invalidErr.Path)
+	for _, text := range []string{"queue: [\n", "env:\n  - DEBUG\n"} {
+		invalid := writeBaseConfig(t, text)
+		for _, files := range [][2]string{{env, invalid}, {invalid, env}} {
+			_, err = spec.MergeBaseConfigFiles(files[0], files[1])
+			var invalidErr *spec.InvalidBaseConfigError
+			require.ErrorAs(t, err, &invalidErr)
+			assert.Equal(t, invalid, invalidErr.Path)
+		}
+	}
 }
 
 // The merged content reads back as the text that the files hold, whatever a

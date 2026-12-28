@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
@@ -38,6 +40,8 @@ func baseConfigPlanner(cfg *config.Config, held func() error) func(context.Conte
 			return nil, err
 		}
 		server := persisfile.NewServerStores(cfg)
+		var copies []namespace.Namespace
+		sources := make(map[string][]string)
 		for _, p := range namespaces {
 			if p.MigratedFrom == "" {
 				continue
@@ -50,7 +54,22 @@ func baseConfigPlanner(cfg *config.Config, held func() error) func(context.Conte
 			if state != persisfile.NamespaceStateActive {
 				continue
 			}
-			if err := copyBaseConfig(ctx, cfg, p, held); err != nil {
+			files, copied, err := namespaceBaseConfig(cfg, p.Name, p.MigratedFrom)
+			if err != nil {
+				return nil, err
+			}
+			if copied {
+				copies = append(copies, p)
+				sources[p.Name] = files
+			}
+		}
+		// The report comes first: a later attempt does not list the files that
+		// this one wrote.
+		if err := reportBaseConfigs(ctx, cfg, sources, held); err != nil {
+			return nil, err
+		}
+		for _, p := range copies {
+			if err := copyBaseConfig(ctx, cfg, p, sources[p.Name], held); err != nil {
 				return nil, fmt.Errorf("give namespace %s the base config of workspace %s: %w", p.Name, p.MigratedFrom, err)
 			}
 		}
@@ -58,21 +77,19 @@ func baseConfigPlanner(cfg *config.Config, held func() error) func(context.Conte
 	}
 }
 
-// copyBaseConfig writes the base.yaml of p, unless it has one or v2's base
-// configs set nothing.
-func copyBaseConfig(ctx context.Context, cfg *config.Config, p namespace.Namespace, held func() error) error {
-	files, copied, err := namespaceBaseConfig(cfg, p.Name, p.MigratedFrom)
-	if err != nil || !copied {
-		return err
-	}
-	content, err := spec.MergeBaseConfigFiles(files...)
+// copyBaseConfig writes the base.yaml of p from v2's base configs that exist,
+// files, unless they set nothing.
+func copyBaseConfig(ctx context.Context, cfg *config.Config, p namespace.Namespace, files []string, held func() error) error {
+	header := baseConfigHeader(p.MigratedFrom, files)
+	content, err := spec.MergeBaseConfigFiles(v2BaseConfigFiles(cfg, p.MigratedFrom))
 	if invalid, ok := errors.AsType[*spec.InvalidBaseConfigError](err); ok {
 		// On v2, such a file kept the DAGs of the workspace from loading. With
 		// a copy of it they still do not load, instead of running without
 		// their settings, and the other namespaces start.
-		logger.Warn(ctx, "A base config is not valid YAML, so the DAGs of the namespace made from the workspace do not load; "+
-			"fix the namespace's base.yaml, and add the settings of the workspace's other base config to it",
+		logger.Warn(ctx, "A base config of v2 is not valid, so the DAGs of the namespace made from the workspace do not load; "+
+			"correct the namespace's base.yaml, and add the settings of the workspace's other base config to it",
 			tag.Name(p.Name), tag.File(invalid.Path), tag.Error(invalid.Err))
+		header = invalidBaseConfigHeader(p.MigratedFrom, invalid.Path, files)
 		content, err = fileutil.ReadFile(invalid.Path)
 	}
 	if err != nil || content == nil {
@@ -85,15 +102,18 @@ func copyBaseConfig(ctx context.Context, cfg *config.Config, p namespace.Namespa
 	if err := held(); err != nil {
 		return err
 	}
-	content = append([]byte(baseConfigHeader(p.MigratedFrom, files)), yamlutil.TrimByteOrderMark(content)...)
+	content = append([]byte(header), yamlutil.TrimByteOrderMark(content)...)
 	dir := filepath.Dir(path)
 	if err = fileutil.MkdirAll(dir, dirPerm); err == nil {
 		err = fileutil.WriteFileAtomic(path, content, baseConfigPerm)
 	}
 	if err != nil {
 		return fmt.Errorf("without base.yaml in %s, its DAGs would run without the settings of %s; make the directory writable, "+
-			"or create the file, then start Dagu again: %w", dir, strings.Join(files, " and "), err)
+			"create the file, or set paths.namespaces_dir to another directory, then start Dagu again: %w", dir, strings.Join(files, " and "), err)
 	}
+	logger.Info(ctx, "Wrote the base config of a namespace made from a workspace; "+
+		"a change to the base configs of v2 no longer reaches the namespace",
+		tag.Name(p.Name), tag.File(path), slog.Any("from", files))
 	return nil
 }
 
@@ -105,16 +125,22 @@ func baseConfigHeader(ws string, files []string) string {
 		ws, strings.Join(files, "\n#   "))
 }
 
-// v2BaseConfigFiles returns the base configs that v2 applied to the DAGs of
-// workspace ws, or to those of no workspace when ws is "", each over the one
-// before it: paths.base_config, then the workspace's own. Neither needs to
-// exist.
-func v2BaseConfigFiles(cfg *config.Config, ws string) []string {
-	var files []string
-	for _, file := range []string{cfg.Paths.BaseConfig, workspace.BaseConfigPath(cfg.Paths.DAGsDir, ws)} {
-		if file != "" {
-			files = append(files, file)
-		}
+// invalidBaseConfigHeader returns the comment above a copy of the file at
+// path, which is not valid and was alone copied of files.
+func invalidBaseConfigHeader(ws, path string, files []string) string {
+	header := baseConfigHeader(ws, []string{path})
+	others := slices.DeleteFunc(slices.Clone(files), func(file string) bool { return file == path })
+	if len(others) == 0 {
+		return header
 	}
-	return files
+	return fmt.Sprintf("%s# That file is not valid, so this one lacks the settings of:\n#   %s\n\n",
+		header, strings.Join(others, "\n#   "))
+}
+
+// v2BaseConfigFiles returns the base configs that v2 applied to the DAGs of
+// workspace ws, or to those of no workspace when ws is "": paths.base_config,
+// and the workspace's own over it. Each is "" when there is no such file to
+// look for.
+func v2BaseConfigFiles(cfg *config.Config, ws string) (global, own string) {
+	return cfg.Paths.BaseConfig, workspace.BaseConfigPath(cfg.Paths.DAGsDir, ws)
 }

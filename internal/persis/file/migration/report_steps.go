@@ -60,7 +60,7 @@ func readSteps(ctx context.Context, cfg *config.Config, plan workspacePlan) step
 	// runs. One that cannot be read kept the DAGs from loading.
 	bases := make(map[string][]byte)
 	for _, ws := range append([]string{""}, plan.workspaces...) {
-		if base, err := spec.MergeBaseConfigFiles(v2BaseConfigFiles(cfg, ws)...); err == nil {
+		if base, err := spec.MergeBaseConfigFiles(v2BaseConfigFiles(cfg, ws)); err == nil {
 			bases[ws] = base
 		}
 	}

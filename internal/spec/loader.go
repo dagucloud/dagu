@@ -881,6 +881,9 @@ func smtpMapUsesToken(value map[string]any) bool {
 	return (ok && oauth != nil) || (named && connection != nil)
 }
 
+// errInvalidBaseEnv reports that the env under another one cannot be read.
+var errInvalidBaseEnv = errors.New("invalid base config env")
+
 func mergeBaseEnvRaw(base, override any) (any, error) {
 	switch {
 	case base == nil:
@@ -891,7 +894,7 @@ func mergeBaseEnvRaw(base, override any) (any, error) {
 
 	baseEnv, err := decodeViaYAML[types.EnvValue](base)
 	if err != nil {
-		return nil, fmt.Errorf("invalid base config env: %w", err)
+		return nil, fmt.Errorf("%w: %w", errInvalidBaseEnv, err)
 	}
 	overrideEnv, err := decodeViaYAML[types.EnvValue](override)
 	if err != nil {

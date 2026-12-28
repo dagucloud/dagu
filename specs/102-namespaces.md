@@ -855,8 +855,9 @@ migration waits for: a run, a v2 process or free space. Every other request gets
 | Webhook URLs and tokens | They keep working, and reach the DAG in its namespace |
 | Roles, and mappings of groups | See [Access after migration](#access-after-migration) |
 
-The migration also creates the empty DAG directory of each new namespace. When it cannot, such as below a
-read-only folder, it logs a warning and goes on. The DAGs still run from their files.
+The migration also creates the DAG directory of each new namespace. When it cannot, such as below a read-only
+folder, and the namespace gets no [base config](#base-config-of-migrated-namespaces), it logs a warning and
+goes on. The DAGs still run from their files.
 
 **A DAG named `namespaces`.** In a folder of your own, such as `paths.log_dir`, v2 kept the data of such a DAG
 in `namespaces/`, where the data of the namespaces now goes. The migration moves the data of the DAG into
@@ -903,8 +904,8 @@ Namespaces inherit nothing, so the migration writes the result to `<namespaces_d
 - The new file also has the credentials of the v2 files. Only the user that runs Dagu can read it.
 - A comment at the top names the v2 files. When both had settings, their own comments are not in the new file.
 - When `<namespaces_dir>/X/base.yaml` already exists, the migration leaves it as it is.
-- When a v2 file is not valid YAML, `X` gets a copy of that file alone. So its DAGs do not load, as in v2,
-  until someone corrects the copy.
+- When a v2 file is not valid, such as with broken YAML, `X` gets a copy of that file alone. So its DAGs do not
+  load, as in v2, until someone corrects the copy. A comment in it names the file whose settings it lacks.
 - When Dagu cannot write the file, it does not start, and the error names the folder. Otherwise the DAGs would
   run without their settings.
 

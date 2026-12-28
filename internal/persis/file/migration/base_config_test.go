@@ -87,23 +87,32 @@ func TestMigrationKeepsBaseConfig(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(in.cfg.Paths.NamespacesDir, "con-2", "base.yaml"))
 }
 
-// A workspace's base config that is not valid YAML stops only its own
-// namespace: its DAGs do not load, as on v2, and the others get their base
-// config.
+// A workspace's base config that is not valid stops only its own namespace:
+// its DAGs do not load, as on v2, and the others get their base config. The
+// copy names the file whose settings it lacks.
 func TestMigrationCopiesInvalidBaseConfig(t *testing.T) {
 	t.Parallel()
-	in := newWorkspaceInstall(t)
-	in.cfg.Paths.BaseConfig = filepath.Join(in.root, "base.yaml")
-	in.writeFile(t, "base.yaml", "queue: batch\n")
-	in.writeFile(t, "dags/workspaces/billing/base.yaml", "queue: [\n")
+	for name, invalid := range map[string]string{"YAML": "queue: [\n", "Env": "env:\n  - DEBUG\n"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := newWorkspaceInstall(t)
+			in.cfg.Paths.BaseConfig = filepath.Join(in.root, "base.yaml")
+			in.writeFile(t, "base.yaml", "queue: batch\nenv:\n  - REGION: eu\n")
+			in.writeFile(t, "dags/workspaces/billing/base.yaml", invalid)
 
-	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+			require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
 
-	_, err := loadWith(t, filepath.Join(in.cfg.Paths.NamespacesDir, "billing", "base.yaml"))
-	require.ErrorContains(t, err, "base config")
-	dag, err := loadWith(t, filepath.Join(in.cfg.Paths.NamespacesDir, "con-2", "base.yaml"))
-	require.NoError(t, err)
-	assert.Equal(t, "batch", dag.Queue)
+			billing := filepath.Join(in.cfg.Paths.NamespacesDir, "billing", "base.yaml")
+			_, err := loadWith(t, billing)
+			require.Error(t, err)
+			copied, err := os.ReadFile(billing)
+			require.NoError(t, err)
+			assert.Contains(t, string(copied), "lacks the settings of:\n#   "+in.cfg.Paths.BaseConfig)
+			dag, err := loadWith(t, filepath.Join(in.cfg.Paths.NamespacesDir, "con-2", "base.yaml"))
+			require.NoError(t, err)
+			assert.Equal(t, "batch", dag.Queue)
+		})
+	}
 }
 
 // Where the base.yaml cannot be written, the migration stops instead of
@@ -130,7 +139,8 @@ func TestMigrationStopsWithoutBaseConfig(t *testing.T) {
 // An install that v2.32 already migrated to namespaces gets the files too. A
 // workspace called default, whose name v2 gave no base config of its own,
 // gets paths.base_config alone, and a namespace whose DAGs are gone stays
-// gone.
+// gone. The report that v2.32 recorded lists the file, and no longer says that
+// the namespace reads v2's files.
 func TestUpgradeOfNamespacesCopiesBaseConfig(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -146,6 +156,13 @@ func TestUpgradeOfNamespacesCopiesBaseConfig(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(cfg.Paths.NamespacesDir, "default-2"), 0o750))
 	m := newStateMigrator(t, cfg)
 	require.NoError(t, m.journal.writeStatus(statusFile{Progress: Progress{Phase: phaseDone}, Version: 7}))
+	require.NoError(t, m.journal.writeJSON(reportFileName, map[string]any{
+		"namespaces": []any{map[string]any{"name": "default-2", "displayName": "default", "baseConfigV2Order": true}},
+		"attention": []any{
+			map[string]any{"kind": attentionInPlace, "action": "A namespace reads its base config in v2's order."},
+			map[string]any{"kind": attentionCopiedSetting, "action": "Remove each copy."},
+		},
+	}))
 
 	require.NoError(t, m.Run(ctx))
 
@@ -153,4 +170,16 @@ func TestUpgradeOfNamespacesCopiesBaseConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "batch", dag.Queue)
 	assert.NoDirExists(t, filepath.Join(cfg.Paths.NamespacesDir, "gone"))
+
+	report, found, err := ReadReport(cfg)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.True(t, report.Namespaces[0].BaseConfigCopied)
+	assert.Equal(t, []string{cfg.Paths.BaseConfig}, report.Namespaces[0].BaseConfig)
+	var kinds []string
+	for _, group := range report.Attention {
+		kinds = append(kinds, group.Kind)
+		assert.NotContains(t, group.Action, "v2's order")
+	}
+	assert.Equal(t, []string{attentionInPlace, attentionCopiedBaseConfig, attentionCopiedSetting}, kinds)
 }
