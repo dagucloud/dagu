@@ -40,10 +40,43 @@ export const identityMessages = defineMessages({
       'After a key rotation, run “Keys only”. Until then, the old keys stay trusted.',
     'Set up trust': 'Set up trust',
     'Keys only': 'Keys only',
-    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, first run “dagu identity rotate replace”.':
-      'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, first run “dagu identity rotate replace”.',
+    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.':
+      'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.',
     'Forms of the setup': 'Forms of the setup',
     'Copy the setup': 'Copy the setup',
+    'Signing keys': 'Signing keys',
+    'They sign the tokens of the identities on this server.':
+      'They sign the tokens of the identities on this server.',
+    'Key ID': 'Key ID',
+    'Next (does not sign yet)': 'Next (does not sign yet)',
+    'Current (signs)': 'Current (signs)',
+    'Retired (no longer signs)': 'Retired (no longer signs)',
+    'Add next key': 'Add next key',
+    'Replace all keys': 'Replace all keys',
+    'From {time}': 'From {time}',
+    'One hour after Dagu Cloud has it': 'One hour after Dagu Cloud has it',
+    'Dagu Cloud has had the keys since {time}.':
+      'Dagu Cloud has had the keys since {time}.',
+    'Dagu Cloud does not have the keys: {reason}':
+      'Dagu Cloud does not have the keys: {reason}',
+    'Dagu Cloud does not have the keys yet. The server is sending them.':
+      'Dagu Cloud does not have the keys yet. The server is sending them.',
+    'Every provider needs the next key before you activate it:':
+      'Every provider needs the next key before you activate it:',
+    'Each provider trusts the old keys, also a leaked one, until it has the new key:':
+      'Each provider trusts the old keys, also a leaked one, until it has the new key:',
+    'Google Cloud and Vault get it only from you. Run the script under “Keys only” in the setup of an identity, on the page of a DAG or a connection. Do this once for each pool provider and auth mount. If Terraform manages it, apply the configuration under “Terraform” again.':
+      'Google Cloud and Vault get it only from you. Run the script under “Keys only” in the setup of an identity, on the page of a DAG or a connection. Do this once for each pool provider and auth mount. If Terraform manages it, apply the configuration under “Terraform” again.',
+    'AWS, Azure, and other services fetch it from Dagu Cloud once their copy of the keys expires.':
+      'AWS, Azure, and other services fetch it from Dagu Cloud once their copy of the keys expires.',
+    'Do this if a key leaked. One new key replaces all keys at once.':
+      'Do this if a key leaked. One new key replaces all keys at once.',
+    'Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key.':
+      'Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key.',
+    'AWS, Azure, and other services trust the old keys until their copy of the keys expires.':
+      'AWS, Azure, and other services trust the old keys until their copy of the keys expires.',
+    'Each provider refuses new tokens until it has the new key. A running step can fail until it gets a new token.':
+      'Each provider refuses new tokens until it has the new key. A running step can fail until it gets a new token.',
     'Accepted as {principal}': 'Accepted as {principal}',
     'Access could not be confirmed.': 'Access could not be confirmed.',
     'Use it in a DAG': 'Use it in a DAG',
@@ -136,10 +169,43 @@ export const identityMessages = defineMessages({
       '密钥轮换后，请运行“仅密钥”。在此之前，旧密钥仍受信任。',
     'Set up trust': '设置信任',
     'Keys only': '仅密钥',
-    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, first run “dagu identity rotate replace”.':
-      '密钥轮换后请运行此脚本。在此之前，旧密钥仍受信任。如果密钥已泄露，请先运行“dagu identity rotate replace”。',
+    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.':
+      '密钥轮换后请运行此脚本。在此之前，旧密钥仍受信任。如果密钥已泄露，请先由管理员在“设置”中替换所有密钥。',
     'Forms of the setup': '设置的形式',
     'Copy the setup': '复制设置内容',
+    'Signing keys': '签名密钥',
+    'They sign the tokens of the identities on this server.':
+      '用于为此服务器上各身份的令牌签名。',
+    'Key ID': '密钥 ID',
+    'Next (does not sign yet)': '下一个（尚未用于签名）',
+    'Current (signs)': '当前（用于签名）',
+    'Retired (no longer signs)': '已停用（不再用于签名）',
+    'Add next key': '添加下一个密钥',
+    'Replace all keys': '替换所有密钥',
+    'From {time}': '{time} 起可用',
+    'One hour after Dagu Cloud has it': 'Dagu Cloud 收到该密钥一小时后可用',
+    'Dagu Cloud has had the keys since {time}.':
+      'Dagu Cloud 自 {time} 起已拥有这些密钥。',
+    'Dagu Cloud does not have the keys: {reason}':
+      'Dagu Cloud 没有这些密钥：{reason}',
+    'Dagu Cloud does not have the keys yet. The server is sending them.':
+      'Dagu Cloud 还没有这些密钥。服务器正在发送。',
+    'Every provider needs the next key before you activate it:':
+      '激活下一个密钥之前，所有提供方都需要先获得它：',
+    'Each provider trusts the old keys, also a leaked one, until it has the new key:':
+      '在获得新密钥之前，各提供方仍信任旧密钥，包括已泄露的密钥：',
+    'Google Cloud and Vault get it only from you. Run the script under “Keys only” in the setup of an identity, on the page of a DAG or a connection. Do this once for each pool provider and auth mount. If Terraform manages it, apply the configuration under “Terraform” again.':
+      'Google Cloud 和 Vault 只能由你提供密钥。请在 DAG 或连接的页面上打开身份的设置，运行“仅密钥”下的脚本。每个池提供方和认证挂载路径各运行一次。如果由 Terraform 管理，请重新应用“Terraform”下的配置。',
+    'AWS, Azure, and other services fetch it from Dagu Cloud once their copy of the keys expires.':
+      'AWS、Azure 和其他服务会在其密钥副本过期后，从 Dagu Cloud 获取密钥。',
+    'Do this if a key leaked. One new key replaces all keys at once.':
+      '请在密钥泄露时执行此操作。一个新密钥会立即替换所有密钥。',
+    'Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key.':
+      '在你发送新密钥之前，Google Cloud 和 Vault 仍信任旧密钥，包括已泄露的密钥。',
+    'AWS, Azure, and other services trust the old keys until their copy of the keys expires.':
+      '在其密钥副本过期之前，AWS、Azure 和其他服务仍信任旧密钥。',
+    'Each provider refuses new tokens until it has the new key. A running step can fail until it gets a new token.':
+      '各提供方在获得新密钥之前会拒绝新令牌。正在运行的步骤在获得新令牌之前可能会失败。',
     'Accepted as {principal}': '被接受为 {principal}',
     'Access could not be confirmed.': '无法确认访问权限。',
     'Use it in a DAG': '在 DAG 中使用',
@@ -229,10 +295,43 @@ export const identityMessages = defineMessages({
       '鍵のローテーション後は「鍵のみ」を実行してください。それまでは古い鍵が信頼されます。',
     'Set up trust': '信頼を設定',
     'Keys only': '鍵のみ',
-    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, first run “dagu identity rotate replace”.':
-      '鍵のローテーション後に実行してください。それまでは古い鍵が信頼されます。鍵が漏えいした場合は、先に「dagu identity rotate replace」を実行してください。',
+    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.':
+      '鍵のローテーション後に実行してください。それまでは古い鍵が信頼されます。鍵が漏えいした場合は、先に管理者が「システム設定」ですべての鍵を置き換えてください。',
     'Forms of the setup': 'セットアップの形式',
     'Copy the setup': 'セットアップをコピー',
+    'Signing keys': '署名鍵',
+    'They sign the tokens of the identities on this server.':
+      'このサーバーのアイデンティティのトークンに署名する鍵です。',
+    'Key ID': '鍵 ID',
+    'Next (does not sign yet)': '次の鍵（まだ署名しません）',
+    'Current (signs)': '現在の鍵（署名に使用中）',
+    'Retired (no longer signs)': '使用を終えた鍵（もう署名しません）',
+    'Add next key': '次の鍵を追加',
+    'Replace all keys': 'すべての鍵を置き換え',
+    'From {time}': '{time} から可能',
+    'One hour after Dagu Cloud has it': 'Dagu Cloud に届いて 1 時間後から可能',
+    'Dagu Cloud has had the keys since {time}.':
+      '{time} から Dagu Cloud に鍵があります。',
+    'Dagu Cloud does not have the keys: {reason}':
+      'Dagu Cloud に鍵がありません: {reason}',
+    'Dagu Cloud does not have the keys yet. The server is sending them.':
+      'Dagu Cloud にはまだ鍵がありません。サーバーが送信しています。',
+    'Every provider needs the next key before you activate it:':
+      '次の鍵は、有効化する前にすべてのプロバイダーに行き渡っている必要があります。',
+    'Each provider trusts the old keys, also a leaked one, until it has the new key:':
+      '新しい鍵が届くまで、各プロバイダーは漏えいした鍵も含めて古い鍵を信頼し続けます。',
+    'Google Cloud and Vault get it only from you. Run the script under “Keys only” in the setup of an identity, on the page of a DAG or a connection. Do this once for each pool provider and auth mount. If Terraform manages it, apply the configuration under “Terraform” again.':
+      'Google Cloud と Vault には、自分で鍵を送る必要があります。DAG または接続のページでアイデンティティのセットアップを開き、「鍵のみ」のスクリプトを実行してください。プールのプロバイダーと認証のマウントごとに 1 回ずつ必要です。Terraform で管理している場合は、「Terraform」の設定をもう一度適用してください。',
+    'AWS, Azure, and other services fetch it from Dagu Cloud once their copy of the keys expires.':
+      'AWS、Azure、その他のサービスは、手元にある鍵のコピーの期限が切れると、Dagu Cloud から鍵を取得します。',
+    'Do this if a key leaked. One new key replaces all keys at once.':
+      '鍵が漏えいした場合に実行してください。すべての鍵が、すぐに一つの新しい鍵に置き換わります。',
+    'Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key.':
+      'Google Cloud と Vault は、新しい鍵を送るまで、漏えいした鍵も含めて古い鍵を信頼し続けます。',
+    'AWS, Azure, and other services trust the old keys until their copy of the keys expires.':
+      'AWS、Azure、その他のサービスは、手元にある鍵のコピーの期限が切れるまで、古い鍵を信頼し続けます。',
+    'Each provider refuses new tokens until it has the new key. A running step can fail until it gets a new token.':
+      '各プロバイダーは、新しい鍵が届くまで新しいトークンを拒否します。実行中のステップは、新しいトークンを受け取るまで失敗することがあります。',
     'Accepted as {principal}': '{principal} として受け入れられました',
     'Access could not be confirmed.':
       'アクセスできるかは確認できませんでした。',
@@ -330,10 +429,44 @@ export const identityMessages = defineMessages({
       'Führen Sie nach einem Schlüsselwechsel „Nur Schlüssel“ aus. Bis dahin wird den alten Schlüsseln vertraut.',
     'Set up trust': 'Vertrauen einrichten',
     'Keys only': 'Nur Schlüssel',
-    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, first run “dagu identity rotate replace”.':
-      'Führen Sie dies nach einem Schlüsselwechsel aus. Bis dahin wird den alten Schlüsseln vertraut. Wurde ein Schlüssel kompromittiert, führen Sie zuerst „dagu identity rotate replace“ aus.',
+    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.':
+      'Führen Sie dies nach einem Schlüsselwechsel aus. Bis dahin wird den alten Schlüsseln vertraut. Wurde ein Schlüssel kompromittiert, ersetzt ein Admin zuerst alle Schlüssel in den Einstellungen.',
     'Forms of the setup': 'Formen der Einrichtung',
     'Copy the setup': 'Einrichtung kopieren',
+    'Signing keys': 'Signaturschlüssel',
+    'They sign the tokens of the identities on this server.':
+      'Sie signieren die Tokens der Identitäten auf diesem Server.',
+    'Key ID': 'Schlüssel-ID',
+    'Next (does not sign yet)': 'Nächster (signiert noch nicht)',
+    'Current (signs)': 'Aktueller (signiert)',
+    'Retired (no longer signs)': 'Ausgemustert (signiert nicht mehr)',
+    'Add next key': 'Nächsten Schlüssel hinzufügen',
+    'Replace all keys': 'Alle Schlüssel ersetzen',
+    'From {time}': 'Ab {time}',
+    'One hour after Dagu Cloud has it':
+      'Eine Stunde, nachdem Dagu Cloud ihn hat',
+    'Dagu Cloud has had the keys since {time}.':
+      'Dagu Cloud hat die Schlüssel seit {time}.',
+    'Dagu Cloud does not have the keys: {reason}':
+      'Dagu Cloud hat die Schlüssel nicht: {reason}',
+    'Dagu Cloud does not have the keys yet. The server is sending them.':
+      'Dagu Cloud hat die Schlüssel noch nicht. Der Server sendet sie gerade.',
+    'Every provider needs the next key before you activate it:':
+      'Jeder Anbieter braucht den nächsten Schlüssel, bevor Sie ihn aktivieren:',
+    'Each provider trusts the old keys, also a leaked one, until it has the new key:':
+      'Jeder Anbieter vertraut den alten Schlüsseln, auch einem kompromittierten, bis er den neuen hat:',
+    'Google Cloud and Vault get it only from you. Run the script under “Keys only” in the setup of an identity, on the page of a DAG or a connection. Do this once for each pool provider and auth mount. If Terraform manages it, apply the configuration under “Terraform” again.':
+      'Google Cloud und Vault bekommen ihn nur von Ihnen. Führen Sie das Skript unter „Nur Schlüssel“ in der Einrichtung einer Identität aus, auf der Seite eines DAG oder einer Verbindung. Tun Sie das einmal für jeden Pool-Anbieter und jeden Auth-Mount. Wenn Terraform ihn verwaltet, wenden Sie die Konfiguration unter „Terraform“ erneut an.',
+    'AWS, Azure, and other services fetch it from Dagu Cloud once their copy of the keys expires.':
+      'AWS, Azure und andere Dienste holen ihn von Dagu Cloud, sobald ihre Kopie der Schlüssel abläuft.',
+    'Do this if a key leaked. One new key replaces all keys at once.':
+      'Tun Sie dies, wenn ein Schlüssel kompromittiert wurde. Ein neuer Schlüssel ersetzt sofort alle Schlüssel.',
+    'Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key.':
+      'Google Cloud und Vault vertrauen den alten Schlüsseln, auch einem kompromittierten, bis Sie ihnen den neuen senden.',
+    'AWS, Azure, and other services trust the old keys until their copy of the keys expires.':
+      'AWS, Azure und andere Dienste vertrauen den alten Schlüsseln, bis ihre Kopie der Schlüssel abläuft.',
+    'Each provider refuses new tokens until it has the new key. A running step can fail until it gets a new token.':
+      'Jeder Anbieter lehnt neue Tokens ab, bis er den neuen Schlüssel hat. Ein laufender Schritt kann fehlschlagen, bis er ein neues Token bekommt.',
     'Accepted as {principal}': 'Akzeptiert als {principal}',
     'Access could not be confirmed.':
       'Der Zugriff konnte nicht bestätigt werden.',
@@ -431,10 +564,44 @@ export const identityMessages = defineMessages({
       'Après une rotation des clés, exécutez «\u00a0Clés seules\u00a0». D’ici là, les anciennes clés restent acceptées.',
     'Set up trust': 'Configurer la confiance',
     'Keys only': 'Clés seules',
-    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, first run “dagu identity rotate replace”.':
-      'Exécutez ceci après une rotation des clés. D’ici là, les anciennes clés restent acceptées. Si une clé est compromise, exécutez d’abord «\u00a0dagu identity rotate replace\u00a0».',
+    'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.':
+      'Exécutez ceci après une rotation des clés. D’ici là, les anciennes clés restent acceptées. Si une clé est compromise, un administrateur remplace d’abord toutes les clés dans les Réglages.',
     'Forms of the setup': 'Formes de la configuration',
     'Copy the setup': 'Copier la configuration',
+    'Signing keys': 'Clés de signature',
+    'They sign the tokens of the identities on this server.':
+      'Elles signent les jetons des identités de ce serveur.',
+    'Key ID': 'ID de la clé',
+    'Next (does not sign yet)': 'Suivante (ne signe pas encore)',
+    'Current (signs)': 'Actuelle (signe)',
+    'Retired (no longer signs)': 'Retirée (ne signe plus)',
+    'Add next key': 'Ajouter la clé suivante',
+    'Replace all keys': 'Remplacer toutes les clés',
+    'From {time}': 'À partir du {time}',
+    'One hour after Dagu Cloud has it':
+      'Une heure après sa réception par Dagu Cloud',
+    'Dagu Cloud has had the keys since {time}.':
+      'Dagu Cloud a les clés depuis le {time}.',
+    'Dagu Cloud does not have the keys: {reason}':
+      'Dagu Cloud n’a pas les clés\u00a0: {reason}',
+    'Dagu Cloud does not have the keys yet. The server is sending them.':
+      'Dagu Cloud n’a pas encore les clés. Le serveur est en train de les envoyer.',
+    'Every provider needs the next key before you activate it:':
+      'Chaque fournisseur a besoin de la clé suivante avant que vous ne l’activiez\u00a0:',
+    'Each provider trusts the old keys, also a leaked one, until it has the new key:':
+      'Chaque fournisseur accepte les anciennes clés, même une clé compromise, tant qu’il n’a pas la nouvelle\u00a0:',
+    'Google Cloud and Vault get it only from you. Run the script under “Keys only” in the setup of an identity, on the page of a DAG or a connection. Do this once for each pool provider and auth mount. If Terraform manages it, apply the configuration under “Terraform” again.':
+      'Google Cloud et Vault ne la reçoivent que de vous. Exécutez le script sous «\u00a0Clés seules\u00a0» dans la configuration d’une identité, sur la page d’un DAG ou d’une connexion. Faites-le une fois pour chaque fournisseur de pool et chaque point de montage. Si Terraform les gère, appliquez de nouveau la configuration sous «\u00a0Terraform\u00a0».',
+    'AWS, Azure, and other services fetch it from Dagu Cloud once their copy of the keys expires.':
+      'AWS, Azure et les autres services la récupèrent auprès de Dagu Cloud quand leur copie des clés expire.',
+    'Do this if a key leaked. One new key replaces all keys at once.':
+      'Faites-le si une clé est compromise. Une nouvelle clé remplace aussitôt toutes les clés.',
+    'Google Cloud and Vault trust the old keys, also a leaked one, until you send them the new key.':
+      'Google Cloud et Vault acceptent les anciennes clés, même une clé compromise, tant que vous ne leur envoyez pas la nouvelle.',
+    'AWS, Azure, and other services trust the old keys until their copy of the keys expires.':
+      'AWS, Azure et les autres services acceptent les anciennes clés jusqu’à l’expiration de leur copie des clés.',
+    'Each provider refuses new tokens until it has the new key. A running step can fail until it gets a new token.':
+      'Chaque fournisseur refuse les nouveaux jetons tant qu’il n’a pas la nouvelle clé. Une étape en cours peut échouer tant qu’elle n’a pas reçu de nouveau jeton.',
     'Accepted as {principal}': 'Accepté en tant que {principal}',
     'Access could not be confirmed.': 'L’accès n’a pas pu être confirmé.',
     'Use it in a DAG': 'L’utiliser dans un DAG',

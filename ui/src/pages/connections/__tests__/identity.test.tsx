@@ -586,7 +586,9 @@ describe('identity connection page', () => {
     expect(await screen.findByText(/After a key rotation, run/)).toBeVisible();
     await user.click(screen.getByRole('tab', { name: 'Keys only' }));
     expect(screen.getByText('script for the keys')).toBeVisible();
-    expect(screen.getByText(/dagu identity rotate replace/)).toBeVisible();
+    expect(
+      screen.getByText(/an admin first replaces all keys in Settings/)
+    ).toBeVisible();
   });
 
   it.each([
