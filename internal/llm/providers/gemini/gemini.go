@@ -97,7 +97,7 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 			return nil, err
 		}
 	}
-	if len(resp.Candidates) > 0 && len(resp.Candidates[0].Content.Parts) == 0 {
+	if len(resp.Candidates) > 0 && !slices.ContainsFunc(resp.Candidates[0].Content.Parts, responsePart.answers) {
 		if err := blockedCandidateError(resp.Candidates[0].FinishReason); err != nil {
 			if resp.UsageMetadata != nil {
 				llm.RecordUsage(ctx, llm.UsageRecord{Provider: providerName, Model: req.Model, Usage: resp.UsageMetadata.llm()})
@@ -116,7 +116,7 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 		candidate := resp.Candidates[0]
 		finishReason = candidate.FinishReason
 		for _, p := range candidate.Content.Parts {
-			if p.Text != "" {
+			if p.Text != "" && !p.Thought {
 				content.WriteString(p.Text)
 			}
 			if p.FunctionCall != nil {
@@ -597,9 +597,9 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 		// Extract text content
 		if len(chunk.Candidates) > 0 {
 			candidate := chunk.Candidates[0]
-			answered = answered || len(candidate.Content.Parts) > 0
+			answered = answered || slices.ContainsFunc(candidate.Content.Parts, responsePart.answers)
 			for _, part := range candidate.Content.Parts {
-				if part.Text != "" {
+				if part.Text != "" && !part.Thought {
 					events <- llm.StreamEvent{Delta: part.Text}
 				}
 			}
@@ -724,7 +724,14 @@ type geminiTool struct {
 
 type responsePart struct {
 	Text         string            `json:"text,omitempty"`
+	Thought      bool              `json:"thought,omitempty"`
 	FunctionCall *functionCallPart `json:"functionCall,omitempty"`
+}
+
+// answers reports whether the part is answer text or a function call, not a
+// thought.
+func (p responsePart) answers() bool {
+	return p.FunctionCall != nil || (p.Text != "" && !p.Thought)
 }
 
 type generateContentResponse struct {
