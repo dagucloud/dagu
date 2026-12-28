@@ -12,6 +12,7 @@ import (
 
 	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // outputNamePattern is the name a step output reference can address.
@@ -86,7 +87,7 @@ func (node *NodeData) SupplyOutputs(values map[string]string) error {
 			return fmt.Errorf("output %q must be valid JSON", name)
 		}
 		if isDeclared {
-			if err := checkDeclaredOutputSchema(declaration, value); err != nil {
+			if err := spec.CheckDeclaredOutputSchema(declaration, value); err != nil {
 				return err
 			}
 		}

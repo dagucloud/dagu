@@ -74,7 +74,7 @@ func NewDraft(ctx context.Context, dagPath string, opts ...spec.LoadOption) (*Dr
 	// value and the fix holds no secrets.
 	c := &Case{Steps: make(map[string]Script), Handlers: make(map[ir.HandlerType]Script)}
 	b.applyDefaultMock(c, mockSpec{}, caseSources{})
-	d.fix = b.fix(c, checkFailClosed(dag, Handling{DefaultMock: &MockFields{}}).sources, nil)
+	d.fix = b.fix(c, checkFailClosedWith(dag, Handling{DefaultMock: &MockFields{}}, b.defaultOutputRejects).sources, nil)
 	d.fix.params = b.draftParams(d.fix.params)
 	if beside, _ := testedDAGPath(path, ""); beside != dagPath {
 		d.dag = filepath.Base(dagPath)
