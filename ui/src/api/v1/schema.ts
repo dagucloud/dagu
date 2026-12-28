@@ -9765,6 +9765,8 @@ export interface components {
             chat?: components["schemas"]["NodeChat"];
             modelUsage?: components["schemas"]["StepModelUsage"];
             connection?: components["schemas"]["NodeConnection"];
+            /** @description The workload identities that got a token in the step's latest attempt. Absent when none did */
+            identities?: components["schemas"]["NodeIdentity"][];
             /** @description Connections that caused the failure of the sub-DAG runs of the step's latest attempt, each named once. Set only when every failed sub-DAG run failed on a connection that needs attention */
             connectionCause?: string[];
             /** @description The connections of the step's mcp_servers in its latest attempt, in the order of mcp_servers */
@@ -10142,6 +10144,18 @@ export interface components {
              * @description Bytes, a whole number of MiB
              */
             defaultDisk?: number;
+        };
+        /** @description A workload identity that a step's latest attempt used. It never holds a token */
+        NodeIdentity: {
+            provider: components["schemas"]["ConnectionProviderName"];
+            /** @description What the tokens are for: the role ARN for aws, the service account or else the pool provider for gcp, the tenant and the client ID for azure, the address, the mount, and the role for vault, and the audience for oidc */
+            target: string;
+            /** @description The sub of the tokens */
+            subject: string;
+            /** @description The jti of the attempt's first token */
+            tokenId: string;
+            /** @description Number of tokens that the attempt got. A long step gets a new one before the last expires */
+            tokens: number;
         };
         /** @description A connection of a step's mcp_servers */
         NodeMCPConnection: {

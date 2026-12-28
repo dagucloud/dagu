@@ -248,6 +248,9 @@ It does not look into containers, steps with `nodes`, or Python and Node.js
 imports. The page names the steps it did not check, and never says that a DAG is
 complete.
 
+The preview of a publish that moves a DAG file also says when the DAG [can lose its
+access](#pull-changes).
+
 ## Reach a script from any server
 
 Steps start in the work directory of the run, not next to the DAG file. So
@@ -326,6 +329,9 @@ Git has 3 changes that are not on this server
 - **A conflict** shows the last synced version, this server's, and Git's. Choose
   **Use Git's version** or **Keep this server's version**. Until then, this
   server's version keeps running, and no conflict markers reach the DAG directory.
+- **A moved DAG can lose its access.** When an identity in its file has the scope `dag`,
+  the provider refuses the DAG under the new path until someone sets up trust again. The
+  preview says so, as [a rename does](../specs/116-workload-identity.md#when-a-subject-changes).
 - **The replaced version is kept.** When **Use Git's version** or a discard replaces an
   edit that Git does not hold, Dagu keeps that edit for 30 days, and **Restore my
   version** brings it back. Over MCP, the result of `discard` names the copy, and

@@ -3725,7 +3725,7 @@ steps:
 | `namespace` | `server:<server-id>:namespace:<namespace>` | Every DAG of one namespace |
 | `server` | `server:<server-id>` | Every DAG of the server |
 
-- `<path>` is the path of the file in the DAG directory without `.yaml`, such as `etl/daily`. Moving or renaming the file changes the `sub`, so set up the trust again.
+- `<path>` is the path of the file in the DAG directory without `.yaml`, such as `etl/daily`. Moving or renaming the file changes the `sub`, so set up the trust again and remove the old one, which a new file at the old path could use.
 - The claim `dag` holds the last part alone, such as `dag:etl/daily`, and `root_dag` the same of the DAG that started the run.
 - A DAG of the library has `library:<path>` in place of `dag:<path>`. A DAG in neither directory, such as a spec sent to the API, has `inline:` and its name.
 - A path holds only letters, digits, `-`, `_`, `.`, and `/`. A DAG with another character in its path gets no token.

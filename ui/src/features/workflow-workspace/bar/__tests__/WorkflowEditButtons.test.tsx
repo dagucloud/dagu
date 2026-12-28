@@ -229,6 +229,13 @@ describe('the rename dialog of a workflow with identities', () => {
     expect(warning()).toBeInTheDocument();
   });
 
+  it('warns for a connection that was removed', async () => {
+    mocks.connections = { data: { connections: [] } };
+    renderButtons({ identities: [warehouse] });
+    await openRename();
+    expect(warning()).toBeInTheDocument();
+  });
+
   // The focus is on the name when the dialog opens.
   it('describes the name with a warning that is there on open', async () => {
     renderButtons({ identities: [target(aws)] });

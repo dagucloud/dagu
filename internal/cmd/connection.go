@@ -44,7 +44,7 @@ func Connection() *cobra.Command {
 	cmd := newCommandGroup(&cobra.Command{
 		Use:     "connection",
 		Aliases: []string{"connections"},
-		Short:   "Add, list, test, reconnect, and remove connections",
+		Short:   "Add, list, test, change, reconnect, and remove connections",
 		Long: `Work with connections: named OAuth sign-ins, such as a Google Workspace
 account, that a namespace's DAGs name from steps such as mcp.call, model
 connections, which hold a model provider's API key, and identity connections,
@@ -62,6 +62,7 @@ a client secret, API key, refresh token, or access token.`,
 	cmd.AddCommand(connectionListCommand())
 	cmd.AddCommand(connectionShowCommand())
 	cmd.AddCommand(connectionTestCommand())
+	cmd.AddCommand(connectionUpdateCommand())
 	cmd.AddCommand(connectionReconnectCommand())
 	cmd.AddCommand(connectionRotateCommand())
 	cmd.AddCommand(connectionRemoveCommand())

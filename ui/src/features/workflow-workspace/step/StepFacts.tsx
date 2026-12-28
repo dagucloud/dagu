@@ -59,6 +59,8 @@ import { namespaceLink } from '@/lib/namespace';
 import { cn } from '@/lib/utils';
 import {
   connectionPath,
+  CopyableValue,
+  PROVIDER_LABELS,
   useConnectionAccess,
 } from '@/pages/connections/shared';
 import type { ApiDAGRunDetails, ApiNode } from '../contracts';
@@ -410,6 +412,46 @@ function ConnectionLine({
         </>
       )}
     </AuditLine>
+  );
+}
+
+/**
+ * Whom the latest attempt of the step acted as. Each identity opens to its
+ * subject, which providers log, and to the ID of its first token, for a
+ * service that logs that too.
+ */
+function IdentityFacts({
+  identities,
+}: {
+  identities: NonNullable<ApiNode['identities']>;
+}) {
+  const { ts } = useI18n();
+  return (
+    <section className="space-y-1" aria-label={ts('Identities')}>
+      <div className={sectionTitle}>{ts('Identities')}</div>
+      {identities.map(({ provider, target, subject, tokenId, tokens }) => (
+        <details key={tokenId} className="text-xs">
+          <summary className="cursor-pointer">
+            {PROVIDER_LABELS[provider]}{' '}
+            <span className="break-all font-mono text-foreground/80">
+              {target}
+            </span>
+          </summary>
+          <div className="mt-1.5 space-y-2">
+            <CopyableValue label={ts('Subject (sub)')} value={subject} />
+            <CopyableValue label={ts('Token ID (jti)')} value={tokenId} />
+            {tokens > 1 && (
+              <p className="text-muted-foreground">
+                {ts(
+                  'The last attempt used {count} tokens. This is the ID of the first.',
+                  { count: tokens }
+                )}
+              </p>
+            )}
+          </div>
+        </details>
+      ))}
+    </section>
   );
 }
 
@@ -773,6 +815,7 @@ export function StepFacts({
 
       <ErrorCards node={node} />
       <ConnectionFacts node={node} holder={holder} onOpenNodes={openNodes} />
+      {node.identities && <IdentityFacts identities={node.identities} />}
       {node.sandbox && (
         <StepSandbox
           node={node}

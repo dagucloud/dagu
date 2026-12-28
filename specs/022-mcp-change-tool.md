@@ -303,6 +303,8 @@ DAG keeps. These things need attention:
 
 - Earlier runs stay under the old name, unless the DAG gets its name from the field `name`.
 - Other DAGs that call the old name are not changed. Their steps no longer find the DAG.
+- A provider that trusts the DAG by its file name refuses it under the new name. The result has a
+  [warning](#warnings-about-a-dag) for this.
 
 ### Deleting a DAG
 
@@ -382,7 +384,7 @@ spec, a field whose meaning starts with "When" or "Only" is absent in all other 
 | `dagName` | string | The `name` of the call |
 | `dagUri` | string | The URI of the YAML. It is absent for a default profile, and after a rename or a deletion. |
 | `errors` | list | Only for `upsert_dag`: the errors as strings. The list is empty when the YAML is valid. |
-| `warnings` | list | Only for `upsert_dag`, when there are any: the [warnings](#warnings-about-a-dag) |
+| `warnings` | list | Only for `upsert_dag` and `rename_dag`, when there are any: the [warnings](#warnings-about-a-dag) |
 | `dag` | object | Only for `upsert_dag` with a valid YAML: the DAG as Dagu understands it |
 | `created`, `updated` | boolean | Only for `upsert_dag` after an apply: whether the DAG is new, or existed before |
 | `newDagName`, `newDagUri` | string | Only for `rename_dag`: the new name, and the URI under it |
@@ -400,6 +402,7 @@ A warning does not stop an apply. Preview and apply return the same ones. Each w
 | `host` | The DAG needs something that this server does not have, such as a command. |
 | `connection` | There is a problem with a connection, for example that it does not exist. |
 | `profile_scoped_schedule_requires_default` | Some schedules run only when the DAG has a certain default profile. `profiles` lists the names. |
+| `identity_trust` | Only for `rename_dag`: a provider may trust the DAG by its file name. [Spec 116](116-workload-identity.md#when-a-subject-changes) defines when. |
 | `warning` | Anything else, such as a [rule that an older DAG breaks](#older-dags-that-break-a-rule), or a schedule of a library DAG |
 
 ### Result of a Wiki change

@@ -389,8 +389,9 @@ of the step.
 - The files that an agent CLI keeps of a [conversation](114-agent-conversations.md) can hold a token that
   the agent saw. No API returns these files.
 
-The record of the step holds the provider, the target, the subject, the ID of the first token and the
-number of tokens. It never holds a token.
+The record of the step holds, for each identity that got a token in its latest attempt, the provider, the
+target, the subject, the ID of the first token and the number of tokens. It never holds a token. The REST
+API returns it as the [identities of the step](#identities-in-the-details-of-a-run), and the UI shows it.
 
 ## S3 actions
 
@@ -496,9 +497,40 @@ dagu connection add aws warehouse --role-arn arn:aws:iam::111122223333:role/dagu
   `--role-arn`. The exception is `project` of `gcp`, which is `--gcp-project`.
 - On a terminal, `add` asks for what is missing. At the end, it shows what to write in the DAG, and the
   `dagu identity setup` command to run next.
+- `update` [changes the settings](#changing-the-settings). It takes the options that `add` has for the
+  provider of the connection. A setting without its option keeps its value. An empty value, such as
+  `--region ""`, removes an optional setting.
+- `update` fails without an option. It also fails with an option of another provider, and names the
+  provider of the connection.
 - `reconnect`, `rotate` and `test` refuse an identity connection. Use `dagu identity test` in place of
   `test`.
 - `remove` deletes the connection in Dagu. The trust at the provider stays.
+
+### Changing the settings
+
+This command corrects the role, and keeps the region:
+
+```text
+dagu connection update warehouse --role-arn arn:aws:iam::111122223333:role/dagu-load
+```
+
+The name and the provider of a connection cannot change.
+
+Most changes, such as another role or another scope, need a new trust at the provider. The web UI and
+`update` then say that [the setup](#making-a-provider-trust-a-dag) must be applied again. A change of these
+settings needs no new trust:
+
+- `region`, `authority_host` and `ca_cert`
+- `project`, when the connection has a `service_account`
+
+The trust for the old settings stays at the provider until its admin removes it.
+
+A change also reaches runs that started before it:
+
+- Each step that starts after the change uses the new settings. The same holds for a retry.
+- A step that already runs keeps its target, such as the role. When Dagu [replaces its
+  token](#life-of-a-token), the new token has the new scope and audience. After a change of one of these,
+  the provider can refuse the step.
 
 ## Making a provider trust a DAG
 
@@ -664,7 +696,11 @@ A token is signed with RS256. It always has these claims:
 ### When a subject changes
 
 - **A file is moved or renamed.** Later runs have a new subject, and the provider must trust it anew. A
-  retry of an earlier run keeps the old one.
+  retry of an earlier run keeps the old one. The old trust should be removed from the provider, since a
+  new DAG with the old file name would get the same access. A rename in the web UI or
+  [over MCP](022-mcp-change-tool.md#renaming-a-dag) warns about both when an identity in the file has the
+  scope `dag`. The identities of steps, secrets and other DAGs in the file count. A named connection
+  counts with its own scope, and also when Dagu cannot read it.
 - **A file is a symbolic link.** The subject has the path of the link, and not of the file that it leads
   to. It stays the same when the link later leads elsewhere. So `etl.yaml` in a mounted Kubernetes
   ConfigMap is always `dag:etl`.
@@ -725,7 +761,7 @@ is repeated until Dagu Cloud accepts the keys.
 ### When Dagu Cloud refuses the keys
 
 AWS, Azure and the services of `oidc` identities then refuse the tokens that a missing key signs.
-`dagu identity show` gives the reason:
+`dagu identity show` and the [Settings page](#user-interface) give the reason:
 
 | Reason | What to do |
 | --- | --- |
@@ -755,6 +791,8 @@ rotation has these steps:
 3. `dagu identity rotate activate` makes the next key sign. This is refused until Dagu Cloud has had the
    key for one hour, since a provider can use its old copy of the keys until then.
 
+An admin can also make each step on the [Settings page](#user-interface) of the web UI.
+
 Each published key has one of these states:
 
 | State | Meaning |
@@ -774,14 +812,16 @@ dagu identity setup <dag> --format keys
 
 The script replaces the keys there with those that the server publishes now. It creates nothing, and
 changes no role and no permission. For the other providers, which fetch the keys, the command fails.
+The web UI has the same script under **Keys only** in the setup of an identity.
 
 If Terraform manages the pool provider or the auth method, print and apply the Terraform configuration
 again.
 
 ### When a key leaked
 
-`dagu identity rotate replace` puts one new key in place of all keys at once. The command asks first. A
-step that runs can fail until it gets its next token.
+`dagu identity rotate replace` puts one new key in place of all keys at once. So does **Replace all
+keys** on the [Settings page](#user-interface). Both ask first. A step that runs can fail until it gets
+its next token.
 
 A provider trusts the old keys, also the leaked one, for some time:
 
@@ -988,6 +1028,24 @@ The details of a DAG list its identities in `identities`. Each entry has the `na
 and the names of its `steps` and `secrets`. When the server is not connected to Dagu Cloud,
 `identityErrorCode` is `not_connected`.
 
+### Identities in the details of a run
+
+In the details of a run, each step and handler lists in `identities` whom its latest attempt acted as:
+
+| Field | Value |
+| --- | --- |
+| `provider` | The provider |
+| `target` | The role ARN for `aws`. The service account for `gcp`, or `pool_provider` without one. The tenant and the client ID for `azure`. The address, the mount and the role for `vault`. The audience for `oidc`. |
+| `subject` | The [subject](#the-subject) of the tokens |
+| `tokenId` | The claim `jti` of the first token |
+| `tokens` | The number of tokens. A long step gets [several](#life-of-a-token). |
+
+- The list comes from the run and not from the DAG. So it stays the same when the DAG changes later.
+- An identity is listed once it has a token, also when the provider refuses this token.
+- A step that got no token has no `identities`.
+- An identity that only [reads secrets](#secrets) is not listed. Dagu reads secrets before the first step,
+  and the run keeps no record of these tokens.
+
 ## MCP
 
 An AI client uses two actions of `dagu_execute`. [Spec 036](036-mcp-execute-tool.md#identities) defines them:
@@ -1005,7 +1063,33 @@ setup changes the cloud account of the user, and that the client runs it only wh
 - **Page of a DAG.** It lists the identities of the DAG with their steps and secrets. Each one shows its
   setup, and has a button to test it. The page warns when the server is not connected to Dagu Cloud.
 - **Page of an identity connection.** It shows the setup and the test too. For the scope `dag`, it asks
-  for the DAG.
+  for the DAG. Edit [changes the settings](#changing-the-settings), for a person who may do so.
+- **Details of a step in a run.** They show the provider and the target of each identity that the step used.
+  Each one opens to its subject and the ID of its first token, to copy. The subject is what providers log.
+  The token ID helps with a service that logs it, such as one that takes `oidc` tokens.
+- **Settings page.** Under **Signing keys**, it shows an admin the [keys](#signing-keys) of the server.
+
+**Signing keys** shows:
+
+- each published key with its state and its age
+- whether Dagu Cloud has the keys, or why not
+- why the server signs no token, when it signs none, and that Dagu Cloud gets no new keys meanwhile
+
+It shows less for a server without a key, or with keys that it cannot read:
+
+- When the server is connected to Dagu Cloud, **Signing keys** shows only why the server signs no token.
+  When the server can sign, **Signing keys** is not there.
+- When the server is not connected, **Signing keys** is not there.
+
+The buttons make the steps of a [rotation](#rotating-the-keys):
+
+| Button | What it does |
+| --- | --- |
+| **Add next key** | Adds the next key. It is not there while a next key waits. |
+| **Activate** | Makes the next key sign. It works once Dagu Cloud has had the key for one hour. Until then, the time from which it works stands beside it. As long as Dagu Cloud does not have the key, there is no such time, and the page says that it is one hour after Dagu Cloud has the key. |
+| **Replace all keys** | Replaces every key, for a key that [leaked](#when-a-key-leaked). It asks first, and says which providers trust the old keys for how long, and that running steps can fail. |
+
+While a next key waits, and after a replacement, the page says how each provider gets the new key.
 
 ## Permissions
 
@@ -1015,6 +1099,7 @@ A role counts in the namespace of the DAG or the connection.
 | --- | --- |
 | Read the setup of an identity | `viewer` or higher |
 | Read a setup that creates the first key of the server | `manager` or higher |
+| See which identities a step of a run used | `viewer` or higher |
 | Test an identity | `developer` or higher |
 | Test an identity of a DAG in the library | `admin` |
 | Create, change or remove an identity connection | `manager` or higher |

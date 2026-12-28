@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	daguapi "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/persis"
 	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
@@ -390,8 +392,13 @@ func (svc *Service) changeRenameDAG(ctx context.Context, input changeInput) (*mc
 		"dagUri":     dagSpecURI(input.Name),
 		"newDagUri":  dagSpecURI(input.NewName),
 	}
+	warnings := svc.renameTrustWarnings(ctx, input.Name)
+	if len(warnings) > 0 {
+		output["warnings"] = warnings
+	}
 	if input.Mode == changeModePreview {
-		return resultWithLinks("DAG rename is valid. Re-run with mode=apply to rename it.", linkForDAGSpec(input.Name)), output, nil
+		text := withWarnings("DAG rename is valid. Re-run with mode=apply to rename it.", warnings)
+		return resultWithLinks(text, linkForDAGSpec(input.Name)), output, nil
 	}
 	if err := svc.renameDAG(ctx, input.Name, input.NewName); err != nil {
 		return nil, nil, err
@@ -399,7 +406,61 @@ func (svc *Service) changeRenameDAG(ctx context.Context, input changeInput) (*mc
 	output["applied"] = true
 	delete(output, "dagUri")
 	text := withGitData(output, "DAG rename applied.", svc.changeGitData(ctx, nil, dagSyncItem(input.Name), dagSyncItem(input.NewName)))
-	return resultWithLinks(text, linkForDAGSpec(input.NewName)), output, nil
+	return resultWithLinks(withWarnings(text, warnings), linkForDAGSpec(input.NewName)), output, nil
+}
+
+// renameTrustWarnings returns a warning when a provider may trust the DAG in
+// the file name by that name. The identities of every DAG in the file count,
+// since the sub of their tokens names the file.
+func (svc *Service) renameTrustWarnings(ctx context.Context, name string) []map[string]any {
+	raw, err := svc.apiIn(ctx).GetDAGDetailsData(ctx, name)
+	details, ok := raw.(daguapi.GetDAGDetails200JSONResponse)
+	if err != nil || !ok {
+		logger.Warn(ctx, "Failed to read the identities of a DAG to rename", tag.Name(name), tag.Error(err))
+		return nil
+	}
+	dags := []*daguapi.DAGDetails{details.Dag}
+	for _, local := range details.LocalDags {
+		dags = append(dags, local.Dag)
+	}
+	for _, dag := range dags {
+		if dag == nil || dag.Identities == nil {
+			continue
+		}
+		for _, identity := range *dag.Identities {
+			if svc.mayNameDAGFile(ctx, identity) {
+				return []map[string]any{{
+					"code": "identity_trust",
+					"message": "A provider that trusts this DAG by its file name refuses it under the new name until someone sets up trust again, for example with 'dagu identity setup'. " +
+						"Remove the old trust from the provider, since a new DAG with the old file name would get the same access.",
+				}}
+			}
+		}
+	}
+	return nil
+}
+
+// mayNameDAGFile reports whether the sub of the tokens for identity names the
+// file of the DAG, or may name it because its connection cannot be read.
+func (svc *Service) mayNameDAGFile(ctx context.Context, identity daguapi.DAGIdentity) bool {
+	provider, settings := identity.Provider, identity.Identity
+	if identity.Connection != nil {
+		resp, err := svc.apiIn(ctx).GetConnection(ctx, daguapi.GetConnectionRequestObject{Name: *identity.Connection})
+		conn, ok := resp.(daguapi.GetConnection200JSONResponse)
+		if err != nil || !ok {
+			return true
+		}
+		provider, settings = &conn.Provider, conn.Identity
+	}
+	if provider == nil || settings == nil {
+		// The connection is no identity connection.
+		return false
+	}
+	target := ir.IdentityTarget{Provider: ir.IdentityProvider(*provider)}
+	if settings.Scope != nil {
+		target.Scope = ir.IdentityScope(*settings.Scope)
+	}
+	return target.WithDefaults().Scope == ir.IdentityScopeDAG
 }
 
 func (svc *Service) changeDeleteDAG(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {

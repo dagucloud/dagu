@@ -123,6 +123,7 @@ function ConnectionDetails(): React.ReactElement {
       key={`${data.namespace}/${data.name}`}
       connection={data}
       onChanged={() => void mutate()}
+      onSaved={(saved) => void mutate(saved, { revalidate: false })}
       // A failed read keeps the last data, so a removed connection is
       // dropped from the cache rather than read again.
       onGone={() => void mutate(undefined, { revalidate: false })}
@@ -133,10 +134,13 @@ function ConnectionDetails(): React.ReactElement {
 function ConnectionView({
   connection,
   onChanged,
+  onSaved,
   onGone,
 }: {
   connection: Connection;
   onChanged: () => void;
+  /** Called with the connection as the server saved it. */
+  onSaved: (connection: Connection) => void;
   onGone: () => void;
 }): React.ReactElement {
   const client = useClient();
@@ -432,7 +436,7 @@ function ConnectionView({
           onChanged={onChanged}
         />
       ) : isIdentity ? (
-        <IdentitySettings connection={connection} />
+        <IdentitySettings connection={connection} onSaved={onSaved} />
       ) : isStatic ? (
         <StaticSettings connection={connection} />
       ) : connection.provider === ConnectionProviderName.mcp ? (
