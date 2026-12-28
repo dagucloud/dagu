@@ -1138,7 +1138,9 @@ The event stream `GET /events/stream` takes `namespace`. All topics of a stream 
 except `dagrunnotices:allnamespaces`. A client that needs two namespaces opens two streams.
 
 The topic `dagrunnotices:allnamespaces` gives the latest changes of runs in every namespace that the caller can
-see, up to 100. Each change names its namespace.
+see, up to 100. Each change names its namespace. With external authorization, the topic needs `stream.read` on the
+server. Without it, the topic fails with the code `unauthorized`, and `dagrunnotices:all` still gives the changes of
+the stream's namespace.
 
 A stream always opens, since a browser cannot read the error of a refused one. When it cannot serve its
 namespace, the topics fail with the code `invalid_namespace`, and `message` gives the reason:
@@ -1152,10 +1154,12 @@ namespace, the topics fail with the code `invalid_namespace`, and `message` give
 | The namespace does not exist, or the caller has no role in it | The error above, when it adds topics |
 | The caller loses the role, or the namespace is deleted | A `topic_error` event with the error above for each topic |
 | The credentials of the caller stop working | The stream closes |
+| The external policy stops allowing `stream.read` on the server | A `topic_error` event with the code `unauthorized` for `dagrunnotices:allnamespaces` |
 | A request to `/events/stream/topics` names another namespace than the stream | `400` |
 | The stream has `library` | The error above. The library has no live updates |
 
-Dagu checks the role and the credentials with each heartbeat of the stream, every 10 seconds by default.
+Dagu checks the role, the credentials and the external policy with each heartbeat of the stream, every 10 seconds by
+default.
 
 ### Webhooks
 

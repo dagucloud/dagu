@@ -75,7 +75,10 @@ const (
 	// stream carries live data of every workflow and run of the namespace, so
 	// this action reads all of them. It is asked again at each heartbeat of
 	// an open stream, which closes once the PDP denies it or gives no
-	// decision.
+	// decision. Asked on the server, it reads the notices of the runs of
+	// every namespace, when a stream subscribes to them and again at each
+	// heartbeat; once the PDP denies it, those notices end and the stream
+	// stays open.
 	ActionStreamRead Action = "stream.read"
 	// ActionMCPUse uses the MCP endpoint. Its tools call the API directly,
 	// so this action grants what they do on every namespace: reading, editing

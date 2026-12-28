@@ -2236,6 +2236,12 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		registrar.RegisterFetcher(sse.TopicTypeDAGRunNotices, srv.streamFetch((*apiv1.API).GetDAGRunNoticesData))
 		registrar.SetRefreshMode(sse.TopicTypeDAGRunNotices, sse.TopicRefreshModeOnDemand)
 		registrar.SetMinInterval(sse.TopicTypeDAGRunNotices, dagRunNoticesMinInterval)
+		// The notices of every namespace need stream.read on the server. The
+		// authorizer asks it as a stream subscribes to them and at each
+		// heartbeat, never on a refetch.
+		if srv.config != nil && srv.config.Server.Auth.External.Enabled {
+			registrar.RegisterAuthorizer(sse.TopicTypeDAGRunNotices, srv.apiV1.AuthorizeDAGRunNoticesTopic)
+		}
 		// The connection store's reports of this process's changes and the
 		// connection events of other processes wake the attention topic.
 		// Without the event store it is unsupported, and the badge polls

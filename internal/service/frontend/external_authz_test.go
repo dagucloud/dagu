@@ -4,6 +4,8 @@
 package frontend
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -14,8 +16,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,8 +30,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	openapiv1 "github.com/dagucloud/dagu/v3/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	fileeventstore "github.com/dagucloud/dagu/v3/internal/persis/file/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/sse"
 )
 
 func externalAuthzServerConfig(keysFile, pdpURL string) *config.Config {
@@ -70,6 +81,8 @@ type externalAuthzServer struct {
 	// allowed holds the questions that the PDP allows, written as
 	// "subject action type:id".
 	allowed map[string]bool
+	// asked holds the questions that the PDP got, in order.
+	asked []string
 }
 
 // startExternalAuthzServer serves a server with the external authorization
@@ -97,6 +110,7 @@ func startExternalAuthzServer(t *testing.T, configure func(*ServerConfig), allow
 		assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
 		question := req.Subject.ID + " " + req.Action.Name + " " + req.Resource.Type + ":" + req.Resource.ID
 		s.mu.Lock()
+		s.asked = append(s.asked, question)
 		decision := s.allowed[question]
 		s.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]bool{"decision": decision})
@@ -176,6 +190,13 @@ func (s *externalAuthzServer) deny(question string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.allowed, question)
+}
+
+// questions returns the questions that the PDP got, in order.
+func (s *externalAuthzServer) questions() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.asked)
 }
 
 func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
@@ -263,4 +284,214 @@ func TestServerExternalAuthzFailsAtStart(t *testing.T) {
 	cfg := externalAuthzServerConfig(filepath.Join(t.TempDir(), "missing.pem"), "http://127.0.0.1:1")
 	_, err := NewServer(namespaceSetup(t, context.Background(), cfg, Stores{}))
 	require.ErrorContains(t, err, "auth.external.token.public_keys_file")
+}
+
+// With external authorization, the notices of every namespace need
+// stream.read on the server: a grant on the stream's namespace gives the
+// notices of that namespace alone. The PDP is asked when a stream subscribes
+// to the topic, as it opens or later, and never when the topic reads again.
+func TestServerExternalAuthzNoticesOfEveryNamespace(t *testing.T) {
+	t.Parallel()
+	var billing namespace.Namespace
+	s := startExternalAuthzServer(t, withRunNotices(t, &billing),
+		"carol stream.read namespace:default",
+		"dave stream.read namespace:default", "dave stream.read server:dagu")
+
+	carol := s.openStream(t, "carol", "dagrunnotices:allnamespaces", "dagrunnotices:all")
+	control := streamControl(t, carol)
+	assert.Equal(t, []string{"dagrunnotices:all"}, control.Subscribed)
+	require.Len(t, control.Errors, 1)
+	assert.Equal(t, "dagrunnotices:allnamespaces", control.Errors[0].Topic)
+	assert.Equal(t, "unauthorized", control.Errors[0].Code)
+
+	body, err := json.Marshal(sse.TopicMutationRequest{SessionID: control.SessionID, Add: []string{"dagrunnotices:allnamespaces"}})
+	require.NoError(t, err)
+	resp := s.send(t, http.MethodPost, "/api/v1/events/stream/topics?namespace=default", s.token(t, "carol"), bytes.NewReader(body))
+	defer func() { _ = resp.Body.Close() }()
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	var mutation sse.TopicMutationResponse
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&mutation))
+	assert.Equal(t, []string{"dagrunnotices:all"}, mutation.Subscribed)
+	require.Len(t, mutation.Errors, 1)
+	assert.Equal(t, "unauthorized", mutation.Errors[0].Code)
+
+	dave := s.openStream(t, "dave", "dagrunnotices:allnamespaces")
+	assert.Equal(t, []string{"dagrunnotices:allnamespaces"}, streamControl(t, dave).Subscribed)
+	nextFrame(t, dave, tellsOfRun(t, "dagrunnotices:allnamespaces", ""))
+
+	// Each change reads the topics again.
+	s.changeRun(t, billing, "billed")
+	nextFrame(t, dave, tellsOfRun(t, "dagrunnotices:allnamespaces", "billed"))
+	s.changeRun(t, namespace.Namespace{Name: namespace.DefaultName}, "cleaned")
+	nextFrame(t, dave, tellsOfRun(t, "dagrunnotices:allnamespaces", "cleaned"))
+	cleaned := tellsOfRun(t, "dagrunnotices:all", "cleaned")
+	nextFrame(t, carol, func(frame streamFrame) bool {
+		assert.NotContains(t, frame.data, "billed", "a notice of another namespace reached a stream without the grant")
+		return cleaned(frame)
+	})
+
+	assert.Equal(t, []string{
+		"carol stream.read namespace:default",
+		"carol stream.read server:dagu",
+		"carol stream.read namespace:default",
+		"carol stream.read server:dagu",
+		"dave stream.read namespace:default",
+		"dave stream.read server:dagu",
+	}, s.questions())
+}
+
+// The notices of every namespace are asked about again at each heartbeat:
+// once the PDP takes stream.read on the server away, the topic ends with the
+// code unauthorized, and the stream and its other topics go on.
+func TestServerExternalAuthzNoticesOfEveryNamespaceEnd(t *testing.T) {
+	t.Parallel()
+	var billing namespace.Namespace
+	s := startExternalAuthzServer(t, func(setup *ServerConfig) {
+		withRunNotices(t, &billing)(setup)
+		setup.Config.Server.SSE.HeartbeatInterval = 50 * time.Millisecond
+	}, "dave stream.read namespace:default", "dave stream.read server:dagu")
+
+	dave := s.openStream(t, "dave", "dagrunnotices:allnamespaces", "dagrunnotices:all")
+	assert.Equal(t, []string{"dagrunnotices:all", "dagrunnotices:allnamespaces"}, streamControl(t, dave).Subscribed)
+	s.changeRun(t, billing, "billed")
+	nextFrame(t, dave, tellsOfRun(t, "dagrunnotices:allnamespaces", "billed"))
+
+	s.deny("dave stream.read server:dagu")
+	frame := nextFrame(t, dave, func(frame streamFrame) bool { return frame.event == "topic_error" })
+	var ended sse.TopicMutationError
+	require.NoError(t, json.Unmarshal([]byte(frame.data), &ended))
+	assert.Equal(t, "dagrunnotices:allnamespaces", ended.Topic)
+	assert.Equal(t, "unauthorized", ended.Code)
+	assert.Equal(t, "the notices of every namespace need stream.read on the server: the external authorization policy denies it", ended.Message)
+
+	s.changeRun(t, billing, "billed again")
+	s.changeRun(t, namespace.Namespace{Name: namespace.DefaultName}, "cleaned")
+	cleaned := tellsOfRun(t, "dagrunnotices:all", "cleaned")
+	nextFrame(t, dave, func(frame streamFrame) bool {
+		assert.NotContains(t, frame.data, "billed again", "the notices of every namespace went on after the grant ended")
+		return cleaned(frame)
+	})
+}
+
+// withRunNotices gives a server what the notices of runs read, the run
+// events and the default namespace's DAGs, and a namespace billing beside
+// the default one.
+func withRunNotices(t *testing.T, billing *namespace.Namespace) func(*ServerConfig) {
+	return func(setup *ServerConfig) {
+		events, err := fileeventstore.New(filepath.Join(t.TempDir(), "events"))
+		require.NoError(t, err)
+		setup.Stores.Event = eventstore.New(events)
+		setup.DAGRepository = setup.NamespaceStores.Default().DAGRepository
+		*billing, err = setup.Stores.Namespaces.Create(t.Context(), namespace.CreateInput{Name: "billing"})
+		require.NoError(t, err)
+		// The server serves billing from its start.
+		require.NoError(t, setup.NamespaceStores.Refresh(t.Context()))
+	}
+}
+
+// changeRun tells the API of ns that the run runID of its DAG etl
+// succeeded, as the run events of ns would, and wakes the topics of the
+// notices that the change reaches.
+func (s *externalAuthzServer) changeRun(t *testing.T, ns namespace.Namespace, runID string) {
+	t.Helper()
+	target, ok := s.srv.namespaceAPIs.get(ns)
+	require.True(t, ok, "the stores of namespace %q are not open", ns.Name)
+	scope, ok := s.srv.topicScope(target)
+	require.True(t, ok)
+	target.DAGRunsChanged([]*eventstore.DAGRunStatusSnapshot{{Name: "etl", DAGFile: "etl", DAGRunID: runID, Status: ir.Succeeded}})
+	s.srv.sseMultiplexer.WakeTopicType(scope, sse.TopicTypeDAGRunNotices)
+	s.srv.sseMultiplexer.WakeTopicType(sse.EveryNamespaceScope, sse.TopicTypeDAGRunNotices)
+}
+
+// streamFrame is one event of an event stream.
+type streamFrame struct {
+	event string
+	data  string
+}
+
+// openStream opens, as sub, the event stream of the default namespace with
+// topics, and returns its events until the test ends.
+func (s *externalAuthzServer) openStream(t *testing.T, sub string, topics ...string) <-chan streamFrame {
+	t.Helper()
+	query := url.Values{"namespace": {namespace.DefaultName}, "topic": topics}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.baseURL+"/api/v1/events/stream?"+query.Encode(), nil)
+	require.NoError(t, err)
+	req.Header.Set("X-Identity-Token", s.token(t, sub))
+	// A compressed response would hold events back in the compressor.
+	req.Header.Set("Accept-Encoding", "identity")
+	// The stream outlives the timeout of s.client.
+	resp, err := (&http.Client{Transport: &http.Transport{DisableKeepAlives: true}}).Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	frames := make(chan streamFrame)
+	go func() {
+		defer close(frames)
+		scanner := bufio.NewScanner(resp.Body)
+		var frame streamFrame
+		for scanner.Scan() {
+			switch line := scanner.Text(); {
+			case line == "" && frame.data != "":
+				select {
+				case frames <- frame:
+				case <-t.Context().Done():
+					return
+				}
+				frame = streamFrame{}
+			case strings.HasPrefix(line, "event: "):
+				frame.event = strings.TrimPrefix(line, "event: ")
+			case strings.HasPrefix(line, "data: "):
+				frame.data = strings.TrimPrefix(line, "data: ")
+			}
+		}
+	}()
+	return frames
+}
+
+// streamControl returns the control event that a stream of frames opens
+// with.
+func streamControl(t *testing.T, frames <-chan streamFrame) sse.StreamControlEvent {
+	t.Helper()
+	frame := nextFrame(t, frames, func(streamFrame) bool { return true })
+	require.Equal(t, "control", frame.event)
+	var control sse.StreamControlEvent
+	require.NoError(t, json.Unmarshal([]byte(frame.data), &control))
+	return control
+}
+
+// nextFrame returns the next frame of a stream that match accepts. The test
+// fails when the stream ends or sends none in time.
+func nextFrame(t *testing.T, frames <-chan streamFrame, match func(streamFrame) bool) streamFrame {
+	t.Helper()
+	timeout := time.After(streamWaitTimeout(t))
+	for {
+		select {
+		case frame, ok := <-frames:
+			require.True(t, ok, "the stream ended")
+			if match(frame) {
+				return frame
+			}
+		case <-timeout:
+			require.FailNow(t, "the stream sent no awaited event in time")
+		}
+	}
+}
+
+// tellsOfRun matches a message of topic whose notices tell of the run
+// runID, or any message of topic when runID is empty.
+func tellsOfRun(t *testing.T, topic, runID string) func(streamFrame) bool {
+	return func(frame streamFrame) bool {
+		if frame.event != "message" {
+			return false
+		}
+		var message struct {
+			Topic   string                  `json:"topic"`
+			Payload openapiv1.DAGRunNotices `json:"payload"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(frame.data), &message))
+		return message.Topic == topic && (runID == "" || slices.ContainsFunc(message.Payload.Changes, func(change openapiv1.DAGRunNotice) bool {
+			return change.Run.DagRunId == runID
+		}))
+	}
 }
