@@ -429,6 +429,9 @@ them. The first matching row decides:
 A process that starts before the coordinator, with the same data directory, changes to TLS when the coordinator is
 there.
 
+A process can have both the data directory of a coordinator and certificate files. It then uses built-in TLS for the
+address that the coordinator registered, and the files for every other address.
+
 **The address does not matter for built-in TLS.** Dagu does not compare the certificate of the coordinator with its
 address. So a process can use an IP address, another name, or a forwarded port. A proxy between them must pass TLS
 through without ending it. It can choose the coordinator by the host name that the process calls. Built-in TLS needs
@@ -444,6 +447,9 @@ through. In the last case, for example behind a proxy that expects plaintext, th
 ```text
 The coordinator's address did not answer with TLS. If a proxy on the way passes only plaintext, let it pass TLS, or set peer.insecure: true to use plaintext.
 ```
+
+With `peer.insecure: false` and own certificates, only the check prints it. The process logs the error of the
+connection.
 
 **A coordinator of another Dagu.** A process can share the data directory of one coordinator and call another one that
 is not registered there. An example is a laptop that runs its own `dagu start-all` and calls the coordinator of a team.
@@ -605,9 +611,9 @@ peer:
   peer token until it expires.
 - **Every process that calls the coordinator needs these keys**, also one that shares its data directory.
 - **The address matters here.** The certificate must name the address that the processes call.
-- **The files replace plaintext, not built-in TLS.** A process that shares the data directory of a coordinator with
-  built-in TLS, or that has a worker certificate, goes on using it. Set `peer.insecure: false` to use the files
-  instead.
+- **The files replace plaintext, not built-in TLS.** A process with a worker certificate goes on using it. A process
+  that shares the data directory of a coordinator with built-in TLS goes on using that for the address that the
+  coordinator registered. Set `peer.insecure: false` to use the files instead.
 - **`peer.cert_file` and `peer.key_file` belong together.** With only one of them, the connection fails.
 
 At its start, the coordinator checks its certificate:

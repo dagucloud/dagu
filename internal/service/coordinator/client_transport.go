@@ -879,6 +879,10 @@ func (c *connectionCredentials) ClientHandshake(ctx context.Context, _ string, r
 	if err != nil {
 		first := c.link.handshakeFailed(err)
 		t.failed(address, plan, conn, err, first)
+		if plan.own != nil {
+			// The start line can name another source.
+			err = fmt.Errorf("TLS with the %s: %w", sourceTLSFiles, err)
+		}
 		return nil, nil, err
 	}
 	c.link.handshakeFailed(nil)

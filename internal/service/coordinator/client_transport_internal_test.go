@@ -268,27 +268,40 @@ func TestClientTransportNoTLSAnswer(t *testing.T) {
 }
 
 // A client with peer.insecure unset uses TLS from its TLS files with a
-// coordinator that serves own certificates. Files that do not load, or do
-// not fit the coordinator, fail the call.
+// coordinator that serves own certificates, also when it knows the CA
+// certificate of another coordinator.
 func TestClientTransportTLSFiles(t *testing.T) {
 	t.Parallel()
 
 	ca := newTestCA(t)
-	fitting := publishedCA(t, ca)
 	coord := serveTestCoordinator(t, ownCertificateCredentials(t, ca))
 	member := coord.member("")
-
 	config := unset(*DefaultConfig())
-	config.CAFile = fitting
+	config.CAFile = publishedCA(t, ca)
 	assert.Empty(t, healthCheck(t, newTestClient(t, &config, member), member))
 	assert.True(t, coord.lastTLS.Load())
 
+	config.FallbackFile = ""
+	config.PublishedCAFile = publishedCA(t, newTestCA(t))
+	lines := healthCheck(t, newTestClient(t, &config, otherCoordinator), member)
+	assert.Equal(t, []string{"Peer transport to " + coord.addr + ": TLS (from peer TLS files)"}, transportLines(lines))
+}
+
+// TLS files that do not load, or do not fit the coordinator, fail the call
+// to a coordinator that serves h2c too.
+func TestClientTransportTLSFilesFail(t *testing.T) {
+	t.Parallel()
+
+	ca := newTestCA(t)
+	fitting := publishedCA(t, ca)
+	coord := serveTestCoordinator(t, builtinCredentials(t, ca))
+	member := coord.member("")
 	for _, tc := range []struct {
 		name   string
 		config Config
 		want   string
 	}{
-		{name: "OtherCA", config: Config{CAFile: publishedCA(t, newTestCA(t))}, want: "certificate signed by unknown authority"},
+		{name: "OtherCA", config: Config{CAFile: publishedCA(t, newTestCA(t))}, want: "TLS with the peer TLS files: "},
 		{name: "MissingFile", config: Config{CAFile: filepath.Join(t.TempDir(), "ca.crt")}, want: "failed to read CA certificate"},
 		{name: "CertFileWithoutKey", config: Config{CAFile: fitting, CertFile: "client.crt"}, want: "peer.cert_file and peer.key_file must be set together"},
 	} {
