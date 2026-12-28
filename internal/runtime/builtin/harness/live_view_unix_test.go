@@ -54,7 +54,15 @@ say '{"type":"result","subtype":"success","result":"All done.","session_id":"s"}
 	ran := make(chan error, 1)
 	go func() { ran <- exec.Run(ctx) }()
 
-	require.Eventually(t, func() bool { return strings.Contains(stepLog.String(), "[Bash]") }, 30*time.Second, 20*time.Millisecond)
+	for timeout := time.After(30 * time.Second); !strings.Contains(stepLog.String(), "[Bash]"); {
+		select {
+		case err := <-ran:
+			require.FailNow(t, "the agent ended before it ran a command", "error: %v\nstep log: %s", err, stepLog.String())
+		case <-timeout:
+			require.FailNow(t, "the agent ran no command", "step log: %s", stepLog.String())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 	assert.Empty(t, stdout.String())
 	require.NoError(t, os.WriteFile(seen, nil, 0o600))
 	require.NoError(t, <-ran)

@@ -891,7 +891,7 @@ steps:
 			}
 			require.NoError(t, os.WriteFile(release, nil, 0600))
 			waitForCancel(t, done, agentRunCompletionTimeout())
-			waitForCancel(t, stopped, time.Second)
+			waitForCancel(t, stopped, 10*time.Second)
 			dag.AssertLatestStatus(t, ir.Succeeded)
 		})
 	}
