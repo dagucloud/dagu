@@ -58,7 +58,25 @@ func externalAuthzServerConfig(keysFile, pdpURL string) *config.Config {
 	}
 }
 
-func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
+// externalAuthzServer is a server with the external authorization hook on,
+// and the PDP it asks.
+type externalAuthzServer struct {
+	srv     *Server
+	baseURL string
+	client  *http.Client
+	priv    ed25519.PrivateKey
+
+	mu sync.Mutex
+	// allowed holds the questions that the PDP allows, written as
+	// "subject action type:id".
+	allowed map[string]bool
+}
+
+// startExternalAuthzServer serves a server with the external authorization
+// hook on until the test ends. Its PDP allows the questions in allowed.
+// configure, when set, changes the setup before the server is built.
+func startExternalAuthzServer(t *testing.T, configure func(*ServerConfig), allowed ...string) *externalAuthzServer {
+	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	der, err := x509.MarshalPKIXPublicKey(pub)
@@ -66,11 +84,9 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	keysFile := filepath.Join(t.TempDir(), "keys.pem")
 	require.NoError(t, os.WriteFile(keysFile, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o600))
 
-	var mu sync.Mutex
-	allowed := map[string]bool{
-		"alice server.read server:dagu":       true,
-		"carol stream.read namespace:default": true,
-		"carol mcp.use server:dagu":           true,
+	s := &externalAuthzServer{priv: priv, allowed: make(map[string]bool)}
+	for _, question := range allowed {
+		s.allowed[question] = true
 	}
 	pdp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -80,9 +96,9 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 		}
 		assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
 		question := req.Subject.ID + " " + req.Action.Name + " " + req.Resource.Type + ":" + req.Resource.ID
-		mu.Lock()
-		decision := allowed[question]
-		mu.Unlock()
+		s.mu.Lock()
+		decision := s.allowed[question]
+		s.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]bool{"decision": decision})
 	}))
 	t.Cleanup(pdp.Close)
@@ -91,9 +107,11 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	t.Cleanup(cancel)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	cfg := externalAuthzServerConfig(keysFile, pdp.URL)
-	cfg.Server.SSE.HeartbeatInterval = 50 * time.Millisecond
-	srv, err := NewServer(namespaceSetup(t, ctx, cfg, Stores{}), WithListener(listener),
+	setup := namespaceSetup(t, ctx, externalAuthzServerConfig(keysFile, pdp.URL), Stores{})
+	if configure != nil {
+		configure(&setup)
+	}
+	srv, err := NewServer(setup, WithListener(listener),
 		WithLicenseManager(license.NewTestManager(license.FeatureSSO, license.FeatureRBAC)))
 	require.NoError(t, err)
 	parseSharedSpec(t, srv)
@@ -111,38 +129,62 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 		}
 	})
 
-	client := &http.Client{
+	s.srv = srv
+	s.client = &http.Client{
 		Transport: &http.Transport{DisableKeepAlives: true},
 		Timeout:   5 * time.Second,
 	}
-	baseURL := "http://" + listener.Addr().String()
+	s.baseURL = "http://" + listener.Addr().String()
 	require.Eventually(t, func() bool {
-		resp, err := client.Get(baseURL + "/api/v1/health")
+		resp, err := s.client.Get(s.baseURL + "/api/v1/health")
 		if err != nil {
 			return false
 		}
 		return resp.Body.Close() == nil
 	}, 10*time.Second, 20*time.Millisecond, "server never started serving")
+	return s
+}
 
-	token := func(sub string) string {
-		now := time.Now()
-		signed, err := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
-			"iss": "gw", "aud": "dagu", "sub": sub,
-			"iat": now.Add(-time.Second).Unix(), "exp": now.Add(time.Minute).Unix(),
-		}).SignedString(priv)
-		require.NoError(t, err)
-		return signed
+// token returns an identity token that names sub.
+func (s *externalAuthzServer) token(t *testing.T, sub string) string {
+	t.Helper()
+	now := time.Now()
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
+		"iss": "gw", "aud": "dagu", "sub": sub,
+		"iat": now.Add(-time.Second).Unix(), "exp": now.Add(time.Minute).Unix(),
+	}).SignedString(s.priv)
+	require.NoError(t, err)
+	return signed
+}
+
+// send sends a request with body and the identity token tok, none when tok
+// is empty.
+func (s *externalAuthzServer) send(t *testing.T, method, path, tok string, body io.Reader) *http.Response {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, s.baseURL+path, body)
+	require.NoError(t, err)
+	if tok != "" {
+		req.Header.Set("X-Identity-Token", tok)
 	}
-	send := func(method, path, tok string) *http.Response {
-		req, err := http.NewRequestWithContext(ctx, method, baseURL+path, nil)
-		require.NoError(t, err)
-		if tok != "" {
-			req.Header.Set("X-Identity-Token", tok)
-		}
-		resp, err := client.Do(req)
-		require.NoError(t, err)
-		return resp
-	}
+	resp, err := s.client.Do(req)
+	require.NoError(t, err)
+	return resp
+}
+
+// deny makes the PDP deny question from now on.
+func (s *externalAuthzServer) deny(question string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.allowed, question)
+}
+
+func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
+	s := startExternalAuthzServer(t, func(setup *ServerConfig) {
+		setup.Config.Server.SSE.HeartbeatInterval = 50 * time.Millisecond
+	}, "alice server.read server:dagu", "carol stream.read namespace:default", "carol mcp.use server:dagu")
+	ctx, baseURL := t.Context(), s.baseURL
+	token := func(sub string) string { return s.token(t, sub) }
+	send := func(method, path, tok string) *http.Response { return s.send(t, method, path, tok, nil) }
 	status := func(method, path, tok string) int {
 		resp := send(method, path, tok)
 		require.NoError(t, resp.Body.Close())
@@ -194,9 +236,7 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	stream := send(http.MethodGet, "/api/v1/events/stream", token("carol"))
 	defer func() { _ = stream.Body.Close() }()
 	require.Equal(t, http.StatusOK, stream.StatusCode)
-	mu.Lock()
-	delete(allowed, "carol stream.read namespace:default")
-	mu.Unlock()
+	s.deny("carol stream.read namespace:default")
 	closed := make(chan error, 1)
 	go func() {
 		_, err := io.Copy(io.Discard, stream.Body)
