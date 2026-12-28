@@ -509,6 +509,7 @@ func init() {
 		Script:           true,
 		Shell:            true,
 		Stdin:            true,
+		WritesOutputFile: true,
 		Identity:         true,
 		Sandbox:          true,
 		CommandContext:   commandContext,

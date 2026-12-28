@@ -4,6 +4,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -25,12 +26,12 @@ import (
 
 var outputFileDelimiterPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-func readDeclaredStepOutputs(ctx context.Context, path string, sandboxed bool, declarations []ir.StepOutputDeclaration) (map[string]string, error) {
-	data, err := readStepOutputFile(ctx, path, sandboxed, maxOutputSize(ctx))
+func readStepOutputs(ctx context.Context, path string, step ir.Step) (map[string]any, error) {
+	data, err := readStepOutputFile(ctx, path, step.Sandboxed(), maxOutputSize(ctx))
 	if err != nil {
 		return nil, err
 	}
-	return parseDeclaredStepOutputs(data, declarations)
+	return parseStepOutputs(data, step)
 }
 
 func readStepOutputFile(ctx context.Context, path string, sandboxed bool, limit int64) ([]byte, error) {
@@ -73,23 +74,100 @@ func OutputFileUnavailable(ctx context.Context, err error) error {
 	return nil
 }
 
-func parseDeclaredStepOutputs(data []byte, declarations []ir.StepOutputDeclaration) (map[string]string, error) {
+// parseStepOutputs returns the outputs that step wrote to its output file, as
+// a run stores them. The file holds records or one JSON object, and names each
+// output once. A step that declares outputs writes each of them and no other
+// name, and each output is its text. A step that declares none publishes every
+// name that it writes, and a member of a JSON object keeps its JSON value.
+func parseStepOutputs(data []byte, step ir.Step) (map[string]any, error) {
 	if !utf8.Valid(data) {
 		return nil, fmt.Errorf("step output file is not valid UTF-8")
 	}
 
+	declarations := step.ValueOutputs()
 	declared := make(map[string]ir.StepOutputDeclaration, len(declarations))
 	for _, declaration := range declarations {
 		declared[declaration.Name] = declaration
 	}
+	values := make(map[string]any, len(declarations))
+	undeclared := !step.DeclaresOutputs()
 
-	text := normalizeOutputFileLineEndings(string(data))
-	values := make(map[string]string, len(declarations))
-	if text == "" {
-		if len(declarations) == 0 {
-			return values, nil
-		}
+	var err error
+	if bytes.HasPrefix(data, []byte("{")) {
+		err = parseOutputObject(data, func(name string, value json.RawMessage) error {
+			if undeclared {
+				return recordStepOutput(values, name, value)
+			}
+			text, err := jsonOutputText(value, declared[name].Type == ir.StepDeclaredOutputTypeJSON)
+			if err != nil {
+				return err
+			}
+			return recordDeclaredStepOutput(values, declared, name, text)
+		})
+	} else {
+		err = parseOutputRecords(data, func(name, value string) error {
+			if undeclared {
+				return recordStepOutput(values, name, value)
+			}
+			return recordDeclaredStepOutput(values, declared, name, value)
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(values) < len(declarations) {
 		return nil, missingDeclaredOutputError(declarations, values)
+	}
+	return values, nil
+}
+
+// parseOutputObject passes each member of the JSON object in data to record,
+// in the order of the file.
+func parseOutputObject(data []byte, record func(name string, value json.RawMessage) error) error {
+	if !json.Valid(data) {
+		return fmt.Errorf("step output file starts with { but is not a valid JSON object")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if _, err := decoder.Token(); err != nil {
+		return err
+	}
+	for decoder.More() {
+		name, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		if err := record(name.(string), value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// jsonOutputText returns the text that a declared output gets from a member of
+// a JSON object: the content of a string for a string output, and the JSON
+// text of the value otherwise. A null is not a string, so it gives null.
+func jsonOutputText(value json.RawMessage, asJSON bool) (string, error) {
+	var text string
+	if !asJSON && bytes.HasPrefix(value, []byte(`"`)) && json.Unmarshal(value, &text) == nil {
+		return text, nil
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, value); err != nil {
+		return "", err
+	}
+	return compact.String(), nil
+}
+
+// parseOutputRecords passes each record in data to record, in the order of
+// the file.
+func parseOutputRecords(data []byte, record func(name, value string) error) error {
+	text := normalizeOutputFileLineEndings(string(data))
+	if text == "" {
+		return nil
 	}
 
 	lines := strings.Split(text, "\n")
@@ -100,7 +178,7 @@ func parseDeclaredStepOutputs(data []byte, declarations []ir.StepOutputDeclarati
 	for idx := 0; idx < len(lines); idx++ {
 		line := lines[idx]
 		if line == "" {
-			return nil, fmt.Errorf("empty line at line %d is not a valid step output record", idx+1)
+			return fmt.Errorf("empty line at line %d is not a valid step output record", idx+1)
 		}
 
 		equalsAt := strings.Index(line, "=")
@@ -109,42 +187,38 @@ func parseDeclaredStepOutputs(data []byte, declarations []ir.StepOutputDeclarati
 			name := line[:heredocAt]
 			delimiter := line[heredocAt+len("<<"):]
 			if name == "" {
-				return nil, fmt.Errorf("missing output name at line %d", idx+1)
+				return fmt.Errorf("missing output name at line %d", idx+1)
 			}
 			if delimiter == "" || !outputFileDelimiterPattern.MatchString(delimiter) {
-				return nil, fmt.Errorf("invalid multiline delimiter at line %d", idx+1)
+				return fmt.Errorf("invalid multiline delimiter at line %d", idx+1)
 			}
 			end := idx + 1
 			for end < len(lines) && lines[end] != delimiter {
 				end++
 			}
 			if end >= len(lines) {
-				return nil, fmt.Errorf("unclosed multiline output %q", name)
+				return fmt.Errorf("unclosed multiline output %q", name)
 			}
-			if err := recordDeclaredStepOutput(values, declared, name, strings.Join(lines[idx+1:end], "\n")); err != nil {
-				return nil, err
+			if err := record(name, strings.Join(lines[idx+1:end], "\n")); err != nil {
+				return err
 			}
 			idx = end
 			continue
 		}
 
 		if equalsAt < 0 {
-			return nil, fmt.Errorf("invalid step output record at line %d", idx+1)
+			return fmt.Errorf("invalid step output record at line %d", idx+1)
 		}
 		name := line[:equalsAt]
 		value := line[equalsAt+1:]
 		if name == "" {
-			return nil, fmt.Errorf("missing output name at line %d", idx+1)
+			return fmt.Errorf("missing output name at line %d", idx+1)
 		}
-		if err := recordDeclaredStepOutput(values, declared, name, value); err != nil {
-			return nil, err
+		if err := record(name, value); err != nil {
+			return err
 		}
 	}
-
-	if len(values) != len(declarations) {
-		return nil, missingDeclaredOutputError(declarations, values)
-	}
-	return values, nil
+	return nil
 }
 
 func normalizeOutputFileLineEndings(value string) string {
@@ -153,7 +227,7 @@ func normalizeOutputFileLineEndings(value string) string {
 }
 
 func recordDeclaredStepOutput(
-	values map[string]string,
+	values map[string]any,
 	declared map[string]ir.StepOutputDeclaration,
 	name string,
 	value string,
@@ -162,14 +236,20 @@ func recordDeclaredStepOutput(
 	if !ok {
 		return fmt.Errorf("undeclared step output %q", name)
 	}
-	if _, exists := values[name]; exists {
-		return fmt.Errorf("duplicate step output %q", name)
-	}
 	if declaration.Type == ir.StepDeclaredOutputTypeJSON && !json.Valid([]byte(value)) {
 		return fmt.Errorf("step output %q is not valid JSON", name)
 	}
 	if err := checkDeclaredOutputSchema(declaration, value); err != nil {
 		return err
+	}
+	return recordStepOutput(values, name, value)
+}
+
+// recordStepOutput publishes value under name, which an output file holds only
+// once.
+func recordStepOutput(values map[string]any, name string, value any) error {
+	if _, exists := values[name]; exists {
+		return fmt.Errorf("duplicate step output %q", name)
 	}
 	values[name] = value
 	return nil
@@ -206,7 +286,7 @@ func checkDeclaredOutputSchema(declaration ir.StepOutputDeclaration, value strin
 	return nil
 }
 
-func missingDeclaredOutputError(declarations []ir.StepOutputDeclaration, values map[string]string) error {
+func missingDeclaredOutputError(declarations []ir.StepOutputDeclaration, values map[string]any) error {
 	for _, declaration := range declarations {
 		if _, ok := values[declaration.Name]; !ok {
 			return fmt.Errorf("declared step output %q was not emitted", declaration.Name)
@@ -215,7 +295,7 @@ func missingDeclaredOutputError(declarations []ir.StepOutputDeclaration, values 
 	return fmt.Errorf("declared step outputs were not emitted")
 }
 
-func serializeDeclaredStepOutputs(ctx context.Context, values map[string]string) (string, error) {
+func serializeDeclaredStepOutputs(ctx context.Context, values any) (string, error) {
 	data, err := json.Marshal(values)
 	if err != nil {
 		return "", fmt.Errorf("failed to serialize step outputs: %w", err)
@@ -335,19 +415,19 @@ func declaredOutputText(value any, asJSON bool) (string, error) {
 	return string(data), nil
 }
 
+// captureDeclaredStepOutputs publishes the names that the step wrote to its
+// output file. A name already published keeps its value.
 func (n *Node) captureDeclaredStepOutputs(ctx context.Context) error {
-	declarations := n.Step().ValueOutputs()
 	path := n.stepOutputFile()
 	if path == "" {
 		return fmt.Errorf("%s was not set", runenv.EnvKeyDAGUOutputFile)
 	}
 
-	values, err := readDeclaredStepOutputs(ctx, path, n.Step().Sandboxed(), declarations)
+	values, err := readStepOutputs(ctx, path, n.Step())
 	if err != nil {
 		return fmt.Errorf("failed to parse %s: %w", runenv.EnvKeyDAGUOutputFile, err)
 	}
 	if len(values) == 0 {
-		n.clearStepOutputsValue()
 		return nil
 	}
 
@@ -355,6 +435,5 @@ func (n *Node) captureDeclaredStepOutputs(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	n.setStepOutputsValue(serialized)
-	return nil
+	return n.publishCapturedStepOutputs(ctx, serialized)
 }
