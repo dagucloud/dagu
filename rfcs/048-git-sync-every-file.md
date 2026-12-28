@@ -299,6 +299,10 @@ Git has 3 changes that are not on this server
 - **A conflict** shows the last synced version, this server's, and Git's. Choose
   **Use Git's version** or **Keep this server's version**. Until then, this
   server's version keeps running, and no conflict markers reach the DAG directory.
+- **A moved DAG can lose its access.** When an identity in its file has the scope `dag`,
+  the provider refuses the DAG under the new path until someone sets up trust again. The
+  preview of a pull or a publish says so, as [a rename
+  does](../specs/116-workload-identity.md#when-a-subject-changes).
 - **If the synced folder is suddenly empty in Git,** the pull stops and changes
   nothing.
 
