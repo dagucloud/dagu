@@ -664,7 +664,11 @@ A token is signed with RS256. It always has these claims:
 ### When a subject changes
 
 - **A file is moved or renamed.** Later runs have a new subject, and the provider must trust it anew. A
-  retry of an earlier run keeps the old one.
+  retry of an earlier run keeps the old one. The old trust should be removed from the provider, since a
+  new DAG with the old file name would get the same access. A rename in the web UI or
+  [over MCP](022-mcp-change-tool.md#renaming-a-dag) warns about both when an identity in the file has the
+  scope `dag`. The identities of steps, secrets and other DAGs in the file count. A named connection
+  counts with its own scope, and also when Dagu cannot read it.
 - **A file is a symbolic link.** The subject has the path of the link, and not of the file that it leads
   to. It stays the same when the link later leads elsewhere. So `etl.yaml` in a mounted Kubernetes
   ConfigMap is always `dag:etl`.
