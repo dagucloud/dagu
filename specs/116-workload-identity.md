@@ -16,7 +16,7 @@ This spec defines:
 - what a server needs to sign tokens, and how its keys are rotated
 - what differs for a run on a worker
 - what an identity protects against, and what it does not
-- the commands, the REST API, the UI and the permissions of identities
+- the commands, the REST API, the MCP actions, the UI and the permissions of identities
 
 It does not define how a provider trades a token for access of its own, or how Dagu could accept the
 token of another system.
@@ -987,6 +987,18 @@ The routes are those of [Spec 107](107-connections.md#rest-api), with these diff
 The details of a DAG list its identities in `identities`. Each entry has the `name` to use in a request,
 and the names of its `steps` and `secrets`. When the server is not connected to Dagu Cloud,
 `identityErrorCode` is `not_connected`.
+
+## MCP
+
+An AI client uses two actions of `dagu_execute`. [Spec 036](036-mcp-execute-tool.md#identities) defines them:
+
+| Action | Used in place of |
+| --- | --- |
+| `setup_identity` | `dagu identity setup` |
+| `test_identity` | `dagu identity test` |
+
+They return what the REST API returns, and need the same permissions. The result of `setup_identity` says that the
+setup changes the cloud account of the user, and that the client runs it only when the user asks for that.
 
 ## User interface
 
