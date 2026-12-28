@@ -148,6 +148,8 @@ export const gitSyncMessages = defineMessages({
     'Side by side': 'Side by side',
     Inline: 'Inline',
     'Loading the file...': 'Loading the file...',
+    'You do not have permission to read the base config.':
+      'You do not have permission to read the base config.',
     'Changed here {time}': 'Changed here {time}',
     'Changed here {time}, from {commit} in the repository':
       'Changed here {time}, from {commit} in the repository',
@@ -323,6 +325,8 @@ export const gitSyncMessages = defineMessages({
     'Side by side': '并排',
     Inline: '内联',
     'Loading the file...': '正在加载文件...',
+    'You do not have permission to read the base config.':
+      '你没有查看基础配置的权限。',
     'Changed here {time}': '{time}在此处更改',
     'Changed here {time}, from {commit} in the repository':
       '{time}在此处更改，基于仓库中的 {commit}',
@@ -504,6 +508,8 @@ export const gitSyncMessages = defineMessages({
     'Side by side': '横並び',
     Inline: 'インライン',
     'Loading the file...': 'ファイルを読み込み中...',
+    'You do not have permission to read the base config.':
+      'ベース設定を見る権限がありません。',
     'Changed here {time}': '{time}にここで変更',
     'Changed here {time}, from {commit} in the repository':
       '{time}にここで変更（リポジトリの {commit} から）',
@@ -695,6 +701,8 @@ export const gitSyncMessages = defineMessages({
     'Side by side': 'Nebeneinander',
     Inline: 'Untereinander',
     'Loading the file...': 'Datei wird geladen …',
+    'You do not have permission to read the base config.':
+      'Sie haben keine Berechtigung, die Grundkonfiguration zu lesen.',
     'Changed here {time}': 'Hier {time} geändert',
     'Changed here {time}, from {commit} in the repository':
       'Hier {time} geändert, ausgehend von {commit} im Repository',
@@ -887,6 +895,8 @@ export const gitSyncMessages = defineMessages({
     'Side by side': 'Côte à côte',
     Inline: 'Unifié',
     'Loading the file...': 'Chargement du fichier…',
+    'You do not have permission to read the base config.':
+      'Vous n’avez pas l’autorisation de lire la configuration de base.',
     'Changed here {time}': 'Modifié ici {time}',
     'Changed here {time}, from {commit} in the repository':
       'Modifié ici {time}, à partir de {commit} du dépôt',
