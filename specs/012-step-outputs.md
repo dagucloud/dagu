@@ -246,12 +246,11 @@ steps:
       - name: image_tag
 ```
 
-Warning-only undeclared output reference:
+Undeclared output reference:
 
-These examples show Dagu validation behavior.
-Dagu preserves unresolved references as text.
-Dagu does not shell-escape resolved values or preserved references.
-Quote the reference when a shell-backed `run` field needs the literal text.
+`dagu validate` warns about the reference.
+In a run, `build` succeeds without the output, so `deploy` fails before it starts
+([Spec 007](007-value-resolution-steps.md#outputs-without-a-value)).
 
 ```yaml
 steps:

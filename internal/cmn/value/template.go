@@ -6,6 +6,7 @@ package value
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -355,6 +356,9 @@ func resolveBindings(
 			value, err = bindingValue(ctx, path, scope, true)
 		}
 		if err != nil {
+			if _, missing := errors.AsType[*missingOutputError](err); missing {
+				return "", err
+			}
 			addUnresolvedReferenceNotice(notices, field.path, token, err)
 			return protectOriginal(token), nil
 		}
@@ -765,16 +769,15 @@ func bindingStepOutputValue(ctx context.Context, segments []string, steps map[st
 	if len(steps) == 0 && !requireValue {
 		return nil, nil
 	}
-	stepName := segments[1]
-	outputName := segments[3]
-	value, ok := resolveDeclaredStepOutput(ctx, stepName, outputName, steps)
-	if ok {
+	outputName, part, _ := splitOutputPath(strings.Join(segments[3:], "."))
+	value, err := resolveDeclaredStepOutput(ctx, segments[1], outputName, part, steps)
+	if err == nil {
 		return value, nil
 	}
 	if !requireValue {
 		return nil, nil
 	}
-	return nil, fmt.Errorf("unknown steps.%s.outputs.%s binding", stepName, outputName)
+	return nil, err
 }
 
 func bindingMapValue(namespace, name string, values Values, requireValue bool) (any, error) {
@@ -931,13 +934,14 @@ func supportedStrictBinding(segments []string) bool {
 	case "env":
 		return len(segments) == 2 && ValidEnvName(segments[1])
 	case "steps":
-		if len(segments) != 4 || segments[2] != "outputs" {
+		if len(segments) < 4 || segments[2] != "outputs" {
 			return false
 		}
 		if !validStepOutputStepName(segments[1]) {
 			return false
 		}
-		return validOutputPathSegment(segments[3])
+		_, _, ok := splitOutputPath(strings.Join(segments[3:], "."))
+		return ok
 	case "foreach":
 		if len(segments) != 2 && len(segments) != 3 {
 			return false

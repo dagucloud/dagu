@@ -287,7 +287,7 @@ steps:
     run: |
       echo ${steps.build.outputs.image}
       echo \${steps.build.outputs.image}
-      echo ${steps.build.outputs.meta.tag}
+      echo ${steps.build.outputs.image.tag}
       echo ${steps.build-step.outputs.image}
       echo ${build.output.image}
       echo ${step.xxx.foo}

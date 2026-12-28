@@ -9,7 +9,7 @@ import {
   isInRunField,
   type ReferenceEditorState,
 } from './editorState';
-import { referenceTokenAt } from './tokens';
+import { referenceTokenAt, stepOutputOf } from './tokens';
 
 type Monaco = typeof import('monaco-editor');
 
@@ -59,8 +59,14 @@ export function computeReferenceHover(
   if (token.kind !== 'canonical') {
     return null;
   }
+  // A reference to a part of a step output has the candidate of the output.
+  const { id, output } = stepOutputOf(token.path);
+  const whole =
+    token.namespace === 'steps'
+      ? `\${steps.${id}.outputs.${output}}`
+      : token.text;
   const candidate = candidatesAt(text, offset, state).find(
-    (c) => c.token === token.text
+    (c) => c.token === whole
   );
   if (candidate) {
     const lines = [

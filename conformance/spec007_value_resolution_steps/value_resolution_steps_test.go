@@ -14,6 +14,7 @@ func TestValidateStepOutputReferenceNotices(t *testing.T) {
 
 	validCases := []string{
 		"valid_reference.yaml",
+		"output_part.yaml",
 		"quiet_unsupported_escaped.yaml",
 		"stdout_outputs_publish_step_outputs.yaml",
 		"output_schema_publishes_step_outputs.yaml",
@@ -92,10 +93,10 @@ func TestRuntimeStepOutputReferenceResolution(t *testing.T) {
 			content: "v1.2.3\n",
 		},
 		{
-			name:    "unknown output preserves literal",
-			file:    "unknown_output_name.yaml",
-			output:  "unknown-output-name.txt",
-			content: "${steps.build.outputs.tag}\n",
+			name:    "reference reads a part of a JSON output",
+			file:    "output_part.yaml",
+			output:  "output-part.txt",
+			content: "v1.2.3\nlatest\n",
 		},
 		{
 			name:    "root env has no step output scope",
@@ -143,7 +144,7 @@ func TestRuntimeStepOutputReferenceResolution(t *testing.T) {
 			name:    "escaped and unsupported text is preserved",
 			file:    "quiet_unsupported_escaped.yaml",
 			output:  "quiet.txt",
-			content: "${steps.build.outputs.image}\n${steps.build.outputs.meta.tag}\n${steps.build-step.outputs.image}\n${build.output.image}\n${step.xxx.foo}\n",
+			content: "${steps.build.outputs.image}\n${steps.build.exit_code}\n${steps.build-step.outputs.image}\n${build.output.image}\n${step.xxx.foo}\n",
 		},
 	}
 	for _, tc := range cases {
@@ -158,8 +159,20 @@ func TestRuntimeStepOutputReferenceResolution(t *testing.T) {
 	}
 }
 
-// A preserved reference explains itself in the run log, so the failure a shell
-// reports later is traceable to the reference that never resolved.
+// A step that reads an output which the other step did not publish, although
+// that step succeeded, fails before it starts.
+func TestRuntimeMissingStepOutput(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("start", "unknown_output_name.yaml")
+	result.ExpectExitCode(1)
+	result.ExpectStderrContains(`step "build" published no output "tag"; it published: image`)
+	dagu.ExpectNoFile("unknown-output-name.txt")
+}
+
+// A reference to a step that was skipped stays as text and explains itself in
+// the run log, so the failure a shell reports later is traceable to it.
 func TestRuntimeStepOutputReferenceNotice(t *testing.T) {
 	t.Parallel()
 

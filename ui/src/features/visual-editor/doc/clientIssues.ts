@@ -19,7 +19,7 @@ import { builtinActionNames } from '../inspector/actionRules';
 import { plainIssueMessage } from '../inspector/issues';
 import { checkStepSchemaErrors } from '../inspector/stepSchemaCheck';
 import { CRON_ZONE_PREFIX, nextRuns } from '../launchers/nextRuns';
-import { findReferenceTokens } from '../references/tokens';
+import { findReferenceTokens, stepOutputOf } from '../references/tokens';
 import {
   invalidRestartPolicyMessage,
   mustBeMessage,
@@ -461,9 +461,10 @@ function referenceDrafts(
       if (token.namespace !== 'steps') continue;
       const offset = step.range.from + token.from;
       if (inComment(offset)) continue;
-      const [, id = '', , output = ''] = token.path.split('.');
-      if (seen.has(token.path) || body.has(id)) continue;
-      seen.add(token.path);
+      const { id, output } = stepOutputOf(token.path);
+      const key = `${id}.${output}`;
+      if (seen.has(key) || body.has(id)) continue;
+      seen.add(key);
       const target = byRef.get(id);
       const known = scope?.steps.find(
         (item) => item.id === id || item.name === id
