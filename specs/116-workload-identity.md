@@ -1014,8 +1014,8 @@ In the details of a run, each step and handler lists in `identities` whom its la
 - **Page of an identity connection.** It shows the setup and the test too. For the scope `dag`, it asks
   for the DAG.
 - **Details of a step in a run.** They show the provider and the target of each identity that the step used.
-  Each one opens to its subject and the ID of its first token, to copy into a search in the logs of the
-  provider.
+  Each one opens to its subject and the ID of its first token, to copy. The subject is what providers log.
+  The token ID helps with a service that logs it, such as one that takes `oidc` tokens.
 
 ## Permissions
 

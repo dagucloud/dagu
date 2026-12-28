@@ -416,8 +416,9 @@ function ConnectionLine({
 }
 
 /**
- * Whom the latest attempt of the step acted as. Each identity opens to what
- * finds the step in the log of its provider.
+ * Whom the latest attempt of the step acted as. Each identity opens to its
+ * subject, which providers log, and to the ID of its first token, for a
+ * service that logs that too.
  */
 function IdentityFacts({
   identities,
@@ -428,9 +429,8 @@ function IdentityFacts({
   return (
     <section className="space-y-1" aria-label={ts('Identities')}>
       <div className={sectionTitle}>{ts('Identities')}</div>
-      {/* A step has at most one identity per provider. */}
       {identities.map(({ provider, target, subject, tokenId, tokens }) => (
-        <details key={provider} className="text-xs">
+        <details key={tokenId} className="text-xs">
           <summary className="cursor-pointer">
             {PROVIDER_LABELS[provider]}{' '}
             <span className="break-all font-mono text-foreground/80">

@@ -550,7 +550,7 @@ describe('StepFacts identities', () => {
   const role = 'arn:aws:iam::111122223333:role/dagu-etl';
   const subject = 'server:s1:namespace:default:dag:etl';
 
-  it('shows whom a step acted as and opens to what its provider logs', () => {
+  it('shows whom a step acted as and opens to the subject and token ID', () => {
     renderFacts(
       node('load', NodeStatus.Success, {
         identities: [
