@@ -56,15 +56,10 @@ func validateIdentityInput(input *executeInput, provided map[string]bool) *execu
 // document that makes it do so in the format that the call names. It changes
 // nothing at the provider.
 func (svc *Service) setUpIdentity(ctx context.Context, input executeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
-	resp, err := svc.apiIn(ctx).GetIdentitySetup(ctx, daguapi.GetIdentitySetupRequestObject{Body: input.identityRequest()})
+	setup, err := svc.apiIn(ctx).IdentitySetupData(ctx, input.identityRequest())
 	if err != nil {
 		return nil, nil, err
 	}
-	answer, ok := resp.(daguapi.GetIdentitySetup200JSONResponse)
-	if !ok {
-		return nil, nil, fmt.Errorf("unexpected identity setup response %T", resp)
-	}
-	setup := daguapi.IdentitySetup(answer)
 	format := cmp.Or(input.Format, identityFormatCLI)
 	var document *string
 	switch format {
@@ -95,15 +90,10 @@ func (svc *Service) setUpIdentity(ctx context.Context, input executeInput) (*mcp
 // testIdentity returns what the provider of an identity answers to the token of
 // a run. A token that the provider refuses is a result, and no error.
 func (svc *Service) testIdentity(ctx context.Context, input executeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
-	resp, err := svc.apiIn(ctx).TestIdentity(ctx, daguapi.TestIdentityRequestObject{Body: input.identityRequest()})
+	tested, err := svc.apiIn(ctx).IdentityTestData(ctx, input.identityRequest())
 	if err != nil {
 		return nil, nil, err
 	}
-	answer, ok := resp.(daguapi.TestIdentity200JSONResponse)
-	if !ok {
-		return nil, nil, fmt.Errorf("unexpected identity test response %T", resp)
-	}
-	tested := daguapi.IdentityTest(answer)
 
 	var message string
 	switch {
@@ -119,8 +109,8 @@ func (svc *Service) testIdentity(ctx context.Context, input executeInput) (*mcps
 }
 
 // identityRequest returns the API request about the identity that input names.
-func (input executeInput) identityRequest() *daguapi.IdentityRequest {
-	return &daguapi.IdentityRequest{Dag: &input.Name, Identity: &input.Identity}
+func (input executeInput) identityRequest() daguapi.IdentityRequest {
+	return daguapi.IdentityRequest{Dag: &input.Name, Identity: &input.Identity}
 }
 
 // identityOutput returns the output of an identity action, with answer, that of

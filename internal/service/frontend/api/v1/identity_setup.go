@@ -78,6 +78,24 @@ func (a *API) GetIdentitySetup(ctx context.Context, request api.GetIdentitySetup
 	return resp, nil
 }
 
+// IdentitySetupData returns what GetIdentitySetup does, to a caller outside
+// REST with the same rights.
+func (a *API) IdentitySetupData(ctx context.Context, body api.IdentityRequest) (api.IdentitySetup, error) {
+	request := api.GetIdentitySetupRequestObject{Body: &body}
+	if err := a.requireExternalIdentityAccess(ctx, "GetIdentitySetup", request); err != nil {
+		return api.IdentitySetup{}, err
+	}
+	resp, err := a.GetIdentitySetup(ctx, request)
+	if err != nil {
+		return api.IdentitySetup{}, err
+	}
+	answer, ok := resp.(api.GetIdentitySetup200JSONResponse)
+	if !ok {
+		return api.IdentitySetup{}, fmt.Errorf("unexpected identity setup response %T", resp)
+	}
+	return api.IdentitySetup(answer), nil
+}
+
 // namedIdentity is an identity that a request names, and whose tokens it is
 // about.
 type namedIdentity struct {

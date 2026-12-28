@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -171,6 +172,23 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, status(http.MethodPost, "/mcp", token("alice")))
 	assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, status(http.MethodPost, "/mcp", token("carol")))
 
+	// The right to use MCP does not include that to set up or test an identity.
+	session, err := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "test", Version: "v0.0.0"}, nil).Connect(ctx,
+		&mcpsdk.StreamableClientTransport{
+			Endpoint: baseURL + "/mcp", DisableStandaloneSSE: true,
+			HTTPClient: &http.Client{Transport: identityTokenTransport(token("carol"))},
+		}, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = session.Close() })
+	for _, action := range []string{"setup_identity", "test_identity"} {
+		result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{
+			Name: "dagu_execute", Arguments: map[string]any{"action": action, "name": "etl"},
+		})
+		require.NoError(t, err)
+		output, _ := result.StructuredContent.(map[string]any)
+		assert.Equal(t, "unauthorized", output["code"], "%s: %v", action, output)
+	}
+
 	// An open stream is asked again at each heartbeat and closes once the
 	// policy no longer allows it.
 	stream := send(http.MethodGet, "/api/v1/events/stream", token("carol"))
@@ -190,6 +208,15 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("the stream stayed open after its grant was revoked")
 	}
+}
+
+// identityTokenTransport sends its value as the identity token of each request.
+type identityTokenTransport string
+
+func (token identityTokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("X-Identity-Token", string(token))
+	return http.DefaultTransport.RoundTrip(req)
 }
 
 func TestServerExternalAuthzFailsAtStart(t *testing.T) {

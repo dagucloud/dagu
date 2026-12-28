@@ -761,6 +761,28 @@ func asSubject(sub string) context.Context {
 	return extauthz.WithSubject(context.Background(), extauthz.Subject{Type: extauthz.SubjectTypeUser, ID: sub})
 }
 
+// A setup or a test outside REST asks the external policy what the REST
+// operation asks, beyond the mcp.use that admitted the request.
+func TestIdentityDataAsksExternalPolicy(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t,
+		"alice connections.read namespace:default",
+		"alice connections.write namespace:default", "alice workflows.write workflow:default/etl")
+	body := generatedapi.IdentityRequest{Dag: new("etl")}
+
+	_, err := env.api.IdentitySetupData(asSubject("alice"), body)
+	require.Equal(t, errExternalDenied, err)
+	_, err = env.api.IdentityTestData(asSubject("alice"), body)
+	require.Equal(t, errExternalDenied, err)
+	require.Equal(t, []string{
+		"alice connections.read namespace:default",
+		"alice workflows.read workflow:default/etl",
+		"alice connections.write namespace:default",
+		"alice workflows.write workflow:default/etl",
+		"alice runs.start workflow:default/etl",
+	}, env.pdp.questions())
+}
+
 // oneConnection is a store whose every name finds conn.
 type oneConnection struct {
 	connection.Store
