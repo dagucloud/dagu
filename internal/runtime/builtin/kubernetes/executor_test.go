@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v3/internal/ir"
@@ -20,14 +21,15 @@ import (
 )
 
 type stubJobClient struct {
-	createJob             func(ctx context.Context, stepName string, command []string) error
-	waitForPod            func(ctx context.Context) (string, error)
-	streamLogs            func(ctx context.Context, podName string, stdout io.Writer) error
-	waitForPodTermination func(ctx context.Context, podName string) error
-	getExitCode           func(ctx context.Context, podName string) (int, error)
-	waitForCompletion     func(ctx context.Context) error
-	deleteJob             func(ctx context.Context) error
-	jobName               string
+	createJob              func(ctx context.Context, stepName string, command []string) error
+	waitForPod             func(ctx context.Context) (string, error)
+	streamLogs             func(ctx context.Context, podName string, stdout io.Writer) error
+	waitForPodTermination  func(ctx context.Context, podName string) error
+	getStepResult          func(ctx context.Context, podName string) (stepResult, error)
+	getSucceededStepResult func(ctx context.Context) (stepResult, error)
+	waitForCompletion      func(ctx context.Context) error
+	deleteJob              func(ctx context.Context) error
+	jobName                string
 }
 
 func (s *stubJobClient) CreateJob(ctx context.Context, stepName string, command []string) error {
@@ -58,11 +60,18 @@ func (s *stubJobClient) WaitForPodTermination(ctx context.Context, podName strin
 	return nil
 }
 
-func (s *stubJobClient) GetExitCode(ctx context.Context, podName string) (int, error) {
-	if s.getExitCode != nil {
-		return s.getExitCode(ctx, podName)
+func (s *stubJobClient) GetStepResult(ctx context.Context, podName string) (stepResult, error) {
+	if s.getStepResult != nil {
+		return s.getStepResult(ctx, podName)
 	}
-	return 0, nil
+	return stepResult{podSucceeded: true}, nil
+}
+
+func (s *stubJobClient) GetSucceededStepResult(ctx context.Context) (stepResult, error) {
+	if s.getSucceededStepResult != nil {
+		return s.getSucceededStepResult(ctx)
+	}
+	return stepResult{podSucceeded: true}, nil
 }
 
 func (s *stubJobClient) WaitForCompletion(ctx context.Context) error {
@@ -394,4 +403,89 @@ func TestKubernetesExecutorKillBeforeRun(t *testing.T) {
 	require.NoError(t, exec.Kill(os.Interrupt))
 	require.ErrorIs(t, exec.Run(context.Background()), context.Canceled)
 	assert.False(t, jobCreated)
+}
+
+// The output file of the step on the host gets what the program wrote in the
+// Pod that completed the Job, which after a retry is not the Pod whose logs
+// the step shows. Dagu lists the Pods only after a retry.
+func TestKubernetesExecutorCopiesOutputFile(t *testing.T) {
+	const output = "version=1.2.3\n"
+	failed := stepResult{exitCode: 1, output: "version=0\n"}
+	podGone := func() (stepResult, error) {
+		return stepResult{}, errors.New("the pod that completed the job no longer exists")
+	}
+	declared := []ir.StepOutputDeclaration{{Name: "version"}}
+
+	tests := []struct {
+		name     string
+		outputs  []ir.StepOutputDeclaration
+		followed stepResult
+		// succeeded lists the Pods. Nil means that the step must not list them.
+		succeeded func() (stepResult, error)
+		wantFile  string
+		wantErr   string
+	}{
+		{name: "FollowedPod", followed: stepResult{podSucceeded: true, output: output}, wantFile: output},
+		{
+			name:      "RetriedPod",
+			followed:  failed,
+			succeeded: func() (stepResult, error) { return stepResult{podSucceeded: true, output: output}, nil },
+			wantFile:  output,
+		},
+		{
+			name:     "SizeLimit",
+			followed: stepResult{podSucceeded: true, output: strings.Repeat("x", terminationMessageLimit)},
+			wantErr:  "4096 bytes or more",
+		},
+		{name: "PodGoneWithOutputs", outputs: declared, followed: failed, succeeded: podGone, wantErr: "cannot read DAGU_OUTPUT_FILE"},
+		{name: "PodGoneWithoutOutputs", followed: failed, succeeded: podGone},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			originalFactory := newJobClient
+			t.Cleanup(func() {
+				newJobClient = originalFactory
+			})
+			newJobClient = func(_ *Config) (jobClient, error) {
+				return &stubJobClient{
+					jobName: "job-1",
+					getStepResult: func(context.Context, string) (stepResult, error) {
+						return tt.followed, nil
+					},
+					getSucceededStepResult: func(context.Context) (stepResult, error) {
+						require.NotNil(t, tt.succeeded, "the step listed the Pods, though the followed Pod succeeded")
+						return tt.succeeded()
+					},
+				}, nil
+			}
+
+			step := ir.Step{
+				Name:    "build",
+				Outputs: tt.outputs,
+				ExecutorConfig: ir.ExecutorConfig{
+					Type:   "kubernetes",
+					Config: map[string]any{"image": "busybox"},
+				},
+			}
+			outputFile := filepath.Join(t.TempDir(), "build.output")
+			require.NoError(t, os.WriteFile(outputFile, nil, 0o600))
+			ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "k8s-test"}, "run-1", "")
+			env := runtime.NewEnv(ctx, step)
+			env.OutputFile = outputFile
+			ctx = runtime.WithEnv(ctx, env)
+
+			exec, err := newKubernetes(ctx, step)
+			require.NoError(t, err)
+			err = exec.Run(ctx)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			got, err := os.ReadFile(outputFile)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantFile, string(got))
+		})
+	}
 }
