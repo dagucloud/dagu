@@ -242,15 +242,24 @@ func (e *docker) runInExistingContainer(ctx context.Context, cli *Client, tw *ex
 	execOpts := nativeExecOptions()
 	execOpts.Identity = runtime.GetEnv(ctx).Identity
 	defer cli.RemoveIdentityConfig(ctx, execOpts.Identity)
+	out, err := cli.placeOutputFile(ctx, StepOutputFile(ctx))
+	if err != nil {
+		return err
+	}
+	defer cli.removeOutputFile(ctx, out)
+	execOpts.Env = out.env()
 
 	// If no commands, run with empty command (use image default)
 	if len(e.step.Commands) == 0 {
 		exitCode, err := cli.Exec(ctx, nil, nil, e.stdout, e.stderr, execOpts)
 		e.setExitCode(exitCode)
-		if err != nil && tw.Tail() != "" {
-			return fmt.Errorf("%w\nrecent stderr (tail):\n%s", err, tw.Tail())
+		if err != nil {
+			if tail := tw.Tail(); tail != "" {
+				return fmt.Errorf("%w\nrecent stderr (tail):\n%s", err, tail)
+			}
+			return err
 		}
-		return err
+		return cli.copyOutputFile(ctx, out)
 	}
 
 	// Execute each command sequentially
@@ -281,14 +290,14 @@ func (e *docker) runInExistingContainer(ctx context.Context, cli *Client, tw *ex
 		}
 	}
 
-	return nil
+	return cli.copyOutputFile(ctx, out)
 }
 
 // runInNewContainer executes commands in a newly created container.
 func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executor.TailWriter) error {
 	// If no step-level commands, use container.command (StartCmd) if specified
 	if len(e.step.Commands) == 0 {
-		exitCode, err := cli.Run(ctx, e.cfg.StartCmd, nil, e.stdout, e.stderr)
+		exitCode, err := cli.Run(ctx, e.cfg.StartCmd, nil, e.stdout, e.stderr, StepOutputFile(ctx))
 		e.setExitCode(exitCode)
 		if err != nil {
 			logger.Error(ctx, "Docker executor: Run completed with error", slog.Any("error", err))
@@ -308,7 +317,7 @@ func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executo
 			slog.Any("cmd", cmd),
 		)
 
-		exitCode, err := cli.Run(ctx, cmd, nil, e.stdout, e.stderr)
+		exitCode, err := cli.Run(ctx, cmd, nil, e.stdout, e.stderr, StepOutputFile(ctx))
 		e.setExitCode(exitCode)
 
 		if err != nil {
@@ -335,6 +344,17 @@ func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executo
 		return fmt.Errorf("failed to start container: %w", err)
 	}
 
+	out, err := cli.placeOutputFile(ctx, StepOutputFile(ctx))
+	if err != nil {
+		return err
+	}
+	if !e.cfg.AutoRemove {
+		// The container runs on after the step.
+		defer cli.removeOutputFile(ctx, out)
+	}
+	execOpts := nativeExecOptions()
+	execOpts.Env = out.env()
+
 	// Execute all commands via Exec
 	for i, cmdEntry := range e.step.Commands {
 		// Check context cancellation between commands
@@ -352,7 +372,7 @@ func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executo
 			slog.Any("cmd", cmd),
 		)
 
-		exitCode, err := cli.Exec(ctx, cmd, nil, e.stdout, e.stderr, nativeExecOptions())
+		exitCode, err := cli.Exec(ctx, cmd, nil, e.stdout, e.stderr, execOpts)
 		e.setExitCode(exitCode)
 
 		if err != nil {
@@ -368,7 +388,7 @@ func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executo
 	}
 
 	logger.Debug(ctx, "Docker executor: all commands completed successfully")
-	return nil
+	return cli.copyOutputFile(ctx, out)
 }
 
 // ExitCode implements ExitCoder.
@@ -649,6 +669,7 @@ func init() {
 		MultipleCommands: true,
 		Container:        true,
 		Identity:         true,
+		WritesOutputFile: true,
 		CommandContext: func(ctx context.Context, step ir.Step) cmnvalue.CommandContext {
 			return cmnvalue.CommandContext{
 				Target:          cmnvalue.CommandTargetDocker,
@@ -657,6 +678,7 @@ func init() {
 		},
 		// Env vars are expanded on host before passing to container (default behavior)
 		ConfigWarnings: configWarnings,
+		OutputFilePath: func(context.Context, ir.Step) string { return NewOutputFilePath() },
 	}
 	executor.RegisterExecutor("docker", newDocker, nil, caps)
 	executor.RegisterExecutor("container", newDocker, nil, caps)

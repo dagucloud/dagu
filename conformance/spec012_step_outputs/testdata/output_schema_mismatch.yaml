@@ -1,0 +1,16 @@
+working_dir: .
+steps:
+  - id: test
+    run: |
+      echo 'report={"passed":"secret-value"}' >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: report
+        type: json
+        schema:
+          type: object
+          required: [passed, failed]
+
+  - id: print
+    depends: test
+    run: |
+      printf '%s\n' '${steps.test.outputs.report}' > schema-mismatch-ran.txt

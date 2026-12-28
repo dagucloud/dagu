@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
@@ -343,13 +344,14 @@ func (c *stepOutputNoticeContext) addContainerEnv(path string, dag *ir.DAG, step
 // come from a definition that inspection cannot read. A sub-DAG's names belong
 // to the child document, and an action's names come from a manifest resolved
 // during the run. A step that decodes its whole stdout into outputs, or whose
-// output schema carries no inline properties, reveals its names the same way.
+// output schema carries no inline properties, reveals its names the same way,
+// and so does a program that writes outputs it does not declare.
 func publishesRuntimeOnlyOutputs(step ir.Step) bool {
 	switch step.ExecutorConfig.Type {
 	case ir.ExecutorTypeDAG, ir.ExecutorTypeSubworkflow, ir.ExecutorTypeAction:
 		return true
 	}
-	return capturedOutputs(&step).dynamic
+	return registry.WritesUndeclaredOutputs(step) || capturedOutputs(&step).dynamic
 }
 
 func (c *stepOutputNoticeContext) report(

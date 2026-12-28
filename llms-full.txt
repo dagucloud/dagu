@@ -34,7 +34,7 @@ Load only the reference file that matches the task.
 - Prefer declared step `outputs:` with `$DAGU_OUTPUT_FILE` when a step must publish explicit values for `${steps.<step_id>.outputs.<name>}`.
 - Use `action: human.task` when an operator must provide typed input before downstream steps continue. Human task form outputs use `${steps.<step_id>.outputs.<name>}` without an authored `outputs:` field.
 - Set `with.chat: true` on `chat.completion`, `agent.run` (`claude`, `codex`), or `harness.run` (`claude`) when a person must talk with the agent turn by turn before the run goes on, `with.ask_user: true` when the agent should work alone and ask only when it needs an answer, and `with.conversation: <name>` when a later agent step must continue the same conversation. See `references/steptypes.md`.
-- Use root `outputs:`, `stdout.outputs`, or `action: outputs.write` when a DAG or remote action needs to return caller-visible values via `${step_id.outputs.*}`. Root `outputs:` maps result names to declared step outputs.
+- Use root `outputs:`, `stdout.outputs`, or `action: outputs.write` when a DAG or remote action needs to return caller-visible values via `${step_id.outputs.*}`. Root `outputs:` maps result names to step outputs.
 - Prefer `state.*` actions for small persistent JSON state across DAG runs, such as cursors, checkpoints, and previous-value comparisons.
 - Prefer temporary files in the artifacts dir only when downstream steps need file paths; otherwise let commands write large artifact content to stdout and attach it with `stdout.artifact`.
 - Prefer scoped Dagu references for named values: `${consts.NAME}`, `${params.NAME}`, and `${env.NAME}`. Avoid unscoped braced names in examples unless the example is intentionally showing shell syntax.
@@ -335,6 +335,8 @@ steps:
 
 `with` fields: `image`, `container_name`, `pull`, `auto_remove`, `working_dir`, `volumes`, `network`, `platform`, `command`.
 
+Outputs work in a container. `$DAGU_OUTPUT_FILE` names a file in the container that any user can write. Dagu copies it to the host after the command succeeds, through the Docker API, so the image needs no shell or tools for this. The same holds for a step-level `container:` and for steps in the DAG-level container. In an existing container with a read-only root filesystem, Dagu cannot create the file: a step that declares `outputs` fails there.
+
 Dagu can drive Docker or Podman through a Docker-compatible API. Runtime selection is service-level, not a DAG YAML field. Set `DAGU_CONTAINER_RUNTIME=podman` for Podman. Set `DAGU_PODMAN_HOST` only when the Podman socket is not the default.
 
 ## git.worktree.add / git.worktree.remove
@@ -597,13 +599,15 @@ Rules:
 - `outputs:` must be a non-empty sequence.
 - Each output requires `name`.
 - `type` can be `string` or `json`. The default is `string`.
-- The step writes output records to `$DAGU_OUTPUT_FILE`.
+- The step writes output records, or one JSON object, to `$DAGU_OUTPUT_FILE`.
 - In `kubernetes.run`, `$DAGU_OUTPUT_FILE` names a file in the Pod, and it must stay under 4,096 bytes, or under 12,288 bytes divided by the number of containers in a Pod with more than three.
 - Output records use `name=value` or heredoc form: `name<<DELIMITER`, value lines, matching `DELIMITER`.
+- A file that starts with `{` holds one JSON object, and each key is an output.
 - The output file must be valid UTF-8.
-- Every declared output must be written exactly once.
-- Undeclared, duplicate, missing, or invalid JSON outputs fail the step.
-- Dagu captures declared outputs only after the command succeeds.
+- With `outputs:`, every declared output must be written exactly once, and an undeclared one fails the step.
+- A duplicate output, or invalid JSON, fails the step.
+- Dagu captures outputs only after the command succeeds.
+- `outputs:` is optional. A step without it publishes every name that it writes, and a value from a JSON object keeps its JSON type.
 
 ## outputs.write
 
@@ -808,6 +812,8 @@ steps:
 ```
 
 Shared SSH fields: `user`, `host`, `port`, `key`, `password`, `passphrase`, `timeout`, `strict_host_key`, `known_host_file`, `bastion`. `ssh.run` also accepts `shell` and `shell_args`.
+
+A step that declares `outputs` and runs `ssh.run`, or runs without an action under DAG-level `ssh`, publishes them as a local step does: the command writes records to `$DAGU_OUTPUT_FILE`, which the shell on the server exports and creates as `/tmp/dagu-output-<random>` with mode `0600`. After the command succeeds, Dagu copies the file back in a second session on the same connection (at most `max_output_size`, without what the shell's startup files print) and removes it from the server; a failed command's file is removed too, and a step stopped or timed out while its command runs leaves it. The step fails when the file cannot be created or read. A step without `outputs` runs in one session. Outputs do not work with a forced command (`command=` in `authorized_keys`, or `ForceCommand`), which the server runs in each session.
 
 `host` is a DNS name, an IP address, or `vsock/<CID>`, the form `systemd-ssh-proxy` takes: an AF_VSOCK context ID in decimal, dialed at `port` (default `22`) with no TCP network, such as a QEMU guest. A vsock host is reached from Linux only and not through a `bastion`, which is an error before any connection; a `bastion` may itself be a vsock host. Its `known_hosts` entry is `vsock/<CID>`, or `[vsock/<CID>]:<port>` for another port.
 
@@ -3186,11 +3192,11 @@ Use scoped references when Dagu should resolve a named value before execution.
 | `${node.name}`, `${node.labels.KEY}` | The node a bound run runs on (`node: required`); also `host`, `port`, `user`, `description`, `labels`. A worker node has an empty `port`, `user`, and `description` |
 | `${params.NAME}` | Runtime parameter value |
 | `${env.NAME}` | Value in Dagu's runtime environment scope for the current step |
-| `${steps.<step_id>.outputs.<name>}` | Declared value output, human-task form value, or committed build path output |
+| `${steps.<step_id>.outputs.<name>}` | Value output written to `$DAGU_OUTPUT_FILE`, human-task form value, or committed build path output |
 
 Use shell `$NAME` or `printenv NAME` only when the target shell or process should read the variable at execution time.
 
-`${steps.<step_id>.outputs.<name>}` is only for declared step outputs. Other step properties keep the step-ID form that the resolver supports, such as `${step_id.stdout}`, `${step_id.output.name}`, and `${step_id.outputs.name}`.
+`${steps.<step_id>.outputs.<name>}` is only for named step outputs. Other step properties keep the step-ID form that the resolver supports, such as `${step_id.stdout}`, `${step_id.output.name}`, and `${step_id.outputs.name}`.
 
 ## Top-Level `consts:`
 
@@ -3286,7 +3292,7 @@ Path metadata:
 | `${context.paths.artifacts_dir}` | Artifact directory when artifacts are enabled |
 | `${context.paths.step_stdout_file}` | Current step stdout log file |
 | `${context.paths.step_stderr_file}` | Current step stderr log file |
-| `${context.paths.step_output_file}` | Current step output file path; the path where the program runs, when it cannot open a file on the host |
+| `${context.paths.step_output_file}` | Current step output file path; the path where the program runs, when it cannot open a file on the host (over SSH, only with `outputs`) |
 
 Other scoped metadata:
 
@@ -3333,6 +3339,17 @@ steps:
     run: ./deploy.sh '${steps.build.outputs.image_tag}'
 ```
 
+`outputs:` is optional. A step without it publishes every name that it writes, and the file can hold one JSON object, so a program that prints JSON can write its result directly while it logs anything:
+
+```yaml
+steps:
+  - id: build
+    run: ./build --json > "$DAGU_OUTPUT_FILE"   # {"version": "v1.2.3", "replicas": 3}
+
+  - id: deploy
+    run: ./deploy.sh "${steps.build.outputs.version}"
+```
+
 Rules:
 
 - A step that declares `outputs:` must have an `id`.
@@ -3340,13 +3357,14 @@ Rules:
 - Each output must declare `name`.
 - `type` is optional. Supported values are `string` and `json`.
 - The output file must contain valid UTF-8.
-- Use `name=value` for a single-line value.
+- A file that starts with `{` must hold one JSON object. Each key is an output.
+- Otherwise, use `name=value` for a single-line value.
 - Use `name<<DELIMITER`, value lines, and a matching `DELIMITER` for a multi-line value.
-- Every declared output must be written exactly once.
-- Writing an undeclared output fails the step.
-- Writing a duplicate output fails the step.
+- With `outputs:`, every declared output must be written exactly once, and writing an undeclared output fails the step.
+- Writing a duplicate output, or a duplicate key in the JSON object, fails the step.
 - For `type: json`, the emitted value must be valid JSON.
-- Dagu captures declared outputs only after the command itself succeeds.
+- Without `outputs:`, a value from a JSON object keeps its JSON type, also in root `outputs:`. A record is text.
+- Dagu captures outputs only after the command itself succeeds.
 
 Reading outputs:
 
@@ -3354,7 +3372,7 @@ Reading outputs:
 - When the producer succeeded but published no such output or part, the reading step fails with an error such as `step "build" published no output "verison"; it published: image_tag, metadata`. It fails before it starts, or after its command when the reference is in object-form `output` or in `repeat_policy`.
 - The reference stays as text when the producer was skipped or failed with `continue_on`, when it is escaped as `\${...}`, and in a handler.
 
-Declared step outputs are different from DAG or remote action outputs. To publish caller-visible DAG/action outputs, map them in root `outputs:`, or use `stdout.outputs` or `action: outputs.write`.
+Step outputs in `$DAGU_OUTPUT_FILE` are different from DAG or remote action outputs. To publish caller-visible DAG/action outputs, map them in root `outputs:`, or use `stdout.outputs` or `action: outputs.write`.
 
 Root `outputs:` names the results of a DAG. Each value is exactly one output of a top-level step:
 
@@ -4150,6 +4168,7 @@ Container rules:
 - A step-level container inherits user-defined runtime values such as DAG env, step env, params, secrets, and step outputs. The engine process environment is not injected.
 - A root-level shared-container harness env filters host-path runtime values such as `PWD`, DAG run log paths, artifact paths, and step stream paths. Do not rely on those host paths inside the shared container.
 - Step-level `container.env` overrides inherited values with the same key.
+- `$DAGU_OUTPUT_FILE` names a file in the container. Dagu copies it to the host after the provider succeeds.
 - DAG resource limits are applied to created step-level harness containers and created DAG-level containers when the container runtime supports those limits. Existing-container exec mode cannot change that container's host resources.
 - Provider flags still belong under `with:`. For example, Codex `sandbox: workspace-write` configures Codex inside the outer container boundary.
 - Docker or Podman is selected by the Dagu service process. This is not configured in the DAG YAML.

@@ -97,6 +97,8 @@ steps:
 
 `with` fields: `image`, `container_name`, `pull`, `auto_remove`, `working_dir`, `volumes`, `network`, `platform`, `command`.
 
+Outputs work in a container. `$DAGU_OUTPUT_FILE` names a file in the container that any user can write. Dagu copies it to the host after the command succeeds, through the Docker API, so the image needs no shell or tools for this. The same holds for a step-level `container:` and for steps in the DAG-level container. In an existing container with a read-only root filesystem, Dagu cannot create the file: a step that declares `outputs` fails there.
+
 Dagu can drive Docker or Podman through a Docker-compatible API. Runtime selection is service-level, not a DAG YAML field. Set `DAGU_CONTAINER_RUNTIME=podman` for Podman. Set `DAGU_PODMAN_HOST` only when the Podman socket is not the default.
 
 ## git.worktree.add / git.worktree.remove
@@ -359,13 +361,15 @@ Rules:
 - `outputs:` must be a non-empty sequence.
 - Each output requires `name`.
 - `type` can be `string` or `json`. The default is `string`.
-- The step writes output records to `$DAGU_OUTPUT_FILE`.
+- The step writes output records, or one JSON object, to `$DAGU_OUTPUT_FILE`.
 - In `kubernetes.run`, `$DAGU_OUTPUT_FILE` names a file in the Pod, and it must stay under 4,096 bytes, or under 12,288 bytes divided by the number of containers in a Pod with more than three.
 - Output records use `name=value` or heredoc form: `name<<DELIMITER`, value lines, matching `DELIMITER`.
+- A file that starts with `{` holds one JSON object, and each key is an output.
 - The output file must be valid UTF-8.
-- Every declared output must be written exactly once.
-- Undeclared, duplicate, missing, or invalid JSON outputs fail the step.
-- Dagu captures declared outputs only after the command succeeds.
+- With `outputs:`, every declared output must be written exactly once, and an undeclared one fails the step.
+- A duplicate output, or invalid JSON, fails the step.
+- Dagu captures outputs only after the command succeeds.
+- `outputs:` is optional. A step without it publishes every name that it writes, and a value from a JSON object keeps its JSON type.
 
 ## outputs.write
 
@@ -570,6 +574,8 @@ steps:
 ```
 
 Shared SSH fields: `user`, `host`, `port`, `key`, `password`, `passphrase`, `timeout`, `strict_host_key`, `known_host_file`, `bastion`. `ssh.run` also accepts `shell` and `shell_args`.
+
+A step that declares `outputs` and runs `ssh.run`, or runs without an action under DAG-level `ssh`, publishes them as a local step does: the command writes records to `$DAGU_OUTPUT_FILE`, which the shell on the server exports and creates as `/tmp/dagu-output-<random>` with mode `0600`. After the command succeeds, Dagu copies the file back in a second session on the same connection (at most `max_output_size`, without what the shell's startup files print) and removes it from the server; a failed command's file is removed too, and a step stopped or timed out while its command runs leaves it. The step fails when the file cannot be created or read. A step without `outputs` runs in one session. Outputs do not work with a forced command (`command=` in `authorized_keys`, or `ForceCommand`), which the server runs in each session.
 
 `host` is a DNS name, an IP address, or `vsock/<CID>`, the form `systemd-ssh-proxy` takes: an AF_VSOCK context ID in decimal, dialed at `port` (default `22`) with no TCP network, such as a QEMU guest. A vsock host is reached from Linux only and not through a `bastion`, which is an error before any connection; a `bastion` may itself be a vsock host. Its `known_hosts` entry is `vsock/<CID>`, or `[vsock/<CID>]:<port>` for another port.
 

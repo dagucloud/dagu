@@ -72,7 +72,7 @@ about it.
 
 The reference works in the same way for every kind of output:
 
-- an output that the step declares under `outputs` and writes to `$DAGU_OUTPUT_FILE` ([Spec 012](012-step-outputs.md))
+- an output that the step writes to `$DAGU_OUTPUT_FILE`, with or without `outputs` ([Spec 012](012-step-outputs.md))
 - a value of the action `outputs.write` ([Spec 050](050-outputs.md))
 - a value from `output` in the form of a map, from `stdout.outputs` or from `output_schema`
 - an output that an action has by itself, such as those of `mail.search`
@@ -101,7 +101,9 @@ A field holds text, so Dagu turns the value into text:
 | Null | `null` |
 
 **Outputs in `$DAGU_OUTPUT_FILE`** are different. The field gets exactly the text that the step wrote, also for an
-output with `type: json`. So `1.50` stays `1.50`, and `"api"` keeps its quotes.
+output with `type: json`. So `1.50` stays `1.50`, and `"api"` keeps its quotes. When the file holds a JSON object,
+[Spec 012](012-step-outputs.md#output-values) defines the text of a declared output. A step without `outputs`
+publishes the values of the object, and the table above applies to them.
 
 **In `run`**, the text becomes a part of the command, and the shell interprets it. Put a value that you do not control
 into `env`, as `deploy` does in the first example ([Spec 003](003-value-resolution.md#shell-commands)).

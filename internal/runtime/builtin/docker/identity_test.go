@@ -82,7 +82,7 @@ func TestIdentityNewContainer(t *testing.T) {
 	cli, requests := identityDaemon(t, false)
 	id := newIdentity(t)
 	cli.cfg.Identity = id
-	_, err := cli.Run(t.Context(), []string{"aws"}, nil, io.Discard, io.Discard)
+	_, err := cli.Run(t.Context(), []string{"aws"}, nil, io.Discard, io.Discard, nil)
 	require.ErrorContains(t, err, "starts nothing")
 
 	require.Len(t, *requests, 1)
@@ -100,7 +100,7 @@ func TestIdentityRefused(t *testing.T) {
 	t.Run("RunningContainer", func(t *testing.T) {
 		cli, requests := identityDaemon(t, true)
 		cli.cfg.Identity = newIdentity(t)
-		_, err := cli.Run(t.Context(), []string{"aws"}, nil, io.Discard, io.Discard)
+		_, err := cli.Run(t.Context(), []string{"aws"}, nil, io.Discard, io.Discard, nil)
 		require.ErrorIs(t, err, errIdentityRunning)
 		assert.Empty(t, *requests)
 	})

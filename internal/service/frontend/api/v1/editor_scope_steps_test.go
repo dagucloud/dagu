@@ -436,7 +436,8 @@ steps:
 }
 
 // Steps whose output names only a run reveals are marked runtime. A static
-// step has a closed list of names.
+// step has a closed list of names. A command without outputs can write any
+// name to its output file.
 func TestScopeOutputsKnown(t *testing.T) {
 	t.Parallel()
 	dag := loadScopeDAG(t, `
@@ -455,8 +456,12 @@ steps:
     run: echo ok
     outputs:
       - name: x
+  - id: undeclared
+    run: echo ok
   - id: closed
     run: echo ok
+    outputs:
+      - name: x
     output_schema:
       type: object
       additionalProperties: false
@@ -475,6 +480,8 @@ steps:
         decode: json
   - id: fields
     run: echo ok
+    outputs:
+      - name: x
     stdout:
       outputs:
         fields:
@@ -488,14 +495,15 @@ steps:
     action: acme/dagu-actions-slack@v1
 `)
 	want := map[string]api.ReferenceScopeStepOutputsKnown{
-		"plain":  api.ReferenceScopeStepOutputsKnownStatic,
-		"closed": api.ReferenceScopeStepOutputsKnownStatic,
-		"open":   api.ReferenceScopeStepOutputsKnownRuntime,
-		"whole":  api.ReferenceScopeStepOutputsKnownRuntime,
-		"fields": api.ReferenceScopeStepOutputsKnownStatic,
-		"child":  api.ReferenceScopeStepOutputsKnownRuntime,
-		"custom": api.ReferenceScopeStepOutputsKnownRuntime,
-		"bundle": api.ReferenceScopeStepOutputsKnownRuntime,
+		"plain":      api.ReferenceScopeStepOutputsKnownStatic,
+		"undeclared": api.ReferenceScopeStepOutputsKnownRuntime,
+		"closed":     api.ReferenceScopeStepOutputsKnownStatic,
+		"open":       api.ReferenceScopeStepOutputsKnownRuntime,
+		"whole":      api.ReferenceScopeStepOutputsKnownRuntime,
+		"fields":     api.ReferenceScopeStepOutputsKnownStatic,
+		"child":      api.ReferenceScopeStepOutputsKnownRuntime,
+		"custom":     api.ReferenceScopeStepOutputsKnownRuntime,
+		"bundle":     api.ReferenceScopeStepOutputsKnownRuntime,
 	}
 	got := map[string]api.ReferenceScopeStepOutputsKnown{}
 	for _, s := range scopeSteps(dag) {
@@ -531,6 +539,8 @@ steps:
         type: json
   - id: fields
     run: echo ok
+    outputs:
+      - name: x
     stdout:
       outputs:
         fields:
@@ -569,7 +579,7 @@ steps:
 			refs = append(refs, o.Reference)
 		}
 	}
-	require.Len(t, refs, 11)
+	require.Len(t, refs, 12)
 	assert.Contains(t, refs, "${RESULT}")
 
 	var consumer strings.Builder

@@ -624,7 +624,7 @@ An integer must fit in 64 bits. A number with a fraction becomes the nearest 64-
 A successful step with a driven provider has the output `${steps.<id>.outputs.tool_calls}`. It is a
 JSON array with the name of each tool that the agent called, in the order in which the calls started,
 such as `["read","find-tickets","docs__search"]`. A workflow can compare it with what the agent says
-it did.
+it did. A `tool_calls` that the agent writes to its output file does not replace the list.
 
 | Tool | Name in the list |
 | --- | --- |
