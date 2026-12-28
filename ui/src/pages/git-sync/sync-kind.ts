@@ -5,6 +5,7 @@ import {
   BookOpen,
   CalendarDays,
   FileCode2,
+  FileCog,
   Library,
   Network,
   Paperclip,
@@ -15,6 +16,7 @@ import { SyncItemKind } from '@/api/v1/schema';
 
 export type SyncKind =
   | 'dag'
+  | 'base-config'
   | 'calendar'
   | 'a2a-publishing'
   | 'doc'
@@ -24,6 +26,7 @@ export type SyncKind =
 
 export const syncKindFilters: SyncKind[] = [
   'dag',
+  'base-config',
   'calendar',
   'a2a-publishing',
   'doc',
@@ -38,6 +41,8 @@ export const syncKindLabels: Record<
   { singular: string; plural: string }
 > = {
   dag: { singular: 'DAG', plural: 'DAGs' },
+  // A namespace has one base config at most.
+  'base-config': { singular: 'Base config', plural: 'Base config' },
   calendar: { singular: 'Calendar', plural: 'Calendars' },
   'a2a-publishing': {
     singular: 'A2A publishing file',
@@ -52,6 +57,7 @@ export const syncKindLabels: Record<
 /** The icon of each kind, as the navigation shows its pages. */
 export const syncKindIcons: Record<SyncKind, LucideIcon> = {
   dag: Network,
+  'base-config': FileCog,
   calendar: CalendarDays,
   'a2a-publishing': Share2,
   doc: BookOpen,
@@ -63,6 +69,7 @@ export const syncKindIcons: Record<SyncKind, LucideIcon> = {
 export function createSyncKindCounts(): Record<SyncKind, number> {
   return {
     dag: 0,
+    'base-config': 0,
     calendar: 0,
     'a2a-publishing': 0,
     doc: 0,
@@ -81,6 +88,8 @@ export function parseSyncKind(value: string | null): SyncKind | null {
 
 export function normalizeSyncItemKind(kind: SyncItemKind): SyncKind {
   switch (kind) {
+    case SyncItemKind.base_config:
+      return 'base-config';
     case SyncItemKind.calendar:
       return 'calendar';
     case SyncItemKind.a2a_publishing:

@@ -112,7 +112,7 @@ func (a *API) SyncItemDiffData(ctx context.Context, itemID string) (*gitsync.Syn
 	if err := a.requireSyncEnabled(); err != nil {
 		return nil, err
 	}
-	return a.syncService.GetSyncItemDiff(ctx, itemID)
+	return a.syncItemDiff(ctx, itemID)
 }
 
 // PlanSyncChanges returns what PublishSyncChanges would commit, with the
@@ -131,6 +131,11 @@ func (a *API) PlanSyncChanges(ctx context.Context, changes SyncChanges) (*gitsyn
 	plan, err := a.syncService.PlanChanges(ctx, gitsync.ChangeSet{Items: changes.Items, Message: message})
 	if err != nil {
 		return nil, "", err
+	}
+	for _, item := range plan.Items {
+		if err := a.requireSyncItemText(ctx, item.Kind); err != nil {
+			return nil, "", err
+		}
 	}
 	return plan, message, nil
 }
@@ -179,6 +184,12 @@ func (a *API) DiscardSyncItems(ctx context.Context, items []gitsync.ItemRevision
 		a.logAudit(ctx, audit.CategoryGitSync, "sync_discard", map[string]any{
 			"item_ids": itemRevisionIDs(items),
 		})
+		return planned, nil
+	}
+	for _, item := range planned {
+		if err := a.requireSyncItemText(ctx, item.Kind); err != nil {
+			return nil, err
+		}
 	}
 	return planned, nil
 }

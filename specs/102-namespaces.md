@@ -654,6 +654,11 @@ DAG directory, and publishes edits back. [Spec 115](115-mcp-sync-tool.md) define
   holds a credential, only whether it is set.
 - Whoever can edit the DAGs of the namespace can pull and publish.
 - Only admins change the settings, on the Git sync page or through the API. The audit log records each change.
+- The file `base.yaml` at the top of the folder is the [base config](#base-config) of the namespace. It syncs
+  like a DAG file. The default namespace has its base config outside its DAG directory, so its git sync
+  leaves out a `base.yaml` in the repository.
+- A base config can hold credentials, so its text on the Git sync page needs the role `developer`, as on the
+  Base config page.
 
 Several namespaces can use one repository, each with a folder of its own.
 
@@ -672,8 +677,8 @@ The namespace has a repository, a branch, a folder in the repository and one kin
   them after its next start.
 - An update changes only the fields that it has.
 - **Auto sync** pulls once per interval. The interval is up to one year. 0 means no schedule.
-- **Read-only.** With publishing turned off, nobody can edit the DAGs of the namespace in Dagu. They change
-  only with a pull.
+- **Read-only.** With publishing turned off, nobody can edit the DAGs of the namespace in Dagu, or the base
+  config that its git sync copies. They change only with a pull.
 
 **The default namespace** can also get its settings from `git_sync` in `config.yaml` or from its environment
 variables. Then nobody can change them in the UI or the API. `git_sync` accepts a token or an SSH key, which
@@ -893,7 +898,8 @@ order:
 So a change to the base config of the default namespace still reaches `X`. For scheduled runs, it can take up
 to five minutes.
 
-As soon as `<namespaces_dir>/X/base.yaml` exists, it is the only base config of `X`. The Namespaces page then
+As soon as `<namespaces_dir>/X/base.yaml` exists, it is the only base config of `X`. A pull of its
+[git sync](#git-sync) can also bring the file. The Namespaces page then
 lists the settings of the default namespace that you may want to add to it.
 
 ### Settings of migrated namespaces

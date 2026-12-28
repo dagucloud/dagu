@@ -36630,7 +36630,8 @@ export enum SyncItemKind {
     file = "file",
     calendar = "calendar",
     a2a_publishing = "a2a-publishing",
-    skill = "skill"
+    skill = "skill",
+    base_config = "base-config"
 }
 export enum SyncGitHubAccountStatus {
     connected = "connected",

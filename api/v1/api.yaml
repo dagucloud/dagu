@@ -28044,6 +28044,7 @@ components:
         - calendar
         - a2a-publishing
         - skill
+        - base-config
 
     SyncItem:
       type: object

@@ -28,12 +28,14 @@ const gitSyncToken = "s3cret-git-token"
 // repository served over HTTP with a token, and a developer of the namespace
 // pulls and pushes. The files come from and go to that path, the clone is
 // in the namespace's state directory, and the DAG directory holds no .git.
+// The namespace's base config comes with its DAG files.
 // The developer cannot change the settings and reads them with only
 // whether the token is set. No response, file, or log holds the token.
 func TestNamespaceGitSync(t *testing.T) {
 	t.Parallel()
 
 	remote, repoURL := serveGitRepository(t, map[string]string{
+		"intraday/base.yaml":    "env:\n  - REGION: eu\n",
 		"intraday/etl.yaml":     "steps:\n  - run: echo etl\n",
 		"day-ahead/report.yaml": "steps:\n  - run: echo report\n",
 	})
@@ -82,6 +84,9 @@ func TestNamespaceGitSync(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, body)
 	dagDir := filepath.Join(in.home, "namespaces", "intraday")
 	require.FileExists(t, filepath.Join(dagDir, "etl.yaml"))
+	code, body = authorized(t, http.MethodGet, base+"/settings/base-config?namespace=intraday", developer, "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, "REGION")
 	require.NoFileExists(t, filepath.Join(dagDir, "report.yaml"))
 	require.NoFileExists(t, filepath.Join(in.home, "namespaces", "day-ahead", "report.yaml"))
 	require.NoDirExists(t, filepath.Join(dagDir, ".git"))

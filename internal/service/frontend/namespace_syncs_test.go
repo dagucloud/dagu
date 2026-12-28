@@ -39,7 +39,7 @@ func TestNamespaceSyncs(t *testing.T) {
 	root := t.TempDir()
 
 	remote := filepath.Join(root, "remote")
-	initSyncRemote(t, remote, "main.yaml", "ops/etl.yaml", "namespaces/ops/stray.yaml")
+	initSyncRemote(t, remote, "main.yaml", "base.yaml", "ops/etl.yaml", "ops/base.yaml", "namespaces/ops/stray.yaml")
 
 	cfg := &config.Config{}
 	cfg.Paths.DataDir = filepath.Join(root, "data")
@@ -103,9 +103,11 @@ func TestNamespaceSyncs(t *testing.T) {
 
 	require.Eventually(t, func() bool {
 		return fileExists(filepath.Join(opsPaths.DAGsDir, "etl.yaml")) &&
+			fileExists(filepath.Join(opsPaths.DAGsDir, "base.yaml")) &&
 			fileExists(filepath.Join(cfg.Paths.DAGsDir, "main.yaml"))
 	}, 10*time.Second, 20*time.Millisecond)
 	assert.NoFileExists(t, filepath.Join(opsPaths.DAGsDir, "main.yaml"), "the namespace syncs only its path")
+	assert.NoFileExists(t, filepath.Join(cfg.Paths.DAGsDir, "base.yaml"), "git_sync syncs no base config")
 	assert.NoDirExists(t, filepath.Join(opsPaths.DAGsDir, ".git"))
 	assert.DirExists(t, filepath.Join(opsPaths.StateDir, "gitsync", "repo", ".git"))
 	assert.NoFileExists(t, filepath.Join(cfg.Paths.DAGsDir, "ops", "etl.yaml"), "git_sync leaves out what the namespace syncs")

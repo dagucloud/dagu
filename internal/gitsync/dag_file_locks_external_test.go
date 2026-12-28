@@ -32,12 +32,12 @@ const (
 
 // withLocks returns a service on the files of e that orders its writes of
 // DAG files with locks.
-func (e *pullExternalPushTest) withLocks(t *testing.T, locks gitsync.DAGFileLocks) gitsync.Service {
+func (e *pullExternalPushTest) withLocks(t *testing.T, locks gitsync.DAGFileLocks, opts ...gitsync.ServiceOption) gitsync.Service {
 	t.Helper()
 	cfg, err := e.svc.GetConfig(e.ctx)
 	require.NoError(t, err)
 	return gitsync.NewService(cfg, e.dagsDir, filepath.Join(e.dagsDir, "wiki"), e.calendarsDir, e.dataDir,
-		gitsync.WithDAGFileLocks(locks))
+		append(opts, gitsync.WithDAGFileLocks(locks))...)
 }
 
 // pushSeed pushes the commits made in the seed repository to the remote.
@@ -80,6 +80,43 @@ func TestPullKeepsSaveBeforeWrite(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ops/etl"}, result.Conflicts)
 	assert.Equal(t, lockTestSaved, readPullExternalTestFile(t, local))
+}
+
+// A save of the base config is kept as a save of a DAG is, both by a pull
+// that brings another version and by a discard.
+func TestSyncKeepsBaseConfigSaveBeforeWrite(t *testing.T) {
+	t.Parallel()
+
+	const synced, remote, saved = "env: [V: synced]\n", "env: [V: remote]\n", "env: [V: saved]\n"
+	env := newPullExternalPushTestAt(t, "", []pullExternalTestFile{{path: "base.yaml", content: synced}}, gitsync.WithBaseConfig())
+	local := filepath.Join(env.dagsDir, "base.yaml")
+
+	require.NoError(t, os.WriteFile(local, []byte("env: [V: edited]\n"), 0o600))
+	views, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{{Path: "base"}})
+	require.NoError(t, err)
+	require.Len(t, views, 1)
+	svc := env.withLocks(t, saveBeforeLockedStep(t, local, saved), gitsync.WithBaseConfig())
+	_, err = svc.DiscardItems(env.ctx, []gitsync.ItemRevision{{ID: "base", Revision: views[0].Revision}}, false)
+	var stale *gitsync.StaleRevisionError
+	require.ErrorAs(t, err, &stale)
+	assert.Equal(t, saved, readPullExternalTestFile(t, local))
+
+	require.NoError(t, os.WriteFile(local, []byte(synced), 0o600))
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "base.yaml", remote, "change base config")
+	env.pushSeed(t)
+	var locked [][]string
+	save := saveBeforeLockedStep(t, local, saved)
+	svc = env.withLocks(t, func(ctx context.Context, paths []string, fn func() error) error {
+		locked = append(locked, paths)
+		return save(ctx, paths, fn)
+	}, gitsync.WithBaseConfig())
+
+	result, err := svc.Pull(env.ctx)
+
+	require.NoError(t, err)
+	assert.Equal(t, [][]string{{local}}, locked)
+	assert.Equal(t, []string{"base"}, result.Conflicts)
+	assert.Equal(t, saved, readPullExternalTestFile(t, local))
 }
 
 // A pull takes locks only for the DAGs whose files it writes, so a new

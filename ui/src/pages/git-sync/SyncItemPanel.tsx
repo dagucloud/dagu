@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import React from 'react';
-import { SyncStatus } from '@/api/v1/schema';
+import { ErrorCode, SyncStatus } from '@/api/v1/schema';
 import { InlineLoadError } from '@/components/PageStates';
 import { Button } from '@/components/ui/button';
 import {
@@ -29,10 +29,11 @@ import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { WIDE_QUERY } from '@/lib/breakpoints';
+import { getQueryErrorCode } from '@/lib/queryErrors';
 import { cn } from '@/lib/utils';
 import { SyncDiff, type DiffView } from './SyncDiff';
 import type { SyncRow } from './SyncItemList';
-import { syncKindIcons, syncKindLabels } from './sync-kind';
+import { syncKindIcons, syncKindLabels, type SyncKind } from './sync-kind';
 import { isDeletionConflict, STATUS_POLL_MS, statusMeta } from './sync-status';
 
 const DIFF_VIEW_KEY = 'dagu.gitSync.diffView';
@@ -102,6 +103,7 @@ export function SyncItemPanel({
   const view = roomy ? chosenView : 'unified';
   const { buttons, menu } = useItemActions({
     itemId,
+    kind,
     status,
     deleted: isDeletionConflict(item),
     ...actions,
@@ -156,6 +158,16 @@ export function SyncItemPanel({
   let body: React.ReactNode;
   if (diff) {
     body = <SyncDiff diff={diff} view={view} />;
+  } else if (
+    kind === 'base-config' &&
+    getQueryErrorCode(error) === ErrorCode.forbidden
+  ) {
+    // It may hold credentials, so not everyone who sees this page reads it.
+    body = (
+      <p className="p-4 text-xs text-muted-foreground">
+        {ts('You do not have permission to read the base config.')}
+      </p>
+    );
   } else if (error) {
     body = (
       <div className="p-6">
@@ -336,6 +348,7 @@ export function CommitHash({ hash }: { hash: string }): React.ReactElement {
  */
 function useItemActions({
   itemId,
+  kind,
   status,
   deleted,
   canWrite,
@@ -347,6 +360,7 @@ function useItemActions({
   onMove,
 }: SyncItemActions & {
   itemId: string;
+  kind: SyncKind;
   status: SyncStatus;
   deleted: boolean;
 }): { buttons: React.ReactNode; menu: MenuAction[] } {
@@ -372,7 +386,8 @@ function useItemActions({
     icon: EyeOff,
     run: () => onForget(itemId),
   };
-  const move: MenuAction | false = pushEnabled && {
+  // A base config has one name only.
+  const move: MenuAction | false = pushEnabled && kind !== 'base-config' && {
     label: ts('Move or rename'),
     icon: ArrowRightLeft,
     run: () => onMove(itemId),
