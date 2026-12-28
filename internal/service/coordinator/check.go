@@ -71,6 +71,9 @@ type TLSHandshake struct {
 	// failed handshake, such as "no TLS source"; empty when it does not
 	// fall back.
 	Fallback string
+	// Hint is what to change when the address did not answer with TLS and
+	// the client does not fall back; empty otherwise.
+	Hint string
 	// Verified reports whether the client verified the server certificate.
 	// It is false on a handshake that peer.skip_tls_verify let pass.
 	Verified bool

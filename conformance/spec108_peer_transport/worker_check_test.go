@@ -146,6 +146,23 @@ func TestWorkerCheckHandshake(t *testing.T) {
 	}
 }
 
+// Behind a proxy that passes only plaintext, a worker with a TLS setting does
+// not pass the check, which says what to change (Spec 108 §When TLS fails).
+func TestWorkerCheckPlaintextProxy(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	caFile, _ := peercert.Write(t, t.TempDir(), peercert.Options{Name: "ca"})
+	proxy := plaintextProxy(t, startCoordinator(t, dagu, nil))
+
+	result := dagu.Run("worker", "--check", "--worker.coordinators="+proxy, "--peer.client-ca-file="+caFile)
+
+	result.ExpectExitCode(1)
+	assert.Contains(t, result.Stdout(), "  Transport: TLS (from peer TLS files)\n")
+	assert.Contains(t, result.Stdout(), "  The coordinator's address did not answer with TLS. "+
+		"If a proxy on the way passes only plaintext, let it pass TLS, or set peer.insecure: true to use plaintext.\n")
+	assert.NotContains(t, result.Stdout(), "h2c")
+}
+
 // A coordinator that requires a client certificate refuses none, and one
 // another CA signed, and the check says which (Spec 108 §dagu worker
 // --check).

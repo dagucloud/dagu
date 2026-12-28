@@ -438,7 +438,8 @@ TLS 1.3.
 
 **TLS that a setting or the data directory selects never becomes plaintext.** The call fails when the certificate of
 the coordinator is wrong, when a certificate file is missing or damaged, and when something on the way does not let TLS
-through. In the last case, for example behind a proxy that expects plaintext, the process logs what to change:
+through. In the last case, for example behind a proxy that expects plaintext, the process logs what to change, and
+`dagu worker --check` prints the same:
 
 ```text
 The coordinator's address did not answer with TLS. If a proxy on the way passes only plaintext, let it pass TLS, or set peer.insecure: true to use plaintext.

@@ -141,6 +141,9 @@ func printWorkerCheck(w io.Writer, result coordinator.CheckResult, invite bool, 
 		_, _ = fmt.Fprintf(w, "    Address dialed: %s\n", result.Address)
 		printServerCertificate(w, result.TLS.Certificate)
 		if result.TLS.Fallback == "" {
+			if result.TLS.Hint != "" {
+				_, _ = fmt.Fprintf(w, "  %s\n", result.TLS.Hint)
+			}
 			return
 		}
 		_, _ = fmt.Fprintf(w, "    The worker falls back to h2c (from %s) for 10 minutes\n", result.TLS.Fallback)

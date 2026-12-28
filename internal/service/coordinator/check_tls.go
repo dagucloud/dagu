@@ -81,7 +81,9 @@ func checkHandshake(ctx context.Context, config *Config, plan connectionPlan, co
 	if err == nil {
 		return handshake, certSent
 	}
-	handshake.Fallback = config.fallbackSource(plan, recorded, err)
+	if handshake.Fallback = config.fallbackSource(plan, recorded, err); handshake.Fallback == "" {
+		handshake.Hint = config.noTLSHint(recorded, err)
+	}
 	_, notTLS := errors.AsType[tls.RecordHeaderError](err)
 	switch {
 	case certRequested && isRemoteAlert(err):

@@ -411,8 +411,8 @@ func (t *clientTransport) failed(address string, plan connectionPlan, conn *hand
 	var message string
 	if format := foreignCoordinatorFormat(err); plan.cert != nil && format != "" {
 		message = fmt.Sprintf(format, address)
-	} else if first && !t.config.inviteWorker() && conn.transportLevelFailure(err) {
-		message = noTLSAnswer
+	} else if first {
+		message = t.config.noTLSHint(conn, err)
 	}
 	if message == "" {
 		return
@@ -435,6 +435,16 @@ func (c *Config) fallbackSource(plan connectionPlan, conn *handshakeConn, err er
 		return sourceNoTLS
 	}
 	return ""
+}
+
+// noTLSHint returns what to change after a TLS handshake on conn ended with
+// err, or "" when the address answered with TLS. An invite worker gets none,
+// as it cannot use h2c.
+func (c *Config) noTLSHint(conn *handshakeConn, err error) string {
+	if c.inviteWorker() || !conn.transportLevelFailure(err) {
+		return ""
+	}
+	return noTLSAnswer
 }
 
 // awaitReady waits, at most DialTimeout, until cc connects again.
