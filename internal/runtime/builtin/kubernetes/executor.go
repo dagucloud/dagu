@@ -219,7 +219,7 @@ func (e *kubernetesExecutor) copyOutputFile(ctx context.Context, client jobClien
 		// With backoff_limit, a later Pod can complete the Job.
 		var err error
 		if result, err = client.GetSucceededStepResult(ctx); err != nil {
-			return e.outputFileUnavailable(ctx, err)
+			return runtime.OutputFileUnavailable(ctx, fmt.Errorf("cannot read %s of the pod: %w", runenv.EnvKeyDAGUOutputFile, err))
 		}
 	}
 	if result.output == "" {
@@ -232,18 +232,6 @@ func (e *kubernetesExecutor) copyOutputFile(ctx context.Context, client jobClien
 	if err := os.WriteFile(runtime.GetEnv(ctx).OutputFile, []byte(result.output), 0o600); err != nil {
 		return fmt.Errorf("failed to write the output file of the step: %w", err)
 	}
-	return nil
-}
-
-// outputFileUnavailable returns err, the reason that Dagu cannot read the
-// output file of the Pod, when the step declares outputs. For any other step,
-// it logs err as a warning and returns nil.
-func (e *kubernetesExecutor) outputFileUnavailable(ctx context.Context, err error) error {
-	err = fmt.Errorf("cannot read %s of the pod: %w", runenv.EnvKeyDAGUOutputFile, err)
-	if len(e.step.ValueOutputs()) > 0 {
-		return err
-	}
-	logger.Warn(ctx, "Kubernetes executor: the step publishes no outputs", slog.Any("error", err))
 	return nil
 }
 
