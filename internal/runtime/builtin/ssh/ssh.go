@@ -4,7 +4,10 @@
 package ssh
 
 import (
+	"bufio"
 	"context"
+	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -17,11 +20,17 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
 	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 	"golang.org/x/crypto/ssh"
 )
+
+// remoteOutputFilePrefix starts the path of the output file of a step on the
+// server. Every POSIX system has /tmp.
+const remoteOutputFilePrefix = "/tmp/dagu-output-"
 
 var _ executor.Executor = (*sshExecutor)(nil)
 
@@ -120,18 +129,37 @@ func (e *sshExecutor) Run(ctx context.Context) error {
 		return context.Canceled
 	}
 
+	env := runtime.GetEnv(ctx)
 	session.Stdout = e.stdout
 	session.Stderr = e.stderr
-	session.Stdin = strings.NewReader(e.buildScript())
+	session.Stdin = strings.NewReader(e.buildScript(env.ProgramOutputFile))
 
-	return e.runWithCancellation(runCtx, session, e.buildShellCommand())
+	err = e.runWithCancellation(runCtx, func() error {
+		return session.Run(e.buildShellCommand())
+	})
+	if ctxErr := runCtx.Err(); ctxErr != nil {
+		// The command can still run on the server and write to the file, so
+		// the file stays there.
+		return ctxErr
+	}
+	if err != nil {
+		if env.ProgramOutputFile != "" {
+			e.removeOutputFile(runCtx, conn, env.ProgramOutputFile)
+		}
+		return fmt.Errorf("ssh execution failed: %w", err)
+	}
+	if env.ProgramOutputFile == "" {
+		return nil
+	}
+	return e.receiveOutputFile(runCtx, conn, env.ProgramOutputFile, env.OutputFile)
 }
 
-// runWithCancellation executes the session command with context cancellation support.
-func (e *sshExecutor) runWithCancellation(ctx context.Context, session *ssh.Session, shellCmd string) error {
+// runWithCancellation runs run, and closes the connection to end it when ctx
+// ends first.
+func (e *sshExecutor) runWithCancellation(ctx context.Context, run func() error) error {
 	done := make(chan error, 1)
 	go func() {
-		done <- session.Run(shellCmd)
+		done <- run()
 	}()
 
 	select {
@@ -139,10 +167,7 @@ func (e *sshExecutor) runWithCancellation(ctx context.Context, session *ssh.Sess
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
-		if err == nil {
-			return nil
-		}
-		return fmt.Errorf("ssh execution failed: %w", err)
+		return err
 	case <-ctx.Done():
 		// Closing the transport unblocks Session.Wait even when the server keeps
 		// the channel open until the remote process exits.
@@ -152,6 +177,104 @@ func (e *sshExecutor) runWithCancellation(ctx context.Context, session *ssh.Sess
 	}
 }
 
+// receiveOutputFile copies the output file at path on the server to hostPath,
+// and removes it from the server.
+func (e *sshExecutor) receiveOutputFile(ctx context.Context, conn *ssh.Client, path, hostPath string) error {
+	err := e.runWithCancellation(ctx, func() error {
+		return e.copyOutputFile(conn, path, hostPath, maxOutputSize(ctx))
+	})
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	return fmt.Errorf("failed to copy %s from the server: %w", runenv.EnvKeyDAGUOutputFile, err)
+}
+
+// copyOutputFile copies the file at path on the server to hostPath, up to one
+// byte more than limit, and removes the file from the server. It writes
+// hostPath only once the whole content has arrived.
+func (e *sshExecutor) copyOutputFile(conn *ssh.Client, path, hostPath string, limit int64) error {
+	session, err := conn.NewSession()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = session.Close() }()
+	stdout, err := session.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	stderr := executor.NewTailWriter(io.Discard, 0)
+	session.Stderr = stderr
+	// The shell of the step reads the file, since it can run as another
+	// user, such as through sudo. The name goes once the file is open, so
+	// the file is removed however the copy ends. The path, on a line of its
+	// own, marks where the content starts, after what startup files of the
+	// shell print, and exec keeps a logout file from printing after it.
+	quoted := cmdutil.ShellQuote(path)
+	session.Stdin = strings.NewReader(fmt.Sprintf("{ rm -f %s; printf '\\n%%s\\n' %s; exec cat; } < %s\n", quoted, quoted, quoted))
+	if err := session.Start(e.buildShellCommand()); err != nil {
+		return err
+	}
+
+	content, readErr := readAfterLine(bufio.NewReader(stdout), path, limit+1)
+	// One byte over the limit is enough for the parser of the file to reject
+	// it, so the rest is never read.
+	if readErr != nil || int64(len(content)) <= limit {
+		if err := session.Wait(); err != nil {
+			// The shell names the reason, such as a missing file.
+			if reason := strings.TrimSpace(stderr.Tail()); reason != "" {
+				return errors.New(reason)
+			}
+			return err
+		}
+		if readErr != nil {
+			return readErr
+		}
+	}
+	return os.WriteFile(hostPath, content, 0o600)
+}
+
+// readAfterLine skips r up to and including the first line that is line, and
+// returns at most limit bytes that follow it.
+func readAfterLine(r *bufio.Reader, line string, limit int64) ([]byte, error) {
+	for {
+		got, err := r.ReadSlice('\n')
+		if string(got) == line+"\n" {
+			return io.ReadAll(io.LimitReader(r, limit))
+		}
+		if errors.Is(err, io.EOF) {
+			return nil, errors.New("the shell on the server sent no output file")
+		}
+		if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
+			return nil, err
+		}
+	}
+}
+
+// removeOutputFile removes the output file at path from the server after the
+// command failed.
+func (e *sshExecutor) removeOutputFile(ctx context.Context, conn *ssh.Client, path string) {
+	err := e.runWithCancellation(ctx, func() error {
+		session, err := conn.NewSession()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = session.Close() }()
+		session.Stdin = strings.NewReader("rm -f " + cmdutil.ShellQuote(path) + "\n")
+		return session.Run(e.buildShellCommand())
+	})
+	if err != nil {
+		logger.Warn(ctx, "Failed to remove the output file from the SSH server", tag.Error(err))
+	}
+}
+
+// maxOutputSize returns the max_output_size of the DAG.
+func maxOutputSize(ctx context.Context) int64 {
+	if rc, ok := runtime.LookupDAGContext(ctx); ok && rc.DAG != nil && rc.DAG.MaxOutputSize > 0 {
+		return int64(rc.DAG.MaxOutputSize)
+	}
+	return ir.DefaultMaxOutputSize
+}
+
 // buildShellCommand constructs the shell command string with arguments.
 func (e *sshExecutor) buildShellCommand() string {
 	return sshconn.ShellCommand(e.shell, e.shellArgs)
@@ -159,9 +282,19 @@ func (e *sshExecutor) buildShellCommand() string {
 
 // buildScript constructs a complete script for SSH execution, wrapped in a function.
 // The function wrapper ensures the shell reads all input before execution,
-// making it robust against slow networks and buffering issues.
-func (e *sshExecutor) buildScript() string {
+// making it robust against slow networks and buffering issues. Given an
+// outputFile, the script creates the output file of the step there and exports
+// its path.
+func (e *sshExecutor) buildScript(outputFile string) string {
 	var body strings.Builder
+
+	if outputFile != "" {
+		// The umask makes the file its owner's alone, and noclobber creates it
+		// exclusively, so a file put there first is never truncated. The step
+		// stops when the file cannot be created.
+		fmt.Fprintf(&body, "export %s=%s\n", runenv.EnvKeyDAGUOutputFile, cmdutil.ShellQuote(outputFile))
+		fmt.Fprintf(&body, "(umask 077 && set -C && : > \"$%s\") || return\n", runenv.EnvKeyDAGUOutputFile)
+	}
 
 	// For SSH execution, only use working directory if explicitly set at step level.
 	// DAG-level workingDir is for LOCAL execution and may not exist on the remote host.
@@ -243,6 +376,16 @@ func init() {
 				Target:          cmnvalue.CommandTargetSSH,
 				ShellConfigured: hasShellConfigured(ctx, step),
 			}
+		},
+		// Only a step that declares outputs gets a file on the server, so any
+		// other step runs in one session, which matters to a server that
+		// forces a command on each session. The random name keeps another
+		// user of the server from placing a file or a link there first.
+		OutputFilePath: func(_ context.Context, step ir.Step) string {
+			if len(step.ValueOutputs()) == 0 {
+				return ""
+			}
+			return remoteOutputFilePrefix + rand.Text()
 		},
 	}
 	executor.RegisterExecutor("ssh", NewSSHExecutor, nil, caps)

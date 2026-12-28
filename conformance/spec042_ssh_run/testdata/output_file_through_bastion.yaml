@@ -1,0 +1,27 @@
+params:
+  - name: port
+    type: string
+  - name: bastion_port
+    type: string
+ssh:
+  host: 127.0.0.1
+  port: ${params.port}
+  user: tester
+  key: id_ed25519
+  strict_host_key: false
+  bastion:
+    host: 127.0.0.1
+    port: ${params.bastion_port}
+    user: tester
+    key: id_ed25519
+working_dir: .
+steps:
+  - id: build
+    run: sh -c 'printf "version=1.2.3\n" > "$DAGU_OUTPUT_FILE"'
+    outputs:
+      - name: version
+  - id: deploy
+    action: file.write
+    with:
+      path: deploy.out
+      content: ${steps.build.outputs.version}

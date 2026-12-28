@@ -8,6 +8,9 @@ steps:
       - name: image_tag
       - name: manifest
         type: json
+  - id: version
+    run: ./version.sh
+    output_schema: { type: object, additionalProperties: false, properties: { version: { type: string } } }
   - id: notify
     action: log.write
     with:

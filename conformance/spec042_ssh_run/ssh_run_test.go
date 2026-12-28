@@ -67,3 +67,34 @@ func TestSSHRunThroughBastion(t *testing.T) {
 	require.Positive(t, bastion.AuthAttempts(), "the client must log in to the bastion")
 	require.Empty(t, bastion.Commands(), "the bastion only forwards the connection")
 }
+
+// A program on the server writes the outputs of its step to the file that
+// DAGU_OUTPUT_FILE names there, and a later step on the Dagu host reads them.
+// This holds for ssh.run and for a step of a DAG with ssh through a bastion.
+func TestSSHRunOutputFile(t *testing.T) {
+	t.Parallel()
+
+	key, public := harness.NewSSHKey(t)
+	opts := harness.SSHServerOptions{User: "tester", AuthorizedKeys: []ssh.PublicKey{public}}
+	target := harness.StartSSHServer(t, opts)
+	bastion := harness.StartSSHServer(t, opts)
+
+	for _, tc := range []struct {
+		file   string
+		params string
+	}{
+		{"output_file.yaml", "port=" + target.Port},
+		{"output_file_through_bastion.yaml", "port=" + target.Port + " bastion_port=" + bastion.Port},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			t.Parallel()
+
+			dagu := harness.NewRunner(t)
+			dagu.WriteFile("id_ed25519", string(key))
+			result := dagu.Run("start", "--params", tc.params, tc.file)
+			result.ExpectExitCode(0)
+
+			dagu.ExpectFileContent("deploy.out", "1.2.3")
+		})
+	}
+}

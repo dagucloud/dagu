@@ -32,12 +32,13 @@ func TestMain(m *testing.M) {
 	for _, t := range []string{"", "shell", "command"} {
 		registry.RegisterExecutorCapabilities(t, registry.ExecutorCapabilities{
 			Command: true, MultipleCommands: true, Script: true, Shell: true, Stdin: true, Identity: true,
+			WritesOutputFile: true,
 		})
 	}
 	// Docker: supports command, multiple commands, and container
 	for _, t := range []string{"docker", "container"} {
 		registry.RegisterExecutorCapabilities(t, registry.ExecutorCapabilities{
-			Command: true, MultipleCommands: true, Container: true, Identity: true,
+			Command: true, MultipleCommands: true, Container: true, Identity: true, WritesOutputFile: true,
 		})
 	}
 	// SSH: supports command, multiple commands, and shell
@@ -54,7 +55,7 @@ func TestMain(m *testing.M) {
 	}
 	// kubernetes: supports a single command only
 	for _, t := range []string{"kubernetes", "k8s"} {
-		registry.RegisterExecutorCapabilities(t, registry.ExecutorCapabilities{Command: true})
+		registry.RegisterExecutorCapabilities(t, registry.ExecutorCapabilities{Command: true, WritesOutputFile: true})
 	}
 	// archive: supports command only
 	registry.RegisterExecutorCapabilities("archive", registry.ExecutorCapabilities{Command: true})

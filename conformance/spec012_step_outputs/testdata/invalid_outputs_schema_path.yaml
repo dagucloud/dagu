@@ -1,0 +1,9 @@
+working_dir: .
+steps:
+  - id: build
+    run: touch executed.txt
+    outputs:
+      - name: artifact
+        path: artifact.json
+        schema:
+          type: object

@@ -15,11 +15,11 @@ Use scoped references when Dagu should resolve a named value before execution.
 | `${node.name}`, `${node.labels.KEY}` | The node a bound run runs on (`node: required`); also `host`, `port`, `user`, `description`, `labels`. A worker node has an empty `port`, `user`, and `description` |
 | `${params.NAME}` | Runtime parameter value |
 | `${env.NAME}` | Value in Dagu's runtime environment scope for the current step |
-| `${steps.<step_id>.outputs.<name>}` | Declared value output, human-task form value, or committed build path output |
+| `${steps.<step_id>.outputs.<name>}` | Value output written to `$DAGU_OUTPUT_FILE`, human-task form value, or committed build path output |
 
 Use shell `$NAME` or `printenv NAME` only when the target shell or process should read the variable at execution time.
 
-`${steps.<step_id>.outputs.<name>}` is only for declared step outputs. Other step properties keep the step-ID form that the resolver supports, such as `${step_id.stdout}`, `${step_id.output.name}`, and `${step_id.outputs.name}`.
+`${steps.<step_id>.outputs.<name>}` is only for named step outputs. Other step properties keep the step-ID form that the resolver supports, such as `${step_id.stdout}`, `${step_id.output.name}`, and `${step_id.outputs.name}`.
 
 ## Top-Level `consts:`
 
@@ -115,7 +115,7 @@ Path metadata:
 | `${context.paths.artifacts_dir}` | Artifact directory when artifacts are enabled |
 | `${context.paths.step_stdout_file}` | Current step stdout log file |
 | `${context.paths.step_stderr_file}` | Current step stderr log file |
-| `${context.paths.step_output_file}` | Current step output file path; the path where the program runs, when it cannot open a file on the host |
+| `${context.paths.step_output_file}` | Current step output file path; the path where the program runs, when it cannot open a file on the host (over SSH, only with `outputs`) |
 
 Other scoped metadata:
 
@@ -162,6 +162,17 @@ steps:
     run: ./deploy.sh '${steps.build.outputs.image_tag}'
 ```
 
+`outputs:` is optional. A step without it publishes every name that it writes, and the file can hold one JSON object, so a program that prints JSON can write its result directly while it logs anything:
+
+```yaml
+steps:
+  - id: build
+    run: ./build --json > "$DAGU_OUTPUT_FILE"   # {"version": "v1.2.3", "replicas": 3}
+
+  - id: deploy
+    run: ./deploy.sh "${steps.build.outputs.version}"
+```
+
 Rules:
 
 - A step that declares `outputs:` must have an `id`.
@@ -169,13 +180,14 @@ Rules:
 - Each output must declare `name`.
 - `type` is optional. Supported values are `string` and `json`.
 - The output file must contain valid UTF-8.
-- Use `name=value` for a single-line value.
+- A file that starts with `{` must hold one JSON object. Each key is an output.
+- Otherwise, use `name=value` for a single-line value.
 - Use `name<<DELIMITER`, value lines, and a matching `DELIMITER` for a multi-line value.
-- Every declared output must be written exactly once.
-- Writing an undeclared output fails the step.
-- Writing a duplicate output fails the step.
+- With `outputs:`, every declared output must be written exactly once, and writing an undeclared output fails the step.
+- Writing a duplicate output, or a duplicate key in the JSON object, fails the step.
 - For `type: json`, the emitted value must be valid JSON.
-- Dagu captures declared outputs only after the command itself succeeds.
+- Without `outputs:`, a value from a JSON object keeps its JSON type, also in root `outputs:`. A record is text.
+- Dagu captures outputs only after the command itself succeeds.
 
 Reading outputs:
 
@@ -183,7 +195,7 @@ Reading outputs:
 - When the producer succeeded but published no such output or part, the reading step fails with an error such as `step "build" published no output "verison"; it published: image_tag, metadata`. It fails before it starts, or after its command when the reference is in object-form `output` or in `repeat_policy`.
 - The reference stays as text when the producer was skipped or failed with `continue_on`, when it is escaped as `\${...}`, and in a handler.
 
-Declared step outputs are different from DAG or remote action outputs. To publish caller-visible DAG/action outputs, map them in root `outputs:`, or use `stdout.outputs` or `action: outputs.write`.
+Step outputs in `$DAGU_OUTPUT_FILE` are different from DAG or remote action outputs. To publish caller-visible DAG/action outputs, map them in root `outputs:`, or use `stdout.outputs` or `action: outputs.write`.
 
 Root `outputs:` names the results of a DAG. Each value is exactly one output of a top-level step:
 

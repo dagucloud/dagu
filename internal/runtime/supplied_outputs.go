@@ -85,6 +85,11 @@ func (node *NodeData) SupplyOutputs(values map[string]string) error {
 		if isDeclared && declaration.Type == ir.StepDeclaredOutputTypeJSON && !json.Valid([]byte(value)) {
 			return fmt.Errorf("output %q must be valid JSON", name)
 		}
+		if isDeclared {
+			if err := checkDeclaredOutputSchema(declaration, value); err != nil {
+				return err
+			}
+		}
 
 		if named {
 			encoded, err := json.Marshal(value)
