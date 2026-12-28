@@ -283,7 +283,7 @@ type registrySnapshot struct {
 // does.
 func (s *registrySnapshot) Get(ctx context.Context, name string) (namespace.Namespace, error) {
 	if !s.read {
-		s.namespaces, s.err = s.Registry.List(ctx)
+		s.namespaces, s.err = s.List(ctx)
 		s.read = true
 	}
 	if s.err != nil {
