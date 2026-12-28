@@ -6,6 +6,8 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	api "github.com/dagucloud/dagu/v3/api/v1"
@@ -123,6 +125,35 @@ func identityTargetOf(ctx *Context, provider ir.IdentityProvider) (*ir.IdentityT
 	return target, nil
 }
 
+// identityUpdateFlags returns the flags that givenIdentitySettings reads: those
+// of every provider, since a command line does not say which one a connection
+// has.
+func identityUpdateFlags() []commandLineFlag {
+	flags := []commandLineFlag{identityScopeFlag}
+	for name, setting := range identitySettings {
+		flags = append(flags, commandLineFlag{name: identityFlagName(name), usage: setting.usage})
+	}
+	return flags
+}
+
+// givenIdentitySettings returns the settings whose flags are on the command
+// line, by their names. One with an empty value is there too.
+func givenIdentitySettings(ctx *Context) (map[string]string, error) {
+	given := make(map[string]string)
+	for _, name := range append(slices.Collect(maps.Keys(identitySettings)), identityScopeSetting) {
+		flag := identityFlagName(name)
+		if !ctx.Command.Flags().Changed(flag) {
+			continue
+		}
+		value, err := ctx.StringParam(flag)
+		if err != nil {
+			return nil, err
+		}
+		given[name] = value
+	}
+	return given, nil
+}
+
 // validateIdentityTarget reports the first setting of target that is not
 // valid, by its flag.
 func validateIdentityTarget(target *ir.IdentityTarget) error {
@@ -145,6 +176,38 @@ func identityOf(target *ir.IdentityTarget) *api.ConnectionIdentity {
 		}
 	}
 	return identity
+}
+
+// identityTargetFrom returns the target at provider that identity, as the API
+// gives it, holds.
+func identityTargetFrom(provider api.ConnectionProviderName, identity *api.ConnectionIdentity) *ir.IdentityTarget {
+	target := ir.NewIdentityTarget(ir.IdentityProvider(provider))
+	for _, setting := range identitySettingsOf(target) {
+		*setting.Value = derefString(*setting.value(identity))
+	}
+	if identity.Scope != nil {
+		target.Scope = ir.IdentityScope(*identity.Scope)
+	}
+	return target
+}
+
+// needsNewTrust reports whether a provider that trusts before must be set up
+// again for after, which has the same provider: whether they differ in a setting
+// that is in the tokens or that the setup uses.
+func needsNewTrust(before, after ir.IdentityTarget) bool {
+	before, after = before.WithDefaults(), after.WithDefaults()
+	old := before.Settings()
+	for i, setting := range after.Settings() {
+		switch {
+		case slices.Contains([]string{"region", "authority_host", "ca_cert"}, setting.Name):
+			// It is in no token and no setup.
+		case setting.Name == identityProjectSetting && after.GCP.ServiceAccount != "":
+			// The setup grants a role on the project only without an account.
+		case *setting.Value != *old[i].Value:
+			return true
+		}
+	}
+	return false
 }
 
 // identityRows returns the settings of identity, whose target is at provider,
