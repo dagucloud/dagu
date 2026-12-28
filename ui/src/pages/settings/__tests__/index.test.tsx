@@ -9,7 +9,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import SettingsPage from '..';
 
-const licenseState = vi.hoisted(() => ({ loading: false }));
+const licenseState = vi.hoisted(() => ({
+  loading: false,
+  license: { serverId: undefined as string | undefined },
+}));
 
 vi.mock('@/hooks/useLicense', () => ({
   useLicenseState: () => licenseState,
@@ -25,11 +28,17 @@ vi.mock('@/pages/license', () => ({
 vi.mock('@/pages/remote-nodes', () => ({
   default: () => <h2 id="remote-nodes">Remote Nodes</h2>,
 }));
+vi.mock('@/features/identities/SigningKeys', () => ({
+  SigningKeys: ({ connected }: { connected: boolean }) => (
+    <h2>{connected ? 'Keys, connected' : 'Keys, not connected'}</h2>
+  ),
+}));
 
 const scrollIntoView = vi.fn();
 
 beforeEach(() => {
   licenseState.loading = false;
+  licenseState.license = { serverId: undefined };
   Element.prototype.scrollIntoView = scrollIntoView;
 });
 
@@ -63,6 +72,19 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('heading', { name: 'Remote Nodes' })).toBeVisible();
     expect(setTitle).toHaveBeenCalledWith('Settings');
   });
+
+  // Only a license that checks in with Dagu Cloud has a server ID.
+  it.each([
+    [undefined, 'Keys, not connected'],
+    ['0198', 'Keys, connected'],
+  ])(
+    'tells the signing keys whether server ID %s connects',
+    (serverId, name) => {
+      licenseState.license = { serverId };
+      renderPage();
+      expect(screen.getByRole('heading', { name })).toBeVisible();
+    }
+  );
 
   // The plan section changes height when the license status arrives, so the
   // page scrolls to remote nodes only after that.

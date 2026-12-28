@@ -359,7 +359,7 @@ function SetupDocuments({
           <p className="text-xs text-muted-foreground">
             {ts(
               form === 'keys'
-                ? 'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, first run “dagu identity rotate replace”.'
+                ? 'Run this after a key rotation. Until then, the old keys stay trusted. If a key leaked, an admin first replaces all keys in Settings.'
                 : 'After a key rotation, run “Keys only”. Until then, the old keys stay trusted.'
             )}
           </p>
