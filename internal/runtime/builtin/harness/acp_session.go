@@ -13,7 +13,6 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
-	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/runtime"
 )
@@ -92,8 +91,8 @@ func publishACPSession(ctx context.Context, step ir.Step, client *acpHarnessClie
 	client.mu.Lock()
 	id := string(client.session)
 	client.mu.Unlock()
-	path, ok := runtime.GetEnv(ctx).Scope.Get(runenv.EnvKeyDAGUOutputFile)
-	if !ok || path == "" || id == "" {
+	path := runtime.GetEnv(ctx).OutputFile
+	if path == "" || id == "" {
 		return nil
 	}
 	if strings.ContainsAny(id, "\r\n") {
