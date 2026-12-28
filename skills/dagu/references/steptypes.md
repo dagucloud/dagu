@@ -360,6 +360,7 @@ Rules:
 - Each output requires `name`.
 - `type` can be `string` or `json`. The default is `string`.
 - The step writes output records to `$DAGU_OUTPUT_FILE`.
+- In `kubernetes.run`, `$DAGU_OUTPUT_FILE` names a file in the Pod, and it must stay under 4,096 bytes.
 - Output records use `name=value` or heredoc form: `name<<DELIMITER`, value lines, matching `DELIMITER`.
 - The output file must be valid UTF-8.
 - Every declared output must be written exactly once.
