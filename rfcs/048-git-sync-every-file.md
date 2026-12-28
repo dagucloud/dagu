@@ -26,8 +26,7 @@ Changed here
   [ ] billing.yaml          edited by mika, yesterday
 New here
   [x] scripts/extract.sh    etl.yaml runs it
-  [ ] scripts/old/          folder, 14 files
-Hidden (31)   Ignored (3)
+  [ ] scripts/old/          new folder
 
 Message  [ Update etl.yaml and scripts/extract.sh ]
                                              [Publish 2 files to main]
@@ -89,22 +88,24 @@ never carries a wrong name.
 
 ### What the list shows
 
-- **A new folder is one row.** Open it to see its files.
+- **A new folder is one row.** Dagu reads its files only when you open or select it.
 - **A nested Git repository is one row** and stays closed. **Include its files**
   publishes them as plain files, without `.git`.
 - **A YAML file is a DAG only where Dagu loads it.** Elsewhere, such as
   `.github/workflows/test.yml`, it is a file. Today a pull turns it into a DAG.
-- **Hidden** counts what is never offered, with the reason: `.git`, Dagu's own
-  state and keys, folders that another namespace syncs, symbolic links,
-  `.DS_Store`, and the `dagu_script-*` files that Dagu left in working
-  directories before v2.8.0.
+- **Never listed:** ignored files, `.git`, Dagu's own state and keys, folders that
+  another namespace syncs, symbolic links, `.DS_Store`, and the `dagu_script-*`
+  files that Dagu left in working directories before v2.8.0. Dagu does not open
+  these folders or count what is in them.
 
 ### Ignore a file
 
 Git sync follows `.gitignore`, also in subfolders. **Ignore** on a row shows the
-line it adds to the `.gitignore` at the top of the synced folder. **Ignored** lists
-each file with its rule and **Stop ignoring**. As in Git, a rule has no effect on a
-file that is already committed.
+line it adds to the `.gitignore` at the top of the synced folder. That file then
+shows in the list like any other edit, so a discard undoes it. As in Git, a rule has
+no effect on a file that is already committed.
+
+If a selected DAG needs an ignored file, the publish names the file and the rule.
 
 ## Check that a DAG has its files
 
@@ -288,7 +289,7 @@ After any error, the branch, the files here, and the selection are as before.
 3. A pull never overwrites an edit that Git does not hold.
 4. A publish never changes a live file. When the branch has moved, the commit goes
    on top of it, unless a listed file changed there.
-5. Whatever is left out of a list or a commit is named or counted.
+5. A file that Dagu knows a DAG needs is never left out without a word.
 
 ## Rollout
 
