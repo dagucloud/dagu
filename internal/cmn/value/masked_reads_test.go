@@ -27,6 +27,7 @@ func TestMaskedRead(t *testing.T) {
 			Output:          &captured,
 			Outputs:         &published,
 			DeclaredOutputs: &published,
+			Published:       true,
 			Masked:          StepMasks{Output: true, Outputs: true, Declared: []string{"token"}},
 		},
 		"config": {Output: &config, Masked: StepMasks{Output: true}},
@@ -34,6 +35,7 @@ func TestMaskedRead(t *testing.T) {
 		"renamed": {
 			Outputs:         &renamedOutputs,
 			DeclaredOutputs: &renamedOutputs,
+			Published:       true,
 			Masked:          StepMasks{Outputs: true, AllDeclared: true},
 		},
 	}
@@ -75,6 +77,9 @@ func TestMaskedRead(t *testing.T) {
 		// A declared output is read by its exact name.
 		{name: "declared output", raw: "deploy ${steps.fetch.outputs.token}", field: workflow, want: "token"},
 		{name: "unmasked declared output", raw: "deploy ${steps.fetch.outputs.region}", field: workflow},
+		// Starred text has no part, and masking can change a name, so the
+		// masked read explains such a reference, not the missing value.
+		{name: "part of a declared output", raw: "deploy ${steps.fetch.outputs.token.id}", field: workflow, want: "token"},
 		{name: "declared output under a changed name", raw: "deploy ${steps.renamed.outputs.pin_1234}", field: workflow, want: "pin_1234", step: "renamed"},
 		{name: "published outputs under a changed name", raw: "deploy ${renamed.outputs.pin_1234}", field: workflow, want: "outputs", step: "renamed"},
 		// Executor config reads variables from a copy of the scope.

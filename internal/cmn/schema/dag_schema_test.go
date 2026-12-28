@@ -842,6 +842,15 @@ steps:
 `,
 		},
 		{
+			name: "TemplateRenderOutputPart",
+			spec: `
+steps:
+  - action: template.render
+    with:
+      template_ref: ${steps.fetch.outputs.meta.templates[0]}
+`,
+		},
+		{
 			name: "RejectTemplateRenderMissingSource",
 			spec: `
 steps:

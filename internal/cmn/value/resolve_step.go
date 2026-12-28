@@ -6,9 +6,12 @@ package value
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/datapath"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
 )
@@ -21,47 +24,133 @@ type StepInfo struct {
 	Output          *string // nil = no output: configured; non-nil = captured value (may be "")
 	Outputs         *string // nil = no outputs published; non-nil = compact JSON object
 	DeclaredOutputs *string // nil = no declared file-based outputs published; non-nil = compact JSON object
+	// Published reports that the step ran and succeeded, so DeclaredOutputs
+	// holds every output that it published.
+	Published bool
 	// Masked names the outputs above that were restored with a secret masked.
 	Masked StepMasks
 }
 
-// resolveDeclaredStepOutput resolves a published output of a step and records
-// a read of it when a restore brought it back masked.
-func resolveDeclaredStepOutput(ctx context.Context, stepName, outputName string, stepMap map[string]StepInfo) (string, bool) {
-	if info, ok := stepMap[stepName]; ok && info.DeclaredOutputs != nil && info.Masked.declared(outputName) {
+// missingOutputError reports a read of an output, or of a part of one, that a
+// step did not publish although it succeeded. No later value can take its
+// place, so it fails the field instead of leaving the reference as text.
+type missingOutputError struct{ reason string }
+
+func (e *missingOutputError) Error() string { return e.reason }
+
+// resolveDeclaredStepOutput resolves a published output of a step, or the part
+// of it that part selects, and records a read of it when a restore brought it
+// back masked. It fails with a *missingOutputError when the step published
+// every output, and not this one or not this part.
+func resolveDeclaredStepOutput(ctx context.Context, stepName, outputName, part string, stepMap map[string]StepInfo) (string, error) {
+	info := stepMap[stepName]
+	masked := info.DeclaredOutputs != nil && info.Masked.declared(outputName)
+	if masked {
 		maskedReadsFrom(ctx).note(stepName, outputName)
 	}
-	return declaredStepOutputValue(ctx, stepName, outputName, stepMap)
+	value, err := declaredStepOutputValue(ctx, stepName, outputName, part, info)
+	// A masked output holds starred text, so the masked read fails the step.
+	if err == nil || (info.Published && !masked) {
+		return value, err
+	}
+	logger.Debug(ctx, "Step output is not published", tag.Step(stepName), tag.Error(err))
+	return "", fmt.Errorf("unknown steps.%s.outputs.%s%s binding", stepName, outputName, part)
 }
 
-func declaredStepOutputValue(ctx context.Context, stepName, outputName string, stepMap map[string]StepInfo) (string, bool) {
-	stepInfo, ok := stepMap[stepName]
-	if !ok {
-		logger.Debug(ctx, "Step not found in stepMap", tag.Step(stepName))
-		return "", false
+func declaredStepOutputValue(ctx context.Context, stepName, outputName, part string, info StepInfo) (string, error) {
+	var outputs map[string]any
+	if info.DeclaredOutputs != nil {
+		raw, _ := parseJSONValue(ctx, stepName, *info.DeclaredOutputs)
+		outputs, _ = raw.(map[string]any)
 	}
-	if stepInfo.DeclaredOutputs == nil {
-		logger.Debug(ctx, "Step has no declared outputs published", tag.Step(stepName))
-		return "", false
-	}
-	raw, ok := parseJSONValue(ctx, stepName, *stepInfo.DeclaredOutputs)
+	value, ok := outputs[outputName]
 	if !ok {
-		return "", false
+		published := "it published none"
+		if len(outputs) > 0 {
+			published = "it published: " + strings.Join(slices.Sorted(maps.Keys(outputs)), ", ")
+		}
+		return "", &missingOutputError{fmt.Sprintf("step %q published no output %q; %s", stepName, outputName, published)}
 	}
-	object, ok := raw.(map[string]any)
-	if !ok {
-		logger.Debug(ctx, "Step declared outputs payload is not an object", tag.Step(stepName))
-		return "", false
-	}
-	value, ok := object[outputName]
-	if !ok {
-		logger.Debug(ctx, "Step declared output is not published", tag.Step(stepName), tag.Name(outputName))
-		return "", false
+	if part != "" {
+		// The output file holds each value as text.
+		if text, ok := value.(string); ok {
+			decoded, err := DecodeJSON([]byte(text))
+			if err != nil {
+				return "", &missingOutputError{fmt.Sprintf("output %q of step %q is not JSON, so it has no part %q", outputName, stepName, part)}
+			}
+			value = decoded
+		}
+		var missing string
+		if value, missing = selectPart(value, part); missing != "" {
+			return "", &missingOutputError{fmt.Sprintf("output %q of step %q has no part %q", outputName, stepName, missing)}
+		}
 	}
 	if value == nil {
-		return "null", true
+		return "null", nil
 	}
-	return stringifyResolvedValue(value), true
+	return stringifyResolvedValue(value), nil
+}
+
+// splitOutputPath splits path, the text after "outputs." in a reference to an
+// output of a step, into the name of the output and the part of it that the
+// rest selects, such as ".tag" or "[0]". It reports false when path is not a
+// name followed by fields of objects and entries of lists.
+func splitOutputPath(path string) (name, part string, ok bool) {
+	end := strings.IndexAny(path, ".[")
+	if end < 0 {
+		end = len(path)
+	}
+	name, part = path[:end], path[end:]
+	_, ok = partPieces(part)
+	return name, part, ok && validOutputPathSegment(name)
+}
+
+// partPieces splits part into its fields, such as ".tag", and its list
+// indexes, such as "[0]". It reports false when part has another form.
+func partPieces(part string) ([]string, bool) {
+	var pieces []string
+	for part != "" {
+		end := strings.IndexAny(part[1:], ".[") + 1
+		if end == 0 {
+			end = len(part)
+		}
+		piece := part[:end]
+		index, closed := strings.CutSuffix(piece[1:], "]")
+		switch {
+		case piece[0] == '.' && validOutputPathSegment(piece[1:]):
+		case piece[0] == '[' && closed && index != "" && strings.Trim(index, "0123456789") == "":
+		default:
+			return nil, false
+		}
+		pieces = append(pieces, piece)
+		part = part[end:]
+	}
+	return pieces, true
+}
+
+// selectPart returns the part of value that part selects. When value lacks
+// it, missing is part up to the first field or entry that value lacks.
+func selectPart(value any, part string) (selected any, missing string) {
+	pieces, _ := partPieces(part)
+	end := 0
+	for _, piece := range pieces {
+		end += len(piece)
+		var found bool
+		if field, ok := strings.CutPrefix(piece, "."); ok {
+			object, _ := value.(map[string]any)
+			value, found = object[field]
+		} else {
+			index, err := strconv.Atoi(piece[1 : len(piece)-1])
+			list, _ := value.([]any)
+			if found = err == nil && index < len(list); found {
+				value = list[index]
+			}
+		}
+		if !found {
+			return nil, part[:end]
+		}
+	}
+	return value, ""
 }
 
 // jqPath turns the remainder of a step reference into a jq path. A remainder
@@ -102,7 +191,7 @@ func stepPropertyValue(ctx context.Context, stepName, path string, stepMap map[s
 			logger.Debug(ctx, "Step has no outputs published", tag.Step(stepName))
 			return "", false
 		}
-		return resolveJSONPath(ctx, stepName, *stepInfo.Outputs, jqPath(strings.TrimPrefix(path, ".outputs")))
+		return resolveOutputsPath(ctx, stepName, *stepInfo.Outputs, strings.TrimPrefix(path, ".outputs"))
 	}
 
 	property, sliceSpec, err := parseStepReference(path)
@@ -151,6 +240,29 @@ func stepPropertyValue(ctx context.Context, stepName, path string, stepMap map[s
 	}
 
 	return value, true
+}
+
+// resolveOutputsPath reads a jq-style path from outputs, the published
+// outputs of a step. A path below an output whose value is text, as each value
+// of the output file is, reads the text as JSON.
+func resolveOutputsPath(ctx context.Context, stepName, outputs, path string) (string, bool) {
+	raw, ok := parseJSONValue(ctx, stepName, outputs)
+	if !ok {
+		return "", false
+	}
+	object, _ := raw.(map[string]any)
+	if name, part, ok := splitOutputPath(strings.TrimPrefix(path, ".")); ok && part != "" {
+		if text, ok := object[name].(string); ok {
+			if decoded, err := DecodeJSON([]byte(text)); err == nil {
+				object[name] = decoded
+			}
+		}
+	}
+	value, ok := datapath.Select(ctx, stepName, raw, jqPath(path))
+	if !ok {
+		return "", false
+	}
+	return stringifyResolvedValue(value), true
 }
 
 // stepSliceSpec describes a substring slice operation.

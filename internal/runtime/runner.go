@@ -269,6 +269,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	if r.skipWaits {
 		ctx = context.WithValue(ctx, skipWaitsKey{}, true)
 	}
+	ctx = context.WithValue(ctx, dryRunKey{}, r.dry)
 	if err := r.setup(ctx); err != nil {
 		return err
 	}
@@ -1760,6 +1761,7 @@ func disableDeclaredStepOutputs(env *Env) {
 	}
 	for id, info := range env.StepMap {
 		info.DeclaredOutputs = nil
+		info.Published = false
 		env.StepMap[id] = info
 	}
 }
@@ -2849,6 +2851,10 @@ type skipWaitsKey struct{}
 // lifecycleHandlerKey marks the context in which a lifecycle handler runs.
 type lifecycleHandlerKey struct{}
 
+// dryRunKey marks the context of a dry run, whose steps run nothing and so
+// publish no outputs.
+type dryRunKey struct{}
+
 // LifecycleHandler returns the type of the lifecycle handler that runs under
 // ctx, or "" for a step. An override uses it to tell a handler apart from a
 // step of the same name.
@@ -2980,9 +2986,12 @@ func planStepInfos(ctx context.Context, nodes []*Node) map[string]cmnvalue.StepI
 	if inherited, ok := LookupEnv(ctx); ok {
 		maps.Copy(steps, inherited.StepMap)
 	}
+	dry, _ := ctx.Value(dryRunKey{}).(bool)
 	for _, n := range nodes {
 		if n.Step().ID != "" {
-			steps[n.Step().ID] = n.StepInfo()
+			info := n.StepInfo()
+			info.Published = info.Published && !dry
+			steps[n.Step().ID] = info
 		}
 	}
 	return steps

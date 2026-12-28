@@ -273,6 +273,33 @@ steps:
 	}
 }
 
+// A step that reads an output which its producer did not publish, although
+// the producer succeeded, fails before it starts. A dry run runs no step, so
+// there the reference stays as text.
+func TestMissingStepOutputFailsReader(t *testing.T) {
+	t.Parallel()
+
+	steps := loadSteps(t, `
+steps:
+  - id: build
+    action: outputs.write
+    with:
+      values:
+        image: v1
+  - id: deploy
+    env:
+      - TAG: ${steps.build.outputs.tag}
+    run: echo "$TAG"
+`)
+	r := setupRunner(t, withStepMocks(map[string]stepmock.Step{"deploy": {}}))
+	result := r.newPlan(t, steps...).assertRun(t, ir.Failed)
+	result.assertNodeStatus(t, "deploy", ir.NodeFailed)
+	assert.ErrorContains(t, result.nodeByName(t, "deploy").Error(), `step "build" published no output "tag"; it published: image`)
+
+	dry := setupRunner(t, func(cfg *runtime.Config) { cfg.Dry = true })
+	dry.newPlan(t, steps...).assertRun(t, ir.Succeeded)
+}
+
 // maskedReadExecutor publishes outputs after it reads a masked output, as an
 // executor that resolves a field while it runs can.
 type maskedReadExecutor struct {
