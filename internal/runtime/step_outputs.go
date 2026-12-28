@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/executor/registry"
 
 	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/google/jsonschema-go/jsonschema"
 )
 
 var outputFileDelimiterPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -167,7 +168,41 @@ func recordDeclaredStepOutput(
 	if declaration.Type == ir.StepDeclaredOutputTypeJSON && !json.Valid([]byte(value)) {
 		return fmt.Errorf("step output %q is not valid JSON", name)
 	}
+	if err := checkDeclaredOutputSchema(declaration, value); err != nil {
+		return err
+	}
 	values[name] = value
+	return nil
+}
+
+// checkDeclaredOutputSchema checks the text of a value output against its
+// schema. A json output is checked as its decoded value. The error names the
+// output and never holds its value.
+func checkDeclaredOutputSchema(declaration ir.StepOutputDeclaration, value string) error {
+	if declaration.Schema == nil {
+		return nil
+	}
+	data, err := json.Marshal(declaration.Schema)
+	if err != nil {
+		return fmt.Errorf("failed to marshal schema of step output %q: %w", declaration.Name, err)
+	}
+	var schema jsonschema.Schema
+	if err := json.Unmarshal(data, &schema); err != nil {
+		return fmt.Errorf("failed to parse schema of step output %q: %w", declaration.Name, err)
+	}
+	resolved, err := schema.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
+	if err != nil {
+		return fmt.Errorf("failed to resolve schema of step output %q: %w", declaration.Name, err)
+	}
+	var instance any = value
+	if declaration.Type == ir.StepDeclaredOutputTypeJSON {
+		if err := json.Unmarshal([]byte(value), &instance); err != nil {
+			return fmt.Errorf("step output %q is not valid JSON", declaration.Name)
+		}
+	}
+	if err := resolved.Validate(instance); err != nil {
+		return fmt.Errorf("step output %q does not match its schema", declaration.Name)
+	}
 	return nil
 }
 
@@ -277,6 +312,9 @@ func splitPublishedOutputs(step ir.Step, outputs map[string]any) (map[string]str
 		text, err := declaredOutputText(value, declaration.Type == ir.StepDeclaredOutputTypeJSON)
 		if err != nil {
 			return nil, nil, fmt.Errorf("output %q: %w", name, err)
+		}
+		if err := checkDeclaredOutputSchema(declaration, text); err != nil {
+			return nil, nil, err
 		}
 		declared[name] = text
 	}

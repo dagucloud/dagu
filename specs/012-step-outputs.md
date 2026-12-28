@@ -69,7 +69,6 @@ Rules:
 - A step with `outputs` must define `id`.
 - Output names must be unique inside one step.
 - Unknown output item fields are invalid.
-- JSON Schema is not part of this spec.
 
 Output item fields:
 
@@ -78,6 +77,9 @@ Output item fields:
 | `name` | Yes | Must match `^[A-Za-z][A-Za-z0-9_]*$`. |
 | `type` | No | Must be `string` or `json` when present. Defaults to `string`. |
 | `display` | No | Must be `link` when present, and is only valid for string value outputs. |
+| `schema` | No | An inline JSON Schema object the value must match. Not valid with `path`. |
+
+`schema` checks the decoded value of a `json` output and the text of a `string` output. The schema of a `string` output must allow a string. Values set through any channel are checked, including outputs supplied by hand and outputs of a mocked step. `output_schema` is separate and still checks stdout.
 
 `display: link` is an explicit presentation hint, not a new output type. It does not change publication or value resolution. The value must be the full URL supplied by the step. The run inspector uses the executed declaration and offers a link only for complete, unmasked absolute HTTP(S) URLs without credentials; all other values stay text. Copying continues to copy the value. No output is linked automatically.
 
@@ -157,6 +159,7 @@ Type behavior:
 Rules:
 
 - Invalid JSON fails output parsing.
+- A value that does not match the output's `schema` fails output parsing. The error names the output and does not include its value.
 - A JSON output reference inserts the emitted JSON text after line ending normalization.
 - If `max_output_size` is specified, output file content larger than that many bytes fails output parsing.
 
@@ -186,6 +189,9 @@ Validation must fail when:
 - An output item contains an unknown field.
 - An output item uses an invalid `type`.
 - A step declares `outputs` but has no `id`.
+- An output `schema` is not an inline JSON Schema object, or is not a valid schema.
+- An output declares both `schema` and `path`.
+- The `schema` of a `string` output does not allow a string.
 
 Runtime output parsing must fail when:
 
@@ -195,6 +201,7 @@ Runtime output parsing must fail when:
 - The output file emits an undeclared output.
 - The output file emits the same output more than once.
 - A `json` output emits invalid JSON.
+- An output value does not match its `schema`.
 
 ## Examples
 
