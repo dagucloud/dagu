@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"dario.cat/mergo"
 	"github.com/dagucloud/dagu/v3/internal/cmn/buildenv"
@@ -46,15 +47,6 @@ type LoadOption func(*buildOpts)
 func WithBaseConfig(baseDAG string) LoadOption {
 	return func(o *buildOpts) {
 		o.Base = baseDAG
-	}
-}
-
-// WithBaseConfigFallback sets the base config files that apply, each over
-// the one before it, while the file of WithBaseConfig does not exist. A
-// fallback file that does not exist is skipped.
-func WithBaseConfigFallback(files ...string) LoadOption {
-	return func(o *buildOpts) {
-		o.BaseFallback = files
 	}
 }
 
@@ -760,40 +752,7 @@ func readBaseDefinitionData(opts buildOpts) (*baseConfigSource, string, error) {
 			return nil, "", fmt.Errorf("failed to read base config: %w", err)
 		}
 	}
-	return readBaseFallback(opts.BaseFallback)
-}
-
-// readBaseFallback returns the base config that files make, each merged
-// over the one before it, or nil when none exists.
-func readBaseFallback(files []string) (*baseConfigSource, string, error) {
-	var merged *baseConfigSource
-	for _, file := range files {
-		source, err := baseConfigFiles.load(file, fileutil.ReadFile)
-		switch {
-		case errors.Is(err, os.ErrNotExist):
-			continue
-		case err != nil:
-			return nil, "", fmt.Errorf("failed to read base config %s: %w", file, err)
-		case source.err != nil:
-			return nil, "", fmt.Errorf("failed to unmarshal base config %s: %w", file, source.err)
-		case merged == nil:
-			merged = source
-			continue
-		}
-		values, err := mergeDefinitionMaps(merged.values, source.values)
-		if err != nil {
-			return nil, "", err
-		}
-		raw, err := marshalDefinitionYAML(values)
-		if err != nil {
-			return nil, "", fmt.Errorf("failed to marshal merged base config: %w", err)
-		}
-		merged = &baseConfigSource{raw: raw, values: values}
-	}
-	if merged == nil {
-		return nil, "", nil
-	}
-	return merged, "base config", nil
+	return nil, "", nil
 }
 
 // processDAGDocument processes a single DAG document from the YAML file.
@@ -922,6 +881,9 @@ func smtpMapUsesToken(value map[string]any) bool {
 	return (ok && oauth != nil) || (named && connection != nil)
 }
 
+// errInvalidBaseEnv reports that the env under another one cannot be read.
+var errInvalidBaseEnv = errors.New("invalid base config env")
+
 func mergeBaseEnvRaw(base, override any) (any, error) {
 	switch {
 	case base == nil:
@@ -932,7 +894,7 @@ func mergeBaseEnvRaw(base, override any) (any, error) {
 
 	baseEnv, err := decodeViaYAML[types.EnvValue](base)
 	if err != nil {
-		return nil, fmt.Errorf("invalid base config env: %w", err)
+		return nil, fmt.Errorf("%w: %w", errInvalidBaseEnv, err)
 	}
 	overrideEnv, err := decodeViaYAML[types.EnvValue](override)
 	if err != nil {
@@ -1459,9 +1421,10 @@ func decodeViaYAML[T any](data any) (T, error) {
 // marshalDefinitionYAML encodes definition values that are decoded again later.
 // The default encoder writes some floats with an exponent and no decimal point
 // (1e-05), which the decoder reads back as a string, so floats are written in
-// decimal form.
+// decimal form. It also loses characters of some strings, which are written in
+// double quotes.
 func marshalDefinitionYAML(value any) ([]byte, error) {
-	return yaml.MarshalWithOptions(value, yaml.CustomMarshaler(func(v float64) ([]byte, error) {
+	return yaml.MarshalWithOptions(quoteFragileStrings(value), yaml.CustomMarshaler(func(v float64) ([]byte, error) {
 		if math.IsInf(v, 0) || math.IsNaN(v) {
 			return yaml.Marshal(v)
 		}
@@ -1470,7 +1433,69 @@ func marshalDefinitionYAML(value any) ([]byte, error) {
 			text += ".0" // keep it a float
 		}
 		return []byte(text), nil
+	}), yaml.CustomMarshaler(func(v quotedString) ([]byte, error) {
+		return []byte(strconv.Quote(string(v))), nil
 	}))
+}
+
+// quotedString is a string to write in double quotes, with its special
+// characters escaped.
+type quotedString string
+
+// quoteFragileStrings returns value, a tree of maps and lists, with each
+// string that the YAML library writes in a form it reads back as another
+// string, such as one with a tab, made a quotedString.
+func quoteFragileStrings(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		if len(v) == 0 {
+			return value
+		}
+		quoted := make(map[string]any, len(v))
+		for key, item := range v {
+			quoted[key] = quoteFragileStrings(item)
+		}
+		return quoted
+	case []any:
+		if len(v) == 0 {
+			return value
+		}
+		quoted := make([]any, len(v))
+		for i, item := range v {
+			quoted[i] = quoteFragileStrings(item)
+		}
+		return quoted
+	case string:
+		if isFragileString(v) {
+			return quotedString(v)
+		}
+	}
+	return value
+}
+
+func isFragileString(s string) bool {
+	if strings.HasPrefix(s, "? ") {
+		return true
+	}
+	block := strings.Contains(s, "\n")
+	if block {
+		// A block takes its indent from its first line, and loses the blanks
+		// of a last line that holds nothing else.
+		_, lastLines, _ := strings.Cut(s[len(strings.TrimRight(s, " \t\n")):], "\n")
+		if strings.ContainsAny(s[:1], " \t\n") || strings.ContainsAny(lastLines, " \t") {
+			return true
+		}
+	}
+	return strings.ContainsFunc(s, func(r rune) bool {
+		switch r {
+		case '\n', ' ':
+			return false
+		case '\t':
+			return !block
+		default:
+			return unicode.IsControl(r) || unicode.IsSpace(r)
+		}
+	})
 }
 
 // merge merges the source ir.DAG into the destination DAG.

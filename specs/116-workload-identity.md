@@ -228,8 +228,8 @@ steps:
 ### Identities from a base config
 
 A base config can set `identity` too. The `identity` of a DAG replaces the whole `identity` of its base
-config. In a [migrated namespace](102-namespaces.md#base-config-of-migrated-namespaces) with two base
-configs, that of the second replaces that of the first. The values are never merged.
+config. The values are never merged. The same holds when the migration from v2 makes one base config
+[from two](102-namespaces.md#base-config-of-migrated-namespaces).
 
 A DAG can change a handler that its base config defines. Whether the handler keeps its `identity` depends
 on the command:

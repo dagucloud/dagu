@@ -4,6 +4,7 @@
 package spec
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -84,4 +85,77 @@ func (s *baseConfigSource) decode(description string) (*baseDefinition, error) {
 		return nil, fmt.Errorf("failed to decode %s: %w", description, err)
 	}
 	return &baseDefinition{definition: def, source: s}, nil
+}
+
+// InvalidBaseConfigError reports a base config file that no DAG can load
+// with.
+type InvalidBaseConfigError struct {
+	Path string
+	Err  error
+}
+
+func (e *InvalidBaseConfigError) Error() string {
+	return fmt.Sprintf("invalid base config %s: %v", e.Path, e.Err)
+}
+
+func (e *InvalidBaseConfigError) Unwrap() error { return e.Err }
+
+// MergeBaseConfigFiles returns the content of one base config with the
+// settings of the file base, and those of the file override over them. When
+// only one of them exists and sets anything, its content is returned as it
+// is; a merged one has no comments. The content is nil when neither sets
+// anything. An *InvalidBaseConfigError names the file that is no valid YAML
+// or whose env cannot be merged.
+func MergeBaseConfigFiles(base, override string) ([]byte, error) {
+	lower, err := readBaseConfigFile(base)
+	if err != nil {
+		return nil, err
+	}
+	upper, err := readBaseConfigFile(override)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case lower == nil && upper == nil:
+		return nil, nil
+	case upper == nil:
+		return lower.raw, nil
+	case lower == nil:
+		return upper.raw, nil
+	}
+	values, err := mergeDefinitionMaps(lower.values, upper.values)
+	switch {
+	case errors.Is(err, errInvalidBaseEnv):
+		return nil, &InvalidBaseConfigError{Path: base, Err: err}
+	case err != nil:
+		return nil, &InvalidBaseConfigError{Path: override, Err: err}
+	}
+	merged, err := marshalDefinitionYAML(values)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal merged base config: %w", err)
+	}
+	return merged, nil
+}
+
+// readBaseConfigFile returns the base config at path, or nil when the file
+// does not exist or sets nothing.
+func readBaseConfigFile(path string) (*baseConfigSource, error) {
+	if path == "" {
+		return nil, nil
+	}
+	data, err := fileutil.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read base config %s: %w", path, err)
+	}
+	source := parseBaseConfig(data)
+	if source.err != nil {
+		return nil, &InvalidBaseConfigError{Path: path, Err: source.err}
+	}
+	if len(source.values) == 0 {
+		return nil, nil
+	}
+	return source, nil
 }

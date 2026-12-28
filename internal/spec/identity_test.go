@@ -48,7 +48,7 @@ func writeBaseConfig(t *testing.T, yaml string) string {
 // upper.
 func baseLayers(t *testing.T, lower, upper string) []spec.LoadOption {
 	t.Helper()
-	return []spec.LoadOption{spec.WithBaseConfigFallback(writeBaseConfig(t, lower), writeBaseConfig(t, upper))}
+	return []spec.LoadOption{mergedBaseConfig(t, writeBaseConfig(t, lower), writeBaseConfig(t, upper))}
 }
 
 // namesOf returns, for each identity that step gets, the name of its

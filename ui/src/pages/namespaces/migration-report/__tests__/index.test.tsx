@@ -40,7 +40,7 @@ const REPORT = {
       displayName: 'Billing Ops',
       files: ['/dags/a.yaml', '/dags/b.yaml'],
       baseConfig: ['/home/base.yaml', '/dags/workspaces/Billing Ops/base.yaml'],
-      baseConfigV2Order: true,
+      baseConfigCopied: true,
       stateDir: '/data/namespaces/billing-ops',
       runsDir: '/data/namespaces/billing-ops/runs',
       logDir: '/var/log/dagu/.namespaces/billing-ops',
@@ -96,7 +96,7 @@ describe('MigrationReportPage', () => {
     expect(cells.getByText('2')).toBeVisible();
     expect(
       cells.getByText(
-        'Read in v2’s order until the namespace has a base.yaml of its own.'
+        'The upgrade copied these files into the namespace’s base.yaml.'
       )
     ).toBeVisible();
     // Only the directory set apart from the state directory is listed.

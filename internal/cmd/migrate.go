@@ -188,8 +188,8 @@ func writeMigrationReport(w io.Writer, cfg *config.Config, report *migration.Rep
 		if len(p.BaseConfig) > 0 {
 			base = "base config: " + strings.Join(p.BaseConfig, ", then ")
 		}
-		if p.BaseConfigV2Order {
-			base += " (v2's order)"
+		if p.BaseConfigCopied {
+			base += ", copied into the namespace's base.yaml"
 		}
 		writeWrapped(w, "    ", base)
 		if settings := ownSettings(p); settings != "" {

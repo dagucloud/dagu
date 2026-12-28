@@ -128,8 +128,7 @@ The other examples in this spec use this server.
 | Server | | `config.yaml`, encryption key, license, audit log, connection to Dagu Cloud |
 
 Namespaces do not inherit settings from the server or from each other. A change in one namespace never changes
-what the DAGs of another namespace run with. The one exception is the
-[base config after a migration](#base-config-of-migrated-namespaces).
+what the DAGs of another namespace run with.
 
 A setting that a DAG runs with belongs to a namespace. Business calendars are the one exception. A calendar
 that a DAG of any namespace uses cannot be deleted. The error names only the DAGs that the caller can see.
@@ -247,7 +246,7 @@ command channel gets `NAMESPACE_NAME` and `NAMESPACE_DISPLAY_NAME`.
 
 - A DAG gets the base config of its namespace, and then its own file.
 - A namespace without a `base.yaml` has no base config. The base config of the default namespace does not
-  apply to it. Only a namespace [from a migration](#base-config-of-migrated-namespaces) differs.
+  apply to it.
 - A child run gets the base config of the namespace of its caller. This holds wherever the child DAG is: in
   the caller's file, in its own file or in the library.
 
@@ -856,8 +855,9 @@ migration waits for: a run, a v2 process or free space. Every other request gets
 | Webhook URLs and tokens | They keep working, and reach the DAG in its namespace |
 | Roles, and mappings of groups | See [Access after migration](#access-after-migration) |
 
-The migration also creates the empty DAG directory of each new namespace. When it cannot, such as below a
-read-only folder, it logs a warning and goes on. The DAGs still run from their files.
+The migration also creates the DAG directory of each new namespace. When it cannot, such as below a read-only
+folder, and the namespace gets no [base config](#base-config-of-migrated-namespaces), it logs a warning and
+goes on. The DAGs still run from their files.
 
 **A DAG named `namespaces`.** In a folder of your own, such as `paths.log_dir`, v2 kept the data of such a DAG
 in `namespaces/`, where the data of the namespaces now goes. The migration moves the data of the DAG into
@@ -889,18 +889,25 @@ run only there, with the settings of `X`.
 
 ### Base config of migrated namespaces
 
-Until `X` has the file `<namespaces_dir>/X/base.yaml`, its DAGs get the same base configs as in v2, in this
-order:
+In v2, the DAGs of workspace `X` got two base configs, the second over the first:
 
-1. the base config of the default namespace
+1. the global one, at `paths.base_config`
 2. `<dags_dir>/workspaces/X/base.yaml`
 
-So a change to the base config of the default namespace still reaches `X`. For scheduled runs, it can take up
-to five minutes.
+Namespaces inherit nothing, so the migration writes the result to `<namespaces_dir>/X/base.yaml`. The DAGs of
+`X` keep the settings that they had.
 
-As soon as `<namespaces_dir>/X/base.yaml` exists, it is the only base config of `X`. A pull of its
-[git sync](#git-sync) can also bring the file. The Namespaces page then
-lists the settings of the default namespace that you may want to add to it.
+- From then on, this file is the only base config of `X`. A change to one of the two v2 files does not reach
+  `X`.
+- The migration does not change the v2 files. The one at `paths.base_config` is now the base config of the
+  default namespace. Nothing reads the other one any more.
+- The new file also has the credentials of the v2 files. Only the user that runs Dagu can read it.
+- A comment at the top names the v2 files. When both had settings, their own comments are not in the new file.
+- When `<namespaces_dir>/X/base.yaml` already exists, the migration leaves it as it is.
+- When a v2 file is not valid, such as with broken YAML, `X` gets a copy of that file alone. So its DAGs do not
+  load, as in v2, until someone corrects the copy. A comment in it names the file whose settings it lacks.
+- When Dagu cannot write the file, it does not start, and the error names the folder. Otherwise the DAGs would
+  run without their settings.
 
 ### Settings of migrated namespaces
 
@@ -1014,6 +1021,7 @@ and what needs attention, in groups:
 | `cancelled-run` | Runs that the migration cancelled |
 | `renamed-workspace` | Workspaces whose namespace has another name |
 | `file-in-place` | Files that [run in place](#files-that-run-in-place) |
+| `copied-base-config` | The [base config](#base-config-of-migrated-namespaces) that each namespace got, with the v2 files that it was made from |
 | `copied-global-setting` | Global settings that were copied into the namespaces of workspaces |
 | `library-in-dags-dir` | DAGs of a library inside `<dags_dir>`. v2 scheduled them, and Dagu now does not. To schedule one again, move its file into a DAG directory |
 | `link-out-of-dags-dir` | DAGs behind a symbolic link that leads out of `<dags_dir>`. Dagu no longer finds them. To get one back, move its file into a DAG directory |

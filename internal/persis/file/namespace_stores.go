@@ -37,7 +37,6 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/queue"
 	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v3/internal/secret"
-	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 const (
@@ -140,9 +139,6 @@ func NewNamespaceStores(
 	}
 	if dags.baseConfig, err = cfg.NamespaceBaseConfig(p.Name); err != nil {
 		return nil, err
-	}
-	if !isDefault && p.MigratedFrom != "" {
-		dags.baseConfigFallback = migratedBaseConfig(cfg, p.MigratedFrom)
 	}
 
 	// A new namespace has no runs from v2.
@@ -344,28 +340,6 @@ func (s *NamespaceStores) isLibraryDAG(ctx context.Context, path string) (bool, 
 // BaseConfig returns the namespace's base config file.
 func (s *NamespaceStores) BaseConfig() string {
 	return s.dags.baseConfig
-}
-
-// BaseConfigFallback returns the base config files that apply, each over
-// the one before it, while the file of BaseConfig does not exist: v2's
-// order for a namespace made from a v2 workspace. It is empty for any other
-// namespace.
-func (s *NamespaceStores) BaseConfigFallback() []string {
-	return s.dags.baseConfigFallback
-}
-
-// migratedBaseConfig returns the base config files that v2 applied to the
-// DAGs of the workspace called name: paths.base_config, then the
-// workspace's own, which a name that breaks v2's workspace name rules,
-// such as default, never had.
-func migratedBaseConfig(cfg *config.Config, name string) []string {
-	var files []string
-	for _, file := range []string{cfg.Paths.BaseConfig, workspace.BaseConfigPath(cfg.Paths.DAGsDir, name)} {
-		if file != "" {
-			files = append(files, file)
-		}
-	}
-	return files
 }
 
 // OpenDAGRepository opens another repository of the namespace's DAG files,
