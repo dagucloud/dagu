@@ -461,6 +461,8 @@ namespace, the higher of the two counts.
 - The Prometheus metrics name the DAGs of every namespace. Unless they are public, reading them needs a
   server-wide role, and any role is enough. A caller with grants alone gets `403`.
 - When sign-in is turned off, every caller counts as an admin.
+- With external authorization, a request sees what the policy allowed it. One allowed on a namespace, or on a
+  DAG or run of it, sees that namespace alone. One allowed on the server, and MCP, sees every namespace.
 
 To change these settings of a namespace, a person needs this role in it, or a higher one:
 
@@ -1078,7 +1080,7 @@ not read the parameter `workspace`.
 | Case | Status |
 | --- | --- |
 | The namespace does not exist, or the caller has no role in it. Both get the same answer | `404` |
-| The namespace has no DAG of this name. The error and its field `details.namespaces` name the namespaces that have one, as far as the caller can see them | `404` |
+| The namespace has no DAG of this name. The error and its field `details.namespaces` name the namespaces that have one, as far as the caller can see them. With external authorization, they name none | `404` |
 | The route does not take `namespace`, or the request has it twice | `400` |
 | The server has not opened the data of the namespace. Try again in a few seconds | `503` |
 
@@ -1104,7 +1106,8 @@ namespace, also when the namespace has a DAG of the same name. These requests ta
 
 A queue in `config.yaml` lists the runs of the namespaces that the caller can see, each with its namespace.
 `hiddenQueuedCount` and `hiddenRunningCount` count the waiting and the active runs of the others. No field
-says to which namespaces or DAGs these belong.
+says to which namespaces or DAGs these belong. With external authorization, a queue lists the runs of the
+namespace that the request or the event stream names, and counts the others.
 
 #### Routes for namespaces
 
