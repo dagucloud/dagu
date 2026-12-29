@@ -322,3 +322,13 @@ func TestResolveRangeBoundAtSkippedMidnight(t *testing.T) {
 		assert.True(t, tc.want.Equal(got), "%s: want %s, got %s", tc.value, tc.want, got)
 	}
 }
+
+func TestCivilDateStartInWhenTheGapBeginsTheDayBefore(t *testing.T) {
+	t.Parallel()
+
+	// Toronto went from 23:30 on 1919-03-30 to 00:30 on the next day.
+	toronto, err := time.LoadLocation("America/Toronto")
+	require.NoError(t, err)
+	start := ir.CivilDate{Year: 1919, Month: time.March, Day: 31}.StartIn(toronto)
+	assert.Equal(t, "1919-03-31T00:30", start.Format("2006-01-02T15:04"))
+}
