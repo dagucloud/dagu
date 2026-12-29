@@ -609,6 +609,33 @@ func TestForcedDeleteLooksUpFile(t *testing.T) {
 	}
 }
 
+// A directory whose only synced file left cannot be read is no proof that
+// its disk is there, so a delete of every missing item is refused. A pull
+// then restores the files that are gone and writes over nothing.
+func TestDeleteAllMissingRefusesDirWithOnlyUnreadableFile(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t, pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"})
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "a.yaml")))
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "b.yaml")))
+	scripts := filepath.Join(env.dagsDir, "scripts")
+	require.NoError(t, os.WriteFile(filepath.Join(scripts, "run.sh"), []byte("echo edited\n"), 0o600))
+	makeUnreadable(t, scripts)
+	require.Equal(t, map[string]gitsync.SyncStatus{"a": gitsync.StatusMissing, "b": gitsync.StatusMissing}, env.statuses(t, "a", "b"))
+
+	_, err := env.svc.DeleteAllMissing(env.ctx, "Delete missing")
+
+	_, ok := errors.AsType[*gitsync.ValidationError](err)
+	require.True(t, ok, "error = %v", err)
+	assert.Equal(t, env.baseHead, env.remoteHead(t).Hash)
+	_, err = env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(env.dagsDir, "a.yaml"))
+	assert.FileExists(t, filepath.Join(env.dagsDir, "b.yaml"))
+	require.NoError(t, os.Chmod(scripts, 0o750))
+	assert.Equal(t, "echo edited\n", readPullExternalTestFile(t, filepath.Join(scripts, "run.sh")))
+}
+
 // A file whose folder was replaced by a file does not exist: its item is
 // missing, a read of it gives the revision deleted, and a delete removes it
 // from the branch.

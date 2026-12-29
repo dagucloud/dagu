@@ -75,7 +75,8 @@ type Service interface {
 
 	// DeleteAllMissing removes all missing items from remote, local, and state.
 	// An item whose file is back, or cannot be read, stays. It fails with a
-	// ValidationError when a directory holds none of its synced files.
+	// ValidationError when none of the synced files of a directory can be
+	// found.
 	DeleteAllMissing(ctx context.Context, message string) ([]string, error)
 
 	// Move renames a tracked item.
@@ -1625,8 +1626,7 @@ func (s *serviceImpl) keepsLocalDeletions(state *State) func(SyncItemKind) bool 
 
 // presentItemDirs maps the local directories of the items of state to
 // whether each is present: the outermost item directory that contains it,
-// itself included, holds the file of a tracked item, or one that it cannot
-// read.
+// itself included, holds the file of a tracked item.
 func (s *serviceImpl) presentItemDirs(state *State) map[string]bool {
 	outermost := make(map[string]string)
 	for id := range state.Items {
@@ -1647,7 +1647,7 @@ func (s *serviceImpl) presentItemDirs(state *State) map[string]bool {
 			continue
 		}
 		filePath, err := s.safeItemFilePath(id, itemKind(state, id), s.syncItemFileExtension(id, itemState))
-		if err == nil && !fileGone(filePath) {
+		if err == nil && pathExists(filePath) {
 			held[root] = true
 		}
 	}
