@@ -14,6 +14,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -480,6 +481,9 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 			if !ok {
 				return
 			}
+			if isHiddenTempFile(event.Name) {
+				continue
+			}
 			if event.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
 				// Native watches disappear with their directory, even if its name is reused.
 				for dir := range er.watchedDirs {
@@ -537,6 +541,18 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// hiddenTempNamePattern matches a hidden name that ends in .tmp.<digits>,
+// such as Git sync's .dagu-sync.tmp.<digits>.
+var hiddenTempNamePattern = regexp.MustCompile(`^\..*\.tmp\.[0-9]+$`)
+
+// isHiddenTempFile reports whether path names the temporary file of a write
+// that is renamed over its target. The rename raises an event under the
+// target's name, so the temporary file's own events tell nothing. Discovery
+// skips hidden directories, so no such name holds a DAG or a watch.
+func isHiddenTempFile(path string) bool {
+	return hiddenTempNamePattern.MatchString(filepath.Base(path))
 }
 
 // needsRecursiveRefresh ignores writes to files that hold no DAG, such as test

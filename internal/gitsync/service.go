@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"math/rand/v2"
 	"os"
 	"path"
 	"path/filepath"
@@ -4611,37 +4612,46 @@ func safeWriteStreamWithinBase(baseDir, targetPath string, content io.Reader, pe
 	if err := rejectUnsafeRootPath(root, relPath, targetPath, "write", true); err != nil {
 		return err
 	}
-	file, err := openRootFileNoFollow(root, relPath, os.O_WRONLY, 0)
-	if os.IsNotExist(err) {
-		file, err = openRootFileNoFollow(root, relPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
-	}
-	if os.IsExist(err) {
-		file, err = openRootFileNoFollow(root, relPath, os.O_WRONLY, 0)
-	}
+	return replaceRootFile(root, relPath, content, perm)
+}
+
+// replaceRootFile writes content to a temporary file beside relPath and
+// renames it over relPath. A reader that has the old file open, such as a
+// shell that runs it, reads the old file to its end; on NFS, a reader on
+// another host may get a read error instead. A write that fails leaves the
+// old file whole. A symbolic link that appears at relPath meanwhile is
+// replaced, not followed.
+//
+// The file is not synced to disk, as a sync per file makes a pull of many
+// files slow. A pulled file that a power loss leaves empty shows as
+// modified, and a discard restores it from the clone.
+func replaceRootFile(root *os.Root, relPath string, content io.Reader, perm os.FileMode) error {
+	// Each reader of the DAG directory skips a hidden name or one that ends
+	// in .tmp.<digits>, as the skill reader requires, so none takes the
+	// temporary file for one of its own. The name does not grow with the
+	// target's, which may be close to the limit of a file name, and O_EXCL
+	// keeps two writes in one folder apart.
+	tempName := fmt.Sprintf(".dagu-sync.tmp.%d", rand.Uint64()) //nolint:gosec // the name of a temporary file, not a secret
+	tempPath := filepath.Join(filepath.Dir(relPath), tempName)
+	file, err := openRootFileNoFollow(root, tempPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return err
 	}
-	if err := validateOpenedRootFile(root, relPath, targetPath, "write", file); err != nil {
-		_ = file.Close()
-		return err
+	_, err = io.Copy(file, content)
+	if err == nil {
+		// The umask narrows the mode given at creation.
+		err = file.Chmod(perm)
 	}
-	if err := file.Truncate(0); err != nil {
-		_ = file.Close()
-		return err
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
 	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		_ = file.Close()
-		return err
+	if err == nil {
+		err = fileutil.RenameInRoot(root, tempPath, relPath)
 	}
-	if _, err := io.Copy(file, content); err != nil {
-		_ = file.Close()
-		return err
+	if err != nil {
+		_ = fileutil.RemoveInRoot(root, tempPath)
 	}
-	if err := file.Chmod(perm); err != nil {
-		_ = file.Close()
-		return err
-	}
-	return file.Close()
+	return err
 }
 
 func safeRemoveFileWithinBase(baseDir, targetPath string) error {
