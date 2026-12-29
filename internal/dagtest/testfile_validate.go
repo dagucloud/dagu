@@ -58,7 +58,7 @@ func (b *caseBuilder) validate(c *Case, src caseSources) []Finding {
 		handling.DefaultMock = &fields
 		b.applyDefaultMock(c, *src.defaultMock, src)
 	}
-	check := checkFailClosedWith(b.dag, handling, b.defaultOutputRejects)
+	check := checkFailClosed(b.dag, handling, b.defaultOutputRejects)
 	b.buildFix(c, check.sources, src.mocks)
 	return check.findings
 }

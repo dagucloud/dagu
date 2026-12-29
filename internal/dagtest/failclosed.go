@@ -82,18 +82,14 @@ func (f Finding) String() string {
 // handlers, and the sources of one step in the order of the rule's table. A
 // case with no finding may run.
 func CheckFailClosed(dag *ir.DAG, handling Handling) []Finding {
-	return checkFailClosed(dag, handling).findings
+	return checkFailClosed(dag, handling, nil).findings
 }
 
 // checkFailClosed checks dag as CheckFailClosed does, and returns the
 // checker with its findings and their sources. defaultOutputRejects lists, by
 // step or handler label, the known outputs whose default mock placeholder
 // does not match the output's schema.
-func checkFailClosed(dag *ir.DAG, handling Handling) *checker {
-	return checkFailClosedWith(dag, handling, nil)
-}
-
-func checkFailClosedWith(dag *ir.DAG, handling Handling, defaultOutputRejects map[string][]string) *checker {
+func checkFailClosed(dag *ir.DAG, handling Handling, defaultOutputRejects map[string][]string) *checker {
 	c := &checker{
 		mocks:                handling.Mocks,
 		defaultMock:          handling.DefaultMock,
