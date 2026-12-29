@@ -18,6 +18,7 @@ func TestResolveDates(t *testing.T) {
 	tokyo := mustZone(t, "Asia/Tokyo")
 	newYork := mustZone(t, "America/New_York")
 	santiago := mustZone(t, "America/Santiago")
+	apia := mustZone(t, "Pacific/Apia")
 	weekdays, _ := ir.BuiltinCalendar(ir.CalendarWeekdays)
 	withHoliday := *weekdays
 	withHoliday.Name = "jp"
@@ -184,6 +185,27 @@ func TestResolveDates(t *testing.T) {
 			want: []ir.DateValue{
 				{Name: "month", Value: "2017-10-01"},
 				{Name: "month_later", Value: "2017-10-01"},
+			},
+		},
+		{
+			// Samoa went from 29 to 31 December 2011.
+			name: "a day that the zone left out is not used",
+			specs: []ir.DateSpec{
+				{Name: "window_days", Each: "1d"},
+				{Name: "open_days", Each: "1bd"},
+				{Name: "open_day_before", From: "last_day", Shift: []string{"-1bd"}},
+				{Name: "last_day", Shift: []string{"-1d"}},
+			},
+			dc: ir.DateContext{
+				ScheduledAt: time.Date(2012, 1, 1, 0, 0, 0, 0, apia),
+				Window:      ir.ScheduleWindow{Start: time.Date(2011, 12, 28, 0, 0, 0, 0, apia), Timezone: "Pacific/Apia"},
+				Calendar:    &everyDay,
+			},
+			want: []ir.DateValue{
+				{Name: "window_days", List: true, Values: []string{"2011-12-28", "2011-12-29", "2011-12-31"}},
+				{Name: "open_days", List: true, Values: []string{"2011-12-28", "2011-12-29", "2011-12-31"}},
+				{Name: "open_day_before", Value: "2011-12-29"},
+				{Name: "last_day", Value: "2011-12-31"},
 			},
 		},
 		{

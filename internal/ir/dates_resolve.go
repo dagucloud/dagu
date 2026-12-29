@@ -268,11 +268,15 @@ func (r *dateResolver) list(spec DateSpec) ([]time.Time, *time.Location, error) 
 	}
 
 	var instants []time.Time
-	for at := start; at.Before(r.slot); {
-		if len(instants) == MaxDateListValues {
-			return nil, nil, fmt.Errorf("each %s gives more than %d dates", spec.Each, MaxDateListValues)
+	for step, at := 1, start; at.Before(r.slot); step++ {
+		// A day that the zone left out gives the day after it, which is
+		// listed once.
+		if n := len(instants); n == 0 || at.After(instants[n-1]) {
+			if n == MaxDateListValues {
+				return nil, nil, fmt.Errorf("each %s gives more than %d dates", spec.Each, MaxDateListValues)
+			}
+			instants = append(instants, at)
 		}
-		instants = append(instants, at)
 		if unit == unitBusinessDay {
 			if at, err = addBusinessDays(at, amount, r.dc.Calendar); err != nil {
 				return nil, nil, err
@@ -281,7 +285,7 @@ func (r *dateResolver) list(spec DateSpec) ([]time.Time, *time.Location, error) 
 		}
 		// Each date is stepped from the start, so a month step that clamps
 		// to a short month does not drift.
-		at = addDateAmount(start, amount*len(instants), unit)
+		at = addDateAmount(start, amount*step, unit)
 	}
 	return instants, zone, nil
 }
@@ -433,7 +437,8 @@ func businessDayOr(t time.Time, step int, cal *Calendar) (time.Time, error) {
 func nextBusinessDay(t time.Time, step int, cal *Calendar) (time.Time, error) {
 	for i := 1; i <= maxBusinessDayScan; i++ {
 		candidate := addDays(t, step*i)
-		if cal.IsBusinessDay(DateOf(candidate)) {
+		// Going back to a day that the zone left out gives t's own day.
+		if date := DateOf(candidate); date != DateOf(t) && cal.IsBusinessDay(date) {
 			return candidate, nil
 		}
 	}
