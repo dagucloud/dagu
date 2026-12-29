@@ -472,7 +472,7 @@ func TestServerExternalAuthzMissingDAG(t *testing.T) {
 		require.Equal(t, http.StatusNotFound, resp.StatusCode, path)
 		var notFound openapiv1.Error
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&notFound))
-		assert.Equal(t, message, notFound.Message)
+		assert.Equal(t, message, notFound.Message, path)
 		assert.Nil(t, notFound.Details, path)
 	}
 
