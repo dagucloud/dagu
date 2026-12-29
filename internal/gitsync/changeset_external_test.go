@@ -480,6 +480,38 @@ func TestDeleteAllMissingKeepsUnreadableFile(t *testing.T) {
 	assert.Equal(t, "echo run\n", pullExternalFileContent(t, env.remoteRepo, "scripts/run.sh"))
 }
 
+// A delete of every missing item looks at the disk again: the file of an
+// item recorded as missing that is back, or that cannot be read, stays on
+// the branch, and the item is no longer missing.
+func TestDeleteAllMissingRechecksDisk(t *testing.T) {
+	t.Parallel()
+
+	for name, after := range map[string]func(t *testing.T, script string){
+		"Back": func(*testing.T, string) {},
+		"Unreadable": func(t *testing.T, script string) {
+			makeUnreadable(t, filepath.Dir(script))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newChangeSetTest(t, pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"})
+			script := filepath.Join(env.dagsDir, "scripts", "run.sh")
+			require.NoError(t, os.Remove(script))
+			require.Equal(t, gitsync.StatusMissing, env.statuses(t, "scripts/run.sh")["scripts/run.sh"])
+			require.NoError(t, os.WriteFile(script, []byte("echo run\n"), 0o600))
+			after(t, script)
+
+			deleted, err := env.svc.DeleteAllMissing(env.ctx, "Delete missing")
+
+			require.NoError(t, err)
+			assert.Empty(t, deleted)
+			assert.Equal(t, env.baseHead, env.remoteHead(t).Hash)
+			assert.Equal(t, gitsync.StatusSynced, env.statuses(t, "scripts/run.sh")["scripts/run.sh"])
+		})
+	}
+}
+
 // dagu_sync reads a file that cannot be read as an error rather than as
 // deleted, so a deletion of it does not publish.
 func TestPublishChangesRefusesUnreadableFile(t *testing.T) {

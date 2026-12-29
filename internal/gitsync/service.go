@@ -71,6 +71,7 @@ type Service interface {
 	DeleteBatch(ctx context.Context, itemIDs []string, message string, force bool) ([]string, error)
 
 	// DeleteAllMissing removes all missing items from remote, local, and state.
+	// An item whose file is back, or cannot be read, stays.
 	DeleteAllMissing(ctx context.Context, message string) ([]string, error)
 
 	// Move renames a tracked item.
@@ -2969,7 +2970,9 @@ func (s *serviceImpl) DeleteAllMissing(ctx context.Context, message string) ([]s
 		return nil, err
 	}
 
-	// Collect missing items.
+	// Collect the missing items whose files are still gone. A file that is
+	// back, or that cannot be read, stays on the branch until a status read
+	// records it again.
 	var missingIDs []string
 	var repoPaths []string
 	for dagID, dagState := range state.Items {
@@ -2977,7 +2980,12 @@ func (s *serviceImpl) DeleteAllMissing(ctx context.Context, message string) ([]s
 		if dagState.Status != StatusMissing || dagState.inConflict() {
 			continue
 		}
-		repoPath, err := s.safeItemRepoPath(dagID, dagState.Kind, s.syncItemFileExtension(dagID, dagState))
+		fileExtension := s.syncItemFileExtension(dagID, dagState)
+		filePath, err := s.safeItemFilePath(dagID, dagState.Kind, fileExtension)
+		if err != nil || !fileGone(filePath) {
+			continue
+		}
+		repoPath, err := s.safeItemRepoPath(dagID, dagState.Kind, fileExtension)
 		if err != nil {
 			continue
 		}
