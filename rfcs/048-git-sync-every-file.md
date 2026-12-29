@@ -1,17 +1,17 @@
-# RFC 048: Git Sync for New Files
+# RFC 048: Scripts and Other Files in Git Sync, the UI, and MCP
 
 - **Status:** Proposed
 - **Date:** 2026-12-29
 - **Builds on:** [Spec 102](../specs/102-namespaces.md#git-sync),
   [Spec 115](../specs/115-mcp-sync-tool.md), [RFC 042](042-git-sync-over-mcp.md)
-- **Affected areas:** `gitsync`, `service/frontend`, `service/mcp`, `ui`, `specs` (021, 022,
-  102, 115), `conformance`, `docs`
+- **Affected areas:** `gitsync`, `service/frontend`, `service/mcp`, `api/v1`, `ui`, `specs`
+  (021, 022, 102, 115), `conformance`, `docs`
 
 Git sync already pulls every file of the repository, and publishes edits to it. This includes
 scripts.
 
-One case is missing. When you write a new `scripts/load.sh` beside your DAGs, Git sync does not
-list it. You have to add it with Git first.
+Two things are missing. When you write a new `scripts/load.sh` beside your DAGs, Git sync does
+not list it. And you cannot open or edit it in Dagu, neither in the browser nor over MCP.
 
 With this RFC, new files are listed too:
 
@@ -21,7 +21,8 @@ With this RFC, new files are listed too:
 [ ] sql/daily.sql          new
 ```
 
-Tick a file and publish it, as you do with a DAG today.
+Tick a file and publish it, as you do with a DAG today. A small [Files page](#files-page) and
+[MCP](#over-mcp) edit the same files.
 
 ## What changes
 
@@ -31,7 +32,8 @@ Tick a file and publish it, as you do with a DAG today.
 | A new script, SQL file, or other file | Not listed | Listed |
 | A new file in a subfolder, also a DAG | Not listed | Listed |
 | `.gitignore` | Has no effect | New files that it ignores are not listed |
-| Write a script over MCP | Not possible | `upsert_file` |
+| Edit a script in the browser | Not possible | On the Files page |
+| Edit a script over MCP | Not possible | `upsert_file` |
 
 ## Which files are listed
 
@@ -58,6 +60,39 @@ that Git already has: `etl` for a DAG, and `scripts/load.sh` for any other file.
 
 **Who can read the text.** Everyone with a role in the namespace sees the name of a new file. Its
 text needs the right to edit DAGs until it is published, since it may hold a password.
+
+## Files page
+
+The page shows the DAG directory of the namespace, and works also while Git sync is off:
+
+```text
+Files                                   scripts/load.sh          [Save]
+  etl.yaml                              #!/bin/sh
+  scripts/                              ./extract.sh | ./clean.sh
+    load.sh
+    notify.sh
+  [Add file]
+```
+
+After a script made a run fail, open it here, fix it, and retry the run.
+
+- **What it does:** list, open, save, add, and delete. It is no replacement for an editor such
+  as VS Code.
+- **What it shows:** the files of the DAG directory, without those that the
+  [list](#which-files-are-listed) leaves out. A DAG opens on its own page. Wiki pages, skills,
+  calendars, and A2A agents keep their pages.
+- **When someone else saved first,** the save is refused and the page shows both versions, as in
+  the editor for DAGs today.
+- **It needs the right to edit DAGs.** On a server where Git sync does not publish, the files are
+  read-only, like the DAGs.
+- **Text files up to 1 MB open in the editor.** Others show only their size.
+
+| REST call | What it does |
+| --- | --- |
+| `GET /files?path=scripts` | Lists one folder |
+| `GET /files/content?path=scripts/load.sh` | Returns the text and its hash |
+| `PUT /files/content?path=scripts/load.sh` | Saves the text. With the hash, only if nobody else saved |
+| `DELETE /files/content?path=scripts/load.sh` | Deletes the file |
 
 ## Over MCP
 
@@ -106,7 +141,7 @@ The result has `git.items`. The agent passes them to `dagu_sync` to publish, as 
 - **Runs.** Where steps start, `working_dir`, and `dependencies` work as today.
 - **Pulls and conflicts.** A file that was changed here and in Git stays as it is and is marked
   as a conflict. The other files are pulled.
-- **Item names, REST calls, and DAG discovery.**
+- **Item names, existing REST calls, and DAG discovery.**
 
 Not part of this RFC: #5840, #5851, and Git LFS, which Git sync does not support.
 
@@ -119,6 +154,7 @@ Not part of this RFC: #5840, #5851, and Git LFS, which Git sync does not support
   folders and 100 new files take about 0.3 seconds.
 - **Limits.** The scan stops at 1,000 new files, and the page says to add folders to
   `.gitignore`. A new file over 10 MB is not read until someone opens or publishes it.
+- **Files page.** It reads one folder when you open it, and does not poll.
 - **Storage.** About 200 bytes in the state file for each new file. No migration.
 
 ## Acceptance tests
@@ -130,6 +166,9 @@ Not part of this RFC: #5840, #5851, and Git LFS, which Git sync does not support
   `data/`.
 - A new `.env` is not listed, and `upsert_file` refuses it.
 - A viewer sees the name of a new file, and not its text.
+- A script that made a run fail is fixed on the Files page, and a retry of the run succeeds.
+- When two people save the same file, the second save is refused and shows both versions.
+- The Files page does not show `.env`, and a viewer cannot open the page.
 - An agent writes `scripts/load.sh` with `upsert_file` and publishes it with the `git.items` of
   the result.
 - `upsert_dag` and `delete_dag` work as before.
