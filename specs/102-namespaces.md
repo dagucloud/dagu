@@ -424,11 +424,29 @@ Some commands treat namespaces in their own way:
 | `dagu server`, `scheduler`, `coordinator`, `start-all`, `worker` | Serve all namespaces, and refuse `--namespace` |
 | `dagu ps` | Lists the active runs of all namespaces on the host. `--namespace` or `DAGU_NAMESPACE` limits the list. The current directory does not |
 | `dagu sync` | Works on the default namespace. It fails when the chosen namespace is another one |
-| Any command with a remote context | Refuses `--namespace` |
+| Any command with a [remote context](#remote-context) | Works on the namespace of the server that `--namespace` or `DAGU_NAMESPACE` names, else on `default`. The current directory does not choose |
 
 **Tests.** `dagu test` without a file runs the test files in the DAG directory of the chosen namespace, and
 those beside its files that run in place. Each test runs in the namespace of the DAG that it tests, also when
 you give the path of the test file.
+
+#### Remote context
+
+A command with a remote context, such as `dagu --context prod start forecast`, works on the namespace of the
+server. A step of `intraday` has `DAGU_NAMESPACE` set to `intraday`, so this command in the step starts
+`forecast` of `intraday` on `prod`. To reach `default`, the step passes `--namespace default`.
+
+Before the first request in a namespace other than `default`, the command asks the server for the namespaces
+that the context's API key can see. When the namespace is not among them, the command fails before it changes
+anything:
+
+```text
+namespace "nowhere" does not exist on context prod, or the context's API key cannot see it; --namespace names it
+```
+
+A server without namespaces ignores the namespace of a request and would act on its default namespace. The
+command fails there too, unless the namespace is `default`. A command of the whole server, such as
+`dagu connection providers` or `dagu identity show`, names no namespace.
 
 ## For admins
 
