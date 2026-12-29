@@ -68,7 +68,7 @@ var (
 // Admission is one message that starts a run.
 type Admission struct {
 	Subject   Subject
-	RunID     string
+	MessageID string
 	Params    string
 	ContextID string
 }
@@ -106,9 +106,10 @@ type Namespaces interface {
 type Backend interface {
 	// MayRun reports whether the caller may run the agent's DAG.
 	MayRun(ctx context.Context, entry a2apub.Entry) bool
-	// Admit queues the run, or finds the run of an earlier identical
-	// message, and returns its ID.
-	Admit(ctx context.Context, entry a2apub.Entry, adm Admission) error
+	// Admit queues the run of a message, or finds the run that an earlier
+	// copy of it started on the same UTC day or the day before, and returns
+	// the run's ID.
+	Admit(ctx context.Context, entry a2apub.Entry, adm Admission) (string, error)
 	// Run reads a run the caller owns and may access.
 	Run(ctx context.Context, entry a2apub.Entry, runID string, access Access) (*Run, error)
 	// Cancel dequeues or stops a run the caller owns and may execute.

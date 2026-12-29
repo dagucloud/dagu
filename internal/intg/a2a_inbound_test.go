@@ -825,7 +825,7 @@ func TestA2AHalfAdmittedRunIsNotEnqueuedAgain(t *testing.T) {
 	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
 	dag, err := env.server.DAGRepository.GetDetails(env.server.Context, "hello", persis.DAGLoadOptions{})
 	require.NoError(t, err)
-	runID := a2ainbound.RunID(a2ainbound.Subject{Type: "service_account", ID: alice.account}, "stuck")
+	runID := a2ainbound.RunID(a2ainbound.Subject{Type: "service_account", ID: alice.account}, "stuck", time.Now())
 	_, err = env.server.DAGRunRepository.CreateAttempt(env.server.Context, dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 
@@ -847,6 +847,32 @@ func TestA2AHalfAdmittedRunIsNotEnqueuedAgain(t *testing.T) {
 	items, err := env.server.QueueStore.List(env.server.Context, "hello")
 	require.NoError(t, err)
 	assert.Empty(t, items, "no run is queued for the half-admitted message")
+}
+
+// A copy of a message that arrives the day after the first one gets the task
+// of the first one and queues no run.
+func TestA2ACopyFromTheDayBeforeIsReplayed(t *testing.T) {
+	env := newA2AEnv(t, true)
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	ctx := env.server.Context
+	dag, err := env.server.DAGRepository.GetDetails(ctx, "hello", persis.DAGLoadOptions{})
+	require.NoError(t, err)
+	subject := a2ainbound.Subject{Type: "service_account", ID: alice.account}
+	yesterday := time.Now().UTC().AddDate(0, 0, -1)
+	runID := a2ainbound.RunID(subject, "m1", yesterday)
+	attempt, err := env.server.DAGRunRepository.CreateAttempt(ctx, dag, yesterday, runID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	require.NoError(t, attempt.Write(ctx, ir.NewStatusBuilder(dag).Create(runID, ir.Queued, 0, yesterday,
+		ir.WithAttemptID(attempt.ID()), ir.WithTriggerSubject(&ir.TriggerSubject{Type: subject.Type, ID: subject.ID}),
+		func(status *ir.DAGRunStatus) { status.ParamsList = []string{"PROMPT=x"} })))
+	require.NoError(t, attempt.Close(ctx))
+
+	task := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("m1", map[string]any{"PROMPT": "x"}, nil)))
+	assert.Equal(t, runID, task.ID)
+	items, err := env.server.QueueStore.List(ctx, "hello")
+	require.NoError(t, err)
+	assert.Empty(t, items, "no run is queued for the copy")
 }
 
 const catalogPath = "/.well-known/ai-catalog.json"
