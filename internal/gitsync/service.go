@@ -1685,6 +1685,19 @@ func markReappeared(itemState *SyncItemState, matchesBase bool) {
 	itemState.MissingAt = nil
 }
 
+// keepUnreadable returns a missing item whose file cannot be read to the
+// status it had before, since the file may be there, and reports whether it
+// changed the item. Its stat cache is dropped, so the file is hashed once it
+// can be read.
+func keepUnreadable(itemState *SyncItemState) bool {
+	if itemState.Status != StatusMissing {
+		return false
+	}
+	markReappeared(itemState, itemState.PreviousStatus == string(StatusSynced))
+	itemState.LastStatModTime, itemState.LastStatSize = nil, nil
+	return true
+}
+
 // localItemMatchesBase refreshes itemState and reports whether the local file matches its synced content.
 func (s *serviceImpl) localItemMatchesBase(itemID string, itemState *SyncItemState) (bool, error) {
 	fileExtension := s.syncItemFileExtension(itemID, itemState)
@@ -2156,12 +2169,7 @@ func (s *serviceImpl) reconcile(ctx context.Context, state *State) (changed bool
 		info, statErr := os.Stat(filePath)
 		if statErr != nil && !isGone(statErr) {
 			unreadable = append(unreadable, dagID+fileExtension)
-			if dagState.Status == StatusMissing {
-				// An earlier status took the file for deleted. It returns
-				// to the status it had before.
-				markReappeared(dagState, dagState.PreviousStatus == string(StatusSynced))
-				changed = true
-			}
+			changed = keepUnreadable(dagState) || changed
 			continue
 		}
 		fileExists := statErr == nil
@@ -2173,6 +2181,10 @@ func (s *serviceImpl) reconcile(ctx context.Context, state *State) (changed bool
 				checkedAt := time.Now()
 				currentHash, err := s.hashItemFile(dagID, dagState.Kind, filePath)
 				if err != nil {
+					if !isGone(err) {
+						unreadable = append(unreadable, dagID+fileExtension)
+						changed = keepUnreadable(dagState) || changed
+					}
 					continue
 				}
 				localExecutable := isFileKind(dagState.Kind) && executableMode(info.Mode(), dagState.LastSyncedExecutable)

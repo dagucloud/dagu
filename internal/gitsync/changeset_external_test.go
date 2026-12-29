@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-git/go-git/v5"
 	gitconfig "github.com/go-git/go-git/v5/config"
@@ -634,6 +635,50 @@ func TestDeleteAllMissingRefusesDirWithOnlyUnreadableFile(t *testing.T) {
 	assert.FileExists(t, filepath.Join(env.dagsDir, "b.yaml"))
 	require.NoError(t, os.Chmod(scripts, 0o750))
 	assert.Equal(t, "echo edited\n", readPullExternalTestFile(t, filepath.Join(scripts, "run.sh")))
+}
+
+// The file of a missing item that is back but cannot be opened may hold
+// anything: the item is no longer missing, and the status names the file.
+func TestStatusNamesMissingFileThatCannotBeOpened(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t, pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"})
+	script := filepath.Join(env.dagsDir, "scripts", "run.sh")
+	require.NoError(t, os.Remove(script))
+	require.Equal(t, gitsync.StatusMissing, env.statuses(t, "scripts/run.sh")["scripts/run.sh"])
+	require.NoError(t, os.WriteFile(script, []byte("echo run\n"), 0o600))
+	makeUnreadable(t, script)
+
+	status, err := env.svc.GetStatus(env.ctx)
+
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.StatusSynced, status.Items["scripts/run.sh"].Status)
+	require.NotNil(t, status.LastError)
+	assert.Contains(t, *status.LastError, "scripts/run.sh")
+}
+
+// An item that left missing while its file could not be read is hashed
+// once the file can be read again, rather than trusting a size and time
+// recorded before the file was deleted and written again.
+func TestUnreadableMissingItemIsHashedLater(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t, pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"})
+	script := filepath.Join(env.dagsDir, "scripts", "run.sh")
+	old := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(script, old, old))
+	require.Equal(t, gitsync.StatusSynced, env.statuses(t, "scripts/run.sh")["scripts/run.sh"])
+	require.NoError(t, os.Remove(script))
+	require.Equal(t, gitsync.StatusMissing, env.statuses(t, "scripts/run.sh")["scripts/run.sh"])
+	// The same size and modification time as the synced file.
+	require.NoError(t, os.WriteFile(script, []byte("echo new\n"), 0o600))
+	require.NoError(t, os.Chtimes(script, old, old))
+	makeUnreadable(t, filepath.Dir(script))
+	require.Equal(t, gitsync.StatusSynced, env.statuses(t, "scripts/run.sh")["scripts/run.sh"])
+
+	require.NoError(t, os.Chmod(filepath.Dir(script), 0o750))
+
+	assert.Equal(t, gitsync.StatusModified, env.statuses(t, "scripts/run.sh")["scripts/run.sh"])
 }
 
 // A file whose folder was replaced by a file does not exist: its item is
