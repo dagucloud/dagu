@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
 	"github.com/dagucloud/dagu/v3/internal/service/frontend/extauthz"
+	"github.com/dagucloud/dagu/v3/internal/service/namespaceaccess"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -496,6 +497,9 @@ func (a *API) RecheckExternalStream(ctx context.Context) error {
 	return nil
 }
 
+// everyNamespaceNoticesQuestion is what the notices of every namespace need.
+var everyNamespaceNoticesQuestion = externalQuestion{extauthz.ActionStreamRead, extauthz.ServerResource()}
+
 // AuthorizeDAGRunNoticesTopic asks the PDP whether the caller of the event
 // stream of ctx may read the notices of runs that identifier names: those
 // of every namespace need stream.read on the server. It passes the notices
@@ -509,10 +513,40 @@ func (a *API) AuthorizeDAGRunNoticesTopic(ctx context.Context, identifier string
 	if !ok || a.externalAuthz == nil {
 		return nil
 	}
-	if err := a.checkExternal(ctx, grant.subject, extauthz.ActionStreamRead, extauthz.ServerResource()); err != nil {
+	question := everyNamespaceNoticesQuestion
+	if err := a.checkExternal(ctx, grant.subject, question.action, question.resource); err != nil {
 		return errors.New("the notices of every namespace need stream.read on the server: " + externalStreamDenial(err))
 	}
 	return nil
+}
+
+// asEveryNamespaceNotices returns ctx of an event stream for a read of the
+// notices of every namespace, which AuthorizeDAGRunNoticesTopic allowed on
+// the server: a stream holds the topic only while the PDP allows it.
+func asEveryNamespaceNotices(ctx context.Context) context.Context {
+	grant, ok := ctx.Value(externalGrantKey{}).(externalGrant)
+	if !ok {
+		return ctx
+	}
+	grant.question = everyNamespaceNoticesQuestion
+	return context.WithValue(ctx, externalGrantKey{}, grant)
+}
+
+// askedNamespace returns the caller's access to the namespace that the PDP
+// was asked about for the request of ctx, once the request's namespace is
+// resolved. It returns false for a request that the PDP was asked about on
+// the server, or not at all. A REST operation is asked on the namespace that
+// the request addresses, or on a workflow or run of it, and on the server
+// when the request addresses none (externalResource). An event stream is
+// asked on its namespace, and MCP on the server.
+func (a *API) askedNamespace(ctx context.Context) (namespaceaccess.Access, bool) {
+	if _, ok := a.externalSubject(ctx); !ok {
+		return namespaceaccess.Access{}, false
+	}
+	if grant, ok := ctx.Value(externalGrantKey{}).(externalGrant); ok && grant.question.resource.Type == extauthz.ResourceTypeServer {
+		return namespaceaccess.Access{}, false
+	}
+	return namespaceScopeFrom(ctx)
 }
 
 // externalStreamDenial tells the caller of an event stream why a failed

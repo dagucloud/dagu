@@ -23,7 +23,8 @@ const (
 	// matching lines of any of them.
 	ActionWorkflowsSearch Action = "workflows.search"
 	// ActionWorkflowsRead reads one workflow: its definition, settings,
-	// webhook, notifications, incident policy and schedule slots.
+	// webhook, notifications, incident policy and schedule slots. A read of a
+	// workflow that its namespace lacks names no namespace that has one.
 	ActionWorkflowsRead Action = "workflows.read"
 	// ActionWorkflowsWrite creates, edits, renames, deletes or pins one
 	// workflow, validates a definition for it, or changes its settings,
@@ -69,6 +70,8 @@ const (
 	// ActionLogsRead reads and downloads the logs of a run and its steps.
 	ActionLogsRead Action = "logs.read"
 	// ActionQueuesRead reads the queues of a namespace and the runs they hold.
+	// A queue that namespaces share counts the runs of the others without
+	// naming them.
 	ActionQueuesRead Action = "queues.read"
 
 	// ActionStreamRead opens the server-sent event stream of a namespace. The

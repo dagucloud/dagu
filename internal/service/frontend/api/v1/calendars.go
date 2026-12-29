@@ -434,11 +434,7 @@ func (a *API) calendarUsage(ctx context.Context, summaries []spec.CalendarSummar
 // namespace's DAG index.
 func (a *API) calendarDAGs(ctx context.Context, every bool) ([]calendarDAG, error) {
 
-	user, err := a.namespaceCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-	visible, err := a.namespaceRequests.List(ctx, user)
+	visible, err := a.callerNamespaces(ctx)
 	if err != nil {
 		return nil, err
 	}

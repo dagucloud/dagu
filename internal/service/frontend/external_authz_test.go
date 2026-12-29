@@ -36,7 +36,11 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/dagucloud/dagu/v3/internal/license"
 	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
 	fileeventstore "github.com/dagucloud/dagu/v3/internal/persis/file/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v3/internal/service/frontend/sse"
 )
 
@@ -125,8 +129,10 @@ func startExternalAuthzServer(t *testing.T, configure func(*ServerConfig), allow
 	if configure != nil {
 		configure(&setup)
 	}
+	// The queue paths read the queues of config.yaml, as on a served server.
 	srv, err := NewServer(setup, WithListener(listener),
-		WithLicenseManager(license.NewTestManager(license.FeatureSSO, license.FeatureRBAC)))
+		WithLicenseManager(license.NewTestManager(license.FeatureSSO, license.FeatureRBAC)),
+		WithAPIOption(apiv1.WithSharedQueues(persisfile.NewServerStores(setup.Config).QueueStore)))
 	require.NoError(t, err)
 	parseSharedSpec(t, srv)
 	serveDone := make(chan error, 1)
@@ -373,20 +379,157 @@ func TestServerExternalAuthzNoticesOfEveryNamespaceEnd(t *testing.T) {
 	})
 }
 
-// withRunNotices gives a server what the notices of runs read, the run
-// events and the default namespace's DAGs, and a namespace billing beside
-// the default one.
-func withRunNotices(t *testing.T, billing *namespace.Namespace) func(*ServerConfig) {
-	return func(setup *ServerConfig) {
-		events, err := fileeventstore.New(filepath.Join(t.TempDir(), "events"))
+// With external authorization, a queue of config.yaml lists the runs of the
+// namespace that the policy was asked about and counts those of the others,
+// as for a caller whose roles reach that namespace alone: over REST, and in
+// the queues topic of a stream of that namespace. The PDP is asked each
+// request's own question and nothing more.
+func TestServerExternalAuthzSharedQueue(t *testing.T) {
+	t.Parallel()
+	var billing namespace.Namespace
+	s := startExternalAuthzServer(t, withBilling(t, &billing, func(setup *ServerConfig, stores *persisfile.NamespaceStores) {
+		setup.Config.Queues = config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: sharedQueue, MaxActiveRuns: 2}}}
+		defaults := setup.NamespaceStores.Default()
+		setup.DAGRunRepository, setup.ProcRepository, setup.QueueStore = defaults.DAGRunRepository, defaults.ProcRepository, defaults.QueueStore
+		fillSharedQueue(t, setup.Config, "", "own", defaults.DAGRunRepository)
+		fillSharedQueue(t, setup.Config, billing.ID, "other", stores.DAGRunRepository)
+	}), "carol queues.read namespace:default", "carol stream.read namespace:default")
+	tok := s.token(t, "carol")
+	// read decodes the JSON that carol gets from path into out, and checks
+	// that it tells nothing of billing's runs.
+	read := func(path string, out any) {
+		t.Helper()
+		resp := s.send(t, http.MethodGet, path, tok, nil)
+		defer func() { _ = resp.Body.Close() }()
+		require.Equal(t, http.StatusOK, resp.StatusCode, path)
+		body, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
-		setup.Stores.Event = eventstore.New(events)
+		assert.NotContains(t, string(body), "other-", path)
+		require.NoError(t, json.Unmarshal(body, out))
+	}
+	assertQueue := func(q openapiv1.Queue) {
+		t.Helper()
+		require.Len(t, q.Running, 1)
+		assert.Equal(t, "own-running", q.Running[0].DagRunId)
+		assert.Equal(t, 1, q.QueuedCount)
+		assert.Equal(t, new(1), q.HiddenRunningCount)
+		assert.Equal(t, new(1), q.HiddenQueuedCount)
+	}
+
+	var list openapiv1.ListQueues200JSONResponse
+	read("/api/v1/queues?namespace=default", &list)
+	require.Len(t, list.Queues, 1)
+	assertQueue(list.Queues[0])
+	var shared openapiv1.GetQueue200JSONResponse
+	read("/api/v1/queues/"+sharedQueue+"?namespace=default", &shared)
+	assertQueue(openapiv1.Queue(shared))
+	var items openapiv1.ListQueueItems200JSONResponse
+	read("/api/v1/queues/"+sharedQueue+"/items?namespace=default", &items)
+	require.Len(t, items.Items, 1)
+	assert.Equal(t, "own-queued", items.Items[0].DagRunId)
+	assert.Equal(t, new(1), items.HiddenQueuedCount)
+
+	stream := s.openStream(t, "carol", "queues:")
+	assert.Equal(t, []string{"queues:"}, streamControl(t, stream).Subscribed)
+	frame := nextFrame(t, stream, func(frame streamFrame) bool { return frame.event == "message" })
+	assert.NotContains(t, frame.data, "other-")
+	var message struct {
+		Payload openapiv1.ListQueues200JSONResponse
+	}
+	require.NoError(t, json.Unmarshal([]byte(frame.data), &message))
+	require.Len(t, message.Payload.Queues, 1)
+	assertQueue(message.Payload.Queues[0])
+
+	assert.Equal(t, []string{
+		"carol queues.read namespace:default",
+		"carol queues.read namespace:default",
+		"carol queues.read namespace:default",
+		"carol stream.read namespace:default",
+	}, s.questions())
+}
+
+// With external authorization, a request for a DAG that its namespace lacks
+// answers 404 without naming the namespaces that have one: the policy was
+// asked about the addressed namespace alone. MCP, whose mcp.use the policy
+// allows on the server, still names them.
+func TestServerExternalAuthzMissingDAG(t *testing.T) {
+	t.Parallel()
+	var billing namespace.Namespace
+	s := startExternalAuthzServer(t, withBilling(t, &billing, func(setup *ServerConfig, stores *persisfile.NamespaceStores) {
 		setup.DAGRepository = setup.NamespaceStores.Default().DAGRepository
+		addDAG(t, stores, "etl")
+	}), "carol workflows.read workflow:default/etl", "carol mcp.use server:dagu")
+	tok := s.token(t, "carol")
+
+	resp := s.send(t, http.MethodGet, "/api/v1/dags/etl?namespace=default", tok, nil)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusNotFound, resp.StatusCode)
+	var notFound openapiv1.Error
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&notFound))
+	assert.Equal(t, "DAG etl not found in namespace default", notFound.Message)
+	assert.Nil(t, notFound.Details)
+	assert.Equal(t, []string{"carol workflows.read workflow:default/etl"}, s.questions())
+
+	session, err := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "test", Version: "v0.0.0"}, nil).Connect(t.Context(),
+		&mcpsdk.StreamableClientTransport{
+			Endpoint: s.baseURL + "/mcp", DisableStandaloneSSE: true,
+			HTTPClient: &http.Client{Transport: identityTokenTransport(tok)},
+		}, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = session.Close() })
+	result, err := session.CallTool(t.Context(), &mcpsdk.CallToolParams{
+		Name: "dagu_read", Arguments: map[string]any{"target": "dag", "name": "etl"},
+	})
+	require.NoError(t, err)
+	output, _ := result.StructuredContent.(map[string]any)
+	assert.Equal(t, "DAG etl not found in namespace default; namespaces with a DAG of that name: billing", output["message"])
+	// Each MCP request asks mcp.use, and nothing else.
+	for _, question := range s.questions()[1:] {
+		assert.Equal(t, "carol mcp.use server:dagu", question)
+	}
+}
+
+// withBilling gives a server a namespace billing beside the default one, and
+// has fill set the server up, with the stores of billing, before it starts.
+func withBilling(t *testing.T, billing *namespace.Namespace, fill func(*ServerConfig, *persisfile.NamespaceStores)) func(*ServerConfig) {
+	return func(setup *ServerConfig) {
+		var err error
 		*billing, err = setup.Stores.Namespaces.Create(t.Context(), namespace.CreateInput{Name: "billing"})
 		require.NoError(t, err)
 		// The server serves billing from its start.
 		require.NoError(t, setup.NamespaceStores.Refresh(t.Context()))
+		stores, ok := setup.NamespaceStores.Get(billing.ID)
+		require.True(t, ok)
+		fill(setup, stores)
 	}
+}
+
+// withRunNotices gives a server what the notices of runs read, the run
+// events and the default namespace's DAGs, and a namespace billing beside
+// the default one.
+func withRunNotices(t *testing.T, billing *namespace.Namespace) func(*ServerConfig) {
+	return withBilling(t, billing, func(setup *ServerConfig, _ *persisfile.NamespaceStores) {
+		events, err := fileeventstore.New(filepath.Join(t.TempDir(), "events"))
+		require.NoError(t, err)
+		setup.Stores.Event = eventstore.New(events)
+		setup.DAGRepository = setup.NamespaceStores.Default().DAGRepository
+	})
+}
+
+// fillSharedQueue puts two runs of the DAG etl of the namespace with the ID
+// id, "" for the default one, in the queue shared, recording them in runs:
+// <prefix>-running holds a slot, and <prefix>-queued waits.
+func fillSharedQueue(t *testing.T, cfg *config.Config, id, prefix string, runs *persis.DAGRunRepository) {
+	t.Helper()
+	ctx := t.Context()
+	running := ir.DAGRunRef{Name: "etl", ID: prefix + "-running"}
+	queued := ir.DAGRunRef{Name: "etl", ID: prefix + "-queued"}
+	addRun(t, runs, running.Name, running.ID, ir.Queued)
+	addRun(t, runs, queued.Name, queued.ID, ir.Queued)
+	shared := persisfile.NewServerStores(cfg).QueueStore
+	require.NoError(t, shared.ForNamespace(id, nil, []string{sharedQueue}).Enqueue(ctx, sharedQueue, queue.QueuePriorityLow, queued))
+	_, err := shared.Admit(ctx, sharedQueue, queue.AdmittedRun{NamespaceID: id, DAGRun: running})
+	require.NoError(t, err)
 }
 
 // changeRun tells the API of ns that the run runID of its DAG etl
