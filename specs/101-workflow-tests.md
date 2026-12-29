@@ -513,9 +513,9 @@ the test.
 
 - It never runs anything real. With `-v`, the report lists the steps that it replaced.
 - It cannot set `outputs`. Each output that Dagu knows before the run is empty: `""`, or `null` for `type: json`.
-  A step whose run can publish more names gets only these. If an output's `schema` rejects its empty value, the
-  case is invalid; mock the step under `mocks` with a value the schema accepts. The [fix](#the-fix-for-an-invalid-case)
-  writes that output marked for replacement.
+  A step whose run can publish more names gets only these. A result with a nonzero `exit_code` gets none.
+  If an output's `schema` rejects its empty value, the case is invalid; mock the step under `mocks` with a value
+  the schema accepts. The [fix](#the-fix-for-an-invalid-case) writes that output marked for replacement.
 - It answers for steps only. It does not decide about params, secrets, preconditions of the DAG or child DAGs.
 - `{}` does not decide about preconditions and repeat conditions that run a command, or about waits that need
   values. For these, give `default_mock` the keys `precondition`, `condition` or `review`, or mock the step.

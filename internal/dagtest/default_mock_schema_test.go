@@ -97,6 +97,51 @@ cases:
 	}, findingTexts(file.Cases[0].Errors))
 }
 
+// A step that declares outputs and can publish more names at run time checks
+// the values of the declared ones, on successful and failed results, and still
+// takes any valid name for the others.
+func TestMockOutputsCheckSchemaWithRuntimeOutputs(t *testing.T) {
+	t.Parallel()
+
+	dir := writeFiles(t, map[string]string{
+		"ci.yaml": `steps:
+  - id: test
+    run: ./run-tests.sh
+    output_schema:
+      type: object
+    outputs:
+      - name: tag
+        schema:
+          pattern: "^v[0-9]+$"
+`,
+		"ci.test.yaml": `cases:
+  - name: rejected
+    mocks:
+      test:
+        outputs:
+          tag: bad
+          extra: anything
+    expect:
+      status: succeeded
+  - name: accepted
+    mocks:
+      test:
+        outputs:
+          tag: v12
+          extra: anything
+    expect:
+      status: succeeded
+`,
+	})
+	file, err := LoadFile(context.Background(), filepath.Join(dir, "ci.test.yaml"))
+	require.NoError(t, err)
+	require.Len(t, file.Cases, 2)
+	assert.Equal(t, []string{
+		"Field mocks.test.outputs.tag does not match its schema.",
+	}, findingTexts(file.Cases[0].Errors))
+	assert.Empty(t, findingTexts(file.Cases[1].Errors))
+}
+
 func findingTexts(findings []Finding) []string {
 	var out []string
 	for _, finding := range findings {

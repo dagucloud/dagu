@@ -265,9 +265,13 @@ func (b *caseBuilder) checkOutputs(label string, step ir.Step, results []labeled
 		case outputs != nil && step.ID == "":
 			b.failField(path, "is set, but the step has no id, so no reference can read its outputs; give the step an id")
 		case runtime:
-			for name := range outputs {
-				if !outputNamePattern.MatchString(name) {
+			for name, value := range outputs {
+				decl, ok := known[name]
+				switch {
+				case !outputNamePattern.MatchString(name):
 					b.failField(path+"."+name, "is not a valid output name")
+				case ok && !spec.DeclaredOutputMatches(decl, value):
+					b.failField(path+"."+name, "does not match its schema")
 				}
 			}
 		case step.ID != "":
