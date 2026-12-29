@@ -98,8 +98,8 @@ cases:
 }
 
 // A step that declares outputs and can publish more names at run time checks
-// the values of the declared ones, on successful and failed results, and still
-// takes any valid name for the others.
+// the values of the declared ones and still takes any valid name for the
+// others.
 func TestMockOutputsCheckSchemaWithRuntimeOutputs(t *testing.T) {
 	t.Parallel()
 
