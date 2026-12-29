@@ -4521,8 +4521,10 @@ func safeWriteStreamWithinBase(baseDir, targetPath string, content io.Reader, pe
 func replaceRootFile(root *os.Root, relPath string, content io.Reader, perm os.FileMode) error {
 	// Each reader of the DAG directory skips a hidden name or one that ends
 	// in .tmp.<digits>, as the skill reader requires, so none takes the
-	// temporary file for one of its own.
-	tempName := fmt.Sprintf(".%s.tmp.%d", filepath.Base(relPath), rand.Uint64()) //nolint:gosec // the name of a temporary file, not a secret
+	// temporary file for one of its own. The name does not grow with the
+	// target's, which may be close to the limit of a file name, and O_EXCL
+	// keeps two writes in one folder apart.
+	tempName := fmt.Sprintf(".dagu-sync.tmp.%d", rand.Uint64()) //nolint:gosec // the name of a temporary file, not a secret
 	tempPath := filepath.Join(filepath.Dir(relPath), tempName)
 	file, err := openRootFileNoFollow(root, tempPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {

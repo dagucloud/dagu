@@ -133,6 +133,23 @@ func TestSafeWriteStreamKeepsFileOnError(t *testing.T) {
 	assert.Len(t, entries, 1, "a temporary file is left beside the file")
 }
 
+// A file whose name is close to the 255-byte limit of a file name is
+// replaced as any other.
+func TestSafeWriteLongFileName(t *testing.T) {
+	t.Parallel()
+
+	baseDir := t.TempDir()
+	filePath := filepath.Join(baseDir, strings.Repeat("a", 250)+".csv")
+	require.NoError(t, os.WriteFile(filePath, []byte("old\n"), 0600))
+
+	err := gitsync.SafeWriteFileWithinBaseForTest(baseDir, filePath, []byte("new\n"))
+
+	require.NoError(t, err)
+	content, readErr := os.ReadFile(filePath)
+	require.NoError(t, readErr)
+	assert.Equal(t, "new\n", string(content))
+}
+
 func TestSafeWriteFileWithinBaseForTestRejectsSymlink(t *testing.T) {
 	t.Parallel()
 
