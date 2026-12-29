@@ -6,6 +6,7 @@ package gitsync_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1442,6 +1443,79 @@ func TestSupportingFileExecutableModePreserved(t *testing.T) {
 	)))
 	assertPullExternalHeadFileMissing(t, env.remoteRepo, "scripts/single.sh")
 	assert.Equal(t, filemode.Executable, pullExternalHeadFile(t, env.remoteRepo, "scripts/moved.sh").Mode)
+}
+
+// A shell reads a script while it runs it. A pull that changes the script
+// leaves the file that the shell has open as it was: the shell reads the old
+// text to its end, and the next start reads the new one. Windows refuses to
+// replace a file that is open, so there the pull fails, names the file, and
+// changes it once the reader has closed it.
+func TestPullKeepsOpenScriptWhole(t *testing.T) {
+	t.Parallel()
+
+	const (
+		oldScript = "#!/bin/sh\necho old-1\nsleep 3\necho old-2\necho old-3\n"
+		newScript = "#!/bin/sh\n# new\necho NEW-1\necho NEW-2\necho NEW-3\necho NEW-4\n"
+	)
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "scripts/run.sh", content: oldScript, executable: true}})
+	scriptsDir := filepath.Join(env.dagsDir, "scripts")
+	scriptPath := filepath.Join(scriptsDir, "run.sh")
+	reader, err := os.Open(scriptPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reader.Close() })
+	firstLine := make([]byte, len("#!/bin/sh\n"))
+	_, err = io.ReadFull(reader, firstLine)
+	require.NoError(t, err)
+
+	commitPullExternalExecutableFile(t, env.seedRepo, env.seedPath, "scripts/run.sh", newScript, "change script")
+	env.pushSeed(t)
+	_, err = env.svc.Pull(env.ctx)
+	if runtime.GOOS == "windows" {
+		require.ErrorContains(t, err, "scripts/run.sh")
+	} else {
+		require.NoError(t, err)
+	}
+
+	rest, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	assert.Equal(t, oldScript, string(firstLine)+string(rest))
+	require.NoError(t, reader.Close())
+	if runtime.GOOS == "windows" {
+		_, err = env.svc.Pull(env.ctx)
+		require.NoError(t, err)
+	}
+	content, err := os.ReadFile(scriptPath)
+	require.NoError(t, err)
+	assert.Equal(t, newScript, string(content))
+	entries, err := os.ReadDir(scriptsDir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "a temporary file is left beside the script")
+}
+
+// A pull that changes an executable script keeps it executable, and a change
+// of the execute bit alone arrives as well.
+func TestPullAppliesExecuteBit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps no execute bit")
+	}
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "scripts/run.sh", content: "echo old\n", executable: true},
+		{path: "scripts/tool.sh", content: "echo tool\n"},
+	})
+	commitPullExternalExecutableFile(t, env.seedRepo, env.seedPath, "scripts/run.sh", "echo new\n", "change run")
+	commitPullExternalExecutableFile(t, env.seedRepo, env.seedPath, "scripts/tool.sh", "echo tool\n", "make tool executable")
+	env.pushSeed(t)
+
+	_, err := env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+
+	for _, name := range []string{"run.sh", "tool.sh"} {
+		info, err := os.Stat(filepath.Join(env.dagsDir, "scripts", name))
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o700), info.Mode().Perm(), name)
+	}
 }
 
 func TestPullAdoptsLegacyDocsDirectory(t *testing.T) {
