@@ -264,6 +264,10 @@
             "minLength": 1
           }
         },
+        "metrics": {
+          "type": "string",
+          "enum": ["private", "public"]
+        },
         "ipAccess": {
           "type": "object",
           "additionalProperties": false,
@@ -304,7 +308,7 @@
           "pattern": "^/"
         }
       },
-      "required": ["publicUrl", "corsAllowedOrigins", "allowedHosts", "ipAccess", "envPassthrough", "envPassthroughPrefixes"]
+      "required": ["publicUrl", "corsAllowedOrigins", "allowedHosts", "metrics", "ipAccess", "envPassthrough", "envPassthroughPrefixes"]
     },
     "persistence": {
       "type": "object",
@@ -521,6 +525,32 @@
         }
       },
       "required": ["replicas", "containerPort", "service", "resources"]
+    },
+    "serviceMonitor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "interval": {
+          "type": "string"
+        },
+        "scrapeTimeout": {
+          "type": "string"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": ["enabled", "path", "interval", "scrapeTimeout", "annotations"]
     },
     "ingress": {
       "type": "object",

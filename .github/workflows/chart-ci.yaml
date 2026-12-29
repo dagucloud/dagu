@@ -141,13 +141,44 @@ jobs:
 
           grep -Fq 'cors_allowed_origins: []' /tmp/dagu-default-render.yaml
           grep -Fq 'allowed_hosts: []' /tmp/dagu-default-render.yaml
+          grep -Fq 'metrics: "private"' /tmp/dagu-default-render.yaml
           grep -Fq -- '- start-all' /tmp/dagu-default-render.yaml
           grep -Fq 'type: ClusterIP' /tmp/dagu-default-render.yaml
+          if grep -Fq 'kind: ServiceMonitor' /tmp/dagu-default-render.yaml; then
+            echo "::error::ServiceMonitor must be disabled by default"
+            exit 1
+          fi
           grep -Fq 'helm.sh/resource-policy: keep' /tmp/dagu-default-render.yaml
           grep -Fq 'kind: ServiceAccount' /tmp/dagu-default-render.yaml
           grep -Fq 'serviceAccountName: dagu' /tmp/dagu-default-render.yaml
           test "$(grep -Fc 'httpGet:' /tmp/dagu-default-render.yaml)" -eq 2
           grep -Fq "command: ['wget']" /tmp/dagu-default-render.yaml
+
+      - name: Render Prometheus metrics
+        run: |
+          if helm template dagu ./charts/dagu \
+            --namespace dagu \
+            --kube-version 1.35.0 \
+            --set serviceMonitor.enabled=true \
+            >/tmp/dagu-prometheus-invalid-render.yaml 2>&1; then
+            echo "::error::ServiceMonitor must require public metrics"
+            exit 1
+          fi
+          grep -Fq 'serviceMonitor.enabled requires config.metrics=public' \
+            /tmp/dagu-prometheus-invalid-render.yaml
+
+          helm template dagu ./charts/dagu \
+            --namespace dagu \
+            --kube-version 1.35.0 \
+            --set config.metrics=public \
+            --set serviceMonitor.enabled=true \
+            >/tmp/dagu-prometheus-render.yaml
+
+          grep -Fq 'metrics: "public"' /tmp/dagu-prometheus-render.yaml
+          grep -Fq 'kind: ServiceMonitor' /tmp/dagu-prometheus-render.yaml
+          grep -Fq 'name: dagu-metrics' /tmp/dagu-prometheus-render.yaml
+          grep -Fq 'app.kubernetes.io/component: ui' /tmp/dagu-prometheus-render.yaml
+          grep -Fq 'path: "/api/v1/metrics"' /tmp/dagu-prometheus-render.yaml
 
       - name: Render IP allowlist
         run: |

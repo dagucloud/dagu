@@ -1,0 +1,32 @@
+{{- if and .Values.serviceMonitor.enabled (ne .Values.config.metrics "public") }}
+{{- fail "serviceMonitor.enabled requires config.metrics=public so Prometheus can scrape metrics without authentication" }}
+{{- end }}
+{{- if .Values.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "dagu.componentName" (dict "root" . "component" "metrics") }}
+  labels:
+    {{- include "dagu.labels" . | nindent 4 }}
+  {{- with .Values.serviceMonitor.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "dagu.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: ui
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace | quote }}
+  endpoints:
+    - port: http
+      path: {{ .Values.serviceMonitor.path | quote }}
+      {{- with .Values.serviceMonitor.interval }}
+      interval: {{ . }}
+      {{- end }}
+      {{- with .Values.serviceMonitor.scrapeTimeout }}
+      scrapeTimeout: {{ . }}
+      {{- end }}
+{{- end }}
