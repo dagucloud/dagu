@@ -716,6 +716,29 @@ func TestFileUnderReplacedFolderIsGone(t *testing.T) {
 	}
 }
 
+// A pull counts a file under a replaced folder as deleted here, as its
+// preview does, so an edit of it on the branch is a conflict.
+func TestPullKeepsFileUnderReplacedFolderDeleted(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t, pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"})
+	scripts := filepath.Join(env.dagsDir, "scripts")
+	require.NoError(t, os.RemoveAll(scripts))
+	require.NoError(t, os.WriteFile(scripts, []byte("not a folder\n"), 0o600))
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "scripts/run.sh", "echo edited\n", "Edit run.sh")
+	env.push(t)
+
+	preview, err := env.svc.PreviewPull(env.ctx)
+	require.NoError(t, err)
+	require.Equal(t, []gitsync.IncomingItem{{ID: "scripts/run.sh", Conflict: true}}, preview.Items)
+
+	result, err := env.svc.Pull(env.ctx)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"scripts/run.sh"}, result.Conflicts)
+	assert.Equal(t, "not a folder\n", readPullExternalTestFile(t, scripts))
+}
+
 // makeUnreadable takes all permissions from path until the test ends. It
 // skips the test on Windows and as root, which reads any file.
 func makeUnreadable(t *testing.T, path string) {

@@ -1279,7 +1279,7 @@ func (s *serviceImpl) missingLocally(state *State, repoItem repoSyncItem, keepsD
 		if err != nil {
 			return false
 		}
-		if _, err := os.Lstat(filePath); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(filePath); !isGone(err) {
 			return false
 		}
 	}

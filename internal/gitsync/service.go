@@ -1095,7 +1095,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 				if !locked {
 					return true, nil
 				}
-				if err := s.removeItemFile(item.id, itemState); err != nil && !os.IsNotExist(err) {
+				if err := s.removeItemFile(item.id, itemState); err != nil && !isGone(err) {
 					return false, fmt.Errorf("failed to replace sync item %q: %w", item.id, err)
 				}
 				delete(state.Items, item.id)
@@ -1142,7 +1142,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 
 			localHash, err := s.hashItemFile(item.id, item.kind, localPath)
 			if err != nil {
-				if !os.IsNotExist(err) {
+				if !isGone(err) {
 					return false, fmt.Errorf("failed to write synced item %q: destination cannot be read: %w", item.id, err)
 				}
 				if keepsLocalDeletion(itemState, keepsDeletions) {
@@ -1525,7 +1525,7 @@ func (s *serviceImpl) syncRemoteDeletes(ctx context.Context, state *State, repoF
 				if !matchesBase {
 					return nil
 				}
-				if err := s.removeItemFile(itemID, itemState); err != nil && !os.IsNotExist(err) {
+				if err := s.removeItemFile(itemID, itemState); err != nil && !isGone(err) {
 					return fmt.Errorf("failed to remove remotely deleted sync item %q: %w", itemID, err)
 				}
 				return nil
@@ -2575,7 +2575,7 @@ func (s *serviceImpl) planRestore(state *State, id string) (*itemRestore, error)
 // caller holds the item's file lock.
 func (s *serviceImpl) writeRestore(restore *itemRestore) error {
 	if restore.remove {
-		if err := s.removeItemFile(restore.id, restore.itemState); err != nil && !os.IsNotExist(err) {
+		if err := s.removeItemFile(restore.id, restore.itemState); err != nil && !isGone(err) {
 			return fmt.Errorf("failed to remove remotely deleted sync item: %w", err)
 		}
 		return nil
@@ -5258,7 +5258,7 @@ func (s *serviceImpl) migrateLocalDAGExtension(dagID, oldExtension, newExtension
 
 	content, err := s.readDAGFile(dagID, oldPath)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if isGone(err) {
 			return nil
 		}
 		return fmt.Errorf("failed to read DAG %q before changing its file extension: %w", dagID, err)
