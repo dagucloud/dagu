@@ -30,6 +30,10 @@ func TestResolveScheduleSlot(t *testing.T) {
 		return []ir.Schedule{cronEntry(t, "CRON_TZ=Asia/Tokyo 0 2 * * *")}
 	}
 
+	santiagoDaily := func(t *testing.T) []ir.Schedule {
+		return []ir.Schedule{cronEntry(t, "CRON_TZ=America/Santiago 30 23 * * *")}
+	}
+
 	tests := []struct {
 		name        string
 		schedules   func(t *testing.T) []ir.Schedule
@@ -128,6 +132,21 @@ func TestResolveScheduleSlot(t *testing.T) {
 			schedules: func(*testing.T) []ir.Schedule { return nil },
 			value:     "2026-11-09T02:00",
 			wantAt:    utc(2026, 11, 9, 2, 0),
+		},
+		{
+			// Chile skips from midnight to 01:00 on 2026-09-06.
+			name:      "date whose midnight is skipped",
+			schedules: santiagoDaily,
+			value:     "2026-09-06",
+			wantAt:    utc(2026, 9, 7, 2, 30),
+			wantStart: utc(2026, 9, 6, 3, 30),
+		},
+		{
+			name:      "date before a skipped midnight",
+			schedules: santiagoDaily,
+			value:     "2026-09-05",
+			wantAt:    utc(2026, 9, 6, 3, 30),
+			wantStart: utc(2026, 9, 5, 3, 30),
 		},
 		{
 			name: "time skipped by a daylight saving change rejected",
@@ -279,4 +298,27 @@ func TestResolveRangeBound(t *testing.T) {
 
 	_, err = ir.ResolveRangeBound("October", schedules, "", time.UTC, ir.RangeStart)
 	require.ErrorContains(t, err, "invalid time")
+}
+
+func TestResolveRangeBoundAtSkippedMidnight(t *testing.T) {
+	t.Parallel()
+
+	daily, err := ir.NewCronSchedule("CRON_TZ=America/Santiago 30 23 * * *")
+	require.NoError(t, err)
+
+	// Chile skips from midnight to 01:00 on 2026-09-06, at 04:00 UTC.
+	change := time.Date(2026, 9, 6, 4, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		value string
+		bound ir.RangeBound
+		want  time.Time
+	}{
+		{"2026-09-06", ir.RangeStart, change},
+		{"2026-09-05", ir.RangeEnd, change.Add(-time.Nanosecond)},
+		{"2026-09-06", ir.RangeEnd, change.Add(23*time.Hour - time.Nanosecond)},
+	} {
+		got, err := ir.ResolveRangeBound(tc.value, []ir.Schedule{daily}, "", time.UTC, tc.bound)
+		require.NoError(t, err, tc.value)
+		assert.True(t, tc.want.Equal(got), "%s: want %s, got %s", tc.value, tc.want, got)
+	}
 }

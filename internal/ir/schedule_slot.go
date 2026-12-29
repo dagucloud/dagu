@@ -14,10 +14,7 @@ import (
 // ScheduleSlotLatest names the latest fire time at or before now.
 const ScheduleSlotLatest = "latest"
 
-const (
-	slotDateLayout        = "2006-01-02"
-	slotLocalMinuteLayout = "2006-01-02T15:04"
-)
+const slotLocalMinuteLayout = "2006-01-02T15:04"
 
 // ScheduleSlotRequest names the schedule slot a run is started for.
 type ScheduleSlotRequest struct {
@@ -102,11 +99,11 @@ func parseScheduleSlot(value string, active []Schedule, loc *time.Location, now 
 	if err != nil {
 		return time.Time{}, err
 	}
-	if day, err := time.ParseInLocation(slotDateLayout, value, zone); err == nil {
+	if date, err := ParseCivilDate(value); err == nil {
 		if len(active) == 0 {
 			return time.Time{}, fmt.Errorf("a date needs a recurring start schedule; give a time such as %sT00:00", value)
 		}
-		return fireOnDate(active, loc, day)
+		return fireOnDate(active, loc, date, zone)
 	}
 	if at, err := time.ParseInLocation(slotLocalMinuteLayout, value, zone); err == nil {
 		// A wall-clock time skipped by a daylight saving change names no
@@ -146,11 +143,11 @@ func ResolveRangeBound(value string, schedules []Schedule, profile string, loc *
 	if err != nil {
 		return time.Time{}, err
 	}
-	if day, err := time.ParseInLocation(slotDateLayout, value, zone); err == nil {
+	if date, err := ParseCivilDate(value); err == nil {
 		if bound == RangeEnd {
-			return day.AddDate(0, 0, 1).Add(-time.Nanosecond), nil
+			return date.AddDays(1).StartIn(zone).Add(-time.Nanosecond), nil
 		}
-		return day, nil
+		return date.StartIn(zone), nil
 	}
 	if at, err := time.ParseInLocation(slotLocalMinuteLayout, value, zone); err == nil {
 		if at.Format(slotLocalMinuteLayout) != value {
@@ -204,8 +201,8 @@ func slotZone(active []Schedule, loc *time.Location) (*time.Location, error) {
 
 // fireOnDate returns the only fire on the date in its zone, or an error that
 // lists the fires on it, or the nearest ones when there are none.
-func fireOnDate(active []Schedule, loc *time.Location, day time.Time) (time.Time, error) {
-	end := day.AddDate(0, 0, 1)
+func fireOnDate(active []Schedule, loc *time.Location, date CivilDate, zone *time.Location) (time.Time, error) {
+	day, end := date.StartIn(zone), date.AddDays(1).StartIn(zone)
 	var fires []time.Time
 	for t := nextFire(active, loc, day.Add(-time.Second)); !t.IsZero() && t.Before(end); t = nextFire(active, loc, t) {
 		fires = append(fires, t)
@@ -213,7 +210,6 @@ func fireOnDate(active []Schedule, loc *time.Location, day time.Time) (time.Time
 			break
 		}
 	}
-	date := day.Format(slotDateLayout)
 	switch {
 	case len(fires) == 1:
 		return fires[0], nil

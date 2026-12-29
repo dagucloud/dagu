@@ -75,6 +75,12 @@ func (d CivilDate) Weekday() time.Weekday {
 	return d.midnight().Weekday()
 }
 
+// StartIn returns midnight of d in loc. When daylight saving skips it, the day
+// starts at the end of the skipped time.
+func (d CivilDate) StartIn(loc *time.Location) time.Time {
+	return wallClock(d.Year, d.Month, d.Day, 0, 0, 0, 0, loc)
+}
+
 func (d CivilDate) midnight() time.Time {
 	return time.Date(d.Year, d.Month, d.Day, 0, 0, 0, 0, time.UTC)
 }
