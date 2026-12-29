@@ -461,15 +461,13 @@ func (r fixResult) addFields(n *yaml.Node) {
 // outputsNode writes the result's outputs, marking each value that the
 // output's schema rejects for replacement.
 func (r fixResult) outputsNode() *yaml.Node {
-	n := mappingNode()
-	for _, name := range slices.Sorted(maps.Keys(r.outputs)) {
-		value := valueNode(r.outputs[name])
-		if r.outputReplace[name] {
-			value.LineComment = fixOutputReplaceComment
+	n := flowIfEmpty(valueNode(r.outputs))
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if r.outputReplace[n.Content[i].Value] {
+			n.Content[i+1].LineComment = fixOutputReplaceComment
 		}
-		addEntry(n, name, value)
 	}
-	return flowIfEmpty(n)
+	return n
 }
 
 func mappingNode() *yaml.Node {
