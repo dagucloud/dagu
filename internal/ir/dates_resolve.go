@@ -349,12 +349,13 @@ func addDateAmount(t time.Time, amount int, unit dateUnit) time.Time {
 	}
 }
 
-// wallClock returns the instant loc's clocks read the given time. As in the wait
-// action, a time that daylight saving skips moves forward by the skipped
-// interval. time.Date can move it back instead, which takes a skipped midnight
-// to the previous day.
+// wallClock returns the instant loc's clocks read the given time. As in the
+// wait action, a time that daylight saving skips moves forward by the
+// skipped interval.
 func wallClock(year int, month time.Month, day, hour, minute, sec, nsec int, loc *time.Location) time.Time {
 	t := time.Date(year, month, day, hour, minute, sec, nsec, loc)
+	// time.Date can resolve a skipped time to before the gap, which takes a
+	// skipped midnight to the previous day.
 	want := time.Date(year, month, day, hour, minute, sec, nsec, time.UTC)
 	_, offset := t.Zone()
 	if skipped := want.Sub(t) - time.Duration(offset)*time.Second; skipped > 0 {
