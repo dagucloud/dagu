@@ -4511,8 +4511,9 @@ func safeWriteStreamWithinBase(baseDir, targetPath string, content io.Reader, pe
 
 // replaceRootFile writes content to a temporary file beside relPath and
 // renames it over relPath. A reader that has the old file open, such as a
-// shell that runs it, reads the old file to its end, and a write that fails
-// leaves it whole. A symbolic link that appears at relPath meanwhile is
+// shell that runs it, reads the old file to its end; on NFS, a reader on
+// another host may get a read error instead. A write that fails leaves the
+// old file whole. A symbolic link that appears at relPath meanwhile is
 // replaced, not followed.
 //
 // The file is not synced to disk, as a sync per file makes a pull of many
