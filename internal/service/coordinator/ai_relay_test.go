@@ -53,6 +53,8 @@ import (
 
 const (
 	relayKey = "sk-ant-relay-key-0123456789"
+	// engRelayKey is the key of the model connections of namespace eng.
+	engRelayKey = "sk-ant-eng-relay-key-0123456789"
 	// relayCertificateHeader names, in a test call, the worker certificate
 	// that the test server puts on the call.
 	relayCertificateHeader = "x-test-worker-certificate"
@@ -61,7 +63,8 @@ const (
 // relayRun is an attempt that worker-1 runs of chat-dag in the default
 // namespace, served by a coordinator over gRPC. Its step ask, and the step
 // ask of its local DAG child, use the model connection anthropic-main,
-// whose provider is fake; its step plain uses no connection, its step other
+// whose provider is fake; namespace eng has a connection of that name with
+// a key of its own. Its step plain uses no connection, its step other
 // uses the model connection elsewhere of namespace eng, and its step oauth
 // uses work, an OAuth2 connection. Its harness.run steps use anthropic-main and
 // openai-team, which serves openai-chat and openai-responses at the same
@@ -85,7 +88,12 @@ type relayRun struct {
 
 // relayOptions change the run of a test.
 type relayOptions struct {
-	limits         aigateway.Limits
+	limits aigateway.Limits
+	// namespace puts the attempt, and the DAGs that the coordinator fetches,
+	// in the stores of the runs that it addresses: those of namespace eng
+	// for a scope with an ID, else those of the default namespace's library
+	// DAGs. The default namespace's own runs then hold an ended attempt of
+	// the same IDs, and the handler has no DAG repository of its own.
 	namespace      dispatch.NamespaceScope
 	runStatus      ir.Status
 	stepStatus     ir.NodeStatus
@@ -190,6 +198,7 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 	}
 	for key, endpoints := range map[connection.Key]map[connection.Protocol]connection.ModelEndpoint{
 		{Namespace: namespace.DefaultName, Name: "anthropic-main"}: anthropic,
+		{Namespace: "eng", Name: "anthropic-main"}:                 anthropic,
 		{Namespace: "eng", Name: "elsewhere"}:                      anthropic,
 		{Namespace: namespace.DefaultName, Name: "openai-team"}:    openAI,
 		{Namespace: namespace.DefaultName, Name: "mixed"}: {
@@ -202,9 +211,13 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 			Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
 		})
 		require.NoError(t, err)
+		modelKey := relayKey
+		if key.Namespace == "eng" {
+			modelKey = engRelayKey
+		}
 		_, err = conns.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
 			st.Status = connection.TokenStatusConnected
-			st.ModelCredential = &connection.ModelCredential{Key: relayKey, Endpoints: endpoints}
+			st.ModelCredential = &connection.ModelCredential{Key: modelKey, Endpoints: endpoints}
 			return nil
 		})
 		require.NoError(t, err)
@@ -322,7 +335,7 @@ steps:
 	require.NoError(t, err)
 	pair, err := tls.LoadX509KeyPair(files[0], files[1])
 	require.NoError(t, err)
-	handler := coordinator.NewHandler(coordinator.HandlerConfig{
+	cfg := coordinator.HandlerConfig{
 		ConnectionStore:     conns,
 		ConnectionTokens:    keys,
 		ConnectionsEnabled:  !opts.connectionsOff,
@@ -332,7 +345,26 @@ steps:
 		DAGRunLeaseStore:    handlerLeases,
 		StaleLeaseThreshold: time.Minute,
 		PeerCA:              ca,
-	})
+	}
+	if opts.namespace != (dispatch.NamespaceScope{}) {
+		name := namespace.DefaultName
+		if opts.namespace.ID != "" {
+			name = "eng"
+		}
+		cfg.Namespaces = oneNamespace{scope: opts.namespace, stores: &coordinator.NamespaceStores{
+			Name: name, DAGRunRepository: repo, DAGRepository: dagRepository,
+		}}
+		cfg.DAGRepository = nil
+		cfg.DAGRunRepository = runtestutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+		ended, err := cfg.DAGRunRepository.CreateAttempt(ctx, dag, now, "run-1", persis.DAGRunCreateAttemptOptions{AttemptID: attempt.ID()})
+		require.NoError(t, err)
+		require.NoError(t, ended.Open(ctx))
+		require.NoError(t, ended.Write(ctx, ir.DAGRunStatus{
+			Name: dag.Name, DAGRunID: "run-1", AttemptID: ended.ID(), AttemptKey: attemptKey, Status: ir.Succeeded,
+		}))
+		require.NoError(t, ended.Close(ctx))
+	}
+	handler := coordinator.NewHandler(cfg)
 	if opts.recheck > 0 {
 		coordinator.SetRelayRecheckIntervalForTest(handler, opts.recheck)
 	}
@@ -532,6 +564,42 @@ func TestModelRelayChild(t *testing.T) {
 	assert.Len(t, run.provider.requests(), 1)
 }
 
+// A run of another namespace, or of a library DAG, uses the connection of
+// the step's name in the namespace that its lease names, which started the
+// run. Its attempt and the DAGs that it reaches are read there too: the
+// default namespace's own runs hold an ended attempt of the same IDs, which
+// the checks would refuse.
+func TestModelRelayNamespace(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		scope   dispatch.NamespaceScope
+		key     string
+		project string
+	}{
+		"namespace":                      {scope: dispatch.NamespaceScope{ID: "eng-id"}, key: engRelayKey, project: "eng"},
+		"library DAG of the namespace":   {scope: dispatch.NamespaceScope{ID: "eng-id", Library: true}, key: engRelayKey, project: "eng"},
+		"library DAG of the default one": {scope: dispatch.NamespaceScope{Library: true}, key: relayKey, project: namespace.DefaultName},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run := newRelayRun(t, relayOptions{namespace: tt.scope, inherited: true})
+			own, child, fetched := run.call(), run.call(), run.call()
+			child.dag = "child"
+			fetched.dag, fetched.step = "fetched-child", "review"
+			for _, call := range []relayCall{own, child, fetched} {
+				resp := run.worker(call).post(t, t.Context(), call)
+				_ = resp.Body.Close()
+				assert.Equal(t, http.StatusOK, resp.StatusCode, call.dag)
+			}
+
+			want := "POST /v1/messages " + tt.key
+			assert.Equal(t, []string{want, want, want}, run.provider.requests())
+			assert.Contains(t, run.log.String(), "project="+tt.project)
+		})
+	}
+}
+
 // Each identity check of Spec 094 passes a worker that proves the attempt,
 // and refuses each other request with its reason before the provider gets
 // it.
@@ -587,10 +655,13 @@ func TestModelRelayIdentity(t *testing.T) {
 			reason:  aigateway.ReasonConnectionForbidden,
 			message: `the step "ask" has the final status`,
 		},
-		"non-default namespace": {
-			opts:    relayOptions{namespace: dispatch.NamespaceScope{ID: "team"}},
-			reason:  aigateway.ReasonConnectionForbidden,
-			message: "a namespace other than the default one",
+		// The default namespace's connection is no fallback for a run of
+		// another namespace.
+		"connection of the default namespace": {
+			opts:    relayOptions{namespace: dispatch.NamespaceScope{ID: "eng-id"}},
+			change:  func(c *relayCall) { c.dag, c.step, c.connection = "handlers", "onExit", "mixed" },
+			reason:  aigateway.ReasonConnectionUnknown,
+			message: `connection "mixed" does not resolve in the run's namespace`,
 		},
 		"connections off": {
 			opts:    relayOptions{connectionsOff: true},
@@ -841,6 +912,38 @@ func TestModelRelayLeaseLost(t *testing.T) {
 	_, err := reader.ReadString('\n')
 	require.NoError(t, err)
 
+	require.NoError(t, run.leases.Delete(context.Background(), run.run.AttemptKey))
+	_, err = io.ReadAll(reader)
+	require.Error(t, err, "the answer ends early")
+	require.ErrorIs(t, client.transport.Failure(), &aigateway.Failure{Reason: aigateway.ReasonConnectionForbidden})
+	assert.Contains(t, client.transport.Failure().Error(), "the lease of the attempt ended")
+	requireClosed(t, run.provider.canceled, "the call to the provider is canceled")
+}
+
+// The stream of a run of another namespace stays open while the checks of
+// its lease pass, and ends as in the default namespace once the lease ends.
+func TestModelRelayNamespaceLeaseLost(t *testing.T) {
+	t.Parallel()
+	flaky := &flakyLeases{reads: make(chan struct{}, 64)}
+	run := newRelayRun(t, relayOptions{
+		namespace: dispatch.NamespaceScope{ID: "eng-id"}, recheck: 20 * time.Millisecond,
+		leaseStore: flaky.wrap, answer: streamAnswer(make(chan struct{})),
+	})
+	call := run.call()
+	client := run.worker(call)
+	resp := client.post(t, t.Context(), call)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	reader := bufio.NewReader(resp.Body)
+	_, err := reader.ReadString('\n')
+	require.NoError(t, err)
+
+	// The reads are counted from here on. A check that refused the attempt
+	// would end the checks, so three of them show the stream still open.
+	flaky.fail(0)
+	for range 3 {
+		requireClosed(t, flaky.reads, "the lease is checked again")
+	}
 	require.NoError(t, run.leases.Delete(context.Background(), run.run.AttemptKey))
 	_, err = io.ReadAll(reader)
 	require.Error(t, err, "the answer ends early")

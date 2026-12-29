@@ -203,9 +203,10 @@ active. It cancels the open requests of a run that has ended, or whose worker it
 
 These rules follow:
 
-- **Namespaces.** On a worker, only a run of the default namespace can use a model connection. In any
-  other namespace, and in a run of a [library DAG](102-namespaces.md#runs-of-library-dags), the step fails
-  with `connection_forbidden`. A local run has no such limit.
+- **Namespaces.** A step on a worker uses the connections of its run's namespace, as a local run does. A
+  run of a [library DAG](102-namespaces.md#runs-of-library-dags) uses those of the namespace that started
+  it. The coordinator takes the namespace from the run that it sent to the worker, never from the request,
+  so a worker cannot reach a connection of another namespace.
 - **Child DAGs.** A child DAG that runs in the process of its parent can use a model connection only when
   the parent names it as written, not with a reference such as `dag: mail-${params.team}`
   ([Spec 107](107-connections.md#workers)).
