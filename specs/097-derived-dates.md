@@ -68,6 +68,8 @@ the previous fire, and `next_scheduled_at` is the next fire.
 - `N` is a whole number from 0 to 10000 and needs its sign.
 - A day, week, or business-day shift keeps the wall-clock time, also across
   a daylight saving change.
+- A wall-clock time that daylight saving skips moves forward by the skipped
+  interval. A day without a midnight starts at 01:00.
 - A month or year shift keeps the day of the month, clamped to the target
   month's last day: March 31 minus one month is the last day of February.
 - A business day is a date the calendar counts as one in the zone.
