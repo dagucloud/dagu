@@ -31,7 +31,7 @@ Tick a file and publish it, as you do with a DAG today.
 | A new script, SQL file, or other file | Not listed | Listed |
 | A new file in a subfolder, also a DAG | Not listed | Listed |
 | `.gitignore` | Has no effect | New files that it ignores are not listed |
-| An agent writes a script | Not possible | `upsert_file` |
+| Write a script over MCP | Not possible | `upsert_file` |
 
 ## Which files are listed
 
@@ -59,7 +59,16 @@ that Git already has: `etl` for a DAG, and `scripts/load.sh` for any other file.
 **Who can read the text.** Everyone with a role in the namespace sees the name of a new file. Its
 text needs the right to edit DAGs until it is published, since it may hold a password.
 
-## Write files from an agent
+## Over MCP
+
+An agent can do all of this over MCP. Most of it works today and now covers new files too:
+
+| Task | Tool |
+| --- | --- |
+| List what is not in Git, also new files | `dagu_read` with `target: sync` |
+| Compare the two versions of a file | `dagu_read` with `target: sync_item` |
+| Publish, pull, or discard, with a preview | `dagu_sync` |
+| Read, write, or delete any file | **New,** see below |
 
 `upsert_dag` of `dagu_change` becomes `upsert_file`, which writes any file:
 
@@ -72,7 +81,7 @@ text needs the right to edit DAGs until it is published, since it may hold a pas
 }
 ```
 
-The result has `git.items`, which the agent passes to `dagu_sync` to publish, as today.
+The result has `git.items`. The agent passes them to `dagu_sync` to publish, as today.
 
 | New | Old, still works |
 | --- | --- |
