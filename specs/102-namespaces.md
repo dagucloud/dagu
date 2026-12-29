@@ -468,6 +468,9 @@ namespace, the higher of the two counts.
   manages API keys and service accounts.
 - For people without a role in a namespace, it does not exist. Requests for its DAGs, runs, logs and wiki
   pages get `404`, and no list or search names it.
+- The Prometheus metrics name DAGs of every workspace. Unless they are public, reading them needs a
+  server-wide role, and any role is enough. A caller with access to only some workspaces or namespaces gets
+  `403`.
 - When sign-in is turned off, every caller counts as an admin.
 - With external authorization, a request sees what the policy allowed it. One allowed on a namespace, or on a
   DAG or run of it, sees that namespace alone. One allowed on the server, and MCP, sees every namespace.

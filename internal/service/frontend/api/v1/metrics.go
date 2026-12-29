@@ -8,10 +8,15 @@ import (
 	"net/http"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-func (a *API) GetMetrics(_ context.Context, _ api.GetMetricsRequestObject) (api.GetMetricsResponseObject, error) {
+func (a *API) GetMetrics(ctx context.Context, _ api.GetMetricsRequestObject) (api.GetMetricsResponseObject, error) {
+	if err := a.requireMetricsRead(ctx); err != nil {
+		return nil, err
+	}
 	// Use promhttp handler to write metrics
 	handler := promhttp.HandlerFor(a.metricsRegistry, promhttp.HandlerOpts{})
 
@@ -19,6 +24,23 @@ func (a *API) GetMetrics(_ context.Context, _ api.GetMetricsRequestObject) (api.
 	return &MetricsTextResponse{
 		handler: handler,
 	}, nil
+}
+
+// requireMetricsRead requires, for a scrape that is not public, a role that
+// holds in every workspace, since the metrics name DAGs of every workspace.
+// Any role is enough.
+func (a *API) requireMetricsRead(ctx context.Context) error {
+	if a.config.Server.Metrics == config.MetricsAccessPublic {
+		return nil
+	}
+	user, err := a.namespaceCaller(ctx)
+	if err != nil {
+		return err
+	}
+	if !auth.ServerRole(user.Role, user.WorkspaceAccess).IsSet() {
+		return errInsufficientPermissions
+	}
+	return nil
 }
 
 // MetricsTextResponse implements the response interface for metrics

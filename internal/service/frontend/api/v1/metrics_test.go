@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -57,6 +58,27 @@ func TestMetrics_PrivateMode_WithBasicAuth(t *testing.T) {
 		ExpectStatus(http.StatusOK).Send(t)
 	require.Contains(t, resp.Response.Header().Get("Content-Type"), "text/plain")
 	require.NotEmpty(t, resp.Body)
+}
+
+// A scrape that is not public names DAGs of every workspace, so it needs a
+// role that holds in all of them. The lowest one is enough, and a caller
+// limited to some workspaces or namespaces is refused.
+func TestMetrics_PrivateModeNeedsServerWideRole(t *testing.T) {
+	t.Parallel()
+	server, token := setupNamespaceDAGsServer(t)
+	viewer := createAPIKeyForRole(t, server, token, "server-viewer", api.UserRoleViewer)
+	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "ops"}).
+		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	workspaceRequest := newCreateAPIKeyRequest("ops-developer", api.UserRoleViewer)
+	workspaceRequest.WorkspaceAccess = &api.WorkspaceAccess{Grants: []api.WorkspaceGrant{{Workspace: "ops", Role: api.UserRoleDeveloper}}}
+	workspaceKey := createAPIKey(t, server, token, workspaceRequest).Key
+	namespaceKey := createAPIKey(t, server, token, newNamespaceAPIKeyRequest("payments-operator",
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleOperator})).Key
+
+	resp := server.Client().Get("/api/v1/metrics").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t)
+	require.Contains(t, resp.Body, "dagu_dags_total")
+	server.Client().Get("/api/v1/metrics").WithBearerToken(workspaceKey).ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Get("/api/v1/metrics").WithBearerToken(namespaceKey).ExpectStatus(http.StatusForbidden).Send(t)
 }
 
 func TestMetrics_ExportsWorkerMetrics(t *testing.T) {
