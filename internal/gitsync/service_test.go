@@ -632,7 +632,7 @@ func TestReconcile_SyncedFileDeleted(t *testing.T) {
 	}}
 
 	// File does NOT exist on disk — should transition to missing
-	changed := s.reconcile(context.Background(), state)
+	changed := s.reconcile(context.Background(), state, map[string]string{})
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -659,7 +659,7 @@ func TestReconcile_ModifiedFileDeleted(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(context.Background(), state)
+	changed := s.reconcile(context.Background(), state, map[string]string{})
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -686,7 +686,7 @@ func TestReconcile_ConflictFileDeleted(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(context.Background(), state)
+	changed := s.reconcile(context.Background(), state, map[string]string{})
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -719,7 +719,7 @@ func TestReconcile_MissingFileReappears_Synced(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(context.Background(), state)
+	changed := s.reconcile(context.Background(), state, map[string]string{})
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -752,7 +752,7 @@ func TestReconcile_MissingFileReappears_Modified(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(context.Background(), state)
+	changed := s.reconcile(context.Background(), state, map[string]string{})
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -779,7 +779,7 @@ func TestReconcile_UntrackedFileDeleted(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(context.Background(), state)
+	changed := s.reconcile(context.Background(), state, map[string]string{})
 	require.True(t, changed)
 
 	// Entry should be removed entirely
@@ -807,7 +807,7 @@ func TestReconcile_SyncedFileStillExists(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(context.Background(), state)
+	changed := s.reconcile(context.Background(), state, map[string]string{})
 	require.False(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -981,7 +981,7 @@ func TestStatCacheUnchanged(t *testing.T) {
 
 	// Stable metadata permits the unchanged file to use the cache.
 	assert.True(t, statMatchesCache(state.Items["my-dag"], fi))
-	changed := s.refreshLocalHashes(state, time.Now())
+	changed := s.refreshLocalHashes(state, time.Now(), map[string]string{})
 	require.False(t, changed)
 	assert.Equal(t, StatusSynced, state.Items["my-dag"].Status)
 }
@@ -1020,7 +1020,7 @@ func TestStatCacheChanged(t *testing.T) {
 		},
 	}}
 
-	changed := s.refreshLocalHashes(state, time.Now())
+	changed := s.refreshLocalHashes(state, time.Now(), map[string]string{})
 	require.True(t, changed)
 	assert.Equal(t, StatusModified, state.Items["my-dag"].Status)
 	assert.Equal(t, ComputeContentHash(newContent), state.Items["my-dag"].LocalHash)
@@ -1059,21 +1059,21 @@ func TestStatCacheRacyEdit(t *testing.T) {
 					LocalHash:      hash,
 				},
 			}}
-			require.False(t, s.refreshLocalHashes(state, mtime))
+			require.False(t, s.refreshLocalHashes(state, mtime, map[string]string{}))
 
 			// Refreshes inside the timestamp tick must leave the next edit detectable.
 			require.NoError(t, os.Chtimes(filePath, mtime, mtime))
-			require.False(t, s.refreshLocalHashes(state, mtime.Add(statCacheRacyWindow/4)))
-			require.False(t, s.refreshLocalHashes(state, mtime.Add(statCacheRacyWindow/2)))
+			require.False(t, s.refreshLocalHashes(state, mtime.Add(statCacheRacyWindow/4), map[string]string{}))
+			require.False(t, s.refreshLocalHashes(state, mtime.Add(statCacheRacyWindow/2), map[string]string{}))
 			require.NoError(t, os.WriteFile(filePath, edited, 0600))
 			require.NoError(t, os.Chtimes(filePath, mtime, mtime))
 
-			require.True(t, s.refreshLocalHashes(state, mtime.Add(tc.delay)))
+			require.True(t, s.refreshLocalHashes(state, mtime.Add(tc.delay), map[string]string{}))
 			assert.Equal(t, StatusModified, state.Items["my-dag"].Status)
 			assert.Equal(t, ComputeContentHash(edited), state.Items["my-dag"].LocalHash)
 
 			// A later stable read restores the cache without changing sync status.
-			require.False(t, s.refreshLocalHashes(state, mtime.Add(3*statCacheRacyWindow)))
+			require.False(t, s.refreshLocalHashes(state, mtime.Add(3*statCacheRacyWindow), map[string]string{}))
 			info, err := os.Stat(filePath)
 			require.NoError(t, err)
 			assert.True(t, statMatchesCache(state.Items["my-dag"], info))
@@ -1142,7 +1142,7 @@ func TestStatCacheRebuild(t *testing.T) {
 	}}
 
 	// Nil cache fields → should read file and populate cache
-	changed := s.refreshLocalHashes(state, time.Now())
+	changed := s.refreshLocalHashes(state, time.Now(), map[string]string{})
 	// No status change since content matches
 	require.False(t, changed)
 	// But stat cache should now be populated

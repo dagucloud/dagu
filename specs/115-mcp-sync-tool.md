@@ -238,6 +238,10 @@ The status tells how the file in Dagu differs from the branch at the last sync. 
 
 An item with the revision `deleted` that neither Dagu nor Git sync has any more counts as `synced`.
 
+A file is `missing` only when it does not exist, also when a file has taken the place of its folder. When Dagu
+cannot read a file, such as one in a folder without permission, reading its item fails, and the item keeps the
+status it had.
+
 ## Calling the tool
 
 The input is a JSON object:
