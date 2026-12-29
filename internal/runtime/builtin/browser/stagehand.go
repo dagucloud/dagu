@@ -2164,7 +2164,10 @@ func markPortTaken(err error, port int) error {
 // profileDir. When another browser took the port before the launched one
 // bound it, the launch reached that browser instead. The launched browser is
 // then closed, which ends only its own process, and the other is left alone.
-func confirmLaunched(ctx context.Context, browser *stagehand.Browser, cdpURL, profileDir string) error {
+// When nothing answers at cdpURL anymore (for example because the browser that
+// took the port exited before this check), errPortTaken is joined so onFreePort
+// retries on another port.
+func confirmLaunched(ctx context.Context, browser interface{ Close(context.Context) error }, cdpURL, profileDir string) error {
 	owned, err := boundCall(ctx, unstartedCallTimeout, func(ctx context.Context) (bool, error) {
 		return browserhost.UsesProfile(ctx, cdpURL, profileDir)
 	})
@@ -2175,6 +2178,9 @@ func confirmLaunched(ctx context.Context, browser *stagehand.Browser, cdpURL, pr
 		err = errPortTaken
 	} else {
 		err = fmt.Errorf("identify the launched browser: %w", err)
+		if errors.Is(err, browserhost.ErrUnreachable) && ctx.Err() == nil {
+			err = errors.Join(errPortTaken, err)
+		}
 	}
 	return errors.Join(err, browser.Close(context.WithoutCancel(ctx)))
 }

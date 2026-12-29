@@ -3254,6 +3254,89 @@ func TestWatchFallbackPortSeesTakerExit(t *testing.T) {
 	assert.ErrorIs(t, context.Cause(ctx), errPortTaken)
 }
 
+type fakeBrowserCloser struct {
+	closed int
+	err    error
+}
+
+func (f *fakeBrowserCloser) Close(context.Context) error {
+	f.closed++
+	return f.err
+}
+
+// When nothing answers at cdpURL anymore (e.g., the browser that took the
+// port exited between launchLocal and confirmLaunched), confirmLaunched closes
+// its own launched browser and marks the error with errPortTaken so onFreePort
+// retries on another port.
+func TestConfirmLaunchedRetriesWhenBrowserExited(t *testing.T) {
+	t.Parallel()
+
+	profile := t.TempDir()
+
+	// Closed port: dial fails with connection refused (browserhost.ErrUnreachable).
+	closedListener, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	closedURL := "http://" + closedListener.Addr().String()
+	require.NoError(t, closedListener.Close())
+
+	t.Run("unreachable browser marks errPortTaken and retries via onFreePort", func(t *testing.T) {
+		t.Parallel()
+
+		ownListener, err := net.Listen("tcp4", "127.0.0.1:0")
+		require.NoError(t, err)
+		ownServer, _ := serveProfileBrowser(t, ownListener, profile)
+
+		var firstCloser, secondCloser fakeBrowserCloser
+		attempts := 0
+		got, err := onFreePort(func(port int) (int, error) {
+			attempts++
+			if attempts == 1 {
+				err := confirmLaunched(t.Context(), &firstCloser, closedURL, profile)
+				require.ErrorIs(t, err, errPortTaken)
+				require.ErrorIs(t, err, browserhost.ErrUnreachable)
+				return 0, err
+			}
+			if err := confirmLaunched(t.Context(), &secondCloser, ownServer.URL, profile); err != nil {
+				return 0, err
+			}
+			return port, nil
+		})
+		require.NoError(t, err)
+		assert.NotZero(t, got)
+		assert.Equal(t, 2, attempts)
+		assert.Equal(t, 1, firstCloser.closed)
+		assert.Equal(t, 0, secondCloser.closed)
+	})
+
+	t.Run("non-unreachable error does not mark errPortTaken", func(t *testing.T) {
+		t.Parallel()
+
+		broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		t.Cleanup(broken.Close)
+
+		var closer fakeBrowserCloser
+		err := confirmLaunched(t.Context(), &closer, broken.URL, profile)
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, errPortTaken)
+		assert.Equal(t, 1, closer.closed)
+	})
+
+	t.Run("cancelled context does not mark errPortTaken", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		var closer fakeBrowserCloser
+		err := confirmLaunched(ctx, &closer, closedURL, profile)
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, errPortTaken)
+		assert.Equal(t, 1, closer.closed)
+	})
+}
+
 // A browser another process starts on the launch's debugging port after the
 // launch checked it, as one another run starts at the same moment, answers
 // the launch in place of its own. That browser is left running, and the
