@@ -90,24 +90,32 @@ func gatewayHome(t *testing.T, baseURL string, allowedModels ...string) ([]strin
 // endpoints.
 func modelHome(t *testing.T, name string, endpoints map[connection.Protocol]connection.ModelEndpoint, allowedModels []string) ([]string, connection.Store, *connection.Connection) {
 	t.Helper()
-	ctx := context.Background()
 	home := t.TempDir()
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(home, "data")}}
 	store, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
+	conn := addModelConnection(t, store, namespace.DefaultName, name, modelKey, endpoints, allowedModels)
+	env := []string{"DAGU_HOME=" + home, "DAGU_DATA_DIR=" + cfg.Paths.DataDir, "DAGU_EXPERIMENTAL_CONNECTIONS=true"}
+	return env, store, conn
+}
+
+// addModelConnection stores the model connection name in the namespace ns,
+// connected with key and serving endpoints.
+func addModelConnection(t *testing.T, store connection.Store, ns, name, key string, endpoints map[connection.Protocol]connection.ModelEndpoint, allowedModels []string) *connection.Connection {
+	t.Helper()
+	ctx := context.Background()
 	conn, err := store.Create(ctx, &connection.Connection{
-		Namespace: namespace.DefaultName, Name: name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: ns, Name: name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints), AllowedModels: allowedModels},
 	})
 	require.NoError(t, err)
 	_, err = store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
 		st.Status = connection.TokenStatusConnected
-		st.ModelCredential = &connection.ModelCredential{Key: modelKey, Endpoints: endpoints}
+		st.ModelCredential = &connection.ModelCredential{Key: key, Endpoints: endpoints}
 		return nil
 	})
 	require.NoError(t, err)
-	env := []string{"DAGU_HOME=" + home, "DAGU_DATA_DIR=" + cfg.Paths.DataDir, "DAGU_EXPERIMENTAL_CONNECTIONS=true"}
-	return env, store, conn
+	return conn
 }
 
 // expectNoKey fails when a file under one of dirs holds the key.
