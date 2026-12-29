@@ -454,6 +454,61 @@ func TestPullRestoresLostDAGsDir(t *testing.T) {
 	}
 }
 
+// A file in a folder that cannot be read may still be there: it keeps its
+// status, the status names it, and a delete of every missing item leaves it
+// on the branch. A file deleted beside it is still deleted from the branch.
+func TestDeleteAllMissingKeepsUnreadableFile(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t, pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"})
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "b.yaml")))
+	makeUnreadable(t, filepath.Join(env.dagsDir, "scripts"))
+
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.StatusSynced, status.Items["scripts/run.sh"].Status)
+	assert.Equal(t, gitsync.StatusMissing, status.Items["b"].Status)
+	assert.Equal(t, gitsync.SummaryError, status.Summary)
+	require.NotNil(t, status.LastError)
+	assert.Contains(t, *status.LastError, "scripts/run.sh")
+
+	deleted, err := env.svc.DeleteAllMissing(env.ctx, "Delete missing")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"b"}, deleted)
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "b.yaml")
+	assert.Equal(t, "echo run\n", pullExternalFileContent(t, env.remoteRepo, "scripts/run.sh"))
+}
+
+// dagu_sync reads a file that cannot be read as an error rather than as
+// deleted, so a deletion of it does not publish.
+func TestPublishChangesRefusesUnreadableFile(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t, pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"})
+	makeUnreadable(t, filepath.Join(env.dagsDir, "scripts"))
+
+	_, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{{Path: "scripts/run.sh"}})
+	require.Error(t, err)
+	_, err = env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{
+		Items:   []gitsync.ItemRevision{{ID: "scripts/run.sh", Revision: gitsync.RevisionDeleted}},
+		Message: "Delete run.sh",
+	})
+	require.Error(t, err)
+	assert.Equal(t, env.baseHead, env.remoteHead(t).Hash)
+}
+
+// makeUnreadable takes all permissions from dir until the test ends. It
+// skips the test on Windows and as root, which reads any directory.
+func makeUnreadable(t *testing.T, dir string) {
+	t.Helper()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory that the process cannot read")
+	}
+	require.NoError(t, os.Chmod(dir, 0))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o750) })
+}
+
 // A conflict publishes only with resolves set to its remote commit.
 func TestPublishChangesConflictNeedsResolves(t *testing.T) {
 	t.Parallel()

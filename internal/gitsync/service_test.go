@@ -632,7 +632,7 @@ func TestReconcile_SyncedFileDeleted(t *testing.T) {
 	}}
 
 	// File does NOT exist on disk — should transition to missing
-	changed := s.reconcile(context.Background(), state)
+	changed, _ := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -659,7 +659,7 @@ func TestReconcile_ModifiedFileDeleted(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(context.Background(), state)
+	changed, _ := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -686,7 +686,7 @@ func TestReconcile_ConflictFileDeleted(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(context.Background(), state)
+	changed, _ := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -719,7 +719,7 @@ func TestReconcile_MissingFileReappears_Synced(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(context.Background(), state)
+	changed, _ := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -752,7 +752,7 @@ func TestReconcile_MissingFileReappears_Modified(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(context.Background(), state)
+	changed, _ := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -779,7 +779,7 @@ func TestReconcile_UntrackedFileDeleted(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(context.Background(), state)
+	changed, _ := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	// Entry should be removed entirely
@@ -807,7 +807,7 @@ func TestReconcile_SyncedFileStillExists(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(context.Background(), state)
+	changed, _ := s.reconcile(context.Background(), state)
 	require.False(t, changed)
 
 	ds := state.Items["my-dag"]

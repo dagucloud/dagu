@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math"
 	"os"
@@ -1619,7 +1620,8 @@ func (s *serviceImpl) keepsLocalDeletions(state *State) func(SyncItemKind) bool 
 
 // presentItemDirs maps the local directories of the items of state to
 // whether each is present: the outermost item directory that contains it,
-// itself included, holds the file of a tracked item.
+// itself included, holds the file of a tracked item, or one that it cannot
+// read.
 func (s *serviceImpl) presentItemDirs(state *State) map[string]bool {
 	outermost := make(map[string]string)
 	for id := range state.Items {
@@ -1640,7 +1642,7 @@ func (s *serviceImpl) presentItemDirs(state *State) map[string]bool {
 			continue
 		}
 		filePath, err := s.safeItemFilePath(id, itemKind(state, id), s.syncItemFileExtension(id, itemState))
-		if err == nil && pathExists(filePath) {
+		if err == nil && !fileGone(filePath) {
 			held[root] = true
 		}
 	}
@@ -1734,7 +1736,7 @@ func (s *serviceImpl) reconcileAfterPull(state *State, repoFileSet map[string]st
 		if err != nil {
 			continue
 		}
-		if _, err := os.Stat(filePath); err == nil {
+		if !fileGone(filePath) {
 			continue // file exists locally
 		}
 
@@ -2104,10 +2106,10 @@ func statMatchesCache(dagState *SyncItemState, info os.FileInfo) bool {
 	return info.ModTime().Equal(*dagState.LastStatModTime) && info.Size() == *dagState.LastStatSize
 }
 
-// reconcile detects missing files and reappeared files, updating state accordingly.
-// Returns true if any state was changed.
-func (s *serviceImpl) reconcile(ctx context.Context, state *State) bool {
-	changed := false
+// reconcile detects missing files and reappeared files, updating state
+// accordingly. It returns whether any state changed, and the sorted files of
+// the items that it could not read, which keep the status they had.
+func (s *serviceImpl) reconcile(ctx context.Context, state *State) (changed bool, unreadable []string) {
 	var toDelete []string
 	// The items lie under the path pulled last until a pull of a changed
 	// path replaces them.
@@ -2147,6 +2149,16 @@ func (s *serviceImpl) reconcile(ctx context.Context, state *State) bool {
 		}
 
 		info, statErr := os.Stat(filePath)
+		if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
+			unreadable = append(unreadable, dagID+fileExtension)
+			if dagState.Status == StatusMissing {
+				// An earlier status took the file for deleted. It returns
+				// to the status it had before.
+				markReappeared(dagState, dagState.PreviousStatus == string(StatusSynced))
+				changed = true
+			}
+			continue
+		}
 		fileExists := statErr == nil
 
 		switch dagState.Status {
@@ -2198,7 +2210,8 @@ func (s *serviceImpl) reconcile(ctx context.Context, state *State) bool {
 		changed = changed || len(state.Items) != before
 	}
 
-	return changed
+	sort.Strings(unreadable)
+	return changed, unreadable
 }
 
 // Publish commits and pushes a single sync item to the remote.
@@ -3295,7 +3308,7 @@ func (s *serviceImpl) GetStatus(ctx context.Context) (*OverallStatus, error) {
 	newItems := len(state.Items) > prevCount
 
 	// Reconcile: detect missing/reappeared files
-	reconciled := s.reconcile(ctx, state)
+	reconciled, unreadable := s.reconcile(ctx, state)
 
 	// Refresh hashes for tracked items to detect local modifications.
 	hashesChanged := s.refreshLocalHashes(state, time.Now())
@@ -3339,17 +3352,25 @@ func (s *serviceImpl) GetStatus(ctx context.Context) (*OverallStatus, error) {
 	if state.LastError != nil || s.syncErr != nil {
 		status.Summary = SummaryError
 	}
+	if len(unreadable) > 0 {
+		addStatusError(status, "these files cannot be read, so they keep their last status: "+
+			strings.Join(unreadable, ", "))
+	}
 	if files := s.handedOffFiles(state); len(files) > 0 {
-		message := "these files, whose path another sync took over, could not be removed: " +
-			strings.Join(files, ", ") + "; delete them, or retry: the next pull removes those not edited"
-		if status.LastError != nil {
-			message = *status.LastError + "; " + message
-		}
-		status.LastError = &message
-		status.Summary = SummaryError
+		addStatusError(status, "these files, whose path another sync took over, could not be removed: "+
+			strings.Join(files, ", ")+"; delete them, or retry: the next pull removes those not edited")
 	}
 
 	return status, nil
+}
+
+// addStatusError adds message to the error of status.
+func addStatusError(status *OverallStatus, message string) {
+	if status.LastError != nil {
+		message = *status.LastError + "; " + message
+	}
+	status.LastError = &message
+	status.Summary = SummaryError
 }
 
 // GetSyncItemStatus returns the sync status for a specific item.
@@ -5269,6 +5290,13 @@ func (s *serviceImpl) selectRepoWikiDir() (string, error) {
 func pathExists(filePath string) bool {
 	_, err := os.Stat(filePath)
 	return err == nil
+}
+
+// fileGone reports whether the file at filePath does not exist. A file that
+// cannot be read, as in a folder without permission, may still be there.
+func fileGone(filePath string) bool {
+	_, err := os.Stat(filePath)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // newSyncedItemState creates a new SyncItemState in synced status.
