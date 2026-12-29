@@ -87,11 +87,7 @@ func searchNamespaces[T any](
 	limit int,
 	search namespaceSearch[T],
 ) (namespaceSearchPage[T], error) {
-	user, err := a.namespaceCaller(ctx)
-	if err != nil {
-		return namespaceSearchPage[T]{}, err
-	}
-	visible, err := a.namespaceRequests.List(ctx, user)
+	visible, err := a.callerNamespaces(ctx)
 	if err != nil {
 		return namespaceSearchPage[T]{}, err
 	}

@@ -345,7 +345,8 @@ func (a *API) namespaceAccessFor(ctx context.Context, name string) (namespaceacc
 }
 
 // namespaceCaller returns the user whose namespaces a request reaches: the
-// caller when roles apply to it, and otherwise an admin.
+// caller when roles apply to it, and otherwise an admin. callerNamespaces
+// lists those namespaces.
 func (a *API) namespaceCaller(ctx context.Context) (*auth.User, error) {
 	if !a.rolesApply(ctx) {
 		return &auth.User{Role: auth.RoleAdmin}, nil
@@ -355,6 +356,21 @@ func (a *API) namespaceCaller(ctx context.Context) (*auth.User, error) {
 		return nil, errAuthRequired
 	}
 	return user, nil
+}
+
+// callerNamespaces returns the namespaces that the caller of ctx can see,
+// with its role in each, ordered by name. Under external authorization, a
+// request that the PDP was asked about on one namespace sees that namespace
+// alone.
+func (a *API) callerNamespaces(ctx context.Context) ([]namespaceaccess.Access, error) {
+	if asked, ok := a.askedNamespace(ctx); ok {
+		return []namespaceaccess.Access{asked}, nil
+	}
+	user, err := a.namespaceCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return a.namespaceRequests.List(ctx, user)
 }
 
 // namespaceUnserved is the error for a request to p, named name, whose API
@@ -400,11 +416,7 @@ func (a *API) dagNotFoundInNamespaceBy(ctx context.Context, name string, err err
 	if !ok || has(ctx, a.dagRepository, name) {
 		return err
 	}
-	user, callerErr := a.namespaceCaller(ctx)
-	if callerErr != nil {
-		return err
-	}
-	visible, listErr := a.namespaceRequests.List(ctx, user)
+	visible, listErr := a.callerNamespaces(ctx)
 	if listErr != nil {
 		return err
 	}

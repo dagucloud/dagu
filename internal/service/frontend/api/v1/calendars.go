@@ -449,11 +449,7 @@ func (a *API) calendarDAGs(ctx context.Context, every bool) ([]calendarDAG, erro
 		return dags, nil
 	}
 
-	user, err := a.namespaceCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-	visible, err := a.namespaceRequests.List(ctx, user)
+	visible, err := a.callerNamespaces(ctx)
 	if err != nil {
 		return nil, err
 	}

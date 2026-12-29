@@ -125,11 +125,7 @@ func (a *API) runningTaskNamespaces(ctx context.Context) (map[string]string, err
 	if !a.NamespacesEnabled() {
 		return nil, nil
 	}
-	user, err := a.namespaceCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-	visible, err := a.namespaceRequests.List(ctx, user)
+	visible, err := a.callerNamespaces(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -12,6 +12,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -306,11 +307,13 @@ func (l *sharedLine) holdsSlot(ctx context.Context, namespace, itemID string, ru
 		return false
 	}
 	if !runKnown {
-		m := queueItemIDPattern.FindStringSubmatch(itemID)
-		if m == nil {
+		// The run's ID follows the first "Z_", which ends the time the item
+		// was queued at.
+		_, runID, ok := strings.Cut(itemID, "Z_")
+		if !ok {
 			return false
 		}
-		if _, ok := runs[m[4]]; !ok {
+		if _, ok := runs[runID]; !ok {
 			return false
 		}
 		if run, runKnown = l.store.queuedRun(ctx, queueRecordID(l.name, itemID)); !runKnown {

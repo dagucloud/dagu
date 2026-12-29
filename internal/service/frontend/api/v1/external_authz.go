@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -481,6 +482,23 @@ func (a *API) RecheckExternalStream(ctx context.Context) error {
 	default:
 		return errors.New("access to the event stream ended: the external authorization policy gave no decision; see the server log")
 	}
+}
+
+// askedNamespace returns the caller's access to the namespace that the PDP
+// was asked about for the request of ctx, once the request's namespace is
+// resolved. It returns false for a request that the PDP was asked about on
+// the server, or not at all. A REST operation is asked on the namespace that
+// the request addresses, or on a workflow or run of it, and on the server
+// when the request addresses none (externalResource). An event stream is
+// asked on its namespace, and MCP on the server.
+func (a *API) askedNamespace(ctx context.Context) (namespaceaccess.Access, bool) {
+	if _, ok := a.externalSubject(ctx); !ok {
+		return namespaceaccess.Access{}, false
+	}
+	if grant, ok := ctx.Value(externalGrantKey{}).(externalGrant); ok && grant.question.resource.Type == extauthz.ResourceTypeServer {
+		return namespaceaccess.Access{}, false
+	}
+	return namespaceScopeFrom(ctx)
 }
 
 // externalNamedNamespace returns the name of the namespace called name, as the
