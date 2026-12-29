@@ -4,10 +4,10 @@
 package cmd
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -659,44 +659,36 @@ func remoteRunDequeue(ctx *Context, args []string) error {
 		}
 		return ctx.Remote.dequeueDAGRun(ctx, ref.Name, ref.ID)
 	}
-	item, err := firstQueuedRun(ctx, ctx.Remote, queueName)
+	// A queue of config.yaml lists the runs of every namespace that the
+	// context's API key can see, and each page makes the server read it from
+	// its start. Past a head of another namespace, one more page is read.
+	owns := func(run api.DAGRunSummary) bool {
+		return run.Namespace == nil || strings.EqualFold(*run.Namespace, ctx.Remote.namespace)
+	}
+	page, err := ctx.Remote.listQueueItems(ctx, queueName, 1, "")
 	if err != nil {
 		return err
 	}
-	if item == nil {
-		return fmt.Errorf("no dag-run found in queue %s", queueName)
+	runs := page.Items
+	if !slices.ContainsFunc(runs, owns) && page.NextCursor != nil {
+		if page, err = ctx.Remote.listQueueItems(ctx, queueName, dequeueScanLimit, *page.NextCursor); err != nil {
+			return err
+		}
+		runs = append(runs, page.Items...)
 	}
-	return ctx.Remote.dequeueDAGRun(ctx, item.Name, item.DagRunId)
+	if i := slices.IndexFunc(runs, owns); i >= 0 {
+		return ctx.Remote.dequeueDAGRun(ctx, runs[i].Name, runs[i].DagRunId)
+	}
+	if page.NextCursor != nil {
+		return fmt.Errorf("none of the first %d runs that wait in queue %s is of namespace %s; name the run with --%s",
+			len(runs), queueName, ctx.Remote.namespace, dagRunFlagDequeue.name)
+	}
+	return fmt.Errorf("no dag-run found in queue %s", queueName)
 }
 
-// queueScanPageSize is how many waiting runs each page after the first lists
-// while firstQueuedRun looks past the runs of other namespaces.
-const queueScanPageSize = 100
-
-// firstQueuedRun returns the first run of the client's namespace that waits
-// in the queue called name, or nil when none does. A queue of config.yaml
-// lists the runs of every namespace that the context's API key can see, each
-// with its namespace.
-func firstQueuedRun(ctx context.Context, client *remoteClient, name string) (*api.DAGRunSummary, error) {
-	// The head of a queue is mostly a run of the namespace, so the first
-	// page lists that alone.
-	limit, cursor := 1, ""
-	for {
-		page, err := client.listQueueItems(ctx, name, limit, cursor)
-		if err != nil {
-			return nil, err
-		}
-		for _, item := range page.Items {
-			if item.Namespace == nil || strings.EqualFold(*item.Namespace, client.namespace) {
-				return &item, nil
-			}
-		}
-		if page.NextCursor == nil || *page.NextCursor == "" {
-			return nil, nil
-		}
-		limit, cursor = queueScanPageSize, *page.NextCursor
-	}
-}
+// dequeueScanLimit is how many runs after a head of another namespace a
+// dequeue without --dag-run looks through for a run of its namespace.
+const dequeueScanLimit = 100
 
 func remoteLabelsFromFlag(ctx *Context) (*api.Labels, error) {
 	labelsStr, err := labelsParam(ctx)

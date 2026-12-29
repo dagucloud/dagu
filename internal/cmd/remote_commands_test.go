@@ -1519,49 +1519,54 @@ func TestRemoteNamespaceCommands(t *testing.T) {
 
 // dequeue of a queue without --dag-run dequeues the first run of the
 // namespace that waits in it. A queue of config.yaml lists the runs of every
-// namespace that the context's API key can see, so the first may belong to
-// another namespace.
+// namespace that the context's API key can see, so the head may belong to
+// another namespace; then the command reads one more page and no further.
 func TestRemoteDequeueFirstRunOfNamespace(t *testing.T) {
 	// Each head is a run of another namespace than the command's, with the
 	// name and ID of a run of the command's namespace that waits in another
 	// queue.
 	defaultHead := map[string]string{"name": "forecast", "dagRunId": "daily", "namespace": "default"}
 	intradayHead := map[string]string{"name": "forecast", "dagRunId": "daily", "namespace": "intraday"}
+	moreThanBound := make([]map[string]string, 100)
+	for i := range moreThanBound {
+		moreThanBound[i] = map[string]string{"name": "etl", "dagRunId": fmt.Sprintf("run-%d", i), "namespace": "default"}
+	}
+	inIntraday := []string{
+		"GET /namespaces?",
+		"GET /queues/ingest/items?limit=1&namespace=intraday&project=intraday",
+		"GET /queues/ingest/items?cursor=next&limit=100&namespace=intraday&project=intraday",
+	}
 	for _, tc := range []struct {
 		name    string
 		env     string
-		pages   [2][]map[string]string
+		head    map[string]string
+		second  map[string]any
 		wantErr string
 		want    []string
 	}{
 		{
-			name: "NoRunOfNamespace", env: "intraday",
-			pages:   [2][]map[string]string{{defaultHead}, {}},
+			name: "NoRunOfNamespace", env: "intraday", head: defaultHead,
+			second:  map[string]any{"items": []any{}},
 			wantErr: "no dag-run found in queue ingest",
-			want: []string{
-				"GET /namespaces?",
-				"GET /queues/ingest/items?limit=1&namespace=intraday&project=intraday",
-				"GET /queues/ingest/items?cursor=next&limit=100&namespace=intraday&project=intraday",
-			},
+			want:    inIntraday,
 		},
 		{
-			name: "RunOnSecondPage", env: "intraday",
-			pages: [2][]map[string]string{{defaultHead}, {
+			name: "RunOnSecondPage", env: "intraday", head: defaultHead,
+			second: map[string]any{"items": []map[string]string{
 				{"name": "etl", "dagRunId": "run-1", "namespace": "default"},
 				{"name": "forecast", "dagRunId": "run-2", "namespace": "intraday"},
 			}},
-			want: []string{
-				"GET /namespaces?",
-				"GET /queues/ingest/items?limit=1&namespace=intraday&project=intraday",
-				"GET /queues/ingest/items?cursor=next&limit=100&namespace=intraday&project=intraday",
-				"GET /dag-runs/forecast/run-2/dequeue?namespace=intraday&project=intraday",
-			},
+			want: append(slices.Clone(inIntraday), "GET /dag-runs/forecast/run-2/dequeue?namespace=intraday&project=intraday"),
 		},
 		{
-			name: "DefaultNamespace",
-			pages: [2][]map[string]string{{intradayHead}, {
-				{"name": "forecast", "dagRunId": "run-2", "namespace": "default"},
-			}},
+			name: "BeyondSecondPage", env: "intraday", head: defaultHead,
+			second:  map[string]any{"items": moreThanBound, "nextCursor": "more"},
+			wantErr: "none of the first 101 runs that wait in queue ingest is of namespace intraday; name the run with --dag-run",
+			want:    inIntraday,
+		},
+		{
+			name: "DefaultNamespace", head: intradayHead,
+			second: map[string]any{"items": []map[string]string{{"name": "forecast", "dagRunId": "run-2", "namespace": "default"}}},
 			want: []string{
 				"GET /queues/ingest/items?limit=1",
 				"GET /queues/ingest/items?cursor=next&limit=100",
@@ -1572,11 +1577,11 @@ func TestRemoteDequeueFirstRunOfNamespace(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("DAGU_NAMESPACE", tc.env)
 			fake := newRemoteAPI(map[string]any{
-				// The first page ends at the cursor "next".
+				// The head ends at the cursor "next".
 				"GET /queues/ingest/items": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					page := map[string]any{"items": tc.pages[0], "nextCursor": "next"}
+					page := map[string]any{"items": []map[string]string{tc.head}, "nextCursor": "next"}
 					if r.URL.Query().Get("cursor") == "next" {
-						page = map[string]any{"items": tc.pages[1]}
+						page = tc.second
 					}
 					_ = json.NewEncoder(w).Encode(page)
 				}),
