@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"math"
 	"os"
 	"path"
@@ -1013,10 +1014,11 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 	s.ensureSyncItemFileExtensions(state)
 
 	// Reconcile: detect missing/reappeared files before processing
-	s.reconcile(ctx, state)
+	unreadable := make(map[string]string)
+	s.reconcile(ctx, state, unreadable)
 
 	// Refresh hashes to detect local modifications before checking for conflicts
-	s.refreshLocalHashes(state, time.Now())
+	s.refreshLocalHashes(state, time.Now(), unreadable)
 
 	samePath := s.syncedAtConfiguredPath(state)
 	keepsDeletions := s.keepsLocalDeletions(state)
@@ -1687,8 +1689,8 @@ func markReappeared(itemState *SyncItemState, matchesBase bool) {
 
 // keepUnreadable returns a missing item whose file cannot be read to the
 // status it had before, since the file may be there, and reports whether it
-// changed the item. Its stat cache is dropped, so the file is hashed once it
-// can be read.
+// changed the item. Its stat cache is dropped, so each later status reads
+// the file until it can be hashed.
 func keepUnreadable(itemState *SyncItemState) bool {
 	if itemState.Status != StatusMissing {
 		return false
@@ -2036,12 +2038,18 @@ func (s *serviceImpl) scanWikiPageAssetFiles(state *State) {
 	})
 }
 
-// refreshLocalHashes recalculates hashes for tracked items and updates modified status.
-func (s *serviceImpl) refreshLocalHashes(state *State, now time.Time) bool {
+// refreshLocalHashes recalculates hashes for tracked items and updates
+// modified status. It skips the items in unreadable, and adds there the items
+// that it cannot read, as reconcile does.
+func (s *serviceImpl) refreshLocalHashes(state *State, now time.Time, unreadable map[string]string) bool {
 	changed := false
 	for dagID, dagState := range state.Items {
 		// Skip untracked (no remote to compare), conflict (already detected), and missing (file absent)
 		if dagState.Status == StatusUntracked || dagState.Status == StatusConflict || dagState.Status == StatusMissing {
+			continue
+		}
+
+		if _, failed := unreadable[dagID]; failed {
 			continue
 		}
 
@@ -2056,6 +2064,9 @@ func (s *serviceImpl) refreshLocalHashes(state *State, now time.Time) bool {
 		info, statErr := os.Stat(filePath)
 		if statErr != nil {
 			// File might be deleted, skip for now
+			if !isGone(statErr) {
+				unreadable[dagID] = dagID + fileExtension
+			}
 			continue
 		}
 
@@ -2066,6 +2077,9 @@ func (s *serviceImpl) refreshLocalHashes(state *State, now time.Time) bool {
 
 		currentHash, err := s.hashItemFile(dagID, dagState.Kind, filePath)
 		if err != nil {
+			if !isGone(err) {
+				unreadable[dagID] = dagID + fileExtension
+			}
 			continue
 		}
 
@@ -2125,9 +2139,10 @@ func statMatchesCache(dagState *SyncItemState, info os.FileInfo) bool {
 }
 
 // reconcile detects missing files and reappeared files, updating state
-// accordingly. It returns whether any state changed, and the sorted files of
-// the items that it could not read, which keep the status they had.
-func (s *serviceImpl) reconcile(ctx context.Context, state *State) (changed bool, unreadable []string) {
+// accordingly, and returns whether any state changed. It adds the items that
+// it cannot read to unreadable, which maps their IDs to their files; they
+// keep the status they had.
+func (s *serviceImpl) reconcile(ctx context.Context, state *State, unreadable map[string]string) (changed bool) {
 	var toDelete []string
 	// The items lie under the path pulled last until a pull of a changed
 	// path replaces them.
@@ -2168,7 +2183,7 @@ func (s *serviceImpl) reconcile(ctx context.Context, state *State) (changed bool
 
 		info, statErr := os.Stat(filePath)
 		if statErr != nil && !isGone(statErr) {
-			unreadable = append(unreadable, dagID+fileExtension)
+			unreadable[dagID] = dagID + fileExtension
 			changed = keepUnreadable(dagState) || changed
 			continue
 		}
@@ -2182,7 +2197,7 @@ func (s *serviceImpl) reconcile(ctx context.Context, state *State) (changed bool
 				currentHash, err := s.hashItemFile(dagID, dagState.Kind, filePath)
 				if err != nil {
 					if !isGone(err) {
-						unreadable = append(unreadable, dagID+fileExtension)
+						unreadable[dagID] = dagID + fileExtension
 						changed = keepUnreadable(dagState) || changed
 					}
 					continue
@@ -2227,8 +2242,7 @@ func (s *serviceImpl) reconcile(ctx context.Context, state *State) (changed bool
 		changed = changed || len(state.Items) != before
 	}
 
-	sort.Strings(unreadable)
-	return changed, unreadable
+	return changed
 }
 
 // Publish commits and pushes a single sync item to the remote.
@@ -3366,10 +3380,11 @@ func (s *serviceImpl) GetStatus(ctx context.Context) (*OverallStatus, error) {
 	newItems := len(state.Items) > prevCount
 
 	// Reconcile: detect missing/reappeared files
-	reconciled, unreadable := s.reconcile(ctx, state)
+	unreadable := make(map[string]string)
+	reconciled := s.reconcile(ctx, state, unreadable)
 
 	// Refresh hashes for tracked items to detect local modifications.
-	hashesChanged := s.refreshLocalHashes(state, time.Now())
+	hashesChanged := s.refreshLocalHashes(state, time.Now(), unreadable)
 
 	// Save state if anything changed (best effort - read-only operation)
 	if extensionsChanged || newItems || hashesChanged || reconciled {
@@ -3412,7 +3427,7 @@ func (s *serviceImpl) GetStatus(ctx context.Context) (*OverallStatus, error) {
 	}
 	if len(unreadable) > 0 {
 		addStatusError(status, "these files cannot be read, so they keep their last status: "+
-			nameFirstFiles(unreadable))
+			nameFirstFiles(slices.Sorted(maps.Values(unreadable))))
 	}
 	if files := s.handedOffFiles(state); len(files) > 0 {
 		addStatusError(status, "these files, whose path another sync took over, could not be removed: "+

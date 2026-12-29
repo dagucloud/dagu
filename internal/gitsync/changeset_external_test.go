@@ -649,12 +649,15 @@ func TestStatusNamesMissingFileThatCannotBeOpened(t *testing.T) {
 	require.NoError(t, os.WriteFile(script, []byte("echo run\n"), 0o600))
 	makeUnreadable(t, script)
 
-	status, err := env.svc.GetStatus(env.ctx)
+	// Each poll names the file while it cannot be read.
+	for poll := range 2 {
+		status, err := env.svc.GetStatus(env.ctx)
 
-	require.NoError(t, err)
-	assert.Equal(t, gitsync.StatusSynced, status.Items["scripts/run.sh"].Status)
-	require.NotNil(t, status.LastError)
-	assert.Contains(t, *status.LastError, "scripts/run.sh")
+		require.NoError(t, err)
+		assert.Equal(t, gitsync.StatusSynced, status.Items["scripts/run.sh"].Status, "poll %d", poll)
+		require.NotNil(t, status.LastError, "poll %d", poll)
+		assert.Contains(t, *status.LastError, "scripts/run.sh", "poll %d", poll)
+	}
 }
 
 // An item that left missing while its file could not be read is hashed
