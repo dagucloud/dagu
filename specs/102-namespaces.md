@@ -708,6 +708,17 @@ the pull is already running, they wait for it.
 
 **Another repository or branch.** The DAG files stay as they are until the next pull.
 
+#### Deleted files
+
+A synced file is `missing` when it does not exist, also when a file has taken the place of its folder. A file
+that Dagu fails to look up or read keeps the status it had, and the sync status names it.
+
+**Delete all missing** (`dagu sync delete --all-missing`) deletes from the branch only the files that are still
+gone when it runs. When Dagu finds none of the synced files of a directory, its disk may not be mounted, so the
+deletion is refused with an error that names the directory. A pull then [restores the
+files](115-mcp-sync-tool.md#files-deleted-in-dagu). Deleting files by name still works, but not for a file that
+Dagu cannot look up.
+
 #### One sync for each file
 
 Two git syncs never copy the same file. The git sync of the default namespace gives way to the others:

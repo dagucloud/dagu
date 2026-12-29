@@ -996,7 +996,9 @@ func TestRejectedPushPreservesDestructiveTargets(t *testing.T) {
 		},
 		{
 			name: "delete all missing",
+			// etl.yaml keeps the DAGs directory from looking lost.
 			files: []pullExternalTestFile{
+				{path: "etl.yaml", content: "steps: []\n"},
 				{path: "scripts/run.sh", content: "echo run\n"},
 			},
 			run: func(t *testing.T, env *pullExternalPushTest) {

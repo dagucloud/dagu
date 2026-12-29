@@ -343,7 +343,7 @@ func (s *serviceImpl) readLocalItem(state *State, id string, read itemRead) (*lo
 			item.hash = ComputeContentHash(item.content)
 		}
 	}
-	if errors.Is(err, fs.ErrNotExist) {
+	if isGone(err) {
 		if item.recorded == nil || item.recorded.Status == StatusUntracked {
 			return nil, nil
 		}
@@ -1274,7 +1274,7 @@ func (s *serviceImpl) missingLocally(state *State, repoItem repoSyncItem, keepsD
 		if err != nil {
 			return false
 		}
-		if _, err := os.Lstat(filePath); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(filePath); !isGone(err) {
 			return false
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-git/go-git/v5"
 	gitconfig "github.com/go-git/go-git/v5/config"
@@ -452,6 +453,327 @@ func TestPullRestoresLostDAGsDir(t *testing.T) {
 			assert.Equal(t, "steps: []\n", pullExternalFileContent(t, env.remoteRepo, "b.yaml"))
 		})
 	}
+}
+
+// A file in a folder that cannot be read may still be there: it keeps its
+// status, the status names it, and a delete of every missing item leaves it
+// on the branch. A file deleted beside it is still deleted from the branch.
+func TestDeleteAllMissingKeepsUnreadableFile(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t, pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"})
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "b.yaml")))
+	makeUnreadable(t, filepath.Join(env.dagsDir, "scripts"))
+
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.StatusSynced, status.Items["scripts/run.sh"].Status)
+	assert.Equal(t, gitsync.StatusMissing, status.Items["b"].Status)
+	assert.Equal(t, gitsync.SummaryError, status.Summary)
+	require.NotNil(t, status.LastError)
+	assert.Contains(t, *status.LastError, "scripts/run.sh")
+
+	deleted, err := env.svc.DeleteAllMissing(env.ctx, "Delete missing")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"b"}, deleted)
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "b.yaml")
+	assert.Equal(t, "echo run\n", pullExternalFileContent(t, env.remoteRepo, "scripts/run.sh"))
+}
+
+// A delete of every missing item looks at the disk again: the file of an
+// item recorded as missing that is back, or that cannot be read, stays on
+// the branch, and the item is no longer missing.
+func TestDeleteAllMissingRechecksDisk(t *testing.T) {
+	t.Parallel()
+
+	for name, after := range map[string]func(t *testing.T, script string){
+		"Back": func(*testing.T, string) {},
+		"Unreadable": func(t *testing.T, script string) {
+			makeUnreadable(t, filepath.Dir(script))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newChangeSetTest(t, pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"})
+			script := filepath.Join(env.dagsDir, "scripts", "run.sh")
+			require.NoError(t, os.Remove(script))
+			require.Equal(t, gitsync.StatusMissing, env.statuses(t, "scripts/run.sh")["scripts/run.sh"])
+			require.NoError(t, os.WriteFile(script, []byte("echo run\n"), 0o600))
+			after(t, script)
+
+			deleted, err := env.svc.DeleteAllMissing(env.ctx, "Delete missing")
+
+			require.NoError(t, err)
+			assert.Empty(t, deleted)
+			assert.Equal(t, env.baseHead, env.remoteHead(t).Hash)
+			assert.Equal(t, gitsync.StatusSynced, env.statuses(t, "scripts/run.sh")["scripts/run.sh"])
+		})
+	}
+}
+
+// A DAGs directory that holds none of its synced files may be a disk that
+// is not mounted, so a delete of every missing item is refused, and the
+// error names the directory. A pull then restores the files, and a delete
+// of the items by name still removes them from the branch.
+func TestDeleteAllMissingRefusesLostDAGsDir(t *testing.T) {
+	t.Parallel()
+
+	for name, then := range map[string]func(t *testing.T, env changeSetTest){
+		"Pull": func(t *testing.T, env changeSetTest) {
+			_, err := env.svc.Pull(env.ctx)
+			require.NoError(t, err)
+			assert.Equal(t, map[string]gitsync.SyncStatus{"a": gitsync.StatusSynced, "b": gitsync.StatusSynced}, env.statuses(t, "a", "b"))
+			assert.FileExists(t, filepath.Join(env.dagsDir, "a.yaml"))
+		},
+		"DeleteByName": func(t *testing.T, env changeSetTest) {
+			deleted, err := env.svc.DeleteBatch(env.ctx, []string{"a", "b"}, "Delete a and b", false)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"a", "b"}, deleted)
+			assertPullExternalHeadFileMissing(t, env.remoteRepo, "a.yaml")
+			assertPullExternalHeadFileMissing(t, env.remoteRepo, "b.yaml")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newChangeSetTest(t)
+			require.NoError(t, os.RemoveAll(env.dagsDir))
+			require.NoError(t, os.Mkdir(env.dagsDir, 0o750))
+			require.Equal(t, map[string]gitsync.SyncStatus{"a": gitsync.StatusMissing, "b": gitsync.StatusMissing}, env.statuses(t, "a", "b"))
+
+			_, err := env.svc.DeleteAllMissing(env.ctx, "Delete missing")
+
+			_, ok := errors.AsType[*gitsync.ValidationError](err)
+			require.True(t, ok, "error = %v", err)
+			assert.ErrorContains(t, err, env.dagsDir)
+			assert.ErrorContains(t, err, "not be mounted")
+			assert.Equal(t, env.baseHead, env.remoteHead(t).Hash)
+			then(t, env)
+		})
+	}
+}
+
+// dagu_sync reads a file that cannot be read as an error rather than as
+// deleted, so a deletion of it does not publish.
+func TestPublishChangesRefusesUnreadableFile(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t, pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"})
+	makeUnreadable(t, filepath.Join(env.dagsDir, "scripts"))
+
+	_, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{{Path: "scripts/run.sh"}})
+	require.Error(t, err)
+	_, err = env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{
+		Items:   []gitsync.ItemRevision{{ID: "scripts/run.sh", Revision: gitsync.RevisionDeleted}},
+		Message: "Delete run.sh",
+	})
+	require.Error(t, err)
+	assert.Equal(t, env.baseHead, env.remoteHead(t).Hash)
+}
+
+// A forced delete looks up the file first: one in a folder that cannot be
+// read is refused before anything is pushed, while one that can be found
+// but not opened is still deleted.
+func TestForcedDeleteLooksUpFile(t *testing.T) {
+	t.Parallel()
+
+	for name, deleteScript := range map[string]func(env changeSetTest) error{
+		"Delete": func(env changeSetTest) error {
+			return env.svc.Delete(env.ctx, "scripts/run.sh", "", true)
+		},
+		"DeleteBatch": func(env changeSetTest) error {
+			_, err := env.svc.DeleteBatch(env.ctx, []string{"scripts/run.sh"}, "", true)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newChangeSetTest(t, pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"})
+			script := filepath.Join(env.dagsDir, "scripts", "run.sh")
+			require.NoError(t, os.WriteFile(script, []byte("echo edited\n"), 0o600))
+			require.Equal(t, gitsync.StatusModified, env.statuses(t, "scripts/run.sh")["scripts/run.sh"])
+			makeUnreadable(t, filepath.Dir(script))
+
+			_, ok := errors.AsType[*gitsync.ValidationError](deleteScript(env))
+			require.True(t, ok)
+			assert.Equal(t, env.baseHead, env.remoteHead(t).Hash)
+
+			require.NoError(t, os.Chmod(filepath.Dir(script), 0o750))
+			makeUnreadable(t, script)
+			require.NoError(t, deleteScript(env))
+			assertPullExternalHeadFileMissing(t, env.remoteRepo, "scripts/run.sh")
+			assert.NoFileExists(t, script)
+		})
+	}
+}
+
+// A directory whose only synced file left cannot be read is no proof that
+// its disk is there, so a delete of every missing item is refused. A pull
+// then restores the files that are gone and writes over nothing.
+func TestDeleteAllMissingRefusesDirWithOnlyUnreadableFile(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t, pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"})
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "a.yaml")))
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "b.yaml")))
+	scripts := filepath.Join(env.dagsDir, "scripts")
+	require.NoError(t, os.WriteFile(filepath.Join(scripts, "run.sh"), []byte("echo edited\n"), 0o600))
+	makeUnreadable(t, scripts)
+	require.Equal(t, map[string]gitsync.SyncStatus{"a": gitsync.StatusMissing, "b": gitsync.StatusMissing}, env.statuses(t, "a", "b"))
+
+	_, err := env.svc.DeleteAllMissing(env.ctx, "Delete missing")
+
+	_, ok := errors.AsType[*gitsync.ValidationError](err)
+	require.True(t, ok, "error = %v", err)
+	assert.Equal(t, env.baseHead, env.remoteHead(t).Hash)
+	_, err = env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(env.dagsDir, "a.yaml"))
+	assert.FileExists(t, filepath.Join(env.dagsDir, "b.yaml"))
+	require.NoError(t, os.Chmod(scripts, 0o750))
+	assert.Equal(t, "echo edited\n", readPullExternalTestFile(t, filepath.Join(scripts, "run.sh")))
+}
+
+// The file of a missing item that is back but cannot be opened may hold
+// anything: the item is no longer missing, and the status names the file.
+func TestStatusNamesMissingFileThatCannotBeOpened(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t, pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"})
+	script := filepath.Join(env.dagsDir, "scripts", "run.sh")
+	require.NoError(t, os.Remove(script))
+	require.Equal(t, gitsync.StatusMissing, env.statuses(t, "scripts/run.sh")["scripts/run.sh"])
+	require.NoError(t, os.WriteFile(script, []byte("echo run\n"), 0o600))
+	makeUnreadable(t, script)
+
+	// Each poll names the file while it cannot be read.
+	for poll := range 2 {
+		status, err := env.svc.GetStatus(env.ctx)
+
+		require.NoError(t, err)
+		assert.Equal(t, gitsync.StatusSynced, status.Items["scripts/run.sh"].Status, "poll %d", poll)
+		require.NotNil(t, status.LastError, "poll %d", poll)
+		assert.Contains(t, *status.LastError, "scripts/run.sh", "poll %d", poll)
+	}
+}
+
+// An item that left missing while its file could not be read is hashed
+// once the file can be read again, rather than trusting a size and time
+// recorded before the file was deleted and written again.
+func TestUnreadableMissingItemIsHashedLater(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t, pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"})
+	script := filepath.Join(env.dagsDir, "scripts", "run.sh")
+	old := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(script, old, old))
+	require.Equal(t, gitsync.StatusSynced, env.statuses(t, "scripts/run.sh")["scripts/run.sh"])
+	require.NoError(t, os.Remove(script))
+	require.Equal(t, gitsync.StatusMissing, env.statuses(t, "scripts/run.sh")["scripts/run.sh"])
+	// The same size and modification time as the synced file.
+	require.NoError(t, os.WriteFile(script, []byte("echo new\n"), 0o600))
+	require.NoError(t, os.Chtimes(script, old, old))
+	makeUnreadable(t, filepath.Dir(script))
+	require.Equal(t, gitsync.StatusSynced, env.statuses(t, "scripts/run.sh")["scripts/run.sh"])
+
+	require.NoError(t, os.Chmod(filepath.Dir(script), 0o750))
+
+	assert.Equal(t, gitsync.StatusModified, env.statuses(t, "scripts/run.sh")["scripts/run.sh"])
+}
+
+// A file whose folder was replaced by a file does not exist: its item is
+// missing, a read of it gives the revision deleted, and a delete removes it
+// from the branch.
+func TestFileUnderReplacedFolderIsGone(t *testing.T) {
+	t.Parallel()
+
+	for name, deleteScript := range map[string]func(env changeSetTest) error{
+		"Delete": func(env changeSetTest) error {
+			return env.svc.Delete(env.ctx, "scripts/run.sh", "", false)
+		},
+		"DeleteAllMissing": func(env changeSetTest) error {
+			_, err := env.svc.DeleteAllMissing(env.ctx, "")
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newChangeSetTest(t, pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"})
+			scripts := filepath.Join(env.dagsDir, "scripts")
+			require.NoError(t, os.RemoveAll(scripts))
+			require.NoError(t, os.WriteFile(scripts, []byte("not a folder\n"), 0o600))
+
+			assert.Equal(t, gitsync.StatusMissing, env.statuses(t, "scripts/run.sh")["scripts/run.sh"])
+			assert.Equal(t, gitsync.RevisionDeleted, env.revisions(t, "scripts/run.sh")[0].Revision)
+			require.NoError(t, deleteScript(env))
+			assertPullExternalHeadFileMissing(t, env.remoteRepo, "scripts/run.sh")
+			assert.FileExists(t, scripts)
+		})
+	}
+}
+
+// A pull counts a file under a replaced folder as deleted here, as its
+// preview does, so an edit of it on the branch is a conflict.
+func TestPullKeepsFileUnderReplacedFolderDeleted(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t, pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"})
+	scripts := filepath.Join(env.dagsDir, "scripts")
+	require.NoError(t, os.RemoveAll(scripts))
+	require.NoError(t, os.WriteFile(scripts, []byte("not a folder\n"), 0o600))
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "scripts/run.sh", "echo edited\n", "Edit run.sh")
+	env.push(t)
+
+	preview, err := env.svc.PreviewPull(env.ctx)
+	require.NoError(t, err)
+	require.Equal(t, []gitsync.IncomingItem{{ID: "scripts/run.sh", Conflict: true}}, preview.Items)
+
+	result, err := env.svc.Pull(env.ctx)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"scripts/run.sh"}, result.Conflicts)
+	assert.Equal(t, "not a folder\n", readPullExternalTestFile(t, scripts))
+}
+
+// A pull that restores a file forgets a missing item of the same content,
+// as moved, only once the file is written, so a failed restore keeps both.
+func TestFailedRestoreKeepsMissingItems(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t,
+		pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"},
+		pullExternalTestFile{path: "scripts/jobs/run.sh", content: "echo run\n"},
+	)
+	cfg, err := env.svc.GetConfig(env.ctx)
+	require.NoError(t, err)
+	cfg.PushEnabled = false
+	require.NoError(t, env.svc.UpdateConfig(env.ctx, cfg))
+	scripts := filepath.Join(env.dagsDir, "scripts")
+	require.NoError(t, os.RemoveAll(scripts))
+	require.NoError(t, os.WriteFile(scripts, []byte("not a folder\n"), 0o600))
+
+	_, err = env.svc.Pull(env.ctx)
+
+	require.Error(t, err)
+	assert.Equal(t, map[string]gitsync.SyncStatus{
+		"scripts/run.sh":      gitsync.StatusMissing,
+		"scripts/jobs/run.sh": gitsync.StatusMissing,
+	}, env.statuses(t, "scripts/run.sh", "scripts/jobs/run.sh"))
+}
+
+// makeUnreadable takes all permissions from path until the test ends. It
+// skips the test on Windows and as root, which reads any file.
+func makeUnreadable(t *testing.T, path string) {
+	t.Helper()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a file that the process cannot read")
+	}
+	require.NoError(t, os.Chmod(path, 0))
+	t.Cleanup(func() { _ = os.Chmod(path, 0o750) })
 }
 
 // A conflict publishes only with resolves set to its remote commit.
