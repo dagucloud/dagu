@@ -14,11 +14,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/imagefit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/desktop"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/imagefit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/desktop"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 const (

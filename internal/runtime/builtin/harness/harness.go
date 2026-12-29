@@ -21,24 +21,24 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/opencodehost"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	dockerexec "github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
-	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/opencodehost"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	dockerexec "github.com/dagucloud/dagu/v3/internal/runtime/builtin/docker"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agenttools"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/modelusage"
+	"github.com/dagucloud/dagu/v3/internal/runtime/sandboxstep"
+	"github.com/dagucloud/dagu/v3/internal/runtime/stepprocess"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/guest"
 	"github.com/goccy/go-yaml"
 	dockerclient "github.com/moby/moby/client"
 )
@@ -570,7 +570,7 @@ func (e *harnessExecutor) isStopRequested() bool {
 func (e *harnessExecutor) runOnce(ctx context.Context, cfg providerConfig) (*os.File, error) {
 	if e.sandbox != nil {
 		if cfg.mode.Managed {
-			_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using legacy OpenCode CLI because the step runs in a sandbox")
+			_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using the OpenCode CLI instead of a managed session because the step runs in a sandbox")
 		}
 		return e.runSubprocessOnce(ctx, cfg)
 	}
@@ -587,7 +587,7 @@ func (e *harnessExecutor) runOnce(ctx context.Context, cfg providerConfig) (*os.
 			e.exitCode = 1
 			return nil, errors.New("harness: managed OpenCode cannot use the identity of a step")
 		}
-		_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using legacy OpenCode CLI because the step has an identity")
+		_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using the OpenCode CLI instead of a managed session because the step has an identity")
 	} else if managed {
 		host, available, err := opencodehost.ConfigFromContext(ctx)
 		if err != nil && cfg.mode.Required {
@@ -609,25 +609,25 @@ func (e *harnessExecutor) runOnce(ctx context.Context, cfg providerConfig) (*os.
 			if sessionStarted {
 				return nil, managedErr
 			}
-			_, _ = fmt.Fprintf(e.stderrWriter(), "harness: managed OpenCode startup failed; using legacy CLI: %v\n", managedErr)
+			_, _ = fmt.Fprintf(e.stderrWriter(), "harness: managed OpenCode startup failed; using the CLI: %v\n", managedErr)
 			fallbackReported = true
 		} else if err != nil {
-			_, _ = fmt.Fprintf(e.stderrWriter(), "harness: managed OpenCode is unavailable; using legacy CLI: %v\n", err)
+			_, _ = fmt.Fprintf(e.stderrWriter(), "harness: managed OpenCode is unavailable; using the CLI: %v\n", err)
 			fallbackReported = true
 		}
 		if cfg.mode.Required {
 			return nil, errors.New("harness: managed OpenCode requires a Dagu server or worker execution host")
 		}
 		if !fallbackReported {
-			_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using legacy OpenCode CLI because no managed execution host is available")
+			_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using the OpenCode CLI instead of a managed session because no managed execution host is available")
 		}
 	} else if cfg.mode.Managed {
 		if cfg.mode.Required {
 			return nil, errors.New("harness: managed OpenCode is not supported inside containers")
 		}
-		_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using legacy OpenCode CLI because the step runs in a container")
+		_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using the OpenCode CLI instead of a managed session because the step runs in a container")
 	} else if cfg.mode.Reason != "" {
-		_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using legacy OpenCode CLI: "+cfg.mode.Reason)
+		_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using the OpenCode CLI instead of a managed session: "+cfg.mode.Reason)
 	}
 
 	// Dagu reads no usage of a CLI in a container, which runs on its own
@@ -650,6 +650,26 @@ func (e *harnessExecutor) runOnce(ctx context.Context, cfg providerConfig) (*os.
 func rootContainerConfigured(ctx context.Context) bool {
 	env, ok := runtime.LookupEnv(ctx)
 	return ok && env.DAG != nil && env.DAG.Container != nil
+}
+
+// containerOutputFilePath returns the path of the output file of a step in its
+// container, or an empty path for a step that runs its CLI on the host or in
+// a sandbox.
+func containerOutputFilePath(ctx context.Context, step ir.Step) string {
+	if step.Container == nil && !rootContainerConfigured(ctx) {
+		return ""
+	}
+	return dockerexec.NewOutputFilePath()
+}
+
+// containerOutputFile returns the output file of the step attempt of ctx for
+// the CLI in its container, or nil for the correction of a typed reply, which
+// must keep what the task wrote.
+func (e *harnessExecutor) containerOutputFile(ctx context.Context) *dockerexec.OutputFile {
+	if e.correction != "" {
+		return nil
+	}
+	return dockerexec.StepOutputFile(ctx)
 }
 
 // runSubprocessOnce runs the agent CLI as a subprocess of the host or, for a
@@ -719,7 +739,7 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 	if e.sandbox != nil {
 		access := at.access()
 		for _, path := range e.promptFiles() {
-			access.Shares = append(access.Shares, owner.Share{Path: path, ReadOnly: true})
+			access.Shares = append(access.Shares, client.Share{Path: path, ReadOnly: true})
 		}
 		env := at.environ(e.sandbox.Env())
 		if at.conn == nil {
@@ -886,7 +906,7 @@ type sandboxCLI struct {
 	// conversation of its turn and the skills of the step. It holds the
 	// folders of the attempt from before the command is made, so not the
 	// private one of the conversation.
-	access owner.Access
+	access client.Access
 	// links are the symbolic links that the command sees in the sandbox.
 	links  []guest.Link
 	stderr io.Writer
@@ -905,7 +925,7 @@ func (e *harnessExecutor) sandboxCommand(ctx context.Context, files *attemptFile
 	access := cli.access
 	access.Shares = append(access.Shares, conversation...)
 	if e.skillDir != "" {
-		access.Shares = append(access.Shares, owner.Share{Path: sandboxSkillsDir, Source: e.skillDir})
+		access.Shares = append(access.Shares, client.Share{Path: sandboxSkillsDir, Source: e.skillDir})
 	}
 	cmd, err := e.sandbox.CommandIn(ctx, cli.dir, access, cli.args)
 	if err != nil {
@@ -1185,7 +1205,7 @@ func (e *harnessExecutor) runContainerOnce(ctx context.Context, cfg providerConf
 	// cancel branch waits for it to unwind rather than stopping the container here.
 	runDone := make(chan containerRunResult, 1)
 	go func() {
-		ec, re := cli.Run(runCtx, runCmd, stdin, stdout, tw)
+		ec, re := cli.Run(runCtx, runCmd, stdin, stdout, tw, e.containerOutputFile(ctx))
 		runDone <- containerRunResult{exitCode: ec, err: re}
 	}()
 
@@ -1287,6 +1307,7 @@ func (e *harnessExecutor) runSharedContainerOnce(ctx context.Context, cfg provid
 		Identity:          env.Identity,
 		Direct:            true,
 		TerminateOnCancel: true,
+		OutputFile:        e.containerOutputFile(ctx),
 	})
 	e.exitCode = exitCode
 	if runErr != nil {
@@ -2137,11 +2158,13 @@ func exitCodeFromError(err error) int {
 
 func init() {
 	caps := registry.ExecutorCapabilities{
-		Command:   true,
-		Script:    true,
-		Container: true,
-		Identity:  true,
-		Sandbox:   true,
+		Command:          true,
+		Script:           true,
+		Container:        true,
+		Identity:         true,
+		Sandbox:          true,
+		WritesOutputFile: true,
+		OutputFilePath:   containerOutputFilePath,
 	}
 	executor.RegisterExecutor("harness", newHarness, validateHarnessStep, caps)
 }

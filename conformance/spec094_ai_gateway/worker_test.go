@@ -14,7 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 // peerToken is the peer token of the coordinator and the worker, which have
@@ -48,7 +48,6 @@ func TestWorkerChat(t *testing.T) {
 // startDistributed, in the directory %s, with the CLI %s on the model
 // connection %s and the model %s.
 const cliWorkerDAG = `working_dir: %q
-labels: [workspace=ops]
 worker_selector:
   spec094: "true"
 steps:

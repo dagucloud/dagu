@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // ConsumerIdentity is the consumer of RFC 043's key identity, by which a DAG

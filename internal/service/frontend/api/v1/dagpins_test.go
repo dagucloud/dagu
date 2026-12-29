@@ -11,16 +11,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/dagpin"
-	"github.com/dagucloud/dagu/v2/internal/incident"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
-	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/dagpin"
+	"github.com/dagucloud/dagu/v3/internal/incident"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	localapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,9 +30,17 @@ import (
 // newDAGPinAPI returns an API whose pins are those of the helper's backend.
 func newDAGPinAPI(t *testing.T, helper test.Helper, opts ...localapi.APIOption) (*localapi.API, dagpin.Store) {
 	t.Helper()
-	pins, err := store.NewDAGPinStore(helper.Backend.Collection(persis.CollectionDAGPins))
+	pins, err := defaultNamespaceSettings(t, helper).DAGPinStore()
 	require.NoError(t, err)
 	return newDAGPinAPIWithStore(helper, pins, opts...), pins
+}
+
+// defaultNamespaceSettings opens the settings stores of the default namespace.
+func defaultNamespaceSettings(t *testing.T, helper test.Helper) *persisfile.NamespaceSettings {
+	t.Helper()
+	settings, err := persisfile.NewNamespaceSettings(helper.Config, persisfile.NewServerStores(helper.Config), namespace.DefaultName)
+	require.NoError(t, err)
+	return settings
 }
 
 func newDAGPinAPIWithStore(helper test.Helper, pins dagpin.Store, opts ...localapi.APIOption) *localapi.API {
@@ -115,15 +125,6 @@ func TestListDAGsPinnedFirst(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, listedFileNames(first.Dags), listedFileNames(sse.Dags))
 	assert.Equal(t, listedPinned(first.Dags), listedPinned(sse.Dags))
-
-	// MCP lists through the alternate-directory path, whose order ignores
-	// pins while still reporting them.
-	mcpAny, err := apiImpl.GetDAGsListDataIncludingAltDirs(ctx, "perPage=3")
-	require.NoError(t, err)
-	mcp, ok := mcpAny.(api.ListDAGs200JSONResponse)
-	require.True(t, ok)
-	assert.Equal(t, []string{"alpha", "beta", "gamma"}, listedFileNames(mcp.Dags))
-	assert.Equal(t, []bool{false, false, true}, listedPinned(mcp.Dags))
 
 	details, err := apiImpl.GetDAGDetails(ctx, api.GetDAGDetailsRequestObject{FileName: "gamma"})
 	require.NoError(t, err)
@@ -275,10 +276,8 @@ func TestPinDAGAllowedInGitSyncReadOnlyMode(t *testing.T) {
 	assert.True(t, details.Pinned)
 }
 
-// The status and lastRun sorts keep pinned DAGs first only where the list asks
-// for it. The alternate-directory list (MCP) reports pins but ignores them for
-// the order, as it does for the other sorts.
-func TestListDAGsRunSortPinnedFirstOnlyWhereRequested(t *testing.T) {
+// The status and lastRun sorts keep pinned DAGs first.
+func TestListDAGsRunSortPinnedFirst(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	helper := test.Setup(t, test.WithStatusPersistence())
@@ -296,13 +295,6 @@ func TestListDAGsRunSortPinnedFirstOnlyWhereRequested(t *testing.T) {
 			require.True(t, ok)
 			assert.Equal(t, []string{"gamma", "alpha", "beta"}, listedFileNames(sse.Dags))
 			assert.Empty(t, sse.Errors)
-
-			mcpAny, err := apiImpl.GetDAGsListDataIncludingAltDirs(ctx, "perPage=3&sort="+sortField)
-			require.NoError(t, err)
-			mcp, ok := mcpAny.(api.ListDAGs200JSONResponse)
-			require.True(t, ok)
-			assert.Equal(t, []string{"alpha", "beta", "gamma"}, listedFileNames(mcp.Dags))
-			assert.Equal(t, []bool{false, false, true}, listedPinned(mcp.Dags))
 		})
 	}
 }
@@ -325,9 +317,7 @@ func TestRenameDAGKeepsNotificationsAndIncidentPolicy(t *testing.T) {
 		}},
 	}).ExpectStatus(http.StatusOK).Send(t)
 	// Changing a policy over the API takes a license.
-	providers, err := store.NewIncidentProviderStore(server.Backend.Collection(persis.CollectionIncidentProviders), nil)
-	require.NoError(t, err)
-	incidents, err := store.NewIncidentStore(server.Backend.Collection(persis.CollectionIncidents), providers)
+	incidents, err := defaultNamespaceSettings(t, server.Helper).IncidentStore()
 	require.NoError(t, err)
 	require.NoError(t, incidents.SavePolicySet(ctx, &incident.PolicySet{
 		ID: "alpha-policies", Scope: incident.PolicyScopeDAG, DAGName: "alpha", Enabled: true,
@@ -356,8 +346,9 @@ func TestDAGPeriodsFollowRenameAndDelete(t *testing.T) {
 	ctx := context.Background()
 	helper := test.Setup(t, test.WithStatusPersistence())
 	writePinTestDAGs(t, helper, "alpha")
+	// The default namespace's DAG store moves the records in its own state.
 	periods := store.NewPeriodStore(
-		helper.Backend.Collection(persis.CollectionSchedulerState),
+		persisfile.NewNamespaceBackend(helper.NamespacePaths).Collection(persis.CollectionSchedulerState),
 		helper.Backend.Collection(persis.CollectionSchedulerProcess),
 		nil,
 	)
@@ -383,5 +374,5 @@ func TestDAGPeriodsFollowRenameAndDelete(t *testing.T) {
 	_, err = apiImpl.DeleteDAG(ctx, api.DeleteDAGRequestObject{FileName: "omega"})
 	require.NoError(t, err)
 	assert.Empty(t, ended("omega"))
-	assert.NoDirExists(t, filepath.Join(helper.Config.Paths.DataDir, "scheduler", "dags"), "no period file is left")
+	assert.NoDirExists(t, filepath.Join(persisfile.NamespaceSchedulerStateDir(helper.NamespacePaths), "dags"), "no period file is left")
 }

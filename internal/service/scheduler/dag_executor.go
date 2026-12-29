@@ -10,21 +10,21 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
-	"github.com/dagucloud/dagu/v2/internal/opencodehost"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	runtimeenvtransport "github.com/dagucloud/dagu/v2/internal/runtimeenv/transport"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/opencodehost"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	runtimeenvtransport "github.com/dagucloud/dagu/v3/internal/runtimeenv/transport"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // DAGExecutor handles both local and distributed DAG execution.
@@ -60,21 +60,19 @@ import (
 // - HandleJob(): Entry point for new scheduled jobs (handles persistence)
 // - ExecuteDAG(): Executes/dispatches already-persisted jobs (no persistence)
 type DAGExecutor struct {
-	coordinatorCli         dispatch.Dispatcher
-	subCmdBuilder          *launcher.SubCmdBuilder
-	defaultExecMode        config.ExecutionMode
-	baseConfigPath         string
-	baseConfigFallback     []string // The base config while baseConfigPath does not exist
-	workspaceBaseConfigDir string
-	profileResolver        DAGProfileResolver
-	openCodeHost           *opencodehost.Host
+	coordinatorCli  dispatch.Dispatcher
+	subCmdBuilder   *launcher.SubCmdBuilder
+	defaultExecMode config.ExecutionMode
+	baseConfigPath  string
+	profileResolver DAGProfileResolver
+	openCodeHost    *opencodehost.Host
 	// nodes reads the node a queued run is bound to, so a run bound to a
 	// worker node goes to that worker. Nil binds no run to a worker.
 	nodes runtime.NodeSelector
 }
 
 type DAGProfileResolver interface {
-	ResolveProfile(ctx context.Context, dagName string, workspaceName string) (string, error)
+	ResolveProfile(ctx context.Context, dagName string) (string, error)
 }
 
 type DAGExecutorOption func(*DAGExecutor)
@@ -82,21 +80,6 @@ type DAGExecutorOption func(*DAGExecutor)
 func WithDAGExecutorProfileResolver(resolver DAGProfileResolver) DAGExecutorOption {
 	return func(e *DAGExecutor) {
 		e.profileResolver = resolver
-	}
-}
-
-// WithDAGExecutorWorkspaceBaseConfigDir sets the directory used to resolve workspace base configs.
-func WithDAGExecutorWorkspaceBaseConfigDir(dir string) DAGExecutorOption {
-	return func(e *DAGExecutor) {
-		e.workspaceBaseConfigDir = dir
-	}
-}
-
-// withDAGExecutorBaseConfigFallback sets the base config files that apply
-// while the base config file does not exist.
-func withDAGExecutorBaseConfigFallback(files []string) DAGExecutorOption {
-	return func(e *DAGExecutor) {
-		e.baseConfigFallback = files
 	}
 }
 
@@ -275,11 +258,7 @@ func (e *DAGExecutor) executeDAG(
 		if dag.Type == ir.TypeBuild {
 			return dispatch.ErrBuildRequiresLocal
 		}
-		dag, err = spec.RefreshBaseSMTP(dag,
-			spec.WithBaseConfig(e.baseConfigPath),
-			spec.WithBaseConfigFallback(e.baseConfigFallback...),
-			spec.WithWorkspaceBaseConfigDir(e.workspaceBaseConfigDir),
-		)
+		dag, err = spec.RefreshBaseSMTP(dag, spec.WithBaseConfig(e.baseConfigPath))
 		if err != nil {
 			return err
 		}
@@ -287,7 +266,7 @@ func (e *DAGExecutor) executeDAG(
 		taskOpts := []executor.TaskOption{
 			executor.WithWorkerSelector(dag.WorkerSelector),
 			executor.WithPreviousStatus(previousStatus),
-			executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, e.baseConfigPath), dag.BaseConfigWorkspace),
+			executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, e.baseConfigPath)),
 			executor.WithSkills(ir.SkillEntries(dag)),
 		}
 		if definitionID != "" {
@@ -410,11 +389,7 @@ func (e *DAGExecutor) defaultProfileName(ctx context.Context, definitionID strin
 	if definitionID == "" {
 		return "", fmt.Errorf("DAG definition ID is required to resolve default profile")
 	}
-	workspaceName, err := dagWorkspaceName(dag)
-	if err != nil {
-		return "", err
-	}
-	return e.profileResolver.ResolveProfile(ctx, definitionID, workspaceName)
+	return e.profileResolver.ResolveProfile(ctx, definitionID)
 }
 
 func profileNameFromStatus(status *ir.DAGRunStatus) string {
@@ -557,8 +532,7 @@ func (e *DAGExecutor) prepareDAGForSubprocess(ctx context.Context, dag *ir.DAG, 
 	}
 
 	result, err := runtimeenvtransport.Resolve(ctx, dag, params, runtimeenvtransport.Options{
-		BaseConfig:             e.baseConfigPath,
-		WorkspaceBaseConfigDir: e.workspaceBaseConfigDir,
+		BaseConfig: e.baseConfigPath,
 	})
 	if err != nil {
 		return nil, err

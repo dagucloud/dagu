@@ -14,19 +14,20 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
-	"github.com/dagucloud/dagu/v2/internal/cmn/signal"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/spec/types"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/signal"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/spec/types"
 	"github.com/goccy/go-yaml"
 )
 
@@ -728,6 +729,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 		result.RepeatPolicyOff = policy.Repeat.IsOff()
 		result.RepeatPolicyIgnored = result.RepeatPolicy.RepeatMode == "" && !reflect.ValueOf(*policy).IsZero()
 	}
+	result.NegativePolicyValues = negativePolicyValues(s, result)
 
 	if len(errs) > 0 {
 		return nil, appendAgentRunNeeds(ctx, errs, agentRun)
@@ -1072,7 +1074,51 @@ func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 	return result, nil
 }
 
+// negativePolicyValues describes each negative number in the retry and repeat
+// policies of s, which builds result. The build reads such a number as 0. A
+// repeat policy that never repeats the step is left out.
+func negativePolicyValues(s *step, result *ir.Step) []string {
+	var found []string
+	add := func(field string, value any, effect string) {
+		if isNegative(value) {
+			found = append(found, fmt.Sprintf("%s: %v is negative and counts as 0%s", field, value, effect))
+		}
+	}
+	if policy := s.RetryPolicy; policy != nil {
+		add("retry_policy.limit", policy.Limit, ", which means no retries")
+		add("retry_policy.interval_sec", policy.IntervalSec, "")
+		add("retry_policy.max_interval_sec", policy.MaxIntervalSec, "")
+	}
+	if policy := s.RepeatPolicy; policy != nil && result.RepeatPolicy.RepeatMode != "" {
+		add("repeat_policy.limit", policy.Limit.Int(), ", which means no limit")
+		add("repeat_policy.interval_sec", policy.IntervalSec.Int(), "")
+		add("repeat_policy.max_interval_sec", policy.MaxIntervalSec.Int(), "")
+	}
+	return found
+}
+
+// isNegative reports whether value is a negative integer or a string that is
+// written as one, even past the range of int. A reference such as ${N} is not.
+func isNegative(value any) bool {
+	switch v := value.(type) {
+	case int:
+		return v < 0
+	case int64:
+		return v < 0
+	case string:
+		// Atoi returns the nearest int for a number out of range, and 0 for
+		// text that is not a number.
+		n, _ := strconv.Atoi(v)
+		return n < 0
+	default:
+		return false
+	}
+}
+
 func parseStepRetryLimit(val any) (int, string, error) {
+	if isNegative(val) {
+		return 0, "", nil
+	}
 	switch v := val.(type) {
 	case int:
 		return v, "", nil
@@ -1093,6 +1139,9 @@ func parseStepRetryLimit(val any) (int, string, error) {
 }
 
 func parseStepRetryInterval(val any) (time.Duration, string, error) {
+	if isNegative(val) {
+		return 0, "", nil
+	}
 	var seconds int64
 	switch v := val.(type) {
 	case int:
@@ -1206,7 +1255,7 @@ func buildStepRepeatPolicy(_ stepBuildContext, s *step) (ir.RepeatPolicy, error)
 	result.IntervalStr = rp.IntervalSec.Str()
 
 	// Read limit from typed field
-	result.Limit = rp.Limit.Int()
+	result.Limit = max(rp.Limit.Int(), 0)
 	result.LimitStr = rp.Limit.Str()
 
 	if rp.Condition != "" {
@@ -1306,6 +1355,7 @@ var declaredOutputFields = map[string]struct{}{
 	"type":    {},
 	"path":    {},
 	"display": {},
+	"schema":  {},
 }
 
 func parseDeclaredOutputs(raw any) ([]ir.StepOutputDeclaration, error) {
@@ -1396,14 +1446,43 @@ func parseDeclaredOutputs(raw any) ([]ir.StepOutputDeclaration, error) {
 			display = str
 		}
 
+		var schema map[string]any
+		if rawSchema, ok := obj["schema"]; ok {
+			if outputPath != "" {
+				return nil, fmt.Errorf("outputs[%d]: schema and path cannot be used together", idx)
+			}
+			schema, err = parseDeclaredOutputSchema(rawSchema, outputType)
+			if err != nil {
+				return nil, fmt.Errorf("outputs[%d]: %w", idx, err)
+			}
+		}
+
 		result = append(result, ir.StepOutputDeclaration{
 			Name:    name,
 			Type:    outputType,
 			Path:    outputPath,
 			Display: display,
+			Schema:  schema,
 		})
 	}
 	return result, nil
+}
+
+// parseDeclaredOutputSchema checks the inline schema of a value output. The
+// schema of a string output must allow a string, or no value could match it.
+func parseDeclaredOutputSchema(raw any, outputType string) (map[string]any, error) {
+	schemaMap, ok := raw.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("schema must be an inline JSON Schema object")
+	}
+	resolved, err := resolveSchemaDeclaration(schemaMap, "", "")
+	if err != nil {
+		return nil, fmt.Errorf("invalid schema: %w", err)
+	}
+	if outputType == ir.StepDeclaredOutputTypeString && !schemaAllowsString(resolved.Schema()) {
+		return nil, fmt.Errorf("schema of a string output must allow a string")
+	}
+	return cloneMap(schemaMap), nil
 }
 
 func buildStepDeclaredInputs(_ stepBuildContext, s *step) ([]ir.StepInputDeclaration, error) {
@@ -2380,7 +2459,9 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 			result.ExecutorConfig.Type = "container"
 		} else if transport && ctx.dag.SSH != nil {
 			result.ExecutorConfig.Type = "ssh"
-		} else if ctx.dag.Redis != nil {
+		} else if ctx.dag.Redis != nil && namesRedisOperation(stepConfig) {
+			// Redis settings are not a transport: they give the connection
+			// to Redis steps and change no other step.
 			result.ExecutorConfig.Type = "redis"
 		}
 		// A DAG-level harness: block is not inferred as a step type. Unlike
@@ -2515,6 +2596,19 @@ func shouldInferNoopStep(s *step, result *ir.Step) bool {
 		return false
 	}
 	return s.Command == nil && s.Exec == nil && strings.TrimSpace(s.Script) == ""
+}
+
+// redisOperationKeys are the config keys of which a Redis step needs one to
+// say what it does.
+var redisOperationKeys = []string{"command", "script", "script_file", "script_sha", "pipeline"}
+
+// namesRedisOperation reports whether config says what a Redis step does, as
+// a legacy Redis step without a type does.
+func namesRedisOperation(config map[string]any) bool {
+	return slices.ContainsFunc(redisOperationKeys, func(key string) bool {
+		_, ok := config[key]
+		return ok
+	})
 }
 
 // mergeRedisConfig merges DAG-level Redis defaults into step config.

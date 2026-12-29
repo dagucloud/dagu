@@ -9,7 +9,7 @@ import (
 	"os"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/wire"
 )
 
 // feeder writes the input of a command as the host sends it, and grants the

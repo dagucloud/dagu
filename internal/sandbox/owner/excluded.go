@@ -18,8 +18,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/platform"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/wire"
 )
 
 const (
@@ -29,34 +29,6 @@ const (
 	// does.
 	maxLinks = 40
 )
-
-// readExcluded reads the folders that excludedFile records, each followed by
-// a NUL.
-func (o *owner) readExcluded() error {
-	o.excluded = map[string]bool{}
-	data, err := os.ReadFile(filepath.Join(o.cfg.Dir, excludedFile)) //nolint:gosec // in the folder of the sandbox
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read %s: %w", excludedFile, err)
-	}
-	entries := strings.Split(string(data), "\x00")
-	for _, dir := range entries[:len(entries)-1] {
-		o.excluded[dir] = true
-	}
-	return nil
-}
-
-// writeExcluded replaces excludedFile with the folders of o.excluded at
-// once, so that a failed write or a crash leaves the earlier record whole.
-func (o *owner) writeExcluded() error {
-	var data []byte
-	for _, dir := range slices.Sorted(maps.Keys(o.excluded)) {
-		data = append(append(data, dir...), 0)
-	}
-	return fileutil.WriteFileAtomic(filepath.Join(o.cfg.Dir, excludedFile), data, fileMode)
-}
 
 // recordExcluded records the folders of the host that hold the excluded
 // folders of a command, at the absolute paths of excluded, before the
@@ -80,7 +52,7 @@ func (o *owner) recordExcluded(excluded []string) error {
 	if len(added) == 0 {
 		return nil
 	}
-	if err := o.writeExcluded(); err != nil {
+	if err := o.box.SetExcluded(o.excluded); err != nil {
 		// The next command records them again.
 		for _, dir := range added {
 			delete(o.excluded, dir)
@@ -93,7 +65,7 @@ func (o *owner) recordExcluded(excluded []string) error {
 // forgetRemoved has the sandbox m, which just started, delete what it keeps
 // for the recorded folders that are gone from the host, before a command
 // starts: commands wait until forgetting is closed.
-func (o *owner) forgetRemoved(m machine) {
+func (o *owner) forgetRemoved(m platform.Machine) {
 	o.forgotten = map[string]bool{}
 	if len(o.excluded) == 0 {
 		return
@@ -131,7 +103,7 @@ func (o *owner) dropForgotten() {
 		delete(o.excluded, dir)
 	}
 	clear(o.forgotten)
-	if err := o.writeExcluded(); err != nil {
+	if err := o.box.SetExcluded(o.excluded); err != nil {
 		o.log.Printf("record the folders that hold excluded folders: %v", err)
 	}
 }
@@ -142,7 +114,7 @@ func (o *owner) dropForgotten() {
 // ended forgets nothing. The commands of the sandbox wait for it, also for a
 // look at a network file system that does not answer, but no longer than
 // streamTimeout in all.
-func forgetGone(m machine, streams <-chan net.Conn, dirs []string) ([]string, error) {
+func forgetGone(m platform.Machine, streams <-chan net.Conn, dirs []string) ([]string, error) {
 	deadline := time.Now().Add(streamTimeout)
 	timeout := time.After(time.Until(deadline))
 	found := make(chan []string, 1)

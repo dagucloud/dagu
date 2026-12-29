@@ -21,16 +21,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/browserhost"
-	"github.com/dagucloud/dagu/v2/internal/browserhost/writegate"
-	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/replaycache"
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
-	"github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
+	cmnconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -914,15 +914,15 @@ func TestActKnowsSecretVariables(t *testing.T) {
 	t.Parallel()
 
 	run := newTestRun(t, pageModel(nil))
-	run.secrets = map[string]string{"VENDOR_PIN": "42"}
+	run.secrets = map[string]string{"VENDOR_PIN": "42", "VENDOR_FILE": "77\n", "BLANK": "\n"}
 	execution := run.execute(`{
-		"variables": {"pin": "42", "login": "alice-42", "account": "Checking"},
+		"variables": {"pin": "42", "login": "alice-42", "door": "77", "account": "Checking"},
 		"do": [{"act": "Type %pin% into the PIN field"}]
 	}`, nil)
 	require.NoError(t, execution.err)
 
 	require.Len(t, run.engine.acts, 1)
-	assert.Equal(t, []string{"login", "pin"}, run.engine.acts[0].secret)
+	assert.Equal(t, []string{"door", "login", "pin"}, run.engine.acts[0].secret)
 }
 
 // A repeated run replays recorded actions instead of asking the model, and

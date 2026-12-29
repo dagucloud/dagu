@@ -19,19 +19,19 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/yamlutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespacerecord"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/yamlutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespacerecord"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 	"github.com/goccy/go-yaml"
 	"golang.org/x/text/unicode/norm"
 )
@@ -627,7 +627,8 @@ func registerWorkspaces(ctx context.Context, cfg *config.Config, plan workspaceP
 		// As a created namespace does, it gets its DAG directory, so DAGs can
 		// be added to it and it is not missing without a file in place. Its
 		// files run in place without it, so a directory that cannot be made
-		// does not stop the upgrade.
+		// does not stop the upgrade here. A base.yaml that belongs in it does
+		// later, in copyBaseConfig.
 		if err := fileutil.MkdirAll(paths.DAGsDir, dirPerm); err != nil {
 			logger.Warn(ctx, "Could not make the DAG directory of a namespace made from a workspace; "+
 				"its files still run in place, and DAGs can be added to it once the directory exists",

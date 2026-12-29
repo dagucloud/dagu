@@ -15,15 +15,15 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/signal"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/signal"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtimeenv"
 )
 
 var (
@@ -242,20 +242,29 @@ func (e *docker) runInExistingContainer(ctx context.Context, cli *Client, tw *ex
 	execOpts := nativeExecOptions()
 	execOpts.Identity = runtime.GetEnv(ctx).Identity
 	defer cli.RemoveIdentityConfig(ctx, execOpts.Identity)
+	out, err := cli.placeOutputFile(ctx, StepOutputFile(ctx))
+	if err != nil {
+		return err
+	}
+	defer cli.removeOutputFile(ctx, out)
+	execOpts.Env = out.env()
 
 	// If no commands, run with empty command (use image default)
 	if len(e.step.Commands) == 0 {
 		exitCode, err := cli.Exec(ctx, nil, nil, e.stdout, e.stderr, execOpts)
 		e.setExitCode(exitCode)
-		if err != nil && tw.Tail() != "" {
-			return fmt.Errorf("%w\nrecent stderr (tail):\n%s", err, tw.Tail())
+		if err != nil {
+			if tail := tw.Tail(); tail != "" {
+				return fmt.Errorf("%w\nrecent stderr (tail):\n%s", err, tail)
+			}
+			return err
 		}
-		return err
+		return cli.copyOutputFile(ctx, out)
 	}
 
 	// Execute each command sequentially
 	for i, cmdEntry := range e.step.Commands {
-		cmd := e.buildCommand(cmdEntry)
+		cmd := containerCommand(cli.cfg.Shell, cmdEntry)
 
 		logger.Debug(ctx, "Docker executor: executing command in existing container",
 			slog.Int("commandIndex", i+1),
@@ -281,14 +290,14 @@ func (e *docker) runInExistingContainer(ctx context.Context, cli *Client, tw *ex
 		}
 	}
 
-	return nil
+	return cli.copyOutputFile(ctx, out)
 }
 
 // runInNewContainer executes commands in a newly created container.
 func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executor.TailWriter) error {
 	// If no step-level commands, use container.command (StartCmd) if specified
 	if len(e.step.Commands) == 0 {
-		exitCode, err := cli.Run(ctx, e.cfg.StartCmd, nil, e.stdout, e.stderr)
+		exitCode, err := cli.Run(ctx, e.cfg.StartCmd, nil, e.stdout, e.stderr, StepOutputFile(ctx))
 		e.setExitCode(exitCode)
 		if err != nil {
 			logger.Error(ctx, "Docker executor: Run completed with error", slog.Any("error", err))
@@ -301,14 +310,14 @@ func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executo
 
 	// For single command, use the simple Run approach
 	if len(e.step.Commands) == 1 {
-		cmd := e.buildCommand(e.step.Commands[0])
+		cmd := containerCommand(e.cfg.Shell, e.step.Commands[0])
 		cmd = wrapCommandWithShell(e.cfg.Shell, cmd)
 
 		logger.Debug(ctx, "Docker executor: calling container.Run for single command",
 			slog.Any("cmd", cmd),
 		)
 
-		exitCode, err := cli.Run(ctx, cmd, nil, e.stdout, e.stderr)
+		exitCode, err := cli.Run(ctx, cmd, nil, e.stdout, e.stderr, StepOutputFile(ctx))
 		e.setExitCode(exitCode)
 
 		if err != nil {
@@ -335,6 +344,17 @@ func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executo
 		return fmt.Errorf("failed to start container: %w", err)
 	}
 
+	out, err := cli.placeOutputFile(ctx, StepOutputFile(ctx))
+	if err != nil {
+		return err
+	}
+	if !e.cfg.AutoRemove {
+		// The container runs on after the step.
+		defer cli.removeOutputFile(ctx, out)
+	}
+	execOpts := nativeExecOptions()
+	execOpts.Env = out.env()
+
 	// Execute all commands via Exec
 	for i, cmdEntry := range e.step.Commands {
 		// Check context cancellation between commands
@@ -344,7 +364,7 @@ func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executo
 		default:
 		}
 
-		cmd := e.buildCommandRaw(cmdEntry)
+		cmd := containerCommand(e.cfg.Shell, cmdEntry)
 
 		logger.Debug(ctx, "Docker executor: executing command",
 			slog.Int("commandIndex", i+1),
@@ -352,7 +372,7 @@ func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executo
 			slog.Any("cmd", cmd),
 		)
 
-		exitCode, err := cli.Exec(ctx, cmd, nil, e.stdout, e.stderr, nativeExecOptions())
+		exitCode, err := cli.Exec(ctx, cmd, nil, e.stdout, e.stderr, execOpts)
 		e.setExitCode(exitCode)
 
 		if err != nil {
@@ -368,7 +388,7 @@ func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executo
 	}
 
 	logger.Debug(ctx, "Docker executor: all commands completed successfully")
-	return nil
+	return cli.copyOutputFile(ctx, out)
 }
 
 // ExitCode implements ExitCoder.
@@ -385,19 +405,14 @@ func (e *docker) setExitCode(code int) {
 	e.mu.Unlock()
 }
 
-// buildCommand builds a command slice from a CommandEntry, applying shell wrapping if configured.
-// This method is used when executing in an existing container where shell wrapping is needed.
-func (e *docker) buildCommand(cmdEntry ir.CommandEntry) []string {
-	// For shell wrapping, use CmdWithArgs (original string) instead of reconstructed array
-	// This preserves quoting and matches command executor behavior
-	if e.cfg != nil && len(e.cfg.Shell) > 0 && cmdEntry.CmdWithArgs != "" {
+// containerCommand returns the command that a container runs for cmdEntry.
+// shell is the shell of that container. With one, the command is a single
+// element, the text as written, because the quotes in it are for the shell.
+// Without one, it is the program and its arguments.
+func containerCommand(shell []string, cmdEntry ir.CommandEntry) []string {
+	if len(shell) > 0 && cmdEntry.CmdWithArgs != "" {
 		return []string{cmdEntry.CmdWithArgs}
 	}
-	return e.buildCommandRaw(cmdEntry)
-}
-
-// buildCommandRaw builds a command slice from a CommandEntry without shell consideration.
-func (e *docker) buildCommandRaw(cmdEntry ir.CommandEntry) []string {
 	if cmdEntry.Command == "" {
 		return nil
 	}
@@ -654,6 +669,7 @@ func init() {
 		MultipleCommands: true,
 		Container:        true,
 		Identity:         true,
+		WritesOutputFile: true,
 		CommandContext: func(ctx context.Context, step ir.Step) cmnvalue.CommandContext {
 			return cmnvalue.CommandContext{
 				Target:          cmnvalue.CommandTargetDocker,
@@ -662,6 +678,7 @@ func init() {
 		},
 		// Env vars are expanded on host before passing to container (default behavior)
 		ConfigWarnings: configWarnings,
+		OutputFilePath: func(context.Context, ir.Step) string { return NewOutputFilePath() },
 	}
 	executor.RegisterExecutor("docker", newDocker, nil, caps)
 	executor.RegisterExecutor("container", newDocker, nil, caps)

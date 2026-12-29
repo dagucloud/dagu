@@ -6,6 +6,7 @@ package migration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,15 +15,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/incident"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/notification"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	"github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/incident"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/notification"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/view"
 	// The build of a DAG reads the skills of a step only for the actions
 	// that the built-in executors register.
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -51,7 +56,8 @@ func TestPreviewChangesNothing(t *testing.T) {
 	assert.Equal(t, "billing", billing.Name)
 	assert.Equal(t, "billing", billing.DisplayName)
 	assert.Len(t, billing.Files, 3)
-	assert.True(t, billing.BaseConfigV2Order)
+	assert.False(t, billing.BaseConfigCopied, "the workspace had no base config")
+	assert.True(t, con.BaseConfigCopied)
 	assert.Equal(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "billing"), billing.StateDir)
 	assert.Equal(t, "con-2", con.Name)
 	assert.Equal(t, "con", con.DisplayName)
@@ -71,16 +77,19 @@ func TestPreviewChangesNothing(t *testing.T) {
 		assert.NotEmpty(t, group.Action)
 	}
 	assert.Equal(t, []string{
-		attentionLiveRun, attentionRenamed, attentionInPlace, attentionUnsettled, attentionSharedQueue,
+		attentionLiveRun, attentionRenamed, attentionInPlace, attentionCopiedBaseConfig, attentionUnsettled, attentionSharedQueue,
 	}, kinds)
 	assert.Equal(t, []string{"cleanup:run_1"}, report.Attention[0].Items)
 	assert.Equal(t, []string{`workspace "con" becomes namespace "con-2", since "con" is not a valid namespace name`},
 		report.Attention[1].Items)
-	require.Len(t, report.Attention[3].Items, 1)
-	assert.Contains(t, report.Attention[3].Items[0], "typo.yaml (workspace=nowhere)")
+	assert.Equal(t, []string{fmt.Sprintf("%s (from %s)",
+		filepath.Join(in.cfg.Paths.NamespacesDir, "con-2", "base.yaml"),
+		filepath.Join(in.cfg.Paths.DAGsDir, "workspaces", "con", "base.yaml"))}, report.Attention[3].Items)
+	require.Len(t, report.Attention[4].Items, 1)
+	assert.Contains(t, report.Attention[4].Items[0], "typo.yaml (workspace=nowhere)")
 	// The queue that config.yaml defines stays one queue. The DAG of con
 	// sets no queue and takes the one of its workspace's base config.
-	assert.Equal(t, []string{"batch (namespaces billing, con-2, default)"}, report.Attention[4].Items)
+	assert.Equal(t, []string{"batch (namespaces billing, con-2, default)"}, report.Attention[5].Items)
 }
 
 // The preview lists each global setting that a workspace's namespace gets a
@@ -176,18 +185,30 @@ func TestPreviewCountsWorkspaceSettings(t *testing.T) {
 		ID: "b", Scope: incident.PolicyScopeWorkspace, Workspace: "billing", Enabled: true, Policies: []incident.Policy{policy},
 	}))
 
+	v2Views := store.NewViewStore(persisfile.NewBackend(in.cfg.Paths).Collection(persis.CollectionViews))
+	for _, v := range []*view.View{
+		{ID: "billing-board", Name: "Billing board", Workspace: "billing"},
+		{ID: "all-runs", Name: "All runs", Type: view.TypeRun},
+	} {
+		v.Normalize()
+		require.NoError(t, v2Views.Create(ctx, v))
+	}
+
 	report, err := Preview(ctx, in.cfg, nil)
 	require.NoError(t, err)
 
-	// Secrets, profile defaults, notification routes, incident policies.
-	counts := make(map[string][4]int)
+	// Secrets, profile defaults, notification routes, incident policies,
+	// saved views.
+	counts := make(map[string][5]int)
 	for _, p := range report.Namespaces {
-		counts[p.Name] = [4]int{p.Secrets, p.ProfileDefaults, p.NotificationRoutes, p.IncidentPolicies}
+		counts[p.Name] = [5]int{p.Secrets, p.ProfileDefaults, p.NotificationRoutes, p.IncidentPolicies, p.Views}
 	}
-	assert.Equal(t, map[string][4]int{"billing": {2, 1, 0, 1}, "con-2": {0, 0, 1, 0}}, counts)
-	i := slices.IndexFunc(report.Moves, func(mv ReportMove) bool { return filepath.Base(mv.From) == "secrets" })
-	require.GreaterOrEqual(t, i, 0)
-	assert.NotEmpty(t, report.Moves[i].Note)
+	assert.Equal(t, map[string][5]int{"billing": {2, 1, 0, 1, 1}, "con-2": {0, 0, 1, 0, 0}}, counts)
+	for _, dir := range []string{"secrets", "views"} {
+		i := slices.IndexFunc(report.Moves, func(mv ReportMove) bool { return filepath.Base(mv.From) == dir })
+		require.GreaterOrEqual(t, i, 0, dir)
+		assert.NotEmpty(t, report.Moves[i].Note, dir)
+	}
 }
 
 // The preview lists the DAG files whose DAGs change: a file under
@@ -353,7 +374,7 @@ func TestPreviewDirsSetApart(t *testing.T) {
 
 	require.NotEmpty(t, report.Namespaces)
 	billing := report.Namespaces[0]
-	apart := func(root string) string { return filepath.Join(root, ".namespaces", "billing") }
+	apart := func(root string) string { return filepath.Join(root, "namespaces", "billing") }
 	assert.Equal(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "billing"), billing.StateDir)
 	assert.Equal(t, apart(in.cfg.Paths.DAGRunsDir), billing.RunsDir)
 	assert.Equal(t, apart(in.cfg.Paths.LogDir), billing.LogDir)

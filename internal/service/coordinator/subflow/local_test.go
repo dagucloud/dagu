@@ -17,25 +17,25 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	filematerialization "github.com/dagucloud/dagu/v2/internal/persis/file/materialization"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator/subflow"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/test"
-	"github.com/dagucloud/dagu/v2/internal/test/intgharness"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
-	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
+	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	filematerialization "github.com/dagucloud/dagu/v3/internal/persis/file/materialization"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator/subflow"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/test/intgharness"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
+	dagutools "github.com/dagucloud/dagu/v3/internal/tools"
 )
 
 func TestLocalCancelRequestsStoredChildAttemptWhenInactive(t *testing.T) {
@@ -377,13 +377,11 @@ steps:
 
 	root := ir.NewDAGRunRef("parent", uuid.Must(uuid.NewV7()).String())
 	childRunID := uuid.Must(uuid.NewV7()).String()
-	parentWorkspace := "ops"
-	parent := &ir.DAG{Name: root.Name, BaseConfigWorkspace: &parentWorkspace}
+	parent := &ir.DAG{Name: root.Name}
 	rootAttempt, err := th.DAGRunRepository.CreateAttempt(th.Context, parent, time.Now(), root.ID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 	require.NoError(t, rootAttempt.Open(th.Context))
 	require.NoError(t, rootAttempt.Close(th.Context))
-	dag.BaseConfigWorkspace = nil
 	runner := subflow.NewLocal(th.DAGRunMgr, th.DAGRepository, subflow.WithLocalDAGRunRepository(th.DAGRunRepository))
 	result, err := runner.Run(th.Context, executor.SubWorkflowRequest{
 		DAG:          dag,
@@ -403,11 +401,6 @@ steps:
 	content, err := os.ReadFile(outputFile)
 	require.NoError(t, err)
 	require.Equal(t, "base", string(content))
-	attempt, err := th.DAGRunRepository.FindSubAttempt(th.Context, root, childRunID)
-	require.NoError(t, err)
-	snapshot, err := attempt.ReadDAG(th.Context)
-	require.NoError(t, err)
-	require.Equal(t, &parentWorkspace, snapshot.BaseConfigWorkspace)
 }
 
 func TestLocalRunPreservesBuildPathBaseFromCopiedDefinition(t *testing.T) {

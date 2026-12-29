@@ -10,12 +10,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/document"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/filerefs"
+	"github.com/dagucloud/dagu/v3/internal/cmn/document"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/filerefs"
 )
 
 // attachFiles reads the files with.files names and gives them to the

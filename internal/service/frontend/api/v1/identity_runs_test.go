@@ -14,14 +14,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/test"
 )
 
 // A spec in a request never gets the subject of the DAG file whose name it
@@ -73,13 +73,12 @@ func TestIdentityOfRequestedSpec(t *testing.T) {
 	assert.Equal(t, inline, subject("edit"))
 }
 
-// A run that is made from the record of another keeps the workspace of the file
-// that the record is of, which the text in the record does not tell.
+// A run that is made from the record of another keeps the file that the record
+// is of, which the text in the record does not tell.
 func TestIdentityOfRescheduledRun(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(withIdentity(t)))
 	server.CreateDAGFile(t, server.Config.Paths.DAGsDir, "daily", []byte(`
-labels: {workspace: ops}
 steps:
   - {id: queue, action: dag.enqueue, with: {dag: child}}
 ---
@@ -106,7 +105,7 @@ steps:
 			Source(identity.Run{DAG: dag, ID: newRunID, AttemptID: attempt.ID()}).
 			Token(t.Context(), identity.TokenRequest{Provider: "oidc", Step: "call"})
 		require.NoError(t, err)
-		assert.Contains(t, token.Subject, ":namespace:ops:dag:daily", newRunID)
+		assert.Contains(t, token.Subject, ":namespace:default:dag:daily", newRunID)
 		return dag
 	}
 	dag := reschedule(queued, "run-2")
@@ -130,9 +129,10 @@ func TestIdentityOfMovedLink(t *testing.T) {
 		withIdentity(t)(cfg)
 		cfg.DAGDiscovery.Symlinks = true
 	}))
-	outside := t.TempDir()
+	// A link leads to no file outside the DAG directory.
+	targets := filepath.Join(server.Config.Paths.DAGsDir, "targets")
 	write := func(owner string) string {
-		path := filepath.Join(outside, owner, "job.yaml")
+		path := filepath.Join(targets, owner, "job.yaml")
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 		require.NoError(t, os.WriteFile(path, []byte("name: linked\nsteps:\n  - {id: call, run: echo "+owner+", identity: {oidc: inventory}}\n"), 0o600))
 		return path
@@ -171,7 +171,7 @@ func TestIdentityOfMovedLink(t *testing.T) {
 
 	// The web UI offers the current file, also when only the link has one, as
 	// after an update of a Kubernetes ConfigMap.
-	alice := filepath.Join(outside, "alice", "job.yaml")
+	alice := filepath.Join(targets, "alice", "job.yaml")
 	require.NoError(t, os.Rename(alice, alice+".old"))
 	assertRescheduleSpecSourceFlag(t, server, "linked", "started", true)
 	require.NoError(t, os.Rename(alice+".old", alice))
@@ -180,7 +180,7 @@ func TestIdentityOfMovedLink(t *testing.T) {
 	assertRescheduleSpecSourceFlag(t, server, "linked", "started", true)
 	command, sub = reschedule("removed")
 	assert.Equal(t, "echo alice", command)
-	assert.Equal(t, "inline:linked", sub)
+	assert.Equal(t, "dag:targets/alice/job", sub)
 }
 
 // A DAG file behind links has the subject of its entry in the DAG directory,

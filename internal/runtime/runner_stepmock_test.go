@@ -14,15 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/dag"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/dag"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/stepmock"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -312,6 +312,30 @@ func TestStepMockPublishesDeclaredOutputs(t *testing.T) {
 	outputs := result.nodeByName(t, "plan").State().StepOutputsValue
 	require.NotNil(t, outputs)
 	assert.JSONEq(t, `{"risk":"low","notes":"first\nlast","meta":"{\"replicas\":2}","color":"\"blue\""}`, *outputs)
+}
+
+// Mocked outputs are checked against their schema as a real run's are. A
+// mismatch fails the step and publishes nothing.
+func TestStepMockChecksOutputSchema(t *testing.T) {
+	t.Parallel()
+
+	r := setupRunner(t, withStepMocks(map[string]stepmock.Step{
+		"plan": {Results: []stepmock.Result{{Outputs: map[string]any{
+			"meta": map[string]any{"replicas": "two"},
+		}}}},
+	}))
+	plan := newStep("plan", withID("plan"), withCommand("exit 0"))
+	plan.Outputs = []ir.StepOutputDeclaration{{
+		Name: "meta", Type: ir.StepDeclaredOutputTypeJSON,
+		Schema: map[string]any{"properties": map[string]any{"replicas": map[string]any{"type": "integer"}}},
+	}}
+	result := r.newPlan(t, plan).assertRun(t, ir.Failed)
+
+	result.assertNodeStatus(t, "plan", ir.NodeFailed)
+	node := result.nodeByName(t, "plan")
+	assert.Nil(t, node.State().StepOutputsValue)
+	require.Error(t, node.Error())
+	assert.Contains(t, node.Error().Error(), `step output "meta" does not match its schema`)
 }
 
 // A successful mocked execution publishes its outputs whatever the source of

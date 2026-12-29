@@ -10,9 +10,9 @@ import { CopyableBlock } from './CopyableBlock';
 
 /**
  * The command that opens a shell in the sandbox name of namespace, and
- * makes it from image if there is none. namespace is empty while
- * namespaces are off, and image for the default one. Each value stays one
- * word of the command, whatever it holds.
+ * makes it from image if there is none. An empty namespace or image stands
+ * for the default one. Each value stays one word of the command, whatever
+ * it holds.
  */
 export function shellCommand(
   name: string,
@@ -28,7 +28,7 @@ export function shellCommand(
 
 /**
  * The command that signs the agent CLI cli in for namespace, a name or an
- * ID, on its host. namespace is empty while namespaces are off.
+ * ID, on its host. namespace is empty on a node that lists none.
  */
 export function signInCommand(cli: string, namespace: string): string {
   const words = ['dagu', 'sandbox', 'sign-in'];

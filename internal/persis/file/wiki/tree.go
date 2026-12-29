@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	wikimodel "github.com/dagucloud/dagu/v2/internal/wiki"
+	wikimodel "github.com/dagucloud/dagu/v3/internal/wiki"
 )
 
 func normalizeSortParams(sortField wikimodel.PageSortField, sortOrder wikimodel.PageSortOrder) (string, string) {

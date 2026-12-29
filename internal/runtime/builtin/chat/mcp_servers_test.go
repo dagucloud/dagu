@@ -19,14 +19,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	llmpkg "github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agenttools"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // A step whose mcp_servers pass the start checks pins the offered tools:
@@ -323,7 +323,7 @@ func mcpContext(t *testing.T, gateway runtime.MCPGateway) context.Context {
 type mcpConnections struct{ runtime.Connections }
 
 func (mcpConnections) Connection(_ context.Context, name string) (*connection.Connection, error) {
-	return &connection.Connection{Workspace: "ops", Name: name, Provider: connection.ProviderMCP}, nil
+	return &connection.Connection{Namespace: "ops", Name: name, Provider: connection.ProviderMCP}, nil
 }
 
 // fakeMCPGateway serves a catalog of each connection it holds, and fails

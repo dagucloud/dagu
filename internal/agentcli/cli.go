@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // CLI is the definition of one built-in agent CLI. A capability that the CLI

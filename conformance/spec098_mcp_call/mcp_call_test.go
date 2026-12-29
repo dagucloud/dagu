@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

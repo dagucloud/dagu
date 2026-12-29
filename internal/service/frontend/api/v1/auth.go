@@ -11,13 +11,13 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	authservice "github.com/dagucloud/dagu/v3/internal/service/auth"
 )
 
 // Setup creates the initial admin user during first-run setup.
@@ -270,13 +270,12 @@ func toAPIUser(user *auth.User) api.User {
 	authProvider := cmp.Or(user.AuthProvider, "builtin")
 
 	apiUser := api.User{
-		Id:              user.ID,
-		Username:        user.Username,
-		Role:            api.UserRole(user.Role),
-		WorkspaceAccess: toAPIWorkspaceAccess(user.WorkspaceAccess),
-		CreatedAt:       user.CreatedAt,
-		UpdatedAt:       user.UpdatedAt,
-		AuthProvider:    (*api.UserAuthProvider)(&authProvider),
+		Id:           user.ID,
+		Username:     user.Username,
+		Role:         apiServerRole(user.Role, user.WorkspaceAccess),
+		CreatedAt:    user.CreatedAt,
+		UpdatedAt:    user.UpdatedAt,
+		AuthProvider: (*api.UserAuthProvider)(&authProvider),
 	}
 
 	if user.IsDisabled {

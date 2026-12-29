@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
+	api "github.com/dagucloud/dagu/v3/api/v1"
 )
 
 // An import sends the refresh token from stdin with the app that --app
@@ -39,7 +39,7 @@ func TestConnectionImport(t *testing.T) {
 	assert.Equal(t, refreshToken, *sent.RefreshToken)
 	assert.Equal(t, []string{"openid", "mail"}, sent.Scopes)
 	assert.Equal(t, []string{"imap.example.com"}, sent.BoundHosts)
-	assert.Contains(t, fake.sent(), "POST /connections/ops-mail/import?workspace=ops")
+	assert.Contains(t, fake.sent(), "POST /connections/ops-mail/import?namespace=ops&project=ops")
 	assert.Contains(t, out.String(), "signed in as ops@example.com")
 	assert.Contains(t, out.String(), "Replace every oauth block that holds this refresh token with:\n  connection: ops-mail")
 	assert.NotContains(t, out.String(), refreshToken)

@@ -15,23 +15,23 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/output"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/buildenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/output"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/spf13/cobra"
 )
 
@@ -593,9 +593,9 @@ func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts 
 	}
 
 	// The file is checked before a full load, which may evaluate its
-	// parameters. With namespaces off the check passes every file.
+	// parameters.
 	checked := false
-	if !isSubDAGRun && ctx.Config.NamespacesEnabled {
+	if !isSubDAGRun {
 		meta, err := ctx.loadDAGArg(args[0], spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
 		if err == nil {
 			if err := ctx.namespaceStores.CheckStart(ctx, meta.Location); err != nil {
@@ -940,7 +940,7 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 	)
 
 	taskOpts := []executor.TaskOption{
-		executor.WithBaseConfig(executor.ResolveBaseConfig(d.BaseConfigData, ctx.namespaceBaseConfigFile()), d.BaseConfigWorkspace),
+		executor.WithBaseConfig(executor.ResolveBaseConfig(d.BaseConfigData, ctx.namespaceBaseConfigFile())),
 	}
 	if len(d.WorkerSelector) > 0 {
 		taskOpts = append(taskOpts, executor.WithWorkerSelector(d.WorkerSelector))

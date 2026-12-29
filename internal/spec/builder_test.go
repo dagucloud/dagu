@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/harness"
-	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/harness"
+	"github.com/dagucloud/dagu/v3/internal/runtimeenv"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -987,6 +987,16 @@ steps:
 			wantBackoff:     2.0, // true converts to 2.0
 			wantMaxInterval: 10 * time.Second,
 		},
+		{
+			name: "RetryPolicyZero",
+			yaml: `
+steps:
+  - run: "echo 2"
+    retry_policy:
+      limit: 0
+      interval_sec: 0
+`,
+		},
 	}
 
 	for _, tt := range retryPolicyTests {
@@ -1072,18 +1082,6 @@ steps:
       interval_sec: 18446744073709551615
 `,
 			errContains: "field 'retry_policy.interval_sec': exceeds the maximum of 9223372036 seconds",
-		},
-		{
-			name: "RetryPolicyNegativeIntervalPastMaxDuration",
-			yaml: `
-steps:
-  - name: "test"
-    run: "echo test"
-    retry_policy:
-      limit: 3
-      interval_sec: -10000000000
-`,
-			errContains: "field 'retry_policy.interval_sec': is below the minimum of -9223372036 seconds",
 		},
 		{
 			name: "RetryPolicyMaxIntervalPastMaxDuration",
@@ -1384,6 +1382,21 @@ steps:
 			wantExpected:  "done",
 			wantOnLimit:   "",
 		},
+		{
+			name: "RepeatPolicyZero",
+			yaml: `
+steps:
+  - run: "echo 2"
+    repeat_policy:
+      repeat: while
+      exit_code: [1]
+      limit: 0
+      interval_sec: 0
+      max_interval_sec: 0
+`,
+			wantMode:     ir.RepeatModeWhile,
+			wantExitCode: []int{1},
+		},
 	}
 
 	for _, tt := range repeatPolicyTests {
@@ -1530,6 +1543,22 @@ steps:
 `,
 			errContains: "backoff must be greater than 1.0",
 		},
+		{
+			// A negative limit counts as 0, which is no limit.
+			name: "RepeatPolicyNegativeLimitWithOnLimitFail",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    repeat_policy:
+      repeat: "until"
+      condition: "echo done"
+      expected: "done"
+      limit: -1
+      on_limit: "fail"
+`,
+			errContains: "repeat_policy.on_limit: fail requires a limit",
+		},
 	}
 
 	for _, tt := range repeatPolicyErrorTests {
@@ -1539,6 +1568,99 @@ steps:
 			require.Error(t, err)
 			assert.Nil(t, dag)
 			assert.Contains(t, err.Error(), tt.errContains)
+		})
+	}
+}
+
+// A DAG with a negative number in a step's retry or repeat policy keeps
+// loading. The number counts as 0, and a build warning names it.
+func TestNegativeStepPolicyValues(t *testing.T) {
+	t.Parallel()
+
+	const (
+		noRetries = " is negative and counts as 0, which means no retries"
+		noLimit   = " is negative and counts as 0, which means no limit"
+		noWait    = " is negative and counts as 0"
+	)
+	repeatWhile := ir.RepeatPolicy{RepeatMode: ir.RepeatModeWhile, ExitCode: []int{1}}
+
+	tests := []struct {
+		name       string
+		step       string
+		wantRetry  ir.RetryPolicy
+		wantRepeat ir.RepeatPolicy
+		warnings   []string
+	}{
+		{
+			name: "Retry",
+			step: `retry_policy: {limit: -1, interval_sec: -2, max_interval_sec: -3}`,
+			warnings: []string{
+				"retry_policy.limit: -1" + noRetries,
+				"retry_policy.interval_sec: -2" + noWait,
+				"retry_policy.max_interval_sec: -3" + noWait,
+			},
+		},
+		{
+			name: "RetryStrings",
+			step: `retry_policy: {limit: "-1", interval_sec: "-2"}`,
+			warnings: []string{
+				"retry_policy.limit: -1" + noRetries,
+				"retry_policy.interval_sec: -2" + noWait,
+			},
+		},
+		{
+			name: "RetryPastRange",
+			step: `retry_policy: {limit: "-99999999999999999999", interval_sec: -10000000000}`,
+			warnings: []string{
+				"retry_policy.limit: -99999999999999999999" + noRetries,
+				"retry_policy.interval_sec: -10000000000" + noWait,
+			},
+		},
+		{
+			name:       "Repeat",
+			step:       `repeat_policy: {repeat: while, exit_code: [1], limit: -1, interval_sec: -2, max_interval_sec: -3}`,
+			wantRepeat: repeatWhile,
+			warnings: []string{
+				"repeat_policy.limit: -1" + noLimit,
+				"repeat_policy.interval_sec: -2" + noWait,
+				"repeat_policy.max_interval_sec: -3" + noWait,
+			},
+		},
+		{
+			name:       "RepeatStrings",
+			step:       `repeat_policy: {repeat: while, exit_code: [1], limit: "-1"}`,
+			wantRepeat: repeatWhile,
+			warnings:   []string{"repeat_policy.limit: -1" + noLimit},
+		},
+		{
+			// The policy has no effect, so its values are not described.
+			name: "RepeatWithoutMode",
+			step: `repeat_policy: {limit: -1}`,
+			warnings: []string{
+				"repeat_policy has no repeat, condition, or exit_code, so the step does not repeat; set repeat to while or until",
+			},
+		},
+		{
+			name:      "References",
+			step:      `retry_policy: {limit: "${N}", interval_sec: "-${N}"}`,
+			wantRetry: ir.RetryPolicy{LimitStr: "${N}", IntervalSecStr: "-${N}"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dag, err := spec.LoadYAML(context.Background(), []byte("name: negative\nsteps:\n  - name: test\n    run: \"true\"\n    "+tt.step+"\n"))
+			require.NoError(t, err)
+			require.Len(t, dag.Steps, 1)
+			assert.Equal(t, tt.wantRetry, dag.Steps[0].RetryPolicy)
+			assert.Equal(t, tt.wantRepeat, dag.Steps[0].RepeatPolicy)
+
+			var warnings []string
+			for _, warning := range tt.warnings {
+				warnings = append(warnings, `DAG "negative": step "steps.test": `+warning)
+			}
+			assert.Equal(t, warnings, dag.BuildWarnings)
 		})
 	}
 }
@@ -3479,6 +3601,45 @@ steps:
 		assert.Equal(t, "redis", dag.Steps[0].ExecutorConfig.Type)
 		assert.Equal(t, "localhost", dag.Steps[0].ExecutorConfig.Config["host"])
 		assert.Equal(t, 6379, dag.Steps[0].ExecutorConfig.Config["port"])
+	})
+
+	t.Run("LegacyConfigInfersRedis", func(t *testing.T) {
+		dag, err := spec.LoadYAML(t.Context(), []byte(`
+redis:
+  host: localhost
+steps:
+  - name: step1
+    config:
+      command: PING
+`))
+		require.NoError(t, err)
+		require.Len(t, dag.Steps, 1)
+		assert.Equal(t, "redis", dag.Steps[0].ExecutorConfig.Type)
+		assert.Equal(t, "localhost", dag.Steps[0].ExecutorConfig.Config["host"])
+	})
+
+	// Root redis settings only give Redis steps their connection.
+	t.Run("CommandStepsIgnoreDAGRedis", func(t *testing.T) {
+		for _, command := range []string{
+			"run: echo hello",
+			"run: |\n      echo hello\n      echo again",
+			"command: echo hello",
+			"script: echo hello",
+			"exec: {command: echo, args: [hello]}",
+			"action: exec\n    with: {command: echo, args: [hello]}",
+		} {
+			yaml := "redis:\n  host: localhost\nsteps:\n  - name: step1\n    " + command + "\n"
+			dag, err := spec.LoadYAML(t.Context(), []byte(yaml))
+			require.NoError(t, err, command)
+			require.Len(t, dag.Steps, 1)
+			assert.NotEqual(t, "redis", dag.Steps[0].ExecutorConfig.Type, command)
+			assert.NotContains(t, dag.Steps[0].ExecutorConfig.Config, "host", command)
+		}
+	})
+
+	t.Run("StepWithoutCommandIsRefused", func(t *testing.T) {
+		_, err := spec.LoadYAML(t.Context(), []byte("redis:\n  host: localhost\nsteps:\n  - name: step1\n"))
+		require.ErrorContains(t, err, "step command is required")
 	})
 
 	t.Run("LegacyExplicitTypeOverridesDAGRedis", func(t *testing.T) {

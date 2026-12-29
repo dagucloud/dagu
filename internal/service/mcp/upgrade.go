@@ -7,7 +7,7 @@ import (
 	"context"
 	"fmt"
 
-	daguapi "github.com/dagucloud/dagu/v2/api/v1"
+	daguapi "github.com/dagucloud/dagu/v3/api/v1"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

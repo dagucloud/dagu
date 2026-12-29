@@ -8,12 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/dagucloud/dagu/v2/internal/cmn/filenotify"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/cmn/filenotify"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -24,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/fsnotify/fsnotify"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -348,7 +347,7 @@ func TestRecursiveEntryReaderSkipsDirectories(t *testing.T) {
 
 	skip := []string{"jobs"}
 	store := newRepository(tmpDir, WithSkipExamples(true), WithRecursiveDiscovery(true), WithSkipDirs(skip))
-	er := NewFileEntryReader(tmpDir, store, true, "", "", SkipDirectories(skip))
+	er := NewFileEntryReader(tmpDir, store, true, "", SkipDirectories(skip))
 	require.NoError(t, er.Init(context.Background()))
 	t.Cleanup(er.Stop)
 
@@ -371,7 +370,7 @@ func TestRecursiveEntryReaderSkipsNestedRoots(t *testing.T) {
 
 	skip := []string{filepath.Join(tmpDir, "nested", "namespaces")}
 	store := newRepository(tmpDir, WithSkipExamples(true), WithRecursiveDiscovery(true), WithSkipRoots(skip))
-	er := NewFileEntryReader(tmpDir, store, true, "", "", SkipRoots(skip))
+	er := NewFileEntryReader(tmpDir, store, true, "", SkipRoots(skip))
 	require.NoError(t, er.Init(context.Background()))
 	t.Cleanup(er.Stop)
 
@@ -401,7 +400,7 @@ steps:
 		WithRecursiveDiscovery(true),
 	)
 	events := make(chan persis.DAGChangeEvent, 10)
-	er := NewFileEntryReader(tmpDir, store, true, "", "")
+	er := NewFileEntryReader(tmpDir, store, true, "")
 	er.events = events
 	require.NoError(t, er.Init(context.Background()))
 	t.Cleanup(er.Stop)
@@ -470,7 +469,7 @@ func TestEntryReaderExternalDAGFileSymlink(t *testing.T) {
 				WithRecursiveDiscovery(tc.recursive),
 				WithSymlinks(tc.symlinks),
 			)
-			reader := NewFileEntryReader(root, store, tc.recursive, "", "")
+			reader := NewFileEntryReader(root, store, tc.recursive, "")
 			require.NoError(t, reader.Init(context.Background()))
 			t.Cleanup(reader.Stop)
 
@@ -491,7 +490,7 @@ func TestRecursiveEntryReaderWatchesNewDirectories(t *testing.T) {
 		WithRecursiveDiscovery(true),
 	)
 	events := make(chan persis.DAGChangeEvent, 10)
-	er := NewFileEntryReader(tmpDir, store, true, "", "")
+	er := NewFileEntryReader(tmpDir, store, true, "")
 	er.events = events
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -525,7 +524,7 @@ func TestEntryReaderWatchesMixedCaseYAML(t *testing.T) {
 		WithSkipExamples(true),
 	)
 	events := make(chan persis.DAGChangeEvent, 10)
-	er := NewFileEntryReader(tmpDir, store, false, "", "")
+	er := NewFileEntryReader(tmpDir, store, false, "")
 	er.events = events
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -582,7 +581,7 @@ func TestEntryReadersShareOneWatcher(t *testing.T) {
 		dir := filepath.Join(namespacesDir, name)
 		require.NoError(t, os.Mkdir(dir, 0o750))
 		events := make(chan persis.DAGChangeEvent, 10)
-		er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "", WithWatcher(shared.Watcher))
+		er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", WithWatcher(shared.Watcher))
 		er.events = events
 		ctx, cancel := context.WithCancel(context.Background())
 		require.NoError(t, er.Init(ctx))
@@ -633,7 +632,7 @@ func (w *closeSignal) Close() error {
 func TestEntryReaderRewatchesAfterOverflow(t *testing.T) {
 	dir := t.TempDir()
 	watcher := &recordingWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
-	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "",
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "",
 		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
 	er.events = make(chan persis.DAGChangeEvent, 10)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -657,7 +656,7 @@ func TestEntryReaderRewatchesAfterOverflow(t *testing.T) {
 func TestEntryReaderRetriesFailedRewatch(t *testing.T) {
 	dir := t.TempDir()
 	watcher := &recordingWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
-	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "",
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "",
 		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(200*time.Millisecond))
 	er.events = make(chan persis.DAGChangeEvent, 10)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -691,7 +690,7 @@ func TestEntryReaderFollowsRepointedDirectory(t *testing.T) {
 			require.NoError(t, os.Symlink(first, dir))
 			shared := filenotify.NewShared(func() filenotify.FileWatcher { return filenotify.NewPollingWatcher(20 * time.Millisecond) })
 			repo := newRepository(dir, WithSkipExamples(true), WithRecursiveDiscovery(recursive))
-			er := NewFileEntryReader(dir, repo, recursive, "", "", WithWatcher(shared.Watcher))
+			er := NewFileEntryReader(dir, repo, recursive, "", WithWatcher(shared.Watcher))
 			er.events = make(chan persis.DAGChangeEvent, 10)
 			require.NoError(t, er.Init(context.Background()))
 			t.Cleanup(func() { _ = er.watcher.Close() })
@@ -728,7 +727,7 @@ func TestEntryReaderStopsAddingOnAStalledWatcher(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "b"), 0o750))
 	watcher := &recordingWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
 	repo := newRepository(dir, WithSkipExamples(true), WithRecursiveDiscovery(true))
-	er := NewFileEntryReader(dir, repo, true, "", "",
+	er := NewFileEntryReader(dir, repo, true, "",
 		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
 	er.events = make(chan persis.DAGChangeEvent, 10)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -757,7 +756,7 @@ func TestEntryReaderWatchesAtFirstRefreshWhatInitCouldNot(t *testing.T) {
 	dir := t.TempDir()
 	watcher := &recordingWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
 	watcher.failNextAdd()
-	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "",
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "",
 		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
 	er.events = make(chan persis.DAGChangeEvent, 10)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -854,7 +853,7 @@ func TestEntryReaderSkipsTestFiles(t *testing.T) {
 			writeDAGFile(t, dir, "release.yaml", "release")
 			writeDAGFile(t, dir, "release.test.yaml", "release-test")
 			store := newRepository(dir, WithSkipExamples(true), WithRecursiveDiscovery(recursive))
-			er := NewFileEntryReader(dir, store, recursive, "", "")
+			er := NewFileEntryReader(dir, store, recursive, "")
 			events := make(chan persis.DAGChangeEvent, 10)
 			er.events = events
 
@@ -903,91 +902,101 @@ func TestRecursiveEntryReaderRefreshesTestNamedDirectory(t *testing.T) {
 	expectEvent(t, events, persis.DAGChangeAdded, "daily")
 }
 
+// The hidden temporary file that Git sync renames over its target raises
+// events of its own, which schedule no refresh; the event of the target
+// does. A DAG written without an event shows whether a refresh ran, and the
+// events are sent by hand.
+func TestRecursiveEntryReaderSkipsSyncTempFile(t *testing.T) {
+	dir := t.TempDir()
+	watcher := &silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
+	_, events := startSilentEntryReader(t, dir, true,
+		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
+
+	writeDAGFile(t, dir, "daily.yaml", "daily")
+	temp := filepath.Join(dir, "scripts", ".dagu-sync.tmp.42")
+	watcher.events <- fsnotify.Event{Name: temp, Op: fsnotify.Create}
+	watcher.events <- fsnotify.Event{Name: temp, Op: fsnotify.Rename}
+	expectNoEvent(t, events, 200*time.Millisecond)
+
+	watcher.events <- fsnotify.Event{Name: filepath.Join(dir, "scripts", "run.sh"), Op: fsnotify.Create}
+	expectEvent(t, events, persis.DAGChangeAdded, "daily")
+}
+
 func TestBaseWatchLifecycle(t *testing.T) {
-	for _, scope := range []string{"global", "workspace"} {
-		t.Run(scope, func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			dir := filepath.Join(root, "dags")
-			require.NoError(t, os.MkdirAll(dir, 0750))
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "scheduled.yaml"), []byte("labels: [workspace=ops]\nsteps:\n  - run: echo tick\n"), 0600))
-			base := filepath.Join(root, "config", "base.yaml")
-			global, workspaces := base, ""
-			recursive := scope == "workspace"
-			if recursive {
-				global, workspaces = "", filepath.Join(root, "workspaces")
-				base = filepath.Join(workspaces, "ops", "base.yaml")
-			}
-			repo := newRepository(dir, WithSkipExamples(true), WithBaseConfig(global), WithWorkspaceBaseConfigDir(workspaces), WithRecursiveDiscovery(recursive), WithFileCache(fileutil.NewCache[*ir.DAG]("watch", 2, 0)))
-			reader := NewFileEntryReader(dir, repo, recursive, global, workspaces)
-			require.NoError(t, reader.Init(t.Context()))
-			require.Len(t, reader.Entries(), 1)
-			done := make(chan struct{})
-			go func() { defer close(done); reader.Start(t.Context()) }()
-			t.Cleanup(func() { reader.Stop(); <-done })
-			await := func(what string, match func(persis.DAGChangeEvent) bool) {
-				t.Helper()
-				timeout := time.NewTimer(3 * time.Second)
-				defer timeout.Stop()
-				for {
-					select {
-					case event := <-reader.Events():
-						if match(event) {
-							return
-						}
-					case <-timeout.C:
-						t.Fatalf("missing %s", what)
-					}
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, "dags")
+	require.NoError(t, os.MkdirAll(dir, 0750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "scheduled.yaml"), []byte("steps:\n  - run: echo tick\n"), 0600))
+	base := filepath.Join(root, "config", "base.yaml")
+	repo := newRepository(dir, WithSkipExamples(true), WithBaseConfig(base), WithFileCache(fileutil.NewCache[*ir.DAG]("watch", 2, 0)))
+	reader := NewFileEntryReader(dir, repo, false, base)
+	require.NoError(t, reader.Init(t.Context()))
+	require.Len(t, reader.Entries(), 1)
+	done := make(chan struct{})
+	go func() { defer close(done); reader.Start(t.Context()) }()
+	t.Cleanup(func() { reader.Stop(); <-done })
+	await := func(what string, match func(persis.DAGChangeEvent) bool) {
+		t.Helper()
+		timeout := time.NewTimer(3 * time.Second)
+		defer timeout.Stop()
+		for {
+			select {
+			case event := <-reader.Events():
+				if match(event) {
+					return
 				}
+			case <-timeout.C:
+				t.Fatalf("missing %s", what)
 			}
-			expect := func(kind persis.DAGChangeType, queue string) {
-				t.Helper()
-				await(fmt.Sprintf("change %v with queue %q", kind, queue), func(event persis.DAGChangeEvent) bool {
-					return event.Type == kind && (kind == persis.DAGChangeDeleted || event.DAG.ProcGroup() == queue)
-				})
-			}
-			// On Windows a base file op fails while the reader still holds it
-			// open (Go file handles do not share delete access), and a
-			// just-deleted watched directory stays delete-pending until its
-			// watch handle closes; retry until both settle.
-			retryFileOp := func(op func() error) {
-				t.Helper()
-				require.EventuallyWithT(t, func(c *assert.CollectT) {
-					assert.NoError(c, op())
-				}, 5*time.Second, 10*time.Millisecond)
-			}
-			write := func(body string) {
-				t.Helper()
-				retryFileOp(func() error { return os.MkdirAll(filepath.Dir(base), 0750) })
-				retryFileOp(func() error { return os.WriteFile(base, []byte(body), 0600) })
-			}
-			write("queue: pool\n")
-			expect(persis.DAGChangeUpdated, "pool")
-			write("queue: [")
-			expect(persis.DAGChangeDeleted, "")
-			// The DAG comes back once the base reads again. WriteFile
-			// truncates before it writes, so the reader may first add the DAG
-			// under the empty base, with its own queue, and then update it.
-			write("queue: recovered\n")
-			added := false
-			await("the DAG added back with queue \"recovered\"", func(event persis.DAGChangeEvent) bool {
-				added = added || event.Type == persis.DAGChangeAdded
-				return added && event.Type != persis.DAGChangeDeleted && event.DAG.ProcGroup() == "recovered"
-			})
-			replacement := filepath.Join(filepath.Dir(base), "replacement.tmp")
-			require.NoError(t, os.WriteFile(replacement, []byte("queue: atomic\n"), 0600))
-			retryFileOp(func() error { return os.Rename(replacement, base) })
-			expect(persis.DAGChangeUpdated, "atomic")
-			// Recreating a directory before the debounce expires must restore its watch.
-			retryFileOp(func() error { return os.RemoveAll(filepath.Dir(base)) })
-			write("queue: restored\n")
-			expect(persis.DAGChangeUpdated, "restored")
-			write("queue: final\n")
-			expect(persis.DAGChangeUpdated, "final")
-			retryFileOp(func() error { return os.Remove(base) })
-			expect(persis.DAGChangeUpdated, "scheduled")
+		}
+	}
+	expect := func(kind persis.DAGChangeType, queue string) {
+		t.Helper()
+		await(fmt.Sprintf("change %v with queue %q", kind, queue), func(event persis.DAGChangeEvent) bool {
+			return event.Type == kind && (kind == persis.DAGChangeDeleted || event.DAG.ProcGroup() == queue)
 		})
 	}
+	// On Windows a base file op fails while the reader still holds it
+	// open (Go file handles do not share delete access), and a
+	// just-deleted watched directory stays delete-pending until its
+	// watch handle closes; retry until both settle.
+	retryFileOp := func(op func() error) {
+		t.Helper()
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			assert.NoError(c, op())
+		}, 5*time.Second, 10*time.Millisecond)
+	}
+	write := func(body string) {
+		t.Helper()
+		retryFileOp(func() error { return os.MkdirAll(filepath.Dir(base), 0750) })
+		retryFileOp(func() error { return os.WriteFile(base, []byte(body), 0600) })
+	}
+	write("queue: pool\n")
+	expect(persis.DAGChangeUpdated, "pool")
+	write("queue: [")
+	expect(persis.DAGChangeDeleted, "")
+	// The DAG comes back once the base reads again. WriteFile
+	// truncates before it writes, so the reader may first add the DAG
+	// under the empty base, with its own queue, and then update it.
+	write("queue: recovered\n")
+	added := false
+	await("the DAG added back with queue \"recovered\"", func(event persis.DAGChangeEvent) bool {
+		added = added || event.Type == persis.DAGChangeAdded
+		return added && event.Type != persis.DAGChangeDeleted && event.DAG.ProcGroup() == "recovered"
+	})
+	replacement := filepath.Join(filepath.Dir(base), "replacement.tmp")
+	require.NoError(t, os.WriteFile(replacement, []byte("queue: atomic\n"), 0600))
+	retryFileOp(func() error { return os.Rename(replacement, base) })
+	expect(persis.DAGChangeUpdated, "atomic")
+	// Recreating a directory before the debounce expires must restore its watch.
+	retryFileOp(func() error { return os.RemoveAll(filepath.Dir(base)) })
+	write("queue: restored\n")
+	expect(persis.DAGChangeUpdated, "restored")
+	write("queue: final\n")
+	expect(persis.DAGChangeUpdated, "final")
+	retryFileOp(func() error { return os.Remove(base) })
+	expect(persis.DAGChangeUpdated, "scheduled")
 }
 
 // calendarWatchFrom is a business day of calendar jp until a test makes it
@@ -1008,7 +1017,7 @@ func startCalendarWatch(t *testing.T, calendars string, opts ...EntryReaderOptio
 
 	repo := newRepository(dir, WithSkipExamples(true), WithCalendars(spec.NewCalendarSource(calendars)),
 		WithFileCache(fileutil.NewCache[*ir.DAG]("calendar-watch", 2, 0)))
-	reader := NewFileEntryReader(dir, repo, false, "", "", append([]EntryReaderOption{WatchCalendars(calendars)}, opts...)...)
+	reader := NewFileEntryReader(dir, repo, false, "", append([]EntryReaderOption{WatchCalendars(calendars)}, opts...)...)
 	require.NoError(t, reader.Init(t.Context()))
 	entries := reader.Entries()
 	require.Len(t, entries, 1)
@@ -1086,7 +1095,7 @@ func TestCalendarPollIdle(t *testing.T) {
 	require.NoError(t, os.WriteFile(calendarFile, []byte("holidays: [2027-01-01]\n"), 0600))
 	dir := t.TempDir()
 	repo := newRepository(dir, WithSkipExamples(true))
-	reader := NewFileEntryReader(dir, repo, false, "", "", WatchCalendars(calendars))
+	reader := NewFileEntryReader(dir, repo, false, "", WatchCalendars(calendars))
 	require.NoError(t, reader.Init(t.Context()))
 	t.Cleanup(reader.Stop)
 	require.False(t, reader.polledInputsChanged())
@@ -1123,12 +1132,9 @@ func TestDAGWatchSymlinkRoot(t *testing.T) {
 		}
 		require.NoError(t, err)
 	}
-	workspaces := workspace.BaseConfigDir(dir)
-	require.NoError(t, os.MkdirAll(filepath.Join(workspaces, "ops"), 0750))
-	require.NoError(t, os.WriteFile(filepath.Join(workspaces, "ops", "base.yaml"), []byte("queue: inherited\n"), 0600))
 	path := writeDAGFile(t, dir, "scheduled.yaml", "scheduled")
-	repo := newRepository(dir, WithSkipExamples(true), WithWorkspaceBaseConfigDir(workspaces))
-	reader := NewFileEntryReader(dir, repo, false, "", workspaces)
+	repo := newRepository(dir, WithSkipExamples(true))
+	reader := NewFileEntryReader(dir, repo, false, "")
 	require.NoError(t, reader.Init(t.Context()))
 	require.Len(t, reader.Entries(), 1)
 	done := make(chan struct{})
@@ -1185,7 +1191,7 @@ func TestBaseWatchSymlink(t *testing.T) {
 			}
 			symlink(destination, link)
 			repo := newRepository(dir, WithBaseConfig(base), WithSkipExamples(true))
-			reader := NewFileEntryReader(dir, repo, false, base, "")
+			reader := NewFileEntryReader(dir, repo, false, base)
 			require.NoError(t, reader.Init(t.Context()))
 			watchAdded := make(chan struct{})
 			targetParent := filepath.Dir(target)
@@ -1252,51 +1258,42 @@ func TestBaseWatchSymlink(t *testing.T) {
 // base config change, as kqueue can when the target of a dangling base
 // symlink is created. The symlink poll still applies the change.
 func TestBaseWatchPollsMissedEvent(t *testing.T) {
-	for _, scope := range []string{"global", "workspace"} {
-		t.Run(scope, func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			dir := filepath.Join(root, "dags")
-			require.NoError(t, os.MkdirAll(dir, 0750))
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "scheduled.yaml"), []byte("labels: [workspace=ops]\nsteps:\n  - run: echo tick\n"), 0600))
-			base := filepath.Join(root, "config", "base.yaml")
-			global, workspaces := base, ""
-			if scope == "workspace" {
-				global, workspaces = "", filepath.Join(root, "workspaces")
-				base = filepath.Join(workspaces, "ops", "base.yaml")
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, "dags")
+	require.NoError(t, os.MkdirAll(dir, 0750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "scheduled.yaml"), []byte("steps:\n  - run: echo tick\n"), 0600))
+	base := filepath.Join(root, "config", "base.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(base), 0750))
+	target := filepath.Join(root, "shared", "base.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0750))
+	// Where symlinks are unavailable, the base file itself is created.
+	if err := os.Symlink(target, base); err != nil {
+		if runtime.GOOS != "windows" {
+			require.NoError(t, err)
+		}
+		target = base
+	}
+	repo := newRepository(dir, WithSkipExamples(true), WithBaseConfig(base))
+	reader := NewFileEntryReader(dir, repo, false, base,
+		WithWatcher(newSilentWatcher), withResyncInterval(0), withSymlinkPollInterval(50*time.Millisecond))
+	require.NoError(t, reader.Init(t.Context()))
+	done := make(chan struct{})
+	go func() { defer close(done); reader.Start(t.Context()) }()
+	t.Cleanup(func() { reader.Stop(); <-done })
+	require.NoError(t, os.WriteFile(target, []byte("queue: recovered\n"), 0600))
+	timeout := time.NewTimer(3 * time.Second)
+	defer timeout.Stop()
+	for {
+		select {
+		case event := <-reader.Events():
+			// A poll can also see the file between its truncation and write.
+			if event.Type == persis.DAGChangeUpdated && event.DAG.ProcGroup() == "recovered" {
+				return
 			}
-			require.NoError(t, os.MkdirAll(filepath.Dir(base), 0750))
-			target := filepath.Join(root, "shared", "base.yaml")
-			require.NoError(t, os.MkdirAll(filepath.Dir(target), 0750))
-			// Where symlinks are unavailable, the base file itself is created.
-			if err := os.Symlink(target, base); err != nil {
-				if runtime.GOOS != "windows" {
-					require.NoError(t, err)
-				}
-				target = base
-			}
-			repo := newRepository(dir, WithSkipExamples(true), WithBaseConfig(global), WithWorkspaceBaseConfigDir(workspaces))
-			reader := NewFileEntryReader(dir, repo, false, global, workspaces,
-				WithWatcher(newSilentWatcher), withResyncInterval(0), withSymlinkPollInterval(50*time.Millisecond))
-			require.NoError(t, reader.Init(t.Context()))
-			done := make(chan struct{})
-			go func() { defer close(done); reader.Start(t.Context()) }()
-			t.Cleanup(func() { reader.Stop(); <-done })
-			require.NoError(t, os.WriteFile(target, []byte("queue: recovered\n"), 0600))
-			timeout := time.NewTimer(3 * time.Second)
-			defer timeout.Stop()
-			for {
-				select {
-				case event := <-reader.Events():
-					// A poll can also see the file between its truncation and write.
-					if event.Type == persis.DAGChangeUpdated && event.DAG.ProcGroup() == "recovered" {
-						return
-					}
-				case <-timeout.C:
-					t.Fatal("base config change missed by the watcher was not observed")
-				}
-			}
-		})
+		case <-timeout.C:
+			t.Fatal("base config change missed by the watcher was not observed")
+		}
 	}
 }
 
@@ -1374,12 +1371,10 @@ func newRefreshTestReader(t *testing.T, dir string, recursive bool, storeOpts ..
 	opts := append([]Option{WithSkipExamples(true), WithRecursiveDiscovery(recursive)}, storeOpts...)
 	store := &countingStore{Store: NewStore(dir, opts...)}
 	repo := persis.NewDAGRepository(store, persis.DAGRepositoryOptions{
-		BaseConfigPath:         store.baseConfigPath,
-		BaseConfigFallback:     store.baseConfigFallback,
-		WorkspaceBaseConfigDir: store.workspaceBaseConfigDir,
+		BaseConfigPath: store.baseConfigPath,
 	})
-	er := NewFileEntryReader(dir, repo, recursive, store.baseConfigPath, store.workspaceBaseConfigDir,
-		WithWatcher(newSilentWatcher), CheckBaseConfigFallback(store.baseConfigFallback...))
+	er := NewFileEntryReader(dir, repo, recursive, store.baseConfigPath,
+		WithWatcher(newSilentWatcher))
 	events := make(chan persis.DAGChangeEvent, 64)
 	er.events = events
 	require.NoError(t, er.Init(context.Background()))
@@ -1459,68 +1454,36 @@ func TestEntryReaderRefreshLoadsOnlyChangedDAGs(t *testing.T) {
 }
 
 // TestEntryReaderRefreshLoadsAllOnBaseConfigChange verifies a base config
-// change loads every DAG again, since each one merges it. A fallback base
-// config, which applies while the base config file is missing, counts too,
-// although the reader does not watch it, and stops counting once that file
-// exists.
+// change loads every DAG again, since each one merges it.
 func TestEntryReaderRefreshLoadsAllOnBaseConfigChange(t *testing.T) {
-	for _, scope := range []string{"global", "workspace", "fallback"} {
-		t.Run(scope, func(t *testing.T) {
-			root := t.TempDir()
-			dir := filepath.Join(root, "dags")
-			require.NoError(t, os.MkdirAll(dir, 0750))
-			for _, id := range []string{"a", "b"} {
-				path := filepath.Join(dir, id+".yaml")
-				require.NoError(t, os.WriteFile(path, []byte("labels: [workspace=ops]\nsteps:\n  - run: echo tick\n"), 0600))
-				ageFile(t, path)
-			}
-			recursive := scope == "workspace"
-			base := filepath.Join(root, "base.yaml")
-			opts := []Option{WithBaseConfig(base)}
-			switch scope {
-			case "workspace":
-				workspaces := filepath.Join(root, "workspaces")
-				base = filepath.Join(workspaces, "ops", "base.yaml")
-				opts = []Option{WithWorkspaceBaseConfigDir(workspaces)}
-			case "fallback":
-				opts = []Option{WithBaseConfig(filepath.Join(root, "missing.yaml")), WithBaseConfigFallback(base)}
-			}
-			require.NoError(t, os.MkdirAll(filepath.Dir(base), 0750))
-			require.NoError(t, os.WriteFile(base, []byte("queue: before\n"), 0600))
-			er, events, store := newRefreshTestReader(t, dir, recursive, opts...)
-			ctx := context.Background()
-			store.takeLoads()
-
-			require.NoError(t, os.WriteFile(base, []byte("queue: after\n"), 0600))
-			require.NoError(t, er.refreshRegistry(ctx))
-			for i := range 2 {
-				event := nextEvent(t, events)
-				assert.Equal(t, persis.DAGChangeUpdated, event.Type)
-				assert.Equal(t, "after", event.DAG.ProcGroup())
-				// The refresh is one change: only its last event ends it.
-				assert.Equal(t, i == 0, event.More)
-			}
-			assert.Equal(t, []string{"a", "b"}, store.takeLoads())
-
-			require.NoError(t, er.refreshRegistry(ctx))
-			expectNoEvent(t, events, 100*time.Millisecond)
-			assert.Empty(t, store.takeLoads())
-			if scope != "fallback" {
-				return
-			}
-
-			require.NoError(t, os.WriteFile(store.baseConfigPath, []byte("queue: own\n"), 0600))
-			require.NoError(t, er.refreshRegistry(ctx))
-			for range 2 {
-				assert.Equal(t, "own", nextEvent(t, events).DAG.ProcGroup())
-			}
-			store.takeLoads()
-			require.NoError(t, os.WriteFile(base, []byte("queue: ignored\n"), 0600))
-			require.NoError(t, er.refreshRegistry(ctx))
-			expectNoEvent(t, events, 100*time.Millisecond)
-			assert.Empty(t, store.takeLoads())
-		})
+	root := t.TempDir()
+	dir := filepath.Join(root, "dags")
+	require.NoError(t, os.MkdirAll(dir, 0750))
+	for _, id := range []string{"a", "b"} {
+		path := filepath.Join(dir, id+".yaml")
+		require.NoError(t, os.WriteFile(path, []byte("steps:\n  - run: echo tick\n"), 0600))
+		ageFile(t, path)
 	}
+	base := filepath.Join(root, "base.yaml")
+	require.NoError(t, os.WriteFile(base, []byte("queue: before\n"), 0600))
+	er, events, store := newRefreshTestReader(t, dir, false, WithBaseConfig(base))
+	ctx := context.Background()
+	store.takeLoads()
+
+	require.NoError(t, os.WriteFile(base, []byte("queue: after\n"), 0600))
+	require.NoError(t, er.refreshRegistry(ctx))
+	for i := range 2 {
+		event := nextEvent(t, events)
+		assert.Equal(t, persis.DAGChangeUpdated, event.Type)
+		assert.Equal(t, "after", event.DAG.ProcGroup())
+		// The refresh is one change: only its last event ends it.
+		assert.Equal(t, i == 0, event.More)
+	}
+	assert.Equal(t, []string{"a", "b"}, store.takeLoads())
+
+	require.NoError(t, er.refreshRegistry(ctx))
+	expectNoEvent(t, events, 100*time.Millisecond)
+	assert.Empty(t, store.takeLoads())
 }
 
 // TestEntryReaderRefreshReloadsDAGLoadedWithRemovedBaseConfig covers a base
@@ -1540,7 +1503,7 @@ func TestEntryReaderRefreshReloadsDAGLoadedWithRemovedBaseConfig(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(base, []byte("queue: transient\n"), 0600))
 	// The watch loop records the base config state before it applies a DAG event.
-	er.baseConfigState = describeBaseConfigStateSet(er.baseConfigPath, er.workspaceBaseConfigDir)
+	er.baseConfigState = describeBaseConfigStateSet(er.baseConfigPath)
 	er.handleFSEvent(ctx, fsnotify.Event{Name: path, Op: fsnotify.Write})
 	require.Equal(t, "transient", nextEvent(t, events).DAG.ProcGroup())
 
@@ -1703,7 +1666,7 @@ func startSilentEntryReaderWith(t *testing.T, dir string, repo *persis.DAGReposi
 	t.Helper()
 
 	opts = append([]EntryReaderOption{WithWatcher(newSilentWatcher)}, opts...)
-	er := NewFileEntryReader(dir, repo, recursive, "", "", opts...)
+	er := NewFileEntryReader(dir, repo, recursive, "", opts...)
 	events := make(chan persis.DAGChangeEvent, 64)
 	er.events = events
 
@@ -1910,7 +1873,7 @@ func TestCalendarWatchUnusableDir(t *testing.T) {
 	require.NoError(t, os.WriteFile(calendars, nil, 0600))
 
 	repo := newRepository(dir, WithSkipExamples(true), WithCalendars(spec.NewCalendarSource(calendars)))
-	reader := NewFileEntryReader(dir, repo, false, "", "", WatchCalendars(calendars))
+	reader := NewFileEntryReader(dir, repo, false, "", WatchCalendars(calendars))
 	require.NoError(t, reader.Init(t.Context()))
 	t.Cleanup(reader.Stop)
 	assert.Len(t, reader.Entries(), 1)
@@ -1924,7 +1887,7 @@ func TestCalendarWatchUnusableDir(t *testing.T) {
 func TestEntryReaderClosesWatcherAfterLastUse(t *testing.T) {
 	dir := t.TempDir()
 	watcher := newRemoveHoldingWatcher()
-	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "",
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "",
 		WithWatcher(func() filenotify.FileWatcher { return watcher }))
 	require.NoError(t, er.Init(t.Context()))
 	go er.Start(t.Context())
@@ -1946,7 +1909,7 @@ func TestEntryReaderStopCutsRefreshShort(t *testing.T) {
 	dir := t.TempDir()
 	store := &holdingMetadataStore{Store: NewStore(dir, WithSkipExamples(true)), loading: make(chan struct{}, 1)}
 	watcher := &silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
-	er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), false, "", "",
+	er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), false, "",
 		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
 	require.NoError(t, er.Init(t.Context()))
 	go er.Start(t.Context())
@@ -1990,7 +1953,7 @@ func TestEntryReaderStopEndsRefreshBetweenWatches(t *testing.T) {
 			}
 			held := filepath.Join(dir, tc.held)
 			watcher := newHoldingWatcher(func(op, name string) bool { return op == "add" && name == held })
-			er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), true, "", "",
+			er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), true, "",
 				WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
 			require.NoError(t, er.Init(t.Context()))
 			watcher.armed.Store(true)
@@ -2020,7 +1983,7 @@ func TestEntryReaderStopEndsWatchRemovals(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "x", "y"), 0o750))
 	watcher := newHoldingWatcher(func(op, _ string) bool { return op == "remove" })
-	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true), WithRecursiveDiscovery(true)), true, "", "",
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true), WithRecursiveDiscovery(true)), true, "",
 		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
 	require.NoError(t, er.Init(t.Context()))
 	watcher.armed.Store(true)
@@ -2100,7 +2063,7 @@ func (s *holdingMetadataStore) GetMetadata(ctx context.Context, _ string) (*ir.D
 func TestEntryReaderStopWithoutStartClosesWatcher(t *testing.T) {
 	dir := t.TempDir()
 	watcher := newRemoveHoldingWatcher()
-	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "",
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "",
 		WithWatcher(func() filenotify.FileWatcher { return watcher }))
 	require.NoError(t, er.Init(t.Context()))
 	er.Stop()
@@ -2129,7 +2092,7 @@ func TestEntryReaderStopBeforeInitOpensNoWatcher(t *testing.T) {
 		dir := t.TempDir()
 		writeDAGFile(t, dir, "loaded.yaml", "loaded")
 		var opened atomic.Int32
-		er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true), WithRecursiveDiscovery(recursive)), recursive, "", "",
+		er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true), WithRecursiveDiscovery(recursive)), recursive, "",
 			WithWatcher(func() filenotify.FileWatcher {
 				opened.Add(1)
 				return newSilentWatcher()
@@ -2148,7 +2111,7 @@ func TestEntryReaderStopBeforeInitOpensNoWatcher(t *testing.T) {
 func TestEntryReaderStopAfterStartClosesLaterWatcher(t *testing.T) {
 	dir := t.TempDir()
 	var watchers []*removeHoldingWatcher
-	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "",
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "",
 		WithWatcher(func() filenotify.FileWatcher {
 			w := newRemoveHoldingWatcher()
 			watchers = append(watchers, w)
@@ -2219,7 +2182,7 @@ func TestEntryReaderFilesInPlace(t *testing.T) {
 	// The index is kept apart, as a server keeps it, so no write of it
 	// makes the DAG directory.
 	repo := persis.NewDAGRepository(l.store("weather", WithIndexDir(t.TempDir())), persis.DAGRepositoryOptions{})
-	er := NewFileEntryReader(l.dir("weather"), repo, false, "", "", IncludeFilesInPlace(), withResyncInterval(0))
+	er := NewFileEntryReader(l.dir("weather"), repo, false, "", IncludeFilesInPlace(), withResyncInterval(0))
 	require.NoError(t, er.Init(t.Context()))
 	t.Cleanup(er.Stop)
 	require.Empty(t, er.Entries())
@@ -2308,7 +2271,7 @@ func TestEntryReaderStopEndsInit(t *testing.T) {
 
 				watcher := newRemoveHoldingWatcher()
 				store := newHeldLoadStore(dir, recursive, completes)
-				er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), recursive, "", "",
+				er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), recursive, "",
 					WithWatcher(func() filenotify.FileWatcher { return watcher }))
 
 				initErr := make(chan error, 1)
@@ -2351,7 +2314,7 @@ func TestEntryReaderWatchesAfterCanceledInit(t *testing.T) {
 
 	var watchers []*addCountingWatcher
 	store := newHeldLoadStore(dir, false, false)
-	er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), false, "", "",
+	er := NewFileEntryReader(dir, persis.NewDAGRepository(store, persis.DAGRepositoryOptions{}), false, "",
 		WithWatcher(func() filenotify.FileWatcher {
 			w := &addCountingWatcher{removeHoldingWatcher: newRemoveHoldingWatcher()}
 			watchers = append(watchers, w)

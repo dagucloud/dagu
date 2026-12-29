@@ -17,16 +17,17 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
-	terminalpkg "github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
+	terminalpkg "github.com/dagucloud/dagu/v3/internal/service/frontend/terminal"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -51,32 +52,32 @@ func (h *shellHost) OpenSignIn(_ context.Context, ns namespace.Namespace, cli st
 	return h.box, nil
 }
 
-func (h *shellHost) ID() (string, error)                        { return "host", nil }
-func (h *shellHost) List(context.Context) ([]owner.Info, error) { return nil, nil }
-func (h *shellHost) Stop(context.Context, owner.Namespace, string) (owner.Ending, error) {
-	return nil, owner.ErrNotFound
+func (h *shellHost) ID() (string, error)                          { return "host", nil }
+func (h *shellHost) List(context.Context) ([]storage.Info, error) { return nil, nil }
+func (h *shellHost) Stop(context.Context, storage.Namespace, string) (client.Ending, error) {
+	return nil, storage.ErrNotFound
 }
-func (h *shellHost) Delete(context.Context, owner.Namespace, string) (owner.Ending, error) {
-	return nil, owner.ErrNotFound
+func (h *shellHost) Delete(context.Context, storage.Namespace, string) (client.Ending, error) {
+	return nil, storage.ErrNotFound
 }
-func (h *shellHost) Check(context.Context) error   { return nil }
-func (h *shellHost) Unsupported() error            { return nil }
-func (h *shellHost) Limits() (owner.Limits, error) { return owner.Limits{}, nil }
+func (h *shellHost) Check(context.Context) error     { return nil }
+func (h *shellHost) Unsupported() error              { return nil }
+func (h *shellHost) Limits() (storage.Limits, error) { return storage.Limits{}, nil }
 
-func (h *shellHost) Defaults() (owner.Defaults, error) { return owner.Defaults{}, nil }
+func (h *shellHost) Defaults() (storage.Defaults, error) { return storage.Defaults{}, nil }
 
-func (h *shellHost) SignIns(context.Context, owner.Namespace) ([]owner.SignIn, error) {
+func (h *shellHost) SignIns(context.Context, storage.Namespace) ([]storage.SignIn, error) {
 	return nil, nil
 }
 
-func (h *shellHost) SignOut(context.Context, owner.Namespace, string) error { return nil }
+func (h *shellHost) SignOut(context.Context, storage.Namespace, string) error { return nil }
 
-func (h *shellHost) Settings(context.Context) (owner.SettingsReport, error) {
-	return owner.SettingsReport{}, nil
+func (h *shellHost) Settings(context.Context) (storage.SettingsReport, error) {
+	return storage.SettingsReport{}, nil
 }
 
-func (h *shellHost) SetSettings(context.Context, owner.HostSettings) (owner.SettingsReport, error) {
-	return owner.SettingsReport{}, nil
+func (h *shellHost) SetSettings(context.Context, storage.HostSettings) (storage.SettingsReport, error) {
+	return storage.SettingsReport{}, nil
 }
 
 type shellBox struct {
@@ -346,7 +347,7 @@ func operatorToken(t *testing.T, server test.Server, admin string) string {
 	server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username: "operator",
 		Password: "operatorpass",
-		Role:     api.UserRoleOperator,
+		Role:     new(api.UserRoleOperator),
 	}).WithBearerToken(admin).ExpectStatus(http.StatusCreated).Send(t)
 
 	resp := server.Client().Post("/api/v1/auth/login", api.LoginRequest{

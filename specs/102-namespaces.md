@@ -51,10 +51,10 @@ The [design document](../rfcs/003-projects.md) gives the reasons behind namespac
 | Know what a namespace keeps apart, and what it does not | [What a namespace separates](#what-a-namespace-separates) |
 | Write and run a DAG in a namespace | [For authors](#for-authors) |
 | Share a DAG between namespaces | [Library](#library) |
-| Turn namespaces on, create them, or give people access | [For admins](#for-admins) |
+| Create namespaces, or give people access | [For admins](#for-admins) |
 | Keep the DAGs of a namespace in a repository | [Git sync](#git-sync) |
 | Upgrade a v2 server | [Migration from v2](#migration-from-v2) |
-| Call the API of a server with namespaces | [For clients](#for-clients) |
+| Call the API | [For clients](#for-clients) |
 
 ## Terms
 
@@ -128,8 +128,7 @@ The other examples in this spec use this server.
 | Server | | `config.yaml`, encryption key, license, audit log, connection to Dagu Cloud |
 
 Namespaces do not inherit settings from the server or from each other. A change in one namespace never changes
-what the DAGs of another namespace run with. The one exception is the
-[base config after a migration](#base-config-of-migrated-namespaces).
+what the DAGs of another namespace run with.
 
 A setting that a DAG runs with belongs to a namespace. Business calendars are the one exception. A calendar
 that a DAG of any namespace uses cannot be deleted. The error names only the DAGs that the caller can see.
@@ -221,7 +220,7 @@ another DAG started it.
 | --- | --- |
 | Base config | The [base config](#base-config) of the namespace, then the DAG file |
 | Secret | The secret of that name in the namespace |
-| Profile | The profile defaults of the namespace, then the selected profile of the namespace |
+| Profile | The profile defaults of the namespace, then the selected profile of the namespace. A run that selects none uses the default profile of its DAG, or else the one that the profile defaults select |
 | Connection | The connection of that name in the namespace |
 | Notification routes | The routes of the namespace. They send to server-wide channels |
 | Incident policies | The policy of the DAG, which inherits that of the namespace. Policies name server-wide providers |
@@ -247,7 +246,7 @@ command channel gets `NAMESPACE_NAME` and `NAMESPACE_DISPLAY_NAME`.
 
 - A DAG gets the base config of its namespace, and then its own file.
 - A namespace without a `base.yaml` has no base config. The base config of the default namespace does not
-  apply to it. Only a namespace [from a migration](#base-config-of-migrated-namespaces) differs.
+  apply to it.
 - A child run gets the base config of the namespace of its caller. This holds wherever the child DAG is: in
   the caller's file, in its own file or in the library.
 
@@ -433,28 +432,19 @@ you give the path of the test file.
 
 ## For admins
 
-### Turning namespaces on
+### Before you upgrade from v2
 
-From v3.0, namespaces are always on. In v2, they are off until you turn them on in `config.yaml`, or with
-`DAGU_EXPERIMENTAL_NAMESPACES=true`:
+From v3.0, namespaces are always on. Dagu ignores the switch of v2, `experimental_namespaces` and
+`DAGU_EXPERIMENTAL_NAMESPACES`.
 
-```yaml
-experimental_namespaces: true
-```
-
-While namespaces are off, Dagu uses the same files, API, commands and UI as before them.
-
-The first start with namespaces on moves the data of the server to a new layout. This holds for every server,
-also for one without workspaces. Before you turn them on:
+The first start of v3.0 moves the data of a v2 server to a new layout. This holds for every server, also for
+one without workspaces. Before you upgrade:
 
 1. Read the [preview](#preview).
 2. Stop every server, scheduler and coordinator that uses the data.
 3. Back up `<data_dir>` and the DAG directories. **There is no other way back.**
 
-When you turn namespaces off again, the data does not move back. Dagu then logs a warning, and shows none of
-the runs and settings that moved.
-
-All servers, schedulers and coordinators that share a data directory need the same setting.
+All servers, schedulers and coordinators that share a data directory must be v3.0 or later.
 
 ### Access
 
@@ -468,7 +458,11 @@ namespace, the higher of the two counts.
   manages API keys and service accounts.
 - For people without a role in a namespace, it does not exist. Requests for its DAGs, runs, logs and wiki
   pages get `404`, and no list or search names it.
+- The Prometheus metrics name the DAGs of every namespace. Unless they are public, reading them needs a
+  server-wide role, and any role is enough. A caller with grants alone gets `403`.
 - When sign-in is turned off, every caller counts as an admin.
+- With external authorization, a request sees what the policy allowed it. One allowed on a namespace, or on a
+  DAG or run of it, sees that namespace alone. One allowed on the server, and MCP, sees every namespace.
 
 To change these settings of a namespace, a person needs this role in it, or a higher one:
 
@@ -605,10 +599,10 @@ with its runs, settings and grants:
 | Folder | Holds |
 | --- | --- |
 | `<data_dir>/namespaces/<name>/` | The data of the namespace, such as its runs, logs, artifacts and settings |
-| `.namespaces/<name>/` in a folder of your own | One kind of data of the namespace, when you set `paths.log_dir`, `paths.artifact_dir`, `paths.dag_runs_dir` or `paths.dag_run_work_dir` |
-| `.namespaces/<name>.library/` in the same folder | The same kind of data, for the runs of library DAGs in the namespace |
+| `namespaces/<name>/` in a folder of your own | One kind of data of the namespace, when you set `paths.log_dir`, `paths.artifact_dir`, `paths.dag_runs_dir` or `paths.dag_run_work_dir` |
+| `namespaces/<name>.library/` in the same folder | The same kind of data, for the runs of library DAGs in the namespace |
 
-With `paths.log_dir: /var/log/dagu`, the logs of `intraday` are in `/var/log/dagu/.namespaces/intraday/`.
+With `paths.log_dir: /var/log/dagu`, the logs of `intraday` are in `/var/log/dagu/namespaces/intraday/`.
 
 All namespaces encrypt their secrets with the key of the server: `DAGU_ENCRYPTION_KEY`, or else the file
 `auth/encryption_key` in `<data_dir>`. A copy of the data of a namespace opens on another server only with the
@@ -626,6 +620,8 @@ A DAG directory must not share a folder with data of Dagu. Dagu refuses to start
 
 Another folder inside `<data_dir>` is allowed, such as `/data/dags`.
 
+Dagu also refuses to start when a folder of your own, such as `paths.log_dir`, is `<data_dir>`.
+
 **Example.** When the Dagu home and `<data_dir>` are the same folder `/data`, the default `<namespaces_dir>`
 is `/data/namespaces`, where Dagu keeps its data. Dagu refuses to start until you set another folder:
 
@@ -635,18 +631,22 @@ paths:
   namespaces_dir: /data/dag-namespaces
 ```
 
-The Helm chart uses this layout. Before you turn namespaces on there, set the variable `DAGU_NAMESPACES_DIR`
-to `/data/dag-namespaces` in `extraEnv`.
+The Helm chart uses this layout. From version 3.0, the chart sets `<namespaces_dir>` to `/data/dag-namespaces`.
+With an older chart, set the variable `DAGU_NAMESPACES_DIR` to this path in `extraEnv` before you upgrade the
+server to v3.0.
 
 #### Warnings at startup
 
 | Warning | Reason |
 | --- | --- |
 | `<namespaces_dir>` and `<dags_dir>` are on different file systems | A container that mounts only `dags` loses the DAG files of all other namespaces when it is recreated. The Namespaces page also shows this warning |
-| `paths.queue_dir`, `paths.suspend_flags_dir` or `paths.proc_dir` is set | With namespaces, Dagu does not use these paths |
+| `paths.queue_dir`, `paths.suspend_flags_dir`, `paths.proc_dir` or `paths.event_store_dir` is set | Dagu does not use these paths |
 
-`paths.dag_state_dir`, `paths.webhooks_dir`, `paths.views_dir` and `paths.event_store_dir` have no use either.
-All seven only tell the migration where v2 kept the data.
+A Dagu Desktop profile records `paths.event_store_dir` even when nothing sets it, so the value of the profile
+causes no warning.
+
+`paths.dag_state_dir`, `paths.webhooks_dir` and `paths.views_dir` have no use either. All seven only tell the
+migration where v2 kept the data.
 
 ### Git sync
 
@@ -657,6 +657,11 @@ DAG directory, and publishes edits back. [Spec 115](115-mcp-sync-tool.md) define
   holds a credential, only whether it is set.
 - Whoever can edit the DAGs of the namespace can pull and publish.
 - Only admins change the settings, on the Git sync page or through the API. The audit log records each change.
+- The file `base.yaml` at the top of the folder is the [base config](#base-config) of the namespace. It syncs
+  like a DAG file. The default namespace has its base config outside its DAG directory, so its git sync
+  leaves out a `base.yaml` in the repository.
+- A base config can hold credentials, so its text on the Git sync page needs the role `developer`, as on the
+  Base config page.
 
 Several namespaces can use one repository, each with a folder of its own.
 
@@ -675,8 +680,8 @@ The namespace has a repository, a branch, a folder in the repository and one kin
   them after its next start.
 - An update changes only the fields that it has.
 - **Auto sync** pulls once per interval. The interval is up to one year. 0 means no schedule.
-- **Read-only.** With publishing turned off, nobody can edit the DAGs of the namespace in Dagu. They change
-  only with a pull.
+- **Read-only.** With publishing turned off, nobody can edit the DAGs of the namespace in Dagu, or the base
+  config that its git sync copies. They change only with a pull.
 
 **The default namespace** can also get its settings from `git_sync` in `config.yaml` or from its environment
 variables. Then nobody can change them in the UI or the API. `git_sync` accepts a token or an SSH key, which
@@ -697,6 +702,10 @@ Clients of admins can use these routes. They answer `503` on a server without co
 
 - A file that only the repository has is added. A file that the repository changed or deleted changes in the
   same way, unless someone edited it in Dagu.
+- A changed file is replaced whole. A program that has it open, such as the shell of a running step, reads
+  the old version to its end, and the next start reads the new one. On NFS, a program on another host may
+  get a read error instead. When Dagu cannot replace a file, as when Windows keeps it open, the file stays as
+  it was and the pull fails with an error that names it.
 - An edited file becomes a conflict when the repository changed or deleted it too.
 - A file that the sync did not bring stays. It becomes a conflict when the repository has another file at its
   path. `daily.yml` and `daily.yaml` count as the same path.
@@ -707,6 +716,17 @@ the repository. Until a pull of the new folder finishes, publish, delete and mov
 the pull is already running, they wait for it.
 
 **Another repository or branch.** The DAG files stay as they are until the next pull.
+
+#### Deleted files
+
+A synced file is `missing` when it does not exist, also when a file has taken the place of its folder. A file
+that Dagu fails to look up or read keeps the status it had, and the sync status names it.
+
+**Delete all missing** (`dagu sync delete --all-missing`) deletes from the branch only the files that are still
+gone when it runs. When Dagu finds none of the synced files of a directory, its disk may not be mounted, so the
+deletion is refused with an error that names the directory. A pull then [restores the
+files](115-mcp-sync-tool.md#files-deleted-in-dagu). Deleting files by name still works, but not for a file that
+Dagu cannot look up.
 
 #### One sync for each file
 
@@ -761,8 +781,8 @@ Workers belong to the server, and run steps of every namespace.
 - A run waits in its queue until a worker that can take it connects.
 - The Workers page names the namespace of each run, and leaves out the runs that the person cannot see.
 
-**Different versions.** A worker or coordinator older than v2.29, and one with namespaces off, does not know
-namespaces:
+**Different versions.** A worker or coordinator older than v2.29, and one of v2 with namespaces off, does not
+know namespaces:
 
 | Worker | Coordinator | Result |
 | --- | --- | --- |
@@ -770,7 +790,7 @@ namespaces:
 | Does not | Knows namespaces | The worker gets only runs of the default namespace. The Workers page marks it |
 | Knows namespaces | Does not | The worker gets no runs. Its log and `dagu worker --check` say why |
 
-All coordinators that share a data directory must know namespaces.
+All coordinators that share a data directory must be v3.0 or later.
 
 ### Audit log
 
@@ -780,29 +800,27 @@ Entries from before the migration keep their `workspace`.
 
 ## Migration from v2
 
-The first start with namespaces on turns a v2 server into one with namespaces. Each workspace becomes a
-namespace. DAGs without a `workspace` label belong to the default namespace.
+The first start of v3.0 turns a v2 server into one with namespaces. Each workspace becomes a namespace. DAGs without a `workspace` label belong to the default namespace.
 
 The migration moves runs, logs and settings. **It changes and moves no DAG file, base config, wiki page or
 skill.** A DAG runs from the same file as before, with the same relative paths, under the same name, with the
 same settings, apart from the cases in the [report](#report).
 
-Before you start, read [what to do first](#turning-namespaces-on). You cannot go back to v2 without a backup.
+Before you start, read [what to do first](#before-you-upgrade-from-v2). You cannot go back to v2 without a backup.
 
 ### Preview
 
 ```sh
-DAGU_EXPERIMENTAL_NAMESPACES=true dagu migrate workspaces
+dagu migrate workspaces
 ```
 
-This command shows what the migration would do, and changes nothing. You can run it while v2 runs, or on a
-copy of the data. It prints the new namespaces, the data that moves, and everything that
+This command of v3.0 shows what the migration would do, and changes nothing. You can run it while v2 runs, or
+on a copy of the data. It prints the new namespaces, the data that moves, and everything that
 [needs attention](#report), with what to do.
 
 - It exits with 0, also when something needs attention. It fails only when it cannot read the data.
 - It lists [overlapping paths](#overlapping-paths) that would stop the first start.
 - After the migration, it prints the report of the migration.
-- While namespaces are off, the command does not exist.
 
 ### First start
 
@@ -810,13 +828,17 @@ Stop every v2 server, scheduler and coordinator first. Workers can keep running.
 or coordinator that still runs, but **it cannot detect a v2 server**.
 
 The first Dagu process that reads the data then migrates it. This can be a server, or just a command such as
-`dagu status`. Other processes wait for it. A worker does not migrate and does not wait.
+`dagu status`. Other processes wait for it. A worker does not migrate and does not wait. The embedded engine
+of the Go module has no namespaces and does not migrate either. It refuses data that was migrated, since a
+server would not see the runs that it records there.
 
 1. Dagu cancels every active run, and waits until its processes have ended. Waiting runs stay in their queues,
    in the same order. A run on a worker is marked as cancelled, and stops when the worker connects again.
 2. Dagu moves the data. When it has to copy to another file system without enough free space, it moves nothing
    and waits for space.
 3. Dagu logs the [report](#report), and starts to work.
+
+When there is nothing to migrate, as on a new install, Dagu logs nothing about it.
 
 A migration that was interrupted continues at the next start. Under Dagu Desktop, the migration cancels no run
 and waits until none is active ([Spec 110](110-desktop-mode.md#migration-wait)).
@@ -842,6 +864,7 @@ migration waits for: a run, a v2 process or free space. Every other request gets
 | Suspended DAG | Suspended |
 | Base config | See [Base config of migrated namespaces](#base-config-of-migrated-namespaces) |
 | Secrets, profiles, notification routes and incident policies | See [Settings of migrated namespaces](#settings-of-migrated-namespaces) |
+| Saved views of `X` | Saved views of `X`. Those of all workspaces, and of DAGs without one, stay in the default namespace |
 | Notification channels, notification settings, incident providers | Server-wide |
 | Connections of `X` | [Connections](107-connections.md#ownership) of `X` |
 | Connections of DAGs without a workspace | Connections of the default namespace |
@@ -851,8 +874,13 @@ migration waits for: a run, a v2 process or free space. Every other request gets
 | Webhook URLs and tokens | They keep working, and reach the DAG in its namespace |
 | Roles, and mappings of groups | See [Access after migration](#access-after-migration) |
 
-The migration also creates the empty DAG directory of each new namespace. When it cannot, such as below a
-read-only folder, it logs a warning and goes on. The DAGs still run from their files.
+The migration also creates the DAG directory of each new namespace. When it cannot, such as below a read-only
+folder, and the namespace gets no [base config](#base-config-of-migrated-namespaces), it logs a warning and
+goes on. The DAGs still run from their files.
+
+**A DAG named `namespaces`.** In a folder of your own, such as `paths.log_dir`, v2 kept the data of such a DAG
+in `namespaces/`, where the data of the namespaces now goes. The migration moves the data of the DAG into
+`namespaces/default/namespaces/` in the same folder.
 
 **The same name in several namespaces.** v2 kept the data of a DAG by its name. When DAGs of several
 namespaces have the same name, or their files do, the data goes here:
@@ -880,17 +908,25 @@ run only there, with the settings of `X`.
 
 ### Base config of migrated namespaces
 
-Until `X` has the file `<namespaces_dir>/X/base.yaml`, its DAGs get the same base configs as in v2, in this
-order:
+In v2, the DAGs of workspace `X` got two base configs, the second over the first:
 
-1. the base config of the default namespace
+1. the global one, at `paths.base_config`
 2. `<dags_dir>/workspaces/X/base.yaml`
 
-So a change to the base config of the default namespace still reaches `X`. For scheduled runs, it can take up
-to five minutes.
+Namespaces inherit nothing, so the migration writes the result to `<namespaces_dir>/X/base.yaml`. The DAGs of
+`X` keep the settings that they had.
 
-As soon as `<namespaces_dir>/X/base.yaml` exists, it is the only base config of `X`. The Namespaces page then
-lists the settings of the default namespace that you may want to add to it.
+- From then on, this file is the only base config of `X`. A change to one of the two v2 files does not reach
+  `X`.
+- The migration does not change the v2 files. The one at `paths.base_config` is now the base config of the
+  default namespace. Nothing reads the other one any more.
+- The new file also has the credentials of the v2 files. Only the user that runs Dagu can read it.
+- A comment at the top names the v2 files. When both had settings, their own comments are not in the new file.
+- When `<namespaces_dir>/X/base.yaml` already exists, the migration leaves it as it is.
+- When a v2 file is not valid, such as with broken YAML, `X` gets a copy of that file alone. So its DAGs do not
+  load, as in v2, until someone corrects the copy. A comment in it names the file whose settings it lacks.
+- When Dagu cannot write the file, it does not start, and the error names the folder. Otherwise the DAGs would
+  run without their settings.
 
 ### Settings of migrated namespaces
 
@@ -898,7 +934,7 @@ In v2, a workspace inherited the global settings. Namespaces inherit nothing, so
 
 | v2 setting | Namespace `X` gets |
 | --- | --- |
-| Secrets, profiles and profile defaults | Its own, and a copy of each global one. When both have the same name, its own stays |
+| Secrets, profiles and profile defaults | Its own, and a copy of each global one. When both have the same name, its own stays. The profile defaults select the default profile that `X` had |
 | Notification routes and incident policies | Its own, when `X` did not inherit the global ones. Otherwise a copy of the global ones |
 
 The global settings themselves go to the default namespace. A later change there does not reach the copies.
@@ -1004,6 +1040,7 @@ and what needs attention, in groups:
 | `cancelled-run` | Runs that the migration cancelled |
 | `renamed-workspace` | Workspaces whose namespace has another name |
 | `file-in-place` | Files that [run in place](#files-that-run-in-place) |
+| `copied-base-config` | The [base config](#base-config-of-migrated-namespaces) that each namespace got, with the v2 files that it was made from |
 | `copied-global-setting` | Global settings that were copied into the namespaces of workspaces |
 | `library-in-dags-dir` | DAGs of a library inside `<dags_dir>`. v2 scheduled them, and Dagu now does not. To schedule one again, move its file into a DAG directory |
 | `link-out-of-dags-dir` | DAGs behind a symbolic link that leads out of `<dags_dir>`. Dagu no longer finds them. To get one back, move its file into a DAG directory |
@@ -1043,12 +1080,22 @@ request addresses the default namespace.
 A run that a request starts, queues or retries belongs to the namespace of the request.
 
 No request reads or changes base config, secrets, profiles, notification routes or incident policies outside a
-namespace. A v2 client that writes a global one changes the one of the default namespace.
+namespace. Three of these settings have other routes than in v2:
+
+| Settings of a namespace | Route | Route in v2 |
+| --- | --- | --- |
+| Notification routes | `/notification-routes/namespace` | `/notification-routes/global` |
+| Incident policies | `/incident-policies/namespace` | `/incident-policies/global` |
+| Profile defaults | `/profiles/_defaults` | `/profiles/_global` |
+
+The routes of v2 answer `404`. So do its routes for workspaces: `/workspaces`, `/settings/workspaces/*`,
+`/notification-routes/workspaces/*`, `/incident-policies/workspaces/*` and `/profiles/_workspaces/*`. Dagu does
+not read the parameter `workspace`.
 
 | Case | Status |
 | --- | --- |
 | The namespace does not exist, or the caller has no role in it. Both get the same answer | `404` |
-| The namespace has no DAG of this name. The error and its field `details.namespaces` name the namespaces that have one, as far as the caller can see them | `404` |
+| The namespace has no DAG of this name. The error and its field `details.namespaces` name the namespaces that have one, as far as the caller can see them. With external authorization, they name none | `404` |
 | The route does not take `namespace`, or the request has it twice | `400` |
 | The server has not opened the data of the namespace. Try again in a few seconds | `503` |
 
@@ -1074,7 +1121,8 @@ namespace, also when the namespace has a DAG of the same name. These requests ta
 
 A queue in `config.yaml` lists the runs of the namespaces that the caller can see, each with its namespace.
 `hiddenQueuedCount` and `hiddenRunningCount` count the waiting and the active runs of the others. No field
-says to which namespaces or DAGs these belong.
+says to which namespaces or DAGs these belong. With external authorization, a queue lists the runs of the
+namespace that the request or the event stream names, and counts the others.
 
 #### Routes for namespaces
 
@@ -1095,7 +1143,7 @@ without a namespace, and `warnings` about paths.
 | --- | --- |
 | The name or the display name is invalid | `400` |
 | The caller is not an admin | `403` |
-| The namespace or the report does not exist, or namespaces are off | `404` |
+| The namespace or the report does not exist | `404` |
 | The name is taken, or the request is refused for another reason. The error names it | `409` |
 
 ### Search
@@ -1106,8 +1154,13 @@ the search that returned it.
 
 ### Live updates
 
-The event stream `GET /events/stream` takes `namespace`. All topics of a stream belong to this namespace. A
-client that needs two namespaces opens two streams.
+The event stream `GET /events/stream` takes `namespace`. All topics of a stream belong to this namespace,
+except `dagrunnotices:allnamespaces`. A client that needs two namespaces opens two streams.
+
+The topic `dagrunnotices:allnamespaces` gives the latest changes of runs in every namespace that the caller can
+see, up to 100. Each change names its namespace. With external authorization, the topic needs `stream.read` on the
+server. Without it, the topic fails with the code `unauthorized`, and `dagrunnotices:all` still gives the changes of
+the stream's namespace.
 
 A stream always opens, since a browser cannot read the error of a refused one. When it cannot serve its
 namespace, the topics fail with the code `invalid_namespace`, and `message` gives the reason:
@@ -1121,10 +1174,12 @@ namespace, the topics fail with the code `invalid_namespace`, and `message` give
 | The namespace does not exist, or the caller has no role in it | The error above, when it adds topics |
 | The caller loses the role, or the namespace is deleted | A `topic_error` event with the error above for each topic |
 | The credentials of the caller stop working | The stream closes |
+| The external policy stops allowing `stream.read` on the server | A `topic_error` event with the code `unauthorized` for `dagrunnotices:allnamespaces` |
 | A request to `/events/stream/topics` names another namespace than the stream | `400` |
 | The stream has `library` | The error above. The library has no live updates |
 
-Dagu checks the role and the credentials with each heartbeat of the stream, every 10 seconds by default.
+Dagu checks the role, the credentials and the external policy with each heartbeat of the stream, every 10 seconds by
+default.
 
 ### Webhooks
 
@@ -1187,7 +1242,6 @@ option, variable or command logs a warning.
 
 | Old name | New name |
 | --- | --- |
-| `experimental_projects`, `DAGU_EXPERIMENTAL_PROJECTS` | `experimental_namespaces`, `DAGU_EXPERIMENTAL_NAMESPACES` |
 | `paths.projects_dir`, `DAGU_PROJECTS_DIR`, `--projects-dir` | `paths.namespaces_dir`, `DAGU_NAMESPACES_DIR`, `--namespaces-dir` |
 | `project_mappings`, `default_project_access`, and their variables such as `DAGU_AUTH_OIDC_PROJECT_MAPPINGS` | `namespace_mappings`, `default_namespace_access`, and variables such as `DAGU_AUTH_OIDC_NAMESPACE_MAPPINGS` |
 | `project` in a mapping | `namespace` |
@@ -1212,6 +1266,8 @@ Dagu also still gives the old names, beside the new ones:
 - `project` in the default payload of a webhook channel
 - `projects` in the answers about a shared key
 
-While namespaces are off, the hook for external authorization gets the old names: the resource type and
-property `project`, and the actions `projects.read` and `projects.write`. While they are on, it gets the new
-ones.
+Dagu ignores the old switch, `experimental_projects` and `DAGU_EXPERIMENTAL_PROJECTS`, as it does the new one.
+
+The hook for external authorization gets only the new names: the resource type and property `namespace`, and
+the actions `namespaces.read` and `namespaces.write`. Before you upgrade to v3.0, rename `project`,
+`projects.read` and `projects.write` in your policy.

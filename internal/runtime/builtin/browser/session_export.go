@@ -16,10 +16,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/browserhost/writegate"
-	"github.com/dagucloud/dagu/v2/internal/cmn/replaycache"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
+	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/goccy/go-yaml"
 )
 

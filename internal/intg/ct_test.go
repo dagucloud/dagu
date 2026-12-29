@@ -4,6 +4,7 @@
 package intg_test
 
 import (
+	"archive/tar"
 	"context"
 	"fmt"
 	"io"
@@ -15,8 +16,8 @@ import (
 	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	specs "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
@@ -282,6 +283,29 @@ steps:
 				"SHELL_OPERATOR_OUT1": "line1\nline2",
 				"SHELL_PIPE_OUT1":     "HELLO",
 				"DOLLAR_SHELL_OUT1":   "$HOME",
+			},
+		},
+		{
+			// The quotes of a command are for the shell. Without them, the
+			// shell runs the text after a semicolon as another command.
+			name: "ShellFieldKeepsQuotes",
+			dagConfigFunc: func(_ string) string {
+				return fmt.Sprintf(`
+container:
+  image: %s
+  shell: ["/bin/sh"]
+steps:
+  - run: echo "a  b; echo c"
+    output: SHELL_QUOTES_OUT
+  - run:
+      - echo "a  b; echo c"
+      - echo 'd  e'
+    output: SHELL_LIST_QUOTES_OUT
+`, testImage)
+			},
+			expectedOutputs: map[string]any{
+				"SHELL_QUOTES_OUT":      "a  b; echo c",
+				"SHELL_LIST_QUOTES_OUT": "a  b; echo c\nd  e",
 			},
 		},
 		{
@@ -868,6 +892,27 @@ steps:
 			},
 		},
 		{
+			// Each command of a list reaches the shell with its quotes, as a
+			// single command does.
+			name: "StepContainerShellListKeepsQuotes",
+			dagConfigFunc: func(_ string) string {
+				return fmt.Sprintf(`
+steps:
+  - name: shell-list-quotes
+    container:
+      image: %s
+      shell: ["/bin/sh"]
+    run:
+      - echo "a  b; echo c"
+      - echo 'd  e'
+    output: STEP_SHELL_LIST_QUOTES_OUT
+`, testImage)
+			},
+			expectedOutputs: map[string]any{
+				"STEP_SHELL_LIST_QUOTES_OUT": "a  b; echo c\nd  e",
+			},
+		},
+		{
 			// Regression test for: https://github.com/dagucloud/dagu/issues/1709
 			// Step-level container with shell field should support && operators.
 			// Without shell wrapping, && is passed as a literal argument.
@@ -1346,4 +1391,149 @@ steps:
 			"STEP_VAR_OUT": "step level variable",
 		})
 	})
+}
+
+// A program in a container publishes outputs through DAGU_OUTPUT_FILE, as one
+// on the host does, while its logs hold anything (Spec 037).
+func TestContainerStepOutputs(t *testing.T) {
+	requireDockerDaemon(t)
+	t.Parallel()
+	requireLinuxContainerRuntime(t)
+
+	tests := []struct {
+		name      string
+		dagConfig string
+	}{
+		{
+			name: "NewContainer",
+			dagConfig: `
+steps:
+  - id: build
+    action: docker.run
+    with:
+      image: alpine:3
+      auto_remove: true
+      command: sh -c 'echo "version=log"; echo version=1.2.3 > "$DAGU_OUTPUT_FILE"'
+    outputs:
+      - name: version
+  - id: deploy
+    run: echo "${steps.build.outputs.version}"
+    output: OUT
+`,
+		},
+		{
+			name: "ReadOnlyRootFilesystem",
+			dagConfig: `
+steps:
+  - id: build
+    action: docker.run
+    with:
+      image: alpine:3
+      auto_remove: true
+      host:
+        ReadonlyRootfs: true
+      command: sh -c 'echo version=1.2.3 > "$DAGU_OUTPUT_FILE"'
+    outputs:
+      - name: version
+  - id: deploy
+    run: echo "${steps.build.outputs.version}"
+    output: OUT
+`,
+		},
+		{
+			// The second command appends to what the first wrote.
+			name: "NonRootUserWithCommands",
+			dagConfig: `
+steps:
+  - id: build
+    container:
+      image: alpine:3
+      user: "1000:1000"
+      shell: ["/bin/sh"]
+    run:
+      - printf 'version=' >> "$DAGU_OUTPUT_FILE"
+      - echo 1.2.3 >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: version
+  - id: deploy
+    run: echo "${steps.build.outputs.version}"
+    output: OUT
+`,
+		},
+		{
+			// Both steps run in the container of the DAG at the same time.
+			name: "ParallelStepsInDAGContainer",
+			dagConfig: `
+type: graph
+container:
+  image: alpine:3
+  user: "1000:1000"
+steps:
+  - id: major
+    run: sh -c 'sleep 1; echo value=1 > "$DAGU_OUTPUT_FILE"'
+    outputs:
+      - name: value
+  - id: minor
+    run: sh -c 'sleep 1; echo value=2.3 > "$DAGU_OUTPUT_FILE"'
+    outputs:
+      - name: value
+  - id: deploy
+    run: echo "${steps.major.outputs.value}.${steps.minor.outputs.value}"
+    output: OUT
+`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			th := test.Setup(t)
+			dag := th.DAG(t, tt.dagConfig)
+			dag.Agent().RunSuccess(t)
+			dag.AssertOutputs(t, map[string]any{"OUT": "1.2.3"})
+		})
+	}
+}
+
+// A container that runs on after the step keeps no output file of it.
+func TestContainerStepOutputs_ExistingContainer(t *testing.T) {
+	parallelUnlessWindows(t)
+	requireLinuxContainerRuntime(t)
+
+	th := test.Setup(t)
+	dockerClient := requireDockerClient(t)
+	containerName := fmt.Sprintf("dagu-outputs-%d", time.Now().UnixNano())
+	containerID := createLongRunningContainer(t, th, dockerClient, containerName)
+	defer removeContainer(t, th, dockerClient, containerID)
+
+	dag := th.DAG(t, fmt.Sprintf(`
+steps:
+  - id: build
+    action: docker.run
+    with:
+      container_name: %s
+      exec:
+        user: "1000"
+      command: sh -c 'echo version=1.2.3 > "$DAGU_OUTPUT_FILE"'
+    outputs:
+      - name: version
+  - id: deploy
+    run: echo "${steps.build.outputs.version}"
+    output: OUT
+`, containerName))
+	dag.Agent().RunSuccess(t)
+	dag.AssertOutputs(t, map[string]any{"OUT": "1.2.3"})
+
+	files, err := dockerClient.CopyFromContainer(th.Context, containerID, client.CopyFromContainerOptions{SourcePath: "/__dagu_output"})
+	require.NoError(t, err)
+	defer func() { _ = files.Content.Close() }()
+	archive := tar.NewReader(files.Content)
+	for {
+		header, err := archive.Next()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		require.NotEqual(t, byte(tar.TypeReg), header.Typeflag, "left %s in the container", header.Name)
+	}
 }

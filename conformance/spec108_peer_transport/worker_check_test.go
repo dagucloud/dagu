@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
-	"github.com/dagucloud/dagu/v2/internal/test/nettest"
-	"github.com/dagucloud/dagu/v2/internal/test/peercert"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+	"github.com/dagucloud/dagu/v3/internal/test/nettest"
+	"github.com/dagucloud/dagu/v3/internal/test/peercert"
 )
 
 // dagu worker --check prints the start line and the ignored-setting warnings
@@ -30,12 +30,11 @@ func TestWorkerCheckBuiltinTLS(t *testing.T) {
 	sharedHome := []string{"DAGU_HOME=" + t.TempDir()}
 	addr := startCoordinator(t, dagu, sharedHome)
 
-	result := dagu.RunWithEnv(sharedHome, "worker", "--check", "--worker.coordinators="+addr,
-		"--peer.client-ca-file=/etc/dagu/ca.crt")
+	result := dagu.RunWithEnv(sharedHome, "worker", "--check", "--worker.coordinators="+addr)
 
 	result.ExpectExitCode(0)
 	for _, want := range []string{
-		ignoredFileCA + "\n" + builtinFromDataDir + "\nCoordinator " + addr + "\n",
+		builtinFromDataDir + "\nCoordinator " + addr + "\n",
 		"  Transport: built-in TLS (from the coordinator's data directory)\n  Reachable: yes\n  Handshake: TLS\n",
 		"DNS:" + coordinatorCertName,
 		"  Credential: the peer token that the coordinator generated\n",
@@ -43,7 +42,7 @@ func TestWorkerCheckBuiltinTLS(t *testing.T) {
 	} {
 		assert.Contains(t, result.Stdout(), want)
 	}
-	result.ExpectStderrNotContains("Peer transport:", "Peer TLS setting ignored:")
+	result.ExpectStderrNotContains("Peer transport:")
 
 	result = dagu.RunWithEnv(sharedHome, "worker", "--check")
 
@@ -132,7 +131,7 @@ func TestWorkerCheckHandshake(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result := dagu.Run("worker", "--check", "--worker.coordinators="+addr,
-				"--peer.insecure=false", "--peer.client-ca-file="+tc.caFile)
+				"--peer.client-ca-file="+tc.caFile)
 
 			result.ExpectExitCode(1)
 			for _, want := range []string{
@@ -145,6 +144,23 @@ func TestWorkerCheckHandshake(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Behind a proxy that passes only plaintext, a worker with a TLS setting does
+// not pass the check, which says what to change (Spec 108 §When TLS fails).
+func TestWorkerCheckPlaintextProxy(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	caFile, _ := peercert.Write(t, t.TempDir(), peercert.Options{Name: "ca"})
+	proxy := plaintextProxy(t, startCoordinator(t, dagu, nil))
+
+	result := dagu.Run("worker", "--check", "--worker.coordinators="+proxy, "--peer.client-ca-file="+caFile)
+
+	result.ExpectExitCode(1)
+	assert.Contains(t, result.Stdout(), "  Transport: TLS (from peer TLS files)\n")
+	assert.Contains(t, result.Stdout(), "  The coordinator's address did not answer with TLS. "+
+		"If a proxy on the way passes only plaintext, let it pass TLS, or set peer.insecure: true to use plaintext.\n")
+	assert.NotContains(t, result.Stdout(), "h2c")
 }
 
 // A coordinator that requires a client certificate refuses none, and one

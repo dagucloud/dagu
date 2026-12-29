@@ -22,20 +22,20 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"google.golang.org/grpc"
 	grpcbackoff "google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
@@ -177,7 +177,8 @@ type clientImpl struct {
 	stateCoordinatorMu sync.Mutex
 	stateCoordinators  map[string]pinnedStateCoordinator
 
-	// older holds the coordinators a worker with namespaces on polls no more.
+	// older holds the coordinators that answer without namespaces, which the
+	// worker polls no more.
 	older olderCoordinators
 }
 
@@ -908,8 +909,8 @@ func (cli *clientImpl) ownerMembers(ctx context.Context, owner serviceregistry.H
 			add(member)
 		}
 	}
-	// A coordinator a worker with namespaces on refused would answer for its
-	// namespace runs as for default-namespace ones.
+	// A coordinator the worker refused would answer for its namespace runs as
+	// for default-namespace ones.
 	candidates = cli.older.serving(candidates, time.Now())
 	if len(candidates) > 0 {
 		if failedKey := cli.cachedOwnerFailure(owner); failedKey != "" && len(candidates) > 1 {
@@ -1457,7 +1458,7 @@ func fillWorkerMetadata(worker, other *coordinatorv1.WorkerInfo) {
 	if worker.SandboxHost == nil {
 		worker.SandboxHost = other.SandboxHost
 	}
-	// Only a coordinator with namespaces on reports it.
+	// Only a coordinator that serves namespaces reports it.
 	worker.DefaultNamespaceOnly = worker.DefaultNamespaceOnly || other.DefaultNamespaceOnly
 	// Certificate fields belong to a certificate heartbeat only, never to
 	// one a newer coordinator reports as on the peer token.

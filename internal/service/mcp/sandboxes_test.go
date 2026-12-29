@@ -15,13 +15,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	daguapi "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	daguapi "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 )
 
 // sandboxHostStub has the sandboxes called names, of which busy is in use,
@@ -40,7 +41,7 @@ type sandboxHostStub struct {
 
 func (h *sandboxHostStub) ID() (string, error) { return "server-id", nil }
 
-func (h *sandboxHostStub) List(ctx context.Context) ([]owner.Info, error) {
+func (h *sandboxHostStub) List(ctx context.Context) ([]storage.Info, error) {
 	if h.stalls {
 		<-ctx.Done()
 		return nil, frontendapi.ErrSandboxAnswerLost
@@ -48,27 +49,27 @@ func (h *sandboxHostStub) List(ctx context.Context) ([]owner.Info, error) {
 	if h.listErr != nil {
 		return nil, h.listErr
 	}
-	var infos []owner.Info
+	var infos []storage.Info
 	for _, name := range h.names {
-		infos = append(infos, owner.Info{Name: name, Namespace: owner.Namespace{Name: "default"}})
+		infos = append(infos, storage.Info{Name: name, Namespace: storage.Namespace{Name: "default"}})
 	}
 	return infos, nil
 }
 
-func (h *sandboxHostStub) Stop(_ context.Context, _ owner.Namespace, name string) (owner.Ending, error) {
+func (h *sandboxHostStub) Stop(_ context.Context, _ storage.Namespace, name string) (client.Ending, error) {
 	return h.act("stop", name)
 }
 
-func (h *sandboxHostStub) Delete(_ context.Context, _ owner.Namespace, name string) (owner.Ending, error) {
+func (h *sandboxHostStub) Delete(_ context.Context, _ storage.Namespace, name string) (client.Ending, error) {
 	return h.act("delete", name)
 }
 
-func (h *sandboxHostStub) act(action, name string) (owner.Ending, error) {
+func (h *sandboxHostStub) act(action, name string) (client.Ending, error) {
 	switch {
 	case !slices.Contains(h.names, name):
-		return nil, owner.ErrNotFound
+		return nil, storage.ErrNotFound
 	case name == "busy":
-		return nil, fmt.Errorf("%w: a step of etl runs in it", owner.ErrInUse)
+		return nil, fmt.Errorf("%w: a step of etl runs in it", client.ErrInUse)
 	}
 	h.actions = append(h.actions, action+" "+name)
 	end := time.Now()
@@ -100,13 +101,13 @@ func (h *sandboxHostStub) Check(context.Context) error {
 
 func (h *sandboxHostStub) Unsupported() error { return nil }
 
-func (h *sandboxHostStub) Limits() (owner.Limits, error) { return owner.Limits{}, nil }
+func (h *sandboxHostStub) Limits() (storage.Limits, error) { return storage.Limits{}, nil }
 
-func (h *sandboxHostStub) Defaults() (owner.Defaults, error) { return owner.Defaults{}, nil }
+func (h *sandboxHostStub) Defaults() (storage.Defaults, error) { return storage.Defaults{}, nil }
 
 // Settings returns settings whose default image is node:26.
-func (h *sandboxHostStub) Settings(context.Context) (owner.SettingsReport, error) {
-	return owner.SettingsReport{DefaultImage: owner.Setting[string]{Value: "node:26", BuiltIn: "node:26"}}, nil
+func (h *sandboxHostStub) Settings(context.Context) (storage.SettingsReport, error) {
+	return storage.SettingsReport{DefaultImage: storage.Setting[string]{Value: "node:26", BuiltIn: "node:26"}}, nil
 }
 
 type workerHostStub struct {
@@ -133,8 +134,11 @@ func (w workerSandboxesStub) Host(_ context.Context, id string) (frontendapi.San
 	return nil, "", frontendapi.ErrSandboxHostNotFound
 }
 
-func newSandboxService(opts ...frontendapi.APIOption) *Service {
+// newSandboxService returns a service whose API serves the default namespace.
+func newSandboxService(t *testing.T, opts ...frontendapi.APIOption) *Service {
+	t.Helper()
 	cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}}
+	opts = append(opts, withDefaultNamespace(t))
 	return &Service{api: frontendapi.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil, opts...)}
 }
 
@@ -148,7 +152,7 @@ func workerHost(id string, ready, connected bool, host *sandboxHostStub) workerH
 // a host that does not answer hides none of the others.
 func TestReadSandboxes(t *testing.T) {
 	t.Parallel()
-	svc := newSandboxService(
+	svc := newSandboxService(t,
 		frontendapi.WithSandboxHost(&sandboxHostStub{need: &sandbox.HostError{Missing: []sandbox.Need{{What: "KVM", Fix: "sudo modprobe kvm"}}}}),
 		frontendapi.WithWorkerSandboxes(workerSandboxesStub{
 			workerHost("linux", true, true, &sandboxHostStub{names: []string{"dev"}}),
@@ -190,7 +194,7 @@ func TestReadSandboxes(t *testing.T) {
 // A host where Dagu never starts a sandbox has no settings to show.
 func TestReadSandboxesUnsupported(t *testing.T) {
 	t.Parallel()
-	svc := newSandboxService(frontendapi.WithSandboxHost(&sandboxHostStub{need: &sandbox.HostError{Unsupported: true}}))
+	svc := newSandboxService(t, frontendapi.WithSandboxHost(&sandboxHostStub{need: &sandbox.HostError{Unsupported: true}}))
 	data, err := svc.listSandboxes(t.Context())
 	require.NoError(t, err)
 	hosts, ok := data["hosts"].([]sandboxHostView)
@@ -205,7 +209,7 @@ func TestReadSandboxesUnsupported(t *testing.T) {
 // than its own share of it.
 func TestReadSandboxesStalledWorker(t *testing.T) {
 	t.Parallel()
-	svc := newSandboxService(
+	svc := newSandboxService(t,
 		frontendapi.WithSandboxHost(&sandboxHostStub{names: []string{"dev"}}),
 		frontendapi.WithWorkerSandboxes(workerSandboxesStub{workerHost("stalled", true, true, &sandboxHostStub{stalls: true})}))
 	synctest.Test(t, func(t *testing.T) {
@@ -245,7 +249,7 @@ func TestSandboxActions(t *testing.T) {
 			t.Parallel()
 			server := &sandboxHostStub{names: []string{"dev", "busy"}}
 			worker := &sandboxHostStub{names: []string{"dev"}}
-			svc := newSandboxService(frontendapi.WithSandboxHost(server),
+			svc := newSandboxService(t, frontendapi.WithSandboxHost(server),
 				frontendapi.WithWorkerSandboxes(workerSandboxesStub{workerHost("linux", true, true, worker)}))
 
 			result := callUpgrade(t, cloudUser(tc.role), svc.executeTool, tc.args)
@@ -269,7 +273,7 @@ func TestSandboxActions(t *testing.T) {
 func TestSandboxActionsGoOn(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		svc := newSandboxService(frontendapi.WithSandboxHost(&sandboxHostStub{names: []string{"slow"}}))
+		svc := newSandboxService(t, frontendapi.WithSandboxHost(&sandboxHostStub{names: []string{"slow"}}))
 		for _, action := range []string{"stop_sandbox", "delete_sandbox"} {
 			result := callUpgrade(t, cloudUser(auth.RoleAdmin), svc.executeTool, map[string]any{"action": action, "name": "slow"})
 			require.False(t, result.IsError)
@@ -283,7 +287,7 @@ func TestSandboxActionsGoOn(t *testing.T) {
 // A server that keeps no sandboxes, such as an embedded one, says so.
 func TestSandboxesNotManaged(t *testing.T) {
 	t.Parallel()
-	svc := newSandboxService()
+	svc := newSandboxService(t)
 	ctx := cloudUser(auth.RoleAdmin)
 
 	read := callUpgrade(t, ctx, svc.readTool, map[string]any{"target": "sandboxes"})

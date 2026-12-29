@@ -9,16 +9,16 @@ import (
 	"fmt"
 	"time"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	profilepkg "github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	secretpkg "github.com/dagucloud/dagu/v3/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -161,13 +161,10 @@ func (h *Handler) ResolveRuntimeProfile(
 	return runtimeProfileToProto(resolved), nil
 }
 
-// runtimeProfileResolver returns the resolver for workers' requests. While
-// namespaces are on, the workspace a request names adds no layer.
+// runtimeProfileResolver returns the resolver for workers' requests: the
+// profiles of the task's namespace alone, whatever workspace a request names.
 func (h *Handler) runtimeProfileResolver(ctx context.Context) profilepkg.RuntimeResolver {
-	if h.namespacesEnabled {
-		return profilepkg.NewNamespaceResolver(h.stores(ctx).ProfileStore, h.stores(ctx).SecretStore)
-	}
-	return profilepkg.NewResolver(h.stores(ctx).ProfileStore, h.stores(ctx).SecretStore)
+	return profilepkg.NewNamespaceResolver(h.stores(ctx).ProfileStore, h.stores(ctx).SecretStore)
 }
 
 func (h *Handler) authorizeRuntimeProfile(ctx context.Context, req *coordinatorv1.ResolveRuntimeProfileRequest) error {

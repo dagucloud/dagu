@@ -18,10 +18,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
 )
 
 // A refused callback shows a fixed message, never the code or the state
@@ -156,10 +157,7 @@ func TestCallbackListenerLocalhost(t *testing.T) {
 	assert.True(t, listening("127.0.0.1:"+port))
 	assert.True(t, listening("[::1]:"+port))
 
-	other, err := net.Listen("tcp", "[::1]:0")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = other.Close() })
-	held := strconv.Itoa(other.Addr().(*net.TCPAddr).Port)
+	held := holdIPv6LoopbackPort(t)
 	assert.Error(t, listeners.Serve("http://localhost:"+held+connect.CallbackPath, "s2", until))
 	assert.False(t, listening("127.0.0.1:"+held))
 }
@@ -212,7 +210,7 @@ func newCallbackConnection(t *testing.T, connections connection.Store, callback 
 	})
 	require.NoError(t, err)
 	conn, err := connections.Create(ctx, &connection.Connection{
-		Workspace: "ops",
+		Namespace: namespace.DefaultName,
 		Name:      "work",
 		Provider:  connection.ProviderOAuth2,
 		App:       app.ID,
@@ -241,6 +239,27 @@ func freeLoopbackPort(t *testing.T) string {
 	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 	require.NoError(t, ln.Close())
 	return port
+}
+
+// holdIPv6LoopbackPort listens at a port of [::1] until the test ends, one
+// that no other test listens at on 127.0.0.1.
+func holdIPv6LoopbackPort(t *testing.T) string {
+	t.Helper()
+	for range 20 {
+		ln, err := net.Listen("tcp", "[::1]:0")
+		require.NoError(t, err)
+		port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+		ipv4, err := net.Listen("tcp", "127.0.0.1:"+port)
+		if err != nil {
+			_ = ln.Close()
+			continue
+		}
+		_ = ipv4.Close()
+		t.Cleanup(func() { _ = ln.Close() })
+		return port
+	}
+	require.FailNow(t, "no port is free on both loopback addresses")
+	return ""
 }
 
 // listening reports whether something accepts connections at addr.

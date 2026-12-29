@@ -10,8 +10,8 @@ import (
 	"regexp"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // outputNamePattern is the name a step output reference can address.
@@ -84,6 +84,11 @@ func (node *NodeData) SupplyOutputs(values map[string]string) error {
 		}
 		if isDeclared && declaration.Type == ir.StepDeclaredOutputTypeJSON && !json.Valid([]byte(value)) {
 			return fmt.Errorf("output %q must be valid JSON", name)
+		}
+		if isDeclared {
+			if err := checkDeclaredOutputSchema(declaration, value); err != nil {
+				return err
+			}
 		}
 
 		if named {

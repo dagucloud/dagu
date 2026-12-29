@@ -16,10 +16,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 // docsConnections serves the mcp connection of the steps with mcp_servers.
@@ -27,7 +27,7 @@ type docsConnections struct{ runtime.Connections }
 
 func (docsConnections) Connection(_ context.Context, name string) (*connection.Connection, error) {
 	if name == gatewayConnection {
-		return &connection.Connection{Workspace: "ops", Name: name, Provider: connection.ProviderMCP}, nil
+		return &connection.Connection{Namespace: "ops", Name: name, Provider: connection.ProviderMCP}, nil
 	}
 	return nil, connection.ErrNotFound
 }
@@ -194,9 +194,9 @@ func TestAgentRunACPTypedReply(t *testing.T) {
 	step.Outputs = []ir.StepOutputDeclaration{{Name: acpSessionOutput}}
 	outputFile := filepath.Join(t.TempDir(), "output")
 	require.NoError(t, os.WriteFile(outputFile, nil, 0o600))
-	run := newACPMCPRun(t, step, acpMCPDAG(t, "mcp-typed"), true, runtime.WithEnvVars("DAGU_OUTPUT_FILE="+outputFile))
+	run := newACPMCPRun(t, step, acpMCPDAG(t, "mcp-typed"), true)
 
-	require.NoError(t, run.exec.Run(run.ctx), run.stderr.String())
+	require.NoError(t, run.exec.Run(withOutputFile(run.ctx, outputFile)), run.stderr.String())
 
 	assert.Equal(t, `{"verdict":"accept"}`+"\n", run.stdout.String())
 	assert.Contains(t, run.stderr.String(), "agent: the reply of agent does not match output_schema")

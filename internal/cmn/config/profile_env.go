@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 )
 
 // ProfileEnv sorts the DAGU_* variables of an environment by what Dagu
@@ -83,7 +83,8 @@ var workingDirSettings = map[string]envValueKind{
 
 // SortProfileEnv sorts the DAGU_* variables of environ, whose entries have
 // the form NAME=value. A variable carries a credential when IsCredentialEnv
-// names it or its value holds a URL with a password. The configuration
+// names it or its value holds a URL with a password. The API key of an MCP
+// client is unsupported, as the service has no use for it. The configuration
 // reads the variables of the settings that `dagu config --values` lists,
 // DAGU_HOME, and the deprecated path variables.
 func SortProfileEnv(environ []string) ProfileEnv {
@@ -114,6 +115,8 @@ func SortProfileEnv(environ []string) ProfileEnv {
 			}
 		}
 		switch {
+		case key == prefix+mcpClientKey:
+			env.Unsupported = append(env.Unsupported, name)
 		case IsCredentialEnv(name) || len(urls) > 0:
 			env.Credentials = append(env.Credentials, name)
 		case !read:

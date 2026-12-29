@@ -345,6 +345,34 @@
     return invoke('set_locale', { locale: next }).catch(failWithError);
   }
 
+  // The status of the app's update, which the app sends once the page
+  // follows it, and those that the page calls after each change.
+  let update;
+  const updateListeners = new Set();
+  // The app learns in order of a page that leaves and follows again.
+  let updateCalls = Promise.resolve();
+  function callUpdate(command, args) {
+    updateCalls = updateCalls.then(() => invoke(command, args)).catch(() => {});
+  }
+  function followUpdate(listener) {
+    if (updateListeners.size === 0) {
+      const events = channel((status) => {
+        update = Object.freeze(status);
+        for (const listener of updateListeners) listener();
+      });
+      callUpdate('follow_update', { events });
+    }
+    updateListeners.add(listener);
+    return () => {
+      // The app tells of the update itself once no page shows it, as on the
+      // sign-in page.
+      if (updateListeners.delete(listener) && updateListeners.size === 0) {
+        update = undefined;
+        callUpdate('leave_update');
+      }
+    };
+  }
+
   const states = [
     [DesktopEventSource, ['CONNECTING', 'OPEN', 'CLOSED']],
     [DesktopWebSocket, ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED']],
@@ -364,8 +392,16 @@
         return locale;
       },
       setLocale,
-      // Updates the app as its menu does, which tells the user in a dialog.
+      // Restarts the app with the update that is ready, or checks for one.
+      // The status tells how it goes.
       updateApp: () => invoke('update_app').catch(failWithError),
+      // Shows the update that is ready, or checks for one.
+      showUpdate: () => invoke('show_update').catch(failWithError),
+      get update() {
+        return update;
+      },
+      followUpdate,
+      dismissUpdate: () => invoke('dismiss_update').catch(failWithError),
       ...mcp,
       openEventSource: (url, headers) => new DesktopEventSource(url, headers),
       openWebSocket: (url, headers) => new DesktopWebSocket(url, headers),

@@ -16,8 +16,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/hostpattern"
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/hostpattern"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
 	"golang.org/x/net/publicsuffix"
 	"golang.org/x/text/encoding/htmlindex"
 )
@@ -72,9 +72,6 @@ type rules struct {
 func newRules(policy Policy, secrets map[string]string) *rules {
 	var entries []string
 	for name, value := range secrets {
-		if value == "" {
-			continue
-		}
 		for _, form := range encodings(value) {
 			entries = append(entries, name+"="+form)
 		}
@@ -82,9 +79,14 @@ func newRules(policy Policy, secrets map[string]string) *rules {
 	return &rules{policy: policy, secrets: secrets, masker: masking.NewMasker(masking.SourcedEnvVars{Secrets: entries})}
 }
 
-// encodings returns value as it is and as a form, a URL, or JSON encodes
-// it.
+// encodings returns value as it is and as a form, a URL, or JSON encodes it.
+// It leaves out the line breaks at the end of value, which a page can drop, and
+// returns nothing for a value with nothing else.
 func encodings(value string) []string {
+	value = strings.TrimRight(value, "\r\n")
+	if value == "" {
+		return nil
+	}
 	quoted, _ := json.Marshal(value)
 	return []string{value, url.QueryEscape(value), url.PathEscape(value), string(quoted[1 : len(quoted)-1])}
 }
@@ -167,9 +169,6 @@ func pathMatches(path, pattern string) bool {
 // carries reports whether body holds value as a form, a URL, or JSON
 // would encode it.
 func carries(body []byte, value string) bool {
-	if value == "" {
-		return false
-	}
 	for _, form := range encodings(value) {
 		if bytes.Contains(body, []byte(form)) {
 			return true

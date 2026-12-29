@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 	"github.com/stretchr/testify/require"
 )
 
@@ -28,12 +28,14 @@ const gitSyncToken = "s3cret-git-token"
 // repository served over HTTP with a token, and a developer of the namespace
 // pulls and pushes. The files come from and go to that path, the clone is
 // in the namespace's state directory, and the DAG directory holds no .git.
+// The namespace's base config comes with its DAG files.
 // The developer cannot change the settings and reads them with only
 // whether the token is set. No response, file, or log holds the token.
 func TestNamespaceGitSync(t *testing.T) {
 	t.Parallel()
 
 	remote, repoURL := serveGitRepository(t, map[string]string{
+		"intraday/base.yaml":    "env:\n  - REGION: eu\n",
 		"intraday/etl.yaml":     "steps:\n  - run: echo etl\n",
 		"day-ahead/report.yaml": "steps:\n  - run: echo report\n",
 	})
@@ -82,6 +84,9 @@ func TestNamespaceGitSync(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, body)
 	dagDir := filepath.Join(in.home, "namespaces", "intraday")
 	require.FileExists(t, filepath.Join(dagDir, "etl.yaml"))
+	code, body = authorized(t, http.MethodGet, base+"/settings/base-config?namespace=intraday", developer, "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, "REGION")
 	require.NoFileExists(t, filepath.Join(dagDir, "report.yaml"))
 	require.NoFileExists(t, filepath.Join(in.home, "namespaces", "day-ahead", "report.yaml"))
 	require.NoDirExists(t, filepath.Join(dagDir, ".git"))
@@ -106,6 +111,55 @@ func TestNamespaceGitSync(t *testing.T) {
 		require.NotContains(t, string(data), gitSyncToken, path)
 		return nil
 	}))
+}
+
+// TestGitSyncKeepsFilesInPlace proves RFC 003 criterion 45 and Spec 102
+// "Files That Run in Place". On v2, git_sync pulled workspace billing's
+// DAG invoices into dags_dir. After the first start, git_sync still pulls a
+// change of that file to its v2 path, where it runs in place as billing's.
+func TestGitSyncKeepsFilesInPlace(t *testing.T) {
+	t.Parallel()
+
+	marker := filepath.Join(t.TempDir(), "invoices")
+	invoices := func(version string) string {
+		return fmt.Sprintf("labels: [workspace=billing]\nsteps:\n  - run: printf %s > '%s'\n",
+			version, filepath.ToSlash(marker))
+	}
+	remote, repoURL := serveGitRepository(t, map[string]string{"invoices.yaml": invoices("v1")})
+	in := newLibraryInstall(t)
+	in.write(t, "config.yaml", fmt.Sprintf(
+		"git_sync:\n  enabled: true\n  repository: %q\n  branch: main\n  auth:\n    type: token\n    token: %q\n",
+		repoURL, gitSyncToken))
+	v2 := newV2Install(t, in.home)
+	v2.workspace(t, "billing")
+	v2.gitSyncPull(t)
+	inPlace := filepath.Join(in.home, "dags", "invoices.yaml")
+	require.FileExists(t, inPlace)
+
+	pushFile(t, remote, "invoices.yaml", invoices("v2"))
+	in.run(nil, "sync", "pull").ExpectExitCode(0)
+	data, err := os.ReadFile(inPlace)
+	require.NoError(t, err)
+	require.Equal(t, invoices("v2"), string(data))
+	require.NoFileExists(t, filepath.Join(in.home, "namespaces", "billing", "invoices.yaml"))
+
+	in.run(nil, "start", "--namespace", "billing", inPlace).ExpectExitCode(0)
+	ran, err := os.ReadFile(marker)
+	require.NoError(t, err)
+	require.Equal(t, "v2", string(ran))
+}
+
+// pushFile commits content as the file name on branch main of the bare
+// repository remote.
+func pushFile(t *testing.T, remote, name, content string) {
+	t.Helper()
+	work := t.TempDir()
+	runGitOutput(t, work, "clone", "-q", remote, ".")
+	require.NoError(t, os.WriteFile(filepath.Join(work, filepath.FromSlash(name)), []byte(content), 0o600))
+	runGitOutput(t, work, "add", "-A")
+	runGitOutput(t, work, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+		"-c", "commit.gpgsign=false", "commit", "-q", "-m", "update "+name)
+	runGitOutput(t, work, "push", "-q", "origin", "main")
 }
 
 // TestDefaultNamespaceGitSync proves Spec 102 "Git Sync" for the default
@@ -172,8 +226,8 @@ func TestDefaultNamespaceGitSync(t *testing.T) {
 func createNamespaceAPIKey(t *testing.T, base, admin, namespace, role string) string {
 	t.Helper()
 	code, body := post(t, base+"/api-keys", admin, fmt.Sprintf(
-		`{"name":"%[1]s-%[2]s","role":"viewer","allowedSurfaces":["rest_api"],"attributionClass":"service_account",`+
-			`"workspaceAccess":{"all":false,"grants":[]},"namespaceGrants":[{"namespace":%[1]q,"role":%[2]q}]}`,
+		`{"name":"%[1]s-%[2]s","allowedSurfaces":["rest_api"],"attributionClass":"service_account",`+
+			`"namespaceGrants":[{"namespace":%[1]q,"role":%[2]q}]}`,
 		namespace, role))
 	require.Equal(t, http.StatusCreated, code, body)
 	var created struct {

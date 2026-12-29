@@ -6,7 +6,7 @@ package audit
 import (
 	"context"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/auth"
 )
 
 type sourceContextKey struct{}
@@ -29,8 +29,6 @@ type SourceContext struct {
 	AttributionClass          string
 	CredentialOwnerID         string
 	ServiceAccountID          string
-	RequestedWorkspace        string
-	ResolvedWorkspace         string
 	SubjectType               string
 	SubjectID                 string
 	SubjectName               string
@@ -76,9 +74,6 @@ func ApplySourceContext(entry *Entry, source *SourceContext) {
 	}
 	if entry.CorrelationID == "" {
 		entry.CorrelationID = source.CorrelationID
-	}
-	if entry.Workspace == "" {
-		entry.Workspace = source.ResolvedWorkspace
 	}
 	if entry.NamespaceID == "" {
 		entry.NamespaceID, entry.Namespace = source.NamespaceID, source.NamespaceName

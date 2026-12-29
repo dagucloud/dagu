@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/auth"
 )
 
 // TokenValidator defines the interface for validating tokens and retrieving users.

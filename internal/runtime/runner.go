@@ -18,22 +18,22 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 
-	"github.com/dagucloud/dagu/v2/internal/build"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
+	"github.com/dagucloud/dagu/v3/internal/build"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtimeenv"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/samples"
-	"github.com/dagucloud/dagu/v2/internal/telemetry"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/samples"
+	"github.com/dagucloud/dagu/v3/internal/telemetry"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -269,6 +269,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	if r.skipWaits {
 		ctx = context.WithValue(ctx, skipWaitsKey{}, true)
 	}
+	ctx = context.WithValue(ctx, dryRunKey{}, r.dry)
 	if err := r.setup(ctx); err != nil {
 		return err
 	}
@@ -887,7 +888,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 			attribute.String("step.name", node.Name()),
 		}
 		// Use the otel package to get the global tracer
-		tracer := otel.Tracer("github.com/dagucloud/dagu/v2")
+		tracer := otel.Tracer("github.com/dagucloud/dagu/v3")
 		var span trace.Span
 		spanCtx, span = tracer.Start(
 			nodeCtx,
@@ -1760,6 +1761,7 @@ func disableDeclaredStepOutputs(env *Env) {
 	}
 	for id, info := range env.StepMap {
 		info.DeclaredOutputs = nil
+		info.Published = false
 		env.StepMap[id] = info
 	}
 }
@@ -2849,6 +2851,10 @@ type skipWaitsKey struct{}
 // lifecycleHandlerKey marks the context in which a lifecycle handler runs.
 type lifecycleHandlerKey struct{}
 
+// dryRunKey marks the context of a dry run, whose steps run nothing and so
+// publish no outputs.
+type dryRunKey struct{}
+
 // LifecycleHandler returns the type of the lifecycle handler that runs under
 // ctx, or "" for a step. An override uses it to tell a handler apart from a
 // step of the same name.
@@ -2980,9 +2986,12 @@ func planStepInfos(ctx context.Context, nodes []*Node) map[string]cmnvalue.StepI
 	if inherited, ok := LookupEnv(ctx); ok {
 		maps.Copy(steps, inherited.StepMap)
 	}
+	dry, _ := ctx.Value(dryRunKey{}).(bool)
 	for _, n := range nodes {
 		if n.Step().ID != "" {
-			steps[n.Step().ID] = n.StepInfo()
+			info := n.StepInfo()
+			info.Published = info.Published && !dry
+			steps[n.Step().ID] = info
 		}
 	}
 	return steps

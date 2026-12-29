@@ -12,10 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -611,7 +611,7 @@ func TestValidateCalledChildDAGs(t *testing.T) {
 
 	th := test.SetupCommand(t)
 
-	dir := t.TempDir()
+	dir := namespaceSubdir(t, th)
 	parent := filepath.Join(dir, "parent.yaml")
 	child := filepath.Join(dir, "etl", "daily.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(child), 0o750))
@@ -651,7 +651,7 @@ func TestValidateChildOfLocalDAG(t *testing.T) {
 
 	th := test.SetupCommand(t)
 
-	dir := t.TempDir()
+	dir := namespaceSubdir(t, th)
 	child := filepath.Join(dir, "etl", "daily.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(child), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "parent.yaml"), []byte(
@@ -816,6 +816,17 @@ func assertContainsAll(t *testing.T, text string, parts ...string) {
 	for _, part := range parts {
 		assert.Contains(t, text, part)
 	}
+}
+
+// namespaceSubdir returns a new directory in the default namespace's DAG
+// directory. A child DAG resolves only among the files of its caller's
+// namespace and the library, so a caller and its child lie there.
+func namespaceSubdir(t *testing.T, th test.Command) string {
+	t.Helper()
+
+	dir := filepath.Join(th.Config.Paths.DAGsDir, "pipelines")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	return dir
 }
 
 // runValidateCommand runs dagu validate with args and returns its stderr.

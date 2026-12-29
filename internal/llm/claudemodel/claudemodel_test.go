@@ -6,7 +6,7 @@ package claudemodel_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/llm/claudemodel"
+	"github.com/dagucloud/dagu/v3/internal/llm/claudemodel"
 	"github.com/stretchr/testify/assert"
 )
 

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -27,11 +28,11 @@ import (
 	"google.golang.org/grpc/health"
 	"google.golang.org/grpc/health/grpc_health_v1"
 
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/test/nettest"
-	"github.com/dagucloud/dagu/v2/internal/test/peercert"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/test/nettest"
+	"github.com/dagucloud/dagu/v3/internal/test/peercert"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 var loopback = []net.IP{net.IPv4(127, 0, 0, 1)}
@@ -99,9 +100,9 @@ func TestCheckDialTimeout(t *testing.T) {
 	assert.EqualError(t, result.DialErr, "the coordinator did not answer within 10s")
 }
 
-// A worker with namespaces on takes no task from a coordinator that answers
-// without namespaces, as an older one does, so its check fails there with the
-// worker's own reason. A worker with namespaces off checks as before.
+// A worker takes no task from a coordinator that answers without namespaces,
+// as an older one does, so its check fails there with the worker's own
+// reason. A check for a client that is not a worker passes there.
 func TestCheckCoordinatorWithoutNamespaces(t *testing.T) {
 	t.Parallel()
 
@@ -122,7 +123,7 @@ func TestCheckCoordinatorWithoutNamespaces(t *testing.T) {
 
 	result := coordinator.Check(t.Context(), worker, checkMember(t, older))
 	assert.False(t, result.Passed())
-	assert.EqualError(t, result.AnswerErr, "serving, but the worker takes no task from it: it answers without namespaces, as it runs a Dagu version older than this worker's or has namespaces off; upgrade it to the worker's version and turn namespaces on")
+	assert.EqualError(t, result.AnswerErr, "serving, but the worker takes no task from it: it answers without namespaces, as it runs a Dagu version older than this worker's; upgrade it to the worker's version")
 
 	result = coordinator.Check(t.Context(), worker, checkMember(t, current))
 	assert.True(t, result.Passed(), "%+v", result)
@@ -319,6 +320,32 @@ func TestCheckClientCertificate(t *testing.T) {
 			assert.Equal(t, "server", result.TLS.Certificate.CA)
 		})
 	}
+}
+
+// A worker with peer.insecure unset whose TLS files do not fit a built-in
+// coordinator does not pass the check, as its calls fail.
+func TestCheckTLSFilesDoNotFit(t *testing.T) {
+	t.Parallel()
+
+	ca, err := coordinator.LoadOrCreatePeerCA(filepath.Join(t.TempDir(), "peer-ca.pem"))
+	require.NoError(t, err)
+	creds, err := coordinator.NewPeerTransportCredentials(t.Context(), ca)
+	require.NoError(t, err)
+	addr := startCheckServer(t, grpc.Creds(creds))
+	cert, key := peercert.Write(t, t.TempDir(), peercert.Options{Name: "client"})
+	config := coordinator.DefaultConfig()
+	config.InsecureUnset = true
+	config.CAFile = cert
+	config.CertFile = cert
+	config.KeyFile = key
+
+	result := coordinator.Check(t.Context(), config, checkMember(t, addr))
+
+	assert.False(t, result.Passed(), "%+v", result)
+	assert.Equal(t, "TLS (from peer TLS files)", result.Transport)
+	require.NotNil(t, result.TLS)
+	assert.ErrorContains(t, result.TLS.Err, "does not chain to a CA this client trusts")
+	assert.Empty(t, result.TLS.Fallback)
 }
 
 // A coordinator that accepts the connection and never answers gets a plain

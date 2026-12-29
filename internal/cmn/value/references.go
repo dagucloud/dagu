@@ -398,7 +398,7 @@ func parseStepOutputReference(ref reference) (StepOutputReference, bool) {
 		return StepOutputReference{}, false
 	}
 
-	if len(ref.Segments) != 4 || ref.Segments[0] != "steps" || ref.Segments[2] != "outputs" {
+	if len(ref.Segments) < 4 || ref.Segments[0] != "steps" || ref.Segments[2] != "outputs" {
 		return StepOutputReference{}, false
 	}
 
@@ -406,8 +406,8 @@ func parseStepOutputReference(ref reference) (StepOutputReference, bool) {
 	if !validStepOutputStepName(stepName) {
 		return StepOutputReference{}, false
 	}
-	outputName := ref.Segments[3]
-	if !validOutputPathSegment(outputName) {
+	outputName, _, ok := splitOutputPath(strings.Join(ref.Segments[3:], "."))
+	if !ok {
 		return StepOutputReference{}, false
 	}
 	return StepOutputReference{

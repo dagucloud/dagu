@@ -88,6 +88,11 @@ jobs:
           CGO_ENABLED: "0"
         run: make sandbox-test
 
+      # Only a build that pins the digests of the programs tells a damaged
+      # copy of them from a whole one.
+      - name: Test the owner's check of the programs
+        run: .local/bin/sandbox-platform.test -test.v
+
       - name: Check the host
         env:
           DAGU_SANDBOX_TEST_UNFIT: apparmor
@@ -160,9 +165,9 @@ jobs:
       # pinned here.
       - name: Test the owner's check of the programs
         env:
-          VM_PACKAGE: github.com/dagucloud/dagu/v2/internal/sandbox/vm
+          VM_PACKAGE: github.com/dagucloud/dagu/v3/internal/sandbox/vm
           NO_FILE: "0000000000000000000000000000000000000000000000000000000000000000"
         run: >-
           go test -count=1 -run '^(TestStartOtherPrograms|TestProgramsFix)$'
           -ldflags "-X ${VM_PACKAGE}.helperSHA256=${NO_FILE} -X ${VM_PACKAGE}.initrdSHA256=${NO_FILE}"
-          ./internal/sandbox/owner/
+          ./internal/sandbox/platform/

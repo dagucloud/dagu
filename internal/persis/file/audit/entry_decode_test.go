@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/audit"
 )
 
 // An entry that a release with projects wrote keeps its namespace, and one

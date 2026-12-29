@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 	"github.com/stretchr/testify/require"
 )
 
@@ -131,7 +131,7 @@ func TestRemoveHistoryDeletesForeachBodyLogs(t *testing.T) {
 
 	dagu.RunWithEnv(env, "start", "foreach.yaml").ExpectExitCode(0)
 
-	logDir := filepath.Join(home, "logs", "foreach")
+	logDir := filepath.Join(home, "data", "namespaces", "default", "logs", "foreach")
 	bodyLogs, err := filepath.Glob(filepath.Join(logDir, "*", "*", "foreach", "*", "*", "*.out"))
 	require.NoError(t, err)
 	require.Len(t, bodyLogs, 2, "the run should have written one body log per item")

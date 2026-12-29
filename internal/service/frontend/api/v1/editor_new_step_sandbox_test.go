@@ -13,14 +13,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	localapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/test"
 )
 
 // hostDAG is a DAG without a sandbox, whose new harness.run step can have
@@ -170,14 +170,14 @@ func TestNewStepSandboxes_Limits(t *testing.T) {
 	const described = "steps:\n  - name: build\n    run: make\n    sandbox: { name: daily-report, memory: 8GiB, cpus: 4 }\n"
 	for _, tc := range []struct {
 		name   string
-		limits owner.Limits
+		limits storage.Limits
 		spec   string
 		want   map[string]api.NewStepSandbox
 	}{
-		{"sizes left out", owner.Limits{MaxMemory: 512 << 20, MaxCPUs: 1}, hostDAG, namedAfterDAG},
-		{"described memory over the limit", owner.Limits{MaxMemory: 4 << 30}, described, nil},
-		{"described CPUs over the limit", owner.Limits{MaxMemory: 8 << 30, MaxCPUs: 2}, described, nil},
-		{"described sizes at the limits", owner.Limits{MaxMemory: 8 << 30, MaxCPUs: 4}, described, namedAfterDAG},
+		{"sizes left out", storage.Limits{MaxMemory: 512 << 20, MaxCPUs: 1}, hostDAG, namedAfterDAG},
+		{"described memory over the limit", storage.Limits{MaxMemory: 4 << 30}, described, nil},
+		{"described CPUs over the limit", storage.Limits{MaxMemory: 8 << 30, MaxCPUs: 2}, described, nil},
+		{"described sizes at the limits", storage.Limits{MaxMemory: 8 << 30, MaxCPUs: 4}, described, namedAfterDAG},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -190,7 +190,7 @@ func TestNewStepSandboxes_Limits(t *testing.T) {
 	t.Run("run on workers", func(t *testing.T) {
 		t.Parallel()
 		host := readyHost{fakeSandboxHost: newFakeSandboxHost()}
-		host.limits = owner.Limits{MaxMemory: 2 << 30}
+		host.limits = storage.Limits{MaxMemory: 2 << 30}
 		apiImpl := newStepSandboxAPI(t, host, inMode(config.ExecutionModeDistributed), true, worker("w1", nil, true))
 		assert.Equal(t, namedAfterDAG, newStepSandboxes(t, apiImpl, described))
 	})

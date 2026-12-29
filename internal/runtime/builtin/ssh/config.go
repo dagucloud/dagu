@@ -10,12 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/workpath"
-	"github.com/dagucloud/dagu/v2/internal/sshconn"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/workpath"
+	"github.com/dagucloud/dagu/v3/internal/sshconn"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -72,7 +73,10 @@ func resolveConfigPaths(cfg *sshconn.Config, workDir string) {
 // The result keeps its variable references, which sshconn expands.
 func resolveSSHPath(workDir, path string) string {
 	trimmed := strings.TrimSpace(path)
-	expanded := os.ExpandEnv(trimmed)
+	expanded := os.Expand(trimmed, func(name string) string {
+		value, _ := cmnvalue.LookupProcessEnv(name)
+		return value
+	})
 	// workpath.Resolve returns absolute and rooted paths unchanged.
 	if expanded == "" || strings.HasPrefix(expanded, "~") ||
 		workpath.Resolve(workDir, expanded) == expanded {

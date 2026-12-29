@@ -12,7 +12,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 // queryCursorVersion 4 names the DAG directory of the last run, which orders

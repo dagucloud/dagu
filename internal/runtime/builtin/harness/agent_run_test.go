@@ -23,11 +23,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 // agentRunStep is an agent.run step of claude on the model connection
@@ -1136,9 +1136,8 @@ func TestCheckServedToolsSchema(t *testing.T) {
 		`agent.run: the description or input schema of the tool "lookup" holds the value of a secret of the run, which Dagu never passes to the CLI`)
 }
 
-// Each attempt's stream ends with a line end in the stream file, and the
-// line end that Dagu adds passes through the masker, so it completes no
-// secret that ends with one.
+// Each attempt's stream ends with a line end in the stream file, also after a
+// masked secret that has one itself.
 func TestSaveStream(t *testing.T) {
 	t.Parallel()
 	stdoutLog := filepath.Join(t.TempDir(), "review.out")

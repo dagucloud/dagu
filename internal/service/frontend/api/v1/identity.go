@@ -8,12 +8,12 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/cloudidentity"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity/probe"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity/setup"
 )
 
 // WithWorkloadIdentity sets what shows and rotates the server's identity keys.

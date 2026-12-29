@@ -448,9 +448,9 @@ the event stream sends the same list once a minute.
 }
 ```
 
-`changes` has each DAG that the caller can see once, with its latest change, the newest first. The list is
-complete from `since` to `readAt`. The server keeps a change for 3 minutes, and at most 2000 DAGs. `since` moves
-forward when the server drops a change, and when it starts.
+`changes` has each DAG of the [namespace](102-namespaces.md#api) once, with its latest change, the newest first.
+The list is complete from `since` to `readAt`. The server keeps a change for 3 minutes, and at most 2000 DAGs.
+`since` moves forward when the server drops a change, and when it starts.
 
 A client reads the activity of a DAG again in these cases:
 

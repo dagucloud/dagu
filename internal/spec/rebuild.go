@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"maps"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/buildenv"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // RebuildFromYAML restores the fields of dag that JSON serialization excludes by
@@ -115,6 +115,12 @@ func reloadFromYAML(ctx context.Context, dag *ir.DAG, params any, extra ...LoadO
 			}
 		}
 	}
+	// fresh captures all of these entries but the ones with a secret, which an
+	// older version stored.
+	maps.DeleteFunc(dag.PresolvedBuildEnv, func(key, _ string) bool {
+		_, captured := fresh.PresolvedBuildEnv[key]
+		return !captured
+	})
 	dag.RestoreUnpersistedFrom(fresh)
 	dag.DeferredParams = fresh.DeferredParams
 	// Env is the one restored field that is merged rather than replaced, so it is

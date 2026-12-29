@@ -13,22 +13,23 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/humantask"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/rerun"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/humantask"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/rerun"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/runtime/stepmock"
 )
 
 // caseOptions configures one workflow-test case.
@@ -106,6 +107,10 @@ type testCase struct {
 	// host holds the values the run took from the host, set when the run
 	// ends.
 	host hostValues
+	// secrets lists the values that the secrets of the case resolve to, each
+	// as written and as a regular expression quotes it, set when the run
+	// starts. The report masks them.
+	secrets []string
 }
 
 // openCase creates a case directory and the stores rooted in it. The case
@@ -149,6 +154,9 @@ func (c *testCase) run(dag *ir.DAG) (*ir.DAGRunStatus, error) {
 	secrets, err := caseSecrets(dag, c.opts.secrets, c.hasRealSteps())
 	if err != nil {
 		return nil, err
+	}
+	for _, value := range secrets {
+		c.secrets = append(c.secrets, value, regexp.QuoteMeta(value))
 	}
 	trigger, err := caseTrigger(c.opts.trigger)
 	if err != nil {

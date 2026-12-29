@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // Container runtime selection is a SERVICE-LEVEL setting, not a per-step or

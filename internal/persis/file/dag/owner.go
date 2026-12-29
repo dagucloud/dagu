@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
 )
 
 // Owners tells which namespace or library a DAG file belongs to. Each call
@@ -98,15 +98,15 @@ const (
 // paths.namespaces_dir is a namespace's only while the registry holds that
 // namespace.
 func (o *Owners) Of(ctx context.Context, path string) (Owner, error) {
-	owner, _, err := o.of(ctx, path, nil)
+	owner, _, err := o.of(ctx, path, nil, o.registry)
 	return owner, err
 }
 
 // of is Of. It also reports whether a record or a DAG root placed the file,
 // as opposed to a file outside every root. label is the workspace label the
 // caller read in the file's first document, which then is not read again,
-// or nil.
-func (o *Owners) of(ctx context.Context, path string, label *firstLabel) (Owner, bool, error) {
+// or nil. registry names the namespaces in paths.namespaces_dir.
+func (o *Owners) of(ctx context.Context, path string, label *firstLabel, registry namespace.Registry) (Owner, bool, error) {
 	real, err := resolveExisting(path)
 	if err != nil {
 		return Owner{}, false, err
@@ -146,7 +146,7 @@ func (o *Owners) of(ctx context.Context, path string, label *firstLabel) (Owner,
 		owner, err := o.defaultOwner(ctx, real, label)
 		return owner, true, err
 	default:
-		owner, err := o.namespaceIn(ctx, inner.dir, rel)
+		owner, err := o.namespaceIn(ctx, registry, inner.dir, rel)
 		return owner, true, err
 	}
 }
@@ -156,7 +156,7 @@ func (o *Owners) of(ctx context.Context, path string, label *firstLabel) (Owner,
 // caller's DAG directory once that directory's links resolve, as when the
 // directory is a symbolic link to a checkout.
 func (o *Owners) OfIn(ctx context.Context, caller, path string) (Owner, error) {
-	owner, placed, err := o.of(ctx, path, nil)
+	owner, placed, err := o.of(ctx, path, nil, o.registry)
 	if err != nil || placed {
 		return owner, err
 	}
@@ -230,16 +230,16 @@ func (o *Owners) configuredDir(kind ownerKind) string {
 	return ""
 }
 
-// namespaceIn returns the registered namespace whose DAG directory, in
+// namespaceIn returns the namespace in registry whose DAG directory, in
 // namespacesDir, holds the file at rel below namespacesDir.
-func (o *Owners) namespaceIn(ctx context.Context, namespacesDir, rel string) (Owner, error) {
+func (o *Owners) namespaceIn(ctx context.Context, registry namespace.Registry, namespacesDir, rel string) (Owner, error) {
 	dirName, rest, found := strings.Cut(rel, string(filepath.Separator))
 	// The default namespace's DAG directory is paths.dags_dir, so no namespace
 	// owns a directory of its name in paths.namespaces_dir.
-	if !found || rest == "" || o.registry == nil || strings.EqualFold(dirName, namespace.DefaultName) {
+	if !found || rest == "" || registry == nil || strings.EqualFold(dirName, namespace.DefaultName) {
 		return Owner{}, nil
 	}
-	p, err := o.registry.Get(ctx, dirName)
+	p, err := registry.Get(ctx, dirName)
 	switch {
 	case errors.Is(err, namespace.ErrNotFound):
 		return Owner{}, nil

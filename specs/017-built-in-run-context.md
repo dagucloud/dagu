@@ -267,7 +267,9 @@ A step with a [`repeat_policy`](075-repeat-policy.md) sees its index like this:
   `$DAG_RUN_ARTIFACTS_DIR`. Dagu does not look into other script files. With `artifacts.enabled: false`, artifacts stay
   off.
 - **The host.** All paths are absolute, on the host that runs the step. A container, or a command on another computer
-  through SSH, does not see the files by itself.
+  through SSH, does not see the files by itself. The exception is `${context.paths.step_output_file}`: where a program
+  gets an output file of its own, it names that file ([Spec 012](012-step-outputs.md#output-file-lifecycle)). Only in
+  the `output` fields of the step, which Dagu reads on the host, it names the file there.
 - **On a worker**, a path can lead to a temporary folder. Dagu moves the files to their final place later. So do not
   store the path or give it to a person as a link.
 

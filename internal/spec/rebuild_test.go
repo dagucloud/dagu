@@ -12,10 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/buildenv"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,12 +26,9 @@ func TestRefreshBaseSMTP(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	basePath := filepath.Join(root, "base.yaml")
-	workspaceDir := filepath.Join(root, "workspaces")
-	workspacePath := filepath.Join(workspaceDir, "ops", "base.yaml")
-	require.NoError(t, os.MkdirAll(filepath.Dir(workspacePath), 0750))
 	require.NoError(t, os.WriteFile(basePath, []byte("smtp:\n  host: old.example\n  password: old-secret\nenv:\n  ORIGINAL: original\n"), 0600))
-	definition := []byte("name: parent\nlabels: [workspace=ops]\nsteps:\n  - run: echo parent\n---\nname: child\nsteps:\n  - run: echo child\n")
-	opts := []spec.LoadOption{spec.WithBaseConfig(basePath), spec.WithWorkspaceBaseConfigDir(workspaceDir)}
+	definition := []byte("name: parent\nsteps:\n  - run: echo parent\n---\nname: child\nsteps:\n  - run: echo child\n")
+	opts := []spec.LoadOption{spec.WithBaseConfig(basePath)}
 	dag, err := spec.LoadYAML(ctx, definition, opts...)
 	require.NoError(t, err)
 	snapshot, err := spec.PrepareDAGSnapshot(dag)
@@ -45,16 +42,13 @@ func TestRefreshBaseSMTP(t *testing.T) {
 		assert.Contains(t, current.Env, "ORIGINAL=original")
 	})
 	require.NoError(t, os.WriteFile(basePath, []byte("smtp:\n  host: global.example\n  password: global-secret\nenv:\n  ORIGINAL: changed\n"), 0600))
-	require.NoError(t, os.WriteFile(workspacePath, []byte("smtp:\n  host: workspace.example\n"), 0600))
 
 	for _, legacy := range []bool{false, true} {
 		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
 			input := snapshot.Clone()
 			if legacy {
 				input.BaseConfigData = dag.BaseConfigData
-				input.BaseConfigWorkspace = nil
 				input.LocalDAGs = map[string]*ir.DAG{"child": dag.LocalDAGs["child"].Clone()}
-				input.LocalDAGs["child"].BaseConfigWorkspace = nil
 			}
 			refreshed, err := spec.RefreshBaseSMTP(input, opts...)
 			require.NoError(t, err)
@@ -62,28 +56,22 @@ func TestRefreshBaseSMTP(t *testing.T) {
 				rebuilt, err := spec.RebuildFromYAML(ctx, candidate)
 				require.NoError(t, err)
 				require.NotNil(t, rebuilt.SMTP)
-				assert.Equal(t, "workspace.example", rebuilt.SMTP.Host)
+				assert.Equal(t, "global.example", rebuilt.SMTP.Host)
 				assert.Equal(t, "global-secret", rebuilt.SMTP.Password)
 				assert.Contains(t, rebuilt.Env, "ORIGINAL=original")
 			}
 			assert.Equal(t, definition, refreshed.YamlData)
 		})
 	}
-	// The child's workspace remains known when retried independently of its file.
+	// A child refreshed apart from its parent reads the same base config.
 	child, err := spec.RefreshBaseSMTP(snapshot.LocalDAGs["child"], opts...)
 	require.NoError(t, err)
 	child, err = spec.RebuildFromYAML(ctx, child)
 	require.NoError(t, err)
-	assert.Equal(t, "workspace.example", child.SMTP.Host)
+	assert.Equal(t, "global.example", child.SMTP.Host)
 
-	require.NoError(t, os.Remove(workspacePath))
-	current, err := spec.RefreshBaseSMTP(snapshot, opts...)
-	require.NoError(t, err)
-	current, err = spec.RebuildFromYAML(ctx, current)
-	require.NoError(t, err)
-	assert.Equal(t, "global.example", current.SMTP.Host)
 	require.NoError(t, os.Remove(basePath))
-	current, err = spec.RefreshBaseSMTP(snapshot, opts...)
+	current, err := spec.RefreshBaseSMTP(snapshot, opts...)
 	require.NoError(t, err)
 	current, err = spec.RebuildFromYAML(ctx, current)
 	require.NoError(t, err)
@@ -440,6 +428,74 @@ steps:
 
 	assert.Contains(t, restored.Env, "DECLARED=from-yaml")
 	assert.Contains(t, restored.Env, "SNAPSHOT_ONLY=kept")
+}
+
+// The captured env is stored with a run, so it holds no value of a variable that
+// an env secret reads, whichever entry takes it. The other entries stay.
+func TestCapturedEnvHoldsNoEnvSecret(t *testing.T) {
+	const value = "s3cret-value"
+	t.Setenv("DB_PW", value)
+	t.Setenv("DB_HOST", "db1")
+
+	const secret = "secrets: [{name: PW, provider: env, key: DB_PW}]\n"
+	const steps = "steps: [{run: 'true'}]\n"
+	for name, tc := range map[string]struct {
+		base     string
+		dag      string
+		buildEnv map[string]string
+		want     map[string]string
+	}{
+		"Copy":       {dag: secret + "env: [{COPY: '${DB_PW}'}, {HOST: '${DB_HOST}'}]\n", want: map[string]string{"HOST": "db1"}},
+		"Part":       {dag: secret + "env: [{URL: 'u:${env.DB_PW}@${DB_HOST}'}, {CHAIN: 'x-${URL}'}]\n"},
+		"BaseEntry":  {base: secret + "env: [{COPY: '${DB_PW}'}, {HOST: '${DB_HOST}'}]\n", want: map[string]string{"HOST": "db1"}},
+		"BaseSecret": {base: secret, dag: "env: [{COPY: '${DB_PW}'}]\n"},
+		"DAGSecret":  {base: "env: [{COPY: '${DB_PW}'}]\n", dag: secret},
+		// The secret can read an entry of the DAG.
+		"KeyEntry": {
+			dag:  "secrets: [{name: PW, provider: env, key: KEY}]\nenv: [{KEY: '${DB_PW}'}, {HOST: '${DB_HOST}'}]\n",
+			want: map[string]string{"HOST": "db1"},
+		},
+		// A process hands its env to the one that it starts.
+		"HandedOn": {dag: secret, buildEnv: map[string]string{"COPY": value, "HOST": "db1"}, want: map[string]string{"HOST": "db1"}},
+		"NoSecret": {dag: "env: [{HOST: '${DB_HOST}'}]\n", want: map[string]string{"HOST": "db1"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			opts := []spec.LoadOption{spec.WithBaseConfigContent([]byte(tc.base))}
+			if tc.buildEnv != nil {
+				opts = append(opts, spec.WithBuildEnvSnapshot(buildenv.Snapshot{Env: tc.buildEnv}))
+			}
+			dag, err := spec.LoadYAML(t.Context(), []byte(tc.dag+steps), opts...)
+			require.NoError(t, err)
+
+			assert.Equal(t, len(tc.want), len(dag.PresolvedBuildEnv))
+			for key, want := range tc.want {
+				assert.Equal(t, want, dag.PresolvedBuildEnv[key])
+			}
+			stored, err := json.Marshal(dag)
+			require.NoError(t, err)
+			assert.NotContains(t, string(stored), value)
+		})
+	}
+}
+
+// A rebuild resolves an entry with a secret again, and drops the value that an
+// older version stored.
+func TestRebuildFromYAMLDropsCapturedEnvSecret(t *testing.T) {
+	t.Setenv("DB_PW", "s3cret-value")
+
+	dag := &ir.DAG{
+		Name: "stored-secret",
+		YamlData: []byte(`
+secrets: [{name: PW, provider: env, key: DB_PW}]
+env: [{COPY: "${DB_PW}"}, {HOST: "${DB_HOST}"}]
+steps: [{run: "true"}]
+`),
+		PresolvedBuildEnv: map[string]string{"COPY": "s3cret-value", "HOST": "db1"},
+	}
+	restored, err := spec.RebuildFromYAML(t.Context(), dag)
+	require.NoError(t, err)
+	assert.Subset(t, restored.Env, []string{"COPY=s3cret-value", "HOST=db1"})
+	assert.Equal(t, map[string]string{"HOST": "db1"}, restored.PresolvedBuildEnv)
 }
 
 // The params whose eval waits for the run get their values from its dates

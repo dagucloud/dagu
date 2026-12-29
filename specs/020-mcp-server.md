@@ -98,9 +98,7 @@ The `uri` leads to the details of the run. The agent can read them next, to find
 - **DAG**: a workflow, written in a YAML file.
 - **Run**: one execution of a DAG. A **child run** is a run that a step of another run starts.
 - **Skill**: a folder with instructions that an agent can load. Its main file is `SKILL.md`.
-- **Workspace**: a named group of DAGs and Wiki pages, for example those of one team.
-- **Namespace**: a separate area with its own DAGs, runs and Wiki. While [namespaces](#namespaces) are on, they take
-  the place of workspaces.
+- **Namespace**: a separate area with its own DAGs, runs and Wiki, as [Namespaces](#namespaces) describes.
 
 ## What an agent can do
 
@@ -130,8 +128,7 @@ table can do:
 | `manager` | Set the default profile of a DAG |
 | `admin` | Change DAGs of the shared library, add a worker, upgrade Dagu, and delete a sandbox |
 
-- **Where a role counts.** A role can hold for the whole server, for a workspace or for a
-  [namespace](102-namespaces.md#roles).
+- **Where a role counts.** A role can hold for the whole server or for a [namespace](102-namespaces.md#roles).
 - **Exceptions.** A few calls need more, such as reading a workbook. The specs of the tools list them.
 - **Settings of the server.** While its permission `write_dags` is off, nobody can change DAGs, not even an admin. While
   `run_dags` is off, nobody can run them.
@@ -195,7 +192,6 @@ Dagu checks the sign-in before it looks at the MCP message. A refused request ge
 | `400` | Sign-in is off, and the server does not know the host name in the address. | Add the name to `allowed_hosts`, or set `public_url`. |
 | `401` | The credential is missing or wrong, or the key has expired. | Check the key. |
 | `403` | The API key does not have the surface `mcp`, or the external service refuses the use of MCP. | Add the surface to the key, or ask an admin. |
-| `403` with `invalid Host header` | The request reaches Dagu at a loopback address, such as from a reverse proxy on the same host, but names another host. | Let the proxy send `Host: localhost`. The setting `allowed_hosts` does not help here. |
 | `503` | The external service gives no decision. | Try again later. |
 
 ## Protocol versions and sessions
@@ -265,9 +261,9 @@ JSON stands for the type `application/json`, YAML for `application/yaml`, and Ma
 | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach` | The items of a `foreach` step, with their status | JSON | Yes |
 | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}` | One item, with the status of each of its steps | JSON | No |
 | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}/steps/{bodyStepName}/logs` | The output of one step of an item | JSON | Yes |
-| `dagu://wiki` | The Wiki pages of all workspaces | JSON | Yes |
-| `dagu://wiki/{workspace}` | The Wiki pages of a workspace | JSON | Yes |
-| `dagu://wiki/{workspace}/{path}` | The text of a Wiki page | Markdown | No |
+| `dagu://wiki` | The Wiki pages of the namespace `default` | JSON | Yes |
+| `dagu://wiki/{namespace}` | The Wiki pages of a namespace | JSON | Yes |
+| `dagu://wiki/{namespace}/{path}` | The text of a Wiki page | Markdown | No |
 | `dagu://reference` | The list of built-in guides for agents | JSON | No |
 | `dagu://reference/{topic}` | One [guide](021-mcp-read-tool.md#reference-topics) | Markdown | No |
 
@@ -306,6 +302,10 @@ A client can subscribe to the URI of a run. The server then sends a notice that 
 - when the run ends, with any result
 - each time the run stops to wait for a person
 
+The caller needs the same access as for reading the run. For a run that the caller cannot see, the subscription fails
+with the same error as for a run that does not exist. One `subscriptions/listen` request can name several runs. It fails
+as a whole when one of them fails, so the client asks again without that run.
+
 After the end of the run, no more notices follow. When the run has already ended, the client gets one notice soon after
 it subscribes. A notice does not say what happened, so the client reads the run again.
 
@@ -321,11 +321,12 @@ A prompt is a ready-made instruction that a person can pick in the client. All f
 | --- | --- | --- |
 | `dagu_create_dag` | `goal` | Write a new DAG |
 | `dagu_edit_dag` | `name`, `change` | Make one change to a DAG |
-| `dagu_create_wiki_page` | `workspace`, `path`, `goal` | Write a new Wiki page |
-| `dagu_edit_wiki_page` | `workspace`, `path`, `change` | Make one change to a Wiki page |
+| `dagu_create_wiki_page` | `path`, `goal` | Write a new Wiki page |
+| `dagu_edit_wiki_page` | `path`, `change` | Make one change to a Wiki page |
 | `dagu_debug_failed_run` | `name`, `dagRunId` | Find out why a run failed, and propose the next step |
 
-The first four tell the agent to preview the change, and to apply it only when the person wants that.
+Each prompt also takes an optional [`namespace`](#namespaces). The first four tell the agent to preview the change, and
+to apply it only when the person wants that.
 
 ## Run inspector
 
@@ -368,8 +369,8 @@ A client without this extension can use the guides under `dagu://reference` inst
 
 ## Namespaces
 
-[Namespaces](102-namespaces.md) divide the DAGs, the runs and the Wiki of a server. While `experimental_namespaces` is
-on, these rules hold for all tools, resources and prompts:
+[Namespaces](102-namespaces.md) divide the DAGs, the runs and the Wiki of a server. These rules hold for all tools,
+resources and prompts:
 
 - **Choosing a namespace.** Tools and prompts take the field `namespace`. The URIs of DAGs and runs take it as a
   parameter, such as `dagu://runs?namespace=intraday`. Upper and lower case make no difference. The default is the
@@ -381,15 +382,13 @@ on, these rules hold for all tools, resources and prompts:
   covers all namespaces, each result names its own.
 - **Wiki.** `dagu://wiki/{namespace}` lists the pages of a namespace, and `dagu://wiki/{namespace}/{path}` is one page.
   `dagu://wiki` lists those of the namespace `default`.
-- **No workspaces.** A page that was in a workspace has the name of the workspace at the start of its path, such as
-  `ops/runbook`. The two Wiki prompts take an optional `namespace` in place of `workspace`.
+- **Workspaces of v2.** The pages of a v2 workspace belong to the namespace that the migration made of it
+  ([Spec 102](102-namespaces.md#wiki-of-migrated-namespaces)).
 - **No access.** A namespace that the caller cannot see fails with `resource_not_found`, like one that does not exist.
 - **Closed data.** When Dagu cannot open the data of a namespace, a read fails with `resource_unavailable`.
 - **Outside of namespaces.** The guides and the skill belong to no namespace.
 
 The descriptions of the tools, the guides and the prompts explain these rules to the agent.
-
-While `experimental_namespaces` is off, `namespace` and `library` are unknown fields and parameters.
 
 ## Errors
 

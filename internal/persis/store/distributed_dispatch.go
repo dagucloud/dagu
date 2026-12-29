@@ -20,11 +20,11 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 const (
@@ -162,7 +162,6 @@ var legacyDispatchTaskJSONFields = map[string]string{
 	"params":                        "Params",
 	"queue_name":                    "QueueName",
 	"base_config":                   "BaseConfig",
-	"base_config_workspace":         "BaseConfigWorkspace",
 	"labels":                        "Labels",
 	"schedule_time":                 "ScheduleTime",
 	"source_file":                   "SourceFile",

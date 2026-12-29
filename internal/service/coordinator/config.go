@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	appconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	appconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 )
 
 // Config holds configuration for the coordinator client
@@ -19,14 +19,14 @@ type Config struct {
 	WorkspaceBundleDir string
 
 	// TLS configuration
-	Insecure      bool   // h2c, unless InsecureUnset and a TLS source select built-in TLS
+	Insecure      bool   // h2c, unless InsecureUnset and a TLS source or the TLS files select TLS
 	CertFile      string // Client certificate
 	KeyFile       string // Client key
 	CAFile        string // CA certificate
 	SkipTLSVerify bool   // Skip server certificate verification
 
 	// InsecureUnset reports that Insecure came from no setting, so a TLS
-	// source still selects built-in TLS.
+	// source still selects built-in TLS, and TLS files select TLS.
 	InsecureUnset bool
 	// BuiltinCAFile is the CA certificate, peer.ca_cert_file, that every
 	// coordinator certificate on built-in TLS chains to.
@@ -45,9 +45,9 @@ type Config struct {
 	// advertised address of a coordinator on this host, or "" for any other
 	// address.
 	LocalAddress func(advertised string) string
-	// Namespaces reports a worker with namespaces on, which takes no task from
-	// a coordinator that answers without namespaces. Check fails such a
-	// coordinator.
+	// Namespaces reports a worker that runs every namespace's tasks, which takes
+	// no task from a coordinator that answers without namespaces. Check fails
+	// such a coordinator.
 	Namespaces bool
 
 	// invite is the worker.invite of an invite worker that holds no worker

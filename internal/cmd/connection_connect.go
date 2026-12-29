@@ -20,7 +20,7 @@ import (
 	"syscall"
 	"time"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
+	api "github.com/dagucloud/dagu/v3/api/v1"
 )
 
 const (
@@ -407,13 +407,8 @@ func (c *connectionCLI) settle(ctx context.Context, conn *api.Connection, sessio
 		if err != nil {
 			return nil, err
 		}
-		// The API reports a namespace's connection under the workspace global.
-		owner := conn.Workspace
-		if c.owner.namespace != "" {
-			owner = c.owner.namespace
-		}
 		for _, dup := range derefStringSlice(status.Duplicates) {
-			c.term.printf("Warning: %s in %s already holds %s on this client.\n", dup, owner, account)
+			c.term.printf("Warning: %s in %s already holds %s on this client.\n", dup, conn.Namespace, account)
 		}
 		live, err := c.client.confirmAuthorization(ctx, c.owner, conn.Name, session)
 		if err != nil {

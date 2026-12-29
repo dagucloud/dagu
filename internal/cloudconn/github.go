@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 )
 
 const (

@@ -13,14 +13,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
-	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
+	localapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -270,8 +270,8 @@ func admit(t *testing.T, server test.Server, runIDs ...string) {
 	}
 }
 
-// setupSharedQueueServer starts a server with namespaces on and a shared
-// queue called shared, which the DAG cleanup of the default namespace uses.
+// setupSharedQueueServer starts a server with a shared queue called
+// shared, which the DAG cleanup of the default namespace uses.
 // The queue paths read the shared queues through wrap's result. It returns
 // the server and an admin token.
 func setupSharedQueueServer(t *testing.T, wrap func(*store.ServerQueueStore) queue.SharedQueues) (test.Server, string) {
@@ -279,7 +279,6 @@ func setupSharedQueueServer(t *testing.T, wrap func(*store.ServerQueueStore) que
 	shared := &sharedQueuesProxy{}
 	server := setupBuiltinAuthServerWith(t,
 		test.WithConfigMutator(func(cfg *config.Config) {
-			cfg.NamespacesEnabled = true
 			cfg.Core.SkipExamples = true
 			cfg.Queues.Enabled = true
 			cfg.Queues.Config = []config.QueueConfig{{Name: "shared", MaxActiveRuns: 1}}

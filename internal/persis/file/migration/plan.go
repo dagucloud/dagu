@@ -12,14 +12,16 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespacerecord"
 )
 
 // setApartDefaultDir is where the default namespace keeps its state in a path
 // set apart, relative to that path.
-var setApartDefaultDir = filepath.Join(".namespaces", "default")
+var setApartDefaultDir = filepath.Join(setApartDirName, namespace.DefaultName)
 
 // versionPlanner returns the planner of the moves of each plan version.
 // sameFileSystem reports whether two paths lie on one file system, and held
@@ -33,6 +35,9 @@ func versionPlanner(
 		4: workspaceSettingsPlanner(cfg, held),
 		5: serverQueuesPlanner(cfg, held),
 		6: connectionsPlanner(cfg),
+		// renameLegacyLayout does the work of version 7 before it is planned.
+		7: func(context.Context) ([]move, error) { return nil, nil },
+		8: baseConfigPlanner(cfg, held),
 	}
 	return func(ctx context.Context, version int) ([]move, error) {
 		plan, ok := planners[version]
@@ -85,9 +90,9 @@ func planDir(dir persisfile.V2StateDir, kept []string) ([]move, error) {
 	if err != nil {
 		return nil, fmt.Errorf("plan the migration: %w", err)
 	}
+	store := dir.Dir
 	if link && !inside(dir.Dir, dir.V2) {
-		store, err := linkBeside(dir, found)
-		if err != nil {
+		if store, err = linkBeside(dir, found); err != nil {
 			return nil, fmt.Errorf("plan the migration: %w", err)
 		}
 		kept = append(kept, store)
@@ -100,10 +105,48 @@ func planDir(dir persisfile.V2StateDir, kept []string) ([]move, error) {
 	var moves []move
 	for _, entry := range entries {
 		from := filepath.Join(dir.V2, entry.Name())
+		if dir.Holds == nil && entry.IsDir() && store == filepath.Join(dir.V2, setApartDefaultDir) &&
+			planKey(from) == planKey(filepath.Dir(store)) {
+			shared, err := planSharedDir(from, filepath.Join(dir.Dir, entry.Name()), kept)
+			if err != nil {
+				return nil, err
+			}
+			moves = append(moves, shared...)
+			continue
+		}
 		if stays(dir, kept, from, entry) {
 			continue
 		}
 		moves = append(moves, move{From: from, To: filepath.Join(dir.Dir, entry.Name())})
+	}
+	return moves, nil
+}
+
+// planSharedDir moves what a DAG named like the folder of namespaces keeps in
+// that folder, from, to its place in the default namespace, to. The state of
+// namespaces in the folder, and the paths of kept, stay.
+func planSharedDir(from, to string, kept []string) ([]move, error) {
+	entries, err := os.ReadDir(from)
+	if err != nil {
+		return nil, fmt.Errorf("plan the migration: %w", err)
+	}
+	library := filepath.Join(from, namespace.DefaultName+".library")
+	var moves []move
+	for _, entry := range entries {
+		path := filepath.Join(from, entry.Name())
+		if isOrHolds(path, kept) || planKey(path) == planKey(library) {
+			continue
+		}
+		if entry.IsDir() {
+			_, err := namespacerecord.Read(path)
+			if err == nil {
+				continue
+			}
+			if !errors.Is(err, fs.ErrNotExist) {
+				return nil, fmt.Errorf("plan the migration: %w", err)
+			}
+		}
+		moves = append(moves, move{From: path, To: filepath.Join(to, entry.Name())})
 	}
 	return moves, nil
 }

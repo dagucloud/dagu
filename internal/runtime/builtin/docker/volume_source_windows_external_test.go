@@ -8,8 +8,8 @@ package docker_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	dockerruntime "github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	dockerruntime "github.com/dagucloud/dagu/v3/internal/runtime/builtin/docker"
 	"github.com/stretchr/testify/require"
 )
 

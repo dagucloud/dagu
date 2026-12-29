@@ -22,9 +22,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/aigateway"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
 )
 
 // fakeDoer is the gateway behind a relay. It records the requests, and
@@ -74,7 +74,7 @@ func (f *fakeDoer) count() int {
 	return len(f.requests)
 }
 
-var relayConnection = &connection.Connection{Name: "anthropic-main", Workspace: "ops"}
+var relayConnection = &connection.Connection{Name: "anthropic-main", Namespace: "ops"}
 
 // startRelay starts the relay of an attempt whose requests go to gateway.
 func startRelay(t *testing.T, ctx context.Context, gateway aigateway.Doer, log io.Writer) *aigateway.Relay {

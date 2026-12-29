@@ -108,8 +108,7 @@ const (
 	EnvKeyParallelItem = "DAGU_PARALLEL_ITEM"
 
 	// EnvKeyNamespace names the namespace a dagu command addresses when it has
-	// no --namespace flag. Dagu sets it for each step of a run on the server
-	// while namespaces are on.
+	// no --namespace flag. Dagu sets it for each step of a run on the server.
 	EnvKeyNamespace = "DAGU_NAMESPACE"
 
 	// EnvKeyProject is the deprecated name of EnvKeyNamespace. Dagu sets it

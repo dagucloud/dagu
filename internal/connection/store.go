@@ -56,12 +56,12 @@ type Store interface {
 	// with all, one in every namespace, and marks the key SharedWithAll, so
 	// each namespace created later gets one too. It refuses the whole share
 	// before any write: with ErrAppNotFound, with ErrInvalid for an app
-	// that is no shared key, for an owner that does not exist, or for all
-	// while namespaces are off, and with a *ShareConflictError naming each
-	// owner that has a connection of the key's name. A create that fails
-	// removes the connections created before it. It returns the created
-	// connections. No share or delete of the key, and no create or delete
-	// of a namespace, runs at the same time.
+	// that is no shared key, or for an owner that does not exist, and with
+	// a *ShareConflictError naming each owner that has a connection of the
+	// key's name. A create that fails removes the connections created
+	// before it. It returns the created connections. No share or delete of
+	// the key, and no create or delete of a namespace, runs at the same
+	// time.
 	ShareApp(ctx context.Context, id string, owners []string, all bool) ([]*Connection, error)
 	// SharedKeyOwners returns the owners that have a connection on the
 	// shared key with id, sorted, and whether the key is shared with all
@@ -82,9 +82,10 @@ type Store interface {
 	// models URL of the key (Connection.UseSharedKey), which its record
 	// does not hold.
 	Get(ctx context.Context, key Key) (*Connection, error)
-	// List returns the connections of one workspace, ordered by name.
-	List(ctx context.Context, workspace string) ([]*Connection, error)
-	// ListAll returns the connections of every workspace and the
+	// List returns the connections of namespace, ordered by name. An empty
+	// namespace lists the notification connection.
+	List(ctx context.Context, namespace string) ([]*Connection, error)
+	// ListAll returns the connections of every namespace and the
 	// notification connection. Unlike List, it fails when a record cannot
 	// be read.
 	ListAll(ctx context.Context) ([]*Connection, error)

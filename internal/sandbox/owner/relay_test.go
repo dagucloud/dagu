@@ -16,9 +16,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/egress"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/egress"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/platform"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/wire"
 )
 
 // TestStreamBound checks that the owner takes no stream of init while it
@@ -138,7 +139,7 @@ func (s *endedStream) Close() error {
 // streamMachine is a sandbox whose init opens the streams of the test. Its
 // methods other than Accept, Done, and FullDisk are not implemented.
 type streamMachine struct {
-	machine
+	platform.Machine
 	t       *testing.T
 	streams chan net.Conn
 	done    chan struct{}

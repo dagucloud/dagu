@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // DispatchOperation identifies the operation requested for a distributed DAG run.
@@ -68,10 +68,9 @@ type DispatchTask struct {
 
 	PreviousStatus *ir.DAGRunStatus
 
-	BaseConfig          string
-	BaseConfigWorkspace *string
-	Labels              string
-	ScheduleTime        string
+	BaseConfig   string
+	Labels       string
+	ScheduleTime string
 	// ScheduleWindow is the window the slot at ScheduleTime owns.
 	ScheduleWindow ir.ScheduleWindow
 	// Dates are the run's dates, or nil when the run resolves them as it

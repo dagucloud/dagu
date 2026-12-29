@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/stretchr/testify/require"
 )
@@ -619,7 +619,6 @@ func TestConfigSchemaNamespaces(t *testing.T) {
 		{
 			name: "Valid",
 			spec: `
-experimental_namespaces: true
 paths:
   namespaces_dir: /srv/dagu/namespaces
 auth:

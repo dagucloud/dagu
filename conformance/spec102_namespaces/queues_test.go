@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 	"github.com/stretchr/testify/require"
 )
 
@@ -101,9 +101,9 @@ func TestConfigQueuePageAcrossNamespaces(t *testing.T) {
 		code, _ := authorized(t, http.MethodGet, base+"/dags?namespace=intraday", session, "")
 		return code == http.StatusOK
 	}, harness.WaitTimeout(t), 50*time.Millisecond)
-	code, body := post(t, base+"/api-keys", session, `{"name":"intraday-viewer","role":"viewer",`+
+	code, body := post(t, base+"/api-keys", session, `{"name":"intraday-viewer",`+
 		`"allowedSurfaces":["rest_api"],"attributionClass":"service_account",`+
-		`"workspaceAccess":{"all":false,"grants":[]},"namespaceGrants":[{"namespace":"intraday","role":"viewer"}]}`)
+		`"namespaceGrants":[{"namespace":"intraday","role":"viewer"}]}`)
 	require.Equal(t, http.StatusCreated, code, body)
 	var created struct {
 		Key string `json:"key"`

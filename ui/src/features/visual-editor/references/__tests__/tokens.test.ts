@@ -115,6 +115,12 @@ describe('classifyReferencePath', () => {
     expect(classifyReferencePath('steps.fetch.outputs.body')).toEqual(
       canonical('steps')
     );
+    expect(
+      classifyReferencePath('steps.fetch.outputs.body.items[0].id')
+    ).toEqual(canonical('steps'));
+    expect(classifyReferencePath('steps.fetch.outputs.tags[1]')).toEqual(
+      canonical('steps')
+    );
     expect(classifyReferencePath('context.run.id')).toEqual(
       canonical('context')
     );
@@ -169,7 +175,8 @@ describe('classifyReferencePath', () => {
   it('marks malformed or unknown text as unsupported', () => {
     for (const path of [
       '',
-      'steps.a.outputs.b.c',
+      'steps.a.outputs.b[x]',
+      'steps.a.outputs.b.',
       'steps.a.bar',
       'steps.a-b.outputs.c',
       'steps.1a.outputs.c',
@@ -242,6 +249,18 @@ describe('findOpenReference', () => {
     expect(at('${a}')).toBeNull();
     expect(at('${a} ${b')).toEqual({ from: 5, query: 'b' });
     expect(at('${a} $')).toEqual({ from: 5, query: '' });
+  });
+
+  // A pick replaces the whole reference and would drop the part.
+  it('ignores a reference that reads a part of a step output', () => {
+    const text = '${steps.a.outputs.meta.tag}';
+    expect(findOpenReference(text, text.indexOf('meta') + 2)).toBeNull();
+    expect(findOpenReference(text, text.indexOf('tag') + 1)).toBeNull();
+    expect(at('${steps.a.outputs.meta.')).toBeNull();
+    expect(at('${steps.a.outputs.me')).toEqual({
+      from: 0,
+      query: 'steps.a.outputs.me',
+    });
   });
 
   it('ignores an escaped dollar', () => {

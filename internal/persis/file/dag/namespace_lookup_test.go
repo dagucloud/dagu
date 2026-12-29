@@ -10,22 +10,23 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const namespaceDAG = "steps:\n  - run: echo ok\n"
 
-// namespaceLayout is an install with namespaces on: the default namespace's DAG
-// directory, two registered namespaces, and the library.
+// namespaceLayout is an install with the default namespace's DAG directory,
+// two registered namespaces, and the library.
 type namespaceLayout struct {
 	dags       string
 	namespaces string
 	library    string
+	registry   namespace.Registry
 	inPlace    *inPlaceFixture
 	owners     *Owners
 }
@@ -117,6 +118,7 @@ func newNamespaceLayout(t *testing.T) *namespaceLayout {
 	}
 	require.NoError(t, os.MkdirAll(l.dags, 0o750))
 	require.NoError(t, os.MkdirAll(l.library, 0o750))
+	l.registry = registry
 	l.owners = NewOwners(OwnerDirs{DAGsDir: l.dags, NamespacesDir: l.namespaces, Library: l.library}, registry, l.inPlace)
 	return l
 }
@@ -277,9 +279,9 @@ func TestNamespaceLookupNestedRoots(t *testing.T) {
 	}
 }
 
-// With namespaces on, no lookup follows a symbolic link out of the namespace's
-// DAG directory, whatever dag_discovery.symlinks says. A path target is
-// checked once its links resolve.
+// No lookup follows a symbolic link out of the namespace's DAG directory,
+// whatever dag_discovery.symlinks says. A path target is checked once its
+// links resolve.
 func TestNamespaceLookupSymlinks(t *testing.T) {
 	t.Parallel()
 
@@ -584,6 +586,47 @@ func TestNamespaceLookupMigratedLabel(t *testing.T) {
 	writeDAG(t, byWorkspace)
 	_, err = store.GetMetadata(t.Context(), "by-workspace")
 	assert.NoError(t, err, "removing the label fixes it")
+}
+
+// countingRegistry counts the reads of the registry it wraps.
+type countingRegistry struct {
+	namespace.Registry
+	reads int
+}
+
+func (r *countingRegistry) Get(ctx context.Context, name string) (namespace.Namespace, error) {
+	r.reads++
+	return r.Registry.Get(ctx, name)
+}
+
+func (r *countingRegistry) List(ctx context.Context) ([]namespace.Namespace, error) {
+	r.reads++
+	return r.Registry.List(ctx)
+}
+
+// A listing reads the registry at most once, however many of its files keep
+// a workspace label that names a namespace made from a v2 workspace.
+func TestNamespaceCatalogReadsRegistryOnce(t *testing.T) {
+	t.Parallel()
+
+	l := newNamespaceLayout(t)
+	registry := &countingRegistry{Registry: l.registry}
+	l.owners = NewOwners(OwnerDirs{DAGsDir: l.dags, NamespacesDir: l.namespaces, Library: l.library}, registry, l.inPlace)
+	l.inPlace.migrated = map[string]string{"forecast": "weather"}
+	for _, name := range []string{"a", "b", "c"} {
+		require.NoError(t, os.WriteFile(filepath.Join(l.dir("weather"), name+".yaml"),
+			[]byte("labels:\n  - workspace: forecast\n"+namespaceDAG), 0o600))
+	}
+
+	catalog, err := l.store("weather").Catalog(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, catalog.Issues)
+	var names []string
+	for _, item := range catalog.Items {
+		names = append(names, item.Name)
+	}
+	assert.ElementsMatch(t, []string{"a", "b", "c"}, names)
+	assert.Equal(t, 1, registry.reads)
 }
 
 func TestOwnersOf(t *testing.T) {

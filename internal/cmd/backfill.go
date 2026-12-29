@@ -15,13 +15,12 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/backfill"
-	"github.com/dagucloud/dagu/v2/internal/dagsettings"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/backfill"
+	"github.com/dagucloud/dagu/v3/internal/dagsettings"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/spf13/cobra"
 )
 
@@ -675,16 +674,8 @@ func backfillDefaultProfile(ctx *Context, dag *ir.DAG) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve the DAG's profile: %w", err)
 	}
-	workspaceName, err := backfillWorkspaceName(dag)
-	if err != nil {
-		return "", fmt.Errorf("resolve the DAG's profile: %w", err)
-	}
-	// While namespaces are on, a workspace chooses no DAG's default profile.
-	if ctx.Config != nil && ctx.Config.NamespacesEnabled {
-		workspaceName = ""
-	}
 	profileName, err := dagsettings.ResolveProfile(
-		ctx, settings, ctx.settings.ProfileStore(ctx), backfillDefinitionID(dag), workspaceName,
+		ctx, settings, ctx.settings.ProfileStore(ctx), backfillDefinitionID(dag),
 	)
 	if err != nil {
 		return "", fmt.Errorf("resolve the DAG's profile: %w", err)
@@ -702,23 +693,6 @@ func backfillDefinitionID(dag *ir.DAG) string {
 		return id
 	}
 	return dag.Name
-}
-
-func backfillWorkspaceName(dag *ir.DAG) (string, error) {
-	if dag == nil {
-		return "", nil
-	}
-	name, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
-	switch state {
-	case workspace.WorkspaceLabelValid:
-		return name, nil
-	case workspace.WorkspaceLabelMissing:
-		return "", nil
-	case workspace.WorkspaceLabelInvalid:
-		return "", errors.New("invalid workspace label")
-	default:
-		return "", nil
-	}
 }
 
 func loadBackfillDAG(ctx *Context, name string) (*ir.DAG, error) {

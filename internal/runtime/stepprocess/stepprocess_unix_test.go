@@ -13,9 +13,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/guest/guesttest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/guest/guesttest"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/wire"
 )
 
 var kill = cmdutil.StopRequest{Intent: cmdutil.ForceTermination()}

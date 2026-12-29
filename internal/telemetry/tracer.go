@@ -11,8 +11,8 @@ import (
 	"os"
 	"strings"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace"
@@ -29,7 +29,7 @@ import (
 
 const (
 	// TracerName is the name of the tracer
-	TracerName = "github.com/dagucloud/dagu/v2"
+	TracerName = "github.com/dagucloud/dagu/v3"
 )
 
 // Tracer wraps OpenTelemetry tracer with DAG-specific configuration
@@ -189,7 +189,8 @@ func createResource(dag *ir.DAG) (*resource.Resource, error) {
 					if val, ok := dagVars[name]; ok {
 						return val
 					}
-					return os.Getenv(name)
+					value, _ := cmnvalue.LookupProcessEnv(name)
+					return value
 				})
 				attrs = append(attrs, attribute.String(key, expanded))
 			case int:

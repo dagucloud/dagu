@@ -13,16 +13,16 @@ import (
 	"testing"
 	"time"
 
-	apigen "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persiststore "github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	apigen "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persiststore "github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 	"github.com/go-chi/chi/v5"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
@@ -403,7 +403,7 @@ func TestInventoryAPI_ImportOverHTTP(t *testing.T) {
 		Auth:        config.Auth{Mode: config.AuthModeNone},
 	}}
 	api := apiv1.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil,
-		apiv1.WithInventoryStore(newInventoryTestStore(t)))
+		apiv1.WithInventoryStore(newInventoryTestStore(t)), apiv1.WithNamespacesForTest(t))
 	router := chi.NewRouter()
 	router.Route("/api/v1", func(r chi.Router) {
 		require.NoError(t, api.ConfigureRoutes(t.Context(), r, time.Second))

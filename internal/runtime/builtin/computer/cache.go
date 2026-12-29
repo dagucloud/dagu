@@ -13,10 +13,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/replaycache"
-	"github.com/dagucloud/dagu/v2/internal/desktop"
-	"github.com/dagucloud/dagu/v2/internal/llm/computeruse"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v3/internal/cmn/replaycache"
+	"github.com/dagucloud/dagu/v3/internal/desktop"
+	"github.com/dagucloud/dagu/v3/internal/llm/computeruse"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
 )
 
 const (

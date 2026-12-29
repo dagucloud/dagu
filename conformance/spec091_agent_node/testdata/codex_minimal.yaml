@@ -1,5 +1,4 @@
 working_dir: .
-labels: [workspace=ops]
 llm:
   connection: openai-main
   model: gpt-5

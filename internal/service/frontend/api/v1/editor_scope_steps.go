@@ -11,9 +11,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // scopeSteps lists the top-level steps of dag in DAG order, then its handler
@@ -261,14 +262,15 @@ func stepOutputs(step *ir.Step) []api.ReferenceScopeOutput {
 // in internal/spec/value_reference_notices_report.go): a sub-DAG step takes its
 // names from the child document, and a bundle action from a manifest. A custom
 // action is also runtime, because its template can publish more than its
-// output_schema lists. The remaining cases are steps whose captured names are
-// dynamic. Browser, computer and xlsx extract steps are not checked.
+// output_schema lists. So is a program that writes outputs it does not
+// declare. The remaining cases are steps whose captured names are dynamic.
+// Browser, computer and xlsx extract steps are not checked.
 func publishesRuntimeOutputs(step *ir.Step) bool {
 	switch step.ExecutorConfig.Type {
 	case ir.ExecutorTypeDAG, ir.ExecutorTypeSubworkflow, ir.ExecutorTypeAction:
 		return true
 	}
-	if step.SubDAG != nil || isCustomAction(step) {
+	if step.SubDAG != nil || isCustomAction(step) || registry.WritesUndeclaredOutputs(*step) {
 		return true
 	}
 	switch {

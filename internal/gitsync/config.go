@@ -13,7 +13,7 @@ import (
 
 	"github.com/go-git/go-git/v5/plumbing/transport"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 )
 
 // Config holds the configuration for Git sync functionality.
@@ -137,15 +137,12 @@ func (c *Config) GetAuthorEmail() string {
 }
 
 // ExcludedPaths returns the paths, relative to the repository's root, that
-// global, the git sync of paths.dags_dir, leaves out while namespaces are on:
+// global, the git sync of paths.dags_dir, leaves out:
 // paths.namespaces_dir when it lies inside paths.dags_dir, and the path that
 // each enabled sync of namespaces syncs of global's repository, with its
 // inventory file. Repository URLs are compared after normalization;
 // branches are not compared.
 func ExcludedPaths(cfg *config.Config, global *Config, namespaces []*Config) []string {
-	if !cfg.NamespacesEnabled {
-		return nil
-	}
 	var excluded []string
 	// paths.namespaces_dir, and each namespace directory linked from it, is
 	// left out under each local folder git_sync writes that holds it: the

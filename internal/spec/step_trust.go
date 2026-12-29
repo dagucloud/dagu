@@ -12,10 +12,10 @@ import (
 	"slices"
 	"strings"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/spec/types"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/spec/types"
 )
 
 // Spec 103, "Step secrets". The step key secrets. buildStepTrust reads it;
@@ -147,9 +147,10 @@ func foreachBodyTrustErrors(path string, step *ir.Step) ir.ErrorList {
 }
 
 // validateStepTrust checks the rules of Spec 103 that need the whole DAG and
-// sets dag.SecretStepScope. writtenEnv is the DAG's own env as the YAML writes
-// it.
-func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
+// sets dag.SecretStepScope. writtenEnv is the env of the base config and then of
+// the DAG, as the YAML writes them. paramDefs are the params of both in the same
+// order; dag.ParamDefs has only those of the DAG when it declares any.
+func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue, paramDefs []ir.ParamDef) ir.ErrorList {
 	var errs ir.ErrorList
 	declared := make(map[string]struct{}, len(dag.Secrets))
 	for _, secret := range dag.Secrets {
@@ -203,8 +204,8 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 	if !dag.SharedValuesReadNoSecret() || len(declared) == 0 {
 		return errs
 	}
-	fields := withWrittenEnv(ReferenceFields(dag), dag, writtenEnv)
-	fields = append(fields, paramFields(dag)...)
+	fields := ReferenceFields(withWrittenEnv(dag, writtenEnv))
+	fields = append(fields, paramFields(paramDefs)...)
 	fields = append(fields, taskFields(dag)...)
 	errs = append(errs, validateSecretReferences(dag, fields, steps)...)
 	if dag.SecretStepScope {
@@ -343,33 +344,23 @@ func eachString(v reflect.Value, visit func(string)) {
 	}
 }
 
-// withWrittenEnv returns fields with the DAG's own env entries as written.
-// Loading resolves them from the process environment, which holds the value of
-// an env secret, so a loaded value may no longer name the secret it read.
-func withWrittenEnv(fields []ReferenceField, dag *ir.DAG, writtenEnv types.EnvValue) []ReferenceField {
-	entries := writtenEnv.Entries()
-	span := dag.RootEnvSpan
-	if !dag.EnvEvaluated || span.End-span.Start != len(entries) {
-		return fields
+// withWrittenEnv returns dag with its env as the YAML writes it. Loading
+// resolves the env from the process environment, which holds the value of an
+// env secret, so a loaded value may no longer name the secret it read.
+func withWrittenEnv(dag *ir.DAG, writtenEnv types.EnvValue) *ir.DAG {
+	written := *dag
+	written.Env = make([]string, 0, len(writtenEnv.Entries()))
+	for _, entry := range writtenEnv.Entries() {
+		written.Env = append(written.Env, entry.Key+"="+entry.Value)
 	}
-	for i, entry := range entries {
-		value := entry.Value
-		path := fmt.Sprintf("env[%d]", span.Start+i)
-		at := slices.IndexFunc(fields, func(f ReferenceField) bool { return f.OwnerStepPath == "" && f.Path == path })
-		if at >= 0 {
-			fields[at].Value = value
-		} else if value != "" {
-			fields = append(fields, ReferenceField{Path: path, Value: value, Field: cmnvalue.DAGEnvField(path), topLevelStepIndex: -1})
-		}
-	}
-	return fields
+	return &written
 }
 
-// paramFields returns the default and the eval of each DAG param as DAG-level
-// fields: a param joins the env of every step.
-func paramFields(dag *ir.DAG) []ReferenceField {
+// paramFields returns the default and the eval of each param in defs as
+// DAG-level fields: a param joins the env of every step.
+func paramFields(defs []ir.ParamDef) []ReferenceField {
 	var fields []ReferenceField
-	for i, def := range dag.ParamDefs {
+	for i, def := range defs {
 		value, _ := def.Default.(string)
 		fields = append(fields,
 			ReferenceField{Path: fmt.Sprintf("params[%d]", i), Value: value, topLevelStepIndex: -1},

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
+	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
 	"github.com/go-resty/resty/v2"
 )
 

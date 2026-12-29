@@ -18,12 +18,12 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
-	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -628,6 +628,77 @@ steps:
 	require.Contains(t, runLog, "Failed to execute dag-run")
 	require.Contains(t, runLog, "postgres://app:*******@db")
 	require.NotContains(t, runLog, secretValue)
+}
+
+// A value that a path selects from a JSON secret is masked wherever the secret
+// is, also in the log of a step or a child run that gets it from another step.
+// A short or common one, such as db, stays readable.
+func TestSecretPathMasked(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses POSIX shell commands")
+	}
+	t.Parallel()
+
+	th := test.SetupCommand(t)
+	const password, token = "path-password-7f3a", "path-token-91c2"
+	th.CreateDAGFile(t, "secret_path.yaml", `
+secrets:
+  - name: DATA
+    provider: file
+    key: '`+th.TempFile(t, "data.json", []byte(`{"password":"`+password+`","app":{"token":"`+token+`"},"name":"db","tls":true}`))+`'
+steps:
+  - id: login
+    run: echo "login ${DATA.password}"
+    output: LOGIN
+  - id: report
+    depends: login
+    run: echo "report ${LOGIN} ${DATA.name} ${DATA.tls}"
+  - id: alias
+    depends: report
+    env: [{APP: "${DATA.app}"}]
+    run: echo "alias ${APP.token}"
+  - id: child
+    depends: alias
+    action: dag.run
+    with: {dag: child, params: {LOGIN: "${LOGIN}"}}
+  - id: broken
+    depends: child
+    run: echo "refused ${DATA.password}" >&2; exit 1
+---
+name: child
+params: {LOGIN: ""}
+steps:
+  - run: echo "child ${LOGIN}"
+`)
+	runID := uuid.Must(uuid.NewV7()).String()
+	require.Error(t, th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
+		Args: []string{"start", "--run-id", runID, "secret_path"},
+	}))
+
+	var logs strings.Builder
+	require.NoError(t, filepath.WalkDir(th.Config.Paths.LogDir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		logs.Write(data)
+		return err
+	}))
+	for _, line := range []string{
+		"login *******", "report login ******* db true", "alias *******", "child login *******", "refused *******",
+	} {
+		assert.Contains(t, logs.String(), line+"\n")
+	}
+	attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef("secret_path", runID))
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(th.Context)
+	require.NoError(t, err)
+	stored, err := json.Marshal(status.Nodes)
+	require.NoError(t, err)
+	for _, value := range []string{password, token} {
+		assert.NotContains(t, logs.String(), value)
+		assert.NotContains(t, string(stored), value)
+	}
 }
 
 // A secret can hold text that looks like a reference. DAG-level and step

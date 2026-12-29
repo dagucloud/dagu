@@ -6,17 +6,19 @@ package telemetry
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/pagination"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
@@ -182,32 +184,27 @@ func (m *mockWorkerHeartbeatStore) DeleteStale(context.Context, time.Time) (int,
 	panic("unimplemented")
 }
 
+// defaultNamespace returns the default namespace alone, with the given stores.
+func defaultNamespace(dags dagLister, runs *persis.DAGRunRepository, queues queueLister) func() []Namespace {
+	return func() []Namespace {
+		return []Namespace{{Name: "default", DAGs: dags, Runs: []*persis.DAGRunRepository{runs}, Queues: queues}}
+	}
+}
+
 // Tests
 
 func TestNewCollector(t *testing.T) {
 	serviceRegistry := &mockServiceRegistry{}
 	serviceRegistry.On("GetServiceMembers", mock.Anything, serviceregistry.ServiceNameScheduler).Return([]serviceregistry.HostInfo{{Host: "localhost", Status: serviceregistry.ServiceStatusActive}}, nil)
 
-	collector := NewCollector(
-		"1.0.0",
-		&mockDAGLister{},
-		newMockDAGRunRepository(),
-		&mockQueueStore{},
-		serviceRegistry,
-	)
+	collector := NewCollector("1.0.0", defaultNamespace(&mockDAGLister{}, newMockDAGRunRepository(), &mockQueueStore{}), nil, serviceRegistry)
 
 	assert.NotNil(t, collector)
 	assert.Equal(t, "1.0.0", collector.version)
 }
 
 func TestCollector_Describe(t *testing.T) {
-	collector := NewCollector(
-		"1.0.0",
-		&mockDAGLister{},
-		newMockDAGRunRepository(),
-		&mockQueueStore{},
-		nil,
-	)
+	collector := NewCollector("1.0.0", defaultNamespace(&mockDAGLister{}, newMockDAGRunRepository(), &mockQueueStore{}), nil, nil)
 
 	ch := make(chan *prometheus.Desc, 24)
 	collector.Describe(ch)
@@ -238,13 +235,7 @@ func TestCollector_Collect_BasicMetrics(t *testing.T) {
 	serviceRegistry := &mockServiceRegistry{}
 	serviceRegistry.On("GetServiceMembers", mock.Anything, serviceregistry.ServiceNameScheduler).Return([]serviceregistry.HostInfo{{Host: "localhost", Status: serviceregistry.ServiceStatusActive}}, nil).Maybe()
 
-	collector := NewCollector(
-		"1.0.0",
-		dagRepository,
-		dagRunRepository.repository(),
-		queueStore,
-		serviceRegistry,
-	)
+	collector := NewCollector("1.0.0", defaultNamespace(dagRepository, dagRunRepository.repository(), queueStore), nil, serviceRegistry)
 
 	ch := make(chan prometheus.Metric, 100)
 	collector.Collect(ch)
@@ -289,13 +280,7 @@ func TestCollector_Collect_WithDAGRuns(t *testing.T) {
 	serviceRegistry := &mockServiceRegistry{}
 	serviceRegistry.On("GetServiceMembers", mock.Anything, serviceregistry.ServiceNameScheduler).Return([]serviceregistry.HostInfo{{Host: "localhost", Status: serviceregistry.ServiceStatusActive}}, nil).Maybe()
 
-	collector := NewCollector(
-		"1.0.0",
-		dagRepository,
-		dagRunRepository.repository(),
-		queueStore,
-		serviceRegistry,
-	)
+	collector := NewCollector("1.0.0", defaultNamespace(dagRepository, dagRunRepository.repository(), queueStore), nil, serviceRegistry)
 
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(collector)
@@ -370,7 +355,7 @@ func TestCollector_Collect_WithWorkerHeartbeatMetrics(t *testing.T) {
 	queueStore.On("All", mock.Anything).Return([]queue.QueuedItemData{}, nil)
 
 	now := time.Now().UTC()
-	collector := NewCollector("1.0.0", dagRepository, dagRunRepository.repository(), queueStore, nil)
+	collector := NewCollector("1.0.0", defaultNamespace(dagRepository, dagRunRepository.repository(), queueStore), nil, nil)
 	collector.now = func() time.Time { return now }
 	collector.SetWorkerHeartbeatStore(&mockWorkerHeartbeatStore{
 		records: []dispatch.WorkerHeartbeatRecord{
@@ -456,7 +441,7 @@ func TestCollector_Collect_WithWorkerInfoLabels(t *testing.T) {
 	queueStore.On("All", mock.Anything).Return([]queue.QueuedItemData{}, nil)
 
 	now := time.Now().UTC()
-	collector := NewCollector("1.0.0", dagRepository, dagRunRepository.repository(), queueStore, nil)
+	collector := NewCollector("1.0.0", defaultNamespace(dagRepository, dagRunRepository.repository(), queueStore), nil, nil)
 	collector.now = func() time.Time { return now }
 	collector.SetWorkerHeartbeatStore(&mockWorkerHeartbeatStore{
 		records: []dispatch.WorkerHeartbeatRecord{
@@ -514,13 +499,7 @@ func TestCollector_Collect_WithErrors(t *testing.T) {
 	dagRunRepository.On("ListStatuses", mock.Anything, mock.Anything).Return([]*ir.DAGRunStatus(nil), assert.AnError)
 	queueStore.On("All", mock.Anything).Return([]queue.QueuedItemData(nil), assert.AnError)
 
-	collector := NewCollector(
-		"1.0.0",
-		dagRepository,
-		dagRunRepository.repository(),
-		queueStore,
-		nil,
-	)
+	collector := NewCollector("1.0.0", defaultNamespace(dagRepository, dagRunRepository.repository(), queueStore), nil, nil)
 
 	ch := make(chan prometheus.Metric, 100)
 	collector.Collect(ch)
@@ -531,6 +510,191 @@ func TestCollector_Collect_WithErrors(t *testing.T) {
 		metricsCount++
 	}
 	assert.Greater(t, metricsCount, 0)
+}
+
+// sharedItem is a run of the namespace with the ID namespaceID that waits in
+// a queue every namespace shares.
+type sharedItem struct {
+	namespaceID string
+	dagRun      ir.DAGRunRef
+}
+
+func (i sharedItem) ID() string                   { return i.dagRun.ID }
+func (i sharedItem) Data() (*ir.DAGRunRef, error) { return &i.dagRun, nil }
+func (i sharedItem) NamespaceID() string          { return i.namespaceID }
+
+// A store that fails leaves out the metrics it gives and every total that
+// they are part of, so that no total reads as a drop. The other namespaces
+// keep their series, and the scrape succeeds.
+func TestCollector_NamespaceFailure(t *testing.T) {
+	complete := map[string]float64{
+		`dagu_dags_total`:                                                                 3,
+		`dagu_dag_runs_currently_running`:                                                 0,
+		`dagu_dag_runs_total{status="succeeded"}`:                                         3,
+		`dagu_dag_runs_currently_running_by_dag{dag="etl",namespace="sales"}`:             0,
+		`dagu_dag_runs_currently_running_by_dag{dag="report",namespace="billing"}`:        0,
+		`dagu_dag_runs_total_by_dag{dag="etl",namespace="sales",status="succeeded"}`:      2,
+		`dagu_dag_runs_total_by_dag{dag="report",namespace="billing",status="succeeded"}`: 1,
+		`dagu_dag_runs_queued_total`:                                                      2,
+		`dagu_dag_runs_queued_by_dag{dag="etl",namespace="sales"}`:                        1,
+		`dagu_dag_runs_queued_by_dag{dag="report",namespace="billing"}`:                   1,
+	}
+	salesRuns := []string{
+		`dagu_dag_runs_currently_running`,
+		`dagu_dag_runs_total{status="succeeded"}`,
+		`dagu_dag_runs_currently_running_by_dag{dag="etl",namespace="sales"}`,
+		`dagu_dag_runs_total_by_dag{dag="etl",namespace="sales",status="succeeded"}`,
+	}
+	for _, tc := range []struct {
+		name    string
+		failing string
+		leftOut []string
+	}{
+		{name: "NoFailure"},
+		{name: "LibraryRuns", failing: "sales library runs", leftOut: salesRuns},
+		{name: "DAGs", failing: "sales DAGs", leftOut: []string{`dagu_dags_total`}},
+		{name: "OwnQueues", failing: "sales queues", leftOut: []string{
+			`dagu_dag_runs_queued_total`,
+			`dagu_dag_runs_queued_by_dag{dag="etl",namespace="sales"}`,
+		}},
+		{name: "SharedQueues", failing: "shared queues", leftOut: []string{
+			`dagu_dag_runs_queued_total`,
+			`dagu_dag_runs_queued_by_dag{dag="etl",namespace="sales"}`,
+			`dagu_dag_runs_queued_by_dag{dag="report",namespace="billing"}`,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			errOf := func(store string) error {
+				if store == tc.failing {
+					return assert.AnError
+				}
+				return nil
+			}
+			namespaces := func() []Namespace {
+				return []Namespace{
+					{
+						Name: "sales", ID: "sales-id",
+						DAGs: dagsOf(1, errOf("sales DAGs")),
+						Runs: []*persis.DAGRunRepository{
+							runsOf(nil, &ir.DAGRunStatus{Name: "etl", Status: ir.Succeeded}),
+							runsOf(errOf("sales library runs"), &ir.DAGRunStatus{Name: "etl", Status: ir.Succeeded}),
+						},
+						Queues: queueOf(errOf("sales queues"), sharedItem{dagRun: ir.NewDAGRunRef("etl", "queued-1")}),
+					},
+					{
+						Name: "billing", ID: "billing-id",
+						DAGs:   dagsOf(2, nil),
+						Runs:   []*persis.DAGRunRepository{runsOf(nil, &ir.DAGRunStatus{Name: "report", Status: ir.Succeeded})},
+						Queues: queueOf(nil),
+					},
+				}
+			}
+			shared := queueOf(errOf("shared queues"),
+				sharedItem{namespaceID: "billing-id", dagRun: ir.NewDAGRunRef("report", "queued-2")})
+			want := maps.Clone(complete)
+			for _, key := range tc.leftOut {
+				delete(want, key)
+			}
+
+			assert.Equal(t, want, samples(t, NewCollector("1.0.0", namespaces, shared, nil), "dagu_dag"))
+		})
+	}
+}
+
+// dagsOf returns a DAG store that holds count DAGs, or fails with err.
+func dagsOf(count int, err error) *mockDAGLister {
+	dags := &mockDAGLister{}
+	dags.On("List", mock.Anything, mock.Anything).Return(pagination.PaginatedResult[persis.DAGListItem]{TotalCount: count}, []string{}, err)
+	return dags
+}
+
+// runsOf returns a run store that lists statuses, or fails with err.
+func runsOf(err error, statuses ...*ir.DAGRunStatus) *persis.DAGRunRepository {
+	runs := &mockDAGRunStore{}
+	runs.On("ListStatuses", mock.Anything, mock.Anything).Return(statuses, err)
+	return runs.repository()
+}
+
+// queueOf returns a queue store that holds items, or fails with err.
+func queueOf(err error, items ...queue.QueuedItemData) *mockQueueStore {
+	queues := &mockQueueStore{}
+	queues.On("All", mock.Anything).Return(items, err)
+	return queues
+}
+
+// samples gathers collector and returns the value of each gauge and counter
+// sample whose name starts with prefix, keyed as name{labels}.
+func samples(t *testing.T, collector prometheus.Collector, prefix string) map[string]float64 {
+	t.Helper()
+	registry := prometheus.NewRegistry()
+	require.NoError(t, registry.Register(collector))
+	families, err := registry.Gather()
+	require.NoError(t, err)
+	samples := make(map[string]float64)
+	for _, family := range families {
+		if !strings.HasPrefix(family.GetName(), prefix) {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			labels := make([]string, 0, len(metric.GetLabel()))
+			for _, pair := range metric.GetLabel() {
+				labels = append(labels, fmt.Sprintf("%s=%q", pair.GetName(), pair.GetValue()))
+			}
+			key := family.GetName()
+			if len(labels) > 0 {
+				key += "{" + strings.Join(labels, ",") + "}"
+			}
+			switch {
+			case metric.GetGauge() != nil:
+				samples[key] = metric.GetGauge().GetValue()
+			case metric.GetCounter() != nil:
+				samples[key] = metric.GetCounter().GetValue()
+			}
+		}
+	}
+	return samples
+}
+
+// A namespace whose stores use up the scrape's deadline cannot make a running
+// scheduler read as down, and no store call starts after the deadline. What
+// it leaves unread is left out with its totals.
+func TestCollector_SlowNamespace(t *testing.T) {
+	slowRuns := &mockDAGRunStore{}
+	slowRuns.On("ListStatuses", mock.Anything, mock.Anything).Return(nil, context.DeadlineExceeded).
+		Run(func(args mock.Arguments) { <-args.Get(0).(context.Context).Done() })
+	libraryRuns, nextRuns := &mockDAGRunStore{}, &mockDAGRunStore{}
+	for _, runs := range []*mockDAGRunStore{libraryRuns, nextRuns} {
+		runs.On("ListStatuses", mock.Anything, mock.Anything).Return(nil, nil)
+	}
+	dags, queues, nextDAGs, nextQueues := dagsOf(1, nil), queueOf(nil), dagsOf(1, nil), queueOf(nil)
+	namespaces := func() []Namespace {
+		return []Namespace{
+			{Name: "slow", DAGs: dags, Runs: []*persis.DAGRunRepository{slowRuns.repository(), libraryRuns.repository()}, Queues: queues},
+			{Name: "next", DAGs: nextDAGs, Runs: []*persis.DAGRunRepository{nextRuns.repository()}, Queues: nextQueues},
+		}
+	}
+	collector := NewCollector("1.0.0", namespaces, nil, &activeUntilDeadline{})
+	collector.timeout = 50 * time.Millisecond
+
+	got := samples(t, collector, "dagu_")
+	assert.Equal(t, float64(1), got["dagu_scheduler_running"])
+	assert.NotContains(t, got, "dagu_dags_total")
+	for _, store := range []*mock.Mock{&libraryRuns.Mock, &dags.Mock, &queues.Mock, &nextRuns.Mock, &nextDAGs.Mock, &nextQueues.Mock} {
+		assert.Empty(t, store.Calls)
+	}
+}
+
+// activeUntilDeadline reports one active scheduler until ctx is done, and
+// ctx's error after, as the file registry does once its cache expires.
+type activeUntilDeadline struct {
+	mockServiceRegistry
+}
+
+func (*activeUntilDeadline) GetServiceMembers(ctx context.Context, _ serviceregistry.ServiceName) ([]serviceregistry.HostInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return []serviceregistry.HostInfo{{Host: "localhost", Status: serviceregistry.ServiceStatusActive}}, nil
 }
 
 func TestNewRegistry(t *testing.T) {
@@ -547,13 +711,7 @@ func TestNewRegistry(t *testing.T) {
 	dagRunRepository.On("ListStatuses", mock.Anything, mock.Anything).Return([]*ir.DAGRunStatus{}, nil)
 	queueStore.On("All", mock.Anything).Return([]queue.QueuedItemData{}, nil)
 
-	collector := NewCollector(
-		"1.0.0",
-		dagRepository,
-		dagRunRepository.repository(),
-		queueStore,
-		nil,
-	)
+	collector := NewCollector("1.0.0", defaultNamespace(dagRepository, dagRunRepository.repository(), queueStore), nil, nil)
 
 	registry := NewRegistry(collector)
 	assert.NotNil(t, registry)
@@ -592,7 +750,7 @@ func TestCollector_SchedulerStatus(t *testing.T) {
 			nil,
 		).Maybe()
 
-		collector := NewCollector("1.0.0", dagRepository, dagRunRepository.repository(), queueStore, serviceRegistry)
+		collector := NewCollector("1.0.0", defaultNamespace(dagRepository, dagRunRepository.repository(), queueStore), nil, serviceRegistry)
 
 		ch := make(chan prometheus.Metric, 100)
 		collector.Collect(ch)
@@ -618,7 +776,7 @@ func TestCollector_SchedulerStatus(t *testing.T) {
 			nil,
 		).Maybe()
 
-		collector := NewCollector("1.0.0", dagRepository, dagRunRepository.repository(), queueStore, serviceRegistry)
+		collector := NewCollector("1.0.0", defaultNamespace(dagRepository, dagRunRepository.repository(), queueStore), nil, serviceRegistry)
 
 		ch := make(chan prometheus.Metric, 100)
 		collector.Collect(ch)
@@ -644,7 +802,7 @@ func TestCollector_SchedulerStatus(t *testing.T) {
 			nil,
 		).Maybe()
 
-		collector := NewCollector("1.0.0", dagRepository, dagRunRepository.repository(), queueStore, serviceRegistry)
+		collector := NewCollector("1.0.0", defaultNamespace(dagRepository, dagRunRepository.repository(), queueStore), nil, serviceRegistry)
 
 		ch := make(chan prometheus.Metric, 100)
 		collector.Collect(ch)
@@ -734,7 +892,7 @@ func TestCollector_SchedulerInstances(t *testing.T) {
 		serviceRegistry.On("GetServiceMembers", mock.Anything, serviceregistry.ServiceNameScheduler).Return(members, nil).Maybe()
 		serviceRegistry.On("GetServiceMembers", mock.Anything, serviceregistry.ServiceNameCoordinator).Return([]serviceregistry.HostInfo{}, nil).Maybe()
 
-		collector := NewCollector("1.0.0", dagRepository, dagRunRepository.repository(), queueStore, serviceRegistry)
+		collector := NewCollector("1.0.0", defaultNamespace(dagRepository, dagRunRepository.repository(), queueStore), nil, serviceRegistry)
 		registry := prometheus.NewRegistry()
 		require.NoError(t, registry.Register(collector))
 		families, err := registry.Gather()
@@ -772,7 +930,7 @@ func TestCollector_SchedulerInstances(t *testing.T) {
 		serviceRegistry := &mockServiceRegistry{}
 		serviceRegistry.On("GetServiceMembers", mock.Anything, mock.Anything).Return([]serviceregistry.HostInfo(nil), errors.New("unreadable"))
 
-		collector := NewCollector("1.0.0", dagRepository, dagRunRepository.repository(), queueStore, serviceRegistry)
+		collector := NewCollector("1.0.0", defaultNamespace(dagRepository, dagRunRepository.repository(), queueStore), nil, serviceRegistry)
 		registry := prometheus.NewRegistry()
 		require.NoError(t, registry.Register(collector))
 		families, err := registry.Gather()

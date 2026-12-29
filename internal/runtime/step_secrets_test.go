@@ -11,11 +11,11 @@ import (
 	"os"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,7 +36,7 @@ func TestStepSecretFetchFailsClosed(t *testing.T) {
 		Secrets:         []secretref.Ref{{Name: "REG", Ref: "prod/reg"}, {Name: "OTHER", Provider: "env", Key: "X"}},
 		Steps:           []ir.Step{{Name: "push", Secrets: []string{"REG"}}},
 	}
-	runSecrets := runctx.NewRunSecrets([]secretref.Ref{dag.Secrets[0]}, deniedStepSecrets{})
+	runSecrets := runctx.NewRunSecrets([]secretref.Ref{dag.Secrets[0]}, deniedStepSecrets{}, nil)
 	ctx := NewContext(context.Background(), dag, "run-1", "",
 		WithSecrets([]string{"OTHER=other-value"}), WithRunSecrets(runSecrets))
 
@@ -89,7 +89,7 @@ func TestStepSecretMaskedInEarlierStepLog(t *testing.T) {
 			{Name: "push", Secrets: []string{"REG"}},
 		},
 	}
-	runSecrets := runctx.NewRunSecrets(dag.Secrets, fixedStepSecrets{value: value})
+	runSecrets := runctx.NewRunSecrets(dag.Secrets, fixedStepSecrets{value: value}, nil)
 	ctx := NewContext(context.Background(), dag, "run-1", "", WithRunSecrets(runSecrets))
 
 	earlyCtx, err := withStepSecretContext(ctx, dag.Steps[0])

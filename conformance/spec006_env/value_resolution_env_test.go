@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 	"github.com/stretchr/testify/require"
 )
 
@@ -295,6 +295,18 @@ func TestRuntime(t *testing.T) {
 		})
 	}
 
+	// The shell and a later reference pass both leave the value as it is.
+	t.Run("value in a here-document is data", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("fixture uses POSIX shell snippets")
+		}
+
+		dagu := harness.NewRunner(t)
+		dagu.Run("start", "here_document_value_is_data.yaml").ExpectExitCode(0)
+		dagu.ExpectFileContent("here-document.txt", `{"note":"a \"b\" \\c $(echo ran) $1"}`+"\n")
+	})
+
 	t.Run("protected run env is restored before step local shadowing", func(t *testing.T) {
 		t.Parallel()
 
@@ -400,6 +412,29 @@ func TestRuntime(t *testing.T) {
 			"DAGU_ENCRYPTION_KEY unset\nDAGU_SECRETS_VAULT_TOKEN unset\nDAGU_WORKER_INVITE unset\nDAGU_WORKER.INVITE unset\nDAGU_CONFORMANCE_SETTING=visible\nFROM_ROOT_ENV=${DAGU_SECRETS_VAULT_TOKEN}\nFROM_ENV_REF=${env.DAGU_ENCRYPTION_KEY}\n")
 		dagu.ExpectFileContent("dagu-credentials-expansion.txt",
 			"$DAGU_ENCRYPTION_KEY|${DAGU_SECRETS_VAULT_TOKEN}|visible\n")
+	})
+
+	// A path can show in a listing of its folder, in the output of a step, and in
+	// an error.
+	t.Run("Dagu credential settings never reach a path", func(t *testing.T) {
+		t.Parallel()
+
+		out := t.TempDir()
+		result := harness.NewRunner(t).RunWithEnv(
+			[]string{"DAGU_PEER_TOKEN=conformance-peer-token"},
+			"start",
+			"dagu_credentials_paths.yaml",
+			"--",
+			"OUT="+out,
+		)
+		result.ExpectExitCode(0)
+		entries, err := os.ReadDir(out)
+		require.NoError(t, err)
+		names := make([]string, len(entries))
+		for i, entry := range entries {
+			names[i] = entry.Name()
+		}
+		require.Equal(t, []string{"dir-", "file-"}, names)
 	})
 
 	t.Run("action inputs do not use inherited process env fallback", func(t *testing.T) {

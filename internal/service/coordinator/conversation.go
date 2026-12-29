@@ -11,11 +11,11 @@ import (
 	"io"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -70,10 +70,9 @@ func (h *Handler) FetchConversation(req *coordinatorv1.FetchConversationRequest,
 
 // startTurn starts a turn of the conversation of call as start names it,
 // once the turn's DAG-run and attempt belong to the caller, its step holds
-// a conversation in that DAG-run, the conversation is the one of the step,
-// and a named conversation stays in the workspace of the root DAG-run. The
-// coordinator, not the worker, decides by dagrun.StaleTurn whether an
-// active turn is stale.
+// a conversation in that DAG-run, and the conversation is the one of the
+// step. The coordinator, not the worker, decides by dagrun.StaleTurn whether
+// an active turn is stale.
 func (h *Handler) startTurn(call *conversationCall, start *coordinatorv1.ConversationTurnStart) (dagrun.ConversationHead, error) {
 	dagRun := ir.NewDAGRunRef(start.GetDagRunName(), start.GetDagRunId())
 	stepName := start.GetStep()
@@ -90,11 +89,6 @@ func (h *Handler) startTurn(call *conversationCall, start *coordinatorv1.Convers
 	}
 	if call.name != dagrun.StepConversation(dagRun, step) {
 		return dagrun.ConversationHead{}, status.Errorf(codes.PermissionDenied, "%s: the conversation belongs to another step", conversationDenied)
-	}
-	if step.Conversation != "" && dagRun != call.root {
-		if err := h.checkTurnWorkspace(call, step.Conversation, runStatus); err != nil {
-			return dagrun.ConversationHead{}, err
-		}
 	}
 	stale := dagrun.StaleTurn(coordinatorAttempts{h}, call.root, dagRun)
 	return call.conv.StartTurn(call.ctx, dagrun.StartTurnRequest{
@@ -136,20 +130,6 @@ func conversationStep(ctx context.Context, attempt dagrun.Attempt, runStatus *ir
 		}
 	}
 	return ir.Step{}, status.Errorf(codes.PermissionDenied, "%s: the DAG-run has no step %q that holds a conversation", conversationDenied, name)
-}
-
-// checkTurnWorkspace applies dagrun.CheckTurnWorkspace to a turn of the
-// named conversation conversation in the sub DAG-run whose latest status
-// is runStatus.
-func (h *Handler) checkTurnWorkspace(call *conversationCall, conversation string, runStatus *ir.DAGRunStatus) error {
-	_, rootStatus, err := h.rootRunStatus(call.ctx, call.root, call.root)
-	if err != nil || rootStatus == nil {
-		return status.Errorf(codes.Unavailable, "the status of the root DAG-run cannot be read: %v", err)
-	}
-	if err := dagrun.CheckTurnWorkspace(conversation, rootStatus.Labels, runStatus.Labels); err != nil {
-		return status.Errorf(codes.PermissionDenied, "%s: %v", conversationDenied, err)
-	}
-	return nil
 }
 
 // coordinatorAttempts tells, as the coordinator can, whether an attempt of

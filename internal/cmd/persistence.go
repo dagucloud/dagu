@@ -7,18 +7,18 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/dagucloud/dagu/v2/internal/agentsession"
-	"github.com/dagucloud/dagu/v2/internal/backfill"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/agentsession"
+	"github.com/dagucloud/dagu/v3/internal/backfill"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 )
 
 // Persistence contains the persistence dependencies shared by commands and services.
@@ -63,11 +63,8 @@ func openNamespace(
 }
 
 // newNamespaceStoreCache returns the cache of every registered namespace's
-// stores, which runNamespaceStores runs, or nil while namespaces are off.
+// stores, which runNamespaceStores runs.
 func (c *Context) newNamespaceStoreCache() *file.NamespaceStoreCache {
-	if !c.Config.NamespacesEnabled {
-		return nil
-	}
 	return file.NewNamespaceStoreCache(
 		namespaceregistry.New(c.Config.Paths.DataDir),
 		c.namespaceStores,
@@ -78,12 +75,9 @@ func (c *Context) newNamespaceStoreCache() *file.NamespaceStoreCache {
 	)
 }
 
-// runNamespaceStores runs cache until ctx ends. It does nothing on a nil
-// cache.
+// runNamespaceStores runs cache until ctx ends.
 func runNamespaceStores(ctx context.Context, cache *file.NamespaceStoreCache) {
-	if cache != nil {
-		go cache.Run(ctx)
-	}
+	go cache.Run(ctx)
 }
 
 // newPersistence gathers the stores that commands and services use from

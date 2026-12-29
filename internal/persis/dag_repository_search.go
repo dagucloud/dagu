@@ -11,10 +11,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/pagination"
-	"github.com/dagucloud/dagu/v2/internal/textsearch"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
+	"github.com/dagucloud/dagu/v3/internal/textsearch"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 const dagSearchCursorVersion = 1
@@ -135,12 +135,8 @@ func (r *DAGRepository) SearchCursor(ctx context.Context, opts DAGSearchOptions)
 			break
 		}
 
-		workspaceName := ""
-		if name, ok := workspace.WorkspaceNameFromLabels(item.Labels); ok {
-			workspaceName = name
-		}
 		result := DAGSearchResult{
-			Name: id, FileName: id, Workspace: workspaceName,
+			Name: id, FileName: id,
 			Matches: window.Matches, HasMoreMatches: window.HasMore,
 		}
 		if window.HasMore {

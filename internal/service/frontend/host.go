@@ -13,9 +13,9 @@ import (
 
 	"golang.org/x/net/idna"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 )
 
 // hostPolicy rejects requests that address the server by a name it was not

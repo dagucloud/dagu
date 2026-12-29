@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -80,8 +80,9 @@ func TestRunRecordsLinkToListedFileOnce(t *testing.T) {
 	assert.False(t, hideOnly)
 }
 
-// A namespaces directory that migration cannot write to does not stop the
-// upgrade: each workspace's files still run in place as its namespace's.
+// Without a base config to write there, a namespaces directory that migration
+// cannot write to does not stop the upgrade: each workspace's files still run
+// in place as its namespace's.
 func TestRunKeepsFilesInPlaceWithReadOnlyNamespacesDir(t *testing.T) {
 	t.Parallel()
 	in := newWorkspaceInstall(t)

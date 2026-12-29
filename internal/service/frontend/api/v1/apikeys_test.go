@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -95,7 +95,7 @@ func setupBuiltinAuthTestServer(t *testing.T, opts ...frontend.ServerOption) tes
 func newCreateAPIKeyRequest(name string, role api.UserRole) api.CreateAPIKeyRequest {
 	return api.CreateAPIKeyRequest{
 		Name: name,
-		Role: role,
+		Role: new(role),
 		AllowedSurfaces: []api.CreateAPIKeyRequestAllowedSurfaces{
 			api.CreateAPIKeyRequestAllowedSurfacesRestApi,
 			api.CreateAPIKeyRequestAllowedSurfacesMcp,
@@ -156,7 +156,7 @@ func TestAPIKeys_RequiresAdmin(t *testing.T) {
 	server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username: "viewer-user",
 		Password: "viewerpass1",
-		Role:     api.UserRoleViewer,
+		Role:     new(api.UserRoleViewer),
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
 	// Login as viewer
@@ -196,7 +196,7 @@ func TestAPIKeys_CRUD(t *testing.T) {
 	assert.NotEmpty(t, createResult.Key, "expected full key to be returned")
 	assert.NotEmpty(t, createResult.ApiKey.Id, "expected API key ID")
 	assert.Equal(t, "my-test-key", createResult.ApiKey.Name)
-	assert.Equal(t, api.UserRoleManager, createResult.ApiKey.Role)
+	assert.Equal(t, new(api.UserRoleManager), createResult.ApiKey.Role)
 	require.NotNil(t, createResult.ApiKey.Description)
 	assert.Equal(t, "Test API key description", *createResult.ApiKey.Description)
 	assert.NotEmpty(t, createResult.ApiKey.KeyPrefix, "expected key prefix")
@@ -239,7 +239,7 @@ func TestAPIKeys_CRUD(t *testing.T) {
 	assert.Equal(t, "updated-key-name", updateResult.ApiKey.Name)
 	require.NotNil(t, updateResult.ApiKey.Description)
 	assert.Equal(t, "Updated description", *updateResult.ApiKey.Description)
-	assert.Equal(t, api.UserRoleAdmin, updateResult.ApiKey.Role)
+	assert.Equal(t, new(api.UserRoleAdmin), updateResult.ApiKey.Role)
 
 	// Verify the key still works after update
 	server.Client().Get("/api/v1/dag-runs").
@@ -289,7 +289,7 @@ func TestAPIKeys_ServiceAccount(t *testing.T) {
 	var updated api.APIKeyResponse
 	server.Client().Patch("/api/v1/api-keys/"+created.ApiKey.Id, api.UpdateAPIKeyRequest{Role: &role}).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &updated)
-	assert.Equal(t, api.UserRoleAdmin, updated.ApiKey.Role)
+	assert.Equal(t, new(api.UserRoleAdmin), updated.ApiKey.Role)
 	account, err = accounts.GetByID(ctx, accountID)
 	require.NoError(t, err)
 	assert.Equal(t, auth.RoleAdmin, account.Role)
@@ -371,7 +371,7 @@ func TestAPIKeys_UnreadableOwner(t *testing.T) {
 	require.Len(t, effective, 2)
 	assert.Nil(t, effective["bob-key"])
 	require.NotNil(t, effective["admin-key"])
-	assert.Equal(t, api.UserRoleDeveloper, effective["admin-key"].Role)
+	assert.Equal(t, new(api.UserRoleDeveloper), effective["admin-key"].Role)
 }
 
 // TestAPIKeys_GetNotFound tests getting a non-existent API key
@@ -524,7 +524,7 @@ func TestAPIKeys_PartialUpdate(t *testing.T) {
 	// Description and role should remain unchanged
 	require.NotNil(t, updateResult.ApiKey.Description)
 	assert.Equal(t, "Original description", *updateResult.ApiKey.Description)
-	assert.Equal(t, api.UserRoleViewer, updateResult.ApiKey.Role)
+	assert.Equal(t, new(api.UserRoleViewer), updateResult.ApiKey.Role)
 }
 
 // TestAPIKeys_LastUsedAtUpdated tests that the last_used_at timestamp is updated when API key is used

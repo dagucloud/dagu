@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/browserhost"
-	"github.com/dagucloud/dagu/v2/internal/browserhost/certproxy"
-	"github.com/dagucloud/dagu/v2/internal/browserhost/writegate"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/certproxy"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
 )
 
 // errPageSessionLost reports an operation whose connection to the page went

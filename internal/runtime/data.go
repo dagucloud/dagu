@@ -15,12 +15,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
-	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
+	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 // Data is a thread-safe wrapper around NodeData.
@@ -535,6 +535,9 @@ func (d *Data) StepInfo() cmnvalue.StepInfo {
 		Stdout:   d.inner.State.Stdout,
 		Stderr:   d.inner.State.Stderr,
 		ExitCode: strconv.Itoa(d.inner.State.ExitCode),
+		// A step that continue_on marks successful keeps the error of the
+		// attempt that failed, which published nothing.
+		Published: d.inner.State.Status.IsSuccess() && d.inner.State.Error == nil,
 	}
 
 	masked := d.inner.State.MaskedOutputs

@@ -422,39 +422,47 @@ them. The first matching row decides:
 | A worker certificate or an invite | Built-in TLS |
 | `peer.ca_cert_file` | Built-in TLS |
 | None of the above, but it shares the data directory of a coordinator with built-in TLS. `peer.insecure: false` can be set. | Built-in TLS |
+| `peer.cert_file`, `peer.key_file` or `peer.client_ca_file` | TLS with [own certificates](#bring-your-own-certificates) |
 | `peer.insecure: false` | None. The process exits with code 1 and `TLS enabled but no certificates provided`. |
 | None of these | Plaintext |
 
 A process that starts before the coordinator, with the same data directory, changes to TLS when the coordinator is
 there.
 
+A process can have both the data directory of a coordinator and certificate files. It then uses built-in TLS for the
+address that the coordinator registered, and the files for every other address.
+
 **The address does not matter for built-in TLS.** Dagu does not compare the certificate of the coordinator with its
 address. So a process can use an IP address, another name, or a forwarded port. A proxy between them must pass TLS
 through without ending it. It can choose the coordinator by the host name that the process calls. Built-in TLS needs
 TLS 1.3.
 
-### Fallback to plaintext
+### When TLS fails
 
-Some networks do not let TLS through, for example a proxy that expects plaintext. A process that uses built-in TLS
-then falls back to plaintext for this address, so that it goes on working after an upgrade:
+**TLS that a setting or the data directory selects never becomes plaintext.** The call fails when the certificate of
+the coordinator is wrong, when a certificate file is missing or damaged, and when something on the way does not let TLS
+through. In the last case, for example behind a proxy that expects plaintext, the process logs what to change, and
+`dagu worker --check` prints the same:
 
-- It uses plaintext for 10 minutes, and then tries TLS again. No call fails because of this.
-- It logs a warning with the address and the reason. Other processes on the host with the same data directory do the
-  same for these 10 minutes.
+```text
+The coordinator's address did not answer with TLS. If a proxy on the way passes only plaintext, let it pass TLS, or set peer.insecure: true to use plaintext.
+```
 
-**What never falls back:**
+With `peer.insecure: false` and own certificates, only the check prints it. The process logs the error of the
+connection.
 
-- a worker that joined with an invite
-- a process with `peer.insecure: false`
-- a connection on which the certificate of the coordinator is wrong. The call then fails.
+**A coordinator of another Dagu.** A process can share the data directory of one coordinator and call another one that
+is not registered there. An example is a laptop that runs its own `dagu start-all` and calls the coordinator of a team.
+The process has nothing to check that coordinator with, so it uses plaintext, as every process without a TLS setting
+does:
 
-A fallback sends the peer token and the data of the runs in plaintext. Set `peer.insecure: false` on a process that
-must never do this.
+- It tries built-in TLS first, as the address can be another name of its own coordinator. It changes to plaintext when
+  the address answers without TLS, or with a certificate of another peer CA.
+- It uses plaintext for 10 minutes, with the reason `no TLS source`, and then tries TLS again. No call fails because of
+  this. Other processes on the host with the same data directory do the same for these 10 minutes.
+- When the address is registered in the meantime, it changes to TLS.
 
-**A coordinator of another Dagu.** One wrong certificate does lead to plaintext. The process has no TLS setting,
-knows only the peer CA in its own data directory, and calls a coordinator that is not registered there. An example
-is a laptop that runs its own `dagu start-all` and calls the coordinator of a team. It uses plaintext for 10 minutes,
-with the reason `no TLS source`. Set `peer.ca_cert_file` to use TLS.
+Set `peer.ca_cert_file` to use TLS there, or `peer.insecure: false` to refuse plaintext.
 
 ### Require TLS
 
@@ -465,11 +473,10 @@ that called logs what to change, and its call fails with the same text:
 | --- | --- |
 | `peer.insecure: true` | `The coordinator requires TLS. Remove peer.insecure: true.` |
 | It has no way to check the coordinator | `The coordinator requires TLS. Set peer.ca_cert_file to the coordinator's CA certificate.` |
-| It fell back | `The coordinator requires TLS. Let the network path to it pass TLS.` |
 | Its version is too old for built-in TLS | `the coordinator requires TLS: upgrade this process, or remove peer.insecure: true` |
 
-After a fallback, the process also logs the error of the failed TLS connection. It tries TLS again with its next
-call, without waiting for the 10 minutes.
+A process that tried TLS before it [used plaintext](#when-tls-fails) also logs the error of that TLS connection. It
+tries TLS again with its next call, without waiting for the 10 minutes.
 
 Before you set the key, look at the connections in **System status**. [Seeing how processes
 connect](#seeing-how-processes-connect) explains them. The key has no effect on a coordinator with own certificates,
@@ -486,7 +493,8 @@ Each process logs at its start what it uses. A line about a process that calls a
 | `built-in TLS (from worker.invite)` | It is a worker that is about to join. |
 | `built-in TLS (from peer.ca_cert_file)` | The key is set. |
 | `built-in TLS (from the coordinator's data directory)` | It shares the data directory. |
-| `TLS (from peer.insecure: false)` | It uses own certificates. |
+| `TLS (from peer.insecure: false)` | It uses own certificates, and the key is set. |
+| `TLS (from peer TLS files)` | It uses own certificates. |
 | `h2c (from peer.insecure: true)` | Plaintext is set. |
 | `h2c (from no TLS source)` | It has no way to check a coordinator. |
 
@@ -500,13 +508,13 @@ A line about what a coordinator serves starts with `Coordinator transport:`:
 | `TLS (from peer.cert_file)` | It has own certificates. |
 | `h2c (from no peer CA)` | It could not create or read its peer CA. A warning before this line says why. |
 
-- **A connection that differs from the start line**, for example after a fallback, gets a line of its own:
-  `Peer transport to <host>:<port>: h2c (from tls failed on the network path)`.
+- **A connection that differs from the start line**, for example to a coordinator of another Dagu, gets a line of its
+  own: `Peer transport to <host>:<port>: h2c (from no TLS source)`.
 - **CLI commands and runs** log these lines only at the level `debug`.
 - **A TLS setting that has no effect** causes a warning that names the setting and what to change:
 
   ```text
-  Peer TLS setting ignored: peer.client_ca_file (/etc/dagu/ca.crt) has no effect while peer.insecure is not false; set peer.insecure: false to use it
+  Peer TLS setting ignored: peer.client_ca_file (/etc/dagu/ca.crt) has no effect while peer.insecure is true; remove peer.insecure: true to use it
   ```
 
 ## Peer token
@@ -588,7 +596,6 @@ peer:
 ```yaml
 # Worker
 peer:
-  insecure: false
   cert_file: /etc/dagu/worker.crt
   key_file: /etc/dagu/worker.key
   client_ca_file: /etc/dagu/ca.crt
@@ -598,13 +605,16 @@ peer:
 | --- | --- | --- |
 | `peer.cert_file`, `peer.key_file` | The certificate that it shows. | The certificate that it shows, if the coordinator asks for one. |
 | `peer.client_ca_file` | The CA of the clients. A client without a certificate from it is refused. When the key is not set, clients need no certificate. | The CA of the coordinator. Without it, the CAs that the operating system trusts. |
-| `peer.skip_tls_verify: true` | No effect | It does not check the certificate of the coordinator. |
-| `peer.insecure: false` | No effect | Required. Without it, the other keys have no effect. |
+| `peer.skip_tls_verify: true` | No effect | It does not check the certificate of the coordinator. Without one of the files above, it needs `peer.insecure: false`. |
 
 - **Use a CA that signs only for Dagu.** Every client certificate that `peer.client_ca_file` verifies counts as the
   peer token until it expires.
 - **Every process that calls the coordinator needs these keys**, also one that shares its data directory.
 - **The address matters here.** The certificate must name the address that the processes call.
+- **The files replace plaintext, not built-in TLS.** A process with a worker certificate goes on using it. A process
+  that shares the data directory of a coordinator with built-in TLS goes on using that for the address that the
+  coordinator registered. Set `peer.insecure: false` to use the files instead.
+- **`peer.cert_file` and `peer.key_file` belong together.** With only one of them, the connection fails.
 
 At its start, the coordinator checks its certificate:
 
@@ -633,7 +643,7 @@ The values of `plaintextReason`, and what to do:
 | --- | --- |
 | `peer.insecure` | Remove `peer.insecure: true` from its configuration. |
 | `no TLS source` | Restart the worker with an invite. For another process, set `peer.ca_cert_file`. |
-| `tls failed on the network path` | Let the network pass TLS. |
+| `tls failed on the network path` | Let the network pass TLS. Only a process of v2 has this reason: it falls back to plaintext where TLS fails. |
 | `older version` | Upgrade the process. |
 
 - A removed worker is not in the list.
@@ -729,8 +739,8 @@ Error: 1 of 1 coordinators did not pass the check
   when it starts. A removed worker with a new invite passes too, because it joins again when it starts.
 - **Without `worker.coordinators`**, the command checks the coordinators that are registered in its data directory.
   It then still exits with code 1, because a worker does not start without this setting.
-- **Namespaces.** A worker that serves namespaces does not pass when the coordinator does not serve them
-  ([Spec 102](102-namespaces.md)).
+- **Namespaces.** A worker does not pass when the coordinator does not serve namespaces, like one of an older
+  version ([Spec 102](102-namespaces.md)).
 
 ## REST API
 

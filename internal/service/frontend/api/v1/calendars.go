@@ -15,16 +15,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/pagination"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/service/namespaceaccess"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	openapitypes "github.com/oapi-codegen/runtime/types"
 )
 
@@ -384,7 +384,7 @@ type calendarUse struct {
 // calendarDAG is a DAG that calendar usage counts.
 type calendarDAG struct {
 	persis.DAGListItem
-	// namespace names the DAG's namespace while namespaces are on.
+	// namespace names the DAG's namespace.
 	namespace string
 	// visible reports whether the caller can see the DAG.
 	visible bool
@@ -429,31 +429,12 @@ func (a *API) calendarUsage(ctx context.Context, summaries []spec.CalendarSummar
 
 // calendarDAGs returns the DAGs the caller can see, or every DAG when every
 // is set, each marked whether the caller can see it. The default namespace's
-// DAGs include those of the extra search directories. While namespaces are
-// on, calendars are server-wide, so the DAGs of every namespace count, read
-// through each namespace's DAG index.
+// DAGs include those of the extra search directories. Calendars are
+// server-wide, so the DAGs of every namespace count, read through each
+// namespace's DAG index.
 func (a *API) calendarDAGs(ctx context.Context, every bool) ([]calendarDAG, error) {
-	if a.namespaceRequests == nil || a.namespaceDAGs == nil {
-		filter := a.workspaceFilterForContext(ctx)
-		items, err := listCalendarDAGs(ctx, a.dagRepository, true)
-		if err != nil {
-			return nil, err
-		}
-		var dags []calendarDAG
-		for _, item := range items {
-			visible := filter.MatchesLabels(item.Labels)
-			if every || visible {
-				dags = append(dags, calendarDAG{DAGListItem: item, visible: visible})
-			}
-		}
-		return dags, nil
-	}
 
-	user, err := a.namespaceCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-	visible, err := a.namespaceRequests.List(ctx, user)
+	visible, err := a.callerNamespaces(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -558,12 +539,7 @@ func (u calendarUsage) users(name string) []calendarUser {
 func toAPICalendarUsers(users []calendarUser) []api.CalendarUser {
 	out := make([]api.CalendarUser, 0, len(users))
 	for _, user := range users {
-		item := api.CalendarUser{FileName: user.ID, Name: user.Name}
-		if user.namespace != "" {
-			item.Namespace = ptrOf(user.namespace)
-		} else if ws := dagWorkspaceName(user.DAG); ws != "" {
-			item.Workspace = ptrOf(ws)
-		}
+		item := api.CalendarUser{FileName: user.ID, Name: user.Name, Namespace: ptrOf(user.namespace)}
 		if user.via != "" {
 			item.Via = ptrOf(user.via)
 		}

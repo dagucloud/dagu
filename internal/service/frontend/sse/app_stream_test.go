@@ -16,9 +16,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/filenotify"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/filenotify"
 )
 
 func TestLegacySuspendFlagEvent(t *testing.T) {
@@ -125,14 +124,12 @@ func TestUnwatchableSharedQueuesSpareOthers(t *testing.T) {
 	writeBaseConfig(t, service, filepath.Join(root, "base.yaml"))
 }
 
-// Every DAG inherits the global and its workspace base config, so a write to
-// either has to refresh the DAGs.
+// Every DAG inherits the base config, so a write to it refreshes the DAGs.
 func TestBaseConfigEvent(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	dagsDir := filepath.Join(root, "dags")
-	workspaceDir := filepath.Join(dagsDir, "workspaces", "ops")
-	require.NoError(t, os.MkdirAll(workspaceDir, 0o750))
+	require.NoError(t, os.MkdirAll(dagsDir, 0o750))
 	service, err := NewAppStreamService(AppStreamConfig{
 		Paths: config.PathsConfig{
 			DAGsDir:    dagsDir,
@@ -143,25 +140,9 @@ func TestBaseConfigEvent(t *testing.T) {
 	t.Cleanup(service.Shutdown)
 
 	writeBaseConfig(t, service, filepath.Join(root, "base.yaml"))
-	writeBaseConfig(t, service, filepath.Join(workspaceDir, "base.yaml"))
 }
 
-// A workspace created after the service starts refreshes the DAGs with its
-// base config, also when the workspaces directory did not exist yet.
-func TestBaseConfigEventForNewWorkspace(t *testing.T) {
-	t.Parallel()
-	dagsDir := filepath.Join(t.TempDir(), "dags")
-	service, err := NewAppStreamService(AppStreamConfig{
-		Paths: config.PathsConfig{DAGsDir: dagsDir},
-	})
-	require.NoError(t, err)
-	t.Cleanup(service.Shutdown)
-
-	writeBaseConfig(t, service, workspace.BaseConfigPath(dagsDir, "ops"))
-	writeBaseConfig(t, service, workspace.BaseConfigPath(dagsDir, "dev"))
-}
-
-// A global base config whose directory chain does not exist at startup
+// A base config whose directory chain does not exist at startup
 // refreshes the DAGs once the chain and the file appear.
 func TestBaseConfigEventForMissingDirs(t *testing.T) {
 	t.Parallel()

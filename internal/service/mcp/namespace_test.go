@@ -6,10 +6,13 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"math"
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 )
@@ -18,13 +21,13 @@ import (
 func TestChildRunLogsURI(t *testing.T) {
 	t.Parallel()
 
-	input, readErr := parseReadResourceURI("dagu://runs/etl/r1/sub/c1/logs?tail=5", false)
+	input, readErr := parseReadResourceURI("dagu://runs/etl/r1/sub/c1/logs?tail=5")
 	require.Nil(t, readErr)
 	require.Equal(t, readTargetRunLogs, input.Target)
 	require.Equal(t, "c1", input.SubRunID)
 	require.Equal(t, "tail=5", input.Query)
 
-	input, readErr = parseReadToolInput(json.RawMessage(`{"target":"run_logs","name":"etl","dagRunId":"r1","subRunId":"c1"}`), false)
+	input, readErr = parseReadToolInput(json.RawMessage(`{"target":"run_logs","name":"etl","dagRunId":"r1","subRunId":"c1"}`))
 	require.Nil(t, readErr)
 	require.Equal(t, "dagu://runs/etl/r1/sub/c1/logs", input.URI)
 
@@ -43,7 +46,11 @@ func TestChildRunLogsURI(t *testing.T) {
 func TestUnsubscribeKeepsOtherSessionsWatcher(t *testing.T) {
 	t.Parallel()
 
-	svc := &Service{watchers: make(map[string]*resourceWatcher), watchPollInterval: time.Hour}
+	svc := &Service{
+		api:               newRunAPI(t, "etl", "r1", ir.Waiting),
+		watchers:          make(map[string]*resourceWatcher),
+		watchPollInterval: time.Hour,
+	}
 	const uri = "dagu://runs/etl/r1"
 	subscriber, other := &mcpsdk.ServerSession{}, &mcpsdk.ServerSession{}
 	ctx := context.Background()
@@ -71,10 +78,9 @@ func TestRunWatcherDropsEndedSessions(t *testing.T) {
 
 	const uri = "dagu://runs/etl/r1"
 	svc := &Service{
+		api:               newRunAPI(t, "etl", "r1", ir.Waiting),
 		watchers:          make(map[string]*resourceWatcher),
 		watchPollInterval: 10 * time.Millisecond,
-		// No API answers here; polling errors must not end the watcher.
-		watchMaxErrors: math.MaxInt,
 	}
 	svc.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: "dagu", Version: "v0.0.0"}, &mcpsdk.ServerOptions{
 		Capabilities:       &mcpsdk.ServerCapabilities{Resources: &mcpsdk.ResourceCapabilities{Subscribe: true}},
@@ -138,13 +144,26 @@ func TestBackfillTakesNamespace(t *testing.T) {
 
 	input, executeErr := parseExecuteToolInput(json.RawMessage(
 		`{"action":"backfill_cancel","name":"etl","backfillId":"b1","namespace":"infra"}`,
-	), true)
+	))
 	require.Nil(t, executeErr)
 	require.Equal(t, "infra", input.Namespace)
 
 	_, executeErr = parseExecuteToolInput(json.RawMessage(
 		`{"action":"backfill","name":"etl","from":"2026-01-01","namespace":"infra","library":true}`,
-	), true)
+	))
 	require.NotNil(t, executeErr)
 	require.Equal(t, fieldLibrary, executeErr.Field)
+}
+
+// withDefaultNamespace returns an option that makes an API serve the default
+// namespace of a registry of its own, as the API of every server does.
+func withDefaultNamespace(t *testing.T) frontendapi.APIOption {
+	t.Helper()
+	registry := namespaceregistry.New(t.TempDir())
+	_, err := registry.EnsureDefault(t.Context())
+	require.NoError(t, err)
+	return func(a *frontendapi.API) {
+		serve := func(namespace.Namespace) (*frontendapi.API, bool) { return a, true }
+		frontendapi.WithNamespaceAPIs(registry, serve, nil, nil)(a)
+	}
 }

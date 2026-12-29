@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/cmn/value"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -483,6 +483,52 @@ func TestResolverWorkflowFieldUsesNonOSEnvAndStepRefsOnly(t *testing.T) {
 	assert.Equal(t, "from-scope:$OS_SCOPED:stdout.txt:repo/app:1:repo/app:1", got)
 }
 
+// A reference reads a part of an output, also of one that holds the text of a
+// JSON object or list, as an output in the output file can. The short form
+// reads other text as text, so an index picks a character. Once the step has
+// published its outputs, a missing output or part fails the field. Until then,
+// the reference stays as text.
+func TestResolverStepOutputPart(t *testing.T) {
+	t.Parallel()
+
+	outputs := `{"meta":"{\"image\":{\"tag\":\"v1\"},\"tags\":[\"a\",\"b\"]}","note":"plain","code":"123","count":3}`
+	resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{
+		Steps: map[string]value.StepInfo{
+			"build":   {Outputs: &outputs, DeclaredOutputs: &outputs, Published: true},
+			"pending": {},
+		},
+	})
+
+	tests := []struct {
+		raw     string
+		want    string
+		wantErr string
+	}{
+		{raw: "${steps.build.outputs.meta.image.tag}", want: "v1"},
+		{raw: "${steps.build.outputs.meta.tags[1]}", want: "b"},
+		{raw: "${build.outputs.meta.tags[0]}", want: "a"},
+		{raw: "${build.outputs.code[0]}", want: "1"},
+		{raw: "${steps.pending.outputs.meta.tag}", want: "${steps.pending.outputs.meta.tag}"},
+		{raw: `\${steps.build.outputs.digest}`, want: "${steps.build.outputs.digest}"},
+		{raw: "${steps.build.outputs.digest}", wantErr: `step "build" published no output "digest"; it published: code, count, meta, note`},
+		{raw: "${steps.build.outputs.meta.tags[2]}", wantErr: `output "meta" of step "build" has no part ".tags[2]"`},
+		{raw: "${steps.build.outputs.note.text}", wantErr: `output "note" of step "build" is not JSON, so it has no part ".text"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.raw, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := resolver.String(context.Background(), tt.raw, value.WorkflowField("run"))
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func TestResolverDirectCommandFieldUsesDirectOSFallback(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv("VALUE_RESOLUTION_DIRECT_OS", "from-os")
@@ -948,8 +994,15 @@ func TestStepOutputReferencesKeepsNarrowGrammar(t *testing.T) {
 			raw:  "${steps.build.outputs.9bad}",
 		},
 		{
-			name: "nested output path ignored",
-			raw:  "${steps.build.outputs.image.tag}",
+			name:     "strict reference to a part of an output",
+			raw:      "${steps.build.outputs.image.tags[0]}",
+			wantExpr: "${steps.build.outputs.image.tags[0]}",
+			wantStep: "build",
+			wantPath: []string{"image"},
+		},
+		{
+			name: "invalid part ignored",
+			raw:  "${steps.build.outputs.image[x]}",
 		},
 		{
 			name: "hyphenated strict step id ignored",

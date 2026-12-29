@@ -17,8 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailbox"
-	"github.com/dagucloud/dagu/v2/internal/test/mailtest"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailbox"
+	"github.com/dagucloud/dagu/v3/internal/test/mailtest"
 )
 
 func dialGmail(t *testing.T, server *mailtest.Gmail) *mailbox.Gmail {

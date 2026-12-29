@@ -6,20 +6,19 @@ package cmd
 import (
 	"bytes"
 	"encoding/base64"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/gitsync"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/gitsync"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
@@ -29,20 +28,10 @@ import (
 )
 
 // The sync commands run the default namespace's git sync with the settings
-// set in the UI, unless config.yaml sets them, with namespaces on or off.
+// set in the UI, unless config.yaml sets them.
 func TestGitSyncSettings(t *testing.T) {
 	t.Parallel()
-	for _, namespaces := range []bool{true, false} {
-		t.Run(fmt.Sprintf("namespaces=%t", namespaces), func(t *testing.T) {
-			t.Parallel()
-			checkGitSyncSettings(t, namespaces)
-		})
-	}
-}
-
-func checkGitSyncSettings(t *testing.T, namespaces bool) {
 	cfg := runtimeStoresConfig(t)
-	cfg.NamespacesEnabled = namespaces
 	server := file.NewServerStores(cfg)
 	settings, err := file.NewNamespaceSettings(cfg, server, namespace.DefaultName)
 	require.NoError(t, err)

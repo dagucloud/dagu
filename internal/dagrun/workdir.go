@@ -6,7 +6,7 @@ package dagrun
 import (
 	"context"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // WorkDirStore manages durable execution work directories for DAG runs.

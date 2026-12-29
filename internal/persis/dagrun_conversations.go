@@ -7,8 +7,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // errNoConversations reports a conversation of a repository that keeps

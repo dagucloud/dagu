@@ -14,19 +14,19 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
-	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/sandboxstep"
+	"github.com/dagucloud/dagu/v3/internal/runtime/stepprocess"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/guest"
 )
 
 var errNoCommandSpecified = fmt.Errorf("no command specified")
@@ -197,9 +197,9 @@ func (e *commandExecutor) prepareInSandbox(ctx context.Context) (func() (steppro
 	if err != nil {
 		return nil, err
 	}
-	var access owner.Access
+	var access client.Access
 	if e.scriptFile != "" {
-		access.Shares = append(access.Shares, owner.Share{Path: filepath.Dir(e.scriptFile)})
+		access.Shares = append(access.Shares, client.Share{Path: filepath.Dir(e.scriptFile)})
 	}
 	cmd, err := e.sandbox.Command(ctx, access, args)
 	if err != nil {
@@ -509,6 +509,7 @@ func init() {
 		Script:           true,
 		Shell:            true,
 		Stdin:            true,
+		WritesOutputFile: true,
 		Identity:         true,
 		Sandbox:          true,
 		CommandContext:   commandContext,

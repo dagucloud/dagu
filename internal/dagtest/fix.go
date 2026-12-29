@@ -9,8 +9,8 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"gopkg.in/yaml.v3"
 )
 
@@ -236,12 +236,12 @@ func (m *fixMock) eachResult(fn func(*fixResult)) {
 }
 
 // addOutputs makes each successful result publish every known output of a
-// step with an id, as "" or as null for a type: json output. A mock with no
-// result gains one.
+// step with an id, as "" or as null for a type: json output, also when a run
+// of the step can publish more names. A mock with no result gains one.
 func (m *fixMock) addOutputs() {
 	step := *m.target.step
-	known, runtime := stepOutputs(step)
-	if runtime || len(known) == 0 || step.ID == "" {
+	known, _ := stepOutputs(step)
+	if len(known) == 0 || step.ID == "" {
 		return
 	}
 	if m.inline == nil && len(m.results) == 0 {

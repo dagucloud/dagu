@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/cmn/artifactpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,7 +35,7 @@ func TestPruneArtifactsSharedRoot(t *testing.T) {
 		{name: "NamespaceRoot"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newNamespacesHome(t, true)
+			h := newNamespacesHome(t)
 			args := []string{"prune-artifacts", "--namespace", "default", "--yes"}
 			root := t.TempDir()
 			if tc.explicit {

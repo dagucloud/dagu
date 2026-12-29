@@ -68,8 +68,7 @@ the sign-in that the CLI already has. So a personal machine needs no setup.
 ## Terms
 
 - **DAG**: a workflow, written in a YAML file.
-- **Namespace**: a part of a Dagu server with its own DAGs and connections. On a server without namespaces, a
-  workspace takes its place ([Spec 102](102-namespaces.md)).
+- **Namespace**: a part of a Dagu server with its own DAGs and connections ([Spec 102](102-namespaces.md)).
 - **Model provider**: the service that runs the models, such as Anthropic, or a server in your own network.
 - **CLI**: a coding agent that runs as a command-line program, such as `claude`. The step key `provider` names
   it.
@@ -166,8 +165,7 @@ A shared key lets an admin add a key once and give it to many namespaces. The ad
 uses Share to pick namespaces. In each of them, Share creates a connection with the name of the key.
 
 - **All namespaces.** The admin can also pick all of them. A namespace that is created later then gets a
-  connection too. On a server without namespaces, the admin picks workspaces, or `global` for DAGs without a
-  workspace, and cannot pick all.
+  connection too.
 - **Name conflicts.** When a picked namespace already has a connection of that name, Share changes nothing, and
   the error names each such namespace.
 - **What a manager can do.** The connection takes its preset, protocols and models URL from the key. A manager

@@ -8,13 +8,13 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	fileeventstore "github.com/dagucloud/dagu/v3/internal/persis/file/eventstore"
 )
 
 // newEventService opens the run events of the namespace whose event directory
@@ -44,13 +44,13 @@ func newRunEventServices(ctx context.Context, cfg *config.Config, dir, defaultDi
 }
 
 // connectionEventsOf returns the service that receives the status changes
-// of the connections that owner holds. While namespaces are on, those of a
-// namespace other than the default one go to that namespace's store, where
-// its notification monitor sends them through its routes. The rest, and
-// the changes of apps and of the notification connection, are server-wide.
+// of the connections that owner holds. Those of a namespace other than the
+// default one go to that namespace's store, where its notification monitor
+// sends them through its routes. The rest, and the changes of apps and of
+// the notification connection, are server-wide.
 func (c *Context) connectionEventsOf(owner string) *eventstore.Service {
 	switch {
-	case !c.Config.NamespacesEnabled || owner == "" || strings.EqualFold(owner, namespace.DefaultName):
+	case owner == "" || strings.EqualFold(owner, namespace.DefaultName):
 		return c.connectionEvents
 	case owner == c.namespace.Name:
 		return c.event

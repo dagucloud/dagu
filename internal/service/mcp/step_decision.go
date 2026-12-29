@@ -9,10 +9,10 @@ import (
 	"fmt"
 	"net/http"
 
-	daguapi "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/humantask"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	daguapi "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/humantask"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 )
 
 // isWaitingStepAction reports whether action acts on a step that waits for a

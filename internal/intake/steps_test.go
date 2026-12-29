@@ -6,9 +6,9 @@ package intake_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/stretchr/testify/require"
 )
 
@@ -180,6 +180,11 @@ func TestSelectedStepNodesOutputs(t *testing.T) {
 			wantErr: `output "claims" must be valid JSON`,
 		},
 		{
+			name:    "SchemaMismatch",
+			outputs: map[string]map[string]string{"login": {"claims": `{"aud":"secret-value"}`}},
+			wantErr: `step output "claims" does not match its schema`,
+		},
+		{
 			name:    "InvalidName",
 			outputs: map[string]map[string]string{"fetch": {"bad-name": "x"}},
 			wantErr: `invalid output name "bad-name"`,
@@ -315,7 +320,9 @@ func outputsDAG() *ir.DAG {
 		Steps: []ir.Step{
 			{Name: "Log in", ID: "login", Outputs: []ir.StepOutputDeclaration{
 				{Name: "token", Type: ir.StepDeclaredOutputTypeString},
-				{Name: "claims", Type: ir.StepDeclaredOutputTypeJSON},
+				{Name: "claims", Type: ir.StepDeclaredOutputTypeJSON, Schema: map[string]any{
+					"type": "object", "required": []any{"sub"},
+				}},
 			}},
 			{Name: "fetch", ID: "fetch", Output: "RESULT", Depends: []string{"Log in"}},
 			{Name: "label", Depends: []string{"fetch"}},

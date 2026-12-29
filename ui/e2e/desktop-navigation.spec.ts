@@ -221,3 +221,39 @@ for (const retry of ['Try again', 'Meta+r']) {
     await expect(page).toHaveURL(url);
   });
 }
+
+// The sign-in page shows no update, so the app tells of one in a dialog then.
+test('a page that shows no update leaves the app to tell of it @webkit', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const calls: string[] = [];
+    Object.assign(window, {
+      calls,
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
+        invoke: async (command: string) => void calls.push(command),
+      },
+    });
+  });
+  await page.addInitScript({
+    content: bridge.replace('__ORIGIN__', JSON.stringify(origin)),
+  });
+  await page.route(origin + '/*', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '' })
+  );
+  await page.goto(origin + '/dags');
+
+  const calls = await page.evaluate(async () => {
+    const follow = window.daguDesktop!.followUpdate!;
+    const leaveCard = follow(() => {});
+    const leaveBanner = follow(() => {});
+    leaveCard();
+    leaveBanner();
+    follow(() => {});
+    await new Promise((resolve) => setTimeout(resolve));
+    return (window as unknown as { calls: string[] }).calls;
+  });
+
+  expect(calls).toEqual(['follow_update', 'leave_update', 'follow_update']);
+});

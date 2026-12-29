@@ -21,8 +21,8 @@ import (
 	"time"
 	"unicode"
 
-	cmnschema "github.com/dagucloud/dagu/v2/internal/cmn/schema"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	cmnschema "github.com/dagucloud/dagu/v3/internal/cmn/schema"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

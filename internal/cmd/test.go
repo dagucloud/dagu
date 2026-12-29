@@ -17,13 +17,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/dagtest"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/dagtest"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/runtime/stepmock"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/spf13/cobra"
 )
 
@@ -604,7 +604,7 @@ func runTestCase(ctx *Context, file *dagtest.File, c dagtest.Case, opts testOpti
 	status, err := tc.run(dag)
 	result.defaultMocked = c.DefaultMocked
 	result.autoApproved = stepLabels(dag, tc.autoApproved)
-	result.notifications = sentNotifications(dag, tc.notifications)
+	result.notifications = sentNotifications(dag, tc.notifications, tc.maskSecrets)
 	switch {
 	case errors.Is(context.Cause(caseCtx), context.DeadlineExceeded):
 		result.failures = []caseFailure{{field: failureTimeout, expected: opts.timeout}}

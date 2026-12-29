@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 	"github.com/stretchr/testify/require"
 )
 
@@ -343,6 +343,21 @@ func TestRuntimeCommandCheckPreconditionsUnix(t *testing.T) {
 	result := dagu.Run("start", "command_check_shell_substitution.yaml")
 	result.ExpectExitCode(0)
 	dagu.ExpectFileContent("command-check.txt", "command\n")
+}
+
+// A plain variable in a command check is read by the shell, so a command in its
+// value does not run.
+func TestRuntimeCommandCheckVariableIsDataUnix(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("fixtures use POSIX shell snippets")
+	}
+
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("start", "command_check_variable_is_data.yaml")
+	result.ExpectExitCode(0)
+	dagu.ExpectFileContent("variable-is-data.txt", "met\n")
+	dagu.ExpectNoFile("param-ran.txt")
 }
 
 func TestRuntimeStepLevelPreconditionStatusEffectsUnix(t *testing.T) {

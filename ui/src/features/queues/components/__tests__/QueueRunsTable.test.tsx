@@ -327,7 +327,6 @@ describe('QueueRunsTable', () => {
       }) satisfies components['schemas']['DAGRunSummary'];
     const onDAGRunClick = vi.fn();
     const namespaces = {
-      enabled: true,
       namespaces: [],
       loaded: true,
       error: null,

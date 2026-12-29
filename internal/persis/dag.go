@@ -10,12 +10,12 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/pagination"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/textsearch"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/textsearch"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 var (
@@ -180,10 +180,6 @@ type DAGLoadOptions struct {
 // DAGRepositoryOptions configures DAG specification loading.
 type DAGRepositoryOptions struct {
 	BaseConfigPath string
-	// BaseConfigFallback is the base config while BaseConfigPath does not
-	// exist; see spec.WithBaseConfigFallback.
-	BaseConfigFallback     []string
-	WorkspaceBaseConfigDir string
 	// DAGsDir lets a definition that has no file find the skills directory.
 	DAGsDir string
 	// Calendars loads the calendar files that schedules name.
@@ -242,7 +238,6 @@ type DAGGrepResult struct {
 type DAGSearchResult struct {
 	Name              string
 	FileName          string
-	Workspace         string
 	Matches           []*textsearch.Match
 	HasMoreMatches    bool
 	NextMatchesCursor string

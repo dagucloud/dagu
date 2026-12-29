@@ -18,15 +18,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
-	"github.com/dagucloud/dagu/v2/internal/spec/types"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/cmn/buildenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer/oauthconfig"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/spec/types"
 	"github.com/go-viper/mapstructure/v2"
 )
 
@@ -751,6 +753,9 @@ type dagBuildState struct {
 	// ownEnv counts the DAG's own env entries before base-config entries are
 	// composed in front of them.
 	ownEnv int
+	// ownParamDefs holds the DAG's own params before those of the base config
+	// are composed under them.
+	ownParamDefs []ir.ParamDef
 	// ownHandlers holds the DAG's own handlers before those of the base config
 	// are composed under them.
 	ownHandlers ir.HandlerOn
@@ -823,6 +828,7 @@ func (s *dagBuildState) envSecretMasks(scope *cmnvalue.EnvScope) map[string]stri
 func (s *dagBuildState) runFieldStages() {
 	s.errs = append(s.errs, runTransformers(s.ctx, s.spec, s.result)...)
 	s.ownEnv = len(s.result.Env)
+	s.ownParamDefs = s.result.ParamDefs
 }
 
 func (s *dagBuildState) composeInheritedContext() {
@@ -1186,6 +1192,7 @@ func (s *dagBuildState) collectWarnings() {
 		s.result.BuildWarnings = append(s.result.BuildWarnings, sandboxWarnings(s.ctx, s.result)...)
 		effective := s.effectiveDAG()
 		s.result.BuildWarnings = append(s.result.BuildWarnings, repeatPolicyWarnings(effective)...)
+		s.result.BuildWarnings = append(s.result.BuildWarnings, negativePolicyWarnings(effective)...)
 		s.result.BuildWarnings = append(s.result.BuildWarnings, executorConfigWarnings(effective)...)
 		if s.ctx.opts.namesBaseConfig() {
 			s.result.BuildWarnings = append(s.result.BuildWarnings, missingConfigWarnings(effective)...)
@@ -1309,6 +1316,18 @@ func repeatPolicyWarnings(dag *ir.DAG) []string {
 			warnings = append(warnings, fmt.Sprintf(
 				"DAG %q: step %q: repeat_policy has no repeat, condition, or exit_code, so the step does not repeat; "+
 					"set repeat to while or until", dag.Name, path))
+		}
+	})
+	return warnings
+}
+
+// negativePolicyWarnings reports negative numbers in the retry and repeat
+// policies of steps.
+func negativePolicyWarnings(dag *ir.DAG) []string {
+	var warnings []string
+	walkSteps(dag, func(step ir.Step, path string) {
+		for _, message := range step.NegativePolicyValues {
+			warnings = append(warnings, fmt.Sprintf("DAG %q: step %q: %s", dag.Name, path, message))
 		}
 	})
 	return warnings
@@ -1547,7 +1566,11 @@ func (s *dagBuildState) validateResult() {
 		}
 		s.errs = append(s.errs, validateNodeRequired(s.result)...)
 		s.errs = append(s.errs, validateNodeCommandSteps(s.result)...)
-		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env)...)
+		paramDefs := s.ownParamDefs
+		if s.ctx.baseDAG != nil {
+			paramDefs = slices.Concat(s.ctx.baseDAG.ParamDefs, paramDefs)
+		}
+		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env.Prepend(s.ctx.baseEnv), paramDefs)...)
 		// A DAG can still replace the identity, the steps, or the settings of
 		// its base config.
 		if !s.ctx.opts.Has(buildFlagBaseDefinition) {
@@ -1557,7 +1580,6 @@ func (s *dagBuildState) validateResult() {
 		}
 		s.errs = append(s.errs, validateToolInputSecrets(s.result)...)
 		s.errs = append(s.errs, validateCLIMCPSecrets(s.result)...)
-		s.errs = append(s.errs, validateWorkspaceNodes(s.result)...)
 	}
 
 	if s.result.RestartPolicy.Enabled() && s.result.RestartWait < time.Second {
@@ -1577,6 +1599,9 @@ func (s *dagBuildState) validateResult() {
 	s.errs = append(s.errs, validateAgentRunSteps(s.result)...)
 }
 
+// capturePresolvedBuildEnv keeps the resolved env entries for a rebuild. They
+// are stored with a run, so an entry that holds the value of an env secret is
+// left out. A rebuild reads its variable again, as the secret does.
 func (s *dagBuildState) capturePresolvedBuildEnv() {
 	if s.ctx.opts.Has(buildFlagNoEval) {
 		return
@@ -1584,6 +1609,13 @@ func (s *dagBuildState) capturePresolvedBuildEnv() {
 	if len(s.ctx.envScope.buildEnv) > 0 {
 		s.result.PresolvedBuildEnv = maps.Clone(s.ctx.envScope.buildEnv)
 	}
+	if len(s.result.PresolvedBuildEnv) == 0 {
+		return
+	}
+	// A secret reads the env of the DAG before that of the process.
+	scope := s.ctx.envScope.scope.WithEntries(buildenv.ToMap(s.result.Env), cmnvalue.EnvSourceDAGEnv)
+	secrets := masking.NewValueMasker(slices.Collect(maps.Values(s.envSecretMasks(scope))))
+	maps.DeleteFunc(s.result.PresolvedBuildEnv, func(_, value string) bool { return secrets.Matches(value) })
 }
 
 func (s *dagBuildState) keepGivenParams() {
@@ -1682,6 +1714,14 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	}
 	if currentSpec.Queue != nil {
 		effective.Queue = current.Queue
+	}
+	// worker_selector is either labels or local, so one form replaces the
+	// other. Labels add to inherited labels.
+	switch {
+	case current.ForceLocal:
+		effective.WorkerSelector = nil
+	case len(current.WorkerSelector) > 0:
+		effective.ForceLocal = false
 	}
 	// A service DAG is neither scheduled nor retried at the DAG level, so what the
 	// base configuration adds is dropped.
@@ -2903,7 +2943,7 @@ func parseConcreteDAGRetryInt(fieldName string, val any, allowZero bool) (int, s
 		if allowZero {
 			operator = ">= 0"
 		}
-		return 0, "", ir.NewValidationError(fieldName, value, fmt.Errorf("%s must be %s", retryFieldLabel(fieldName), operator))
+		return 0, "", ir.NewValidationError(fieldName, value, fmt.Errorf("%s must be %s", fieldLabel(fieldName), operator))
 	}
 
 	switch v := val.(type) {
@@ -2931,7 +2971,7 @@ func parseConcreteDAGRetryInt(fieldName string, val any, allowZero bool) (int, s
 	case string:
 		parsed, err := strconv.Atoi(v)
 		if err != nil {
-			return 0, "", ir.NewValidationError(fieldName, v, fmt.Errorf("%s must be an integer or numeric string", retryFieldLabel(fieldName)))
+			return 0, "", ir.NewValidationError(fieldName, v, fmt.Errorf("%s must be an integer or numeric string", fieldLabel(fieldName)))
 		}
 		if parsed < 0 || (!allowZero && parsed == 0) {
 			return invalidPositiveValue(v)
@@ -2942,7 +2982,9 @@ func parseConcreteDAGRetryInt(fieldName string, val any, allowZero bool) (int, s
 	}
 }
 
-func retryFieldLabel(fieldName string) string {
+// fieldLabel returns the last segment of a field path, such as limit for
+// retry_policy.limit.
+func fieldLabel(fieldName string) string {
 	if idx := strings.LastIndex(fieldName, "."); idx >= 0 {
 		return fieldName[idx+1:]
 	}

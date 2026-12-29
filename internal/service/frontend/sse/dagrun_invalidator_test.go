@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	fileeventstore "github.com/dagucloud/dagu/v3/internal/persis/file/eventstore"
 	"github.com/stretchr/testify/require"
 )
 
@@ -713,7 +713,7 @@ func TestConnectionEventsTellChangeOnce(t *testing.T) {
 
 	mux, _ := countingTopics(t, TopicTypeConnectionAttention, "connectionattention:all")
 	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
-	change := eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Workspace: "ops", Name: "work"}}}
+	change := eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Namespace: "ops", Name: "work"}}}
 	run := runEvent(eventstore.TypeDAGRunSucceeded, ir.Succeeded, "a", "r1", "")
 	var told int
 
@@ -748,7 +748,7 @@ func TestInvalidatorWakesConnectionAttention(t *testing.T) {
 	toldBefore, refreshesBefore := told.Load(), refreshes(topic)
 
 	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
-	change := eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Workspace: "ops", Name: "work"}}}
+	change := eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Namespace: "ops", Name: "work"}}}
 	require.NoError(t, service.Emit(context.Background(),
 		eventstore.NewConnectionEvent(source, eventstore.TypeConnectionNeedsAttention, change, time.Now())))
 	require.Eventually(t, func() bool {

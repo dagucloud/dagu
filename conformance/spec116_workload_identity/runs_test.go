@@ -21,10 +21,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
 )
 
 // Spec 116 "Runs": a run that can get no token of an identity fails before its
@@ -43,7 +43,6 @@ func TestRunAdmission(t *testing.T) {
 		connections []string
 		// disconnected takes the license from the server.
 		disconnected bool
-		args         []string
 		// want is empty for a run that starts its step.
 		want []string
 	}{
@@ -57,7 +56,6 @@ func TestRunAdmission(t *testing.T) {
 			want: []string{`two identities of the provider aws, connection "aws-a" and connection "aws-b"`},
 		},
 		{name: "GoogleLimit", file: strings.Repeat("daily-", 12), identity: gcp, want: []string{"the inline gcp identity", "127"}},
-		{name: "RunLabel", identity: oidc, args: []string{"--labels=workspace=payments"}, want: []string{"workspace=payments"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -77,7 +75,7 @@ func TestRunAdmission(t *testing.T) {
 			path := filepath.Join(dir, tt.file+"dag.yaml")
 			require.NoError(t, os.WriteFile(path, []byte("name: daily\nsteps:\n  - run: echo step-ran\n    identity: "+tt.identity+"\n"), 0o600))
 
-			result := s.runner.RunWithEnv(s.env, append(append([]string{"start"}, tt.args...), path)...)
+			result := s.runner.RunWithEnv(s.env, "start", path)
 			if len(tt.want) == 0 {
 				result.ExpectExitCode(0)
 				assert.Contains(t, result.Stdout(), "step-ran")
@@ -160,7 +158,6 @@ func TestStepsUseTokens(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(out, "app.dump"), []byte("dump"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dags, "etl.yaml"), fmt.Appendf(nil, `
 name: nightly
-labels: {workspace: ops}
 working_dir: %[1]q
 env:
   - AWS_ENDPOINT_URL_STS: %[2]q
@@ -178,7 +175,7 @@ steps:
 	checkClaims := func(claims jwt.MapClaims, runID, step string) {
 		t.Helper()
 		subject, _ := claims["sub"].(string)
-		assert.True(t, strings.HasSuffix(subject, ":namespace:ops:dag:etl"), subject)
+		assert.True(t, strings.HasSuffix(subject, ":namespace:default:dag:etl"), subject)
 		for claim, want := range map[string]string{
 			"dag": "dag:etl", "root_dag": "dag:etl", "run_id": runID, "root_run_id": runID, "step": step,
 		} {
@@ -219,6 +216,57 @@ steps:
 	check("queued")
 }
 
+// Spec 116 "Identities in the details of a run": the API shows whom a step acted
+// as, with the IDs of the tokens of its latest attempt, and nothing for a step
+// without an identity.
+func TestRunShowsIdentities(t *testing.T) {
+	t.Parallel()
+
+	s, dags, out := newIssuerServer(t), t.TempDir(), t.TempDir()
+	s.env = append(s.env, "DAGU_DAGS_DIR="+dags)
+	require.NoError(t, os.WriteFile(filepath.Join(dags, "etl.yaml"), fmt.Appendf(nil, `
+working_dir: %q
+steps:
+  - id: load
+    identity: {aws: arn:aws:iam::111122223333:role/etl, oidc: inventory}
+    run: |
+      cp "$AWS_WEB_IDENTITY_TOKEN_FILE" aws
+      cp "$DAG_RUN_IDENTITY_TOKEN_FILE" oidc
+  - id: notify
+    depends: load
+    run: echo loaded
+`, out), 0o600))
+	claims := func(name string) map[string]any {
+		token, err := os.ReadFile(filepath.Join(out, name))
+		require.NoError(t, err)
+		return claimsOf(string(token))
+	}
+
+	s.runner.RunWithEnv(s.env, "start", "--run-id=run-1", "etl").ExpectExitCode(0)
+	first := claims("oidc")
+	s.runner.RunWithEnv(s.env, "retry", "--run-id=run-1", "--step=load", "etl").ExpectExitCode(0)
+	aws, oidc := claims("aws"), claims("oidc")
+	require.NotEqual(t, first["jti"], oidc["jti"])
+
+	s.start(t)
+	code, body := s.do(t, http.MethodGet, "/dag-runs/etl/run-1", "")
+	require.Equal(t, http.StatusOK, code, body)
+	var run struct {
+		Details struct {
+			Nodes []struct {
+				Identities json.RawMessage `json:"identities"`
+			} `json:"nodes"`
+		} `json:"dagRunDetails"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &run))
+	require.Len(t, run.Details.Nodes, 2)
+	assert.JSONEq(t, fmt.Sprintf(`[
+		{"provider": "aws", "target": "arn:aws:iam::111122223333:role/etl", "subject": %[1]q, "tokenId": %[2]q, "tokens": 1},
+		{"provider": "oidc", "target": "inventory", "subject": %[1]q, "tokenId": %[3]q, "tokens": 1}
+	]`, oidc["sub"], aws["jti"], oidc["jti"]), string(run.Details.Nodes[0].Identities))
+	assert.Empty(t, run.Details.Nodes[1].Identities)
+}
+
 // Spec 116 "Runs" and "Secrets": a run on the server's host reads a secret with
 // a token that the server's public key verifies, and that names the run's own
 // DAG and no step.
@@ -252,7 +300,6 @@ func TestRunReadsSecret(t *testing.T) {
 	require.NoError(t, os.WriteFile(caCert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: vault.Certificate().Raw}), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dags, "etl.yaml"), fmt.Appendf(nil, `
 name: nightly
-labels: {workspace: ops}
 identity:
   vault: {address: %q, role: etl, audience: vault, ca_cert: %q}
 secrets:
@@ -266,7 +313,7 @@ steps:
 	result.ExpectExitCode(0)
 	assert.Contains(t, result.Stdout(), "password *******")
 	subject, _ := claims["sub"].(string)
-	assert.True(t, strings.HasSuffix(subject, ":namespace:ops:dag:etl"), subject)
+	assert.True(t, strings.HasSuffix(subject, ":namespace:default:dag:etl"), subject)
 	assert.Equal(t, "dag:etl", claims["root_dag"])
 	assert.Equal(t, "run-1", claims["run_id"])
 	assert.Empty(t, claims["step"])

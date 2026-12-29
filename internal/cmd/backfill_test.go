@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/backfill"
-	"github.com/dagucloud/dagu/v2/internal/dagsettings"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/backfill"
+	"github.com/dagucloud/dagu/v3/internal/dagsettings"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/profile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -99,7 +99,7 @@ steps:
 	item, err := dagsettings.New(dagsettings.UpdateInput{DAGName: dag.Name, Profile: "prod"}, time.Now())
 	require.NoError(t, err)
 	require.NoError(t, settings.Upsert(ctx, item))
-	resolved, err := dagsettings.ResolveProfile(ctx, settings, profiles, dag.Name, "")
+	resolved, err := dagsettings.ResolveProfile(ctx, settings, profiles, dag.Name)
 	require.NoError(t, err)
 	require.Equal(t, "prod", resolved)
 

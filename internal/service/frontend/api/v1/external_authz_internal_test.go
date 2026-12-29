@@ -23,21 +23,22 @@ import (
 	"testing"
 	"time"
 
-	generatedapi "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
-	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	generatedapi "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity/identitytest"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity/probe"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	frontendauth "github.com/dagucloud/dagu/v3/internal/service/frontend/auth"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/extauthz"
+	"github.com/dagucloud/dagu/v3/internal/service/namespaceaccess"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
@@ -53,8 +54,6 @@ type externalTestPDP struct {
 	mu    sync.Mutex
 	allow map[string]bool
 	asked []string
-	// props holds the resource properties of the last question.
-	props map[string]any
 	// down makes the PDP answer every question with 500.
 	down bool
 }
@@ -91,17 +90,10 @@ func (p *externalTestPDP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	p.mu.Lock()
 	p.asked = append(p.asked, question)
-	p.props = req.Resource.Properties
 	decision := p.allow[question]
 	p.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]bool{"decision": decision})
-}
-
-func (p *externalTestPDP) lastProperties() map[string]any {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.props
 }
 
 func (p *externalTestPDP) questions() []string {
@@ -146,7 +138,6 @@ func newExternalTestEnv(t *testing.T, allowed ...string) externalTestEnv {
 
 	cfg := &config.Config{}
 	cfg.Server.Auth.Mode = config.AuthModeNone
-	cfg.NamespacesEnabled = true
 	return externalTestEnv{api: &API{config: cfg, externalAuthz: authz}, pdp: pdp, priv: priv}
 }
 
@@ -608,29 +599,6 @@ func TestExternalAuthzPathNamespace(t *testing.T) {
 	}, env.pdp.questions())
 }
 
-// While namespaces are off, the PDP gets the names of releases before
-// namespaces, which its policies match.
-func TestExternalAuthzNamesProjectsWhileOff(t *testing.T) {
-	t.Parallel()
-	env := newExternalTestEnv(t,
-		"alice secrets.read project:default",
-		"alice workflows.read workflow:default/etl",
-	)
-	env.api.config.NamespacesEnabled = false
-
-	secrets := externalRoute{
-		method: http.MethodGet, pattern: "/api/v1/secrets", operationID: "ListSecrets", takesNamespace: true,
-		scope: inNamespace("default"),
-	}
-	code, _ := env.serve(t, secrets, "/api/v1/secrets", "alice")
-	require.Equal(t, http.StatusOK, code)
-
-	dag := externalRoute{method: http.MethodGet, pattern: "/api/v1/dags/{fileName}", operationID: "GetDAGDetails", takesNamespace: true}
-	code, _ = env.serve(t, dag, "/api/v1/dags/etl", "alice")
-	require.Equal(t, http.StatusOK, code)
-	assert.Equal(t, map[string]any{"project": "default", "name": "etl"}, env.pdp.lastProperties())
-}
-
 // An operation absent from externalOperations is asked as the check derived
 // from its method and path, and one absent from the API spec too is denied
 // without asking the PDP.
@@ -765,6 +733,29 @@ func TestExternalStreamRecheck(t *testing.T) {
 		"a stream the hook did not admit has nothing to ask again")
 }
 
+// The notices of every namespace need stream.read on the server, which a
+// grant on the stream's namespace does not give. The notices of the stream's
+// namespace ask nothing more.
+func TestExternalRunNoticesAuthorization(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t, "alice stream.read namespace:default",
+		"bob stream.read namespace:default", "bob stream.read server:dagu")
+	_, alice := env.openExternalStream(t, "", "alice")
+	_, bob := env.openExternalStream(t, "", "bob")
+
+	require.NoError(t, env.api.AuthorizeDAGRunNoticesTopic(alice, "all"))
+	require.ErrorContains(t, env.api.AuthorizeDAGRunNoticesTopic(alice, everyNamespaceNotices), "policy denies it")
+	require.NoError(t, env.api.AuthorizeDAGRunNoticesTopic(bob, everyNamespaceNotices))
+	require.NoError(t, env.api.AuthorizeDAGRunNoticesTopic(context.Background(), everyNamespaceNotices),
+		"a stream the hook did not admit has nothing to ask")
+	require.Equal(t, []string{
+		"alice stream.read namespace:default",
+		"bob stream.read namespace:default",
+		"alice stream.read server:dagu",
+		"bob stream.read server:dagu",
+	}, env.pdp.questions())
+}
+
 // A library workflow's definition is shared by every namespace, so changing
 // it needs a grant on the library workflow itself, not only on the
 // workflow in the namespace the request addresses.
@@ -793,6 +784,28 @@ func asSubject(sub string) context.Context {
 	return extauthz.WithSubject(context.Background(), extauthz.Subject{Type: extauthz.SubjectTypeUser, ID: sub})
 }
 
+// A setup or a test outside REST asks the external policy what the REST
+// operation asks, beyond the mcp.use that admitted the request.
+func TestIdentityDataAsksExternalPolicy(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t,
+		"alice connections.read namespace:default",
+		"alice connections.write namespace:default", "alice workflows.write workflow:default/etl")
+	body := generatedapi.IdentityRequest{Dag: new("etl")}
+
+	_, err := env.api.IdentitySetupData(asSubject("alice"), body)
+	require.Equal(t, errExternalDenied, err)
+	_, err = env.api.IdentityTestData(asSubject("alice"), body)
+	require.Equal(t, errExternalDenied, err)
+	require.Equal(t, []string{
+		"alice connections.read namespace:default",
+		"alice workflows.read workflow:default/etl",
+		"alice connections.write namespace:default",
+		"alice workflows.write workflow:default/etl",
+		"alice runs.start workflow:default/etl",
+	}, env.pdp.questions())
+}
+
 // oneConnection is a store whose every name finds conn.
 type oneConnection struct {
 	connection.Store
@@ -814,6 +827,7 @@ func TestExternalIdentityKey(t *testing.T) {
 		Licensed: func(context.Context) (bool, error) { return true, nil },
 	}))
 	env.api.config.ConnectionsEnabled = true
+	env.api.dagRunMgr = runtime.NewManager(nil, nil, env.api.config, runtime.WithManagerNamespace(namespace.Namespace{Name: namespace.DefaultName}))
 	env.api.connectEngine = &connect.Engine{}
 	env.api.connectionStore = oneConnection{conn: &connection.Connection{
 		Name: "warehouse", Provider: connection.ProviderVault, Grant: connection.GrantWorkloadIdentity,

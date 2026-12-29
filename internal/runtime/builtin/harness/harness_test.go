@@ -23,17 +23,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/opencodehost"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	dockerexec "github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
-	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/guest/guesttest"
-	"github.com/dagucloud/dagu/v2/internal/test/nettest"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/opencodehost"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	dockerexec "github.com/dagucloud/dagu/v3/internal/runtime/builtin/docker"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/modelusage"
+	"github.com/dagucloud/dagu/v3/internal/runtime/stepprocess"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/guest/guesttest"
+	"github.com/dagucloud/dagu/v3/internal/test/nettest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -2608,10 +2608,17 @@ func TestExitCodeFromError(t *testing.T) {
 	assert.Equal(t, 1, exitCodeFromError(assert.AnError))
 }
 
+// writeHarnessTestBinary writes an executable file and returns its path. A
+// child that a parallel test forks while the file is open for writing keeps
+// that descriptor until its exec, and running the file then fails with "text
+// file busy". Holding syscall.ForkLock for reading keeps every fork out
+// while the file is open.
 func writeHarnessTestBinary(t *testing.T, name, content string) string {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), name)
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o755))
 	return path
 }

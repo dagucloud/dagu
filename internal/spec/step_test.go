@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	cmnschema "github.com/dagucloud/dagu/v2/internal/cmn/schema"
+	cmnschema "github.com/dagucloud/dagu/v3/internal/cmn/schema"
 
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/spec/types"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/spec/types"
 	"github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -32,12 +32,13 @@ func TestMain(m *testing.M) {
 	for _, t := range []string{"", "shell", "command"} {
 		registry.RegisterExecutorCapabilities(t, registry.ExecutorCapabilities{
 			Command: true, MultipleCommands: true, Script: true, Shell: true, Stdin: true, Identity: true,
+			WritesOutputFile: true,
 		})
 	}
 	// Docker: supports command, multiple commands, and container
 	for _, t := range []string{"docker", "container"} {
 		registry.RegisterExecutorCapabilities(t, registry.ExecutorCapabilities{
-			Command: true, MultipleCommands: true, Container: true, Identity: true,
+			Command: true, MultipleCommands: true, Container: true, Identity: true, WritesOutputFile: true,
 		})
 	}
 	// SSH: supports command, multiple commands, and shell
@@ -54,7 +55,7 @@ func TestMain(m *testing.M) {
 	}
 	// kubernetes: supports a single command only
 	for _, t := range []string{"kubernetes", "k8s"} {
-		registry.RegisterExecutorCapabilities(t, registry.ExecutorCapabilities{Command: true})
+		registry.RegisterExecutorCapabilities(t, registry.ExecutorCapabilities{Command: true, WritesOutputFile: true})
 	}
 	// archive: supports command only
 	registry.RegisterExecutorCapabilities("archive", registry.ExecutorCapabilities{Command: true})
@@ -725,6 +726,17 @@ func TestBuildStepRetryPolicy(t *testing.T) {
 			expected: ir.RetryPolicy{
 				LimitStr: "${RETRY_LIMIT}",
 				Interval: 5 * time.Second,
+			},
+		},
+		{
+			name: "PolicyWithStringInterval",
+			retryPolicy: &retryPolicy{
+				Limit:       3,
+				IntervalSec: "${RETRY_INTERVAL}",
+			},
+			expected: ir.RetryPolicy{
+				Limit:          3,
+				IntervalSecStr: "${RETRY_INTERVAL}",
 			},
 		},
 		{

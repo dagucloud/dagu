@@ -12,14 +12,15 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/pagination"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/queue"
 )
 
 const (
@@ -31,10 +32,9 @@ const (
 	namespaceScanChunk = 100
 )
 
-// ServerQueueStore holds the queues defined in config.yaml while namespaces
-// are on: the items of every namespace's runs, each recording its namespace,
-// and the runs admitted to each queue. Its QueueStore methods address every
-// namespace's items.
+// ServerQueueStore holds the queues defined in config.yaml: the items of
+// every namespace's runs, each recording its namespace, and the runs admitted
+// to each queue. Its QueueStore methods address every namespace's items.
 type ServerQueueStore struct {
 	*QueueStore
 }
@@ -306,11 +306,13 @@ func (l *sharedLine) holdsSlot(ctx context.Context, namespace, itemID string, ru
 		return false
 	}
 	if !runKnown {
-		m := queueItemIDPattern.FindStringSubmatch(itemID)
-		if m == nil {
+		// The run's ID follows the first "Z_", which ends the time the item
+		// was queued at.
+		_, runID, ok := strings.Cut(itemID, "Z_")
+		if !ok {
 			return false
 		}
-		if _, ok := runs[m[4]]; !ok {
+		if _, ok := runs[runID]; !ok {
 			return false
 		}
 		if run, runKnown = l.store.queuedRun(ctx, queueRecordID(l.name, itemID)); !runKnown {

@@ -19,18 +19,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
-	"github.com/dagucloud/dagu/v2/internal/test"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/runpath"
+	"github.com/dagucloud/dagu/v3/internal/service/scheduler"
+	"github.com/dagucloud/dagu/v3/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -136,6 +137,21 @@ func describeRun(status *ir.DAGRunStatus, readErr error) string {
 	return text
 }
 
+// storedRunRepository returns a function that opens the default namespace's
+// run records afresh, with the paths of logs and artifacts resolved as the
+// server resolves them.
+func storedRunRepository(t *testing.T, server test.Server) func() *persis.DAGRunRepository {
+	t.Helper()
+	paths := server.NamespacePaths
+	runPaths := filedagrun.WithRunPaths(runpath.New(runpath.Dirs{Log: paths.LogDir, Artifact: paths.ArtifactDir}, runpath.Dirs{}, true))
+	return func() *persis.DAGRunRepository {
+		return testutil.NewFileDAGRunRepository(paths.DAGRunsDir, persis.DAGRunRepositoryOptions{
+			LatestStatusToday: server.Config.Server.LatestStatusToday,
+			Location:          server.Config.Core.Location,
+		}, runPaths)
+	}
+}
+
 func waitForStoredDAGRunStatus(
 	t *testing.T,
 	server test.Server,
@@ -147,20 +163,12 @@ func waitForStoredDAGRunStatus(
 	t.Helper()
 
 	ref := ir.NewDAGRunRef(dagName, dagRunID)
-	paths, err := server.Config.NamespacePaths(namespace.DefaultName)
-	require.NoError(t, err)
+	openRepository := storedRunRepository(t, server)
 	var status *ir.DAGRunStatus
 	require.Eventually(t, func() bool {
 		// Create the repository inside the poll so attempt discovery can observe a
 		// retry/resume attempt created after polling starts.
-		repository := testutil.NewFileDAGRunRepository(
-			paths.DAGRunsDir,
-			persis.DAGRunRepositoryOptions{
-				LatestStatusToday: server.Config.Server.LatestStatusToday,
-				Location:          server.Config.Core.Location,
-			},
-		)
-		attempt, err := repository.FindAttempt(server.Context, ref)
+		attempt, err := openRepository().FindAttempt(server.Context, ref)
 		if err != nil {
 			return false
 		}
@@ -185,16 +193,10 @@ func waitForStoredSubDAGRunStatus(
 ) *ir.DAGRunStatus {
 	t.Helper()
 
+	openRepository := storedRunRepository(t, server)
 	var status *ir.DAGRunStatus
 	require.Eventually(t, func() bool {
-		repository := testutil.NewFileDAGRunRepository(
-			server.Config.Paths.DAGRunsDir,
-			persis.DAGRunRepositoryOptions{
-				LatestStatusToday: server.Config.Server.LatestStatusToday,
-				Location:          server.Config.Core.Location,
-			},
-		)
-		attempt, err := repository.FindSubAttempt(server.Context, root, subDAGRunID)
+		attempt, err := openRepository().FindSubAttempt(server.Context, root, subDAGRunID)
 		if err != nil {
 			return false
 		}
@@ -559,7 +561,7 @@ func postLogForm(t *testing.T, server test.Server, path, token string) (int, htt
 
 func TestStepLogFormAuth(t *testing.T) {
 	t.Parallel()
-	server := setupBuiltinAuthServer(t, func(cfg *config.Config) { cfg.Server.StrictValidation = true })
+	server := setupNamespacesAuthServerWith(t, func(cfg *config.Config) { cfg.Server.StrictValidation = true }, "other")
 	token := getAdminToken(t, server)
 	for _, path := range []string{
 		"/api/v1/dag-runs/missing/run/steps/log/download",
@@ -582,18 +584,14 @@ func TestStepLogFormAuth(t *testing.T) {
 	code, _, _ := postLogForm(t, server, "/api/v1/dags", token)
 	assert.Equal(t, http.StatusUnauthorized, code)
 
-	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "private"}).
-		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	createWorkspace(t, server, "private")
 	seedLatestDAGRunStatus(t, server, &ir.DAG{Name: "saved", Labels: ir.NewLabels([]string{"workspace=private"})}, "run", ir.Succeeded, seedDAGRunStatusOptions{})
 	path := "/api/v1/dag-runs/saved/run/steps/log/download"
 	code, _, body := postLogForm(t, server, path, token)
 	require.Equal(t, http.StatusOK, code)
 	require.Empty(t, readLogArchive(t, body))
 
-	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "other"}).
-		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
-	keyRequest := newCreateAPIKeyRequest("other-workspace", api.UserRoleViewer)
-	keyRequest.WorkspaceAccess = &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{{Workspace: "other", Role: api.UserRoleViewer}}}
+	keyRequest := newNamespaceAPIKeyRequest("other-namespace", api.NamespaceGrant{Namespace: "other", Role: api.UserRoleViewer})
 	var key api.CreateAPIKeyResponse
 	server.Client().Post("/api/v1/api-keys", keyRequest).WithBearerToken(token).
 		ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &key)
@@ -838,6 +836,35 @@ steps:
 			require.Equal(t, api.ErrorCodeBadRequest, errResp.Code)
 			require.Contains(t, errResp.Message, tt.message)
 		})
+	}
+}
+
+// A submitted spec is loaded from a temp directory named after the dag-run ID,
+// which is removed afterwards. An ID that leaves that directory would remove
+// another one: for "..", the whole temp directory (CVE-2026-31886).
+func TestFromSpecRejectsUnsafeDAGRunID(t *testing.T) {
+	server := test.SetupServer(t)
+
+	// If the check is ever lost, only directories of this test are removed.
+	tmp := filepath.Join(t.TempDir(), "a", "b", "tmp")
+	require.NoError(t, os.MkdirAll(tmp, 0o750))
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, tmp)
+	}
+
+	name := "from_spec_unsafe_run_id"
+	spec := `steps:
+  - name: main
+    run: echo hello`
+	for _, dagRunID := range []string{"..", "../../escape", "run/../escape", `run\escape`} {
+		for path, body := range map[string]any{
+			"/api/v1/dag-runs":         api.ExecuteDAGRunFromSpecJSONRequestBody{Spec: spec, Name: &name, DagRunId: &dagRunID},
+			"/api/v1/dag-runs/enqueue": api.EnqueueDAGRunFromSpecJSONRequestBody{Spec: spec, Name: &name, DagRunId: &dagRunID},
+		} {
+			resp := server.Client().Post(path, body).ExpectStatus(http.StatusBadRequest).Send(t)
+			require.Contains(t, resp.Body, "dag-run ID must")
+			require.DirExists(t, tmp)
+		}
 	}
 }
 
@@ -1580,8 +1607,10 @@ func TestPushBackRemoteResumeStaysQueued(t *testing.T) {
 // queues the human-task resume, even while another task keeps waiting.
 func TestApproveQueuesUnblockedHumanTaskJoin(t *testing.T) {
 	t.Parallel()
+	// The resume goes to the DAG's own queue, which startResumeQueue serves;
+	// a queue that config.yaml defines is the shared queues' supervisor's.
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.Queues = config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: "human_task_approval_join", MaxActiveRuns: 1}}}
+		cfg.Queues = config.Queues{Enabled: true}
 	}))
 
 	dagSpec := `type: graph

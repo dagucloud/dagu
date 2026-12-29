@@ -6,8 +6,8 @@ package testutil_test
 import (
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
 )
 
 func TestMemoryCollection(t *testing.T) {

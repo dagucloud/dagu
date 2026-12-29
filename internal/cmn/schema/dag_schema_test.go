@@ -14,8 +14,8 @@ import (
 	"testing"
 
 	// Registers the built-in actions the parser checks steps against.
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -839,6 +839,15 @@ steps:
       template_ref: ${env.TEMPLATE}
       data:
         name: Alice
+`,
+		},
+		{
+			name: "TemplateRenderOutputPart",
+			spec: `
+steps:
+  - action: template.render
+    with:
+      template_ref: ${steps.fetch.outputs.meta.templates[0]}
 `,
 		},
 		{
@@ -4072,6 +4081,18 @@ steps: [{run: "true"}]
 tools: [jqlang/jq@latest#` + digest + `]
 steps: [{run: "true"}]
 `, false},
+		{"zero step policy values", `
+defaults: {repeat_policy: {repeat: while, exit_code: [1], interval_sec: 0, max_interval_sec: 0}}
+steps:
+  - {run: "true", retry_policy: {limit: 0, interval_sec: 0}}
+  - {run: "true", repeat_policy: {repeat: while, exit_code: [1], interval_sec: 0, max_interval_sec: 0}}
+`, true},
+		{"negative step policy values", `
+defaults: {repeat_policy: {repeat: while, exit_code: [1], interval_sec: -1, max_interval_sec: -1}}
+steps:
+  - {run: "true", retry_policy: {limit: -1, interval_sec: -1}}
+  - {run: "true", repeat_policy: {repeat: while, exit_code: [1], interval_sec: -1, max_interval_sec: -1}}
+`, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

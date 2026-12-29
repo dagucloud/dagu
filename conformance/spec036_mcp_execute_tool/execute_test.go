@@ -12,9 +12,10 @@ import (
 	"testing"
 	"time"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/conformance/mcptest"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/conformance/mcptest"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -269,6 +270,26 @@ func TestExecuteInputErrorsAreStructured(t *testing.T) {
 			name:      "hold requires stepName",
 			arguments: map[string]any{"action": "hold", "name": "etl", "dagRunId": "run-1"},
 			field:     "stepName",
+		},
+		{
+			name:      "setup_identity requires a DAG or a connection",
+			arguments: map[string]any{"action": "setup_identity"},
+			field:     "name",
+		},
+		{
+			name:      "setup_identity requires a known format",
+			arguments: map[string]any{"action": "setup_identity", "name": "etl", "format": "json"},
+			field:     "format",
+		},
+		{
+			name:      "test_identity rejects format",
+			arguments: map[string]any{"action": "test_identity", "name": "etl", "format": "cli"},
+			field:     "format",
+		},
+		{
+			name:      "start rejects identity",
+			arguments: map[string]any{"action": "start", "name": "etl", "identity": "warehouse"},
+			field:     "identity",
 		},
 	}
 
@@ -1117,4 +1138,35 @@ func TestExecuteUpgradeUnavailable(t *testing.T) {
 	result := callExecute(t, session, map[string]any{"action": "upgrade"})
 	requireExecuteError(t, result, "conflict", "")
 	require.Contains(t, mcptest.StructuredMap(t, result)["message"], reason)
+}
+
+// On a server that is not connected to Dagu Cloud, a setup says so, and a test
+// fails. A viewer can read the setup, and cannot test.
+func TestExecuteIdentityNotConnected(t *testing.T) {
+	t.Parallel()
+	const spec = "identity: {aws: \"arn:aws:iam::111122223333:role/etl\"}\nsteps:\n  - run: \"true\"\n"
+	server := mcptest.NewServer(t)
+	server.CreateDAG(t, "etl", spec)
+	open := server.Connect(t, "")
+	withAuth := mcptest.NewAuthServer(t, func(cfg *config.Config) {
+		require.NoError(t, os.MkdirAll(cfg.Paths.DAGsDir, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.DAGsDir, "etl.yaml"), []byte(spec), 0o600))
+	})
+	viewer := withAuth.Connect(t, withAuth.CreateAPIKey(t, "viewer", api.CreateAPIKeyRequestAllowedSurfacesMcp))
+
+	for _, session := range []*mcpsdk.ClientSession{open, viewer} {
+		result := callExecute(t, session, map[string]any{"action": "setup_identity", "name": "etl"})
+		require.False(t, result.IsError)
+		setup, ok := mcptest.StructuredMap(t, result)["setup"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "not_connected", setup["errorCode"])
+		require.Contains(t, setup["subject"], ":dag:etl")
+		require.NotContains(t, setup, "cli")
+	}
+
+	test := map[string]any{"action": "test_identity", "name": "etl"}
+	failed := callExecute(t, open, test)
+	requireExecuteError(t, failed, "conflict", "")
+	require.Contains(t, mcptest.StructuredMap(t, failed)["message"], "not connected to Dagu Cloud")
+	requireExecuteError(t, callExecute(t, viewer, test), "unauthorized", "")
 }

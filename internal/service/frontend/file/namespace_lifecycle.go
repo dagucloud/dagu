@@ -15,18 +15,18 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	filewiki "github.com/dagucloud/dagu/v2/internal/persis/file/wiki"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/wiki"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	authmodel "github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	filewiki "github.com/dagucloud/dagu/v3/internal/persis/file/wiki"
+	"github.com/dagucloud/dagu/v3/internal/runtime/sandboxstep"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/wiki"
 )
 
 // settledWikiDirName is the directory in a deleted namespace's state
@@ -95,7 +95,7 @@ func newNamespaceLifecycle(
 			Users:   users,
 			APIKeys: keys,
 			DeleteSignIns: func(ctx context.Context, p namespace.Namespace) error {
-				return owner.DeleteSignIns(ctx, sandboxstep.HostOf(cfg), owner.NamespaceOf(p))
+				return storage.DeleteSignIns(ctx, sandboxstep.HostOf(cfg), storage.NamespaceOf(p))
 			},
 		},
 	}

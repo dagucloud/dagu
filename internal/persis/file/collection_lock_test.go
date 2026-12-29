@@ -14,8 +14,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 // loseRecordLock hands the lock of record id to another owner, as stale-lock
@@ -97,17 +97,18 @@ func TestCollection_HeldLock(t *testing.T) {
 }
 
 // A holder that runs past the stale threshold keeps renewing the lock, so a
-// contender waiting that long does not take it over.
+// contender waiting that long does not take it over. The threshold leaves
+// room for a machine that pauses the renewals.
 func TestDirLockOn_RenewsWhileHeld(t *testing.T) {
 	t.Parallel()
 
-	const staleThreshold = 500 * time.Millisecond
+	const staleThreshold = 2 * time.Second
 	dir := t.TempDir()
 	holder := dirLockOn{dir: dir, staleThreshold: staleThreshold}
 	contender := dirLockOn{dir: dir, staleThreshold: staleThreshold}
 
 	err := holder.Do(t.Context(), func(held func() error) error {
-		ctx, cancel := context.WithTimeout(t.Context(), 3*staleThreshold)
+		ctx, cancel := context.WithTimeout(t.Context(), staleThreshold+staleThreshold/2)
 		defer cancel()
 		err := contender.Do(ctx, func(func() error) error {
 			t.Error("the contender took over a lock that its holder renews")

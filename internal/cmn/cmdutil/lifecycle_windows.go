@@ -7,10 +7,12 @@ package cmdutil
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"unsafe"
 
+	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
 	"golang.org/x/sys/windows"
 )
 
@@ -26,7 +28,7 @@ func newManagedPlatformProcess() managedPlatformProcess {
 	return &windowsManagedProcess{}
 }
 
-func (p *windowsManagedProcess) prepare(*exec.Cmd) error {
+func (p *windowsManagedProcess) prepare(cmd *exec.Cmd) error {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		p.degraded = true
@@ -47,6 +49,9 @@ func (p *windowsManagedProcess) prepare(*exec.Cmd) error {
 	}
 
 	p.job = job
+	// A process that ran before it joined the job could start children outside
+	// the job. It starts suspended, and afterStart resumes it inside the job.
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
 	return nil
 }
 
@@ -56,18 +61,62 @@ func (p *windowsManagedProcess) afterStart(cmd *exec.Cmd) error {
 		return nil
 	}
 
-	var assignErr error
+	var assignErr, resumeErr error
 	if err := cmd.Process.WithHandle(func(handle uintptr) {
-		assignErr = windows.AssignProcessToJobObject(p.job, windows.Handle(handle))
+		process := windows.Handle(handle)
+		assignErr = windows.AssignProcessToJobObject(p.job, process)
+		resumeErr = resumeProcess(uint32(cmd.Process.Pid)) //nolint:gosec // Windows process IDs are DWORDs and always fit in uint32.
+		// A canceled context can kill the process before it resumes. Wait
+		// reports that end, so the start did not fail.
+		if resumeErr != nil && !procutil.HandleIsAlive(process) {
+			resumeErr = nil
+		}
 	}); err != nil {
-		assignErr = err
+		return err
 	}
-	if assignErr != nil {
-		p.degraded = true
-		return nil
+	p.assigned = assignErr == nil
+	p.degraded = !p.assigned
+	return resumeErr
+}
+
+// resumeProcess runs the process pid, which was created suspended. The caller
+// holds the process open, so pid names no other process.
+func resumeProcess(pid uint32) error {
+	// exec.Cmd closes the thread handle that Windows returns with a new
+	// process, so the thread is looked up by its owner.
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
+	if err != nil {
+		return fmt.Errorf("list threads: %w", err)
 	}
-	p.assigned = true
-	return nil
+	defer func() { _ = windows.CloseHandle(snapshot) }()
+
+	var entry windows.ThreadEntry32
+	entry.Size = uint32(unsafe.Sizeof(entry))
+	for err = windows.Thread32First(snapshot, &entry); err == nil; err = windows.Thread32Next(snapshot, &entry) {
+		if entry.OwnerProcessID != pid {
+			continue
+		}
+		// Security software can add running threads to a new process.
+		if resumed, err := resumeThread(entry.ThreadID); err != nil || resumed {
+			return err
+		}
+	}
+	return fmt.Errorf("find the suspended thread of process %d: %w", pid, err)
+}
+
+// resumeThread resumes the thread id, and reports whether it was suspended.
+func resumeThread(id uint32) (bool, error) {
+	thread, err := windows.OpenThread(windows.THREAD_SUSPEND_RESUME, false, id)
+	if err != nil {
+		return false, fmt.Errorf("open thread %d: %w", id, err)
+	}
+	defer func() { _ = windows.CloseHandle(thread) }()
+
+	suspendCount, err := windows.ResumeThread(thread)
+	if err != nil {
+		return false, fmt.Errorf("resume thread %d: %w", id, err)
+	}
+	return suspendCount > 0, nil
 }
 
 func (p *windowsManagedProcess) stop(cmd *exec.Cmd, req StopRequest) (StopOutcome, error) {

@@ -12,13 +12,15 @@ import (
 	"sort"
 	"strings"
 
-	daguapi "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/skill"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/wiki"
+	daguapi "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/skill"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/wiki"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -58,7 +60,6 @@ const (
 	changeFieldNewName               = "newName"
 	changeFieldSpec                  = "spec"
 	changeFieldProfile               = "profile"
-	changeFieldWorkspace             = "workspace"
 	changeFieldPath                  = "path"
 	changeFieldContent               = "content"
 	changeFieldNewPath               = "newPath"
@@ -71,7 +72,6 @@ type changeToolError struct {
 	Type        string
 	DAGName     string
 	SkillName   string
-	Workspace   string
 	Path        string
 	Field       string
 	DAGURI      string
@@ -99,7 +99,7 @@ func changeToolInputSchema() json.RawMessage {
 			"type": {
 				"type": "string",
 				"enum": ["upsert_dag", "rename_dag", "delete_dag", "set_dag_profile", "clear_dag_profile", "upsert_wiki_page", "rename_wiki_page", "delete_wiki_page", "upsert_skill", "delete_skill", "upsert_skill_file", "delete_skill_file"],
-				"description": "Change type. Defaults to upsert_dag. mode and type are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, workspace, path, content. rename_wiki_page: type, workspace, path, newPath. delete_wiki_page: type, workspace, path. upsert_skill: type, name, content. delete_skill: type, name. upsert_skill_file: type, name, path, content. delete_skill_file: type, name, path. Any other field is rejected for that change type."
+				"description": "Change type. Defaults to upsert_dag. mode, type, and namespace are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, path, content. rename_wiki_page: type, path, newPath. delete_wiki_page: type, path. upsert_skill: type, name, content. delete_skill: type, name. upsert_skill_file: type, name, path, content. delete_skill_file: type, name, path. Any other field is rejected for that change type."
 			},
 			"name": {
 				"type": "string",
@@ -116,10 +116,6 @@ func changeToolInputSchema() json.RawMessage {
 			"profile": {
 				"type": "string",
 				"description": "Runtime profile name. Required for set_dag_profile."
-			},
-			"workspace": {
-				"type": "string",
-				"description": "Wiki workspace: default or a named workspace. Required for upsert_wiki_page, rename_wiki_page and delete_wiki_page."
 			},
 			"path": {
 				"type": "string",
@@ -144,7 +140,7 @@ func (svc *Service) changeTool(ctx context.Context, req *mcpsdk.CallToolRequest)
 		raw = req.Params.Arguments
 	}
 
-	input, changeErr := parseChangeToolInput(raw, svc.namespacesEnabled())
+	input, changeErr := parseChangeToolInput(raw)
 	if changeErr != nil {
 		return changeErrorResult(changeErr), nil
 	}
@@ -396,8 +392,13 @@ func (svc *Service) changeRenameDAG(ctx context.Context, input changeInput) (*mc
 		"dagUri":     dagSpecURI(input.Name),
 		"newDagUri":  dagSpecURI(input.NewName),
 	}
+	warnings := svc.renameTrustWarnings(ctx, input.Name)
+	if len(warnings) > 0 {
+		output["warnings"] = warnings
+	}
 	if input.Mode == changeModePreview {
-		return resultWithLinks("DAG rename is valid. Re-run with mode=apply to rename it.", linkForDAGSpec(input.Name)), output, nil
+		text := withWarnings("DAG rename is valid. Re-run with mode=apply to rename it.", warnings)
+		return resultWithLinks(text, linkForDAGSpec(input.Name)), output, nil
 	}
 	if err := svc.renameDAG(ctx, input.Name, input.NewName); err != nil {
 		return nil, nil, err
@@ -405,7 +406,61 @@ func (svc *Service) changeRenameDAG(ctx context.Context, input changeInput) (*mc
 	output["applied"] = true
 	delete(output, "dagUri")
 	text := withGitData(output, "DAG rename applied.", svc.changeGitData(ctx, nil, dagSyncItem(input.Name), dagSyncItem(input.NewName)))
-	return resultWithLinks(text, linkForDAGSpec(input.NewName)), output, nil
+	return resultWithLinks(withWarnings(text, warnings), linkForDAGSpec(input.NewName)), output, nil
+}
+
+// renameTrustWarnings returns a warning when a provider may trust the DAG in
+// the file name by that name. The identities of every DAG in the file count,
+// since the sub of their tokens names the file.
+func (svc *Service) renameTrustWarnings(ctx context.Context, name string) []map[string]any {
+	raw, err := svc.apiIn(ctx).GetDAGDetailsData(ctx, name)
+	details, ok := raw.(daguapi.GetDAGDetails200JSONResponse)
+	if err != nil || !ok {
+		logger.Warn(ctx, "Failed to read the identities of a DAG to rename", tag.Name(name), tag.Error(err))
+		return nil
+	}
+	dags := []*daguapi.DAGDetails{details.Dag}
+	for _, local := range details.LocalDags {
+		dags = append(dags, local.Dag)
+	}
+	for _, dag := range dags {
+		if dag == nil || dag.Identities == nil {
+			continue
+		}
+		for _, identity := range *dag.Identities {
+			if svc.mayNameDAGFile(ctx, identity) {
+				return []map[string]any{{
+					"code": "identity_trust",
+					"message": "A provider that trusts this DAG by its file name refuses it under the new name until someone sets up trust again, for example with 'dagu identity setup'. " +
+						"Remove the old trust from the provider, since a new DAG with the old file name would get the same access.",
+				}}
+			}
+		}
+	}
+	return nil
+}
+
+// mayNameDAGFile reports whether the sub of the tokens for identity names the
+// file of the DAG, or may name it because its connection cannot be read.
+func (svc *Service) mayNameDAGFile(ctx context.Context, identity daguapi.DAGIdentity) bool {
+	provider, settings := identity.Provider, identity.Identity
+	if identity.Connection != nil {
+		resp, err := svc.apiIn(ctx).GetConnection(ctx, daguapi.GetConnectionRequestObject{Name: *identity.Connection})
+		conn, ok := resp.(daguapi.GetConnection200JSONResponse)
+		if err != nil || !ok {
+			return true
+		}
+		provider, settings = &conn.Provider, conn.Identity
+	}
+	if provider == nil || settings == nil {
+		// The connection is no identity connection.
+		return false
+	}
+	target := ir.IdentityTarget{Provider: ir.IdentityProvider(*provider)}
+	if settings.Scope != nil {
+		target.Scope = ir.IdentityScope(*settings.Scope)
+	}
+	return target.WithDefaults().Scope == ir.IdentityScopeDAG
 }
 
 func (svc *Service) changeDeleteDAG(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -435,7 +490,7 @@ func (svc *Service) changeDeleteDAG(ctx context.Context, input changeInput) (*mc
 }
 
 func (svc *Service) changeUpsertWikiPage(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
-	nodes, err := svc.wikiPageNodes(ctx, input.space)
+	nodes, err := svc.wikiPageNodes(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -462,9 +517,9 @@ func (svc *Service) changeUpsertWikiPage(ctx context.Context, input changeInput)
 	}
 
 	if created {
-		err = svc.createWikiPage(ctx, input.space, input.Path, input.Content)
+		err = svc.createWikiPage(ctx, input.Path, input.Content)
 	} else {
-		err = svc.updateWikiPage(ctx, input.space, input.Path, input.Content)
+		err = svc.updateWikiPage(ctx, input.Path, input.Content)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -475,7 +530,7 @@ func (svc *Service) changeUpsertWikiPage(ctx context.Context, input changeInput)
 }
 
 func (svc *Service) changeRenameWikiPage(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
-	nodes, err := svc.wikiPageNodes(ctx, input.space)
+	nodes, err := svc.wikiPageNodes(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -505,7 +560,7 @@ func (svc *Service) changeRenameWikiPage(ctx context.Context, input changeInput)
 	tree := node.Type != "file"
 	refs := append(input.space.syncItems(input.Path, tree), input.space.syncItems(input.NewPath, tree)...)
 	missing := svc.missingSyncItems(ctx, refs...)
-	if err := svc.renameWikiPage(ctx, input.space, input.Path, input.NewPath); err != nil {
+	if err := svc.renameWikiPage(ctx, input.Path, input.NewPath); err != nil {
 		return nil, nil, err
 	}
 	output["applied"] = true
@@ -514,7 +569,7 @@ func (svc *Service) changeRenameWikiPage(ctx context.Context, input changeInput)
 }
 
 func (svc *Service) changeDeleteWikiPage(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
-	nodes, err := svc.wikiPageNodes(ctx, input.space)
+	nodes, err := svc.wikiPageNodes(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -536,7 +591,7 @@ func (svc *Service) changeDeleteWikiPage(ctx context.Context, input changeInput)
 	}
 	refs := input.space.syncItems(input.Path, node.Type != "file")
 	missing := svc.missingSyncItems(ctx, refs...)
-	if err := svc.deleteWikiPage(ctx, input.space, input.Path); err != nil {
+	if err := svc.deleteWikiPage(ctx, input.Path); err != nil {
 		return nil, nil, err
 	}
 	output["applied"] = true
@@ -549,26 +604,21 @@ func (svc *Service) changeDeleteWikiPage(ctx context.Context, input changeInput)
 func wikiPageChangeOutput(input changeInput) map[string]any {
 	uri := input.space.pageURI(input.space.name, input.Path)
 	output := map[string]any{
-		"mode":        input.Mode,
-		"type":        input.Type,
-		"path":        input.Path,
-		"wikiPageUri": uri,
-		"docUri":      uri,
-		"valid":       true,
-		"applied":     false,
-		"references":  defaultReferenceURIs(),
-	}
-	if input.space.namespace {
-		output[fieldNamespace] = input.space.name
-	} else {
-		output["workspace"] = input.space.name
+		"mode":         input.Mode,
+		"type":         input.Type,
+		"path":         input.Path,
+		"wikiPageUri":  uri,
+		"docUri":       uri,
+		"valid":        true,
+		"applied":      false,
+		"references":   defaultReferenceURIs(),
+		fieldNamespace: input.space.name,
 	}
 	return output
 }
 
-// parseChangeToolInput parses the change tool's arguments. While namespaces
-// are on, it takes namespace, and Wiki changes take no workspace.
-func parseChangeToolInput(raw json.RawMessage, namespaces bool) (changeInput, *changeToolError) {
+// parseChangeToolInput parses the change tool's arguments.
+func parseChangeToolInput(raw json.RawMessage) (changeInput, *changeToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
@@ -580,10 +630,8 @@ func parseChangeToolInput(raw json.RawMessage, namespaces bool) (changeInput, *c
 			Message: "Tool input must be a JSON object.",
 		}
 	}
-	if namespaces {
-		if msg := aliasLegacyNamespace(fields); msg != "" {
-			return changeInput{}, &changeToolError{Code: changeErrorInvalidToolInput, Message: msg}
-		}
+	if msg := aliasLegacyNamespace(fields); msg != "" {
+		return changeInput{}, &changeToolError{Code: changeErrorInvalidToolInput, Message: msg}
 	}
 
 	var input changeInput
@@ -595,7 +643,7 @@ func parseChangeToolInput(raw json.RawMessage, namespaces bool) (changeInput, *c
 
 	for _, field := range keys {
 		value := fields[field]
-		if !isChangeInputField(field) && (!namespaces || field != fieldNamespace) {
+		if !isChangeInputField(field) {
 			return changeInput{}, &changeToolError{
 				Code:    changeErrorInvalidToolInput,
 				Message: "Unknown field " + field + ".",
@@ -628,8 +676,6 @@ func parseChangeToolInput(raw json.RawMessage, namespaces bool) (changeInput, *c
 			input.Spec = text
 		case changeFieldProfile:
 			input.Profile = strings.TrimSpace(text)
-		case changeFieldWorkspace:
-			input.Workspace = strings.TrimSpace(text)
 		case changeFieldPath:
 			input.Path = strings.TrimSpace(text)
 		case changeFieldContent:
@@ -657,13 +703,10 @@ func parseChangeToolInput(raw json.RawMessage, namespaces bool) (changeInput, *c
 		err.Code = changeErrorUnsupportedChangeType
 		return input, err
 	}
-	if err := validateChangeInput(input, fields, namespaces); err != nil {
+	if err := validateChangeInput(input, fields); err != nil {
 		return input, err
 	}
-	input.space = wikiSpace{name: input.Workspace}
-	if namespaces {
-		input.space = wikiSpace{name: namespaceRef{name: input.Namespace}.namespaceName(), namespace: true}
-	}
+	input.space = wikiSpace{name: input.ref().namespaceName()}
 	return input, nil
 }
 
@@ -675,10 +718,10 @@ func isChangeInputField(field string) bool {
 		changeFieldNewName,
 		changeFieldSpec,
 		changeFieldProfile,
-		changeFieldWorkspace,
 		changeFieldPath,
 		changeFieldContent,
-		changeFieldNewPath:
+		changeFieldNewPath,
+		fieldNamespace:
 		return true
 	default:
 		return false
@@ -718,15 +761,11 @@ func canonicalChangeType(changeType string) string {
 	}
 }
 
-func validateChangeInput(input changeInput, fields map[string]json.RawMessage, namespaces bool) *changeToolError {
+func validateChangeInput(input changeInput, fields map[string]json.RawMessage) *changeToolError {
 	allowed := map[string]bool{
 		changeFieldMode: true,
 		changeFieldType: true,
-		fieldNamespace:  namespaces,
-	}
-	if _, ok := fields[changeFieldWorkspace]; ok && namespaces && isWikiChangeType(input.Type) {
-		return changeInputError(input, "The workspace field does not apply to Wiki changes while namespaces are on: name the namespace with namespace, "+
-			"and give a page of a v2 workspace by its path in the default namespace's Wiki, such as ops/runbook.", changeFieldWorkspace)
+		fieldNamespace:  true,
 	}
 	required := []string{}
 	changeType := canonicalChangeType(input.Type)
@@ -750,19 +789,16 @@ func validateChangeInput(input changeInput, fields map[string]json.RawMessage, n
 		allowed[changeFieldName] = true
 		required = []string{changeFieldName}
 	case changeTypeUpsertWikiPage:
-		allowed[changeFieldWorkspace] = true
 		allowed[changeFieldPath] = true
 		allowed[changeFieldContent] = true
-		required = wikiChangeRequired(namespaces, changeFieldPath, changeFieldContent)
+		required = []string{changeFieldPath, changeFieldContent}
 	case changeTypeRenameWikiPage:
-		allowed[changeFieldWorkspace] = true
 		allowed[changeFieldPath] = true
 		allowed[changeFieldNewPath] = true
-		required = wikiChangeRequired(namespaces, changeFieldPath, changeFieldNewPath)
+		required = []string{changeFieldPath, changeFieldNewPath}
 	case changeTypeDeleteWikiPage:
-		allowed[changeFieldWorkspace] = true
 		allowed[changeFieldPath] = true
-		required = wikiChangeRequired(namespaces, changeFieldPath)
+		required = []string{changeFieldPath}
 	case changeTypeUpsertSkill:
 		allowed[changeFieldName] = true
 		allowed[changeFieldContent] = true
@@ -837,12 +873,6 @@ func validateChangeInput(input changeInput, fields map[string]json.RawMessage, n
 	case changeTypeUpsertSkill, changeTypeDeleteSkill, changeTypeUpsertSkillFile, changeTypeDeleteSkillFile:
 		return validateSkillChangeInput(input)
 	default:
-		if input.Workspace == "" && !namespaces {
-			return changeInputError(input, "The workspace field is required.", changeFieldWorkspace)
-		}
-		if input.Workspace == "all" {
-			return changeInputError(input, "Wiki changes require default or one named workspace.", changeFieldWorkspace)
-		}
 		if err := wiki.ValidatePageID(input.Path); err != nil {
 			return changeInputError(input, "Invalid Wiki page path: "+err.Error(), changeFieldPath)
 		}
@@ -905,33 +935,18 @@ func isWikiChangeType(changeType string) bool {
 	}
 }
 
-// wikiChangeRequired returns the required fields of a Wiki change: fields,
-// and workspace while namespaces are off.
-func wikiChangeRequired(namespaces bool, fields ...string) []string {
-	if namespaces {
-		return fields
-	}
-	return append([]string{changeFieldWorkspace}, fields...)
-}
-
 // ref returns the namespace a change addresses.
 func (input changeInput) ref() namespaceRef {
 	return namespaceRef{name: input.Namespace}
 }
 
 // wikiPageURIOf returns the URI of the Wiki page a change names, or "" when
-// it names none.
+// it names none or has not been parsed into a namespace wiki.
 func (input changeInput) wikiPageURIOf() string {
-	if input.Path == "" || isSkillChangeType(input.Type) {
+	if input.Path == "" || input.space.name == "" || isSkillChangeType(input.Type) {
 		return ""
 	}
-	if input.space.namespace {
-		return input.space.pageURI(input.space.name, input.Path)
-	}
-	if input.Workspace == "" || input.Workspace == "all" {
-		return ""
-	}
-	return wikiPageURI(input.Workspace, input.Path)
+	return input.space.pageURI(input.space.name, input.Path)
 }
 
 func changeInputError(input changeInput, message, field string) *changeToolError {
@@ -943,9 +958,6 @@ func changeInputError(input changeInput, message, field string) *changeToolError
 		Field:   field,
 	}
 	err.nameTarget(input)
-	if input.Workspace != "" {
-		err.Workspace = input.Workspace
-	}
 	if input.Path != "" {
 		err.Path = input.Path
 		err.WikiPageURI = input.wikiPageURIOf()
@@ -968,12 +980,11 @@ func (err *changeToolError) nameTarget(input changeInput) {
 
 func classifyChangeToolError(input changeInput, err error) *changeToolError {
 	out := &changeToolError{
-		Code:      changeErrorInternal,
-		Message:   "Internal MCP change error.",
-		Mode:      input.Mode,
-		Type:      input.Type,
-		Workspace: input.Workspace,
-		Path:      input.Path,
+		Code:    changeErrorInternal,
+		Message: "Internal MCP change error.",
+		Mode:    input.Mode,
+		Type:    input.Type,
+		Path:    input.Path,
 	}
 	out.nameTarget(input)
 	out.WikiPageURI = input.wikiPageURIOf()
@@ -1033,9 +1044,6 @@ func changeErrorResult(err *changeToolError) *mcpsdk.CallToolResult {
 	}
 	if err.DAGURI != "" {
 		output["dagUri"] = err.DAGURI
-	}
-	if err.Workspace != "" {
-		output["workspace"] = err.Workspace
 	}
 	if err.Path != "" {
 		output["path"] = err.Path

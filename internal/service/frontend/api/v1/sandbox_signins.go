@@ -10,10 +10,10 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
 )
 
 // ListSandboxSignIns lists, for each agent CLI that a person can sign in,
@@ -25,7 +25,7 @@ func (a *API) ListSandboxSignIns(ctx context.Context, request api.ListSandboxSig
 	if err != nil {
 		return nil, err
 	}
-	_, ns, err := a.signInNamespace(ctx, valueOf(request.Params.Namespace), auth.Role.IsSet, func(context.Context) error { return nil })
+	_, ns, err := a.signInNamespace(ctx, valueOf(request.Params.Namespace), auth.Role.IsSet)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +50,7 @@ func (a *API) DeleteSandboxSignIn(ctx context.Context, request api.DeleteSandbox
 	if err != nil {
 		return nil, err
 	}
-	ctx, ns, err := a.signInNamespace(ctx, valueOf(request.Params.Namespace), auth.Role.IsAdmin, a.requireAdmin)
+	ctx, ns, err := a.signInNamespace(ctx, valueOf(request.Params.Namespace), auth.Role.IsAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -66,36 +66,25 @@ func (a *API) DeleteSandboxSignIn(ctx context.Context, request api.DeleteSandbox
 // signInNamespace returns the namespace of sign-ins called name, the default
 // one when name is empty, with ctx, which names it in the audit log, when the
 // role of the caller in it is one that allowed accepts. A namespace that the
-// caller cannot see answers 404, as one that does not exist. While
-// namespaces are off, serverWide requires the role, and only the default
-// namespace has sign-ins.
-func (a *API) signInNamespace(ctx context.Context, name string, allowed func(auth.Role) bool, serverWide func(context.Context) error) (context.Context, owner.Namespace, error) {
+// caller cannot see answers 404, as one that does not exist.
+func (a *API) signInNamespace(ctx context.Context, name string, allowed func(auth.Role) bool) (context.Context, storage.Namespace, error) {
 	name = cmp.Or(name, namespace.DefaultName)
-	if !a.NamespacesEnabled() {
-		if err := serverWide(ctx); err != nil {
-			return nil, owner.Namespace{}, err
-		}
-		if name != namespace.DefaultName {
-			return nil, owner.Namespace{}, signInNamespaceNotFound(name)
-		}
-		return ctx, owner.Namespace{Name: namespace.DefaultName}, nil
-	}
 	user, err := a.namespaceCaller(ctx)
 	if err != nil {
-		return nil, owner.Namespace{}, err
+		return nil, storage.Namespace{}, err
 	}
 	access, err := a.namespaceRequests.Get(ctx, user, name)
 	switch {
 	case errors.Is(err, namespace.ErrNotFound):
-		return nil, owner.Namespace{}, signInNamespaceNotFound(name)
+		return nil, storage.Namespace{}, signInNamespaceNotFound(name)
 	case err != nil:
-		return nil, owner.Namespace{}, err
+		return nil, storage.Namespace{}, err
 	case !access.Role.IsSet():
-		return nil, owner.Namespace{}, signInNamespaceNotFound(name)
+		return nil, storage.Namespace{}, signInNamespaceNotFound(name)
 	case !allowed(access.Role):
-		return nil, owner.Namespace{}, errInsufficientPermissions
+		return nil, storage.Namespace{}, errInsufficientPermissions
 	}
-	return withAuditNamespace(ctx, access.Namespace), owner.NamespaceOf(access.Namespace), nil
+	return withAuditNamespace(ctx, access.Namespace), storage.NamespaceOf(access.Namespace), nil
 }
 
 // signInNamespaceNotFound is the error of a namespace of sign-ins that the
@@ -107,7 +96,7 @@ func signInNamespaceNotFound(name string) error {
 // signInError returns the API error of err, an error of the sign-out of cli.
 func signInError(cli string, err error) error {
 	switch {
-	case errors.Is(err, owner.ErrNotFound), errors.Is(err, owner.ErrNoSignIn):
+	case errors.Is(err, storage.ErrNotFound), errors.Is(err, storage.ErrNoSignIn):
 		return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: fmt.Sprintf("%s has no sign-in", cli)}
 	}
 	return sandboxHostError(err)

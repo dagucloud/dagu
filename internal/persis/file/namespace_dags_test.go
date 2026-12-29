@@ -14,12 +14,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 )
 
 const libraryTestDAG = "steps:\n  - run: echo ok\n"
@@ -45,11 +44,11 @@ func openNamespace(t *testing.T, cfg *config.Config, server *persisfile.ServerSt
 	return stores
 }
 
-// With namespaces on, each namespace's DAG repository finds the library DAGs
-// it lacks, and an explicit start of a library DAG is refused only in a
-// namespace that has a DAG of the same name.
+// Each namespace's DAG repository finds the library DAGs it lacks, and an
+// explicit start of a library DAG is refused only in a namespace that has a
+// DAG of the same name.
 func TestNamespaceStoresLibraryDAGs(t *testing.T) {
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	cfg.Paths.AltDAGsDir = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "library")
 	server := persisfile.NewServerStores(cfg)
 	shared := writeDAGFile(t, filepath.Join(cfg.Paths.AltDAGsDir, "ABC.yaml"))
@@ -81,7 +80,7 @@ func TestNamespaceStoresLibraryDAGs(t *testing.T) {
 // git_sync reaches files of other namespaces, holds the lock of the file.
 func TestNamespaceStoresShareDAGFileLocks(t *testing.T) {
 	ctx := context.Background()
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	server := persisfile.NewServerStores(cfg)
 	weather := openNamespace(t, cfg, server, "weather")
 	defaultNamespace := openNamespace(t, cfg, server, namespace.DefaultName)
@@ -116,7 +115,7 @@ func TestNamespaceStoresShareDAGFileLocks(t *testing.T) {
 // made with no user.
 func TestNamespaceStoresCheckStartUnsettled(t *testing.T) {
 	ctx := context.Background()
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	cfg.Paths.AltDAGsDir = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "library")
 	library := writeDAGFile(t, filepath.Join(cfg.Paths.AltDAGsDir, "typo.yaml"))
 	server := persisfile.NewServerStores(cfg)
@@ -151,92 +150,74 @@ func TestNamespaceStoresCheckStartUnsettled(t *testing.T) {
 	assert.ErrorContains(t, defaultNamespace.CheckStart(ctx, pay), `its workspace label names namespace "payments"`)
 }
 
-// A file symlink out of the DAG directory loads as before while namespaces
-// are off, and never while they are on.
+// A file symlink out of the DAG directory never loads.
 func TestNamespaceStoresExternalSymlinks(t *testing.T) {
-	for _, namespacesOn := range []bool{false, true} {
-		cfg := namespaceStoresConfig(t, namespacesOn)
-		cfg.DAGDiscovery.Symlinks = true
-		target := writeDAGFile(t, filepath.Join(t.TempDir(), "outside.yaml"))
-		require.NoError(t, os.MkdirAll(cfg.Paths.DAGsDir, 0o750))
-		if err := os.Symlink(target, filepath.Join(cfg.Paths.DAGsDir, "linked.yaml")); err != nil {
-			t.Skipf("symlinks are unavailable: %v", err)
-		}
-		stores, err := persisfile.NewNamespaceStores(context.Background(), cfg, persisfile.NewServerStores(cfg),
-			namespace.Namespace{Name: namespace.DefaultName}, persisfile.NamespaceStoreOptions{})
-		require.NoError(t, err)
-
-		_, err = stores.DAGRepository.GetMetadata(context.Background(), "linked")
-		if namespacesOn {
-			assert.ErrorIs(t, err, persis.ErrDAGNotFound)
-			continue
-		}
-		assert.NoError(t, err)
-		assert.NoError(t, stores.CheckStart(context.Background(), target))
+	cfg := namespaceStoresConfig(t)
+	cfg.DAGDiscovery.Symlinks = true
+	target := writeDAGFile(t, filepath.Join(t.TempDir(), "outside.yaml"))
+	require.NoError(t, os.MkdirAll(cfg.Paths.DAGsDir, 0o750))
+	if err := os.Symlink(target, filepath.Join(cfg.Paths.DAGsDir, "linked.yaml")); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
 	}
+	stores, err := persisfile.NewNamespaceStores(context.Background(), cfg, persisfile.NewServerStores(cfg),
+		namespace.Namespace{Name: namespace.DefaultName}, persisfile.NamespaceStoreOptions{})
+	require.NoError(t, err)
+
+	_, err = stores.DAGRepository.GetMetadata(context.Background(), "linked")
+	assert.ErrorIs(t, err, persis.ErrDAGNotFound)
 }
 
-// With namespaces on, a DAG's base config is its namespace's alone: base.yaml in
-// the DAG directory of a namespace other than the default one, which is no
-// DAG, and paths.base_config for the default namespace, which a workspace
-// label adds no layer to. With namespaces off, the label's workspace base
-// config layers over paths.base_config as on v2.
+// A DAG's base config is its namespace's alone: base.yaml in the DAG directory
+// of a namespace other than the default one, which is no DAG, and
+// paths.base_config for the default namespace, which a workspace label adds no
+// layer to.
 func TestNamespaceStoresBaseConfig(t *testing.T) {
-	for _, namespacesOn := range []bool{true, false} {
-		cfg := namespaceStoresConfig(t, namespacesOn)
-		cfg.Paths.BaseConfig = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "base.yaml")
-		writeBaseConfig(t, cfg.Paths.BaseConfig, "default")
-		writeBaseConfig(t, filepath.Join(cfg.Paths.DAGsDir, "workspaces", "ops", "base.yaml"), "ops")
-		require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.DAGsDir, "labelled.yaml"),
-			[]byte("labels: [workspace=ops]\n"+libraryTestDAG), 0o600))
-		server := persisfile.NewServerStores(cfg)
+	cfg := namespaceStoresConfig(t)
+	cfg.Paths.BaseConfig = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "base.yaml")
+	writeBaseConfig(t, cfg.Paths.BaseConfig, "default")
+	writeBaseConfig(t, filepath.Join(cfg.Paths.DAGsDir, "workspaces", "ops", "base.yaml"), "ops")
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.DAGsDir, "labelled.yaml"),
+		[]byte("labels: [workspace=ops]\n"+libraryTestDAG), 0o600))
+	server := persisfile.NewServerStores(cfg)
 
-		labelled, err := openNamespace(t, cfg, server, namespace.DefaultName).DAGRepository.GetMetadata(context.Background(), "labelled")
-		require.NoError(t, err)
-		assert.Contains(t, labelled.Env, "FROM_DEFAULT=yes")
-		if !namespacesOn {
-			assert.Contains(t, labelled.Env, "FROM_OPS=yes")
-			continue
-		}
-		assert.NotContains(t, labelled.Env, "FROM_OPS=yes")
+	labelled, err := openNamespace(t, cfg, server, namespace.DefaultName).DAGRepository.GetMetadata(context.Background(), "labelled")
+	require.NoError(t, err)
+	assert.Contains(t, labelled.Env, "FROM_DEFAULT=yes")
+	assert.NotContains(t, labelled.Env, "FROM_OPS=yes")
 
-		weather := openNamespace(t, cfg, server, "weather")
-		writeBaseConfig(t, filepath.Join(weather.Paths.DAGsDir, "base.yaml"), "weather")
-		writeDAGFile(t, filepath.Join(weather.Paths.DAGsDir, "forecast.yaml"))
-		forecast, err := weather.DAGRepository.GetMetadata(context.Background(), "forecast")
-		require.NoError(t, err)
-		assert.Equal(t, []string{"FROM_WEATHER=yes"}, forecast.Env)
-		_, err = weather.DAGRepository.GetMetadata(context.Background(), "base")
-		assert.ErrorIs(t, err, persis.ErrDAGNotFound)
-		basePath := filepath.Join(weather.Paths.DAGsDir, "base.yaml")
-		_, err = weather.DAGRepository.GetMetadata(context.Background(), basePath)
-		assert.ErrorIs(t, err, persis.ErrDAGNotFound)
-		assert.ErrorContains(t, err, basePath+` is the base config of namespace "weather", not a DAG`)
-		listed, _, err := weather.DAGRepository.List(context.Background(), persis.DAGListOptions{})
-		require.NoError(t, err)
-		require.Len(t, listed.Items, 1)
-		assert.Equal(t, "forecast", listed.Items[0].ID)
+	weather := openNamespace(t, cfg, server, "weather")
+	writeBaseConfig(t, filepath.Join(weather.Paths.DAGsDir, "base.yaml"), "weather")
+	writeDAGFile(t, filepath.Join(weather.Paths.DAGsDir, "forecast.yaml"))
+	forecast, err := weather.DAGRepository.GetMetadata(context.Background(), "forecast")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"FROM_WEATHER=yes"}, forecast.Env)
+	_, err = weather.DAGRepository.GetMetadata(context.Background(), "base")
+	assert.ErrorIs(t, err, persis.ErrDAGNotFound)
+	basePath := filepath.Join(weather.Paths.DAGsDir, "base.yaml")
+	_, err = weather.DAGRepository.GetMetadata(context.Background(), basePath)
+	assert.ErrorIs(t, err, persis.ErrDAGNotFound)
+	assert.ErrorContains(t, err, basePath+` is the base config of namespace "weather", not a DAG`)
+	listed, _, err := weather.DAGRepository.List(context.Background(), persis.DAGListOptions{})
+	require.NoError(t, err)
+	require.Len(t, listed.Items, 1)
+	assert.Equal(t, "forecast", listed.Items[0].ID)
 
-		// A namespace without base.yaml has no base config.
-		dayAhead := openNamespace(t, cfg, server, "day-ahead")
-		writeDAGFile(t, filepath.Join(dayAhead.Paths.DAGsDir, "auction.yaml"))
-		auction, err := dayAhead.DAGRepository.GetMetadata(context.Background(), "auction")
-		require.NoError(t, err)
-		assert.Empty(t, auction.BaseConfigData)
-	}
+	// A namespace without base.yaml has no base config.
+	dayAhead := openNamespace(t, cfg, server, "day-ahead")
+	writeDAGFile(t, filepath.Join(dayAhead.Paths.DAGsDir, "auction.yaml"))
+	auction, err := dayAhead.DAGRepository.GetMetadata(context.Background(), "auction")
+	require.NoError(t, err)
+	assert.Empty(t, auction.BaseConfigData)
 }
 
-// A namespace made from a v2 workspace reads its base config in v2's order,
-// paths.base_config and then the workspace's, until base.yaml in its DAG
-// directory exists. From then on that file alone applies, without opening
-// the stores again.
+// A namespace made from a v2 workspace inherits no base config either: not
+// that of the default namespace, and not the workspace's own.
 func TestNamespaceStoresMigratedBaseConfig(t *testing.T) {
 	ctx := context.Background()
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	cfg.Paths.BaseConfig = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "base.yaml")
-	writeBaseConfigWith(t, cfg.Paths.BaseConfig, "default", "max_active_runs: 3\n")
-	writeBaseConfigWith(t, filepath.Join(cfg.Paths.DAGsDir, "workspaces", "accounts", "base.yaml"), "accounts",
-		"max_active_runs: 5\n")
+	writeBaseConfig(t, cfg.Paths.BaseConfig, "default")
+	writeBaseConfig(t, filepath.Join(cfg.Paths.DAGsDir, "workspaces", "accounts", "base.yaml"), "accounts")
 	billing, err := namespaceregistry.New(cfg.Paths.DataDir).RegisterMigrated(ctx,
 		namespace.CreateInput{Name: "billing", MigratedFrom: "accounts"})
 	require.NoError(t, err)
@@ -244,51 +225,20 @@ func TestNamespaceStoresMigratedBaseConfig(t *testing.T) {
 	require.NoError(t, err)
 	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "invoice.yaml"))
 
-	loads := map[string]func() (*ir.DAG, error){
-		"metadata": func() (*ir.DAG, error) { return stores.DAGRepository.GetMetadata(ctx, "invoice") },
-		"details": func() (*ir.DAG, error) {
-			return stores.DAGRepository.GetDetails(ctx, "invoice", persis.DAGLoadOptions{})
-		},
-	}
-	for name, load := range loads {
-		dag, err := load()
-		require.NoError(t, err, name)
-		assert.ElementsMatch(t, []string{"FROM_DEFAULT=yes", "FROM_ACCOUNTS=yes"}, dag.Env, name)
-		assert.Equal(t, 5, dag.MaxActiveRuns, name)
-	}
+	dag, err := stores.DAGRepository.GetMetadata(ctx, "invoice")
+	require.NoError(t, err)
+	assert.Empty(t, dag.Env)
 
 	writeBaseConfig(t, filepath.Join(stores.Paths.DAGsDir, "base.yaml"), "billing")
-	for name, load := range loads {
-		dag, err := load()
-		require.NoError(t, err, name)
-		assert.Equal(t, []string{"FROM_BILLING=yes"}, dag.Env, name)
-		assert.NotEqual(t, 5, dag.MaxActiveRuns, name)
-	}
-}
-
-// A namespace made from a v2 workspace whose name broke v2's workspace name
-// rules, as default does, reads paths.base_config alone, as v2 did.
-func TestNamespaceStoresMigratedReservedName(t *testing.T) {
-	ctx := context.Background()
-	cfg := namespaceStoresConfig(t, true)
-	cfg.Paths.BaseConfig = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "base.yaml")
-	writeBaseConfig(t, cfg.Paths.BaseConfig, "default")
-	legacy, err := namespaceregistry.New(cfg.Paths.DataDir).RegisterMigrated(ctx,
-		namespace.CreateInput{Name: "legacy", MigratedFrom: "default"})
+	dag, err = stores.DAGRepository.GetMetadata(ctx, "invoice")
 	require.NoError(t, err)
-	stores, err := persisfile.NewNamespaceStores(ctx, cfg, persisfile.NewServerStores(cfg), legacy, persisfile.NamespaceStoreOptions{})
-	require.NoError(t, err)
-	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "cleanup.yaml"))
-
-	dag, err := stores.DAGRepository.GetMetadata(ctx, "cleanup")
-	require.NoError(t, err)
-	assert.Equal(t, []string{"FROM_DEFAULT=yes"}, dag.Env)
+	assert.Equal(t, []string{"FROM_BILLING=yes"}, dag.Env)
 }
 
 // Where the file system ignores case, a namespace's base config is no DAG by
 // any spelling of its name or path.
 func TestNamespaceStoresBaseConfigIgnoresCase(t *testing.T) {
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	weather := openNamespace(t, cfg, persisfile.NewServerStores(cfg), "weather")
 	writeBaseConfig(t, filepath.Join(weather.Paths.DAGsDir, "base.yaml"), "weather")
 	// On a case-sensitive file system BASE.yaml is another file, which no
@@ -306,12 +256,6 @@ func TestNamespaceStoresBaseConfigIgnoresCase(t *testing.T) {
 // writeBaseConfig writes a base config that sets FROM_<SOURCE> to yes.
 func writeBaseConfig(t *testing.T, path, source string) {
 	t.Helper()
-	writeBaseConfigWith(t, path, source, "")
-}
-
-// writeBaseConfigWith is writeBaseConfig with extra appended to the file.
-func writeBaseConfigWith(t *testing.T, path, source, extra string) {
-	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
-	require.NoError(t, os.WriteFile(path, []byte("env:\n  - FROM_"+strings.ToUpper(source)+": \"yes\"\n"+extra), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte("env:\n  - FROM_"+strings.ToUpper(source)+": \"yes\"\n"), 0o600))
 }

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -264,5 +264,23 @@ func TestMarshalDefinitionYAML_KeepsFloats(t *testing.T) {
 		var got map[string]any
 		require.NoError(t, yaml.Unmarshal(data, &got))
 		assert.Equal(t, map[string]any{"v": want, "list": []any{want}}, got)
+	}
+}
+
+// A string that is written and read again, as in the definition of a child DAG
+// in the same file, stays as it was.
+func TestMarshalDefinitionYAML_KeepsStrings(t *testing.T) {
+	t.Parallel()
+
+	for _, want := range []string{
+		"cut -d'\t' -f1", "a\r\nb", "\a\v\f\x1b\x7f\u0085 \\ \" <<日本語\U0001F600", "\n  indented\n", "  indented\nnot\n", "script\n  \n", "? [", "a\u00a0b", "a\u2028b",
+		"cat <<-EOF\n\ttext\nEOF\n", "#!/bin/sh\nset -e\n\n  echo \"a: b\"  \n", "yes", "0123", "a # b", "- a", "~", "",
+	} {
+		data, err := marshalDefinitionYAML(map[string]any{"v": want, "list": []any{want, map[string]any{"v": want}}})
+		require.NoError(t, err)
+
+		var got map[string]any
+		require.NoError(t, yaml.Unmarshal(data, &got), "%q written as %s", want, data)
+		assert.Equal(t, map[string]any{"v": want, "list": []any{want, map[string]any{"v": want}}}, got)
 	}
 }

@@ -5,7 +5,7 @@
 // completion APIs.
 package chatcontent
 
-import "github.com/dagucloud/dagu/v2/internal/llm"
+import "github.com/dagucloud/dagu/v3/internal/llm"
 
 // Content returns the text as a plain string when there are no images, and
 // otherwise a list of content parts with the images ahead of the text.

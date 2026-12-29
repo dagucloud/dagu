@@ -83,9 +83,11 @@ identity=$(run_identity root -e PUID=0)
 expect "UID of a step of dagu start" "${identity%%:*}" "0"
 
 # The chart keeps state right in the volume, which stays owned by root and is
-# writable through fsGroup.
+# writable through fsGroup. The DAG directories of namespaces then need a folder
+# apart from the state in it.
 echo "Volume writable through fsGroup: root commands join the service"
-start -e PUID=1234 -e PGID=2345 -e "DAGU_DATA_DIR=$home" "$image"
+start -e PUID=1234 -e PGID=2345 -e "DAGU_DATA_DIR=$home" \
+  -e "DAGU_NAMESPACES_DIR=$home/dag-namespaces" "$image"
 docker exec "$name" sh -c "chown 0:2345 $home && chmod 2775 $home"
 write_dag 1234:2345
 docker exec "$name" dagu enqueue "$dag"

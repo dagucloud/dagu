@@ -381,6 +381,16 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
         }
         Offer::PackageManager(manager) => line(&tf("tray.updateWith", &[("manager", manager)]))?,
         Offer::Releases | Offer::Check => item(UPDATES, t("tray.checkForUpdates"), true)?,
+        // A click shows how far it is in the window.
+        Offer::Checking => item(UPDATES, t("tray.checkingForUpdates"), true)?,
+        Offer::Downloading(version) => item(
+            UPDATES,
+            &tf("tray.downloadingUpdate", &[("version", version)]),
+            true,
+        )?,
+        Offer::Installing(version) => {
+            line(&tf("tray.installingUpdate", &[("version", version)]))?;
+        }
     }
     match view.paused {
         Some(true) => action(RESUME, t("tray.resumeSchedules"), true, Icon::Play)?,
@@ -415,8 +425,8 @@ fn runs_menu(
     let submenu = Submenu::new(app, format!("{label} ({})", runs.len()), true)?;
     for run in runs.iter().take(MAX_LISTED_RUNS) {
         let text = match &run.step {
-            Some(step) => format!("{} — {step}", run.name),
-            None => run.name.clone(),
+            Some(step) => format!("{} — {step}", run.label),
+            None => run.label.clone(),
         };
         // A menu reads & as the mark of a mnemonic, and && as an &.
         let text = text.replace('&', "&&");
@@ -444,6 +454,7 @@ fn runs_menu(
 /// Returns the ID of the item that opens run.
 fn run_item(run: &Run) -> String {
     let target = Target::Run {
+        namespace: run.namespace.clone(),
         name: run.name.clone(),
         dag_run_id: run.dag_run_id.clone(),
     };
@@ -472,6 +483,13 @@ pub(crate) fn app_menu(
                 true,
                 &[
                     &PredefinedMenuItem::about(app, Some(t("menu.about")), None)?,
+                    &MenuItem::with_id(
+                        app,
+                        UPDATES,
+                        t("tray.checkForUpdates"),
+                        true,
+                        None::<&str>,
+                    )?,
                     &PredefinedMenuItem::separator(app)?,
                     &MenuItem::with_id(app, SETTINGS, t("tray.settings"), true, settings_key)?,
                     &PredefinedMenuItem::separator(app)?,
@@ -796,7 +814,10 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
                     .map_err(|err| tf("error.openBrowser", &[("err", &err)]))?;
             }
         }
-        UPDATES | RESTART_TO_UPDATE => update(app)?,
+        // An update may have got ready since the menu opened, and only
+        // Restart to Update restarts the app.
+        UPDATES => update::show(app),
+        RESTART_TO_UPDATE => update(app)?,
         #[cfg(target_os = "linux")]
         SWITCH => show_registration(app, service::systemd::switch()?),
         #[cfg(target_os = "macos")]
@@ -816,29 +837,29 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Updates the app as the update item of the menu does: it restarts with a
-/// downloaded update, checks for one and tells what it found, or opens the
-/// releases page where the app does not update itself.
+/// Updates the app: it restarts with a downloaded update, checks for one and
+/// shows what it finds, or opens the releases page where the app does not
+/// update itself.
 fn update(app: &AppHandle) -> Result<(), String> {
     match update::offer(app) {
         Offer::Restart(_) => update::restart(app),
-        Offer::Check => {
-            update::check_now(app);
-            Ok(())
+        Offer::Check | Offer::Checking | Offer::Downloading(_) => update::check_now(app),
+        Offer::Installing(_) => {}
+        Offer::PackageManager(manager) => {
+            return Err(tf("tray.updateWith", &[("manager", &manager)]));
         }
-        Offer::PackageManager(manager) => Err(tf("tray.updateWith", &[("manager", &manager)])),
         Offer::Releases => {
-            window::open(RELEASES).map_err(|err| tf("error.openBrowser", &[("err", &err)]))
+            window::open(RELEASES).map_err(|err| tf("error.openBrowser", &[("err", &err)]))?;
         }
     }
+    Ok(())
 }
 
-/// Updates the app as its menu does, for the update notice of the web UI
-/// in its window. A failure shows in a dialog, as from the menu.
-#[tauri::command]
-pub(crate) fn update_app(app: AppHandle) {
-    if let Err(err) = update(&app) {
-        tell(&app, err);
+/// Updates the app as Restart to Update does. A failure shows in a dialog, as
+/// from the menu.
+pub(crate) fn update_app(app: &AppHandle) {
+    if let Err(err) = update(app) {
+        tell(app, err);
     }
 }
 
@@ -971,9 +992,11 @@ fn read_settings() -> Option<service::settings::Settings> {
     service::settings::read(&service::settings_file(&desktop)).ok()
 }
 
-/// Asks the poller to poll at once.
+/// Asks the poller to poll at once. The probe of a test build has none.
 pub(crate) fn poll_now(app: &AppHandle) {
-    let _ = app.state::<Tray>().poll.send(());
+    if let Some(tray) = app.try_state::<Tray>() {
+        let _ = tray.poll.send(());
+    }
 }
 
 /// Shows message in a native dialog.
@@ -988,7 +1011,9 @@ mod tests {
     #[test]
     fn a_run_item_opens_its_run() {
         let run = Run {
+            namespace: "ops".to_owned(),
             name: "etl-daily".to_owned(),
+            label: "etl-daily (Operations)".to_owned(),
             dag_run_id: "019b1f6e-8a2c-7d41".to_owned(),
             step: Some("load".to_owned()),
         };
@@ -996,6 +1021,7 @@ mod tests {
         assert_eq!(
             item_target(&run_item(&run)),
             Some(Target::Run {
+                namespace: "ops".to_owned(),
                 name: "etl-daily".to_owned(),
                 dag_run_id: "019b1f6e-8a2c-7d41".to_owned(),
             })

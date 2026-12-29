@@ -18,22 +18,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
-	"github.com/dagucloud/dagu/v2/internal/service/worker"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/terminal"
+	"github.com/dagucloud/dagu/v3/internal/service/worker"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -53,13 +54,13 @@ func TestWorkerSandboxes(t *testing.T) {
 	t.Parallel()
 	coord := startCoordinator(t)
 	lastUsed := time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local)
-	listed := []owner.Info{
+	listed := []storage.Info{
 		{
-			Namespace: owner.Namespace{ID: "ns-1", Name: "payments", Remote: true}, Name: "dev", State: owner.StateRunning,
+			Namespace: storage.Namespace{ID: "ns-1", Name: "payments", Remote: true}, Name: "dev", State: storage.StateRunning,
 			Image: "alpine", Digest: "sha256:abc", Size: 2048, LastUsed: lastUsed, CPUs: 2, Memory: 4 << 30, Disk: 20 << 30,
-			Uses: []owner.Use{{DAG: "etl", Run: ir.DAGRunRef{Name: "etl", ID: "run-1"}, Step: "build"}},
+			Uses: []storage.Use{{DAG: "etl", Run: ir.DAGRunRef{Name: "etl", ID: "run-1"}, Step: "build"}},
 		},
-		{Namespace: owner.Namespace{Name: "default"}, Name: "busy", State: owner.StateStopped, Image: "ubuntu", Digest: "sha256:def"},
+		{Namespace: storage.Namespace{Name: "default"}, Name: "busy", State: storage.StateStopped, Image: "ubuntu", Digest: "sha256:def"},
 	}
 	host := newWorkerHost(listed...)
 	startWorker(t, coord, "gpu-1@101", host, nil)
@@ -85,16 +86,16 @@ func TestWorkerSandboxes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, listed, got)
 
-	_, err = sandboxes.Stop(ctx, owner.Namespace{Name: "default"}, "busy")
-	require.ErrorIs(t, err, owner.ErrInUse)
+	_, err = sandboxes.Stop(ctx, storage.Namespace{Name: "default"}, "busy")
+	require.ErrorIs(t, err, client.ErrInUse)
 	assert.Equal(t, "the sandbox is in use: the step build of etl runs in it", err.Error())
-	_, err = sandboxes.Delete(ctx, owner.Namespace{Name: "default"}, "gone")
-	require.ErrorIs(t, err, owner.ErrNotFound)
-	ending, err := sandboxes.Delete(ctx, owner.Namespace{ID: "ns-1", Name: "payments"}, "dev")
+	_, err = sandboxes.Delete(ctx, storage.Namespace{Name: "default"}, "gone")
+	require.ErrorIs(t, err, storage.ErrNotFound)
+	ending, err := sandboxes.Delete(ctx, storage.Namespace{ID: "ns-1", Name: "payments"}, "dev")
 	require.NoError(t, err)
 	require.NoError(t, ending.Wait(ctx))
 
-	ending, err = sandboxes.Stop(ctx, owner.Namespace{Name: "default"}, "slow")
+	ending, err = sandboxes.Stop(ctx, storage.Namespace{Name: "default"}, "slow")
 	require.NoError(t, err)
 	moment, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
@@ -102,28 +103,28 @@ func TestWorkerSandboxes(t *testing.T) {
 	host.slow.end(errors.New("the sandbox stopped, but Dagu could not save its files"))
 	require.EqualError(t, ending.Wait(ctx), "the sandbox stopped, but Dagu could not save its files")
 
-	payments := owner.Namespace{ID: "ns-1", Name: "payments"}
+	payments := storage.Namespace{ID: "ns-1", Name: "payments"}
 	signIns, err := sandboxes.SignIns(ctx, payments)
 	require.NoError(t, err)
-	assert.Equal(t, []owner.SignIn{{CLI: "claude", SignedIn: true}, {CLI: "codex"}}, signIns)
-	require.ErrorIs(t, sandboxes.SignOut(ctx, payments, "codex"), owner.ErrNotFound)
-	require.ErrorIs(t, sandboxes.SignOut(ctx, payments, "goose"), owner.ErrNotFound, "a CLI that no person signs in")
+	assert.Equal(t, []storage.SignIn{{CLI: "claude", SignedIn: true}, {CLI: "codex"}}, signIns)
+	require.ErrorIs(t, sandboxes.SignOut(ctx, payments, "codex"), storage.ErrNotFound)
+	require.ErrorIs(t, sandboxes.SignOut(ctx, payments, "goose"), storage.ErrNotFound, "a CLI that no person signs in")
 	require.NoError(t, sandboxes.SignOut(ctx, payments, "claude"))
 	assert.Equal(t, []string{"delete payments@ns-1/dev", "stop default@/slow", "sign out payments@ns-1/claude"}, host.done())
 
 	settings, err := sandboxes.Settings(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, hostSettings(), settings)
-	set := owner.HostSettings{MaxCPUs: new(0), KeepUnused: new(14 * 24 * time.Hour), DefaultImage: new("python:3.13")}
+	set := storage.HostSettings{MaxCPUs: new(0), KeepUnused: new(14 * 24 * time.Hour), DefaultImage: new("python:3.13")}
 	settings, err = sandboxes.SetSettings(ctx, set)
 	require.NoError(t, err)
-	assert.Equal(t, owner.SettingSource{Kind: owner.SourceUI}, settings.KeepUnused.Source)
+	assert.Equal(t, storage.SettingSource{Kind: storage.SourceUI}, settings.KeepUnused.Source)
 	assert.Equal(t, 14*24*time.Hour, settings.KeepUnused.Value)
-	assert.Equal(t, []owner.HostSettings{set}, host.sets)
-	_, err = sandboxes.SetSettings(ctx, owner.HostSettings{MaxMemory: new(int64(8 << 30))})
-	require.ErrorIs(t, err, owner.ErrSetByConfiguration)
-	_, err = sandboxes.SetSettings(ctx, owner.HostSettings{DefaultCPUs: new(0)})
-	require.ErrorIs(t, err, owner.ErrInvalidSetting)
+	assert.Equal(t, []storage.HostSettings{set}, host.sets)
+	_, err = sandboxes.SetSettings(ctx, storage.HostSettings{MaxMemory: new(int64(8 << 30))})
+	require.ErrorIs(t, err, storage.ErrSetByConfiguration)
+	_, err = sandboxes.SetSettings(ctx, storage.HostSettings{DefaultCPUs: new(0)})
+	require.ErrorIs(t, err, storage.ErrInvalidSetting)
 	assert.Equal(t, "invalid setting: sandbox.default_cpus must be 1 or more", err.Error())
 
 	var lacks *sandbox.HostError
@@ -171,7 +172,7 @@ func TestWorkerSandboxEndAfterServerLeft(t *testing.T) {
 	require.NoError(t, err)
 
 	callCtx, leave := context.WithCancel(ctx)
-	ending, err := sandboxes.Delete(callCtx, owner.Namespace{Name: "default"}, "slow")
+	ending, err := sandboxes.Delete(callCtx, storage.Namespace{Name: "default"}, "slow")
 	require.NoError(t, err)
 	leave()
 	require.ErrorIs(t, ending.Wait(ctx), context.Canceled)
@@ -219,7 +220,7 @@ func TestWorkerSandboxShell(t *testing.T) {
 		box, err := shells.OpenShell(ctx, payments, "dev", "alpine", &log)
 		require.NoError(t, err)
 		assert.Equal(t, "made the sandbox dev from alpine\n", log.String())
-		assert.Equal(t, owner.Namespace{ID: "ns-1", Name: "payments"}, receive(t, host.opened))
+		assert.Equal(t, storage.Namespace{ID: "ns-1", Name: "payments"}, receive(t, host.opened))
 
 		stdin, input := io.Pipe()
 		output := newLineReader()
@@ -248,7 +249,7 @@ func TestWorkerSandboxShell(t *testing.T) {
 		box, err := shells.OpenSignIn(ctx, payments, "claude", &log)
 		require.NoError(t, err)
 		assert.Equal(t, "opened the sign-in of claude\n", log.String())
-		assert.Equal(t, owner.Namespace{ID: "ns-1", Name: "payments"}, receive(t, host.opened))
+		assert.Equal(t, storage.Namespace{ID: "ns-1", Name: "payments"}, receive(t, host.opened))
 
 		stdin, input := io.Pipe()
 		output := newLineReader()
@@ -318,6 +319,16 @@ type testCoordinator struct {
 	members []serviceregistry.HostInfo
 }
 
+// noOtherNamespaces is the namespace source of a coordinator whose registry
+// holds only the default namespace.
+type noOtherNamespaces struct{}
+
+func (noOtherNamespaces) Stores(context.Context, dispatch.NamespaceScope) (*coordinator.NamespaceStores, error) {
+	return nil, errors.New("no namespace other than the default one is registered")
+}
+
+func (noOtherNamespaces) Namespaces() []dispatch.NamespaceScope { return nil }
+
 func startCoordinator(t *testing.T) *testCoordinator {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -325,7 +336,9 @@ func startCoordinator(t *testing.T) *testCoordinator {
 	addr := listener.Addr().(*net.TCPAddr)
 	owner := dispatch.CoordinatorEndpoint{ID: "coord-1", Host: addr.IP.String(), Port: addr.Port}
 	server := grpc.NewServer()
-	coordinatorv1.RegisterCoordinatorServiceServer(server, coordinator.NewHandler(coordinator.HandlerConfig{Owner: owner}))
+	coordinatorv1.RegisterCoordinatorServiceServer(server, coordinator.NewHandler(coordinator.HandlerConfig{
+		Owner: owner, Namespaces: noOtherNamespaces{},
+	}))
 	grpc_health_v1.RegisterHealthServer(server, health.NewServer())
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
@@ -411,8 +424,8 @@ func (idleHandler) Handle(context.Context, *coordinatorv1.Task) error {
 // with slow, claude has a sign-in and codex none, and its shells and
 // sign-ins run in box.
 type workerHost struct {
-	sandboxes []owner.Info
-	opened    chan owner.Namespace
+	sandboxes []storage.Info
+	opened    chan storage.Namespace
 	box       *echoBox
 	slow      *heldEnding
 
@@ -421,31 +434,31 @@ type workerHost struct {
 	// "sign out namespace@ID/cli".
 	actions []string
 	// sets has what each SetSettings that the host took set.
-	sets []owner.HostSettings
+	sets []storage.HostSettings
 }
 
-func newWorkerHost(sandboxes ...owner.Info) *workerHost {
-	return &workerHost{sandboxes: sandboxes, opened: make(chan owner.Namespace, 1), box: newEchoBox(), slow: newHeldEnding()}
+func newWorkerHost(sandboxes ...storage.Info) *workerHost {
+	return &workerHost{sandboxes: sandboxes, opened: make(chan storage.Namespace, 1), box: newEchoBox(), slow: newHeldEnding()}
 }
 
-func (h *workerHost) List(context.Context) ([]owner.Info, error) {
+func (h *workerHost) List(context.Context) ([]storage.Info, error) {
 	return slices.Clone(h.sandboxes), nil
 }
 
-func (h *workerHost) Stop(_ context.Context, ns owner.Namespace, name string) (owner.Ending, error) {
+func (h *workerHost) Stop(_ context.Context, ns storage.Namespace, name string) (client.Ending, error) {
 	return h.act("stop", ns, name)
 }
 
-func (h *workerHost) Delete(_ context.Context, ns owner.Namespace, name string) (owner.Ending, error) {
+func (h *workerHost) Delete(_ context.Context, ns storage.Namespace, name string) (client.Ending, error) {
 	return h.act("delete", ns, name)
 }
 
-func (h *workerHost) act(action string, ns owner.Namespace, name string) (owner.Ending, error) {
+func (h *workerHost) act(action string, ns storage.Namespace, name string) (client.Ending, error) {
 	switch name {
 	case "busy":
-		return nil, fmt.Errorf("%w: the step build of etl runs in it", owner.ErrInUse)
+		return nil, fmt.Errorf("%w: the step build of etl runs in it", client.ErrInUse)
 	case "gone":
-		return nil, fmt.Errorf("%w: %s", owner.ErrNotFound, name)
+		return nil, fmt.Errorf("%w: %s", storage.ErrNotFound, name)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -493,7 +506,7 @@ func (h *workerHost) Check(context.Context) error {
 	return &sandbox.HostError{Missing: []sandbox.Need{{What: "KVM", Fix: "sudo modprobe kvm"}}}
 }
 
-func (h *workerHost) OpenShell(_ context.Context, ns owner.Namespace, name, image string, log io.Writer) (worker.TerminalSandbox, error) {
+func (h *workerHost) OpenShell(_ context.Context, ns storage.Namespace, name, image string, log io.Writer) (worker.TerminalSandbox, error) {
 	if _, err := fmt.Fprintf(log, "made the sandbox %s from %s\n", name, image); err != nil {
 		return nil, err
 	}
@@ -501,41 +514,41 @@ func (h *workerHost) OpenShell(_ context.Context, ns owner.Namespace, name, imag
 	return h.box, nil
 }
 
-func (h *workerHost) SignIns(context.Context, owner.Namespace) ([]owner.SignIn, error) {
-	return []owner.SignIn{{CLI: "claude", SignedIn: true}, {CLI: "codex"}}, nil
+func (h *workerHost) SignIns(context.Context, storage.Namespace) ([]storage.SignIn, error) {
+	return []storage.SignIn{{CLI: "claude", SignedIn: true}, {CLI: "codex"}}, nil
 }
 
-func (h *workerHost) SignOut(_ context.Context, ns owner.Namespace, cli string) error {
+func (h *workerHost) SignOut(_ context.Context, ns storage.Namespace, cli string) error {
 	switch cli {
 	case "claude":
 		_, err := h.act("sign out", ns, cli)
 		return err
 	case "codex":
-		return fmt.Errorf("%w: %s has no sign-in", owner.ErrNotFound, cli)
+		return fmt.Errorf("%w: %s has no sign-in", storage.ErrNotFound, cli)
 	}
-	return fmt.Errorf("%w: %q", owner.ErrNoSignIn, cli)
+	return fmt.Errorf("%w: %q", storage.ErrNoSignIn, cli)
 }
 
 // Settings returns hostSettings, whose max_memory a variable sets.
-func (h *workerHost) Settings(context.Context) (owner.SettingsReport, error) {
+func (h *workerHost) Settings(context.Context) (storage.SettingsReport, error) {
 	return hostSettings(), nil
 }
 
 // SetSettings refuses a max_memory, which a variable sets, and a default of
 // no CPUs, and else returns the settings with keep_unused as set sets it.
-func (h *workerHost) SetSettings(_ context.Context, set owner.HostSettings) (owner.SettingsReport, error) {
+func (h *workerHost) SetSettings(_ context.Context, set storage.HostSettings) (storage.SettingsReport, error) {
 	switch {
 	case set.MaxMemory != nil:
-		return owner.SettingsReport{}, fmt.Errorf("sandbox.max_memory: %w", owner.ErrSetByConfiguration)
+		return storage.SettingsReport{}, fmt.Errorf("sandbox.max_memory: %w", storage.ErrSetByConfiguration)
 	case set.DefaultCPUs != nil && *set.DefaultCPUs < 1:
-		return owner.SettingsReport{}, fmt.Errorf("%w: sandbox.default_cpus must be 1 or more", owner.ErrInvalidSetting)
+		return storage.SettingsReport{}, fmt.Errorf("%w: sandbox.default_cpus must be 1 or more", storage.ErrInvalidSetting)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.sets = append(h.sets, set)
 	report := hostSettings()
 	if set.KeepUnused != nil {
-		report.KeepUnused = owner.Setting[time.Duration]{Value: *set.KeepUnused, Source: owner.SettingSource{Kind: owner.SourceUI}}
+		report.KeepUnused = storage.Setting[time.Duration]{Value: *set.KeepUnused, Source: storage.SettingSource{Kind: storage.SourceUI}}
 	}
 	return report, nil
 }
@@ -543,24 +556,24 @@ func (h *workerHost) SetSettings(_ context.Context, set owner.HostSettings) (own
 // hostSettings are settings of a host whose configuration sets max_memory
 // by a variable, of which a person set default_cpus, and which deletes no
 // unused sandbox.
-func hostSettings() owner.SettingsReport {
-	builtIn := owner.SettingSource{Kind: owner.SourceDefault}
-	return owner.SettingsReport{
-		MaxMemory: owner.Limit[int64]{
-			Setting: owner.Setting[int64]{Value: 12 << 30, BuiltIn: 8 << 30, Source: owner.SettingSource{Kind: owner.SourceEnv, Name: "DAGU_SANDBOX_MAX_MEMORY"}},
+func hostSettings() storage.SettingsReport {
+	builtIn := storage.SettingSource{Kind: storage.SourceDefault}
+	return storage.SettingsReport{
+		MaxMemory: storage.Limit[int64]{
+			Setting: storage.Setting[int64]{Value: 12 << 30, BuiltIn: 8 << 30, Source: storage.SettingSource{Kind: storage.SourceEnv, Name: "DAGU_SANDBOX_MAX_MEMORY"}},
 			Used:    4 << 30, Total: 16 << 30,
 		},
-		MaxCPUs:       owner.Limit[int]{Setting: owner.Setting[int]{Source: builtIn}, Used: 2, Total: 8},
-		MaxDisk:       owner.Limit[int64]{Setting: owner.Setting[int64]{Value: 60 << 30, BuiltIn: 60 << 30, Source: builtIn}, Used: 12 << 30, Total: 500 << 30},
-		KeepUnused:    owner.Setting[time.Duration]{Source: builtIn},
-		DefaultImage:  owner.Setting[string]{Value: "node:26", BuiltIn: "node:26", Source: builtIn},
-		DefaultCPUs:   owner.Setting[int]{Value: 4, BuiltIn: 2, Source: owner.SettingSource{Kind: owner.SourceUI}},
-		DefaultMemory: owner.Setting[int64]{Value: 4 << 30, BuiltIn: 4 << 30, Source: builtIn},
-		DefaultDisk:   owner.Setting[int64]{Value: 20 << 30, BuiltIn: 20 << 30, Source: builtIn},
+		MaxCPUs:       storage.Limit[int]{Setting: storage.Setting[int]{Source: builtIn}, Used: 2, Total: 8},
+		MaxDisk:       storage.Limit[int64]{Setting: storage.Setting[int64]{Value: 60 << 30, BuiltIn: 60 << 30, Source: builtIn}, Used: 12 << 30, Total: 500 << 30},
+		KeepUnused:    storage.Setting[time.Duration]{Source: builtIn},
+		DefaultImage:  storage.Setting[string]{Value: "node:26", BuiltIn: "node:26", Source: builtIn},
+		DefaultCPUs:   storage.Setting[int]{Value: 4, BuiltIn: 2, Source: storage.SettingSource{Kind: storage.SourceUI}},
+		DefaultMemory: storage.Setting[int64]{Value: 4 << 30, BuiltIn: 4 << 30, Source: builtIn},
+		DefaultDisk:   storage.Setting[int64]{Value: 20 << 30, BuiltIn: 20 << 30, Source: builtIn},
 	}
 }
 
-func (h *workerHost) OpenSignIn(_ context.Context, ns owner.Namespace, cli string, log io.Writer) (worker.TerminalSandbox, error) {
+func (h *workerHost) OpenSignIn(_ context.Context, ns storage.Namespace, cli string, log io.Writer) (worker.TerminalSandbox, error) {
 	if _, err := fmt.Fprintf(log, "opened the sign-in of %s\n", cli); err != nil {
 		return nil, err
 	}

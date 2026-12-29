@@ -16,12 +16,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity/exchange"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
-	"github.com/dagucloud/dagu/v2/internal/connection/vaultauth"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity/exchange"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity/setup"
+	"github.com/dagucloud/dagu/v3/internal/connection/vaultauth"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 const (

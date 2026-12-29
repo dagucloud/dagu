@@ -9,7 +9,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
+	"github.com/dagucloud/dagu/v3/internal/cmn/collections"
 )
 
 // PushBackEntry records one push-back event for a step approval cycle.

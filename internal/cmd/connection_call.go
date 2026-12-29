@@ -21,7 +21,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
+	api "github.com/dagucloud/dagu/v3/api/v1"
 )
 
 const (
@@ -68,7 +68,7 @@ answers the server's form.
 
 Fails when the call or the tool reports an error.`,
 		Args: cobra.ExactArgs(1),
-	}, []commandLineFlag{connectionWorkspaceFlag, connectionCallServerFlag, connectionCallToolFlag, connectionCallArgsFlag, connectionCallYesFlag},
+	}, []commandLineFlag{connectionCallServerFlag, connectionCallToolFlag, connectionCallArgsFlag, connectionCallYesFlag},
 		func(ctx *Context, c *connectionCLI, args []string) error {
 			server, err := ctx.StringParam(connectionCallServerFlag.name)
 			if err != nil {

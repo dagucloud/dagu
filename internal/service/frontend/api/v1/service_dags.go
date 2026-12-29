@@ -5,28 +5,23 @@ package api
 
 import (
 	"context"
-	"fmt"
-	"net/url"
 	"slices"
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
-	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/service/scheduler"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 // ListServiceDAGs returns the DAGs that set a restart policy, with their state.
-func (a *API) ListServiceDAGs(ctx context.Context, request api.ListServiceDAGsRequestObject) (api.ListServiceDAGsResponseObject, error) {
-	filter, err := a.workspaceFilterForParams(ctx, request.Params.Workspace)
-	if err != nil {
-		return nil, err
-	}
+func (a *API) ListServiceDAGs(ctx context.Context, _ api.ListServiceDAGsRequestObject) (api.ListServiceDAGsResponseObject, error) {
+	filter := a.workspaceFilterForContext(ctx)
 	resp, err := a.readServiceDAGs(ctx, filter)
 	if err != nil {
 		return nil, err
@@ -34,18 +29,9 @@ func (a *API) ListServiceDAGs(ctx context.Context, request api.ListServiceDAGsRe
 	return api.ListServiceDAGs200JSONResponse(resp), nil
 }
 
-// GetServiceDAGsData returns the service DAG list for the SSE topic. The query
-// string takes the workspace parameter of ListServiceDAGs.
-func (a *API) GetServiceDAGsData(ctx context.Context, queryString string) (any, error) {
-	params, err := url.ParseQuery(queryString)
-	if err != nil {
-		return nil, fmt.Errorf("invalid query parameters: %w", err)
-	}
-	filter, err := a.workspaceFilterForParams(ctx, workspaceParamFromValues(params))
-	if err != nil {
-		return nil, err
-	}
-	return a.readServiceDAGs(ctx, filter)
+// GetServiceDAGsData returns the service DAG list for the SSE topic.
+func (a *API) GetServiceDAGsData(ctx context.Context, _ string) (any, error) {
+	return a.readServiceDAGs(ctx, a.workspaceFilterForContext(ctx))
 }
 
 // serviceDAGsDirectoryReadInterval bounds how long the service DAG list goes

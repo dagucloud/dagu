@@ -1,0 +1,9 @@
+working_dir: .
+steps:
+  - id: build
+    run: printf '{"image":"file-v1"}' > "$DAGU_OUTPUT_FILE"
+
+  - id: deploy
+    depends: build
+    run: |
+      printf '%s\n' '${steps.build.outputs.image}' > output-file.txt

@@ -14,13 +14,13 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/extauthz"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -83,16 +83,12 @@ func requestBody(operation *openapi3.Operation) string {
 // permissions are granted. The test proves nothing about the role that they
 // need, so that is to be checked by hand.
 var answeredFirst = []string{
-	// The server has no namespaces.
-	"CreateNamespace", "DeleteNamespace", "DeleteUnattachedStateDirs", "RestoreUnattachedNamespace",
-	"UpdateNamespace",
 	// What they name does not exist.
 	"ApproveSubDAGRunStep", "CancelBackfill", "DeleteSecret", "DeleteView", "DisableSecret", "DismissBackfill",
 	"DownloadSkills", "EnableSecret", "EndSubDAGRunStepChat", "GetIdentitySetup", "PushBackSubDAGRunStep",
 	"RejectSubDAGRunStep", "RespondSubDAGRunStepAgentInteraction", "RestartSubDAGRunStepAgentSession",
 	"ResumeBackfill", "SendSubDAGRunStepMessage", "TestIdentity", "UpdateSecret", "UpdateSubDAGRunStepStatus",
-	"UpdateView",
-	"UpdateWorkspaceBaseConfig", "WriteSecretVersion",
+	"UpdateView", "WriteSecretVersion",
 	// They need a body that requestBody does not make.
 	"CreateConnection", "DownloadDAGRunStepLogsForm", "DownloadSubDAGRunStepLogsForm", "ImportInventories",
 	"PreviewCalendar", "PutSkillFile",
@@ -114,7 +110,7 @@ func TestAccessTablesMatchHandlers(t *testing.T) {
 	spec, err := api.GetSpec()
 	require.NoError(t, err)
 	operations := apiOperations(spec)
-	pathParams := strings.NewReplacer("{fileName}", "demo", "{name}", "demo", "{dagRunId}", "run-1", "{", "", "}", "")
+	pathParams := strings.NewReplacer("{fileName}", "demo", "{name}", "demo", "{dagRunId}", "run-1", "{namespace}", "default", "{", "", "}", "")
 
 	for _, granted := range [][]config.Permission{
 		{config.PermissionWriteDAGs, config.PermissionRunDAGs},

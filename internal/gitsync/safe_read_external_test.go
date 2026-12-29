@@ -4,14 +4,18 @@
 package gitsync_test
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v3/internal/gitsync"
 )
 
 func TestSafeReadFileWithinBaseForTestReadsRegularFile(t *testing.T) {
@@ -106,6 +110,44 @@ func TestSafeWriteFileWithinBaseForTestRejectsPathEscapesMissingBaseDir(t *testi
 	assert.Contains(t, err.Error(), "path escapes allowed base directory")
 	_, statErr := os.Stat(outsidePath)
 	assert.ErrorIs(t, statErr, os.ErrNotExist)
+}
+
+// A write that fails part way leaves the old file whole and no temporary
+// file beside it.
+func TestSafeWriteStreamKeepsFileOnError(t *testing.T) {
+	t.Parallel()
+
+	baseDir := t.TempDir()
+	filePath := filepath.Join(baseDir, "run.sh")
+	require.NoError(t, os.WriteFile(filePath, []byte("echo old\n"), 0600))
+	failing := io.MultiReader(strings.NewReader("echo new\n"), iotest.ErrReader(errors.New("read failed")))
+
+	err := gitsync.SafeWriteStreamWithinBaseForTest(baseDir, filePath, failing)
+
+	require.ErrorContains(t, err, "read failed")
+	content, readErr := os.ReadFile(filePath)
+	require.NoError(t, readErr)
+	assert.Equal(t, "echo old\n", string(content))
+	entries, readErr := os.ReadDir(baseDir)
+	require.NoError(t, readErr)
+	assert.Len(t, entries, 1, "a temporary file is left beside the file")
+}
+
+// A file whose name is close to the 255-byte limit of a file name is
+// replaced as any other.
+func TestSafeWriteLongFileName(t *testing.T) {
+	t.Parallel()
+
+	baseDir := t.TempDir()
+	filePath := filepath.Join(baseDir, strings.Repeat("a", 250)+".csv")
+	require.NoError(t, os.WriteFile(filePath, []byte("old\n"), 0600))
+
+	err := gitsync.SafeWriteFileWithinBaseForTest(baseDir, filePath, []byte("new\n"))
+
+	require.NoError(t, err)
+	content, readErr := os.ReadFile(filePath)
+	require.NoError(t, readErr)
+	assert.Equal(t, "new\n", string(content))
 }
 
 func TestSafeWriteFileWithinBaseForTestRejectsSymlink(t *testing.T) {

@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
@@ -2089,7 +2089,7 @@ func TestClientRun_SendsStdinToNewContainer(t *testing.T) {
 
 	var stdout strings.Builder
 	exitCode, err := runWithin(t, func() (int, error) {
-		return cli.Run(context.Background(), []string{"cat"}, []byte(stdinTestInput), &stdout, io.Discard)
+		return cli.Run(context.Background(), []string{"cat"}, []byte(stdinTestInput), &stdout, io.Discard, nil)
 	})
 
 	require.NoError(t, err)

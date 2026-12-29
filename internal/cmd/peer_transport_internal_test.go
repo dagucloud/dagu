@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -25,9 +25,8 @@ type logRecord struct {
 }
 
 const (
-	ignoredClientCA = "Peer TLS setting ignored: peer.client_ca_file (/etc/dagu/ca.crt) has no effect while peer.insecure is not false; set peer.insecure: false to use it"
-	ignoredCert     = "Peer TLS setting ignored: peer.cert_file (/etc/dagu/client.crt) has no effect while peer.insecure is not false; set peer.insecure: false to use it"
-	ignoredSkip     = "Peer TLS setting ignored: peer.skip_tls_verify (true) has no effect while peer.insecure is not false; set peer.insecure: false to use it"
+	ignoredCert = "Peer TLS setting ignored: peer.cert_file (/etc/dagu/client.crt) has no effect while peer.insecure is true; remove peer.insecure: true to use it"
+	ignoredSkip = "Peer TLS setting ignored: peer.skip_tls_verify (true) has no effect while peer.insecure is not false; set peer.insecure: false to use it"
 )
 
 func TestLogPeerTransport(t *testing.T) {
@@ -44,11 +43,17 @@ func TestLogPeerTransport(t *testing.T) {
 			want:    []logRecord{{"INFO", "Peer transport: h2c (from no TLS source)"}},
 		},
 		{
-			name:    "UnsetIgnoresFile",
+			name:    "UnsetUsesFiles",
 			command: "worker",
-			cfg:     peerConfig(config.SourceKindDefault, config.Peer{Insecure: true, ClientCaFile: "/etc/dagu/ca.crt"}),
+			cfg:     peerConfig(config.SourceKindDefault, config.Peer{Insecure: true, ClientCaFile: "/etc/dagu/ca.crt", SkipTLSVerify: true}),
+			want:    []logRecord{{"INFO", "Peer transport: TLS (from peer TLS files)"}},
+		},
+		{
+			name:    "UnsetIgnoresSkipTLSVerifyAlone",
+			command: "worker",
+			cfg:     peerConfig(config.SourceKindDefault, config.Peer{Insecure: true, SkipTLSVerify: true}),
 			want: []logRecord{
-				{"WARN", ignoredClientCA},
+				{"WARN", ignoredSkip},
 				{"INFO", "Peer transport: h2c (from no TLS source)"},
 			},
 		},
@@ -109,9 +114,9 @@ func TestLogPeerTransport(t *testing.T) {
 		{
 			name:    "CLICommand",
 			command: "status",
-			cfg:     peerConfig(config.SourceKindDefault, config.Peer{Insecure: true, ClientCaFile: "/etc/dagu/ca.crt"}),
+			cfg:     peerConfig(config.SourceKindDefault, config.Peer{Insecure: true, SkipTLSVerify: true}),
 			want: []logRecord{
-				{"DEBUG", ignoredClientCA},
+				{"DEBUG", ignoredSkip},
 				{"DEBUG", "Peer transport: h2c (from no TLS source)"},
 			},
 		},

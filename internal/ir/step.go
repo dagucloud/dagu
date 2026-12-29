@@ -113,6 +113,9 @@ type Step struct {
 	RepeatPolicyIgnored bool `json:"-"`
 	// RepeatPolicyOff indicates the step was written with repeat: false.
 	RepeatPolicyOff bool `json:"-"`
+	// NegativePolicyValues describes the negative numbers that the retry and
+	// repeat policies were written with. Each counts as 0.
+	NegativePolicyValues []string `json:"-"`
 	// MailOnError is the flag to send mail on error.
 	MailOnError bool `json:"mailOnError,omitempty"`
 	// Preconditions contains the conditions to be met before running the step.
@@ -253,6 +256,9 @@ type StepOutputDeclaration struct {
 	// Display is a presentation hint for a string value output. It does not
 	// change the published value.
 	Display string `json:"display,omitempty"`
+	// Schema is an inline JSON Schema the value must match. A json output is
+	// checked as its decoded value, a string output as the string.
+	Schema map[string]any `json:"schema,omitempty"`
 	// Source names the channel that publishes the value. An empty source means
 	// the step writes the value to DAGU_OUTPUT_FILE.
 	Source string `json:"source,omitempty"`
@@ -287,6 +293,15 @@ func (s Step) ValueOutputs() []StepOutputDeclaration {
 		}
 	}
 	return outputs
+}
+
+// DeclaresOutputs reports whether the step lists its outputs under the key
+// outputs. A step that does not publishes every name that it writes to
+// DAGU_OUTPUT_FILE.
+func (s Step) DeclaresOutputs() bool {
+	return slices.ContainsFunc(s.Outputs, func(output StepOutputDeclaration) bool {
+		return output.Source == ""
+	})
 }
 
 // InferredDependency records a producer step and, when known, the field

@@ -9,8 +9,8 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // RFC 040 makes an agent.run or harness.run step a chat step with the key

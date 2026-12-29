@@ -5,6 +5,8 @@ package frontend
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -12,10 +14,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 )
 
 // createdLifecycle creates every namespace it is asked to.
@@ -52,4 +55,38 @@ func TestFollowingLifecycleWait(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "ops", created.Name)
 	assert.Less(t, time.Since(start), 5*time.Second)
+}
+
+// A save of a namespace's base config waits for the lock that git sync holds
+// while it checks and replaces the file, so neither overwrites the other.
+func TestNamespaceBaseConfigSaveTakesFileLock(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	root := t.TempDir()
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = filepath.Join(root, "data")
+	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
+	cfg.Paths.NamespacesDir = filepath.Join(root, "namespaces")
+	registry := namespaceregistry.New(cfg.Paths.DataDir)
+	_, err := registry.EnsureDefault(ctx)
+	require.NoError(t, err)
+	ops, err := registry.Create(ctx, namespace.CreateInput{Name: "ops"})
+	require.NoError(t, err)
+	stores, err := persisfile.NewNamespaceStores(ctx, cfg, persisfile.NewServerStores(cfg), ops, persisfile.NamespaceStoreOptions{})
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(stores.Paths.DAGsDir, 0o750))
+	baseConfig := namespaceBaseConfigStore(ops, stores, namespaceMissing(nil), config.GitSyncConfig{})
+	require.NoError(t, baseConfig.UpdateSpec(ctx, []byte("env: [A: 1]\n")))
+
+	err = stores.DAGRepository.WithFileLocks(ctx, []string{stores.BaseConfig()}, func() error {
+		waiting, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		return baseConfig.UpdateSpec(waiting, []byte("env: [A: 2]\n"))
+	})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	spec, err := baseConfig.GetSpec(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "env: [A: 1]\n", spec)
+	require.NoError(t, baseConfig.UpdateSpec(ctx, []byte("env: [A: 3]\n")))
 }

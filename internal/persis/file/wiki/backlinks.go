@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	wikimodel "github.com/dagucloud/dagu/v2/internal/wiki"
+	wikimodel "github.com/dagucloud/dagu/v3/internal/wiki"
 )
 
 // Backlinks returns metadata for pages whose wiki links resolve to target.

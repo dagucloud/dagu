@@ -14,8 +14,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/llm/claudemodel"
+	"github.com/dagucloud/dagu/v3/internal/llm"
+	"github.com/dagucloud/dagu/v3/internal/llm/claudemodel"
 )
 
 const (
@@ -475,15 +475,16 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	var usage *apiUsage
 	var stopReason string
 	var stopDetail *stopDetails
-	done := func() llm.StreamEvent {
-		event := llm.StreamEvent{
-			Done:         true,
-			FinishReason: stopReason,
-		}
+	done := func(err error) llm.StreamEvent {
+		event := llm.StreamEvent{Done: true, Error: err}
 		if usage != nil {
 			total := usage.llm()
 			event.Usage = &total
 		}
+		if err != nil {
+			return event
+		}
+		event.FinishReason = stopReason
 		if stopReason == stopReasonRefusal {
 			event.Error = llm.WrapError(providerName, fmt.Errorf("the model declined the request: %s", stopDetail.describe()))
 		}
@@ -493,7 +494,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	for scanner.Scan() {
 		select {
 		case <-ctx.Done():
-			events <- llm.StreamEvent{Error: ctx.Err(), Done: true}
+			events <- done(ctx.Err())
 			return
 		default:
 		}
@@ -539,7 +540,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			}
 
 		case "message_stop":
-			events <- done()
+			events <- done(nil)
 			return
 
 		case "error":
@@ -549,26 +550,23 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 				errMsg = event.Error.Message
 				status = streamErrorStatus(event.Error.Type)
 			}
-			events <- llm.StreamEvent{
-				Error: llm.NewAPIError(providerName, status, errMsg),
-				Done:  true,
-			}
+			events <- done(llm.NewAPIError(providerName, status, errMsg))
 			return
 		}
 	}
 
 	if err := scanner.Err(); err != nil {
-		events <- llm.StreamEvent{Error: llm.WrapError(providerName, err), Done: true}
+		events <- done(llm.WrapError(providerName, err))
 		return
 	}
 
 	// A stop reason means the message is complete even without
 	// message_stop; without one, the stream closed early.
-	event := done()
 	if stopReason == "" {
-		event.Error = llm.WrapError(providerName, llm.ErrStreamClosed)
+		events <- done(llm.WrapError(providerName, llm.ErrStreamClosed))
+		return
 	}
-	events <- event
+	events <- done(nil)
 }
 
 // streamErrorStatus returns the HTTP status the API uses for an error type,

@@ -255,8 +255,8 @@ An operator can add names with `env_passthrough` in the configuration file, and 
 
 Two groups never reach a step, whatever the configuration says:
 
-- **Credentials of Dagu**, such as `DAGU_AUTH_BASIC_PASSWORD`, `DAGU_SECRETS_VAULT_TOKEN` and `DAGU_ENCRYPTION_KEY`. No
-  field can read them either.
+- **Credentials of Dagu**, such as `DAGU_AUTH_BASIC_PASSWORD`, `DAGU_SECRETS_VAULT_TOKEN` and `DAGU_ENCRYPTION_KEY`, and
+  the API key of an MCP client in `DAGU_MCP_API_KEY`. No field can read them either.
 - **Variables that Dagu sets for a run or a step**, such as `DAG_RUN_ID`. When the Dagu process has one, it belongs to
   another run. The step gets the value of its own run.
 
@@ -288,6 +288,8 @@ In these fields, a plain variable can read every host variable except the creden
 - `eval` of a precondition
 - `working_dir` of a step
 - the numbers of `retry_policy` and `repeat_policy`
+- a `condition` that is a command, for a shell in which Dagu [replaces the variables](#plain-variables-in-run), such as
+  `fish`
 - the command and the arguments of a program that Dagu starts on the host without a shell, as `action: exec` does
 
 ## Variables of a child run
@@ -301,8 +303,7 @@ runs:
 | On a worker | Only what `pass_env` passes |
 
 A child run never takes over runtime profile values or the variables that Dagu sets, such as `DAG_NAME`. It gets `env`
-of the calling step and output variables only through `pass_env`. A child run in the body of a `foreach` step can be
-[an exception](018-parallel-and-foreach.md#steps-in-the-body).
+of the calling step and output variables only through `pass_env`.
 
 The steps of the child run can use the variables from the parent. The root `env` of the child DAG cannot refer to them.
 
@@ -372,6 +373,9 @@ wait like this, pass the value as a parameter.
 
 [Spec 003](003-value-resolution.md) lists the fields that can hold references. `$env.NAME` without braces is not a
 reference, and neither is `$env:NAME` of PowerShell.
+
+A [`condition` that is a command](023-preconditions.md#command-check-conditions) follows the rules for `run`, here and
+in the sections below. A `condition` with `expected` is one of the other fields.
 
 The difference shows in `run` when the script changes the variable:
 
@@ -461,10 +465,14 @@ steps:
       curl -d '{"title":"${TITLE}"}' https://example.com/hook
 ```
 
-- **Apostrophes in the value.** For `"${NAME}"` in `run`, Dagu writes an apostrophe in the value so that it does not
-  end the single quotes. For `${env.NAME}`, it inserts the value as it is, and an apostrophe breaks the command.
-- **Secrets.** In `run`, Dagu does not replace `"${NAME}"` with a secret. End the single quotes around it, so that the
-  shell reads it: `'{"token":"'"${TOKEN}"'"}'`.
+- **The value is data.** For `"${NAME}"` in `run`, Dagu writes the value so that the JSON stays valid and the shell
+  runs no part of the value. An apostrophe does not end the single quotes. For `${env.NAME}`, Dagu inserts the value as
+  it is, and an apostrophe breaks the command.
+- **Another shell** that gets the text can run a part of the value. In `bash -c 'echo "${NAME}"'`, write `"$NAME"`
+  without braces, so that this shell reads the variable itself.
+- **Secrets.** Where [the shell reads plain variables](#plain-variables-in-run), Dagu does not replace `"${NAME}"` with
+  a secret. End the single quotes around it, so that the shell reads it: `'{"token":"'"${TOKEN}"'"}'`. In a container,
+  through SSH and in another interpreter, Dagu does replace it, and the value becomes a part of the text.
 - **Quotes of YAML** do not count. In `content: '$CITY'`, YAML removes the quotes, and Dagu replaces the variable.
 - **Apostrophes in a sentence** count as quotes. In `don't tell $CITY it's late`, the variable stays as text. Write
   `${env.CITY}` there.

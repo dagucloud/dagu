@@ -10,13 +10,13 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -87,8 +87,8 @@ func TestInterruptedResumeAdmission(t *testing.T) {
 			completed.ExpectExitCode(0)
 			completed.ExpectStdout("Completed human task review; DAG-run queued for resume.\n")
 			home := strings.TrimPrefix(env[0], "DAGU_HOME=")
-			repository := testutil.NewFileDAGRunRepository(filepath.Join(home, "data", "dag-runs"), persis.DAGRunRepositoryOptions{})
-			queueStore := store.NewQueueStore(file.NewCollection(filepath.Join(home, "data", "queue")))
+			repository := testutil.NewFileDAGRunRepository(filepath.Join(home, "data", "namespaces", "default", "runs"), persis.DAGRunRepositoryOptions{})
+			queueStore := store.NewQueueStore(file.NewCollection(filepath.Join(home, "data", "namespaces", "default", "state", "queue")))
 			ref := ir.NewDAGRunRef(fixtureDAGName(fixture), runID)
 			attempt, err := repository.FindAttempt(t.Context(), ref)
 			require.NoError(t, err)

@@ -4,9 +4,9 @@
 package file
 
 import (
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	fileserviceregistry "github.com/dagucloud/dagu/v2/internal/persis/file/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	fileserviceregistry "github.com/dagucloud/dagu/v3/internal/persis/file/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 )
 
 // NewServiceRegistry wires the file-backed service registry from application config.

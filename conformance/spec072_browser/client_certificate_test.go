@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"software.sslmate.com/src/go-pkcs12"
@@ -63,10 +63,11 @@ func startSite(t *testing.T, serverCA, clientCA *harness.TestCA, host string, au
 }
 
 // upstreamProxy is a CONNECT proxy that sends each site's host to the local
-// server for it, and records the targets it was asked for.
+// server for it, and records the targets it accepted and challenged.
 type upstreamProxy struct {
-	mu      sync.Mutex
-	targets []string
+	mu         sync.Mutex
+	targets    []string
+	challenges []string
 }
 
 // startUpstreamProxy starts an upstream proxy for sites, which maps host
@@ -81,7 +82,18 @@ func startUpstreamProxy(t *testing.T, sites map[string]string, signIn bool) (*up
 			http.Error(w, "CONNECT only", http.StatusMethodNotAllowed)
 			return
 		}
+		// A challenge stops the guard for every site. A background request
+		// from Chrome must not stop it before the step opens its own site.
+		host, _, _ := net.SplitHostPort(r.Host)
+		siteAddr, ok := sites[host]
+		if !ok {
+			http.Error(w, "unknown host", http.StatusBadGateway)
+			return
+		}
 		if signIn && !strings.Contains(r.Header.Get("User-Agent"), "Mozilla") {
+			proxy.mu.Lock()
+			proxy.challenges = append(proxy.challenges, r.Host)
+			proxy.mu.Unlock()
 			w.Header().Set("Proxy-Authenticate", "Negotiate")
 			http.Error(w, "sign in", http.StatusProxyAuthRequired)
 			return
@@ -89,12 +101,6 @@ func startUpstreamProxy(t *testing.T, sites map[string]string, signIn bool) (*up
 		proxy.mu.Lock()
 		proxy.targets = append(proxy.targets, r.Host)
 		proxy.mu.Unlock()
-		host, _, _ := net.SplitHostPort(r.Host)
-		siteAddr, ok := sites[host]
-		if !ok {
-			http.Error(w, "unknown host", http.StatusBadGateway)
-			return
-		}
 		upstream, err := net.Dial("tcp", siteAddr)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
@@ -118,6 +124,12 @@ func (p *upstreamProxy) connects() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]string(nil), p.targets...)
+}
+
+func (p *upstreamProxy) challenged() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.challenges...)
 }
 
 // Hosts the upstream proxies map to local sites.
@@ -189,6 +201,7 @@ func TestBrowserClientCertificate(t *testing.T) {
 	assert.Contains(t, out, requiredHost+" asks for a TLS client certificate, and none is configured for it")
 	// The goto to requiredHost would wait out its default two minutes.
 	assert.Less(t, time.Since(began), 2*time.Minute, "the required site fails without waiting out the goto")
+	assert.Contains(t, signIn.challenged(), otherHost+":443", "the device's proxy asked the guard to sign in for this site")
 	assert.Contains(t, signIn.connects(), otherHost+":443", "the browser reached the site through the device's proxy")
 	assert.Zero(t, b.model.total())
 }
@@ -207,5 +220,6 @@ func TestBrowserClientCertificateWrongPassphrase(t *testing.T) {
 	result.ExpectStderrNotContains("not-the-passphrase")
 	result.ExpectStdoutNotContains("not-the-passphrase")
 	require.Empty(t, upstream.connects())
+	require.Empty(t, signIn.challenged())
 	require.Empty(t, signIn.connects())
 }

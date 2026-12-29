@@ -23,15 +23,15 @@ import (
 	"time"
 
 	stagehand "github.com/browserbase/stagehand/packages/sdk-go/v4"
-	"github.com/dagucloud/dagu/v2/internal/browserhost"
-	"github.com/dagucloud/dagu/v2/internal/browserhost/certproxy"
-	"github.com/dagucloud/dagu/v2/internal/browserhost/writegate"
-	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/hostpattern"
-	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
-	"github.com/dagucloud/dagu/v2/internal/sysproxy"
+	"github.com/dagucloud/dagu/v3/internal/browserhost"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/certproxy"
+	"github.com/dagucloud/dagu/v3/internal/browserhost/writegate"
+	cmnconfig "github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/hostpattern"
+	"github.com/dagucloud/dagu/v3/internal/cmn/netutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v3/internal/sysproxy"
 )
 
 // extractBatchSource runs an extract with a schema chosen at run time. The
@@ -92,9 +92,10 @@ const (
 	// phone.
 	headlessScreenWidth  = 1920
 	headlessScreenHeight = 1080
-	// stillChecks is how often stillSince asks the page while the time the
-	// answer took hides whether a change came before the action returned.
-	stillChecks = 5
+	// stillTimeout bounds how long stillSince asks the page again while the
+	// time an answer took hides whether a change came before the action
+	// returned.
+	stillTimeout = 2 * time.Second
 )
 
 // watchExpression counts the page's requests in flight, including reads of
@@ -1043,7 +1044,7 @@ func (e *stagehandEngine) watch(ctx context.Context) {
 // page after it returned: it sent no request, loaded no document, and left
 // the document as it was at returned.
 func (e *stagehandEngine) stillSince(ctx context.Context, returned time.Time) bool {
-	for range stillChecks {
+	for deadline := time.Now().Add(stillTimeout); ; {
 		earliest, latest, idle := e.idle(ctx)
 		if !idle || earliest.After(returned) {
 			return false
@@ -1051,8 +1052,10 @@ func (e *stagehandEngine) stillSince(ctx context.Context, returned time.Time) bo
 		if !latest.After(returned) {
 			return true
 		}
+		if !pause(ctx, settlePoll, deadline) {
+			return false
+		}
 	}
-	return false
 }
 
 // idle reports whether the action watched last sent no request and began no

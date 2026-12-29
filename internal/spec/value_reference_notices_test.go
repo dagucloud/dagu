@@ -7,8 +7,8 @@ import (
 	"context"
 	"testing"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -210,20 +210,6 @@ steps:
 			wantReason: cmnvalue.ValueReferenceReasonUnknownOutputName,
 		},
 		{
-			name: "NoTopLevelOutputsContract",
-			yaml: `
-steps:
-  - id: build
-    run: echo legacy
-  - id: deploy
-    depends: build
-    run: echo ${steps.build.outputs.image}
-`,
-			wantField:  "steps[1].run",
-			wantToken:  "${steps.build.outputs.image}",
-			wantReason: cmnvalue.ValueReferenceReasonUnknownOutputName,
-		},
-		{
 			name: "NamespaceUnavailableRootEnv",
 			yaml: `
 env:
@@ -287,7 +273,7 @@ steps:
     run: |
       echo ${steps.build.outputs.image}
       echo \${steps.build.outputs.image}
-      echo ${steps.build.outputs.meta.tag}
+      echo ${steps.build.outputs.image.tag}
       echo ${steps.build-step.outputs.image}
       echo ${build.output.image}
       echo ${step.xxx.foo}
@@ -598,7 +584,9 @@ steps:
 }
 
 // A producer whose published names only a run reveals cannot be checked before
-// the run, so a reference to one must not be reported as an unknown name.
+// the run, so a reference to one must not be reported as an unknown name. The
+// commands that capture their outputs also declare one, so that only the
+// capture leaves their names open.
 func TestNoUnknownOutputNoticeForRuntimeOnlyProducers(t *testing.T) {
 	t.Parallel()
 
@@ -607,11 +595,24 @@ func TestNoUnknownOutputNoticeForRuntimeOnlyProducers(t *testing.T) {
 		yaml string
 	}{
 		{
+			name: "command without outputs",
+			yaml: `
+steps:
+  - id: build
+    run: echo ok
+  - id: deploy
+    depends: build
+    run: echo ${steps.build.outputs.image}
+`,
+		},
+		{
 			name: "stdout outputs decode whole object",
 			yaml: `
 steps:
   - id: build
     run: echo ok
+    outputs:
+      - name: digest
     stdout:
       outputs:
         decode: json
@@ -626,6 +627,8 @@ steps:
 steps:
   - id: build
     run: echo ok
+    outputs:
+      - name: digest
     output_schema:
       $ref: '#/$defs/result'
       $defs:
@@ -644,6 +647,8 @@ steps:
 steps:
   - id: build
     run: echo ok
+    outputs:
+      - name: digest
     output_schema:
       type: object
       properties:
@@ -721,6 +726,7 @@ steps:
 	assert.Equal(t, []string{"${steps.classify.outputs.amount}"}, unknown)
 }
 
+// The step also declares an output, so its output file adds no other name.
 func TestUnknownOutputNoticeForClosedOutputSchema(t *testing.T) {
 	t.Parallel()
 
@@ -729,6 +735,8 @@ name: notices
 steps:
   - id: build
     run: echo ok
+    outputs:
+      - name: digest
     output_schema:
       type: object
       additionalProperties: false

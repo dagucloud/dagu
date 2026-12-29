@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/service/worker"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/worker"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 	"github.com/spf13/cobra"
 )
 
@@ -36,9 +36,9 @@ func runWorkerCheck(ctx *Context) error {
 		return err
 	}
 	out := ctx.Command.OutOrStdout()
-	line, ignored := peerTransport(ctx.Config, start.Config.StartTransport)
+	line, ignored := peerTransport(ctx.Config, start.Config)
 	for _, setting := range ignored {
-		_, _ = fmt.Fprintln(out, ignoredSettingWarning(setting))
+		_, _ = fmt.Fprintln(out, ignoredSettingWarning(setting, ctx.Config.Core.Peer.InsecureUnset))
 	}
 	_, _ = fmt.Fprintln(out, line)
 
@@ -141,6 +141,9 @@ func printWorkerCheck(w io.Writer, result coordinator.CheckResult, invite bool, 
 		_, _ = fmt.Fprintf(w, "    Address dialed: %s\n", result.Address)
 		printServerCertificate(w, result.TLS.Certificate)
 		if result.TLS.Fallback == "" {
+			if result.TLS.Hint != "" {
+				_, _ = fmt.Fprintf(w, "  %s\n", result.TLS.Hint)
+			}
 			return
 		}
 		_, _ = fmt.Fprintf(w, "    The worker falls back to h2c (from %s) for 10 minutes\n", result.TLS.Fallback)

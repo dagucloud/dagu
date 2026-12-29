@@ -10,8 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // connectionAddIdentityCommand returns the command that adds an identity
@@ -27,7 +27,7 @@ A DAG or a step names the connection to get credentials for the target. The
 provider must trust the server first: 'dagu identity setup' prints what makes it
 do so, and 'dagu identity test' tests it.`,
 		Args: cobra.MaximumNArgs(1),
-	}, append(identityTargetFlags(provider), connectionWorkspaceFlag), func(ctx *Context, c *connectionCLI, args []string) error {
+	}, identityTargetFlags(provider), func(ctx *Context, c *connectionCLI, args []string) error {
 		target, err := identityTargetOf(ctx, provider)
 		if err != nil {
 			return err

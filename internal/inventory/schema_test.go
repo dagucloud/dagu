@@ -12,8 +12,8 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/stretchr/testify/require"
 
-	cmnschema "github.com/dagucloud/dagu/v2/internal/cmn/schema"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
+	cmnschema "github.com/dagucloud/dagu/v3/internal/cmn/schema"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
 )
 
 // The inventory schema, which the Nodes page's JSON editor validates with,

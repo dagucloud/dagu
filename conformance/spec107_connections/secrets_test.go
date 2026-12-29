@@ -26,11 +26,11 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/test/mailtest"
-	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/test/mailtest"
+	"github.com/dagucloud/dagu/v3/internal/test/oauth2test"
 )
 
 // The sweep seeds these markers as the client secret and as the start of
@@ -441,12 +441,12 @@ func (s *sweep) expectSome(t *testing.T, parts ...string) {
 	}
 }
 
-// expireToken marks the access token of the global connection name as
-// expired, so its next use refreshes it.
+// expireToken marks the access token of the default namespace's connection
+// name as expired, so its next use refreshes it.
 func expireToken(t *testing.T, store connection.Store, name string) {
 	t.Helper()
 	ctx := context.Background()
-	conn, err := store.Get(ctx, connection.Key{Workspace: secret.GlobalWorkspace, Name: name})
+	conn, err := store.Get(ctx, connection.Key{Namespace: namespace.DefaultName, Name: name})
 	require.NoError(t, err)
 	_, err = store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
 		at := st.AccessTokens[""]

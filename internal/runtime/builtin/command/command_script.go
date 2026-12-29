@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
 )
 
 // setupScript creates a temporary executable script file containing the provided script.
@@ -97,8 +97,9 @@ func writeScript(script, command string, shell []string, userSpecifiedShell bool
 		return "", fmt.Errorf("failed to sync script file: %w", err)
 	}
 
-	// Add execute permissions to the script file
-	if err = os.Chmod(file.Name(), 0750); err != nil { // nolint: gosec
+	// Add execute permissions to the script file, for its owner alone: the
+	// script can hold the values of secrets.
+	if err = os.Chmod(file.Name(), 0o700); err != nil { // nolint: gosec
 		cleanup()
 		return "", fmt.Errorf("failed to set execute permissions on script file: %w", err)
 	}

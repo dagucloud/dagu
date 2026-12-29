@@ -16,13 +16,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	filemonitor "github.com/dagucloud/dagu/v3/internal/persis/file/monitor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -166,7 +166,7 @@ func TestReportFollowsLevel(t *testing.T) {
 	console := newFakeConsole(t)
 	m := chosenLevel(t)
 	r := newReporter(console.credentials, nil, m)
-	r.events = newEventFeed(dir.events(), nil)
+	r.events = dir.feed()
 	clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
 
 	// Off: the event store is not checked, and the due report is not sent.
@@ -260,7 +260,7 @@ func TestReportStartBelowRuns(t *testing.T) {
 				require.NoError(t, m.SetLevel(t.Context(), tc.chosen))
 			}
 			r := newReporter(console.credentials, nil, m)
-			r.events = newEventFeed(dir.events(), nil)
+			r.events = dir.feed()
 			clock = startReporterAt(t.Context(), t, r, noJitter, testClockStart)
 			if tc.configured == config.ReportOff {
 				assertStops(t, r)
@@ -312,7 +312,7 @@ func TestReportBelowRunsWithoutLease(t *testing.T) {
 
 			m := NewMonitoring(tc.configured, newSettingsStore(t))
 			r := newReporter(console.credentials, nil, m)
-			r.events = newEventFeed(dir.events(), nil)
+			r.events = dir.feed()
 			clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
 			if tc.configured != "" {
 				assertStops(t, r)
@@ -496,7 +496,7 @@ func TestReportOffStopsReportInFlight(t *testing.T) {
 	clock.next()
 	select {
 	case body := <-later:
-		assert.JSONEq(t, `{"protocol":2,"license_id":"","server_id":"srv-1","level":"off"}`, body)
+		assert.JSONEq(t, `{"protocol":4,"license_id":"","server_id":"srv-1","level":"off"}`, body)
 	case <-time.After(testTimeout):
 		t.Fatal("the console was not told that reporting stopped")
 	}
@@ -535,7 +535,7 @@ func TestReportUnreadableLevel(t *testing.T) {
 
 // offReport is the report that tells the fake console that the server no
 // longer reports.
-const offReport = `{"protocol":2,"license_id":"lic-1","server_id":"srv-1","level":"off"}`
+const offReport = `{"protocol":4,"license_id":"lic-1","server_id":"srv-1","level":"off"}`
 
 // chosenLevel is monitoring whose level an administrator chooses, starting
 // with none.

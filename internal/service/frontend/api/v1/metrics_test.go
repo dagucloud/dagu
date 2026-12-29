@@ -9,9 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/require"
 )
 
@@ -57,6 +58,21 @@ func TestMetrics_PrivateMode_WithBasicAuth(t *testing.T) {
 		ExpectStatus(http.StatusOK).Send(t)
 	require.Contains(t, resp.Response.Header().Get("Content-Type"), "text/plain")
 	require.NotEmpty(t, resp.Body)
+}
+
+// A scrape that is not public names the DAGs of every namespace, so it needs
+// a role that holds in every namespace. The lowest one is enough, and a
+// caller whose roles cover only some namespaces is refused.
+func TestMetrics_PrivateModeNeedsServerWideRole(t *testing.T) {
+	t.Parallel()
+	server, token := setupNamespaceDAGsServer(t)
+	viewer := createAPIKeyForRole(t, server, token, "server-viewer", api.UserRoleViewer)
+	operator := createAPIKey(t, server, token, newNamespaceAPIKeyRequest("payments-operator",
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleOperator})).Key
+
+	resp := server.Client().Get("/api/v1/metrics").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t)
+	require.Contains(t, resp.Body, "dagu_dags_total 4")
+	server.Client().Get("/api/v1/metrics").WithBearerToken(operator).ExpectStatus(http.StatusForbidden).Send(t)
 }
 
 func TestMetrics_ExportsWorkerMetrics(t *testing.T) {

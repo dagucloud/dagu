@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/stretchr/testify/require"
 )
 
@@ -162,6 +162,7 @@ func TestBaseEnvWithoutCredentials(t *testing.T) {
 		"DAGU_GITSYNC_AUTH_SSH_PASSPHRASE",
 		"DAGU_ENCRYPTION_KEY",
 		"DAGU_XLSX_PASSWORD",
+		"DAGU_MCP_API_KEY",
 		"DAGU_PEER_TOKEN",
 		"DAGU_PEER.TOKEN",
 		"DAGU_WORKER_INVITE",

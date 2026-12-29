@@ -6,7 +6,7 @@ package setup
 import (
 	"errors"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // ErrNoSetup reports an identity of the provider oidc. Dagu does not know how

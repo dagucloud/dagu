@@ -13,44 +13,42 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cloudconn"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect/mcpauth"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
-	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
-	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
-	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
-	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
-	"github.com/dagucloud/dagu/v2/internal/dagsettings"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
-	filebaseconfig "github.com/dagucloud/dagu/v2/internal/persis/file/baseconfig"
-	filecalendar "github.com/dagucloud/dagu/v2/internal/persis/file/calendar"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
-	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	filewiki "github.com/dagucloud/dagu/v2/internal/persis/file/wiki"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/aigateway"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	authmodel "github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cloudconn"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect/generic"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect/google"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect/mcpauth"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/connection/mailauth"
+	"github.com/dagucloud/dagu/v3/internal/connection/mcpclient/mcpprobe"
+	"github.com/dagucloud/dagu/v3/internal/connection/modelcatalog"
+	"github.com/dagucloud/dagu/v3/internal/connection/statusevent"
+	"github.com/dagucloud/dagu/v3/internal/connection/toolcatalog"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	fileaudit "github.com/dagucloud/dagu/v3/internal/persis/file/audit"
+	filebaseconfig "github.com/dagucloud/dagu/v3/internal/persis/file/baseconfig"
+	filecalendar "github.com/dagucloud/dagu/v3/internal/persis/file/calendar"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
+	fileeventstore "github.com/dagucloud/dagu/v3/internal/persis/file/eventstore"
+	filemonitor "github.com/dagucloud/dagu/v3/internal/persis/file/monitor"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	filewiki "github.com/dagucloud/dagu/v3/internal/persis/file/wiki"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	authservice "github.com/dagucloud/dagu/v3/internal/service/auth"
+	"github.com/dagucloud/dagu/v3/internal/service/chatbridge"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
 )
 
 // NewStores creates the file-backed stores used by the frontend service from
@@ -96,13 +94,6 @@ func initStores(
 	// Base config edits change every DAG definition, so they signal the
 	// scheduler on other hosts the same way DAG edits do.
 	changeMarker := filedag.NewChangeMarker(namespace.DAGChangeMarkerPath())
-	stores.WorkspaceBaseConfig = func(workspaceName string) (dagsettings.BaseConfigStore, error) {
-		return filebaseconfig.New(
-			workspace.BaseConfigPath(namespace.Paths.DAGsDir, workspaceName),
-			filebaseconfig.WithSkipDefault(true),
-			filebaseconfig.WithOnChange(changeMarker.Bump),
-		)
-	}
 	// Calendar edits change the business days of the DAGs that use them.
 	if cfg.Paths.CalendarsDir != "" {
 		calendarStore, err := server.CalendarStore(filecalendar.WithOnChange(changeMarker.Bump))
@@ -121,8 +112,9 @@ func initStores(
 	}
 
 	stores.DefaultGitSync = namespace.GitSyncStore
-	if cfg.NamespacesEnabled {
-		stores.Namespaces = namespaceregistry.New(cfg.Paths.DataDir)
+	stores.Namespaces = namespaceregistry.New(cfg.Paths.DataDir)
+	if server.QueueStore != nil {
+		stores.SharedQueues = server.QueueStore
 	}
 
 	var apiKeyStore authmodel.APIKeyStore
@@ -147,18 +139,16 @@ func initStores(
 	}
 	stores.Wiki = wikiStore
 	var wikis *namespaceWikis
-	if cfg.NamespacesEnabled && wikiStore != nil {
+	if wikiStore != nil {
 		// The API addresses the default namespace's wiki.
 		wikis = newNamespaceWikis(cfg, stores.Namespaces, wikiStore)
 		stores.Wiki = wikis.defaults
 		stores.NamespaceWiki = wikis.namespaceStore
 		stores.NamespaceWikiDir = wikis.dirOf
 	}
-	if cfg.NamespacesEnabled {
-		// A delete edits the grants through the stores the API serves, so
-		// their indexes stay current.
-		stores.NamespaceLifecycle = newNamespaceLifecycle(cfg, server, stores.Namespaces, wikis, stores.UserStore, apiKeyStore)
-	}
+	// A delete edits the grants through the stores the API serves, so their
+	// indexes stay current.
+	stores.NamespaceLifecycle = newNamespaceLifecycle(cfg, server, stores.Namespaces, wikis, stores.UserStore, apiKeyStore)
 
 	workspaceStore, err := newWorkspaceStore(cfg, server)
 	if err != nil {
@@ -280,13 +270,11 @@ func storePathExists(path string) (bool, error) {
 	return false, fmt.Errorf("inspect %s: %w", path, err)
 }
 
+// newWorkspaceStore opens the v2 workspace records, which the server only
+// reads. It creates no directory, so a fresh install has none.
 func newWorkspaceStore(cfg *config.Config, server *persisfile.ServerStores) (*store.WorkspaceStore, error) {
-	dir := cfg.Paths.WorkspacesDir
-	if dir == "" {
+	if cfg.Paths.WorkspacesDir == "" {
 		return nil, fmt.Errorf("workspace store: WorkspacesDir cannot be empty")
-	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return nil, fmt.Errorf("workspace store: create directory %s: %w", dir, err)
 	}
 	return server.WorkspaceStore()
 }
@@ -316,8 +304,6 @@ func initEncryptedStores(
 			stores.Connect = connectEngine
 			stores.ConnectEvents = connectEvents
 		}
-	} else {
-		stores.StoredConnections = server.StoredConnectionStore
 	}
 
 	remoteNodeStore, err := newRemoteNodeStore(cfg, server, encryptor)
@@ -349,13 +335,12 @@ func initEncryptedStores(
 }
 
 // connectionEventsOf returns the service that receives the status changes
-// of the connections that owner holds. While namespaces are on, those of a
-// namespace other than the default one go to that namespace's store, where
-// its notification monitor sends them through its routes. The rest, and
-// the changes of apps and of the notification connection, go to server,
-// the default namespace's.
+// of the connections that owner holds. Those of a namespace other than the
+// default one go to that namespace's store, where its notification monitor
+// sends them through its routes. The rest, and the changes of apps and of
+// the notification connection, go to server, the default namespace's.
 func connectionEventsOf(cfg *config.Config, server *eventstore.Service, owner string) *eventstore.Service {
-	if server == nil || !cfg.NamespacesEnabled || owner == "" || strings.EqualFold(owner, namespace.DefaultName) {
+	if server == nil || owner == "" || strings.EqualFold(owner, namespace.DefaultName) {
 		return server
 	}
 	paths, err := persisfile.NamespaceStorePaths(cfg, owner)

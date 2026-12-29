@@ -8,12 +8,12 @@ import (
 	"errors"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/modelusage"
 )
 
 var errNodeExecutionAborted = errors.New("node execution aborted before start")
@@ -234,6 +234,11 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 // returned, and returns the error that fails the attempt while doing so.
 // executorSucceeded reports that the executor returned no error.
 func captureStepOutputs(ctx context.Context, cmd executor.Executor, node *Node, executorSucceeded bool) error {
+	// Dagu resolves the output fields on the host, after the program has ended.
+	if env := GetEnv(ctx); env.ProgramOutputFile != "" {
+		ctx = withOutputFileVariable(ctx, env, env.OutputFile)
+	}
+
 	declaredOutputsValue, hasDeclaredOutputs, err := captureExecutorOutputs(ctx, cmd, node)
 	if err != nil {
 		if executorSucceeded {
@@ -246,12 +251,15 @@ func captureStepOutputs(ctx context.Context, cmd executor.Executor, node *Node, 
 	// output file and the step's output fields as their source.
 	publisher, publishesOutputs := cmd.(executor.NamedOutputsPublisher)
 	if executorSucceeded && !publishesOutputs {
+		// The executor's outputs come first and keep a name that the output
+		// file also writes, so an agent cannot rewrite the tool_calls that
+		// agent.run records.
+		if hasDeclaredOutputs {
+			node.setStepOutputsValue(declaredOutputsValue)
+		}
 		if err := node.captureDeclaredStepOutputs(ctx); err != nil {
 			node.SetError(err)
 			return err
-		}
-		if hasDeclaredOutputs {
-			node.setStepOutputsValue(declaredOutputsValue)
 		}
 	}
 

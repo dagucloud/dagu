@@ -1,5 +1,4 @@
 working_dir: .
-labels: [workspace=ops]
 env:
   - PATCH_ID: p-42
 steps:

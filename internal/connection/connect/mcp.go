@@ -11,7 +11,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 )
 
 // ClientMetadataPath is the path, under the server's public URL, of its

@@ -9,10 +9,10 @@ import (
 	"net"
 	"net/http"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
-	"github.com/dagucloud/dagu/v2/internal/tunnel"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/auth"
+	"github.com/dagucloud/dagu/v3/internal/tunnel"
 )
 
 // tunnelEndpoint is what the server uses of its tunnel.

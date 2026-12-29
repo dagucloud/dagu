@@ -9,8 +9,8 @@ import (
 	"image"
 	"slices"
 
-	"github.com/dagucloud/dagu/v2/internal/desktop"
-	"github.com/dagucloud/dagu/v2/internal/llm/computeruse"
+	"github.com/dagucloud/dagu/v3/internal/desktop"
+	"github.com/dagucloud/dagu/v3/internal/llm/computeruse"
 )
 
 // A step that does not hold the desktop works in the background: it reads

@@ -13,12 +13,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/cmn/buildenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
 	"github.com/joho/godotenv"
 )
 
@@ -172,7 +172,7 @@ func ResolveWorkingDir(ctx context.Context, dag *ir.DAG) (string, error) {
 	if strings.TrimSpace(workingDir) == "" {
 		return "", fmt.Errorf("working_dir %q resolved to an empty path", dag.WorkingDir)
 	}
-	return fileutil.ResolvePath(workingDir)
+	return cmnvalue.ResolvePath(workingDir)
 }
 
 func dotenvEnvScope(dag *ir.DAG) *cmnvalue.EnvScope {

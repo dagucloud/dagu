@@ -7,8 +7,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/gitsync"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -94,7 +94,7 @@ func TestPublishSyncChangesRefusesServerTrailers(t *testing.T) {
 func TestSyncDataAsksExternalPolicy(t *testing.T) {
 	t.Parallel()
 
-	env := newExternalTestEnv(t, "alice sync.read project:default")
+	env := newExternalTestEnv(t, "alice sync.read namespace:default")
 	a := newSyncAPIForTest(&mockSyncService{
 		getStatusFn: func(context.Context) (*gitsync.OverallStatus, error) {
 			return &gitsync.OverallStatus{}, nil
@@ -111,10 +111,32 @@ func TestSyncDataAsksExternalPolicy(t *testing.T) {
 	_, err = a.PublishSyncChanges(asSubject("alice"), SyncChanges{Message: "Update etl"})
 	require.Equal(t, errExternalDenied, err)
 	assert.Equal(t, []string{
-		"alice sync.read project:default",
-		"alice sync.read project:default",
-		"alice sync.write project:default",
+		"alice sync.read namespace:default",
+		"alice sync.read namespace:default",
+		"alice sync.write namespace:default",
 	}, env.pdp.questions())
+}
+
+// A preview shows the text of its items, so one with the base config also
+// asks the external policy whether the caller may read the base config.
+func TestSyncPreviewOfBaseConfigAsksExternalPolicy(t *testing.T) {
+	t.Parallel()
+
+	env := newExternalTestEnv(t,
+		"alice sync.read namespace:default", "alice sync.write namespace:default",
+		"bob sync.read namespace:default", "bob sync.write namespace:default", "bob base_config.read namespace:default",
+	)
+	a := newSyncAPIForTest(&mockSyncService{planned: []gitsync.PlannedItem{
+		{ItemView: gitsync.ItemView{ID: "base", Kind: gitsync.SyncItemKindBaseConfig}},
+	}})
+	a.externalAuthz = env.api.externalAuthz
+
+	for subject, want := range map[string]error{"alice": errExternalDenied, "bob": nil} {
+		_, _, err := a.PlanSyncChanges(asSubject(subject), SyncChanges{Message: "Update base config"})
+		assert.Equal(t, want, err, subject)
+		_, err = a.DiscardSyncItems(asSubject(subject), nil, true)
+		assert.Equal(t, want, err, subject)
+	}
 }
 
 // mcpServiceAccountContext is a request of a service account through an MCP

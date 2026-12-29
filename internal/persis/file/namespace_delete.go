@@ -15,16 +15,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespacerecord"
-	fileserviceregistry "github.com/dagucloud/dagu/v2/internal/persis/file/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespacerecord"
+	fileserviceregistry "github.com/dagucloud/dagu/v3/internal/persis/file/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 )
 
 var (
@@ -530,7 +530,7 @@ func removeStateDir(dir string, p namespace.Namespace) error {
 
 // setApartDirName is the folder of a state root that holds the state of
 // each namespace apart, under the namespace's name.
-const setApartDirName = ".namespaces"
+const setApartDirName = "namespaces"
 
 // linkedState returns the state that the links migration made for p, a
 // migrated namespace, lead to, as migrationLinks finds it.
@@ -584,8 +584,8 @@ func migrationLinks(cfg *config.Config, paths config.NamespacePaths, p namespace
 
 // migratedStateTarget returns where migration keeps the state of the
 // namespace called name that moves from the default namespace's root, whose
-// real directory is from: .namespaces/<name> in it, or beside it when it is
-// itself .namespaces/default. It follows the rule of linkStateRoots in the
+// real directory is from: namespaces/<name> in it, or beside it when it is
+// itself namespaces/default. It follows the rule of linkStateRoots in the
 // migration package.
 func migratedStateTarget(from, name string) string {
 	if filepath.Base(from) == namespace.DefaultName && filepath.Base(filepath.Dir(from)) == setApartDirName {

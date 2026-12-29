@@ -21,16 +21,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/dagtest"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/dagtest"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/proc"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/runtime/stepmock"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -122,7 +122,9 @@ func TestCaseSetupFailure(t *testing.T) {
 	ctx, _ := newCaseTestContext(t)
 	dag := writeCaseDAG(t, ctx, "setup", "steps:\n  - run: echo ok\n")
 	tc := openTestCase(t, ctx, caseOptions{tempDir: t.TempDir()})
-	require.NoError(t, os.WriteFile(tc.ctx.Config.Paths.LogDir, nil, 0o600))
+	logDir := tc.ctx.namespacePaths().LogDir
+	require.NoError(t, os.MkdirAll(filepath.Dir(logDir), 0o750))
+	require.NoError(t, os.WriteFile(logDir, nil, 0o600))
 
 	status, err := tc.run(dag)
 	require.ErrorContains(t, err, "failed to initialize log file")

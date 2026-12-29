@@ -9,17 +9,17 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/secret/providers"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	secretpkg "github.com/dagucloud/dagu/v3/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/secret/providers"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -210,7 +210,7 @@ func (h *Handler) ResolveSecretReference(ctx context.Context, req *coordinatorv1
 		return nil, err
 	}
 
-	resolver := h.secretReferenceResolver(ctx, req.GetWorkspace())
+	resolver := secretpkg.NewNamespaceReferenceResolver(h.stores(ctx).SecretStore)
 	if req.GetCheckOnly() {
 		if err := resolver.CheckReferenceAccessibility(ctx, ref); err != nil {
 			return nil, secretReferenceRPCError(err)
@@ -223,15 +223,6 @@ func (h *Handler) ResolveSecretReference(ctx context.Context, req *coordinatorv1
 		return nil, secretReferenceRPCError(err)
 	}
 	return &coordinatorv1.ResolveSecretReferenceResponse{Value: value}, nil
-}
-
-// secretReferenceResolver returns the resolver for a request that names
-// workspace. While namespaces are on, the workspace adds no layer.
-func (h *Handler) secretReferenceResolver(ctx context.Context, workspace string) *secretpkg.ReferenceResolver {
-	if h.namespacesEnabled {
-		return secretpkg.NewNamespaceReferenceResolver(h.stores(ctx).SecretStore)
-	}
-	return secretpkg.NewReferenceResolver(h.stores(ctx).SecretStore, workspace)
 }
 
 func (h *Handler) authorizeSecretReference(ctx context.Context, req *coordinatorv1.ResolveSecretReferenceRequest, ref secretref.Ref) error {
@@ -341,8 +332,8 @@ func (h *Handler) authorizedAttempt(ctx context.Context, lease *dispatch.DAGRunL
 }
 
 // authorizedDAG returns the DAG of attempt, or the one called dagName that a
-// declared edge reaches from it. Its SourceFile and its IdentityWorkspace are
-// those of the file that holds it.
+// declared edge reaches from it. Its SourceFile is
+// that of the file that holds it.
 func (h *Handler) authorizedDAG(ctx context.Context, attempt dagrun.Attempt, dagName, deniedMessage string) (*ir.DAG, error) {
 	dag, err := attempt.ReadDAG(ctx)
 	if err != nil {
@@ -364,7 +355,7 @@ func (h *Handler) authorizedDAG(ctx context.Context, attempt dagrun.Attempt, dag
 		if localDAGByName(dag, dagName) == child {
 			// The snapshot alone records the file that holds them both.
 			child = child.Clone()
-			child.SourceFile, child.IdentityWorkspace = dag.SourceFile, dag.IdentityWorkspace
+			child.SourceFile = dag.SourceFile
 		}
 		return child, nil
 	}

@@ -7,9 +7,9 @@ import (
 	"context"
 	"sync"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // ExecutorCapabilities defines what an executor can do.
@@ -60,6 +60,12 @@ type ExecutorCapabilities struct {
 	// DAG shows each message as a warning. It also receives steps that fail
 	// validation and need not report what validation already does.
 	ConfigWarnings func(step ir.Step) []string
+	// OutputFilePath returns the path where the program of the step finds its
+	// output file (DAGU_OUTPUT_FILE), for an executor whose program cannot open
+	// the file on the host, such as one that runs in a container. It is called
+	// once per attempt. The executor copies what the program wrote to the file
+	// on the host. Nil, or an empty path, means the file on the host.
+	OutputFilePath func(ctx context.Context, step ir.Step) string
 	// PathInputs lists the with keys whose values name filesystem paths. A
 	// backslash in those values is path text, never a Dagu escape marker.
 	PathInputs []string
@@ -72,6 +78,9 @@ type ExecutorCapabilities struct {
 	// named outputs of its own, which the run collects. It is nil when no
 	// operation of the executor publishes any.
 	ActionPublishesOutputs func(step ir.Step) bool
+	// WritesOutputFile indicates whether the executor runs a program that can
+	// write any name to the step's output file (DAGU_OUTPUT_FILE).
+	WritesOutputFile bool
 	// Connection returns the name of the connection whose token the step
 	// of dag sends, or "" when it uses none or names it only through a
 	// value known at run time. Dagu gets the token before the step's output
@@ -179,6 +188,16 @@ func PathInputs(s ir.Step) []string {
 	return executorCapabilities.Get(s.ExecutorConfig.Type).PathInputs
 }
 
+// OutputFilePath returns the path where the program of the step finds its output
+// file, or an empty path when it opens the file on the host.
+func OutputFilePath(ctx context.Context, s ir.Step) string {
+	caps := executorCapabilities.Get(s.ExecutorConfig.Type)
+	if caps.OutputFilePath == nil {
+		return ""
+	}
+	return caps.OutputFilePath(ctx, s)
+}
+
 // StepConfigWarnings returns the configuration warnings the step's executor
 // reports.
 func StepConfigWarnings(s ir.Step) []string {
@@ -187,4 +206,14 @@ func StepConfigWarnings(s ir.Step) []string {
 		return nil
 	}
 	return caps.ConfigWarnings(s)
+}
+
+// WritesUndeclaredOutputs reports whether a run of the step can publish names
+// that only the run reveals: its executor runs a program, which can write any
+// name to the output file, and the step declares no outputs.
+func WritesUndeclaredOutputs(s ir.Step) bool {
+	if s.HumanTask != nil || s.DeclaresOutputs() {
+		return false
+	}
+	return executorCapabilities.Get(s.ExecutorConfig.Type).WritesOutputFile
 }

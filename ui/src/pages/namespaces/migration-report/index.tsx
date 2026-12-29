@@ -267,6 +267,7 @@ function OwnSettings({
       namespace.incidentPolicies,
       ts('Incident policies: {count}', { count: namespace.incidentPolicies }),
     ],
+    [namespace.views, ts('Saved views: {count}', { count: namespace.views })],
   ];
   const moved = settings.filter(([count]) => count > 0);
   if (moved.length === 0) {
@@ -298,10 +299,10 @@ function BaseConfigCell({
           ))}
         </ol>
       )}
-      {namespace.baseConfigV2Order && (
+      {namespace.baseConfigCopied && (
         <p className="text-muted-foreground">
           {ts(
-            'Read in v2’s order until the namespace has a base.yaml of its own.'
+            'The upgrade copied these files into the namespace’s base.yaml.'
           )}
         </p>
       )}

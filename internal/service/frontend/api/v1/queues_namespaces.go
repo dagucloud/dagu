@@ -8,20 +8,20 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/pagination"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/service/namespaceaccess"
 )
 
-// While namespaces are on, every namespace shares the queues defined in
-// config.yaml, whose limits count the runs of every namespace. The queue
-// paths list such a queue's runs of the namespaces the caller can see, and
-// count those of the others without naming them:
+// Every namespace shares the queues defined in config.yaml, whose limits
+// count the runs of every namespace. The queue paths list such a queue's runs
+// of the namespaces the caller can see, and count those of the others without
+// naming them:
 //
 //	shared queue ──▶ admitted runs ──▶ visible namespace: read, listed
 //	                               └─▶ other namespace:   counted
@@ -44,20 +44,16 @@ type sharedQueueView struct {
 // sharesQueues reports whether the queues defined in config.yaml hold the
 // runs of every namespace.
 func (a *API) sharesQueues() bool {
-	return a.sharedQueues != nil && a.NamespacesEnabled()
+	return a.sharedQueues != nil
 }
 
 // sharedQueueView returns what the caller sees of the shared queues, or nil
-// while namespaces are off.
+// while sharesQueues reports false.
 func (a *API) sharedQueueView(ctx context.Context) (*sharedQueueView, error) {
 	if !a.sharesQueues() {
 		return nil, nil
 	}
-	user, err := a.namespaceCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-	visible, err := a.namespaceRequests.List(ctx, user)
+	visible, err := a.callerNamespaces(ctx)
 	if err != nil {
 		return nil, err
 	}

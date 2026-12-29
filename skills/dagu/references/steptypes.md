@@ -62,8 +62,6 @@ steps:
 Connections are on by default; `experimental_connections: false` in the Dagu configuration turns them off. While they are off, a run that declares a connection fails before its first step. A script or CLI that takes a bearer token can get a connection's access token (an OAuth sign-in such as a Google Workspace account, or an `oauth2` connection to any OAuth 2.0 server, including one with the `client_credentials` grant) from the `connection` secret provider:
 
 ```yaml
-labels:
-  - workspace=ops
 secrets:
   - name: GOOGLE_TOKEN
     provider: connection
@@ -75,7 +73,7 @@ steps:
 ```
 
 - It works only when an admin has set `allow_token_export` on the connection; otherwise the run fails before its first step, naming the connection. Prefer a connection-aware step such as `mcp.call`, which needs no export.
-- `key` is a literal connection name in the DAG's workspace, and the run checks it before its first step. `options.service`, the only option, must name one of the connection's services; an `oauth2` connection has none, so leave it out.
+- `key` is a literal connection name in the DAG's namespace, and the run checks it before its first step. `options.service`, the only option, must name one of the connection's services; an `oauth2` connection has none, so leave it out.
 - The token is fetched once, at run start, and stays valid for at least 50 minutes, or half the provider's token lifetime when that is shorter. A longer step should use a connection-aware step.
 - The value is masked in logs and run status like any secret, but the script can still send or print it, so pass it only to the provider's own hosts.
 
@@ -98,6 +96,8 @@ steps:
 ```
 
 `with` fields: `image`, `container_name`, `pull`, `auto_remove`, `working_dir`, `volumes`, `network`, `platform`, `command`.
+
+Outputs work in a container. `$DAGU_OUTPUT_FILE` names a file in the container that any user can write. Dagu copies it to the host after the command succeeds, through the Docker API, so the image needs no shell or tools for this. The same holds for a step-level `container:` and for steps in the DAG-level container. In an existing container with a read-only root filesystem, Dagu cannot create the file: a step that declares `outputs` fails there.
 
 Dagu can drive Docker or Podman through a Docker-compatible API. Runtime selection is service-level, not a DAG YAML field. Set `DAGU_CONTAINER_RUNTIME=podman` for Podman. Set `DAGU_PODMAN_HOST` only when the Podman socket is not the default.
 
@@ -361,12 +361,15 @@ Rules:
 - `outputs:` must be a non-empty sequence.
 - Each output requires `name`.
 - `type` can be `string` or `json`. The default is `string`.
-- The step writes output records to `$DAGU_OUTPUT_FILE`.
+- The step writes output records, or one JSON object, to `$DAGU_OUTPUT_FILE`.
+- In `kubernetes.run`, `$DAGU_OUTPUT_FILE` names a file in the Pod, and it must stay under 4,096 bytes, or under 12,288 bytes divided by the number of containers in a Pod with more than three.
 - Output records use `name=value` or heredoc form: `name<<DELIMITER`, value lines, matching `DELIMITER`.
+- A file that starts with `{` holds one JSON object, and each key is an output.
 - The output file must be valid UTF-8.
-- Every declared output must be written exactly once.
-- Undeclared, duplicate, missing, or invalid JSON outputs fail the step.
-- Dagu captures declared outputs only after the command succeeds.
+- With `outputs:`, every declared output must be written exactly once, and an undeclared one fails the step.
+- A duplicate output, or invalid JSON, fails the step.
+- Dagu captures outputs only after the command succeeds.
+- `outputs:` is optional. A step without it publishes every name that it writes, and a value from a JSON object keeps its JSON type.
 
 ## outputs.write
 
@@ -537,7 +540,6 @@ steps:
 - A child bound to a worker node runs on that worker, dispatched by its ID, and every step of it runs there. A matched worker that is offline fails its node at once, and a worker lost during the run fails its node. In such a run `${node.host}` is the host the worker reports, `${node.port}`, `${node.user}`, and `${node.description}` are empty, and an `ssh.run` or `sftp.*` step without `with.host` or `with.ip` fails the run before any step, since the node has no SSH connection.
 - With `keep_going: false`, no node starts after one fails. The step writes `parallel`'s aggregate with `node` on each entry, including `not_started`, `disabled`, and `removed` ones.
 - `dagu retry`, or **Retry failed nodes** in the UI, runs a step with `nodes` again only on the nodes that did not succeed, also after the run's process was killed. It keeps the nodes the step last recorded, which are the first attempt's unless a retry had to match the selector again; a node added to the inventory since is not added. Nodes whose child run succeeded or partially succeeded keep their results and do not rerun, even if they left the inventory. Any other node that left it is `removed`, does not run, and does not fail the step. A node disabled now does not run and keeps its child run for a later retry. The remaining nodes rerun their child run or start, with the connection settings the inventory holds now. The step fails before any node starts when every node it keeps is removed or disabled and none kept a result. A step whose previous attempt left no readable node records, or that the run reused from another run, matches its selector again, and later retries keep the nodes it then records.
-- A DAG with a `workspace` label cannot use `nodes` or `node: required`.
 - A bound child reaches its SSH node as DAG-level `ssh` reaches a host: steps with no action, `ssh.run`, and `sftp.*` run on the node, through its bastion, and other actions run where the run runs: the Dagu host, or the worker that runs it. `with` fields override the node's; `with.host` connects elsewhere; `with.strict_host_key`, `with.known_host_file`, and `with.bastion` are errors. The node's secret refs resolve once per run and are masked. With `strict_host_key` on, the default, only the node's `host_key` or a trusted key is accepted; a node with `strict_host_key: false` accepts any key. A key is trusted from the server: `POST /api/v1/node-connection-tests` reports the fingerprint of an unknown key without sending a credential, and `POST /api/v1/node-host-keys` with that node and fingerprint trusts it.
 - A node whose `host` is `vsock/<CID>` is reached over AF_VSOCK, as an `ssh.run` host written that way is (`ssh.run / sftp.upload / sftp.download`); `${node.host}` is `vsock/<CID>`.
 - In a bound run, `${node.name}`, `${node.host}`, `${node.port}`, `${node.user}`, `${node.description}`, `${node.labels}` (sorted, comma-separated), `${node.labels.<key>}`, and `${node.labels."gpu.type"}` read the node. A label the node lacks, or a `${node.<path>}` not listed here, fails its run before any step. Quote them in shell commands: `"${node.labels.role}"`.
@@ -572,6 +574,8 @@ steps:
 ```
 
 Shared SSH fields: `user`, `host`, `port`, `key`, `password`, `passphrase`, `timeout`, `strict_host_key`, `known_host_file`, `bastion`. `ssh.run` also accepts `shell` and `shell_args`.
+
+A step that declares `outputs` and runs `ssh.run`, or runs without an action under DAG-level `ssh`, publishes them as a local step does: the command writes records to `$DAGU_OUTPUT_FILE`, which the shell on the server exports and creates as `/tmp/dagu-output-<random>` with mode `0600`. After the command succeeds, Dagu copies the file back in a second session on the same connection (at most `max_output_size`, without what the shell's startup files print) and removes it from the server; a failed command's file is removed too, and a step stopped or timed out while its command runs leaves it. The step fails when the file cannot be created or read. A step without `outputs` runs in one session. Outputs do not work with a forced command (`command=` in `authorized_keys`, or `ForceCommand`), which the server runs in each session.
 
 `host` is a DNS name, an IP address, or `vsock/<CID>`, the form `systemd-ssh-proxy` takes: an AF_VSOCK context ID in decimal, dialed at `port` (default `22`) with no TCP network, such as a QEMU guest. A vsock host is reached from Linux only and not through a `bastion`, which is an error before any connection; a `bastion` may itself be a vsock host. Its `known_hosts` entry is `vsock/<CID>`, or `[vsock/<CID>]:<port>` for another port.
 
@@ -624,7 +628,6 @@ Do not set the multipart `Content-Type` header manually. `body` cannot be combin
 Call an API with a connection's token by naming the connection, a literal name, in place of an `Authorization` header. Connections are on by default; `experimental_connections: false` in the Dagu configuration turns them off. While they are off, a run that declares a connection fails before its first step.
 
 ```yaml
-labels: [workspace=ops]
 steps:
   - id: messages
     action: http.request
@@ -673,11 +676,9 @@ Image, audio, and blob resource data is base64 in the output by default. With `s
 
 Put credentials in `headers`, never in the URL. Values of headers and URL query parameters whose name contains `auth`, `key`, `token`, `secret`, `cookie`, or `password` are masked in the output. Redirects are not followed.
 
-A connection (an OAuth sign-in such as a Google Workspace account, set up by an admin or manager through the REST API) takes the place of `url` and the `Authorization` header. Connections are on by default; `experimental_connections: false` in the Dagu configuration turns them off. While they are off, a run that declares a connection fails before its first step. `server` names the connection's service, such as `gmail`, whose MCP server the call uses; `url` is still allowed, but only on the connection's bound hosts over HTTPS. An `mcp` connection (`dagu connection add mcp`, any remote MCP server that follows the MCP authorization spec) calls its own server and takes no `server`; a run that names one beside it fails before its first step. Both names are literals, and the run checks them before its first step. Dagu sends the token, refreshes it once when the server refuses it unless it was obtained less than a minute earlier, and masks it in the step's logs and output. `headers` may not set `Authorization` or `Host` beside `connection`. With the switch on, `dagu_read` `target=connections` lists a workspace's connections and `target=connection` adds the tools each MCP service last listed, without a secret; `dagu example` ends with `connection-mcp-call`, a starter DAG that names the connection given with `--connection`; and `GET /api/v1/connection-templates?connection=<name>` serves the same DAG.
+A connection (an OAuth sign-in such as a Google Workspace account, set up by an admin or manager through the REST API) takes the place of `url` and the `Authorization` header. Connections are on by default; `experimental_connections: false` in the Dagu configuration turns them off. While they are off, a run that declares a connection fails before its first step. `server` names the connection's service, such as `gmail`, whose MCP server the call uses; `url` is still allowed, but only on the connection's bound hosts over HTTPS. An `mcp` connection (`dagu connection add mcp`, any remote MCP server that follows the MCP authorization spec) calls its own server and takes no `server`; a run that names one beside it fails before its first step. Both names are literals, and the run checks them before its first step. Dagu sends the token, refreshes it once when the server refuses it unless it was obtained less than a minute earlier, and masks it in the step's logs and output. `headers` may not set `Authorization` or `Host` beside `connection`. With the switch on, `dagu_read` `target=connections` lists a namespace's connections and `target=connection` adds, for a developer or higher in the namespace, the tools each MCP service last listed, without a secret; `dagu example` ends with `connection-mcp-call`, a starter DAG that names the connection given with `--connection`; and `GET /api/v1/connection-templates?connection=<name>` serves the same DAG.
 
 ```yaml
-labels:
-  - workspace=ops
 steps:
   - id: unread
     action: mcp.call
@@ -1111,7 +1112,7 @@ its grant needs `https://www.googleapis.com/auth/gmail.modify` or
 `https://mail.google.com/`, and the Google Cloud project of `client_id` must have
 the Gmail API enabled.
 
-Instead of `password` or `oauth`, `connection` names a connection in the DAG's workspace, a literal name. Its token signs in with `XOAUTH2`
+Instead of `password` or `oauth`, `connection` names a connection in the DAG's namespace, a literal name. Its token signs in with `XOAUTH2`
 over IMAP and SMTP, also for `provider: google`, and goes only to servers on the
 connection's bound hosts with a verified certificate, so the server blocks take no
 `skip_tls_verify` or `tls_cert_sha256`. The connection is checked when a step uses
@@ -1863,7 +1864,7 @@ Agent chat steps:
 - The name is 1 to 64 letters, digits, `_`, `.`, or `-`, with no reference. A sub DAG-run that names it continues the root's. Two root runs never share one. A chat step without it has a conversation of its own.
 - Without `chat` or `ask_user`, the step runs one turn from the last kept turn; `output_schema` and `repeat_policy` stay valid. A retry repeats the prompt from the last kept turn, so make such a step safe to repeat.
 - The steps of one conversation use one provider (`agent.run` and `harness.run` may mix) and must be ordered by `depends` or output references, so no two can run at once. Both are validation errors. A turn that meets an active turn of another DAG-run waits for it, in no promised order; the wait counts toward `timeout_sec`, and a step that times out then names the conversation.
-- A sub DAG-run continues it only in the root run's workspace. `conversation` is invalid in `chat.completion`, DAG-level `harness:` defaults, a `fallback` entry, `handler_on`, and `foreach.steps`, and takes every provider rule of an agent chat step.
+- `conversation` is invalid in `chat.completion`, DAG-level `harness:` defaults, a `fallback` entry, `handler_on`, and `foreach.steps`, and takes every provider rule of an agent chat step.
 
 Workers: a DAG-run with a chat, ask_user, or conversation step, of `chat.completion` too, goes only to a worker that reports chat support; otherwise it waits with `NoMatchingWorker` or fails with `no worker runs chat steps: upgrade the matching workers`. The conversation stays on the coordinator's host, and each turn on a worker downloads it and uploads what it appended. Each turn may run on a different worker.
 

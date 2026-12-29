@@ -14,11 +14,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 	"github.com/stretchr/testify/require"
 )
 
@@ -368,7 +368,7 @@ func (*unregistrable) Register(context.Context, serviceregistry.ServiceName, ser
 	return errors.New("service registry is read-only")
 }
 
-// While namespaces are on, a scheduler that cannot register does not start,
+// A scheduler that runs namespace units and cannot register does not start,
 // since a namespace delete waits only for the processes it finds registered.
 func TestStartNeedsRegistrationWithNamespaces(t *testing.T) {
 	t.Parallel()

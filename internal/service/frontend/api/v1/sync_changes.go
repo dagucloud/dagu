@@ -11,11 +11,10 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/gitsync"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/gitsync"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/extauthz"
 )
 
 // Trailers that name who made a commit and through what. A caller's message
@@ -45,9 +44,6 @@ type SyncItemRef struct {
 	// attachments an asset reference names, or the skill name followed,
 	// for one file of it, by the file's path.
 	Name string
-	// Workspace is the Wiki workspace of a page, as the Wiki API takes it,
-	// while namespaces are off.
-	Workspace string
 	// Tree selects every item under Name.
 	Tree bool
 }
@@ -70,23 +66,7 @@ func (a *API) SyncItemsData(ctx context.Context, refs []SyncItemRef) ([]gitsync.
 	}
 	selectors := make([]gitsync.ItemSelector, 0, len(refs))
 	for _, ref := range refs {
-		name := ref.Name
-		if ref.Kind == gitsync.SyncItemKindWikiPage || ref.Kind == gitsync.SyncItemKindWikiPageAsset {
-			workspace := ""
-			if ref.Workspace != "" {
-				param := api.Workspace(ref.Workspace)
-				var err error
-				if workspace, err = wikiTargetWorkspaceForParam(&param); err != nil {
-					return nil, err
-				}
-			}
-			scoped, err := scopedWikiPagePath(workspace, ref.Name)
-			if err != nil {
-				return nil, err
-			}
-			name = scoped
-		}
-		selectors = append(selectors, gitsync.ItemSelector{Kind: ref.Kind, Path: path.Clean(name), Tree: ref.Tree})
+		selectors = append(selectors, gitsync.ItemSelector{Kind: ref.Kind, Path: path.Clean(ref.Name), Tree: ref.Tree})
 	}
 	return a.syncService.Items(ctx, selectors)
 }
@@ -132,7 +112,7 @@ func (a *API) SyncItemDiffData(ctx context.Context, itemID string) (*gitsync.Syn
 	if err := a.requireSyncEnabled(); err != nil {
 		return nil, err
 	}
-	return a.syncService.GetSyncItemDiff(ctx, itemID)
+	return a.syncItemDiff(ctx, itemID)
 }
 
 // PlanSyncChanges returns what PublishSyncChanges would commit, with the
@@ -151,6 +131,11 @@ func (a *API) PlanSyncChanges(ctx context.Context, changes SyncChanges) (*gitsyn
 	plan, err := a.syncService.PlanChanges(ctx, gitsync.ChangeSet{Items: changes.Items, Message: message})
 	if err != nil {
 		return nil, "", err
+	}
+	for _, item := range plan.Items {
+		if err := a.requireSyncItemText(ctx, item.Kind); err != nil {
+			return nil, "", err
+		}
 	}
 	return plan, message, nil
 }
@@ -199,6 +184,12 @@ func (a *API) DiscardSyncItems(ctx context.Context, items []gitsync.ItemRevision
 		a.logAudit(ctx, audit.CategoryGitSync, "sync_discard", map[string]any{
 			"item_ids": itemRevisionIDs(items),
 		})
+		return planned, nil
+	}
+	for _, item := range planned {
+		if err := a.requireSyncItemText(ctx, item.Kind); err != nil {
+			return nil, err
+		}
 	}
 	return planned, nil
 }

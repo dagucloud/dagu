@@ -9,62 +9,20 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestMapperMap(t *testing.T) {
-	mapper, err := New(Config{
-		DefaultRole: auth.RoleOperator,
-		GroupMappings: map[string]auth.Role{
-			"operators": auth.RoleOperator,
-			"admins":    auth.RoleAdmin,
-		},
-		WorkspaceMappings: map[string][]WorkspaceGrantConfig{
-			"payments-readers": {{Workspace: "payments", Role: auth.RoleViewer}},
-			"payments-devs":    {{Workspace: "payments", Role: auth.RoleDeveloper}},
-			"infra-operators":  {{Workspace: "infra", Role: auth.RoleOperator}},
-		},
-		DefaultWorkspaceAccess: DefaultWorkspaceAccessNone,
-	})
-	require.NoError(t, err)
-
-	t.Run("highest global role replaces workspace grants", func(t *testing.T) {
-		result, err := mapper.Map(context.Background(), []string{"payments-devs", "operators", "admins"})
-		require.NoError(t, err)
-		assert.Equal(t, auth.RoleAdmin, result.Role)
-		assert.Equal(t, auth.AllWorkspaceAccess(), result.WorkspaceAccess)
-		assert.Equal(t, 3, result.MatchCount)
-	})
-
-	t.Run("workspace grants merge by strongest role", func(t *testing.T) {
-		result, err := mapper.Map(context.Background(), []string{"payments-readers", "infra-operators", "payments-devs"})
-		require.NoError(t, err)
-		assert.Equal(t, auth.RoleViewer, result.Role)
-		assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{
-			{Workspace: "infra", Role: auth.RoleOperator},
-			{Workspace: "payments", Role: auth.RoleDeveloper},
-		}}, result.WorkspaceAccess)
-		assert.Equal(t, 3, result.MatchCount)
-	})
-
-	t.Run("none fallback has zero named workspace grants", func(t *testing.T) {
-		result, err := mapper.Map(context.Background(), []string{"unknown"})
-		require.NoError(t, err)
-		assert.Equal(t, auth.RoleViewer, result.Role)
-		assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}, result.WorkspaceAccess)
-		assert.Zero(t, result.MatchCount)
-	})
-}
-
 func TestMapperStrictNoMatch(t *testing.T) {
+	registry, _ := newRegistry(t)
 	mapper, err := New(Config{
 		DefaultRole:   auth.RoleViewer,
 		GroupMappings: map[string]auth.Role{"admins": auth.RoleAdmin},
 		Strict:        true,
+		Namespaces:    registry,
 	})
 	require.NoError(t, err)
 
@@ -75,7 +33,8 @@ func TestMapperStrictNoMatch(t *testing.T) {
 }
 
 func TestMapperAllFallback(t *testing.T) {
-	mapper, err := New(Config{DefaultRole: auth.RoleManager})
+	registry, _ := newRegistry(t)
+	mapper, err := New(Config{DefaultRole: auth.RoleManager, Namespaces: registry})
 	require.NoError(t, err)
 	result, err := mapper.Map(context.Background(), nil)
 	require.NoError(t, err)
@@ -83,24 +42,15 @@ func TestMapperAllFallback(t *testing.T) {
 	assert.Equal(t, auth.AllWorkspaceAccess(), result.WorkspaceAccess)
 }
 
-func TestMapperRejectsInvalidWorkspaceMapping(t *testing.T) {
-	_, err := New(Config{DefaultRole: auth.RoleViewer, WorkspaceMappings: map[string][]WorkspaceGrantConfig{
-		"admins": {{Workspace: "payments", Role: auth.RoleAdmin}},
-	}})
-	assert.ErrorContains(t, err, "admin cannot be scoped")
-
-	_, err = New(Config{DefaultRole: auth.RoleViewer, WorkspaceMappings: map[string][]WorkspaceGrantConfig{
-		"team": {
-			{Workspace: "payments", Role: auth.RoleViewer},
-			{Workspace: "payments", Role: auth.RoleOperator},
-		},
-	}})
-	assert.ErrorContains(t, err, "duplicate workspace")
+func TestMapperRejectsInvalidDefaultRole(t *testing.T) {
+	registry, _ := newRegistry(t)
+	_, err := New(Config{DefaultRole: auth.Role("unknown"), Namespaces: registry})
+	assert.ErrorContains(t, err, "invalid default role")
 }
 
-func TestMapperRejectsInvalidDefaultRole(t *testing.T) {
-	_, err := New(Config{DefaultRole: auth.Role("unknown")})
-	assert.ErrorContains(t, err, "invalid default role")
+func TestMapperRequiresRegistry(t *testing.T) {
+	_, err := New(Config{DefaultRole: auth.RoleViewer})
+	assert.ErrorContains(t, err, "namespace registry is required")
 }
 
 // newRegistry returns a registry holding namespaces with the given names, and

@@ -4,34 +4,33 @@
 package cmd
 
 import (
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/build"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
-	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	"github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/secret/providers"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/build"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/connection/mailauth"
+	"github.com/dagucloud/dagu/v3/internal/connection/statusevent"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	fileaudit "github.com/dagucloud/dagu/v3/internal/persis/file/audit"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/secret/providers"
 )
 
 type executionStores struct {
 	SecretStore  secret.Store
 	ProfileStore profile.Store
 	// SecretResolver and ProfileResolver resolve a run's secrets and
-	// profiles in the command's namespace alone while namespaces are on. Both
-	// are nil while namespaces are off, and a run then adds the layers of the
-	// workspace its DAG's label names.
+	// profiles in the command's namespace alone. Each is nil while its store
+	// is.
 	SecretResolver       providers.ReferenceResolver
 	ProfileResolver      profile.RuntimeResolver
 	Connections          agent.ConnectionChecker
@@ -69,13 +68,11 @@ func (c *Context) runtimeStores() executionStores {
 	if c.namespaceStores != nil {
 		stores.NewIdentitySource = c.namespaceStores.IdentitySigner().Source
 	}
-	if c.Config.NamespacesEnabled {
-		if stores.SecretStore != nil {
-			stores.SecretResolver = secret.NewNamespaceReferenceResolver(stores.SecretStore)
-		}
-		if stores.ProfileStore != nil {
-			stores.ProfileResolver = profile.NewNamespaceResolver(stores.ProfileStore, stores.SecretStore)
-		}
+	if stores.SecretStore != nil {
+		stores.SecretResolver = secret.NewNamespaceReferenceResolver(stores.SecretStore)
+	}
+	if stores.ProfileStore != nil {
+		stores.ProfileResolver = profile.NewNamespaceResolver(stores.ProfileStore, stores.SecretStore)
 	}
 	return stores
 }

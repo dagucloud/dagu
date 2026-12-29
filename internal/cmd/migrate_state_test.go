@@ -4,7 +4,6 @@
 package cmd
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -12,15 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/desktop"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/desktop"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/migration"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -62,23 +60,6 @@ func TestV2RunStopperRetriesFailedStop(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"etl:run-1"}, cancelled)
 	requireAborting(t, attempt)
-}
-
-// A process with namespaces off warns on a data directory that migration
-// moved to namespaces, and stays quiet on one it did not.
-func TestWarnMigratedWithNamespacesOff(t *testing.T) {
-	t.Parallel()
-	cfg := v2StopperConfig(t)
-	var out bytes.Buffer
-	ctx := logger.WithFixedLogger(context.Background(), logger.NewLogger(logger.WithWriter(&out)))
-
-	warnMigrated(ctx, cfg)
-	assert.Empty(t, out.String())
-
-	require.NoError(t, migration.New(cfg, file.NewServiceRegistry(cfg), noLiveRuns).Run(ctx))
-	cfg.NamespacesEnabled = false
-	warnMigrated(ctx, cfg)
-	assert.Contains(t, out.String(), "migrated to namespaces")
 }
 
 // In desktop mode, a process other than the desktop service refuses state
@@ -123,18 +104,19 @@ func useRuntimeFolderCheck(t *testing.T, check func(desktop.ProfileID) error) {
 }
 
 // A command group run without a subcommand, or with --help, only prints its
-// help: it neither migrates nor creates any state, even with namespaces on.
+// help: it neither migrates nor creates any state.
 func TestHelpReadsNoState(t *testing.T) {
 	t.Parallel()
 	commands := []*cobra.Command{Nodes(), Secret(), Profile(), Connection(), Computer(), Browser(),
-		Backfill(), Calendar(), HumanTask(), Xlsx()}
+		Backfill(), Calendar(), HumanTask(), Xlsx(), Namespace()}
 	for _, args := range [][]string{
 		{"nodes"}, {"secret"}, {"profile"}, {"connection"}, {"connection", "add"}, {"connection", "apps"},
 		{"computer"}, {"computer", "cache"}, {"browser"}, {"browser", "cache"}, {"browser", "session"},
-		{"browser", "writes"}, {"backfill"}, {"calendar"}, {"human-task"}, {"xlsx", "cache"},
+		{"browser", "writes"}, {"backfill"}, {"calendar"}, {"human-task"}, {"xlsx", "cache"}, {"namespace"},
 		{"nodes", "--help"}, {"secret", "--help"}, {"profile", "--help"}, {"connection", "--help"},
+		{"namespace", "--help"},
 	} {
-		h := newNamespacesHome(t, true)
+		h := newNamespacesHome(t)
 		before := treeOf(t, h.home)
 		stdout, stderr, err := h.runDagu(t, commands, args...)
 		require.NoError(t, err, "%v: %s", args, stderr)
@@ -160,7 +142,7 @@ var noLiveRuns = migration.StopRuns(func(context.Context) ([]string, []string, e
 func v2StopperConfig(t *testing.T) *config.Config {
 	t.Helper()
 	data := filepath.Join(t.TempDir(), "data")
-	cfg := &config.Config{NamespacesEnabled: true}
+	cfg := &config.Config{}
 	cfg.Paths = config.PathsConfig{
 		DataDir:     data,
 		DAGRunsDir:  filepath.Join(data, "dag-runs"),

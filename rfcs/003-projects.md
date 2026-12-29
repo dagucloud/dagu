@@ -1,6 +1,6 @@
 # RFC 003: Replace Workspaces with Namespaces
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Date:** 2026-10-09, revised 2026-10-24, 2026-11-14, 2026-11-23, and
   2026-12-21
 - **Renamed:** This RFC called namespaces projects until 2026-12-21. Its
@@ -149,8 +149,10 @@ A namespace has a DAG directory and a state directory.
 - When `paths.log_dir`, `paths.artifact_dir`, `paths.dag_runs_dir`, or
   `paths.dag_run_work_dir` is set, by `config.yaml`, the environment, or a
   flag, a namespace's logs, artifacts, runs, or run work directories live
-  there instead, in `.namespaces/<name>/`. A volume set aside for any of them
+  there instead, in `namespaces/<name>/`. A volume set aside for any of them
   then holds every namespace's, and migration moves them within that volume.
+  None of these paths may be `paths.data_dir` itself, which keeps its own
+  `namespaces/`.
 - Outside `namespaces/`, Dagu keeps only server-wide state in
   `paths.data_dir`: the registry in `namespaces.json`, the queues defined in
   `config.yaml` in `server/`, and the rest of the Server row of
@@ -189,7 +191,8 @@ A namespace has a DAG directory and a state directory.
   `paths.webhooks_dir`, `paths.views_dir`, and `paths.event_store_dir`,
   only tell migration where v2 kept that data. v3.0 does not use them
   afterwards, and warns at startup when `paths.queue_dir`,
-  `paths.suspend_flags_dir`, or `paths.proc_dir` is set.
+  `paths.suspend_flags_dir`, `paths.proc_dir`, or `paths.event_store_dir` is
+  set.
 - Namespace names follow [Names](#names).
 - The server knows its namespaces only from the registry in
   `paths.data_dir` ([Identity and references](#identity-and-references)).
@@ -276,9 +279,9 @@ request, scheduler unit, or task ──▶ namespace ID ──▶ that namespace
 A DAG's base config is its namespace's `base.yaml`, then the DAG file. No
 server-wide base config applies. The default namespace's base config is the
 file at `paths.base_config`, which v2 applied to every DAG as the global
-base config. A migrated namespace reads v2's global, workspace, DAG order
-until it has a `base.yaml` of its own ([Migration](#migration)), so its
-DAGs keep the base config they ran with. A child started with `dag.run` runs in its caller's
+base config. [Migration](#migration) writes a migrated namespace's
+`base.yaml` from v2's global and workspace base configs, so its DAGs keep
+the settings they ran with. A child started with `dag.run` runs in its caller's
 namespace, so it gets that namespace's base config without carrying provenance.
 This holds whether the child is in the caller's file, in its own file, or in
 the library.
@@ -289,9 +292,7 @@ A namespace owns its base config, secrets, profiles, notification routes, and
 incident policies, and inherits none of them from the server or from
 another namespace. v2's global entries become the default namespace's. A change
 to one namespace's settings never changes what another namespace's DAGs run
-with. The one exception is a migrated namespace without a `base.yaml` of its
-own, which reads the default namespace's base config first
-([Base config](#base-config)).
+with.
 
 | Setting | A namespace's DAG uses |
 | --- | --- |
@@ -745,7 +746,7 @@ or a copy of one, before the upgrade.
 | DAG without a `workspace` label | Stays in the default namespace. Its file stays in `paths.dags_dir`; its runs, logs, and state move to `<data_dir>/namespaces/default/` |
 | DAG under `paths.alt_dags_dir` | Stays in place as a library DAG |
 | Global base config (`paths.base_config`) | The default namespace's base config, at the same path |
-| `<dags>/workspaces/X/base.yaml` | Stays where it is. Namespace `X` reads the global base config, then this file, as v2 did, until `<namespaces_dir>/X/base.yaml` exists |
+| `<dags>/workspaces/X/base.yaml` | Stays where it is, and nothing reads it any more. `<namespaces_dir>/X/base.yaml` gets the global base config's settings with this file's over them |
 | Secrets and profile entries of `X` | Namespace `X`'s secrets and profiles, still encrypted with the server's key |
 | Notification routes and incident policies of `X` | Namespace `X`'s routes and policies |
 | Global secrets, profiles, profile defaults, notification routes, and incident policies | The default namespace's. Namespace `X` also gets a copy of each one it inherited on v2: every global secret, profile, and profile default, the global routes when `X`'s route set has `inheritGlobal`, and the global policies when `X`'s policy set has `inheritParent`. An entry of `X`'s own with the same name stays as it is. Both flags are then dropped |
@@ -757,7 +758,8 @@ or a copy of one, before the upgrade.
 | `workspace` label | Kept as an ordinary label, apart from two rules below |
 
 - Migration moves no DAG file, base file, or wiki page, and edits none.
-  It writes the registry and moves state. A DAG outside the library that
+  It writes the registry and each migrated namespace's `base.yaml`, and
+  moves state. A DAG outside the library that
   ran on v2 runs on v3.0 from the same file, in the same working
   directory, with the same base config. The exceptions, which the report
   lists, are a DAG that v2 found through a symbolic link out of
@@ -818,12 +820,15 @@ or a copy of one, before the upgrade.
   the default namespace. A later document runs, as a child, in its caller's
   namespace with that namespace's base config, like any child in its caller's
   file. On v2 it loaded with its own label's base config.
-- While namespace `X` has no `<namespaces_dir>/X/base.yaml`, it reads its
-  base config in v2's order: the file at `paths.base_config`, then `X`'s
-  v2 base file, then the DAG file. A change to the default namespace's base
-  config then still reaches `X`. Once `<namespaces_dir>/X/base.yaml`
-  exists, it alone is `X`'s base config, and the namespaces page lists the
-  global settings to add to it.
+- Namespace `X` gets `<namespaces_dir>/X/base.yaml` with the settings v2
+  gave its DAGs: those of the file at `paths.base_config`, and those of
+  `X`'s v2 base file over them. It is a copy, as for the other settings, so
+  a later change to the default namespace's base config does not reach `X`.
+  Reading the default namespace's base config until `X` had a file of its
+  own would drop those settings without an error the day the file appears,
+  as with a git sync pull. A `base.yaml` that exists stays as it is. When
+  the file cannot be written, migration fails and names the directory,
+  since the DAGs would run without their settings.
 - Namespace `X`'s wiki is its v2 directory until the operator moves it to
   `<namespaces_dir>/X/wiki/`, and the default namespace's wiki leaves that
   directory out. Once `<namespaces_dir>/X/wiki/` exists, `X` uses it alone.
@@ -844,8 +849,9 @@ The report lists these items, which migration cannot settle alone:
 
 - Each run that migration cancelled, so the operator can retry it. The
   preview lists the runs that are live when it runs.
-- Each namespace's files that run in place, and whether it reads its base
-  config in v2's order.
+- Each namespace's files that run in place.
+- Each `base.yaml` that migration writes, and the v2 files it is made from,
+  since a later change to those files no longer reaches the namespace.
 - Each global entry copied into a workspace's namespace. Later changes to the
   default namespace's entry, including by a script that wrote v2's global
   entries, no longer reach the copies. A credential that every namespace uses
@@ -1040,10 +1046,11 @@ Criteria 23 and 24 apply from the release that ships the feature.
     directory there that holds no state may hold a DAG root. With
     `paths.log_dir`, `paths.artifact_dir`, `paths.dag_runs_dir`, or
     `paths.dag_run_work_dir` set, that part of its state lives there, in
-    `.namespaces/<name>/`.
+    `namespaces/<name>/`.
 14. Migration moves and edits no DAG file, base file, or wiki page. Each
     workspace DAG runs in place in its namespace, under its v2 name, in its
-    v2 directory, with its v2 base config, and its runs and state move.
+    v2 directory, with the settings of its v2 base configs, which migration
+    writes to its namespace's `base.yaml`, and its runs and state move.
 15. A namespace name that breaks the name rules is refused at creation.
 16. No UI, API, or CLI path changes a namespace's name. Delete is refused
     while the namespace has runs queued, running, or waiting, and for the
@@ -1055,9 +1062,7 @@ Criteria 23 and 24 apply from the release that ships the feature.
     directory holds a key of its own.
 19. A namespace DAG uses only its namespace's base config, secrets, profiles,
     notification routes, and incident policies. Changing one namespace's
-    settings leaves every other namespace's DAGs as they were. The one
-    exception is a migrated namespace without a `base.yaml` of its own,
-    which reads the default namespace's base config first.
+    settings leaves every other namespace's DAGs as they were.
 20. A display name takes any text up to 200 characters, and changing it
     moves nothing.
 21. A user who is not an admin and can see one namespace sees no namespace

@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -75,7 +75,7 @@ func TestRestartWithoutDefinitionListsNoDAGs(t *testing.T) {
 	th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "backup"}})
 	require.NoError(t, os.Remove(backup))
 	// A listing saves its index here.
-	index := filepath.Join(th.Config.Paths.DataDir, "cache", "dag-index")
+	index := filepath.Join(th.NamespacePaths.OtherStateDir, "cache", "dag-index")
 	require.NoError(t, os.RemoveAll(index))
 
 	err := th.RunCommandWithError(t, cmd.Restart(), test.CmdTest{Args: []string{"restart", "backup"}})

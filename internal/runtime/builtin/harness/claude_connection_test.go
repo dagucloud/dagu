@@ -23,14 +23,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
+	"github.com/dagucloud/dagu/v3/internal/aigateway"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/modelusage"
 )
 
 const (
@@ -155,7 +155,7 @@ func (c modelConnections) Connection(_ context.Context, name string) (*connectio
 	case c.conn.Name:
 		return c.conn, nil
 	case gatewayConnection:
-		return &connection.Connection{Workspace: "ops", Name: name, Provider: connection.ProviderMCP}, nil
+		return &connection.Connection{Namespace: "ops", Name: name, Provider: connection.ProviderMCP}, nil
 	}
 	return nil, connection.ErrNotFound
 }
@@ -246,7 +246,7 @@ func setUpStepIn(t *testing.T, base context.Context, name string, step ir.Step, 
 	gateway, err := aigateway.New(aigateway.Config{Keys: modelKeys{baseURL: provider.URL, cli: cli}})
 	require.NoError(t, err)
 	conn := &connection.Connection{
-		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "custom", AllowedModels: allowedModels, Protocols: map[connection.Protocol]connection.ModelProtocol{
 			cli.protocol: {Origin: provider.URL, Auth: cli.auth},
 		}},

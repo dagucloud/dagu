@@ -16,24 +16,24 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filematerialization "github.com/dagucloud/dagu/v2/internal/persis/file/materialization"
-	"github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/dagucloud/dagu/v2/internal/profile"
-	rtagent "github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/artifactpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logpath"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filematerialization "github.com/dagucloud/dagu/v3/internal/persis/file/materialization"
+	"github.com/dagucloud/dagu/v3/internal/proc"
+	"github.com/dagucloud/dagu/v3/internal/profile"
+	rtagent "github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 func (e *Engine) RunFile(ctx context.Context, path string, opts RunOptions) (*Run, error) {
@@ -358,7 +358,6 @@ func (e *Engine) loadYAML(ctx context.Context, data []byte, opts RunOptions) (*i
 func (e *Engine) loadOptions(opts RunOptions) []spec.LoadOption {
 	loadOpts := []spec.LoadOption{
 		spec.WithBaseConfig(e.cfg.Paths.BaseConfig),
-		spec.WithWorkspaceBaseConfigDir(e.cfg.WorkspaceBaseConfigDir()),
 		spec.WithDAGsDir(e.cfg.Paths.DAGsDir),
 	}
 	if opts.Name != "" {
@@ -487,7 +486,7 @@ func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts R
 			NoReuse:                  opts.NoReuse,
 			SecretStore:              stores.SecretStore,
 			SecretReferenceResolver:  stores.secretResolver,
-			ConnectionChecker:        stores.connectionChecker,
+			ConnectionChecker:        stores.connectionCheckerOf(dag),
 			IdentitySource:           identitySource,
 			ProfileStore:             stores.ProfileStore,
 			ProfileResolver:          stores.profileResolver,
@@ -551,7 +550,7 @@ func (e *Engine) runDistributed(ctx context.Context, dag *ir.DAG, runID string, 
 		return nil, err
 	}
 	taskOpts := []runtimeexec.TaskOption{
-		runtimeexec.WithBaseConfig(runtimeexec.ResolveBaseConfig(dag.BaseConfigData, e.cfg.Paths.BaseConfig), dag.BaseConfigWorkspace),
+		runtimeexec.WithBaseConfig(runtimeexec.ResolveBaseConfig(dag.BaseConfigData, e.cfg.Paths.BaseConfig)),
 		runtimeexec.WithTriggerType(ir.TriggerTypeManual),
 		runtimeexec.WithSkills(ir.SkillEntries(dag)),
 		// The worker loads the definition again, so the task carries the params
@@ -744,19 +743,18 @@ func (e *Engine) runtimeStores(ctx context.Context) RuntimeStores {
 	}
 	switch {
 	case !e.cfg.ConnectionsEnabled:
-		stores.connectionChecker = rtagent.NewDisabledConnectionChecker()
+		disabled := rtagent.NewDisabledConnectionChecker()
+		stores.connectionChecker = func(*ir.DAG) rtagent.ConnectionChecker { return disabled }
 	case stores.OpenConnectionStore != nil:
-		// The embedded engine has no event store, so its status changes
-		// record no event, as its runs record none.
-		stores.connectionChecker = rtagent.NewStoreConnectionChecker(stores.OpenConnectionStore, stores.ConnectionLocks, stores.ConnectionCatalogLocks, nil)
+		stores.connectionChecker = func(dag *ir.DAG) rtagent.ConnectionChecker {
+			return newV2ConnectionChecker(dag, stores.OpenConnectionStore, stores.ConnectionLocks, stores.ConnectionCatalogLocks)
+		}
 	}
-	if e.cfg.NamespacesEnabled {
-		if stores.SecretStore != nil {
-			stores.secretResolver = secret.NewNamespaceReferenceResolver(stores.SecretStore)
-		}
-		if stores.ProfileStore != nil {
-			stores.profileResolver = profile.NewNamespaceResolver(stores.ProfileStore, stores.SecretStore)
-		}
+	if stores.SecretStore != nil {
+		stores.secretResolver = secret.NewNamespaceReferenceResolver(stores.SecretStore)
+	}
+	if stores.ProfileStore != nil {
+		stores.profileResolver = profile.NewNamespaceResolver(stores.ProfileStore, stores.SecretStore)
 	}
 	return stores
 }

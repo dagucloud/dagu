@@ -14,12 +14,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/filenotify"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/filenotify"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
 	"github.com/fsnotify/fsnotify"
 )
 
@@ -929,15 +928,7 @@ func (s *AppStreamService) start(cfg AppStreamConfig) (*AppStreamService, error)
 			))
 		}
 	}
-	if workspaceBaseDir := workspace.BaseConfigDir(cfg.Paths.DAGsDir); workspaceBaseDir != "" {
-		service.watchers = append(service.watchers, newOneLevelDirectoryWatcher(
-			service.mux,
-			workspaceBaseDir,
-			false,
-			service.handleWorkspaceBaseConfigEvent,
-			service.publishReset,
-		))
-	}
+
 	if cfg.Paths.DataDir != "" {
 		// The scheduler state and the pause flag share one watcher while they
 		// share a directory.
@@ -1076,16 +1067,6 @@ func (s *AppStreamService) baseConfigEventHandler(name string) func(root, relPat
 		}
 		s.enqueueBaseConfigChange(op)
 	}
-}
-
-// handleWorkspaceBaseConfigEvent refreshes every DAG when the base config of a
-// workspace changes.
-func (s *AppStreamService) handleWorkspaceBaseConfigEvent(_, relPath string, op fsnotify.Op) {
-	parts := strings.Split(relPath, "/")
-	if len(parts) != 2 || parts[1] != workspace.BaseConfigFileName {
-		return
-	}
-	s.enqueueBaseConfigChange(op)
 }
 
 func (s *AppStreamService) enqueueBaseConfigChange(op fsnotify.Op) {

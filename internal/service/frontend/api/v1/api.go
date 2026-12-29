@@ -19,65 +19,64 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/a2apub"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/backfill"
-	"github.com/dagucloud/dagu/v2/internal/cloudaccess"
-	"github.com/dagucloud/dagu/v2/internal/cloudconn"
-	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
-	"github.com/dagucloud/dagu/v2/internal/cloudreport"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/connect"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
-	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
-	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
-	"github.com/dagucloud/dagu/v2/internal/dagpin"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dagsettings"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	incidentmodel "github.com/dagucloud/dagu/v2/internal/incident"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
-	"github.com/dagucloud/dagu/v2/internal/opencodehost"
-	"github.com/dagucloud/dagu/v2/internal/pagination"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/remotenode"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/samples"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
-	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
-	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
-	incidentservice "github.com/dagucloud/dagu/v2/internal/service/incident"
-	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
-	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
-	"github.com/dagucloud/dagu/v2/internal/service/resource"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/tunnel"
-	"github.com/dagucloud/dagu/v2/internal/view"
-	"github.com/dagucloud/dagu/v2/internal/wiki"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
-	"github.com/dagucloud/dagu/v2/internal/workspace/deprecation"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/a2apub"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/backfill"
+	"github.com/dagucloud/dagu/v3/internal/cloudaccess"
+	"github.com/dagucloud/dagu/v3/internal/cloudconn"
+	"github.com/dagucloud/dagu/v3/internal/cloudidentity"
+	"github.com/dagucloud/dagu/v3/internal/cloudreport"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection/connect"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity/probe"
+	"github.com/dagucloud/dagu/v3/internal/connection/modelcatalog"
+	"github.com/dagucloud/dagu/v3/internal/connection/toolcatalog"
+	"github.com/dagucloud/dagu/v3/internal/dagpin"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dagsettings"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	incidentmodel "github.com/dagucloud/dagu/v3/internal/incident"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	notificationmodel "github.com/dagucloud/dagu/v3/internal/notification"
+	"github.com/dagucloud/dagu/v3/internal/opencodehost"
+	"github.com/dagucloud/dagu/v3/internal/pagination"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	profilepkg "github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/publicwebhook"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/remotenode"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/samples"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	secretpkg "github.com/dagucloud/dagu/v3/internal/secret"
+	authservice "github.com/dagucloud/dagu/v3/internal/service/auth"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/api/pathutil"
+	frontendauth "github.com/dagucloud/dagu/v3/internal/service/frontend/auth"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/extauthz"
+	incidentservice "github.com/dagucloud/dagu/v3/internal/service/incident"
+	"github.com/dagucloud/dagu/v3/internal/service/namespaceaccess"
+	notificationservice "github.com/dagucloud/dagu/v3/internal/service/notification"
+	"github.com/dagucloud/dagu/v3/internal/service/resource"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/tunnel"
+	"github.com/dagucloud/dagu/v3/internal/view"
+	"github.com/dagucloud/dagu/v3/internal/wiki"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/getkin/kin-openapi/routers"
@@ -97,7 +96,7 @@ type API struct {
 	artifactRepository   *persis.ArtifactRepository
 	dagRunMgr            runtime.Manager
 	queueStore           queue.QueueStore
-	sharedQueues         queue.SharedQueues // Queues defined in config.yaml, while namespaces are on
+	sharedQueues         queue.SharedQueues // Queues defined in config.yaml
 	procRepository       processRepository
 	dagRunLeaseStore     dispatch.DAGRunLeaseStore
 	workerHeartbeatStore dispatch.WorkerHeartbeatStore
@@ -138,7 +137,6 @@ type API struct {
 	sandboxes            ServerSandboxHost // nil while the server serves no sandboxes
 	workerSandboxes      WorkerSandboxes   // nil without the sandboxes of workers
 	sandboxEndWait       time.Duration     // how long a stop or a deletion waits for the end
-	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
 	staticMCP            *toolcatalog.StaticMCPLister // opens Try it calls of static mcp connections
@@ -163,12 +161,11 @@ type API struct {
 	namespaceLifecycle   NamespaceLifecycle
 	runLogDir            string                   // Logs of the runs that the API queues
 	runArtifactDir       string                   // Artifacts of the runs that the API queues
-	baseConfigFallback   []string                 // The base config while paths.base_config does not exist
 	namespaceRequests    *namespaceaccess.Checker // Decides the namespaces a request may name
 	namespaceAPIs        func(namespace.Namespace) (*API, bool)
 	libraryAPIs          func(namespace.Namespace) (*API, bool)
 	namespaceDAGs        func(namespace.Namespace) (*persis.DAGRepository, bool)
-	routesOnce           sync.Once // Builds routes, which serve the API while namespaces are on
+	routesOnce           sync.Once // Builds routes, which serve the requests dispatched to the API
 	routes               http.Handler
 	a2aOnce              sync.Once        // Builds a2aAgents on first use
 	a2aAgents            *a2apub.Registry // The A2A publishing files of the API's namespace
@@ -186,22 +183,20 @@ type API struct {
 	selfUpgrader         SelfUpgrader
 	dagMutationNotifier  func(fileName string)
 	wikiMutationNotifier func()
-	baseConfigProvider   dagsettings.BaseConfigProvider
 	oidcRoleMapping      func() config.OIDCRoleMapping
 	openCodeHost         *opencodehost.Host
 	// admission refuses the requests that would admit a run while it is
 	// closed; nil admits them.
-	admission            *intake.Gate
-	workspaceDeprecation deprecation.Sources
-	serviceDAGFailures   failureStreaks
-	serviceDAGReads      serviceDAGDirectoryReads
-	activities           activityCache
-	activityReads        singleflight.Group
-	runChanges           runChanges
-	runNotices           runNotices
-	restartBackoffStore  schedulerstate.RestartBackoffStore
-	periodStore          schedulerstate.PeriodStore
-	process              serverProcess // What health reports of the server process
+	admission           *intake.Gate
+	serviceDAGFailures  failureStreaks
+	serviceDAGReads     serviceDAGDirectoryReads
+	activities          activityCache
+	activityReads       singleflight.Group
+	runChanges          runChanges
+	runNotices          runNotices
+	restartBackoffStore schedulerstate.RestartBackoffStore
+	periodStore         schedulerstate.PeriodStore
+	process             serverProcess // What health reports of the server process
 	// socketUser gives the user that a request on the local socket without
 	// a credential acts as, or is nil.
 	socketUser frontendauth.SocketUser
@@ -403,12 +398,6 @@ func WithCalendarStore(store persis.CalendarStore) APIOption {
 	}
 }
 
-func WithWorkspaceBaseConfigProvider(provider dagsettings.BaseConfigProvider) APIOption {
-	return func(a *API) {
-		a.baseConfigProvider = provider
-	}
-}
-
 // WithSecretStore returns an APIOption that sets the secret registry store.
 func WithSecretStore(store secretpkg.Store) APIOption {
 	return func(a *API) {
@@ -434,16 +423,6 @@ func WithConnections(store connection.Store, engine *connect.Engine, catalog *to
 func WithModelCatalog(catalog *modelcatalog.Reader) APIOption {
 	return func(a *API) {
 		a.modelCatalog = catalog
-	}
-}
-
-// WithStoredConnections returns an APIOption that sets what opens the
-// connections stored by an earlier run while the API has no connection
-// store. Workspace deletes and renames check them. open returns nil when
-// none are stored.
-func WithStoredConnections(open func() (connection.Store, error)) APIOption {
-	return func(a *API) {
-		a.storedConnections = open
 	}
 }
 
@@ -578,22 +557,6 @@ func WithWorkspaceStore(s workspace.Store) APIOption {
 	}
 }
 
-// WithWorkspaceDeprecation sets where the workspace settings that v3.0 stops
-// applying are read from.
-func WithWorkspaceDeprecation(src deprecation.Sources) APIOption {
-	return func(a *API) {
-		a.workspaceDeprecation = src
-	}
-}
-
-// WithBaseConfigFallback sets the base config files that apply while the
-// file at paths.base_config does not exist; see spec.WithBaseConfigFallback.
-func WithBaseConfigFallback(files ...string) APIOption {
-	return func(a *API) {
-		a.baseConfigFallback = files
-	}
-}
-
 // WithRunDirs sets the directories of the logs and artifacts of the runs
 // that the API queues, which are the default namespace's. Without it, they
 // are paths.log_dir and paths.artifact_dir.
@@ -603,8 +566,7 @@ func WithRunDirs(logDir, artifactDir string) APIOption {
 	}
 }
 
-// WithNamespaceAccess sets the namespace access checker. Setting it turns on the
-// API surface of namespaces, which stays off while namespaces are off.
+// WithNamespaceAccess sets the namespace access checker.
 func WithNamespaceAccess(c *namespaceaccess.Checker) APIOption {
 	return func(a *API) {
 		a.namespaceAccess = c
@@ -679,8 +641,8 @@ func WithDAGRunLeaseStore(store dispatch.DAGRunLeaseStore) APIOption {
 }
 
 // WithSharedQueues sets the store of the queues defined in config.yaml,
-// which every namespace shares while namespaces are on. The queue paths read
-// those queues' runs of every namespace the caller can see from it.
+// which every namespace shares. The queue paths read those queues' runs of
+// every namespace the caller can see from it.
 func WithSharedQueues(store queue.SharedQueues) APIOption {
 	return func(a *API) {
 		a.sharedQueues = store
@@ -769,7 +731,6 @@ func New(
 	for _, opt := range opts {
 		opt(a)
 	}
-	a.requireValidBaseConfigWiring()
 
 	a.SetGitSyncMode(cfg.GitSync.Enabled, cfg.GitSync.PushEnabled)
 
@@ -780,12 +741,6 @@ func New(
 // serves: their files are read-only while git sync is on with push off.
 func (a *API) SetGitSyncMode(enabled, pushEnabled bool) {
 	a.dagWritesDisabled.Store(enabled && !pushEnabled)
-}
-
-func (a *API) requireValidBaseConfigWiring() {
-	if a.baseConfigStore != nil && a.baseConfigProvider == nil {
-		panic("api: workspace base config provider must be configured when base config store is configured")
-	}
 }
 
 // runDirs returns the log and artifact directories of the runs that the API
@@ -846,7 +801,6 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		r.Use(frontendauth.Middleware(authOptions))
 		r.Use(a.externalIdentityMiddleware(frontendauth.PublicPathMatcher(authOptions)))
 		r.Use(a.restAuditSubjectMiddleware())
-		r.Use(a.namespacesOffMiddleware(mountedAPIPath))
 		r.Use(a.hideDesktopRoutes(mountedAPIPath))
 		r.Use(remoteNodeAuthorization)
 		r.Use(workerAccessAuthorization)
@@ -864,12 +818,11 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 			r.Use(a.createValidatorMiddleware(swagger))
 		}
 		r.Use(logDownloadDeadline(mountedAPIPath))
-		if a.namespaceAPIs != nil {
-			r.Use(refuseRemoteLibrary)
-		}
+		r.Use(refuseRemoteLibrary)
 		r.Use(withRemoteNode(a.remoteNodeResolver, mountedAPIPath, a.redactRemoteResponse))
 		// A remote node checks the body of a request that it serves.
 		r.Use(closedBodyMiddleware(swagger, mountedAPIPath))
+		r.Use(refuseWorkspaceAccess(mountedAPIPath))
 		r.Use(WebhookRequestContextMiddleware(a.webhookMaxPayloadSize()))
 
 		// The last middleware runs first, so the external check runs before
@@ -887,12 +840,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 			},
 			ResponseErrorHandlerFunc: a.handleError,
 		}
-		if a.namespaceAPIs != nil {
-			r.Mount("/", a.dispatchNamespaces(swagger, middlewares, options))
-			return
-		}
-		handler := api.NewStrictHandlerWithOptions(a, middlewares, options)
-		r.Mount("/", api.Handler(handler))
+		r.Mount("/", a.dispatchNamespaces(swagger, middlewares, options))
 	})
 
 	return nil
@@ -1657,8 +1605,6 @@ func mergeAuditSourceDetails(details map[string]any, source *audit.SourceContext
 	if _, named := details["service_account_id"]; !named {
 		put("service_account_id", source.ServiceAccountID)
 	}
-	put("requested_workspace", source.RequestedWorkspace)
-	put("resolved_workspace", source.ResolvedWorkspace)
 	put("subject_type", source.SubjectType)
 	put("subject_id", source.SubjectID)
 	put("subject_name", source.SubjectName)
@@ -1697,9 +1643,6 @@ func applyAuditDetailsToEntry(entry *audit.Entry, details map[string]any) {
 		entry.ResourceID = value
 	}
 	if value := get("workspace"); value != "" {
-		entry.Workspace = value
-	}
-	if value := get("resolved_workspace"); value != "" && entry.Workspace == "" {
 		entry.Workspace = value
 	}
 	if value := get("credential_id"); value != "" {

@@ -13,22 +13,22 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cloudreport"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
-	"github.com/dagucloud/dagu/v2/internal/opencodehost"
-	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	frontendfile "github.com/dagucloud/dagu/v2/internal/service/frontend/file"
-	"github.com/dagucloud/dagu/v2/internal/service/resource"
-	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/cloudreport"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/opencodehost"
+	fileeventstore "github.com/dagucloud/dagu/v3/internal/persis/file/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	frontendfile "github.com/dagucloud/dagu/v3/internal/service/frontend/file"
+	"github.com/dagucloud/dagu/v3/internal/service/resource"
+	"github.com/dagucloud/dagu/v3/internal/service/scheduler"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 	"github.com/spf13/cobra"
 )
 
@@ -62,7 +62,7 @@ Flags:
   --peer.cert-file string           Path to TLS certificate file for peer connections
   --peer.key-file string            Path to TLS key file for peer connections
   --peer.client-ca-file string      Path to CA certificate file for client verification (mTLS)
-  --peer.insecure                   Calls to a coordinator: true h2c; false TLS only; unset built-in TLS when its CA is known, else h2c
+  --peer.insecure                   Calls to a coordinator: true h2c; false TLS only; unset TLS when peer TLS files are set or the coordinator's CA is known, else h2c
   --peer.skip-tls-verify            Skip TLS certificate verification (insecure)
   --peer.ca-cert-file string        Path to the peer CA certificate
   --peer.ca-key-file string         Path to the private key of --peer.ca-cert-file
@@ -224,11 +224,9 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 	// follows it; it opens no store until it runs below, after the server is
 	// listed.
 	namespaces := serviceCtx.newNamespaceStoreCache()
-	if namespaces != nil {
-		serviceCtx.Persistence.ServiceRegistry = sharedRegistration{serviceCtx.Persistence.ServiceRegistry}
-	}
+	serviceCtx.Persistence.ServiceRegistry = sharedRegistration{serviceCtx.Persistence.ServiceRegistry}
 	openCodeHost := opencodehost.New(signalCtx, ctx.Config.OpenCode)
-	cleanupCancel, cleanupDone := startLocalAgentSessionCleanup(signalCtx, ctx.Persistence, namespaces, openCodeHost)
+	cleanupCancel, cleanupDone := startLocalAgentSessionCleanup(signalCtx, namespaces, openCodeHost)
 	defer func() {
 		stop()
 		shutdownCtx, shutdownCancel := localAgentSessionShutdownContext(ctx)
@@ -322,7 +320,7 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 	serverOpts = append(serverOpts, serviceCtx.servedNamespaces(namespaces)...)
 	// The server is listed before its cache opens any store, so a delete
 	// never misses it.
-	unregister, err := serviceCtx.registerServer(serviceCtx, namespaces)
+	unregister, err := serviceCtx.registerServer(serviceCtx)
 	if err != nil {
 		return err
 	}
@@ -477,8 +475,8 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 	// Stop all services gracefully
 	logger.Info(ctx, "Stopping all services")
 
-	// Stop coordinator first to unregister from service registry, which,
-	// while namespaces are on, the process leaves with the server instead
+	// Stop coordinator first. The process leaves the service registry with
+	// the server, not with the coordinator.
 	if coord != nil {
 		if err := coord.Stop(ctx); err != nil {
 			logger.Error(ctx, "Failed to stop coordinator",

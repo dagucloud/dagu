@@ -6,6 +6,7 @@ package gitsync_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,7 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v3/internal/gitsync"
 )
 
 func TestPullCreatesMissingDAGsDirOnInitialSync(t *testing.T) {
@@ -996,7 +997,9 @@ func TestRejectedPushPreservesDestructiveTargets(t *testing.T) {
 		},
 		{
 			name: "delete all missing",
+			// etl.yaml keeps the DAGs directory from looking lost.
 			files: []pullExternalTestFile{
+				{path: "etl.yaml", content: "steps: []\n"},
 				{path: "scripts/run.sh", content: "echo run\n"},
 			},
 			run: func(t *testing.T, env *pullExternalPushTest) {
@@ -1444,6 +1447,79 @@ func TestSupportingFileExecutableModePreserved(t *testing.T) {
 	assert.Equal(t, filemode.Executable, pullExternalHeadFile(t, env.remoteRepo, "scripts/moved.sh").Mode)
 }
 
+// A shell reads a script while it runs it. A pull that changes the script
+// leaves the file that the shell has open as it was: the shell reads the old
+// text to its end, and the next start reads the new one. Windows refuses to
+// replace a file that is open, so there the pull fails, names the file, and
+// changes it once the reader has closed it.
+func TestPullKeepsOpenScriptWhole(t *testing.T) {
+	t.Parallel()
+
+	const (
+		oldScript = "#!/bin/sh\necho old-1\nsleep 3\necho old-2\necho old-3\n"
+		newScript = "#!/bin/sh\n# new\necho NEW-1\necho NEW-2\necho NEW-3\necho NEW-4\n"
+	)
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "scripts/run.sh", content: oldScript, executable: true}})
+	scriptsDir := filepath.Join(env.dagsDir, "scripts")
+	scriptPath := filepath.Join(scriptsDir, "run.sh")
+	reader, err := os.Open(scriptPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reader.Close() })
+	firstLine := make([]byte, len("#!/bin/sh\n"))
+	_, err = io.ReadFull(reader, firstLine)
+	require.NoError(t, err)
+
+	commitPullExternalExecutableFile(t, env.seedRepo, env.seedPath, "scripts/run.sh", newScript, "change script")
+	env.pushSeed(t)
+	_, err = env.svc.Pull(env.ctx)
+	if runtime.GOOS == "windows" {
+		require.ErrorContains(t, err, "scripts/run.sh")
+	} else {
+		require.NoError(t, err)
+	}
+
+	rest, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	assert.Equal(t, oldScript, string(firstLine)+string(rest))
+	require.NoError(t, reader.Close())
+	if runtime.GOOS == "windows" {
+		_, err = env.svc.Pull(env.ctx)
+		require.NoError(t, err)
+	}
+	content, err := os.ReadFile(scriptPath)
+	require.NoError(t, err)
+	assert.Equal(t, newScript, string(content))
+	entries, err := os.ReadDir(scriptsDir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "a temporary file is left beside the script")
+}
+
+// A pull that changes an executable script keeps it executable, and a change
+// of the execute bit alone arrives as well.
+func TestPullAppliesExecuteBit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps no execute bit")
+	}
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "scripts/run.sh", content: "echo old\n", executable: true},
+		{path: "scripts/tool.sh", content: "echo tool\n"},
+	})
+	commitPullExternalExecutableFile(t, env.seedRepo, env.seedPath, "scripts/run.sh", "echo new\n", "change run")
+	commitPullExternalExecutableFile(t, env.seedRepo, env.seedPath, "scripts/tool.sh", "echo tool\n", "make tool executable")
+	env.pushSeed(t)
+
+	_, err := env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+
+	for _, name := range []string{"run.sh", "tool.sh"} {
+		info, err := os.Stat(filepath.Join(env.dagsDir, "scripts", name))
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o700), info.Mode().Perm(), name)
+	}
+}
+
 func TestPullAdoptsLegacyDocsDirectory(t *testing.T) {
 	t.Parallel()
 
@@ -1640,7 +1716,7 @@ func newPullExternalPushTest(t *testing.T, files []pullExternalTestFile) *pullEx
 
 // newPullExternalPushTestAt is newPullExternalPushTest with the sync path
 // syncPath, under which files must lie to be synced.
-func newPullExternalPushTestAt(t *testing.T, syncPath string, files []pullExternalTestFile) *pullExternalPushTest {
+func newPullExternalPushTestAt(t *testing.T, syncPath string, files []pullExternalTestFile, opts ...gitsync.ServiceOption) *pullExternalPushTest {
 	t.Helper()
 
 	ctx := context.Background()
@@ -1686,7 +1762,7 @@ func newPullExternalPushTestAt(t *testing.T, syncPath string, files []pullExtern
 			AuthorName:  "Test User",
 			AuthorEmail: "test@example.com",
 		},
-	}, dagsDir, filepath.Join(dagsDir, "wiki"), calendarsDir, dataDir)
+	}, dagsDir, filepath.Join(dagsDir, "wiki"), calendarsDir, dataDir, opts...)
 	_, err = svc.Pull(ctx)
 	require.NoError(t, err)
 
@@ -2434,6 +2510,96 @@ func removeStatePath(t *testing.T, dataDir, want string) {
 	data, err = json.Marshal(state)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(statePath, data, 0600))
+}
+
+// The base config of a namespace syncs as an item of its own: a round trip
+// covers pull, edit, delete, and a file that only the server has. No other
+// file named base is a base config, and no item is renamed to or from it.
+func TestBaseConfigLifecycle(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTestAt(t, "ops", []pullExternalTestFile{
+		{path: "ops/base.yaml", content: "env: []\n"},
+		{path: "ops/etl.yaml", content: "steps: []\n"},
+		{path: "ops/nested/base.yaml", content: "steps: []\n"},
+	}, gitsync.WithBaseConfig())
+	localPath := filepath.Join(env.dagsDir, "base.yaml")
+	assert.Equal(t, "env: []\n", readPullExternalTestFile(t, localPath))
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	require.Contains(t, status.Items, "base")
+	assert.Equal(t, gitsync.SyncItemKindBaseConfig, status.Items["base"].Kind)
+	assert.Equal(t, gitsync.StatusSynced, status.Items["base"].Status)
+	assert.Equal(t, gitsync.SyncItemKindDAG, status.Items["nested/base"].Kind)
+
+	require.NoError(t, os.WriteFile(localPath, []byte("env: [A: 1]\n"), 0600))
+	status, err = env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.StatusModified, status.Items["base"].Status)
+	_, err = env.svc.PublishAll(env.ctx, "edit base config", []string{"base"})
+	require.NoError(t, err)
+	assert.Equal(t, "env: [A: 1]\n", pullExternalFileContent(t, env.remoteRepo, "ops/base.yaml"))
+
+	require.Error(t, moveError(env.svc.Move(env.ctx, "base", "other", "bad move", false)))
+	require.Error(t, moveError(env.svc.Move(env.ctx, "etl", "base", "bad move", false)))
+
+	require.NoError(t, env.svc.Delete(env.ctx, "base", "delete base config", false))
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "ops/base.yaml")
+	assert.NoFileExists(t, localPath)
+
+	require.NoError(t, os.WriteFile(localPath, []byte("env: [B: 2]\n"), 0600))
+	views, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{{Path: "base"}})
+	require.NoError(t, err)
+	require.Len(t, views, 1, "a base config that no sync has recorded")
+	assert.Equal(t, gitsync.StatusUntracked, views[0].Status)
+	_, err = env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	_, err = env.svc.Publish(env.ctx, "base", "add base config", false)
+	require.NoError(t, err)
+	assert.Equal(t, "env: [B: 2]\n", pullExternalFileContent(t, env.remoteRepo, "ops/base.yaml"))
+}
+
+// A base config made on the server is kept as a conflict when the repository
+// has another one.
+func TestPullKeepsLocalBaseConfig(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTestAt(t, "", []pullExternalTestFile{{path: "etl.yaml", content: "steps: []\n"}}, gitsync.WithBaseConfig())
+	localPath := filepath.Join(env.dagsDir, "base.yaml")
+	require.NoError(t, os.WriteFile(localPath, []byte("env: [LOCAL: 1]\n"), 0600))
+	_, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "base.yaml", "env: [REMOTE: 1]\n", "add base config")
+	env.advanceRemote(t)
+
+	result, err := env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+	assert.Contains(t, result.Conflicts, "base")
+	assert.Equal(t, "env: [LOCAL: 1]\n", readPullExternalTestFile(t, localPath))
+}
+
+// The default namespace reads its base config from paths.base_config, so its
+// sync neither writes nor publishes a base.yaml.
+func TestBaseConfigOfDefaultNamespace(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{
+		{path: "base.yaml", content: "env: []\n"},
+		{path: "etl.yaml", content: "steps: []\n"},
+	})
+	localPath := filepath.Join(env.dagsDir, "base.yaml")
+	assert.NoFileExists(t, localPath)
+	require.NoError(t, os.WriteFile(localPath, []byte("env: [SECRET: 1]\n"), 0600))
+
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, status.Items, "base")
+	views, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{{Path: "base"}})
+	require.NoError(t, err)
+	assert.Empty(t, views)
+	_, err = env.svc.Publish(env.ctx, "base", "publish base config", false)
+	require.Error(t, err)
+	assert.Equal(t, "env: []\n", pullExternalFileContent(t, env.remoteRepo, "base.yaml"))
 }
 
 // Publishing files sync with the a2a directory as their own item kind: a

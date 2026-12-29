@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	openapi "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	openapi "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -176,6 +176,29 @@ func TestToDAGRunDetailsIncludesConnection(t *testing.T) {
 		Failure: ptrOf(openapi.NodeConnectionFailureNeedsAttention),
 	}, details.Nodes[0].Connection)
 	assert.Nil(t, details.Nodes[1].Connection)
+}
+
+// A run's detail shows whom each step acted as, in the order of its
+// identities, and leaves them out for a step without one.
+func TestToDAGRunDetailsIncludesIdentities(t *testing.T) {
+	t.Parallel()
+	const role, subject = "arn:aws:iam::111122223333:role/dagu-etl", "server:s1:namespace:default:dag:etl"
+	details := ToDAGRunDetails(ir.DAGRunStatus{
+		Name: "etl", DAGRunID: "run-1",
+		Nodes: []*ir.Node{
+			{Step: ir.Step{Name: "load"}, Identities: []ir.NodeIdentity{
+				{Provider: ir.IdentityProviderAWS, Target: role, Subject: subject, TokenID: "jti-1", Tokens: 3},
+				{Provider: ir.IdentityProviderOIDC, Target: "inventory", Subject: subject, TokenID: "jti-2", Tokens: 1},
+			}},
+			{Step: ir.Step{Name: "copy"}},
+		},
+	})
+
+	assert.Equal(t, &[]openapi.NodeIdentity{
+		{Provider: openapi.ConnectionProviderNameAws, Target: role, Subject: subject, TokenId: "jti-1", Tokens: 3},
+		{Provider: openapi.ConnectionProviderNameOidc, Target: "inventory", Subject: subject, TokenId: "jti-2", Tokens: 1},
+	}, details.Nodes[0].Identities)
+	assert.Nil(t, details.Nodes[1].Identities)
 }
 
 // A sub-DAG step's detail names the connections that caused its sub-DAG

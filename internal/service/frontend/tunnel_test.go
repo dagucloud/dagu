@@ -22,14 +22,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"tailscale.com/ipn"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/license"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/terminal"
+	"github.com/dagucloud/dagu/v3/internal/test"
 )
 
 // unknownVisitor names a visitor whose address the tunnel cannot tell.
@@ -454,34 +455,34 @@ type noSandboxHost struct{}
 func (noSandboxHost) OpenShell(context.Context, namespace.Namespace, string, string, io.Writer) (terminal.Sandbox, error) {
 	return nil, errors.New("no sandbox opens in this test")
 }
-func (noSandboxHost) ID() (string, error)                        { return "host", nil }
-func (noSandboxHost) List(context.Context) ([]owner.Info, error) { return nil, nil }
-func (noSandboxHost) Stop(context.Context, owner.Namespace, string) (owner.Ending, error) {
-	return nil, owner.ErrNotFound
+func (noSandboxHost) ID() (string, error)                          { return "host", nil }
+func (noSandboxHost) List(context.Context) ([]storage.Info, error) { return nil, nil }
+func (noSandboxHost) Stop(context.Context, storage.Namespace, string) (client.Ending, error) {
+	return nil, storage.ErrNotFound
 }
-func (noSandboxHost) Delete(context.Context, owner.Namespace, string) (owner.Ending, error) {
-	return nil, owner.ErrNotFound
+func (noSandboxHost) Delete(context.Context, storage.Namespace, string) (client.Ending, error) {
+	return nil, storage.ErrNotFound
 }
-func (noSandboxHost) Check(context.Context) error   { return nil }
-func (noSandboxHost) Unsupported() error            { return nil }
-func (noSandboxHost) Limits() (owner.Limits, error) { return owner.Limits{}, nil }
+func (noSandboxHost) Check(context.Context) error     { return nil }
+func (noSandboxHost) Unsupported() error              { return nil }
+func (noSandboxHost) Limits() (storage.Limits, error) { return storage.Limits{}, nil }
 
-func (noSandboxHost) Defaults() (owner.Defaults, error) { return owner.Defaults{}, nil }
+func (noSandboxHost) Defaults() (storage.Defaults, error) { return storage.Defaults{}, nil }
 
 func (noSandboxHost) OpenSignIn(context.Context, namespace.Namespace, string, io.Writer) (terminal.Sandbox, error) {
 	return nil, errors.New("no sandbox opens in this test")
 }
 
-func (noSandboxHost) SignIns(context.Context, owner.Namespace) ([]owner.SignIn, error) {
+func (noSandboxHost) SignIns(context.Context, storage.Namespace) ([]storage.SignIn, error) {
 	return nil, nil
 }
 
-func (noSandboxHost) SignOut(context.Context, owner.Namespace, string) error { return nil }
+func (noSandboxHost) SignOut(context.Context, storage.Namespace, string) error { return nil }
 
-func (noSandboxHost) Settings(context.Context) (owner.SettingsReport, error) {
-	return owner.SettingsReport{}, nil
+func (noSandboxHost) Settings(context.Context) (storage.SettingsReport, error) {
+	return storage.SettingsReport{}, nil
 }
 
-func (noSandboxHost) SetSettings(context.Context, owner.HostSettings) (owner.SettingsReport, error) {
-	return owner.SettingsReport{}, nil
+func (noSandboxHost) SetSettings(context.Context, storage.HostSettings) (storage.SettingsReport, error) {
+	return storage.SettingsReport{}, nil
 }

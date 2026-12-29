@@ -22,20 +22,21 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/clicache"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/docker"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/clicache"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/image"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
 )
 
 const (
@@ -55,15 +56,15 @@ var errNoNamespace = errors.New("the coordinator did not name the namespace of t
 
 // Sandbox is the sandbox of one attempt of a step.
 type Sandbox struct {
-	box     *owner.Sandbox
+	box     *client.Sandbox
 	folders sandbox.Folders
 	// namespace is the namespace of the sandbox, and name its name, which
 	// is "" for a sandbox of the run.
-	namespace owner.Namespace
+	namespace storage.Namespace
 	name      string
 	// host runs the sandbox, and keeps the builds of agent CLIs and the
 	// sign-ins.
-	host owner.Host
+	host storage.Host
 	// env is the whole environment of a command, and stepEnv the variables
 	// that the DAG gives the step, which env holds after those of the
 	// image.
@@ -73,7 +74,7 @@ type Sandbox struct {
 	// of the step that a command there sees: dir, the folders of the run,
 	// and the repository of a git worktree.
 	dir    string
-	shares []owner.Share
+	shares []client.Share
 	// tools are the folders of the programs that Dagu added to the
 	// sandbox for the step, which its commands see read-only.
 	tools []string
@@ -132,11 +133,11 @@ func Open(ctx context.Context, log io.Writer, cli string) (_ *Sandbox, err error
 	rCtx := runtime.GetDAGContext(ctx)
 	run := ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID)
 	var early *earlyCLI
-	box, err := owner.Open(ctx, host, owner.Request{
+	box, err := client.Open(ctx, host, client.Request{
 		Namespace: ns,
 		Run:       run,
 		Attempt:   rCtx.AttemptID,
-		Use:       owner.Use{DAG: rCtx.DAG.Name, Run: cmp.Or(rCtx.RootDAGRun, run), Step: env.Step.Name},
+		Use:       storage.Use{DAG: rCtx.DAG.Name, Run: cmp.Or(rCtx.RootDAGRun, run), Step: env.Step.Name},
 		Sandbox:   sb,
 		Defaults:  defaults,
 		Login:     login,
@@ -190,20 +191,20 @@ func (s *Sandbox) Env() []string { return slices.Clone(s.env) }
 // has the sandbox's own folder at each excluded folder that Command finds in
 // the working directory, as sandbox.Folders.Excluded does. An error of a run
 // on a worker names the worker.
-func (s *Sandbox) Command(ctx context.Context, access owner.Access, args []string) (*guest.Cmd, error) {
+func (s *Sandbox) Command(ctx context.Context, access client.Access, args []string) (*guest.Cmd, error) {
 	return s.CommandIn(ctx, s.dir, access, args)
 }
 
 // CommandIn is Command for a command that runs in dir. A command in another
 // folder than the working directory of the step sees none of the folders of
 // the step, and access shares dir.
-func (s *Sandbox) CommandIn(ctx context.Context, dir string, access owner.Access, args []string) (_ *guest.Cmd, err error) {
+func (s *Sandbox) CommandIn(ctx context.Context, dir string, access client.Access, args []string) (_ *guest.Cmd, err error) {
 	defer func() { err = onWorker(s.run, err) }()
 	return s.command(ctx, dir, access, args)
 }
 
 // command is CommandIn, whose error does not name the worker.
-func (s *Sandbox) command(ctx context.Context, dir string, access owner.Access, args []string) (*guest.Cmd, error) {
+func (s *Sandbox) command(ctx context.Context, dir string, access client.Access, args []string) (*guest.Cmd, error) {
 	var exclude []string
 	if dir == s.dir {
 		excluded, err := s.folders.Excluded(ctx, s.dir, s.exclude)
@@ -217,7 +218,7 @@ func (s *Sandbox) command(ctx context.Context, dir string, access owner.Access, 
 		exclude = excluded
 	}
 	for _, path := range s.tools {
-		access.Shares = append(access.Shares, owner.Share{Path: path, ReadOnly: true})
+		access.Shares = append(access.Shares, client.Share{Path: path, ReadOnly: true})
 	}
 	if err := makeMountPoints(s.folders, access.Shares); err != nil {
 		return nil, err
@@ -279,7 +280,7 @@ func (s *Sandbox) Worker() string {
 // run on a worker names the worker.
 func (s *Sandbox) AgentCLI(ctx context.Context, dir, binary string) (_ string, err error) {
 	defer func() { err = onWorker(s.run, err) }()
-	cmd, err := s.command(ctx, dir, owner.Access{}, []string{binary})
+	cmd, err := s.command(ctx, dir, client.Access{}, []string{binary})
 	if err != nil {
 		return "", err
 	}
@@ -317,7 +318,7 @@ func (s *Sandbox) addCLI(ctx context.Context, binary string, libc agentcli.Libc)
 // sandbox that Dagu makes from image, or returns nil for a sandbox that may not
 // need it and for a CLI without a build. Of no image but sandbox.DefaultImage is
 // it known before the pull that it lacks the CLI, and which C library it has.
-func fetchEarly(ctx context.Context, host owner.Host, binary, image string, log io.Writer) *earlyCLI {
+func fetchEarly(ctx context.Context, host storage.Host, binary, image string, log io.Writer) *earlyCLI {
 	release := agentcli.ReleaseOf(binary)
 	if release == nil || image != sandbox.DefaultImage {
 		return nil
@@ -329,7 +330,7 @@ func fetchEarly(ctx context.Context, host owner.Host, binary, image string, log 
 	return startEarlyCLI(ctx, func(ctx context.Context) {
 		// AgentCLI fetches the build when it is not in place, so its error
 		// tells of what lasts.
-		_ = owner.PrefetchCLI(ctx, host, binary, release.Version, build, log)
+		_ = storage.PrefetchCLI(ctx, host, binary, release.Version, build, log)
 	})
 }
 
@@ -337,7 +338,7 @@ func fetchEarly(ctx context.Context, host owner.Host, binary, image string, log 
 // namespace ns with libc that lacks the CLI, which Dagu downloads once for
 // host (Spec 117, "Agents"). log gets a line when the download starts.
 // Without such a build, the error says that the sandbox needs the CLI.
-func fetchCLI(ctx context.Context, host owner.Host, ns owner.Namespace, binary string, libc agentcli.Libc, log io.Writer) (*clicache.Held, error) {
+func fetchCLI(ctx context.Context, host storage.Host, ns storage.Namespace, binary string, libc agentcli.Libc, log io.Writer) (*clicache.Held, error) {
 	release := agentcli.ReleaseOf(binary)
 	if release == nil {
 		return nil, fmt.Errorf("the CLI %q is not in the sandbox, and Dagu knows no Linux build of it that it could add; install it in the image or in the sandbox", binary)
@@ -347,17 +348,17 @@ func fetchCLI(ctx context.Context, host owner.Host, ns owner.Namespace, binary s
 		return nil, fmt.Errorf("the CLI %q is not in the sandbox, and its vendor has no Linux build for %s with %s that Dagu could add; install it in the image or in the sandbox",
 			binary, goruntime.GOARCH, libcName(libc))
 	}
-	return owner.FetchCLI(ctx, host, ns, binary, release.Version, build, log)
+	return storage.FetchCLI(ctx, host, ns, binary, release.Version, build, log)
 }
 
 // ShellSandbox is a named sandbox that a person opened for shells, those of
 // "dagu sandbox shell" and of the terminal of the UI (Spec 117, "Commands").
 type ShellSandbox struct {
-	box *owner.Sandbox
+	box *client.Sandbox
 	// host runs the sandbox, and keeps the builds of agent CLIs.
-	host owner.Host
+	host storage.Host
 	// namespace is the namespace of the sandbox.
-	namespace owner.Namespace
+	namespace storage.Namespace
 	// clis holds the builds of agent CLIs that the shells use until Close.
 	clis []*clicache.Held
 	// log gets the notes of the shells.
@@ -365,10 +366,10 @@ type ShellSandbox struct {
 }
 
 // OpenShell opens the named sandbox of req on host for shells, as
-// owner.OpenShell does, with the defaults of host and the login of
+// client.OpenShell does, with the defaults of host and the login of
 // DOCKER_AUTH_CONFIG for its image. req.Log also gets the notes of its
 // shells.
-func OpenShell(ctx context.Context, host owner.Host, req owner.ShellRequest) (*ShellSandbox, error) {
+func OpenShell(ctx context.Context, host storage.Host, req client.ShellRequest) (*ShellSandbox, error) {
 	defaults, err := host.Defaults()
 	if err != nil {
 		return nil, err
@@ -378,7 +379,7 @@ func OpenShell(ctx context.Context, host owner.Host, req owner.ShellRequest) (*S
 		return nil, err
 	}
 	req.Defaults, req.Login = defaults, login
-	box, err := owner.OpenShell(ctx, host, req)
+	box, err := client.OpenShell(ctx, host, req)
 	if err != nil {
 		return nil, err
 	}
@@ -456,7 +457,7 @@ func (s *ShellSandbox) addCLIs(ctx context.Context, libc agentcli.Libc, missing 
 		if !ok {
 			continue
 		}
-		held, err := owner.FindCLI(s.host, cli.Harness.Binary, build)
+		held, err := storage.FindCLI(s.host, cli.Harness.Binary, build)
 		if err != nil {
 			return nil, err
 		}
@@ -639,7 +640,7 @@ func EndRun(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, endRunTimeout)
 	defer cancel()
 	rCtx := runtime.GetDAGContext(ctx)
-	return owner.EndRun(ctx, HostOf(config.GetConfig(ctx)), ns,
+	return storage.EndRun(ctx, HostOf(config.GetConfig(ctx)), ns,
 		ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID), rCtx.AttemptID)
 }
 
@@ -649,7 +650,7 @@ type namespaceKey struct{}
 // workerNamespace is the namespace of the sandboxes of a run on a worker,
 // with the namespace registry of the worker's host.
 type workerNamespace struct {
-	namespace owner.Namespace
+	namespace storage.Namespace
 	registry  namespace.Registry
 }
 
@@ -660,9 +661,9 @@ type workerNamespace struct {
 // registry is the namespace registry of the worker's host, which holds the
 // namespace when the worker shares the data directory of the server.
 func WithNamespace(ctx context.Context, id, name string, registry namespace.Registry) context.Context {
-	ns := owner.Namespace{ID: id, Name: name}
+	ns := storage.Namespace{ID: id, Name: name}
 	if id == "" {
-		ns = owner.Namespace{Name: namespace.DefaultName}
+		ns = storage.Namespace{Name: namespace.DefaultName}
 	}
 	return context.WithValue(ctx, namespaceKey{}, workerNamespace{namespace: ns, registry: registry})
 }
@@ -681,11 +682,11 @@ func stepSandbox(ctx context.Context, step ir.Step) (ir.Sandbox, error) {
 
 // HostOf returns how this host runs sandboxes. Every data directory of the
 // host shares its sandboxes.
-func HostOf(cfg *config.Config) owner.Host {
-	return owner.Host{
+func HostOf(cfg *config.Config) storage.Host {
+	return storage.Host{
 		Dir:         sandbox.HostDir(cfg.Paths.HostDataDir()),
 		DenyNetwork: cfg.Sandbox.DenyNetwork,
-		Configured: owner.HostSettings{
+		Configured: storage.HostSettings{
 			MaxMemory:     cfg.Sandbox.MaxMemory,
 			MaxCPUs:       cfg.Sandbox.MaxCPUs,
 			MaxDisk:       cfg.Sandbox.MaxDisk,
@@ -695,32 +696,31 @@ func HostOf(cfg *config.Config) owner.Host {
 			DefaultMemory: cfg.Sandbox.DefaultMemory,
 			DefaultDisk:   cfg.Sandbox.DefaultDisk,
 		},
-		Namespaces: cfg.NamespacesEnabled,
 	}
 }
 
 // namespaceOf returns the namespace of the sandboxes of the run of ctx: the
 // one of WithNamespace, or else that of the run on this host, the default
-// one with namespaces off. A run on a worker without the namespace of
+// one when the run names none. A run on a worker without the namespace of
 // WithNamespace, or without its name, which a coordinator of an older
 // release does not give, gets errNoNamespace: the namespace of the worker's
 // own runs is not that of the run.
-func namespaceOf(ctx context.Context) (owner.Namespace, error) {
+func namespaceOf(ctx context.Context) (storage.Namespace, error) {
 	worker, ok := ctx.Value(namespaceKey{}).(workerNamespace)
 	rCtx := runtime.GetDAGContext(ctx)
 	switch {
 	case ok && worker.namespace.Name != "":
 		return worker.namespace, nil
 	case ok, dispatch.IsRemoteWorkerID(rCtx.WorkerID):
-		return owner.Namespace{}, errNoNamespace
+		return storage.Namespace{}, errNoNamespace
 	}
-	return owner.Namespace{ID: rCtx.NamespaceID, Name: cmp.Or(rCtx.Namespace, namespace.DefaultName)}, nil
+	return storage.Namespace{ID: rCtx.NamespaceID, Name: cmp.Or(rCtx.Namespace, namespace.DefaultName)}, nil
 }
 
 // sandboxNamespace returns the namespace of namespaceOf, which is
 // Namespace.Remote for a run on a worker when the registry of this host
 // does not hold it.
-func sandboxNamespace(ctx context.Context) (owner.Namespace, error) {
+func sandboxNamespace(ctx context.Context) (storage.Namespace, error) {
 	ns, err := namespaceOf(ctx)
 	worker, ok := ctx.Value(namespaceKey{}).(workerNamespace)
 	if err != nil || !ok {
@@ -733,7 +733,7 @@ func sandboxNamespace(ctx context.Context) (owner.Namespace, error) {
 // server gives a worker, as Namespace.Remote when registry, the namespace
 // registry of the host of the worker, does not hold it: this host cannot
 // tell when such a namespace is deleted.
-func WorkerNamespace(ctx context.Context, ns owner.Namespace, registry namespace.Registry) (owner.Namespace, error) {
+func WorkerNamespace(ctx context.Context, ns storage.Namespace, registry namespace.Registry) (storage.Namespace, error) {
 	if ns.ID == "" {
 		return ns, nil
 	}
@@ -742,7 +742,7 @@ func WorkerNamespace(ctx context.Context, ns owner.Namespace, registry namespace
 	case errors.Is(err, namespace.ErrNotFound):
 		ns.Remote = true
 	case err != nil:
-		return owner.Namespace{}, fmt.Errorf("look up namespace %s in the registry of this host: %w", ns.Name, err)
+		return storage.Namespace{}, fmt.Errorf("look up namespace %s in the registry of this host: %w", ns.Name, err)
 	}
 	return ns, nil
 }
@@ -800,7 +800,7 @@ func commandEnv(imageEnv []string, stepEnv map[string]string) []string {
 	for _, name := range slices.Sorted(maps.Keys(stepEnv)) {
 		env = append(env, name+"="+stepEnv[name])
 	}
-	return append(env, owner.SandboxVariable+"=1")
+	return append(env, client.SandboxVariable+"=1")
 }
 
 // sharesOf returns what a command of the step in its working directory sees
@@ -809,7 +809,7 @@ func commandEnv(imageEnv []string, stepEnv map[string]string) []string {
 // files of its identities, that of the attempt read-only, as in a container
 // (Spec 116, "Containers"). Each comes from Dagu, and none from a variable,
 // which a step can set.
-func sharesOf(env runtime.Env) []owner.Share {
+func sharesOf(env runtime.Env) []client.Share {
 	paths := []string{env.WorkingDir}
 	for _, dir := range []string{env.RunArtifactDir, env.RunWorkDir} {
 		if dir != "" {
@@ -819,16 +819,16 @@ func sharesOf(env runtime.Env) []owner.Share {
 	if env.OutputFile != "" {
 		paths = append(paths, filepath.Dir(env.OutputFile))
 	}
-	var shares []owner.Share
+	var shares []client.Share
 	if id := env.Identity; id != nil && id.AttemptDir != "" {
-		shares = append(shares, owner.Share{Path: id.AttemptDir, ReadOnly: true})
+		shares = append(shares, client.Share{Path: id.AttemptDir, ReadOnly: true})
 		if id.ConfigDir != "" {
 			paths = append(paths, id.Dir.ConfigPath())
 		}
 	}
 	slices.Sort(paths)
 	for _, path := range slices.Compact(paths) {
-		shares = append(shares, owner.Share{Path: path})
+		shares = append(shares, client.Share{Path: path})
 	}
 	return shares
 }
@@ -838,12 +838,12 @@ func sharesOf(env runtime.Env) []owner.Share {
 // it: the sandbox cannot make one there that this host does not have. The path
 // of the share above follows the rule of folders, and no link below it is
 // followed.
-func makeMountPoints(folders sandbox.Folders, shares []owner.Share) error {
+func makeMountPoints(folders sandbox.Folders, shares []client.Share) error {
 	for _, share := range shares {
 		if share.Source == "" {
 			continue
 		}
-		var above owner.Share
+		var above client.Share
 		var name string
 		for _, other := range shares {
 			rel, err := filepath.Rel(other.Path, share.Path)

@@ -39,9 +39,8 @@ auth:
 // a warning for each old key.
 func TestLoad_LegacyNamespaceKeys(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "projects")
-	cfg := loadFromYAML(t, "experimental_projects: true\npaths:\n  projects_dir: "+dir+"\n"+legacyNamespaceKeysYAML)
+	cfg := loadFromYAML(t, "paths:\n  projects_dir: "+dir+"\n"+legacyNamespaceKeysYAML)
 
-	require.True(t, cfg.NamespacesEnabled)
 	require.Equal(t, dir, cfg.Paths.NamespacesDir)
 	require.True(t, cfg.Paths.Explicit.NamespacesDir)
 	oidc, proxy := cfg.Server.Auth.OIDC.RoleMapping, cfg.Server.Auth.Proxy.RoleMapping
@@ -50,7 +49,6 @@ func TestLoad_LegacyNamespaceKeys(t *testing.T) {
 	require.Equal(t, map[string][]NamespaceMappingGrant{"Team": {{Namespace: "payments", Role: "developer"}}}, proxy.NamespaceMappings)
 	require.Equal(t, namespaceAccessAll, proxy.DefaultNamespaceAccess)
 	for _, warning := range []string{
-		"experimental_projects is read as experimental_namespaces until v3.1; rename it",
 		"paths.projects_dir is read as paths.namespaces_dir until v3.1; rename it",
 		"auth.oidc.role_mapping.project_mappings is read as auth.oidc.role_mapping.namespace_mappings until v3.1; rename it",
 		"auth.oidc.role_mapping.default_project_access is read as auth.oidc.role_mapping.default_namespace_access until v3.1; rename it",
@@ -67,13 +65,11 @@ func TestLoad_LegacyNamespaceKeys(t *testing.T) {
 func TestLoad_LegacyNamespaceVariables(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "projects")
 	cfg := loadWithEnv(t, "auth:\n  mode: builtin\n", map[string]string{
-		"DAGU_EXPERIMENTAL_PROJECTS":            "true",
 		"DAGU_PROJECTS_DIR":                     dir,
 		"DAGU_AUTH_OIDC_PROJECT_MAPPINGS":       `{"SRE":[{"project":"payments","role":"operator"}]}`,
 		"DAGU_AUTH_OIDC_DEFAULT_PROJECT_ACCESS": "none",
 	})
 
-	require.True(t, cfg.NamespacesEnabled)
 	require.Equal(t, dir, cfg.Paths.NamespacesDir)
 	oidc := cfg.Server.Auth.OIDC.RoleMapping
 	require.Equal(t, map[string][]NamespaceMappingGrant{"SRE": {{Namespace: "payments", Role: "operator"}}}, oidc.NamespaceMappings)
@@ -83,33 +79,17 @@ func TestLoad_LegacyNamespaceVariables(t *testing.T) {
 		"auth.oidc.role_mapping.default_namespace_access until v3.1; rename it")
 }
 
-// While namespaces are off, an old key changes nothing a user sees: it
-// warns of nothing and no setting conflicts with it.
-func TestLoad_LegacyNamespaceKeysWhileNamespacesOff(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "projects")
-	cfg := loadFromYAML(t, "paths:\n  projects_dir: "+dir+"\n  namespaces_dir: "+dir+"2\n"+legacyNamespaceKeysYAML)
-
-	require.False(t, cfg.NamespacesEnabled)
-	require.Equal(t, dir+"2", cfg.Paths.NamespacesDir)
-	require.Empty(t, cfg.Warnings)
-	require.Equal(t, dir+"2", ProfilePaths(cfg.Paths, false)["paths.projects_dir"])
-	require.NotContains(t, ProfilePaths(cfg.Paths, false), "paths.namespaces_dir")
-}
-
-// A setting and its old key set together are refused while namespaces are
-// on.
+// A setting and its old key set together are refused.
 func TestLoad_LegacyNamespaceKeyBesideNewKey(t *testing.T) {
 	dir := t.TempDir()
 	for _, tc := range []struct {
 		name, yaml, want string
 	}{
-		{"Switch", "experimental_projects: true\nexperimental_namespaces: true\n",
-			"experimental_projects and experimental_namespaces are both set; remove experimental_projects"},
-		{"Dir", namespacesOn + "paths:\n  projects_dir: " + dir + "\n  namespaces_dir: " + dir + "\n",
+		{"Dir", "paths:\n  projects_dir: " + dir + "\n  namespaces_dir: " + dir + "\n",
 			"paths.projects_dir and paths.namespaces_dir are both set; remove paths.projects_dir"},
-		{"Mappings", namespacesOn + "auth:\n  oidc:\n    role_mapping:\n      project_mappings: {a: []}\n      namespace_mappings: {a: []}\n",
+		{"Mappings", "auth:\n  oidc:\n    role_mapping:\n      project_mappings: {a: []}\n      namespace_mappings: {a: []}\n",
 			"auth.oidc.role_mapping.project_mappings and auth.oidc.role_mapping.namespace_mappings are both set"},
-		{"Grant", namespacesOn + "auth:\n  oidc:\n    role_mapping:\n      namespace_mappings:\n        a:\n          - {namespace: x, project: y, role: viewer}\n",
+		{"Grant", "auth:\n  oidc:\n    role_mapping:\n      namespace_mappings:\n        a:\n          - {namespace: x, project: y, role: viewer}\n",
 			`auth.oidc.role_mapping.namespace_mappings: a grant of group "a" sets namespace and project; remove project`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -123,7 +103,7 @@ func TestOIDCPolicyLoaderReadsLegacyNamespaceKeys(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(configFile, []byte(legacyNamespaceKeysYAML), 0600))
 
-	policy, err := NewOIDCPolicyLoader([]string{configFile}, OIDCPolicy{}, true).Load()
+	policy, err := NewOIDCPolicyLoader([]string{configFile}, OIDCPolicy{}).Load()
 	require.NoError(t, err)
 	require.Equal(t, map[string][]NamespaceMappingGrant{"sre": {{Namespace: "payments", Role: "operator"}}},
 		policy.RoleMapping.NamespaceMappings)
@@ -148,17 +128,12 @@ func TestLoad_LegacyNamespacesDirInPlace(t *testing.T) {
 	warning := "the DAGs of namespaces stay in " + legacy + ", where a release with projects put them; " +
 		"before v3.1, rename that folder to " + filepath.Join(home, "namespaces") + " or set paths.namespaces_dir to it"
 
-	cfg := load(namespacesOn)
+	cfg := load("")
 	require.Equal(t, legacy, cfg.Paths.NamespacesDir)
 	require.Contains(t, cfg.Warnings, warning)
 
-	// Dagu Desktop records the folder while namespaces are off too.
-	cfg = load("")
-	require.Equal(t, legacy, cfg.Paths.NamespacesDir)
-	require.NotContains(t, cfg.Warnings, warning)
-
 	require.NoError(t, os.Rename(legacy, filepath.Join(home, "namespaces")))
-	cfg = load(namespacesOn)
+	cfg = load("")
 	require.Equal(t, filepath.Join(home, "namespaces"), cfg.Paths.NamespacesDir)
 	require.NotContains(t, cfg.Warnings, warning)
 }

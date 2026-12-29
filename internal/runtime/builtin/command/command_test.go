@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1396,8 +1396,8 @@ func TestSetupScript(t *testing.T) {
 			if goruntime.GOOS != "windows" {
 				info, err := os.Stat(scriptFile)
 				require.NoError(t, err)
-				// Check that it's executable (at least user execute bit)
-				assert.True(t, info.Mode()&0100 != 0, "script should be executable")
+				// The script can hold inserted secrets, so only its owner has access.
+				assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
 			}
 		})
 	}

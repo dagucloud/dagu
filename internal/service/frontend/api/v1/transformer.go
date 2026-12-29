@@ -12,17 +12,16 @@ import (
 	"os"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/humantask"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/rerun"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agentloop"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/humantask"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/rerun"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agentloop"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 const maxIntValue = int(^uint(0) >> 1)
@@ -69,18 +68,6 @@ func paramOverrideTexts(overrides map[string]json.RawMessage) map[string]string 
 	return texts
 }
 
-func workspaceResponseNameFromLabels(labels ir.Labels) *string {
-	workspaceName, ok := workspace.WorkspaceNameFromLabels(labels)
-	if !ok {
-		return nil
-	}
-	return ptrOf(workspaceName)
-}
-
-func workspaceResponseNameFromLabelStrings(labels []string) *string {
-	return workspaceResponseNameFromLabels(ir.NewLabels(labels))
-}
-
 func toDAG(dag *ir.DAG) api.DAG {
 	schedules := make([]api.Schedule, len(dag.Schedule))
 	for i, s := range dag.Schedule {
@@ -90,7 +77,6 @@ func toDAG(dag *ir.DAG) api.DAG {
 	return api.DAG{
 		Name:          dag.Name,
 		Group:         ptrOf(dag.Group),
-		Workspace:     workspaceResponseNameFromLabels(dag.Labels),
 		Description:   ptrOf(dag.Description),
 		Params:        ptrOf(dag.Params),
 		DefaultParams: ptrOf(dag.DefaultParams),
@@ -437,7 +423,6 @@ func toDAGRunSummary(s ir.DAGRunStatus) api.DAGRunSummary {
 	return api.DAGRunSummary{
 		Name:               s.Name,
 		DagRunId:           s.DAGRunID,
-		Workspace:          workspaceResponseNameFromLabelStrings(s.Labels),
 		Params:             ptrOf(s.Params),
 		ProfileName:        toRuntimeProfileName(s.ProfileName),
 		QueuedAt:           ptrOf(s.QueuedAt),
@@ -586,7 +571,6 @@ func toDAGRunDetails(s ir.DAGRunStatus, convertNode func(*ir.Node) api.Node) api
 		Name:                   s.Name,
 		Params:                 ptrOf(s.Params),
 		DagRunId:               s.DAGRunID,
-		Workspace:              workspaceResponseNameFromLabelStrings(s.Labels),
 		Error:                  runError,
 		ProfileName:            toRuntimeProfileName(s.ProfileName),
 		QueuedAt:               ptrOf(s.QueuedAt),
@@ -758,6 +742,19 @@ func toNode(node *ir.Node) api.Node {
 			Account: ptrOf(conn.Account),
 			Failure: ptrOf(api.NodeConnectionFailure(conn.Failure)),
 		}
+	}
+	if len(node.Identities) > 0 {
+		identities := make([]api.NodeIdentity, len(node.Identities))
+		for i, identity := range node.Identities {
+			identities[i] = api.NodeIdentity{
+				Provider: api.ConnectionProviderName(identity.Provider),
+				Target:   identity.Target,
+				Subject:  identity.Subject,
+				TokenId:  identity.TokenID,
+				Tokens:   identity.Tokens,
+			}
+		}
+		result.Identities = &identities
 	}
 	result.ConnectionCause = ptrOf(node.ConnectionCause)
 	if len(node.MCPConnections) > 0 {

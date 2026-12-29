@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	wikimodel "github.com/dagucloud/dagu/v2/internal/wiki"
+	wikimodel "github.com/dagucloud/dagu/v3/internal/wiki"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

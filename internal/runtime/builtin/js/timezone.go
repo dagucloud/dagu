@@ -13,7 +13,7 @@ import (
 	"time"
 	_ "time/tzdata" // Ensure IANA zones resolve inside containers and on Windows when TZ is set.
 
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 	"github.com/dop251/goja"
 )
 

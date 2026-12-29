@@ -21,11 +21,7 @@ import {
   Tags as LabelsIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import {
-  withoutWorkspaceLabels,
-  workspaceSelectionKey,
-  workspaceSelectionQuery,
-} from '@/lib/workspace';
+import { withoutWorkspaceLabels } from '@/lib/workspace';
 import type { components } from '@/api/v1/schema';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
@@ -33,7 +29,6 @@ import { I18nProps } from '@/i18n/I18nProps';
 type DAGFile = components['schemas']['DAGFile'];
 
 interface Props {
-  selectedWorkspace: string;
   onSelect: (fileName: string) => void;
   onOpenChange?: (isOpen: boolean) => void;
 }
@@ -44,11 +39,6 @@ export function TemplateSelector({
 }: Props): React.ReactElement {
   const appBarContext = useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
-  const workspaceQuery = useMemo(
-    () => workspaceSelectionQuery(appBarContext.workspaceSelection),
-    [appBarContext.workspaceSelection]
-  );
-  const workspaceKey = workspaceSelectionKey(appBarContext.workspaceSelection);
 
   const [isOpen, setIsOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -76,7 +66,7 @@ export function TemplateSelector({
   const { data: labelsData } = useQuery(
     '/dags/labels',
     whenEnabled(isOpen && isLabelFilterOpen, {
-      params: { query: { remoteNode, ...workspaceQuery } },
+      params: { query: { remoteNode } },
     })
   );
   const availableLabels = useMemo(
@@ -96,7 +86,6 @@ export function TemplateSelector({
           ...(selectedLabels.length > 0
             ? { labels: selectedLabels.join(',') }
             : {}),
-          ...workspaceQuery,
         },
       },
     })
@@ -166,7 +155,7 @@ export function TemplateSelector({
     setDebouncedTerm('');
     setSelectedLabels([]);
     setHighlightedIndex(-1);
-  }, [remoteNode, workspaceKey]);
+  }, [remoteNode]);
 
   // Scroll highlighted item into view
   useEffect(() => {

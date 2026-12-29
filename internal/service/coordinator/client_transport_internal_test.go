@@ -34,13 +34,18 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/test/peercert"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/test/peercert"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
-// Each row of Spec 108 §Client Transport, in its order of precedence.
+// otherCoordinator is a registry entry with built-in TLS that no test
+// coordinator has. With it alone in the registry, the address of a test
+// coordinator is unlisted.
+var otherCoordinator = serviceregistry.HostInfo{Host: "127.0.0.1", Port: 1, TLS: serviceregistry.TLSBuiltin}
+
+// Each row of Spec 108 §TLS or plaintext, in its order of precedence.
 func TestStartTransport(t *testing.T) {
 	t.Parallel()
 
@@ -57,8 +62,8 @@ func TestStartTransport(t *testing.T) {
 		{name: "InsecureTrue", config: Config{Insecure: true, BuiltinCAFile: "ca.crt", PublishedCAFile: published}, want: "h2c (from peer.insecure: true)"},
 		{name: "TLSFiles", config: Config{CertFile: "client.crt", KeyFile: "client.key", PublishedCAFile: published}, want: "TLS (from peer.insecure: false)"},
 		{name: "SkipTLSVerify", config: Config{SkipTLSVerify: true}, want: "TLS (from peer.insecure: false)"},
-		// TLS files without peer.insecure: false select no TLS.
-		{name: "UnsetIgnoresTLSFiles", config: unset(Config{CAFile: "ca.crt"}), want: "h2c (from no TLS source)"},
+		{name: "UnsetTLSFiles", config: unset(Config{CAFile: "ca.crt"}), want: "TLS (from peer TLS files)"},
+		{name: "UnsetSkipTLSVerify", config: unset(Config{SkipTLSVerify: true}), want: "h2c (from no TLS source)"},
 		{name: "WorkerCertificate", config: unset(Config{workerCert: &workerCredential{}, BuiltinCAFile: "ca.crt", PublishedCAFile: published}), want: "built-in TLS (from worker certificate)"},
 		{name: "InsecureFalseWorkerCertificate", config: Config{workerCert: &workerCredential{}}, want: "built-in TLS (from worker certificate)"},
 		{name: "Invite", config: unset(Config{invite: &Invite{}, PublishedCAFile: published}), want: "built-in TLS (from worker.invite)"},
@@ -151,10 +156,9 @@ func TestClientTransportUnlistedAddress(t *testing.T) {
 	t.Parallel()
 
 	coord := serveTestCoordinator(t, builtinCredentials(t, newTestCA(t)))
-	local := serviceregistry.HostInfo{Host: "127.0.0.1", Port: 1, TLS: serviceregistry.TLSBuiltin}
 	config := unset(*DefaultConfig())
 	config.PublishedCAFile = publishedCA(t, newTestCA(t))
-	cli := newTestClient(t, &config, local)
+	cli := newTestClient(t, &config, otherCoordinator)
 	clock := fakeClock(cli)
 	member := coord.member("")
 
@@ -174,29 +178,25 @@ func TestClientTransportUnlistedAddress(t *testing.T) {
 	assert.False(t, coord.lastTLS.Load())
 }
 
-// A new client keeps working with a coordinator that serves h2c only, such
-// as one that a downgrade left behind its published CA certificate: the
-// handshake fails at the transport level, and the same call succeeds over
-// h2c. When the window ends, the client opens a new connection, which tries
-// built-in TLS again (Spec 108 §Fallback to h2c).
-func TestClientTransportFallback(t *testing.T) {
+// A client that has nothing to verify a coordinator with but the published
+// CA certificate keeps working with one of another Dagu that serves h2c
+// only: the handshake fails at the transport level, and the same call
+// succeeds over h2c. When the window ends, the client opens a new
+// connection, which tries built-in TLS again.
+func TestClientTransportUnlistedPlaintext(t *testing.T) {
 	t.Parallel()
 
 	coord := serveTestCoordinator(t, insecure.NewCredentials())
 	config := unset(*DefaultConfig())
 	config.PublishedCAFile = publishedCA(t, newTestCA(t))
-	member := coord.member(serviceregistry.TLSBuiltin)
-	cli := newTestClient(t, &config, member)
+	member := coord.member("")
+	cli := newTestClient(t, &config, otherCoordinator)
 	clock := fakeClock(cli)
 
 	lines := healthCheck(t, cli, member)
 	assert.False(t, coord.lastTLS.Load())
-	require.Len(t, lines, 2, lines)
-	assert.Equal(t, "WARN", lines[0].Level)
-	assert.Equal(t, "Built-in TLS failed on the network path; using h2c for 10 minutes", lines[0].Msg)
-	assert.Equal(t, coord.addr, lines[0].Addr)
-	assert.NotEmpty(t, lines[0].Error)
-	assert.Equal(t, []string{"Peer transport to " + coord.addr + ": h2c (from tls failed on the network path)"}, transportLines(lines))
+	require.Len(t, lines, 1, lines)
+	assert.Equal(t, []string{"Peer transport to " + coord.addr + ": h2c (from no TLS source)"}, transportLines(lines))
 
 	clock.Add(int64(h2cWindowLength - time.Second))
 	reconnect(t, cli)
@@ -206,6 +206,147 @@ func TestClientTransportFallback(t *testing.T) {
 	clock.Add(int64(time.Second))
 	healthCheck(t, cli, member)
 	assert.Equal(t, int32(2), coord.tlsHellos.Load(), "built-in TLS again after 10 minutes")
+}
+
+// A client on h2c for an unlisted address moves to built-in TLS once the
+// registry lists the address, before the h2c window ends.
+func TestClientTransportListedDuringWindow(t *testing.T) {
+	t.Parallel()
+
+	ca := newTestCA(t)
+	coord := serveTestCoordinator(t, builtinCredentials(t, ca))
+	config := unset(*DefaultConfig())
+	config.PublishedCAFile = publishedCA(t, ca)
+	cli := newTestClient(t, &config, otherCoordinator)
+	clock := fakeClock(cli)
+	now := cli.transport.now()
+	require.True(t, cli.transport.windows.open(coord.addr, h2cWindow{Until: now.Add(h2cWindowLength), Source: sourceNoTLS}, now))
+	member := coord.member(serviceregistry.TLSBuiltin)
+	healthCheck(t, cli, member)
+	require.False(t, coord.lastTLS.Load())
+
+	config.LocalRegistry.(*mutableRegistry).set(member)
+	clock.Add(int64(replanInterval))
+	healthCheck(t, cli, member)
+	assert.True(t, coord.lastTLS.Load())
+}
+
+// A client that has a TLS source or TLS files for a coordinator never falls
+// back to h2c: when the address does not answer with TLS, the call fails,
+// and the client says once what to change.
+func TestClientTransportNoTLSAnswer(t *testing.T) {
+	t.Parallel()
+
+	ca := publishedCA(t, newTestCA(t))
+	for name, config := range map[string]Config{
+		"ListedAddress": unset(Config{PublishedCAFile: ca}),
+		"CACertFile":    unset(Config{BuiltinCAFile: ca}),
+		"TLSFiles":      unset(Config{CAFile: ca}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			coord := serveTestCoordinator(t, insecure.NewCredentials())
+			member := coord.member(serviceregistry.TLSBuiltin)
+			config.DialTimeout = time.Second
+			cli := newTestClient(t, &config, member)
+
+			lines := captureClientLogs(t, func(ctx context.Context) {
+				client, err := cli.getOrCreateDiscoveredClient(member)
+				require.NoError(t, err)
+				for range 3 {
+					require.Error(t, cli.isHealthy(ctx, client))
+				}
+			})
+			assert.Zero(t, coord.h2cCalls.Load())
+			require.Len(t, lines, 1, lines)
+			assert.Equal(t, "ERROR", lines[0].Level)
+			assert.Equal(t, noTLSAnswer, lines[0].Msg)
+			assert.Equal(t, coord.addr, lines[0].Addr)
+			assert.NotEmpty(t, lines[0].Error)
+		})
+	}
+}
+
+// A client with peer.insecure unset uses TLS from its TLS files with a
+// coordinator that serves own certificates, also when it knows the CA
+// certificate of another coordinator.
+func TestClientTransportTLSFiles(t *testing.T) {
+	t.Parallel()
+
+	ca := newTestCA(t)
+	coord := serveTestCoordinator(t, ownCertificateCredentials(t, ca))
+	member := coord.member("")
+	config := unset(*DefaultConfig())
+	config.CAFile = publishedCA(t, ca)
+	assert.Empty(t, healthCheck(t, newTestClient(t, &config, member), member))
+	assert.True(t, coord.lastTLS.Load())
+
+	config.FallbackFile = ""
+	config.PublishedCAFile = publishedCA(t, newTestCA(t))
+	lines := healthCheck(t, newTestClient(t, &config, otherCoordinator), member)
+	assert.Equal(t, []string{"Peer transport to " + coord.addr + ": TLS (from peer TLS files)"}, transportLines(lines))
+}
+
+// TLS files that do not load, or do not fit the coordinator, fail the call
+// to a coordinator that serves h2c too.
+func TestClientTransportTLSFilesFail(t *testing.T) {
+	t.Parallel()
+
+	ca := newTestCA(t)
+	fitting := publishedCA(t, ca)
+	coord := serveTestCoordinator(t, builtinCredentials(t, ca))
+	member := coord.member("")
+	for _, tc := range []struct {
+		name   string
+		config Config
+		want   string
+	}{
+		{name: "BuiltinCoordinator", config: Config{CAFile: publishedCA(t, newTestCA(t))}, want: "TLS with the peer TLS files: "},
+		{name: "MissingFile", config: Config{CAFile: filepath.Join(t.TempDir(), "ca.crt")}, want: "failed to read CA certificate"},
+		{name: "CertFileWithoutKey", config: Config{CAFile: fitting, CertFile: "client.crt"}, want: "peer.cert_file and peer.key_file must be set together"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := unset(tc.config)
+			config.DialTimeout = time.Second
+			cli := newTestClient(t, &config, member)
+			client, err := cli.getOrCreateDiscoveredClient(member)
+			require.NoError(t, err)
+			assert.ErrorContains(t, cli.isHealthy(t.Context(), client), tc.want)
+			assert.Zero(t, coord.h2cCalls.Load())
+		})
+	}
+}
+
+// TLS files do not replace built-in TLS on a coordinator that the registry
+// in the client's data directory lists with it.
+func TestClientTransportTLSFilesListedAddress(t *testing.T) {
+	t.Parallel()
+
+	ca := newTestCA(t)
+	coord := serveTestCoordinator(t, builtinCredentials(t, ca))
+	config := unset(*DefaultConfig())
+	config.PublishedCAFile = publishedCA(t, ca)
+	config.CAFile = publishedCA(t, newTestCA(t))
+	member := coord.member(serviceregistry.TLSBuiltin)
+
+	assert.Empty(t, healthCheck(t, newTestClient(t, &config, member), member))
+	assert.True(t, coord.lastTLS.Load())
+}
+
+// ownCertificateCredentials serve TLS with own certificates for 127.0.0.1
+// that ca signs, as a coordinator with peer.cert_file and peer.key_file does.
+func ownCertificateCredentials(t *testing.T, ca *PeerCA) credentials.TransportCredentials {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	leaf := signedBy(t, ca, key.Public(), &x509.Certificate{
+		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	})
+	return credentials.NewTLS(&tls.Config{
+		Certificates: []tls.Certificate{{Certificate: [][]byte{leaf}, PrivateKey: key}},
+		MinVersion:   tls.VersionTLS13,
+	})
 }
 
 // A client on h2c, as every client before Spec 108 is, still calls a
@@ -268,8 +409,6 @@ func TestClientTransportRequireTLS(t *testing.T) {
 		wantTLSError string
 	}{
 		{name: "NoTLSSource", want: "The coordinator requires TLS. Set peer.ca_cert_file to the coordinator's CA certificate."},
-		{name: "NetworkPath", window: &h2cWindow{Source: sourceNetworkPath, Error: "EOF"},
-			want: "The coordinator requires TLS. Let the network path to it pass TLS.", wantTLSError: "EOF"},
 		{name: "UnlistedAddress", window: &h2cWindow{Source: sourceNoTLS, Error: "x509: certificate signed by unknown authority"},
 			want:         "The coordinator requires TLS. Set peer.ca_cert_file to the coordinator's CA certificate.",
 			wantTLSError: "x509: certificate signed by unknown authority"},
@@ -284,7 +423,7 @@ func TestClientTransportRequireTLS(t *testing.T) {
 				window.Until = now.Add(h2cWindowLength)
 				sharedH2CWindows(config.FallbackFile).open(coord.addr, window, now)
 			}
-			cli := newTestClient(t, &config, member)
+			cli := newTestClient(t, &config, otherCoordinator)
 			lines := captureClientLogs(t, func(ctx context.Context) {
 				err := getWorkers(ctx, t, cli, member)
 				assert.Equal(t, codes.Unauthenticated, status.Code(err))
@@ -318,8 +457,8 @@ func TestClientTransportRequireTLS(t *testing.T) {
 			config.FallbackFile = filepath.Join(t.TempDir(), "peer-h2c.json")
 			now := time.Now()
 			sharedH2CWindows(config.FallbackFile).open(coord.addr,
-				h2cWindow{Until: now.Add(h2cWindowLength), Source: sourceNetworkPath, Error: "EOF"}, now)
-			cli := newTestClient(t, &config, member)
+				h2cWindow{Until: now.Add(h2cWindowLength), Source: sourceNoTLS, Error: "EOF"}, now)
+			cli := newTestClient(t, &config, otherCoordinator)
 			clock := fakeClock(cli)
 			lines := captureClientLogs(t, func(ctx context.Context) {
 				client, err := cli.getOrCreateDiscoveredClient(member)
@@ -328,11 +467,11 @@ func TestClientTransportRequireTLS(t *testing.T) {
 				require.NoError(t, err)
 				tc.between(clock, client.link)
 				_, err = stream.CloseAndRecv()
-				assert.Equal(t, "The coordinator requires TLS. Let the network path to it pass TLS.", status.Convert(err).Message())
+				assert.Equal(t, "The coordinator requires TLS. Set peer.ca_cert_file to the coordinator's CA certificate.", status.Convert(err).Message())
 			})
 			require.NotEmpty(t, lines)
 			refusal := lines[len(lines)-1]
-			assert.Equal(t, "The coordinator requires TLS. Let the network path to it pass TLS.", refusal.Msg)
+			assert.Equal(t, "The coordinator requires TLS. Set peer.ca_cert_file to the coordinator's CA certificate.", refusal.Msg)
 			assert.Equal(t, "EOF", refusal.TLSError)
 		})
 	}
@@ -359,13 +498,14 @@ func TestClientTransportH2CReason(t *testing.T) {
 		coord     *testCoordinator
 		insecure  bool
 		published bool
+		unlisted  bool
 		tls       string
 		want      string
 	}{
 		{name: "InsecureTrue", coord: builtin, insecure: true, published: true, tls: serviceregistry.TLSBuiltin, want: h2cReasonInsecure},
 		{name: "NoTLSSource", coord: builtin, tls: serviceregistry.TLSBuiltin, want: h2cReasonNoTLS},
 		{name: "EntryWithoutBuiltin", coord: builtin, published: true, want: h2cReasonNoTLS},
-		{name: "Fallback", coord: plain, published: true, tls: serviceregistry.TLSBuiltin, want: h2cReasonNetworkPath},
+		{name: "UnlistedAddress", coord: plain, published: true, unlisted: true, want: h2cReasonNoTLS},
 		{name: "BuiltinTLS", coord: builtin, published: true, tls: serviceregistry.TLSBuiltin},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -377,7 +517,11 @@ func TestClientTransportH2CReason(t *testing.T) {
 				config.PublishedCAFile = publishedCA(t, ca)
 			}
 			member := tc.coord.member(tc.tls)
-			cli := newTestClient(t, &config, member)
+			listed := member
+			if tc.unlisted {
+				listed = otherCoordinator
+			}
+			cli := newTestClient(t, &config, listed)
 
 			healthCheck(t, cli, member)
 			assert.Equal(t, tc.want, tc.coord.lastReason.Load())
@@ -486,7 +630,7 @@ func TestClientTransportWorkerCertificateNoFallback(t *testing.T) {
 	member := coord.member(serviceregistry.TLSBuiltin)
 	cli := newTestClient(t, &config, member)
 	now := time.Now()
-	require.True(t, sharedH2CWindows(config.FallbackFile).open(coord.addr, h2cWindow{Until: now.Add(h2cWindowLength), Source: sourceNetworkPath}, now))
+	require.True(t, sharedH2CWindows(config.FallbackFile).open(coord.addr, h2cWindow{Until: now.Add(h2cWindowLength), Source: sourceNoTLS}, now))
 
 	for range 2 {
 		client, err := cli.getOrCreateDiscoveredClient(member)

@@ -245,17 +245,36 @@ steps:
     run: ./report.sh
 ```
 
-The command gets the same [shell](013-step-run.md#shell-selection) as `run`. Dagu replaces references such as
-`${params.region}`, and leaves `$( )`, `&&` and pipes to the shell.
+The command gets the same [shell](013-step-run.md#shell-selection) as `run`, and the same rules decide who replaces what.
+Dagu replaces references such as `${params.region}`. It leaves `$REGION`, `$( )`, `&&` and pipes to the shell, with
+[a few exceptions](006-value-resolution-env.md#plain-variables-in-run) for `$REGION`.
+
+A value that you do not control goes into `env`, and the command reads it from a quoted variable:
+
+```yaml
+params:
+  - name: branch
+    type: string
+steps:
+  - id: deploy
+    env:
+      BRANCH: ${params.branch}
+    preconditions:
+      - condition: git show-ref --verify --quiet "refs/heads/$BRANCH"
+    run: ./deploy.sh "$BRANCH"
+```
 
 - **Mistakes look like "no".** Dagu cannot tell a misspelled command from a command that answers "no". Both skip the
   step. With `negate: true`, both let it run. When a failing command must be an error, use
   [`eval`](#comparing-the-output-of-a-command).
 - **A missing `expected`.** `condition: ${params.enabled}` alone does not compare anything. It runs the value of the
   parameter as a command, and an empty value counts as met.
-- **Values from outside.** The shell can run a part of a value as code. So use only values that cannot hold anything
-  unexpected, such as a number or a parameter with `enum`. Compare any other value [with `expected`](#expected-value), or
-  check it in a step with `run`.
+- **Values from outside.** Dagu inserts the value of a reference as it is, so the shell can run a part of it as code.
+  Use a reference only for a value that cannot hold anything unexpected, such as a number or a parameter with `enum`.
+  Read any other value from a quoted variable, as above, or compare it [with `expected`](#expected-value). A quoted
+  variable does not help in another shell such as `fish` ([Spec 003](003-value-resolution.md#shell-commands)).
+- **A command in a variable.** In `condition: $CHECK`, the shell splits the value at its spaces, if at all, and does not
+  read `&&`, pipes or quotes in it. Write `${env.CHECK}` to run the value as a command.
 - **Output.** Dagu ignores what the command prints. It is not in the log of the step, and it is not an output. The
   `until` condition of a `harness.run` step is an exception ([Spec 075](075-repeat-policy.md#failed-check-output)).
 

@@ -12,16 +12,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/service/healthcheck"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -112,11 +112,9 @@ func SetupCoordinator(t *testing.T, opts ...HelperOption) *Coordinator {
 	cfg.WorkerHeartbeatStore = helper.WorkerHeartbeatStore
 	cfg.DAGRunLeaseStore = helper.DAGRunLeaseStore
 	cfg.ActiveDistributedRunStore = helper.ActiveDistributedRunStore
-	if helper.Config.NamespacesEnabled {
-		// A coordinator with namespaces on serves every namespace, as the
-		// command's does; this one has no namespace other than the default.
-		cfg.Namespaces = defaultNamespaceOnly{}
-	}
+	// A coordinator serves every namespace, as the command's does; this one
+	// has no namespace other than the default.
+	cfg.Namespaces = defaultNamespaceOnly{}
 
 	coord := &Coordinator{
 		Helper:        helper,
@@ -286,9 +284,10 @@ func (c *Coordinator) Handler() *coordinator.Handler {
 	return c.handler
 }
 
-// LogDir returns the log directory path for verifying log persistence
+// LogDir returns the log directory path for verifying log persistence: the
+// default namespace's, where the coordinator writes the logs of its runs.
 func (c *Coordinator) LogDir() string {
-	return c.Config.Paths.LogDir
+	return c.NamespacePaths.LogDir
 }
 
 // WithCoordinatorConfig creates a coordinator configuration option

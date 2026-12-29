@@ -8,7 +8,7 @@ import (
 	"os"
 	"syscall"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/signal"
+	"github.com/dagucloud/dagu/v3/internal/cmn/signal"
 )
 
 // linuxSignals are the numbers of the signals of Linux on amd64 and arm64,

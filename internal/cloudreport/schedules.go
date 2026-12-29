@@ -10,9 +10,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
 )
 
 // Limits on the schedules one report lists; schedules_total counts them all.
@@ -47,7 +47,6 @@ type schedulerHealth struct {
 // schedule is a scheduled DAG in a report: its next run, and the latest
 // slot that came due with what came of it.
 type schedule struct {
-	// Namespace is zero while namespaces are off.
 	Namespace   reportedNamespace `json:"namespace,omitzero"`
 	Workflow    string            `json:"workflow"`
 	NextRun     string            `json:"next_run"`
@@ -104,12 +103,6 @@ func (s Scheduler) health(ctx context.Context, state *schedulerstate.State, read
 		out.Paused = paused
 	}
 	return &out
-}
-
-// schedulesOf lists the DAGs the scheduler will start as of now, as
-// listSchedules orders and limits them.
-func schedulesOf(state *schedulerstate.State, now time.Time) ([]schedule, int) {
-	return listSchedules(scheduledIn(state, reportedNamespace{}, now))
 }
 
 // readNamespaceSchedules lists the DAGs each namespace's scheduler will start as

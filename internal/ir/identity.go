@@ -13,7 +13,7 @@ import (
 	"strings"
 	"unicode"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
 )
 
 // IdentityTarget is what a workload identity reaches: a provider with its

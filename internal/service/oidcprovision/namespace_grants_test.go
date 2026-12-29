@@ -7,10 +7,10 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	"github.com/dagucloud/dagu/v2/internal/service/authmapping"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/service/authmapping"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -93,45 +93,6 @@ func TestProcessLogin_RoleAttributePathKeepsNamespaceGrants(t *testing.T) {
 	assert.Equal(t, auth.RoleOperator, user.Role)
 	assert.True(t, auth.NormalizeWorkspaceAccess(user.WorkspaceAccess).All)
 	assert.Equal(t, []auth.NamespaceGrant{{NamespaceID: payments.ID, Role: auth.RoleManager}}, user.NamespaceGrants)
-}
-
-// While namespaces are off, login leaves namespace grants as stored.
-func TestProcessLogin_KeepsNamespaceGrantsWhileNamespacesOff(t *testing.T) {
-	ctx := context.Background()
-	store := newMockUserStore()
-	grants := []auth.NamespaceGrant{{NamespaceID: "namespace-a", Role: auth.RoleManager}}
-	require.NoError(t, store.Create(ctx, &auth.User{
-		ID:              "existing-id",
-		Username:        "existing",
-		Role:            auth.RoleViewer,
-		WorkspaceAccess: auth.AllWorkspaceAccess(),
-		NamespaceGrants: grants,
-		AuthProvider:    auth.AuthProviderOIDC,
-		OIDCIssuer:      "https://issuer.example.com",
-		OIDCSubject:     "subject",
-	}))
-
-	svc, err := New(store, Config{
-		Issuer:      "https://issuer.example.com",
-		DefaultRole: auth.RoleViewer,
-		RoleMapping: RoleMapperConfig{
-			DefaultRole: auth.RoleViewer,
-			WorkspaceMappings: map[string][]WorkspaceGrantConfig{
-				"team": {{Workspace: "payments", Role: "operator"}},
-			},
-			DefaultWorkspaceAccess: authmapping.DefaultWorkspaceAccessNone,
-		},
-	})
-	require.NoError(t, err)
-
-	user, _, err := svc.ProcessLogin(ctx, OIDCClaims{
-		Subject:   "subject",
-		Email:     "existing@example.com",
-		RawClaims: map[string]any{"groups": []any{"team"}},
-	})
-	require.NoError(t, err)
-	assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "payments", Role: auth.RoleOperator}}}, user.WorkspaceAccess)
-	assert.Equal(t, grants, user.NamespaceGrants)
 }
 
 // default_workspace_access: none keeps v2's meaning at login: a user no

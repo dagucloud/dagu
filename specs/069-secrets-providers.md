@@ -64,7 +64,7 @@ log shows `*******` instead.
 - **Run record**: what Dagu keeps about a run, such as its status, its errors and the outputs of its steps.
 - **Handler**: a step under `handler_on`, which runs before the other steps or after an event, such as the
   failure of the run.
-- **Base config**: a file with settings that all DAGs inherit.
+- **Base config**: a file with settings that all DAGs of a namespace inherit.
 - **Dagu process**: the process that executes the run.
 - **Worker** and **coordinator**: a worker is a Dagu process that runs steps on another host. The
   coordinator is the Dagu process that sends runs to the workers.
@@ -112,11 +112,7 @@ secrets:
 The value of `ref` has one or more parts, separated by `/`. Each part starts with a lowercase letter or a
 digit. The other characters are lowercase letters, digits and `-`.
 
-Where Dagu looks for the secret depends on the server:
-
-- With [namespaces](102-namespaces.md#settings), it looks in the namespace of the DAG.
-- Without namespaces, it looks in the workspace that the `workspace` label of the DAG names. When there is
-  no secret with this name, or no label, it looks among the global secrets.
+Dagu looks for the secret in the [namespace](102-namespaces.md#settings) of the DAG.
 
 A secret that was disabled fails the run.
 
@@ -167,8 +163,10 @@ Without `field`, the steps get the whole secret.
 2. a variable of the Dagu process
 
 A parameter or another secret of the DAG does not count.
-[Spec 006](006-value-resolution-env.md#which-host-variables-reach-a-step) defines which variables of the Dagu
-process no DAG can read.
+
+This provider does not read the [credentials of Dagu](006-value-resolution-env.md#which-host-variables-reach-a-step)
+from the Dagu process, such as `DAGU_ENCRYPTION_KEY`. A `key` with such a name fails the run, unless the first place has
+a variable with this name.
 
 There are no options.
 
@@ -183,9 +181,7 @@ folders, in this order:
 
 There are no options.
 
-The value is the complete content of the file. A line break at the end belongs to it too. Write the file
-without one: a program can drop the line break when it prints the value, and Dagu then
-[does not recognize the value](#what-stays-visible).
+The value is the complete content of the file. A line break at the end belongs to it too, so the steps get it.
 
 For a DAG with a step in a sandbox, [Spec 117](117-sandbox.md) limits which files Dagu reads.
 
@@ -369,6 +365,7 @@ cases names the secret and the provider:
 | --- | --- |
 | `unknown secret provider: <provider>` | No provider has this name. |
 | `environment variable "<key>" is not set` | `env` did not find the variable. |
+| `environment variable "<key>" is a credential of Dagu, which no DAG can read` | `key` of `env` names one of the credentials of Dagu. |
 | `secret file not found: <path>` | `file` did not find the file. |
 | `AWS Secrets Manager secret "<key>" was not found` | The secret does not exist in this region. |
 | `connection "<key>" does not allow token export` | An admin has not [allowed it](107-connections.md#token-export). |
@@ -393,6 +390,17 @@ A child run also masks the secrets of the run that started it.
 Inside JSON, characters such as `"` and line breaks are written in another way. Dagu also finds a secret in
 this form.
 
+Some programs drop the line breaks at the end of a value, as `$(...)` in a shell does. Dagu finds the value with and
+without them, and does not mask the line breaks themselves.
+
+**Values in a JSON secret.** When a DAG takes a value out of a JSON secret with a path, as in `${DATA.password}`,
+Dagu masks this value too, from the start of the run:
+
+- The path can be in the DAG file or in its base config.
+- It can also start at a variable or a parameter that has the value of the secret, or a part of it.
+- Dagu does not mask a selected value with fewer than four characters, nor `true`, `false` and `null`. Too much
+  other text contains them.
+
 [Spec 107](107-connections.md#masking) defines which tokens Dagu masks although no secret holds them.
 
 ### What stays visible
@@ -400,7 +408,8 @@ this form.
 Dagu looks for the whole value. So these stay visible:
 
 - a value that a program has changed, for example into Base64
-- a part of the value, such as one line of a private key, or the value without the line break at its end
+- a part of the value, such as one line of a private key
+- a value that a step takes out of a JSON secret itself, such as with `jq`
 - files that a step writes itself, also artifacts
 - the parameters in the record of a child run. The child DAG should declare the secret itself, and not take it
   as a parameter.
@@ -487,7 +496,7 @@ In these cases there is no error, and the reader gets `*******`:
 
 - **A program that reads an output variable from its environment.** This includes `$NAME` in `run`, when
   [the shell replaces it](006-value-resolution-env.md#plain-variables-in-run), and a variable that `pass_env`
-  passes on.
+  passes on. It does not include `$NAME` in a `condition`: there, the step fails.
 - **A handler or a human task.** They only report about the run. The preconditions of a human task are still
   checked.
 

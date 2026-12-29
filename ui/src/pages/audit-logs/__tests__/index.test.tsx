@@ -52,7 +52,6 @@ function makeConfig(): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local',
-    initialWorkspaces: [],
     authMode: 'none',
     setupRequired: false,
     oidcEnabled: false,
@@ -210,8 +209,9 @@ describe('AuditLogsPage', () => {
     } as typeof auditEntry);
     renderPage();
 
-    const row = (await screen.findByText('notification_route_set_update'))
-      .closest('tr') as HTMLElement;
+    const row = (
+      await screen.findByText('notification_route_set_update')
+    ).closest('tr') as HTMLElement;
     expect(within(row).getByText('payments')).toBeInTheDocument();
     expect(within(row).queryByText('platform-team')).not.toBeInTheDocument();
 
@@ -352,14 +352,14 @@ describe('AuditLogsPage', () => {
     ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
-    const workspaceInput = screen.getByPlaceholderText('Workspace');
-    fireEvent.change(workspaceInput, { target: { value: 'platform-team' } });
+    const credentialInput = screen.getByPlaceholderText('Credential ID');
+    fireEvent.change(credentialInput, { target: { value: 'credential-001' } });
 
     expect(
       screen.getByRole('button', { name: 'Filters (1)' })
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Clear all filters' }));
-    expect(workspaceInput).toHaveValue('');
+    expect(credentialInput).toHaveValue('');
   });
 
   it('shows malformed detail payloads verbatim', async () => {

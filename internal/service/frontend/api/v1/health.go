@@ -7,15 +7,15 @@ import (
 	"context"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/metrics"
-	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	frontendauth "github.com/dagucloud/dagu/v3/internal/service/frontend/auth"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/metrics"
+	"github.com/dagucloud/dagu/v3/internal/service/scheduler"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 )
 
 // serverProcess is what health reports of the process that serves the API,

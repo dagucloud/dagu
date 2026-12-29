@@ -17,24 +17,24 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentrun"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
-	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/aigateway"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentrun"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v3/internal/runtime/builtin/internal/agenttools"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/modelusage"
+	"github.com/dagucloud/dagu/v3/internal/runtime/stepprocess"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/guest"
 )
 
 // The executor of an agent.run step (Spec 091). The step runs as harness.run
@@ -1275,8 +1275,7 @@ func sendStream(ctx context.Context, logs runtime.LogWriterFactory, step string,
 }
 
 // appendMasked appends spool to file through masker, as a step log masks
-// its text, and ends it with a line end. The line end that spool lacks
-// passes through masker, so it completes no secret that ends with one.
+// its text, and ends it with a line end.
 func appendMasked(file, spool *os.File, masker *masking.Masker) error {
 	masked := masking.NewLogMaskingWriter(file, masker)
 	if _, err := io.Copy(masked, spool); err != nil {
@@ -1286,14 +1285,7 @@ func appendMasked(file, spool *os.File, masker *masking.Masker) error {
 	if err == nil && !ended {
 		_, err = masked.Write([]byte("\n"))
 	}
-	if err = errors.Join(err, masked.Flush()); err != nil {
-		return err
-	}
-	// A mask can take the line end with the secret.
-	if ended, err = endsWithLineEnd(file); err == nil && !ended {
-		_, err = file.WriteString("\n")
-	}
-	return err
+	return errors.Join(err, masked.Flush())
 }
 
 // endsWithLineEnd reports whether file is empty or ends with a line end.

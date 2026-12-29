@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/opencodehost"
+	"github.com/dagucloud/dagu/v3/internal/opencodehost"
 )
 
 // managedIdlePollInterval paces status checks while an interrupted session settles.

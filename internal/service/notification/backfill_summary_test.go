@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	notificationmodel "github.com/dagucloud/dagu/v3/internal/notification"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -93,14 +93,14 @@ func TestService_SendBackfillSummary(t *testing.T) {
 	assert.EqualValues(t, 1, sent.Load())
 }
 
-// While namespaces are on, the summary's links open the backfill and its runs
-// in the backfill's namespace.
+// The summary's links open the backfill and its runs in the backfill's
+// namespace.
 func TestService_SendBackfillSummaryLinksNamespace(t *testing.T) {
 	t.Parallel()
 
 	var bodies atomic.Value
 	var sent atomic.Int32
-	svc := newSummaryService(t, &bodies, &sent, WithNamespacesEnabled(true), WithNamespace("ops"))
+	svc := newSummaryService(t, &bodies, &sent, WithNamespace("ops"))
 
 	require.NoError(t, svc.SendBackfillSummary(context.Background(), BackfillSummary{
 		ID: "bf123456", DAGName: "daily-report", Slots: 1, FailedSlots: 1,

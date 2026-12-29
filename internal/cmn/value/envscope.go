@@ -14,8 +14,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
 )
 
 // internalSecretPrefix must match secrets.PresolvedEnvPrefix.
@@ -111,13 +112,24 @@ func hiddenFromWorkflows(key string) bool {
 		config.IsCredentialEnv(key)
 }
 
-// lookupProcessEnv looks name up in the process environment as a workflow
-// sees it: the expansion fallback when no scope applies.
-func lookupProcessEnv(name string) (string, bool) {
+// LookupProcessEnv looks name up in the process environment as a workflow
+// sees it: a credential of Dagu and an internal variable count as not set.
+// Code that looks up a name that a workflow chose must use it in place of
+// os.LookupEnv.
+func LookupProcessEnv(name string) (string, bool) {
 	if hiddenFromWorkflows(name) {
 		return "", false
 	}
 	return os.LookupEnv(name)
+}
+
+// ResolvePath is fileutil.ResolvePath for a path that a workflow gives: it
+// expands the variables that LookupProcessEnv finds.
+func ResolvePath(path string) (string, error) {
+	return fileutil.ResolvePathLiteral(os.Expand(path, func(name string) string {
+		value, _ := LookupProcessEnv(name)
+		return value
+	}))
 }
 
 // WithEntry returns a new EnvScope with the given entry added.

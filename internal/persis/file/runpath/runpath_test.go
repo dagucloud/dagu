@@ -7,12 +7,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/runpath"
 	"github.com/stretchr/testify/assert"
 )
 
 // layout is a v2 install and the directories of its default namespace after
-// namespaces are on.
+// migration.
 type layout struct {
 	namespace runpath.Dirs
 	legacy    runpath.Dirs
@@ -42,7 +42,7 @@ func TestStoreRelative(t *testing.T) {
 	assert.True(t, m.StoresRelative())
 }
 
-// With namespaces off, a record stores every path as given, as v2 does.
+// A record of v2's run directories stores every path as given, as v2 does.
 func TestStoreAsGiven(t *testing.T) {
 	l := newLayout(t)
 	m := runpath.New(l.namespace, l.namespace, false)
@@ -53,7 +53,7 @@ func TestStoreAsGiven(t *testing.T) {
 	assert.False(t, m.StoresRelative())
 }
 
-func TestResolveRelativeWithNamespacesOff(t *testing.T) {
+func TestResolveRelativeStoringAsGiven(t *testing.T) {
 	l := newLayout(t)
 	m := runpath.New(l.namespace, l.namespace, false)
 
@@ -72,6 +72,28 @@ func TestResolveLegacy(t *testing.T) {
 	assert.Equal(t,
 		filepath.Join(l.namespace.Artifact, "2026", "11", "25", "run"),
 		m.ResolveArtifact(filepath.Join(l.legacy.Artifact, "2026", "11", "25", "run")))
+}
+
+// A v2 run worked in the directory of work directories or, up to v2.13, in
+// its own directory of the run history. Migration moves both.
+func TestResolveWorkDir(t *testing.T) {
+	home := t.TempDir()
+	namespace := runpath.Dirs{Runs: filepath.Join(home, "runs", "namespaces", "default"), Work: filepath.Join(home, "state", "dag-run-work")}
+	legacy := runpath.Dirs{Runs: filepath.Join(home, "runs"), Work: filepath.Join(home, "runs", "dag-run-work")}
+	m := runpath.New(namespace, legacy, true)
+
+	for name, tc := range map[string]struct{ stored, want string }{
+		"WorkDirectory":   {filepath.Join(legacy.Work, "etl", "1", "root"), filepath.Join(namespace.Work, "etl", "1", "root")},
+		"RunHistory":      {filepath.Join(legacy.Runs, "etl", "dag-runs", "1", "work"), filepath.Join(namespace.Runs, "etl", "dag-runs", "1", "work")},
+		"Namespace":       {filepath.Join(namespace.Work, "etl", "1", "root"), filepath.Join(namespace.Work, "etl", "1", "root")},
+		"NamespaceRuns":   {filepath.Join(namespace.Runs, "etl", "dag-runs", "1", "work"), filepath.Join(namespace.Runs, "etl", "dag-runs", "1", "work")},
+		"SetByDAG":        {filepath.Join(home, "project"), filepath.Join(home, "project")},
+		"SetByDAGAsGiven": {"./project", "./project"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, m.ResolveWorkDir(tc.stored))
+		})
+	}
 }
 
 // A path a DAG set outside the namespace's directories is stored and read as
@@ -98,7 +120,7 @@ func TestKeepPathsOutside(t *testing.T) {
 // one, and a path already under it stays where it is.
 func TestResolveSetApart(t *testing.T) {
 	logRoot := t.TempDir()
-	namespace := runpath.Dirs{Log: filepath.Join(logRoot, ".namespaces", "weather")}
+	namespace := runpath.Dirs{Log: filepath.Join(logRoot, "namespaces", "weather")}
 	m := runpath.New(namespace, runpath.Dirs{Log: logRoot}, true)
 
 	inNamespace := filepath.Join(namespace.Log, "etl", "dag-run_1.log")

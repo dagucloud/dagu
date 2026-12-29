@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 )
 
 // cli is the fake of the Cline CLI. Its prompt is its stdin, which it reads

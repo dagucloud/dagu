@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 )
 
 // A write that changes a connection's status or refresh token expiry, and
@@ -88,7 +88,7 @@ func TestWatchStatus(t *testing.T) {
 			t.Parallel()
 			reports := 0
 			store := connection.WatchStatus(&tokenStore{deleteErr: tc.err}, func() { reports++ })
-			err := store.Delete(t.Context(), connection.Key{Workspace: "ops", Name: "work"})
+			err := store.Delete(t.Context(), connection.Key{Namespace: "ops", Name: "work"})
 			require.ErrorIs(t, err, tc.err)
 			assert.Equal(t, tc.changed, reports == 1, "reports: %d", reports)
 		})

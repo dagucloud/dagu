@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

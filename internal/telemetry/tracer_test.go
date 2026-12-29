@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -153,6 +153,23 @@ func TestNewTracer(t *testing.T) {
 		err = tracer.Shutdown(context.Background())
 		assert.NoError(t, err)
 	})
+}
+
+// A DAG chooses the endpoint that gets its resource attributes, so they must not
+// hold a credential of the Dagu process.
+func TestResourceHidesCredentials(t *testing.T) {
+	t.Setenv("DAGU_PEER_TOKEN", "server-credential")
+	t.Setenv("TEAM", "data")
+
+	res, err := createResource(&ir.DAG{Name: "test-dag", OTel: &ir.OTelConfig{
+		Resource: map[string]any{"team": "${TEAM}", "stolen": "${DAGU_PEER_TOKEN}"},
+	}})
+	require.NoError(t, err)
+
+	team, _ := res.Set().Value("team")
+	assert.Equal(t, "data", team.AsString())
+	stolen, _ := res.Set().Value("stolen")
+	assert.Empty(t, stolen.AsString())
 }
 
 func TestIsHTTPEndpoint(t *testing.T) {

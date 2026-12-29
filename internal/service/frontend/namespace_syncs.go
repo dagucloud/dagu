@@ -18,22 +18,22 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/gitsync"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/gitsync"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
 )
 
 // namespaceSyncs runs the git sync of each namespace other than the default
-// one, and git_sync, while namespaces are on. It follows the store cache:
+// one, and git_sync. It follows the store cache:
 //
 //	namespace's stores open    -> read its git sync settings; when enabled,
 //	                            start its service in the background
@@ -417,6 +417,7 @@ func (p *namespaceSyncs) startLocked(ns namespace.Namespace, running *namespaceS
 		return
 	}
 	opts := []gitsync.ServiceOption{
+		gitsync.WithBaseConfig(),
 		gitsync.WithDAGFileLocks(running.stores.DAGRepository.WithFileLocks),
 		gitsync.WithDAGData(running.stores.DAGRepository),
 	}
@@ -427,7 +428,8 @@ func (p *namespaceSyncs) startLocked(ns namespace.Namespace, running *namespaceS
 			slog.String("namespace", ns.Name), tag.Error(err))
 	}
 	// The clone and sync state live in the namespace's state directory, and
-	// the files go to its DAG directory, whose wiki is its wiki/ folder.
+	// the files go to its DAG directory, whose wiki is its wiki/ folder
+	// and whose base config is its base.yaml.
 	paths := running.stores.Paths
 	opts = append(opts, gitsync.WithTokenSource(p.tokenSource(ns.Name)))
 	running.svc = gitsync.NewService(settings, paths.DAGsDir, "", "", paths.StateDir, opts...)

@@ -27,8 +27,8 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 // vaultServer takes every identity token and keeps its subject.
@@ -94,7 +94,6 @@ func (s *issuerServer) startCertificateWorker(t *testing.T) {
 
 	worker := s.runner.StartWithEnv([]string{
 		"DAGU_HOME=" + t.TempDir(), "DAGU_WORKER_INVITE=" + invite.Invite,
-		"DAGU_EXPERIMENTAL_NAMESPACES=true",
 	},
 		"worker", "--worker.id=spec116-worker", "--worker.health-port=0", "--worker.labels=test=true", "--worker.coordinators="+address)
 	t.Cleanup(worker.Stop)
@@ -114,7 +113,6 @@ func (s *issuerServer) startCertificateWorker(t *testing.T) {
 func TestTokensOnWorkers(t *testing.T) {
 	t.Parallel()
 	vault, s := startVault(t), newIssuerServer(t)
-	s.env = append(s.env, "DAGU_EXPERIMENTAL_NAMESPACES=true")
 	s.runner.RunWithEnv(s.env, "namespace", "create", "ops").ExpectExitCode(0)
 	dir := filepath.Join(s.home, "namespaces", "ops")
 	reading := fmt.Sprintf(`

@@ -10,10 +10,11 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/spec/types"
 	"github.com/go-viper/mapstructure/v2"
 )
 
@@ -33,6 +34,9 @@ type buildContext struct {
 	// It is used while building child handlers and steps so DAG-level defaults
 	// inherited from base config are visible during executor inference.
 	baseDAG *ir.DAG
+	// baseEnv is the env of the base config as the YAML writes it. The Env of
+	// baseDAG holds the resolved values.
+	baseEnv types.EnvValue
 	// baseDefaults contains decoded step defaults inherited from base config.
 	// They are merged with DAG-local defaults before building steps and handlers.
 	baseDefaults *defaults
@@ -123,14 +127,9 @@ const (
 type buildOpts struct {
 	// Base specifies the Base configuration file for the DAG.
 	Base string
-	// BaseFallback holds the base config files that apply, each over the
-	// one before it, while Base does not exist.
-	BaseFallback []string
 	// BaseConfigContent is the raw base config YAML content.
 	// When set, this takes precedence over Base file path.
 	BaseConfigContent []byte
-	// WorkspaceBaseConfigDir contains per-workspace base configs at <workspace>/base.yaml.
-	WorkspaceBaseConfigDir string
 	// Calendars loads the calendar files that schedules name.
 	Calendars *CalendarSource
 	// Parameters specifies the Parameters to the DAG.
@@ -181,7 +180,7 @@ func (o buildOpts) Has(flag buildFlag) bool {
 // namesBaseConfig reports whether the load was told where the base config is.
 // Without it, settings that the base config gives are missing from the DAG.
 func (o buildOpts) namesBaseConfig() bool {
-	return o.Base != "" || len(o.BaseFallback) > 0 || len(o.BaseConfigContent) > 0 || o.WorkspaceBaseConfigDir != ""
+	return o.Base != "" || len(o.BaseConfigContent) > 0
 }
 
 // parsePrecondition parses the precondition field.

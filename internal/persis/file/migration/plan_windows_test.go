@@ -59,7 +59,7 @@ func TestRunKeepsSplitJunctionOnItsDisk(t *testing.T) {
 
 	logs := filepath.Join(cfg.Paths.DataDir, "namespaces", "default", "logs")
 	assert.FileExists(t, filepath.Join(logs, "etl", "run_1.log"))
-	assert.FileExists(t, filepath.Join(disk, ".namespaces", "default", "etl", "run_1.log"), "the logs stay where the junction leads")
+	assert.FileExists(t, filepath.Join(disk, "namespaces", "default", "etl", "run_1.log"), "the logs stay where the junction leads")
 	assert.FileExists(t, filepath.Join(cfg.Paths.LogDir, "admin", "audit", "a.jsonl"))
 }
 

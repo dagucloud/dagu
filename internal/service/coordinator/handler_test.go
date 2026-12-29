@@ -17,24 +17,24 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/agentsession"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/agentsession"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/chat"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/artifactpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	persistestutil "github.com/dagucloud/dagu/v3/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/chat"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -215,6 +215,7 @@ func TestHandlerAgentSessionCleanup(t *testing.T) {
 		DAGRunRepository:         store.repository,
 		AgentSessionCleanupQueue: queue,
 		Owner:                    dispatch.CoordinatorEndpoint{ID: "coordinator-a", Host: "127.0.0.1", Port: 50055},
+		Namespaces:               &recordingNamespaces{},
 	})
 
 	claimed, err := handler.ClaimAgentSessionCleanup(t.Context(), &coordinatorv1.ClaimAgentSessionCleanupRequest{WorkerId: "worker-a"})
@@ -801,10 +802,6 @@ func TestCreateAttemptForTaskCarriesDAGLabels(t *testing.T) {
 	status, err := prepared.attempt.ReadStatus(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"workspace=ops", "team=platform"}, status.Labels)
-	dag, err := prepared.attempt.ReadDAG(context.Background())
-	require.NoError(t, err)
-	require.NotNil(t, dag.BaseConfigWorkspace)
-	assert.Equal(t, "ops", *dag.BaseConfigWorkspace)
 }
 
 // A task dispatched with its own selector is persisted with it, so a retry or
@@ -7298,7 +7295,7 @@ func TestHandler_StreamLogs_Full(t *testing.T) {
 
 		h := NewHandler(HandlerConfig{}) // No logDir
 		stream := &mockStreamLogsServer{
-			chunks: []*coordinatorv1.LogChunk{},
+			chunks: []*coordinatorv1.LogChunk{{DagName: "test-dag", DagRunId: "run-123", AttemptId: "attempt-1"}},
 			ctx:    context.Background(),
 		}
 

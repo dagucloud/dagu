@@ -10,15 +10,15 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
-	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/publicwebhook"
+	queuedomain "github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // EnqueueWebhookRun enqueues a webhook-triggered run while preserving the same
@@ -34,7 +34,6 @@ func EnqueueWebhookRun(
 	baseLogDir string,
 	baseArtifactDir string,
 	baseConfig string,
-	workspaceBaseConfigDir string,
 	dagsDir string,
 	definitionID string,
 	dag *ir.DAG,
@@ -43,7 +42,7 @@ func EnqueueWebhookRun(
 	profileName string,
 	now time.Time,
 ) error {
-	return enqueueTriggeredRun(ctx, dagRunRepository, queueStore, baseLogDir, baseArtifactDir, baseConfig, workspaceBaseConfigDir, dagsDir,
+	return enqueueTriggeredRun(ctx, dagRunRepository, queueStore, baseLogDir, baseArtifactDir, baseConfig, dagsDir,
 		definitionID, dag, runID, params, profileName, now, ir.TriggerTypeWebhook, publicwebhook.ErrInvalidRun)
 }
 
@@ -58,7 +57,6 @@ func enqueueTriggeredRun(
 	baseLogDir string,
 	baseArtifactDir string,
 	baseConfig string,
-	workspaceBaseConfigDir string,
 	dagsDir string,
 	definitionID string,
 	dag *ir.DAG,
@@ -82,7 +80,7 @@ func enqueueTriggeredRun(
 		return fmt.Errorf("failed to check existing %s run: %w", triggerType, err)
 	}
 
-	fullDAG, err := rehydrateExecutionDAG(ctx, dag, params, baseConfig, workspaceBaseConfigDir, dagsDir)
+	fullDAG, err := rehydrateExecutionDAG(ctx, dag, params, baseConfig, dagsDir)
 	if err != nil {
 		return fmt.Errorf("%w: %w", invalid, err)
 	}

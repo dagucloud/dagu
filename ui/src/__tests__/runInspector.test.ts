@@ -356,7 +356,11 @@ describe('run inspector', () => {
   it('keeps the namespace of a run in reads, logs, and Stop', async () => {
     const scoped = `${runURI}?namespace=infra`;
     const scopedLogs = `${runURI}/logs?namespace=infra`;
-    const run = { ...normalizedRun('running'), uri: scoped, logsUri: scopedLogs };
+    const run = {
+      ...normalizedRun('running'),
+      uri: scoped,
+      logsUri: scopedLogs,
+    };
     const inspector = openInspector(
       { serverTools: {}, serverResources: {} },
       (method, params) => {
@@ -372,7 +376,9 @@ describe('run inspector', () => {
             contents: [
               {
                 uri: scopedLogs,
-                text: JSON.stringify({ schedulerLog: { content: 'infra log' } }),
+                text: JSON.stringify({
+                  schedulerLog: { content: 'infra log' },
+                }),
               },
             ],
           };
@@ -465,7 +471,9 @@ describe('run inspector', () => {
             contents: [
               {
                 uri: childLogs,
-                text: JSON.stringify({ schedulerLog: { content: 'child log' } }),
+                text: JSON.stringify({
+                  schedulerLog: { content: 'child log' },
+                }),
               },
             ],
           };
@@ -485,7 +493,11 @@ describe('run inspector', () => {
     );
     await waitForInit(inspector);
     inspector.notify('ui/notifications/tool-result', {
-      structuredContent: { target: 'run', uri: child, data: childRun('running') },
+      structuredContent: {
+        target: 'run',
+        uri: child,
+        data: childRun('running'),
+      },
     });
     await vi.waitFor(() => expect(inspector.status()).toBe('running'));
     expect(inspector.button('stop').textContent).toBe('Stop root run');
@@ -541,7 +553,9 @@ describe('run inspector', () => {
             contents: [
               {
                 uri: scopedLogs,
-                text: JSON.stringify({ schedulerLog: { content: 'infra log' } }),
+                text: JSON.stringify({
+                  schedulerLog: { content: 'infra log' },
+                }),
               },
             ],
           };
@@ -577,7 +591,9 @@ describe('run inspector', () => {
 
     inspector.click('refresh');
     await vi.waitFor(() => expect(inspector.calls()).toHaveLength(1));
-    await vi.waitFor(() => expect(inspector.button('logs').disabled).toBe(false));
+    await vi.waitFor(() =>
+      expect(inspector.button('logs').disabled).toBe(false)
+    );
     inspector.click('logs');
     await vi.waitFor(() => expect(inspector.log()).toBe('infra log'));
     inspector.click('stop');
@@ -708,7 +724,11 @@ describe('run inspector', () => {
           structuredContent: {
             target: 'run',
             uri: payments,
-            data: { ...normalizedRun('failed'), uri: payments, logsUri: undefined },
+            data: {
+              ...normalizedRun('failed'),
+              uri: payments,
+              logsUri: undefined,
+            },
           },
         });
         return {
@@ -866,12 +886,21 @@ describe('run inspector', () => {
     );
     await waitForInit(inspector);
     inspector.notify('ui/notifications/tool-input', {
-      arguments: { target: 'run', name: 'etl', dagRunId: 'r1', project: 'infra' },
+      arguments: {
+        target: 'run',
+        name: 'etl',
+        dagRunId: 'r1',
+        project: 'infra',
+      },
     });
     inspector.notify('ui/notifications/tool-result', {
       structuredContent: {
         target: 'run',
-        data: { ...normalizedRun('failed'), uri: undefined, logsUri: undefined },
+        data: {
+          ...normalizedRun('failed'),
+          uri: undefined,
+          logsUri: undefined,
+        },
       },
     });
     await vi.waitFor(() => expect(inspector.status()).toBe('failed'));

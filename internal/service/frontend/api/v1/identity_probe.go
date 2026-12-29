@@ -7,14 +7,15 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity/probe"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
 )
 
 // TestIdentity trades a token with the provider of an identity, as a run of its
@@ -25,7 +26,7 @@ func (a *API) TestIdentity(ctx context.Context, request api.TestIdentityRequestO
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err
 	}
-	id, err := a.namedIdentity(ctx, request.Params.Workspace, request.Body)
+	id, err := a.namedIdentity(ctx, request.Body)
 	if err != nil {
 		return nil, err
 	}
@@ -68,6 +69,24 @@ func (a *API) TestIdentity(ctx context.Context, request api.TestIdentityRequestO
 		Trust:     result.Trust,
 		Notes:     nonNil(result.Notes),
 	}, nil
+}
+
+// IdentityTestData returns what TestIdentity does, to a caller outside REST
+// with the same rights.
+func (a *API) IdentityTestData(ctx context.Context, body api.IdentityRequest) (api.IdentityTest, error) {
+	request := api.TestIdentityRequestObject{Body: &body}
+	if err := a.requireExternalIdentityAccess(ctx, "TestIdentity", request); err != nil {
+		return api.IdentityTest{}, err
+	}
+	resp, err := a.TestIdentity(ctx, request)
+	if err != nil {
+		return api.IdentityTest{}, err
+	}
+	answer, ok := resp.(api.TestIdentity200JSONResponse)
+	if !ok {
+		return api.IdentityTest{}, fmt.Errorf("unexpected identity test response %T", resp)
+	}
+	return api.IdentityTest(answer), nil
 }
 
 // auditIdentityTest records whose token a test of id sent, to which target and

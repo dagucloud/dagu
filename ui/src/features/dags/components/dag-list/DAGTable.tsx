@@ -87,10 +87,7 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { AppBarContext } from '../../../../contexts/AppBarContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
-import {
-  useCanManageWebhooks,
-  useWorkspaceExecuteCheck,
-} from '@/contexts/AuthContext';
+import { useCanManageWebhooks, useCanExecute } from '@/contexts/AuthContext';
 import { buildDAGPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import { PeekLink } from '@/features/peek/PeekLink';
 import {
@@ -421,11 +418,7 @@ function DAGCard({
 
       {dag.backfill && (
         <div className="mb-1.5">
-          <DAGBackfillChip
-            backfill={dag.backfill}
-            workspace={dag.dag.workspace}
-            refresh={refreshFn}
-          />
+          <DAGBackfillChip backfill={dag.backfill} refresh={refreshFn} />
         </div>
       )}
 
@@ -981,7 +974,6 @@ const defaultColumns = [
             {data.dag.backfill && (
               <DAGBackfillChip
                 backfill={data.dag.backfill}
-                workspace={data.dag.dag.workspace}
                 refresh={table.options.meta?.refreshFn}
               />
             )}
@@ -1402,7 +1394,7 @@ function DAGTable({
   // The webhook cells read webhooks only for a user who may manage them, on
   // the local server. For anyone else the column would hold only dashes.
   const canManageWebhooks = useCanManageWebhooks();
-  const canExecuteIn = useWorkspaceExecuteCheck();
+  const canExecute = useCanExecute();
   const remoteNode = useRemoteNode();
   const showWebhooks = canManageWebhooks && remoteNode === 'local';
   const columns = useMemo(() => {
@@ -1876,9 +1868,7 @@ function DAGTable({
 
   const dagsToBackfill = dags.flatMap((dag) => {
     const missed = missedSlots?.get(dag.fileName);
-    return missed &&
-      filteredDAGFileNames.has(dag.fileName) &&
-      canExecuteIn(dag.dag.workspace)
+    return missed && filteredDAGFileNames.has(dag.fileName) && canExecute
       ? [{ fileName: dag.fileName, name: dag.dag.name, missed }]
       : [];
   });

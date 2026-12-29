@@ -12,9 +12,9 @@ import (
 
 	"google.golang.org/grpc/connectivity"
 
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 )
 
 // RuntimeDispatcherConfigForTest exposes the coordinator client config for external tests.

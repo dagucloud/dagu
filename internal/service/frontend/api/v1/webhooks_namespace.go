@@ -10,17 +10,17 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagsettings"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagsettings"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	profilepkg "github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 )
 
 // WebhookNamespace is a namespace that webhook requests reach: its webhooks and
@@ -49,8 +49,7 @@ type WebhookNamespace struct {
 }
 
 // WebhookNamespaces finds the namespaces other than the default one that webhook
-// requests reach while namespaces are on. Implementations are safe for
-// concurrent use.
+// requests reach. Implementations are safe for concurrent use.
 type WebhookNamespaces interface {
 	// Get returns the registered namespace called name, given in any case. It
 	// returns an error wrapping namespace.ErrNotFound when no such namespace is
@@ -73,15 +72,8 @@ func WithWebhookNamespaces(namespaces WebhookNamespaces) APIOption {
 }
 
 // TriggerNamespaceWebhook triggers a run of the named namespace's DAG via its
-// webhook. It is not found while namespaces are off.
+// webhook.
 func (a *API) TriggerNamespaceWebhook(ctx context.Context, request api.TriggerNamespaceWebhookRequestObject) (api.TriggerNamespaceWebhookResponseObject, error) {
-	if !a.config.NamespacesEnabled {
-		return nil, &Error{
-			HTTPStatus: http.StatusNotFound,
-			Code:       api.ErrorCodeNotFound,
-			Message:    "not found",
-		}
-	}
 	if err := a.requireWebhookTriggering(); err != nil {
 		return nil, err
 	}
@@ -111,13 +103,7 @@ func (a *API) namedWebhookNamespace(ctx context.Context, name string) (*WebhookN
 	if strings.EqualFold(name, namespace.DefaultName) {
 		return a.defaultWebhookNamespace(), nil
 	}
-	var (
-		target *WebhookNamespace
-		err    = namespace.ErrNotFound
-	)
-	if a.webhookNamespaces != nil {
-		target, err = a.webhookNamespaces.Get(ctx, name)
-	}
+	target, err := a.webhookNamespaces.Get(ctx, name)
 	switch {
 	case errors.Is(err, namespace.ErrNotFound):
 		return nil, &Error{
@@ -142,9 +128,6 @@ func (a *API) namedWebhookNamespace(ctx context.Context, name string) (*WebhookN
 // reaches: the one migration placed the DAG in while that DAG exists, and
 // otherwise the default namespace.
 func (a *API) legacyWebhookNamespace(ctx context.Context, dagName string) (*WebhookNamespace, error) {
-	if !a.config.NamespacesEnabled || a.webhookNamespaces == nil {
-		return a.defaultWebhookNamespace(), nil
-	}
 	target, err := a.webhookNamespaces.Migrated(ctx, dagName)
 	if err != nil {
 		// As for a named namespace, a sender retries a request the server
@@ -162,12 +145,9 @@ func (a *API) legacyWebhookNamespace(ctx context.Context, dagName string) (*Webh
 	return target, nil
 }
 
-// refuseLibraryDAG reports a library DAG as not found while namespaces are
-// on, since no webhook URL addresses a library DAG's runs in a namespace.
+// refuseLibraryDAG reports a library DAG as not found, since no webhook URL
+// addresses a library DAG's runs in a namespace.
 func (a *API) refuseLibraryDAG(ctx context.Context, dag *ir.DAG) error {
-	if !a.config.NamespacesEnabled || a.webhookNamespaces == nil {
-		return nil
-	}
 	library, err := a.webhookNamespaces.Library(ctx, dag.Location)
 	if err != nil {
 		return err

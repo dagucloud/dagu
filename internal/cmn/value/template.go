@@ -6,14 +6,15 @@ package value
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
 )
 
 var (
@@ -159,7 +160,8 @@ type expandedValueShield struct {
 	// selected finds the values that a path selected from a secret. It is nil
 	// until one does.
 	selected *masking.Masker
-	// dollar stands in for the "$" of a secret. It is empty until one does.
+	// dollar stands in for a "$" that no later phase may read, such as that of
+	// a secret. It is empty until one does.
 	dollar string
 }
 
@@ -230,6 +232,14 @@ func (s *expandedValueShield) shieldSecrets(raw, rendered string) string {
 		}
 	}
 	return strings.Join(parts, "")
+}
+
+// hideDollars returns text with each "$" replaced.
+func (s *expandedValueShield) hideDollars(text string) string {
+	if !strings.Contains(text, "$") {
+		return text
+	}
+	return strings.ReplaceAll(text, "$", s.dollarPlaceholder())
 }
 
 func (s *expandedValueShield) dollarPlaceholder() string {
@@ -346,6 +356,9 @@ func resolveBindings(
 			value, err = bindingValue(ctx, path, scope, true)
 		}
 		if err != nil {
+			if _, missing := errors.AsType[*missingOutputError](err); missing {
+				return "", err
+			}
 			addUnresolvedReferenceNotice(notices, field.path, token, err)
 			return protectOriginal(token), nil
 		}
@@ -403,17 +416,18 @@ func (t template) resolveQuotedReferences(ctx context.Context, r *resolver, styl
 
 		match := t.source[loc[0]:loc[1]]
 		ref := match[3 : len(match)-2]
-		shellCtx := shellContextAt(t.source, loc[0])
+		info := shellQuoteInfoAt(t.source, loc[0], posixSyntax)
 		// In a single-quoted span or a here-document body the quotes are
 		// literal and the reference is a template slot, not shell syntax.
-		slot := shellCtx == shellSingleQuoted || shellCtx == shellHereDoc
+		slot := info.context == shellSingleQuoted || info.context == shellHereDoc
 		if value, ok := resolveQuotedReference(ctx, r, ref, slot); ok {
 			rendered := quoteQuotedRefValue(value, style)
-			if shellCtx == shellSingleQuoted && r.deferShellVars {
-				// The value lands inside the shell's single-quoted span, so
-				// each apostrophe closes the span, adds a literal ', and
-				// reopens it.
-				rendered = strings.ReplaceAll(rendered, "'", `'\''`)
+			if slot && r.deferShellVars {
+				// The shell parses the slot, and the value stays data in it:
+				// no later phase reads a reference in the value either.
+				entry := shieldedValue{raw: value, rendered: rendered, quotedRef: true}
+				b.WriteString(r.hideDollars(formatProtectedCommandLiteral(entry, "", info)))
+				continue
 			}
 			b.WriteString(r.shieldQuotedExpandedValue(value, rendered))
 			continue
@@ -755,16 +769,15 @@ func bindingStepOutputValue(ctx context.Context, segments []string, steps map[st
 	if len(steps) == 0 && !requireValue {
 		return nil, nil
 	}
-	stepName := segments[1]
-	outputName := segments[3]
-	value, ok := resolveDeclaredStepOutput(ctx, stepName, outputName, steps)
-	if ok {
+	outputName, part, _ := splitOutputPath(strings.Join(segments[3:], "."))
+	value, err := resolveDeclaredStepOutput(ctx, segments[1], outputName, part, steps)
+	if err == nil {
 		return value, nil
 	}
 	if !requireValue {
 		return nil, nil
 	}
-	return nil, fmt.Errorf("unknown steps.%s.outputs.%s binding", stepName, outputName)
+	return nil, err
 }
 
 func bindingMapValue(namespace, name string, values Values, requireValue bool) (any, error) {
@@ -921,13 +934,14 @@ func supportedStrictBinding(segments []string) bool {
 	case "env":
 		return len(segments) == 2 && ValidEnvName(segments[1])
 	case "steps":
-		if len(segments) != 4 || segments[2] != "outputs" {
+		if len(segments) < 4 || segments[2] != "outputs" {
 			return false
 		}
 		if !validStepOutputStepName(segments[1]) {
 			return false
 		}
-		return validOutputPathSegment(segments[3])
+		_, _, ok := splitOutputPath(strings.Join(segments[3:], "."))
+		return ok
 	case "foreach":
 		if len(segments) != 2 && len(segments) != 3 {
 			return false

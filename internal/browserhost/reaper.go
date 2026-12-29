@@ -10,7 +10,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
 )
 
 const (

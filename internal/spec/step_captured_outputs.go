@@ -6,7 +6,7 @@ package spec
 import (
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // StepOutputs returns the named outputs a loaded step publishes when it

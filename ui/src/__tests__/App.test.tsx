@@ -9,7 +9,6 @@ import type { Config } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { NamespaceState, UserRole } from '@/api/v1/schema';
 import { NamespaceSelector } from '@/components/namespace/NamespaceSelector';
-import { useNamespaces } from '@/contexts/NamespaceContext';
 import App from '../App';
 import { useLicense } from '@/hooks/useLicense';
 import { useWorkflowOverlay } from '@/features/peek/WorkflowOverlay';
@@ -60,10 +59,9 @@ vi.mock('../layouts/Layout', () => ({
     const license = useLicense();
     const { selectRemoteNode } = React.useContext(AppBarContext);
     const overlay = useWorkflowOverlay();
-    const { enabled: namespacesEnabled } = useNamespaces();
     return (
       <main>
-        {namespacesEnabled && <NamespaceSelector />}
+        <NamespaceSelector />
         <output aria-label="Current license">
           {license.valid ? license.plan : 'unavailable'}
         </output>
@@ -215,7 +213,6 @@ function makeConfig(overrides: Partial<Config> = {}): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local',
-    initialWorkspaces: [],
     authMode: 'none',
     setupRequired: false,
     oidcEnabled: false,
@@ -282,7 +279,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   clientGetMock.mockReset();
-  clientGetMock.mockResolvedValue({ data: { workspaces: [] } });
+  clientGetMock.mockResolvedValue({ data: { namespaces: [] } });
   useQueryMock.mockReset();
   useQueryMock.mockImplementation((_path, _params, options) => ({
     data: options?.fallbackData,
@@ -331,7 +328,6 @@ it('loads the namespace picker on the first external login return', async () => 
       config={makeConfig({
         authMode: 'builtin',
         oidcEnabled: true,
-        namespacesEnabled: true,
       })}
     />
   );
@@ -634,44 +630,37 @@ describe('App remote node names', () => {
   });
 });
 
-// A worker's screen shows the runs of every namespace, so while this server
-// serves namespaces only admins open the page.
+// A worker's screen shows the runs of every namespace, so only admins open the
+// page.
 describe('App worker screens route', () => {
   it.each([
-    { namespacesEnabled: false, role: UserRole.developer, opens: true },
-    { namespacesEnabled: true, role: UserRole.developer, opens: false },
-    { namespacesEnabled: true, role: UserRole.admin, opens: true },
-  ])(
-    'opens with namespaces $namespacesEnabled for a $role: $opens',
-    async ({ namespacesEnabled, role, opens }) => {
-      localStorage.setItem(TOKEN_KEY, 'token');
-      vi.mocked(fetch).mockImplementation(async (input) =>
-        Response.json(
-          String(input).endsWith('/auth/me')
-            ? { user: { id: 'u1', username: 'u1', role } }
-            : { remoteNodes: [], type: 'object', properties: {} }
-        )
-      );
+    { role: UserRole.developer, opens: false },
+    { role: UserRole.admin, opens: true },
+  ])('opens for a $role: $opens', async ({ role, opens }) => {
+    localStorage.setItem(TOKEN_KEY, 'token');
+    vi.mocked(fetch).mockImplementation(async (input) =>
+      Response.json(
+        String(input).endsWith('/auth/me')
+          ? { user: { id: 'u1', username: 'u1', role } }
+          : { remoteNodes: [], type: 'object', properties: {} }
+      )
+    );
 
-      renderAt(
-        '/screens',
-        makeConfig({ authMode: 'builtin', namespacesEnabled })
-      );
+    renderAt('/screens', makeConfig({ authMode: 'builtin' }));
 
-      if (opens) {
-        expect(
-          await screen.findByRole('heading', { name: 'Worker Screens' })
-        ).toBeVisible();
-      } else {
-        await waitFor(() =>
-          expect(window.location.pathname).not.toBe('/screens')
-        );
-        expect(
-          screen.queryByRole('heading', { name: 'Worker Screens' })
-        ).not.toBeInTheDocument();
-      }
+    if (opens) {
+      expect(
+        await screen.findByRole('heading', { name: 'Worker Screens' })
+      ).toBeVisible();
+    } else {
+      await waitFor(() =>
+        expect(window.location.pathname).not.toBe('/screens')
+      );
+      expect(
+        screen.queryByRole('heading', { name: 'Worker Screens' })
+      ).not.toBeInTheDocument();
     }
-  );
+  });
 });
 
 describe('App in a desktop session', () => {

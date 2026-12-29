@@ -8,6 +8,7 @@ package spec117_sandbox_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -18,7 +19,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 )
 
 // reviewDAG runs Claude Code in a sandbox, with head before its steps.
@@ -82,7 +83,7 @@ func TestSandboxSignInsBeforeRun(t *testing.T) {
 }
 
 // getJSON decodes the answer of a GET of url from server into v, once the
-// server answers.
+// server answers. It answers 503 until it has opened its namespaces.
 func getJSON(t *testing.T, server *harness.Process, url string, v any) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), harness.WaitTimeout(t))
@@ -91,6 +92,10 @@ func getJSON(t *testing.T, server *harness.Process, url string, v any) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		require.NoError(t, err)
 		resp, err := http.DefaultClient.Do(req)
+		if err == nil && resp.StatusCode == http.StatusServiceUnavailable {
+			err = errors.New(resp.Status)
+			_ = resp.Body.Close()
+		}
 		if err == nil {
 			defer func() { _ = resp.Body.Close() }()
 			require.Equal(t, http.StatusOK, resp.StatusCode, url)

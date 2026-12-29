@@ -10,18 +10,18 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespacerecord"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespacerecord"
 )
 
 // shareKeysWithAll gives the namespace name a connection on each shared key
 // that is shared with all namespaces. It does nothing while connections are
 // off or no app was ever stored.
 func shareKeysWithAll(ctx context.Context, cfg *config.Config, registry namespace.Registry, name string, held func() error) error {
-	if !cfg.ConnectionsEnabled || !cfg.NamespacesEnabled {
+	if !cfg.ConnectionsEnabled {
 		return nil
 	}
 	stores := NewServerStores(cfg)

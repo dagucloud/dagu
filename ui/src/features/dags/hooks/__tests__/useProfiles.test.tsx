@@ -30,7 +30,7 @@ vi.mock('@/hooks/api', async () => {
 });
 vi.mock('@/contexts/AuthContext', () => ({
   useCanManageProfiles: () => true,
-  useCanExecuteForWorkspace: () => true,
+  useCanExecute: () => true,
   useIsAdmin: () => true,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({

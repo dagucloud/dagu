@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -43,6 +43,7 @@ func TestMCPBridgeRelays(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	install.writeServerProfile(t)
+	install.launch(t)
 	port := harness.FreePort(t)
 	first := install.startSocketServer(t, "start-all", port, builtinAuthEnv...)
 	waitForOutput(t, first, serverListening)

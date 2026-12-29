@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
 )
 
 // RuntimeProfileEntry is non-secret metadata about a profile key injected into a run.
@@ -87,12 +87,8 @@ type RunStatus struct {
 	StartedAt  string        `json:"-"`
 	FinishedAt string        `json:"-"`
 	// ConnectionCause is the run's DAGRunStatus.ConnectionCause, for the
-	// parent step that ran it, and CauseWorkspace is the run's workspace
-	// label value, whose routes deliver those connections' messages. A run
-	// whose workspace labels name no single workspace has no cause. They
-	// are not part of the step's output.
+	// parent step that ran it. It is not part of the step's output.
 	ConnectionCause []string `json:"-"`
-	CauseWorkspace  string   `json:"-"`
 	// AttemptID is the attempt of the run whose status the run lookup reads
 	// back after the run. It is empty when the runner reads no status of
 	// the run, also when it does not check. It is not part of the step's

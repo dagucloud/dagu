@@ -10,8 +10,8 @@ import (
 	"net"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/wire"
 )
 
 // Init is the side of init of the session stream of a command.

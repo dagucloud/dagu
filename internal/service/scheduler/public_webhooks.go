@@ -14,17 +14,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cloudrelay"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
-	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cloudrelay"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/publicwebhook"
+	queuedomain "github.com/dagucloud/dagu/v3/internal/queue"
 )
 
 // The scheduler holds one relay connection for the public webhook URLs of
@@ -123,7 +123,7 @@ func (r *webhookRuns) Enqueue(ctx context.Context, wh *auth.Webhook, dag *ir.DAG
 	profileName, err := r.dagExecutor.defaultProfileName(ctx, wh.DAGName, dag)
 	switch {
 	case errors.Is(err, profile.ErrInvalidName), errors.Is(err, profile.ErrNotFound),
-		errors.Is(err, profile.ErrDisabled), errors.Is(err, errInvalidWorkspaceLabel):
+		errors.Is(err, profile.ErrDisabled):
 		return fmt.Errorf("%w: %w", publicwebhook.ErrInvalidRun, err)
 	case err != nil:
 		return fmt.Errorf("failed to resolve DAG profile: %w", err)
@@ -135,7 +135,6 @@ func (r *webhookRuns) Enqueue(ctx context.Context, wh *auth.Webhook, dag *ir.DAG
 		r.scope.logDir,
 		r.scope.artifactDir,
 		r.scope.baseConfig,
-		r.scope.workspaceBaseConfigDir,
 		r.scope.dagsDir,
 		wh.DAGName,
 		dag,

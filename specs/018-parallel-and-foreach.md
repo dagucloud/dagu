@@ -500,9 +500,10 @@ and `preconditions` are added to those of the step.
 **Child runs.** A body step can start child runs, also with `parallel`. Each item gets child runs of its own, even when
 the DAG and the parameters are the same.
 
-To give a child run `env` of the `foreach` step or an output variable, pass the value as a parameter or with
-[`pass_env`](006-value-resolution-env.md#the-key-pass_env). Without that, a child run on a worker does not have these
-values. A child run in the process of its parent sees them as variables, and they win over the root `env` of its DAG.
+The steps of a child run are not in the body, so they cannot read the item. They also do not have `env` of the
+`foreach` step or the output variables that it gets. To give a child run such a value, pass it as a parameter or with
+[`pass_env`](006-value-resolution-env.md#the-key-pass_env). For the item, `pass_env` names a variable in `env` of the
+body step.
 
 **A loop in a loop.** A body step can have `foreach` too. The inner body reads only the inner item. To use the outer
 item there, put it into `env` of the inner `foreach` step.

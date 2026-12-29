@@ -9,25 +9,21 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/cloudreport"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/cloudreport"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	fileeventstore "github.com/dagucloud/dagu/v3/internal/persis/file/eventstore"
 )
 
-// cloudReportNamespaces lists the namespaces for reports to Dagu Console while
-// namespaces are on: every registered namespace, with the stores of each one
-// whose stores are open and that is not marked deleting. It returns nil
-// while namespaces are off.
+// cloudReportNamespaces lists the namespaces for reports to Dagu Console: every
+// registered namespace, with the stores of each one whose stores are open and
+// that is not marked deleting.
 func cloudReportNamespaces(ctx *Context, cache *persisfile.NamespaceStoreCache) func() ([]cloudreport.Namespace, bool) {
-	if cache == nil {
-		return nil
-	}
 	p := &reportedNamespaces{
 		ctx:      ctx,
 		cache:    cache,

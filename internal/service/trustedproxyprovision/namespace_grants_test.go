@@ -7,10 +7,10 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	"github.com/dagucloud/dagu/v2/internal/service/authmapping"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/service/authmapping"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -45,24 +45,4 @@ func TestProcessLoginMapsNamespaceGrants(t *testing.T) {
 	persisted, err := userStore.GetByID(ctx, user.ID)
 	require.NoError(t, err)
 	assert.Empty(t, persisted.NamespaceGrants)
-}
-
-// While namespaces are off, login leaves namespace grants as stored.
-func TestProcessLoginKeepsNamespaceGrantsWhileNamespacesOff(t *testing.T) {
-	ctx := context.Background()
-	userStore := newTestUserStore(t)
-	grants := []auth.NamespaceGrant{{NamespaceID: "namespace-a", Role: auth.RoleManager}}
-	existing := auth.NewUser("trusted", "", auth.RoleViewer)
-	existing.AuthProvider = auth.AuthProviderProxy
-	existing.TrustedProxyUser = "opaque-user"
-	existing.NamespaceGrants = grants
-	require.NoError(t, userStore.Create(ctx, existing))
-	service := newTestService(t, userStore, func(config *Config) {
-		config.RoleMapping.GroupMappings = map[string]auth.Role{"Operators": auth.RoleOperator}
-	})
-
-	user, _, err := service.ProcessLogin(ctx, "opaque-user", []string{"Operators"})
-	require.NoError(t, err)
-	assert.Equal(t, auth.RoleOperator, user.Role)
-	assert.Equal(t, grants, user.NamespaceGrants)
 }

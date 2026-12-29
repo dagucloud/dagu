@@ -6,7 +6,7 @@ package command
 import (
 	"fmt"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
 )
 
 // shellCommandBuilder holds the configuration for building shell commands.

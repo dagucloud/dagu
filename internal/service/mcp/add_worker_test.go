@@ -21,15 +21,15 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	daguapi "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	daguapi "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	frontendapi "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -134,7 +134,7 @@ func addWorker(t *testing.T, ctx context.Context, svc *Service, args map[string]
 // inputError returns the refusal of raw as dagu_execute input, by the parser
 // or, for add_worker, by its input check, or nil.
 func inputError(raw string) *executeToolError {
-	input, err := parseExecuteToolInput(json.RawMessage(raw), false)
+	input, err := parseExecuteToolInput(json.RawMessage(raw))
 	if err != nil || input.Action != executeActionAddWorker {
 		return err
 	}

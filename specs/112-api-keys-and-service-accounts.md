@@ -86,9 +86,7 @@ no run starts.
 - **Surface**: a way into the server that a key can open: the REST API, MCP or A2A.
 - **Role**: a level of rights, from `viewer` up to `admin`.
 - **Access**: all roles of a key, an account or a user, and where each role counts.
-- **Namespace**: a part of the server with its own DAGs and runs. [Spec 102](102-namespaces.md) says when namespaces
-  are on.
-- **Workspace**: while namespaces are off, a named group of DAGs. A DAG joins it with the label `workspace`.
+- **Namespace**: a part of the server with its own DAGs and runs ([Spec 102](102-namespaces.md)).
 - **Built-in sign-in**: Dagu keeps the users itself. This is the default, and the value `builtin` of `auth.mode` in the
   configuration of the server.
 
@@ -135,7 +133,7 @@ Each role can also do everything that the roles above it can do:
 | `viewer` | See DAGs, runs and logs |
 | `operator` | Start, stop and retry runs |
 | `developer` | Create, change and delete DAGs |
-| `manager` | Read the audit log, when the role is server-wide. While namespaces are on, [manage some keys](#who-can-manage-keys). |
+| `manager` | Read the audit log, when the role is server-wide. [Manage some keys](#who-can-manage-keys). |
 | `admin` | Everything, also users, keys and the settings of the server |
 
 [Spec 020](020-mcp-server.md#what-each-role-allows) has the same list for MCP, and
@@ -188,12 +186,8 @@ Surfaces limit the way in. What the key may do there depends on its role.
 
 #### To one place
 
-By default, a role is server-wide: it counts for all DAGs. The server decides which smaller places there are:
-
-| Namespaces | How to limit the access | What the key or the account can still do elsewhere |
-| --- | --- | --- |
-| On | Choose no server-wide role, and add a role for each namespace | Nothing. The other namespaces do not exist for it. |
-| Off | Choose the workspaces, with a role for each | See the DAGs that belong to no workspace. The other workspaces are hidden. |
+By default, a role is server-wide: it counts for all DAGs. To limit the access, choose no server-wide role, and add a
+role for each namespace. The key or the account can then do nothing elsewhere. The other namespaces do not exist for it.
 
 The role `admin` is always server-wide. For an account key, set the limit on the account.
 
@@ -305,15 +299,13 @@ These entries have the category `api_key`. No entry has the key itself:
 
 ### Who can manage keys
 
-An admin manages all keys and accounts. While namespaces are off, nobody else does.
-
-While namespaces are on, a `manager` of a namespace can manage some of them too:
+An admin manages all keys and accounts. A `manager` of a namespace can manage some of them too:
 
 | Key or account | Who manages it |
 | --- | --- |
 | An account whose only roles are in namespaces where the person is `manager` | This manager |
 | A user's key with only such roles | This manager, when the key is their own |
-| Anything with a server-wide role or a role in a workspace | Only admins |
+| Anything with a server-wide role | Only admins |
 
 - **What you cannot manage, you do not see.** It is not in any list, and a request for it gets `404`.
 - **Nobody can give more than they manage.** A manager cannot give an account or a key a role that would take it out of
@@ -341,7 +333,7 @@ auth:
 | --- | --- | --- |
 | `name` | Yes | The name of the account and of its key. Two entries cannot have the same name, also not in another case. |
 | `description` | No | At most 500 characters |
-| `role` | Yes | A server-wide role. These accounts cannot be limited to a namespace or a workspace. |
+| `role` | Yes | A server-wide role. These accounts cannot be limited to a namespace. |
 | `allowed_surfaces` | Yes | At least one [surface](#to-one-use) |
 | `api_key_file` | Yes | A file with the full key: `dagu_`, and then 32 to 67 letters, digits, `-` or `_`. A line break at the end does no harm. |
 
@@ -389,10 +381,13 @@ Service accounts exist since v2.29. The first start after the upgrade prepares t
 
 When Dagu cannot store the new accounts, the server does not start.
 
-When you turn on namespaces later, the access of an account changes as
+The first start of v3.0 turns the access to v2 workspaces into roles in namespaces. An account gets these roles as
 [Spec 102](102-namespaces.md#access-after-migration) says for all keys.
 
 ### Downgrade to an older version
+
+Going back from v3.0 to v2 needs the [backup from before the upgrade](102-namespaces.md#before-you-upgrade-from-v2).
+The rest of this section is about the versions of v2.
 
 **To a version before v2.29.** It ignores three limits: the access of the owner, a disabled account or user, and the
 expiry. **Keys that you stopped work again.** Before the downgrade:
@@ -472,8 +467,6 @@ curl -X POST http://localhost:8080/api/v1/service-accounts \
   -H "Content-Type: application/json" \
   -d '{
     "name": "payments-bot",
-    "role": "viewer",
-    "workspaceAccess": { "all": false, "grants": [] },
     "namespaceGrants": [{ "namespace": "payments", "role": "operator" }]
   }'
 ```
@@ -517,7 +510,7 @@ This answer is shortened. [Fields of a key](#fields-of-a-key) lists the rest.
 | Request | Purpose | Answer |
 | --- | --- | --- |
 | `GET /service-accounts` | List the accounts by name | `200` with `serviceAccounts` |
-| `POST /service-accounts` | Create an account. Required: `name`, `role` | `201` with `serviceAccount` |
+| `POST /service-accounts` | Create an account. Required: `name`, and `role` or `namespaceGrants` | `201` with `serviceAccount` |
 | `GET /service-accounts/{id}` | Read an account and its keys, the oldest first | `200` with `serviceAccount` and `apiKeys` |
 | `PATCH /service-accounts/{id}` | Change, disable or enable an account | `200` with `serviceAccount` |
 | `DELETE /service-accounts/{id}` | Delete an account and its keys | `204` |
@@ -525,7 +518,7 @@ This answer is shortened. [Fields of a key](#fields-of-a-key) lists the rest.
 | `PATCH /service-accounts/{id}/keys/{keyId}` | Change a key | `200` with `apiKey` |
 | `DELETE /service-accounts/{id}/keys/{keyId}` | Delete a key | `204` |
 | `GET /api-keys` | List all keys, of users and of accounts | `200` with `apiKeys` |
-| `POST /api-keys` | Create a [user's key](#the-api-keys-requests). Required: `name`, `role`, `allowedSurfaces`, `attributionClass` | `201` with `apiKey` and `key` |
+| `POST /api-keys` | Create a [user's key](#the-api-keys-requests). Required: `name`, `allowedSurfaces`, `attributionClass`, and `role` or `namespaceGrants` | `201` with `apiKey` and `key` |
 | `GET /api-keys/{keyId}` | Read a key | `200` with `apiKey` |
 | `PATCH /api-keys/{keyId}` | Change a key | `200` with `apiKey` |
 | `DELETE /api-keys/{keyId}` | Delete a key | `204` |
@@ -536,19 +529,18 @@ This answer is shortened. [Fields of a key](#fields-of-a-key) lists the rest.
 
 #### Fields for the access
 
-Accounts and users' keys have the same three fields:
+Accounts and users' keys have the same two fields:
 
 | Field | Meaning |
 | --- | --- |
-| `role` | `viewer`, `operator`, `developer`, `manager` or `admin` |
-| `workspaceAccess` | `{"all": true}` makes `role` server-wide. `{"all": false, "grants": [...]}` limits the access to the workspaces in `grants`, each as `{"workspace": "sales", "role": "operator"}`. |
-| `namespaceGrants` | The roles in namespaces, each as `{"namespace": "payments", "role": "operator"}`. Dagu ignores this field while namespaces are off. |
+| `role` | The server-wide role: `viewer`, `operator`, `developer`, `manager` or `admin`. Absent when there is none. |
+| `namespaceGrants` | The roles in namespaces, each as `{"namespace": "payments", "role": "operator"}` |
 
-- **Without `workspaceAccess`, `role` is server-wide.** This is also the case when the request has `namespaceGrants`. To
-  limit the access to namespaces, send `"workspaceAccess": {"all": false, "grants": []}` too, as in the example.
-- **With `"all": false`, `role` must be `viewer`.** At least one grant is then required, for a workspace or a namespace.
-- **With `"all": true`, `grants` must be empty.**
-- **A grant** cannot have the role `admin`. Each workspace and each namespace can appear only once.
+- **`role` is always server-wide.** This is also the case when the request has `namespaceGrants`. To limit the access to
+  namespaces, leave `role` out, as in the example.
+- **Without `role`, at least one grant is required.**
+- **To remove the server-wide role**, send `"clearRole": true` with a `PATCH`. It cannot be sent together with `role`.
+- **A grant** cannot have the role `admin`. Each namespace can appear only once.
 - **Hidden namespaces.** Answers leave out grants in namespaces that the caller cannot see.
 - **Old name.** Until v3.1, `projectGrants` works as [Spec 102](102-namespaces.md#old-names-from-before-the-rename)
   says.
@@ -585,7 +577,7 @@ Accounts and users' keys have the same three fields:
 | `serviceAccountManagedBy` | No | `config` for the key of an [account from the configuration](#accounts-from-the-configuration) |
 | `migratedAsServiceAccount` | No | `true` for a key that [named no kind of owner](#upgrade-from-before-v229) before the upgrade |
 | [Access](#fields-for-the-access) | For a user's key | The own access of a user's key. For an account key, that of its account. |
-| `effectiveAccess` | No | For a user's key: what it can do now, after the [limit of its owner](#a-users-key). It has the three fields of an access. Absent while the user is disabled or deleted. |
+| `effectiveAccess` | No | For a user's key: what it can do now, after the [limit of its owner](#a-users-key). It has the two fields of an access. Absent while the user is disabled or deleted. |
 | `keyPrefix` | No | The first 8 characters of the key |
 | `lastUsedAt` | No | The [last use](#how-to-see-who-used-a-key) |
 | `createdAt`, `createdBy`, `updatedAt` | No | When and by whom the key was created, and the last change |
@@ -613,7 +605,7 @@ A `PATCH` of an account key works like this:
 | Changed field | Effect |
 | --- | --- |
 | `name`, `description`, `allowedSurfaces`, `expiresAt` | Changes the key |
-| `role`, `workspaceAccess`, `namespaceGrants`, `serviceAccountName` | Changes the account, when this is its only key. Otherwise, the answer is `409`, and names the account. |
+| `role`, `clearRole`, `namespaceGrants`, `serviceAccountName` | Changes the account, when this is its only key. Otherwise, the answer is `409`, and names the account. |
 | `ownerUserId` | Ignored |
 
 - `attributionClass` cannot change, for any key. The answer is `400`.
@@ -628,6 +620,7 @@ An error has a `code` and a `message`:
 | --- | --- | --- |
 | `400` | `bad_request` | A name, a description, an access, a surface or an expiry is not valid |
 | `400` | `bad_request` | A grant for a namespace that does not exist or that the caller cannot see, with the same answer for both. Also a grant for a namespace that is being deleted. |
+| `400` | `bad_request` | An access with the field `workspaceAccess`, which v3.0 removed. The message says to send `role` and `namespaceGrants`. |
 | `400` | `bad_request` | The user in `ownerUserId` does not exist or is disabled. A `PATCH` also fails when this is true of the current user of the key. |
 | `403` | `forbidden` | The caller cannot manage any keys |
 | `403` | `forbidden` | The result would be an account or a key that the caller cannot manage |

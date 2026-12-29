@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -253,11 +253,8 @@ func TestHandlerRefusesUnservedNamespace(t *testing.T) {
 	ctx := t.Context()
 	unknown := &coordinatorv1.NamespaceScope{NamespaceId: "unknown"}
 
-	_, err := NewHandler(HandlerConfig{}).GetDAG(ctx, &coordinatorv1.GetDAGRequest{Name: "forecast", Namespace: unknown})
-	assert.Equal(t, codes.FailedPrecondition, status.Code(err), err)
-
 	h := NewHandler(HandlerConfig{Namespaces: stubNamespaces{scope: dispatch.NamespaceScope{ID: "weather-id"}}})
-	_, err = h.GetDAGRunStatus(ctx, &coordinatorv1.GetDAGRunStatusRequest{DagName: "forecast", DagRunId: "run-1", Namespace: unknown})
+	_, err := h.GetDAGRunStatus(ctx, &coordinatorv1.GetDAGRunStatusRequest{DagName: "forecast", DagRunId: "run-1", Namespace: unknown})
 	assert.Equal(t, codes.Unavailable, status.Code(err), err)
 }
 

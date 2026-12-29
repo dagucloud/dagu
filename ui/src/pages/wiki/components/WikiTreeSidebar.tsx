@@ -44,16 +44,7 @@ import { Tree, TreeApi, NodeApi } from 'react-arborist';
 import WikiPageTreeNode, { type ContextAction } from './WikiPageTreeNode';
 import WikiPageBacklinksPanel from './WikiPageBacklinksPanel';
 import WikiPageOutlinePanel from './WikiPageOutlinePanel';
-import {
-  workspaceNameForSelection,
-  workspaceSelectionQuery,
-} from '@/lib/workspace';
-import {
-  wikiPageMutationTargetForTreeNode,
-  isWorkspaceRootTreeNode,
-  resolveWikiTreeMove,
-  type WikiPageMutationTarget,
-} from '../lib/wiki-page-mutation';
+import { resolveWikiTreeMove } from '../lib/wiki-page-mutation';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -68,22 +59,10 @@ type Props = {
   onRetry?: () => void;
   onContextAction: (action: ContextAction) => void;
   onCreateNew: () => void;
-  onSelectFile: (
-    wikiPagePath: string,
-    title: string,
-    workspace?: string | null
-  ) => void;
-  onRename: (
-    oldPath: string,
-    newPath: string,
-    workspace?: string | null
-  ) => Promise<void>;
-  onMove: (
-    oldPath: string,
-    newPath: string,
-    workspace?: string | null
-  ) => Promise<void>;
-  onBatchDelete: (targets: WikiPageMutationTarget[]) => void;
+  onSelectFile: (wikiPagePath: string, title: string) => void;
+  onRename: (oldPath: string, newPath: string) => Promise<void>;
+  onMove: (oldPath: string, newPath: string) => Promise<void>;
+  onBatchDelete: (paths: string[]) => void;
   onSelectionChange?: (ids: string[]) => void;
   activeWikiPageContent?: string | null;
   onHeadingClick?: (anchor: string) => void;
@@ -91,18 +70,6 @@ type Props = {
   sortOrder: WikiSortOrder;
   onSortChange: (field: WikiSortField, order: WikiSortOrder) => void;
 };
-
-function buildWorkspaceById(
-  nodes: WikiPageTreeNodeResponse[] | undefined
-): Map<string, string | null> {
-  const byId = new Map<string, string | null>();
-  const walk = (node: WikiPageTreeNodeResponse) => {
-    byId.set(node.id, node.workspace ?? null);
-    node.children?.forEach(walk);
-  };
-  nodes?.forEach(walk);
-  return byId;
-}
 
 function collectAncestors(path: string): string[] {
   const parts = path.split('/');
@@ -124,30 +91,6 @@ function collectAllIds(nodes: WikiPageTreeNodeResponse[]): string[] {
   }
   nodes.forEach(walk);
   return ids;
-}
-
-function collectNodeIds(
-  nodes: WikiPageTreeNodeResponse[] | undefined
-): Set<string> {
-  const ids = new Set<string>();
-  const walk = (node: WikiPageTreeNodeResponse) => {
-    ids.add(node.id);
-    node.children?.forEach(walk);
-  };
-  nodes?.forEach(walk);
-  return ids;
-}
-
-function resolveTreeNodeId(
-  wikiPagePath: string | null,
-  workspace: string | null | undefined,
-  nodeIds: Set<string>
-): string | null {
-  if (!wikiPagePath) return null;
-  const candidates = workspace
-    ? [`${workspace}/${wikiPagePath}`, wikiPagePath]
-    : [wikiPagePath];
-  return candidates.find((id) => nodeIds.has(id)) ?? wikiPagePath;
 }
 
 // Collect all ancestor paths of matching IDs (for search filtering)
@@ -249,29 +192,11 @@ function WikiTreeSidebar({
   const client = useClient();
   const appBarContext = useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
-  const workspaceQuery = useMemo(
-    () => workspaceSelectionQuery(appBarContext.workspaceSelection),
-    [appBarContext.workspaceSelection]
-  );
-  const selectedWorkspace = workspaceNameForSelection(
-    appBarContext.workspaceSelection
-  );
   const { activeTabId, tabs } = useWikiPageTabContext();
   const activeTab = activeTabId
     ? tabs.find((t) => t.id === activeTabId) || null
     : null;
   const activeWikiPagePath = activeTab?.wikiPagePath || null;
-  const activeWikiPageWorkspace = activeTab?.workspace ?? null;
-  const treeNodeIds = useMemo(() => collectNodeIds(tree), [tree]);
-  const activeTreeNodeId = useMemo(
-    () =>
-      resolveTreeNodeId(
-        activeWikiPagePath,
-        activeWikiPageWorkspace,
-        treeNodeIds
-      ),
-    [activeWikiPagePath, activeWikiPageWorkspace, treeNodeIds]
-  );
 
   const treeRef = useRef<TreeApi<WikiPageTreeNodeResponse>>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -279,22 +204,11 @@ function WikiTreeSidebar({
 
   // Selection state for multi-select
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const workspaceById = useMemo(() => buildWorkspaceById(tree), [tree]);
-  const selectedTargets = useMemo(
-    () =>
-      selectedIds
-        .filter((id) => !isWorkspaceRootTreeNode(id, workspaceById.get(id)))
-        .map((id) =>
-          wikiPageMutationTargetForTreeNode(id, workspaceById.get(id))
-        ),
-    [selectedIds, workspaceById]
-  );
 
   // Search state; results arrive relevance-ranked from the server.
   type RankedSearchItem = {
     id: string;
     title: string;
-    workspace: string | null;
     matchCount: number;
   };
   const [searchQuery, setSearchQuery] = useState('');
@@ -332,24 +246,24 @@ function WikiTreeSidebar({
   // Auto-reveal active page node (once per activeWikiPagePath change)
   const hasRevealedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!activeTreeNodeId || !treeRef.current || !tree) return;
-    if (hasRevealedRef.current === activeTreeNodeId) return;
+    if (!activeWikiPagePath || !treeRef.current || !tree) return;
+    if (hasRevealedRef.current === activeWikiPagePath) return;
     // Small delay to ensure tree has rendered
     const timer = setTimeout(() => {
       const api = treeRef.current;
       if (!api) return;
       // Open ancestors
-      const ancestors = collectAncestors(activeTreeNodeId);
+      const ancestors = collectAncestors(activeWikiPagePath);
       for (const a of ancestors) {
         const n = api.get(a);
         if (n && !n.isOpen) n.open();
       }
       // Scroll to active node (do NOT call select() — it accumulates multi-selections)
-      api.scrollTo(activeTreeNodeId);
-      hasRevealedRef.current = activeTreeNodeId;
+      api.scrollTo(activeWikiPagePath);
+      hasRevealedRef.current = activeWikiPagePath;
     }, 50);
     return () => clearTimeout(timer);
-  }, [activeTreeNodeId, tree]);
+  }, [activeWikiPagePath, tree]);
 
   // Debounced search
   useEffect(() => {
@@ -371,7 +285,7 @@ function WikiTreeSidebar({
       try {
         setSearchError(null);
         const { data, error } = await client.GET('/wiki/search', {
-          params: { query: { remoteNode, q: searchQuery, ...workspaceQuery } },
+          params: { query: { remoteNode, q: searchQuery } },
         });
         if (cancelled) return;
         if (error) {
@@ -383,7 +297,6 @@ function WikiTreeSidebar({
           data?.results?.map((r) => ({
             id: r.id,
             title: r.title,
-            workspace: r.workspace ?? null,
             matchCount: r.matchCount ?? 0,
           })) ?? []
         );
@@ -401,7 +314,7 @@ function WikiTreeSidebar({
       cancelled = true;
       if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
     };
-  }, [searchQuery, client, remoteNode, workspaceQuery]);
+  }, [searchQuery, client, remoteNode]);
 
   // Compute filtered tree data (text search and tag filter intersect)
   const filterMatchIds = useMemo(() => {
@@ -450,8 +363,8 @@ function WikiTreeSidebar({
   // Compute initial open state: expand ancestors of active page
   const initialOpenState = useMemo(() => {
     const state: Record<string, boolean> = {};
-    if (activeTreeNodeId) {
-      const ancestors = collectAncestors(activeTreeNodeId);
+    if (activeWikiPagePath) {
+      const ancestors = collectAncestors(activeWikiPagePath);
       for (const a of ancestors) {
         state[a] = true;
       }
@@ -464,7 +377,7 @@ function WikiTreeSidebar({
       }
     }
     return state;
-  }, [activeTreeNodeId, searchResults, tree]);
+  }, [activeWikiPagePath, searchResults, tree]);
 
   // Expand all
   const handleExpandAll = useCallback(() => {
@@ -491,7 +404,7 @@ function WikiTreeSidebar({
     (node: NodeApi<WikiPageTreeNodeResponse>) => {
       if (node.data.type !== WikiPageTreeNodeResponseType.directory) {
         const displayTitle = node.data.title || node.data.name;
-        onSelectFile(node.id, displayTitle, node.data.workspace ?? null);
+        onSelectFile(node.id, displayTitle);
       }
     },
     [onSelectFile]
@@ -499,28 +412,12 @@ function WikiTreeSidebar({
 
   // Handle inline rename
   const handleRename = useCallback(
-    async ({
-      id,
-      name,
-      node,
-    }: {
-      id: string;
-      name: string;
-      node: NodeApi<WikiPageTreeNodeResponse>;
-    }) => {
+    async ({ id, name }: { id: string; name: string }) => {
       const parts = id.split('/');
       parts[parts.length - 1] = name;
-      const newTreePath = parts.join('/');
-      if (newTreePath !== id) {
-        const workspace = node.data.workspace ?? null;
-        const oldTarget = wikiPageMutationTargetForTreeNode(id, workspace);
-        const newTarget = wikiPageMutationTargetForTreeNode(
-          newTreePath,
-          workspace
-        );
-        if (oldTarget.path && newTarget.path) {
-          await onRename(oldTarget.path, newTarget.path, oldTarget.workspace);
-        }
+      const newPath = parts.join('/');
+      if (newPath !== id) {
+        await onRename(id, newPath);
       }
     },
     [onRename]
@@ -531,30 +428,19 @@ function WikiTreeSidebar({
     async ({
       dragIds,
       parentId,
-      dragNodes,
-      parentNode,
     }: {
       dragIds: string[];
-      dragNodes: NodeApi<WikiPageTreeNodeResponse>[];
       parentId: string | null;
-      parentNode: NodeApi<WikiPageTreeNodeResponse> | null;
       index: number;
     }) => {
-      for (const [idx, dragId] of dragIds.entries()) {
-        const dragNode = dragNodes[idx];
-        const resolved = resolveWikiTreeMove({
-          dragId,
-          dragWorkspace: dragNode?.data.workspace ?? null,
-          parentId,
-          parentWorkspace: parentNode?.data.workspace ?? null,
-          rootWorkspace: selectedWorkspace,
-        });
+      for (const dragId of dragIds) {
+        const resolved = resolveWikiTreeMove({ dragId, parentId });
         if (resolved) {
-          await onMove(resolved.oldPath, resolved.newPath, resolved.workspace);
+          await onMove(resolved.oldPath, resolved.newPath);
         }
       }
     },
-    [onMove, selectedWorkspace]
+    [onMove]
   );
 
   // Disable drop on files and prevent dropping into own subtree
@@ -575,16 +461,13 @@ function WikiTreeSidebar({
         if (parentNode && dn.id === parentNode.id) return true;
         const resolved = resolveWikiTreeMove({
           dragId: dn.id,
-          dragWorkspace: dn.data.workspace ?? null,
           parentId: parentNode?.id ?? null,
-          parentWorkspace: parentNode?.data.workspace ?? null,
-          rootWorkspace: selectedWorkspace,
         });
         if (!resolved) return true;
       }
       return false;
     },
-    [selectedWorkspace]
+    []
   );
 
   // Disable drag when user has no write permission
@@ -601,50 +484,37 @@ function WikiTreeSidebar({
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedIds.length > 1) {
-          if (selectedTargets.length === 0) return;
           e.preventDefault();
-          onBatchDelete(selectedTargets);
+          onBatchDelete(selectedIds);
         } else if (selectedIds.length === 1) {
           const node = api.get(selectedIds[0] ?? null);
           if (node && !node.isEditing) {
-            if (isWorkspaceRootTreeNode(node.id, node.data.workspace ?? null)) {
-              return;
-            }
             e.preventDefault();
             const isDir =
               node.data.type === WikiPageTreeNodeResponseType.directory;
             const hasChildren = !!(
               node.data.children && node.data.children.length > 0
             );
-            const target = wikiPageMutationTargetForTreeNode(
-              node.id,
-              node.data.workspace ?? null
-            );
             onContextAction({
               type: 'delete',
-              wikiPagePath: target.path,
+              wikiPagePath: node.id,
               title: node.data.title || node.data.name,
               isDir,
               hasChildren,
-              workspace: target.workspace,
             });
           }
         }
       } else if (e.key === 'F2') {
         if (selectedIds.length === 1) {
           const node = api.get(selectedIds[0] ?? null);
-          if (
-            node &&
-            !node.isEditing &&
-            !isWorkspaceRootTreeNode(node.id, node.data.workspace ?? null)
-          ) {
+          if (node && !node.isEditing) {
             e.preventDefault();
             node.edit();
           }
         }
       }
     },
-    [canEdit, selectedIds, selectedTargets, onBatchDelete, onContextAction]
+    [canEdit, selectedIds, onBatchDelete, onContextAction]
   );
 
   const hasWikiPages = treeData && treeData.length > 0;
@@ -663,19 +533,10 @@ function WikiTreeSidebar({
         onContextAction={onContextAction}
         canWrite={canEdit}
         activeWikiPagePath={activeWikiPagePath}
-        activeTreeNodeId={activeTreeNodeId}
         selectedIds={selectedIds}
-        selectedTargets={selectedTargets}
       />
     ),
-    [
-      onContextAction,
-      canEdit,
-      activeWikiPagePath,
-      activeTreeNodeId,
-      selectedIds,
-      selectedTargets,
-    ]
+    [onContextAction, canEdit, activeWikiPagePath, selectedIds]
   );
 
   return (
@@ -880,12 +741,11 @@ function WikiTreeSidebar({
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => onBatchDelete(selectedTargets)}
-                disabled={selectedTargets.length === 0}
+                onClick={() => onBatchDelete(selectedIds)}
                 className="flex items-center gap-0.5 text-xs text-destructive hover:text-destructive/80 px-1 py-0.5 rounded-sm hover:bg-destructive/10"
               >
                 <Trash2 className="h-3 w-3" /> <I18nText text={'Delete'} />{' '}
-                {selectedTargets.length}
+                {selectedIds.length}
               </button>
               <I18nProps>
                 <button
@@ -968,11 +828,9 @@ function WikiTreeSidebar({
                 )}
                 {rankedResults.map((item) => (
                   <button
-                    key={`${item.workspace ?? ''}/${item.id}`}
+                    key={item.id}
                     type="button"
-                    onClick={() =>
-                      onSelectFile(item.id, item.title, item.workspace)
-                    }
+                    onClick={() => onSelectFile(item.id, item.title)}
                     className="w-full text-left px-3 py-1 hover:bg-accent"
                     title={item.id}
                   >
@@ -1057,7 +915,6 @@ function WikiTreeSidebar({
       {/* Backlinks panel */}
       <WikiPageBacklinksPanel
         wikiPagePath={activeWikiPagePath}
-        workspace={activeWikiPageWorkspace}
         onSelectWikiPage={onSelectFile}
       />
     </div>

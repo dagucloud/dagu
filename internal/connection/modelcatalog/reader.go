@@ -30,9 +30,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 )
 
 const (
@@ -45,8 +45,7 @@ const (
 	// lockName names the catalog among the catalog locks of its connection.
 	lockName = "models"
 	// sharedKeyOwner stands for the owner of a shared key's catalog lock. It
-	// is no valid workspace or namespace name, so no connection's key is the
-	// lock's.
+	// is no valid namespace name, so no connection's key is the lock's.
 	sharedKeyOwner = ".shared-key"
 )
 
@@ -427,7 +426,7 @@ func catalogID(conn *connection.Connection) string {
 // conn reads.
 func catalogLockKey(conn *connection.Connection) connection.Key {
 	if conn.App != "" {
-		return connection.Key{Workspace: sharedKeyOwner, Name: conn.App}
+		return connection.Key{Namespace: sharedKeyOwner, Name: conn.App}
 	}
 	return conn.Key()
 }

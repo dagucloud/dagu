@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
+  ErrorCode,
   SyncConfigResponseSource,
   SyncItemKind,
   SyncStatus,
@@ -18,6 +19,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  canWrite: true,
   isAdmin: false,
   mutateConfig: vi.fn(),
   mutateStatus: vi.fn(),
@@ -34,7 +36,7 @@ vi.mock('@/hooks/api', () => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteGitSync: () => true,
+  useCanWriteGitSync: () => mocks.canWrite,
   useIsAdmin: () => mocks.isAdmin,
 }));
 
@@ -56,8 +58,8 @@ import { SyncSettingsDialog } from '../SyncSettingsDialog';
 
 const itemID = 'scripts/a,b.sh';
 
-const NAMESPACES_OFF: NamespaceContextValue = {
-  enabled: false,
+// A node that lists no namespaces for the user.
+const NO_NAMESPACES: NamespaceContextValue = {
   namespaces: [],
   loaded: true,
   error: null,
@@ -67,8 +69,7 @@ const NAMESPACES_OFF: NamespaceContextValue = {
 };
 
 const WEATHER: NamespaceContextValue = {
-  ...NAMESPACES_OFF,
-  enabled: true,
+  ...NO_NAMESPACES,
   namespaces: [
     { name: 'default', displayName: 'Default' },
     { name: 'weather', displayName: 'Weather' },
@@ -76,7 +77,7 @@ const WEATHER: NamespaceContextValue = {
   namespace: 'weather',
 };
 
-function renderPage(search = '?type=file', namespaces = NAMESPACES_OFF) {
+function renderPage(search = '?type=file', namespaces = NO_NAMESPACES) {
   render(
     <MemoryRouter initialEntries={[`/${search}`]}>
       <NamespaceContext.Provider value={namespaces}>
@@ -113,8 +114,29 @@ function withoutSync(
   );
 }
 
+// withBaseConfig adds a synced base config, whose content reads as diff.
+function withBaseConfig(diff: { data?: unknown; error?: unknown }) {
+  const status = mocks.useQuery('/sync/status');
+  const config = mocks.useQuery('/sync/config');
+  status.data.items.push({
+    itemId: 'base',
+    filePath: 'base.yaml',
+    displayName: 'base.yaml',
+    status: SyncStatus.synced,
+    kind: SyncItemKind.base_config,
+  });
+  mocks.useQuery.mockImplementation((path: string) => {
+    if (path === '/sync/status') return status;
+    if (path === '/sync/items/{itemId}/diff') {
+      return { ...diff, mutate: vi.fn() };
+    }
+    return config;
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.canWrite = true;
   mocks.isAdmin = false;
   mocks.post.mockResolvedValue({ data: { synced: [itemID] } });
   const statusQuery = {
@@ -248,6 +270,36 @@ describe('GitSyncPage', () => {
     renderPage(`?item=${encodeURIComponent(itemID)}`);
 
     expect(screen.getByRole('dialog', { name: itemID })).toBeVisible();
+  });
+
+  it('says that the reader may not see the base config', () => {
+    mocks.canWrite = false;
+    withBaseConfig({
+      error: { code: ErrorCode.forbidden, message: 'Insufficient permissions' },
+    });
+    renderPage('?item=base');
+
+    expect(
+      screen.getByText('You do not have permission to read the base config.')
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: 'Try again' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('offers no other name for the base config', async () => {
+    withBaseConfig({});
+    const user = userEvent.setup();
+    renderPage('?item=base');
+
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
+
+    expect(
+      screen.getByRole('menuitem', { name: 'Delete from the repository' })
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('menuitem', { name: 'Move or rename' })
+    ).not.toBeInTheDocument();
   });
 
   // Replacing the repository's version is agreed to when the dialog opens,
@@ -405,20 +457,20 @@ describe('GitSyncPage', () => {
     ).toBeVisible();
   });
 
-  it('lets admins set up git sync while namespaces are off', async () => {
+  it('lets admins set up git sync on a node that lists no namespaces', async () => {
     mocks.isAdmin = true;
     withoutSync();
     const user = userEvent.setup();
     renderPage('');
 
     expect(
-      screen.getByRole('heading', { name: 'Git sync is off' })
+      screen.getByRole('heading', { name: 'Git sync is off for default' })
     ).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Set up Git sync' }));
 
     expect(
       screen.getByText(
-        'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.'
+        'Syncs the DAGs and Wiki pages of default with a Git repository. A save takes effect at once, and credentials are stored encrypted.'
       )
     ).toBeVisible();
   });

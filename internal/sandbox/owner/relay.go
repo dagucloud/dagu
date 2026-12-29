@@ -7,14 +7,17 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/egress"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v3/internal/sandbox"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/egress"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/ownerwire"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/platform"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/wire"
 )
 
 const (
@@ -34,6 +37,10 @@ const (
 	maxStreams = 2048
 )
 
+// errLeaseEnded is the error of a command of a sandbox whose owner ended
+// since the step opened it.
+var errLeaseEnded = errors.New("the sandbox stopped since the step began to use it")
+
 // session is a command that runs in the sandbox, for a client.
 type session struct {
 	// lease is the lease of the step whose command it is.
@@ -47,7 +54,7 @@ type session struct {
 	limits []wire.Limit
 	// early are the kills at the memory limit while the command started,
 	// one of which may be of its own process group.
-	early []limit
+	early []platform.Limit
 	// memory and disk are the limits of the sandbox, which the limits that
 	// init reports name.
 	memory, disk int64
@@ -64,13 +71,13 @@ type session struct {
 }
 
 // startSession shares what the command of req needs, and relays its
-// session. Its replies go out within requestTimeout, so that a client that
-// does not read holds the loop no longer. A command waits while the
-// sandbox starts or ends, and starts it again once it ended.
-func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
-	_ = conn.SetWriteDeadline(time.Now().Add(requestTimeout))
+// session. Its replies go out within ownerwire.RequestTimeout, so that a
+// client that does not read holds the loop no longer. A command waits while
+// the sandbox starts or ends, and starts it again once it ended.
+func (o *owner) startSession(conn net.Conn, req *ownerwire.SessionRequest) {
+	_ = conn.SetWriteDeadline(time.Now().Add(ownerwire.RequestTimeout))
 	fail := func(err error) {
-		_ = writeFrame(conn, reply{Error: err.Error()})
+		_ = ownerwire.WriteFrame(conn, ownerwire.Reply{Error: err.Error()})
 		_ = conn.Close()
 	}
 	l, ok := o.leases[req.Lease]
@@ -90,8 +97,8 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 		// The sandbox ended since the lease began. It keeps its share while
 		// a step uses it.
 		note := func(text string) {
-			_ = conn.SetWriteDeadline(time.Now().Add(requestTimeout))
-			_ = writeFrame(conn, reply{Note: text})
+			_ = conn.SetWriteDeadline(time.Now().Add(ownerwire.RequestTimeout))
+			_ = ownerwire.WriteFrame(conn, ownerwire.Reply{Note: text})
 		}
 		err := o.beginStart(*o.record.Settings, note, func(err error) {
 			if err != nil {
@@ -128,7 +135,7 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 		shares = append(shares, share)
 		s.releases = append(s.releases, release)
 	}
-	if err := writeFrame(conn, reply{Shares: &shares}); err != nil {
+	if err := ownerwire.WriteFrame(conn, ownerwire.Reply{Shares: &shares}); err != nil {
 		s.release()
 		_ = conn.Close()
 		return
@@ -146,7 +153,7 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 
 // retrySession starts the session of req again once after is closed, or
 // closes conn if the owner ended.
-func (o *owner) retrySession(conn net.Conn, req *sessionRequest, after <-chan struct{}) {
+func (o *owner) retrySession(conn net.Conn, req *ownerwire.SessionRequest, after <-chan struct{}) {
 	go func() {
 		<-after
 		if !o.do(func() { o.startSession(conn, req) }) {
@@ -159,7 +166,7 @@ func (o *owner) retrySession(conn net.Conn, req *sessionRequest, after <-chan st
 // release is called. It opens the path under the rule of sandbox.Folders,
 // which the list of the host gets a folder into first, and the sandbox
 // shares what was opened.
-func (o *owner) share(s Share) (wire.Share, func(), error) {
+func (o *owner) share(s ownerwire.Share) (wire.Share, func(), error) {
 	// A path that init would refuse lists nothing.
 	if err := wire.CheckSharePath(s.Path); err != nil {
 		return wire.Share{}, nil, fmt.Errorf("share %q: %w", s.Path, err)
@@ -182,7 +189,7 @@ func (o *owner) share(s Share) (wire.Share, func(), error) {
 // read as hostile before it reaches the client, with the limits that the
 // sandbox reached. The session ends with the command, or when either side
 // closes.
-func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving, atLimit <-chan struct{}) {
+func (o *owner) relay(s *session, m platform.Machine, streams <-chan net.Conn, saving, atLimit <-chan struct{}) {
 	defer o.endSession(s)
 	in := bufio.NewReader(s.conn)
 	if _, err := in.Peek(1); err != nil {
@@ -363,7 +370,7 @@ func (o *owner) flush(s *session) {
 // killed. The commands hear it before what init sends next, which, after a
 // kill, is how the command ended. A command that starts hears only of the
 // kill of its own group.
-func (o *owner) onLimit(l limit) {
+func (o *owner) onLimit(l platform.Limit) {
 	o.log.Print(l.Text)
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -391,7 +398,7 @@ func (o *owner) onLimit(l limit) {
 // connection ends, and a session stream once it waits for a command or is
 // closed. Init does not decide how many session streams the owner keeps: at
 // most cap(streams) wait, and each other one carries a command of a client.
-func (o *owner) acceptStreams(m machine, streams chan<- net.Conn, network *egress.Server) {
+func (o *owner) acceptStreams(m platform.Machine, streams chan<- net.Conn, network *egress.Server) {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		<-m.Done()

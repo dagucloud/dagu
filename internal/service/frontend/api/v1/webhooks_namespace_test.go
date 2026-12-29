@@ -13,25 +13,25 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend"
-	apiimpl "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	frontendfile "github.com/dagucloud/dagu/v2/internal/service/frontend/file"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	authservice "github.com/dagucloud/dagu/v3/internal/service/auth"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend"
+	apiimpl "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	frontendfile "github.com/dagucloud/dagu/v3/internal/service/frontend/file"
+	"github.com/dagucloud/dagu/v3/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const namespaceHookSpec = "steps:\n  - name: s\n    command: echo hi\n"
 
-// namespaceWebhookServer is a server with namespaces on, whose
-// webhook requests reach every registered namespace.
+// namespaceWebhookServer is a server whose webhook requests reach every
+// registered namespace.
 type namespaceWebhookServer struct {
 	test.Server
 	stores *persisfile.ServerStores
@@ -66,7 +66,6 @@ func setupNamespaceWebhookServer(t *testing.T, namespaces ...namespace.CreateInp
 	late := &lateWebhookNamespaces{}
 	server := test.SetupServer(t,
 		test.WithConfigMutator(func(cfg *config.Config) {
-			cfg.NamespacesEnabled = true
 			cfg.Server.Auth.Mode = config.AuthModeBuiltin
 			cfg.Server.Auth.Builtin.Token.Secret = "jwt-secret-key"
 			cfg.Server.Auth.Builtin.Token.TTL = 24 * time.Hour
@@ -231,21 +230,4 @@ func TestNamespaceWebhookNotOpenUnavailable(t *testing.T) {
 
 	server.trigger(t, "weather/hook", "dagu_wh_token", http.StatusServiceUnavailable)
 	server.trigger(t, "hook", "dagu_wh_token", http.StatusServiceUnavailable)
-}
-
-// While namespaces are off, a per-namespace URL is not found.
-func TestNamespaceWebhookOffNotFound(t *testing.T) {
-	t.Parallel()
-	server := setupWebhookTestServer(t)
-	token := getWebhookAdminToken(t, server)
-	createTestDAG(t, server, token, "plain")
-	resp := server.Client().Post("/api/v1/dags/plain/webhook", nil).
-		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
-	var created api.WebhookCreateResponse
-	resp.Unmarshal(t, &created)
-
-	server.Client().Post("/api/v1/webhooks/default/plain", api.WebhookRequest{}).
-		WithBearerToken(created.Token).ExpectStatus(http.StatusNotFound).Send(t)
-	server.Client().Post("/api/v1/webhooks/plain", api.WebhookRequest{}).
-		WithBearerToken(created.Token).ExpectStatus(http.StatusOK).Send(t)
 }

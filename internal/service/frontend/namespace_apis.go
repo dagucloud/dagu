@@ -17,30 +17,30 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagsettings"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/gitsync"
-	"github.com/dagucloud/dagu/v2/internal/incident"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/notification"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
-	incidentservice "github.com/dagucloud/dagu/v2/internal/service/incident"
-	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
-	"github.com/dagucloud/dagu/v2/internal/wiki"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	authmodel "github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/dagsettings"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/gitsync"
+	"github.com/dagucloud/dagu/v3/internal/incident"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/notification"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v3/internal/persis/file"
+	filedag "github.com/dagucloud/dagu/v3/internal/persis/file/dag"
+	fileeventstore "github.com/dagucloud/dagu/v3/internal/persis/file/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	apiv1 "github.com/dagucloud/dagu/v3/internal/service/frontend/api/v1"
+	incidentservice "github.com/dagucloud/dagu/v3/internal/service/incident"
+	notificationservice "github.com/dagucloud/dagu/v3/internal/service/notification"
+	"github.com/dagucloud/dagu/v3/internal/wiki"
 )
 
 // namespaceAPIs keeps an API for each namespace other than the default one,
@@ -320,7 +320,7 @@ func namespaceConfig(cfg *config.Config, stores *persisfile.NamespaceStores) *co
 	namespaceCfg := *cfg
 	paths := &namespaceCfg.Paths
 	paths.DAGsDir = stores.Paths.DAGsDir
-	paths.BaseConfig, _ = stores.BaseConfig()
+	paths.BaseConfig = stores.BaseConfig()
 	paths.DAGRunsDir = stores.Paths.DAGRunsDir
 	paths.DAGRunWorkDir = stores.Paths.DAGRunWorkDir
 	paths.LogDir = stores.Paths.LogDir
@@ -329,8 +329,8 @@ func namespaceConfig(cfg *config.Config, stores *persisfile.NamespaceStores) *co
 }
 
 // namespaceGitSyncMode returns the part of the git sync settings of p, whose
-// stores are stores, that decides whether p's API refuses DAG edits: p's
-// own git sync in read-only mode, never git_sync's.
+// stores are stores, that decides whether p's API refuses edits of DAGs and
+// of the base config: p's own git sync in read-only mode, never git_sync's.
 func namespaceGitSyncMode(ctx context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores) config.GitSyncConfig {
 	var settings *gitsync.Config
 	store, err := stores.GitSyncStore()
@@ -340,7 +340,7 @@ func namespaceGitSyncMode(ctx context.Context, p namespace.Namespace, stores *pe
 	}
 	if settings == nil {
 		if err != nil {
-			logger.Warn(ctx, "Failed to read the git sync settings of a namespace; its DAG files stay editable",
+			logger.Warn(ctx, "Failed to read the git sync settings of a namespace; its DAG files and base config stay editable",
 				tag.Name(p.Name), tag.Error(err))
 		}
 		return config.GitSyncConfig{}
@@ -388,7 +388,6 @@ func namespaceAPIOptions(
 ) ([]apiv1.APIOption, error) {
 	opts := append(slices.Clone(base),
 		apiv1.WithRunDirs(stores.Paths.LogDir, stores.Paths.ArtifactDir),
-		apiv1.WithBaseConfigFallback(stores.BaseConfigFallback()...),
 		apiv1.WithArtifactRepository(stores.ArtifactRepository),
 		apiv1.WithSchedulerStateStore(stores.SchedulerStateStore),
 		apiv1.WithBackfillStore(stores.BackfillStore),
@@ -447,8 +446,14 @@ type namespaceSettingServices struct {
 }
 
 // options returns the options that give p's API the services of its own
-// settings in place of the default namespace's.
-func (s namespaceSettingServices) options(ctx context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores) []apiv1.APIOption {
+// settings in place of the default namespace's. syncMode is what
+// namespaceGitSyncMode returns for p.
+func (s namespaceSettingServices) options(
+	ctx context.Context,
+	p namespace.Namespace,
+	stores *persisfile.NamespaceStores,
+	syncMode config.GitSyncConfig,
+) []apiv1.APIOption {
 	var opts []apiv1.APIOption
 	// A store that fails to open leaves only its own paths unavailable, and
 	// never falls back to the default namespace's service.
@@ -474,7 +479,7 @@ func (s namespaceSettingServices) options(ctx context.Context, p namespace.Names
 		}
 		opts = append(opts, apiv1.WithIncidentService(incidents))
 	}
-	opts = append(opts, apiv1.WithBaseConfigStore(namespaceBaseConfigStore(p, stores, s.missing)))
+	opts = append(opts, apiv1.WithBaseConfigStore(namespaceBaseConfigStore(p, stores, s.missing, syncMode)))
 	var pages wiki.PageStore
 	if s.wiki != nil {
 		pages = s.wiki(p)
@@ -484,13 +489,15 @@ func (s namespaceSettingServices) options(ctx context.Context, p namespace.Names
 
 // namespaceBaseConfigStore returns the base config of p, a namespace other than
 // the default one, or nil when p has none. missing reports whether p is a
-// missing namespace.
+// missing namespace. The base config is read-only when syncMode is, since git
+// sync owns the file then.
 func namespaceBaseConfigStore(
 	p namespace.Namespace,
 	stores *persisfile.NamespaceStores,
 	missing func(context.Context, namespace.Namespace) (bool, error),
+	syncMode config.GitSyncConfig,
 ) dagsettings.BaseConfigStore {
-	file, _ := stores.BaseConfig()
+	file := stores.BaseConfig()
 	if file == "" {
 		return nil
 	}
@@ -501,6 +508,8 @@ func namespaceBaseConfigStore(
 		// the scheduler on other hosts as DAG edits do.
 		onChange: filedag.NewChangeMarker(stores.DAGChangeMarkerPath()).Bump,
 		missing:  missing,
+		locks:    stores.DAGRepository.WithFileLocks,
+		readOnly: syncMode.Enabled && !syncMode.PushEnabled,
 	}
 }
 
@@ -529,6 +538,10 @@ type namespaceBaseConfig struct {
 	file      string
 	onChange  func(context.Context)
 	missing   func(context.Context, namespace.Namespace) (bool, error)
+	// locks orders writes of the file with git sync's.
+	locks gitsync.DAGFileLocks
+	// readOnly refuses every write.
+	readOnly bool
 
 	// mu serializes writes, which open the store each time, so each sees
 	// the DAG directory as it is.
@@ -547,6 +560,13 @@ func (b *namespaceBaseConfig) GetSpec(_ context.Context) (string, error) {
 }
 
 func (b *namespaceBaseConfig) UpdateSpec(ctx context.Context, spec []byte) error {
+	if b.readOnly {
+		return &apiv1.Error{
+			HTTPStatus: http.StatusForbidden,
+			Code:       api.ErrorCodeForbidden,
+			Message:    "Base config changes disabled: Git sync is in read-only mode (pushEnabled: false)",
+		}
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	dir := filepath.Dir(b.file)
@@ -572,7 +592,10 @@ func (b *namespaceBaseConfig) UpdateSpec(ctx context.Context, spec []byte) error
 	}
 	// The write makes no directory, so a DAG directory removed since the
 	// check, as by a namespace delete, stays removed and the write fails.
-	if err := fileutil.WriteFileAtomic(b.file, spec, baseConfigFileMode); err != nil {
+	err = b.locks(ctx, []string{b.file}, func() error {
+		return fileutil.WriteFileAtomic(b.file, spec, baseConfigFileMode)
+	})
+	if err != nil {
 		return fmt.Errorf("write the base config: %w", err)
 	}
 	b.onChange(ctx)

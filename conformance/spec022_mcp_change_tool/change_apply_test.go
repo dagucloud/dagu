@@ -4,11 +4,13 @@
 package spec022_mcp_change_tool_test
 
 import (
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/conformance/mcptest"
+	"github.com/dagucloud/dagu/v3/conformance/mcptest"
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -185,6 +187,59 @@ func requireWarning(t *testing.T, output map[string]any, prefix string) {
 		}
 	}
 	require.Failf(t, "missing warning", "%q in %v", prefix, output["warnings"])
+}
+
+// A rename ends the trust of a provider in the name of the file, so it warns
+// about each identity in the file whose scope is dag, or may be.
+func TestRenameWarnsAboutIdentityTrust(t *testing.T) {
+	t.Parallel()
+	fixture := newChangeFixture(t)
+	for _, connection := range []string{
+		`{"name":"one-dag","provider":"aws","identity":{"roleArn":"arn:aws:iam::111122223333:role/etl"}}`,
+		`{"name":"all-dags","provider":"aws","identity":{"roleArn":"arn:aws:iam::111122223333:role/etl","scope":"namespace"}}`,
+	} {
+		resp, err := http.Post(strings.TrimSuffix(fixture.server.Endpoint(), "/mcp")+"/api/v1/connections", "application/json", strings.NewReader(connection))
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, http.StatusCreated, resp.StatusCode)
+	}
+
+	const steps = "steps:\n  - run: echo ok\n"
+	for name, tc := range map[string]struct {
+		spec  string
+		warns bool
+	}{
+		"none":            {spec: steps},
+		"step":            {spec: steps + "    identity:\n      aws: arn:aws:iam::111122223333:role/etl\n", warns: true},
+		"namespace_scope": {spec: "identity: all-dags\n" + steps},
+		"azure_default":   {spec: "identity:\n  azure:\n    tenant_id: example.com\n    client_id: 00000000-0000-0000-0000-000000000000\n" + steps},
+		"secret_of_other_dag": {
+			spec: steps + "---\nname: child\nsecrets:\n  - name: KEY\n    provider: aws\n    key: etl/key\n" +
+				"    options:\n      identity: one-dag\n" + steps,
+			warns: true,
+		},
+		"unknown_connection": {spec: "identity: absent\n" + steps, warns: true},
+	} {
+		fixture.server.CreateDAG(t, name, tc.spec)
+		for _, mode := range []string{"preview", "apply"} {
+			result := callChange(t, fixture.session, map[string]any{"mode": mode, "type": "rename_dag", "name": name, "newName": name + "_new"})
+			output := mcptest.StructuredMap(t, result)
+			require.False(t, result.IsError, "%s: %v", name, output)
+			require.Equal(t, mode == "apply", requireBool(t, output, "applied"))
+			if !tc.warns {
+				require.NotContains(t, output, "warnings", name)
+				continue
+			}
+			warnings := requireArray(t, output, "warnings")
+			require.Len(t, warnings, 1, name)
+			warning := warnings[0].(map[string]any)
+			require.Equal(t, "identity_trust", warning["code"])
+			message := requireString(t, warning, "message")
+			require.Contains(t, message, "dagu identity setup")
+			// A client that shows only the text gets the warning too.
+			require.Contains(t, result.Content[0].(*mcpsdk.TextContent).Text, message)
+		}
+	}
 }
 
 func TestChangeApplyAffectsOnlyNamedDAG(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
 	"github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -137,6 +137,22 @@ func TestInitialize(t *testing.T) {
 		}
 		require.NoError(t, yaml.Unmarshal(data, &config))
 		assert.Nil(t, config.RetryPolicy)
+	})
+
+	// The file is the default namespace's base config alone, so its header
+	// must not promise its settings to the DAGs of other namespaces.
+	t.Run("header names the DAGs that inherit it", func(t *testing.T) {
+		filePath := filepath.Join(t.TempDir(), "base.yaml")
+		store, err := New(filePath)
+		require.NoError(t, err)
+
+		require.NoError(t, store.Initialize())
+
+		data, err := os.ReadFile(filePath)
+		require.NoError(t, err)
+		assert.Contains(t, string(data), "inherited by the default namespace's DAGs")
+		assert.Contains(t, string(data), "Every other namespace reads base.yaml in its own DAG directory")
+		assert.Contains(t, string(data), "Precedence: base config -> DAG.")
 	})
 
 	t.Run("skips when file already exists", func(t *testing.T) {

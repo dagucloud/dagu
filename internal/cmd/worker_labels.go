@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // remoteWorkerSelector renders the --worker-label flags for a remote start or

@@ -20,10 +20,9 @@ export function MissingNamespaceBanner(): React.ReactElement | null {
   const { ts } = useI18n();
   const isAdmin = useIsAdmin();
   const { pathname } = useLocation();
-  const { enabled, namespaces, namespace } = useNamespaces();
+  const { namespaces, namespace } = useNamespaces();
   const label = useNamespaceLabel();
   const missing =
-    enabled &&
     findNamespace(namespaces, namespace)?.state === NamespaceState.missing;
   if (!missing || pathname === NAMESPACES_PATH) return null;
 

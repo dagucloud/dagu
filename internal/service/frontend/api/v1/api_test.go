@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	apiv1 "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,6 +30,7 @@ func TestConfigureRoutesInvalidJSON(t *testing.T) {
 			},
 		},
 	}
+	WithNamespacesForTest(t)(a)
 	router := chi.NewRouter()
 	router.Route("/api/v1", func(r chi.Router) {
 		require.NoError(t, a.ConfigureRoutes(t.Context(), r, time.Second))
@@ -61,6 +62,7 @@ func TestConfigureRoutesHidesConnections(t *testing.T) {
 				ConnectionsEnabled: connectionsOn,
 			},
 		}
+		WithNamespacesForTest(t)(a)
 		router := chi.NewRouter()
 		router.Route("/api/v1", func(r chi.Router) {
 			require.NoError(t, a.ConfigureRoutes(t.Context(), r, time.Second))
@@ -108,6 +110,7 @@ func TestHumanTaskCompletionBodyLimit(t *testing.T) {
 			},
 		},
 	}
+	WithNamespacesForTest(t)(a)
 	router := chi.NewRouter()
 	router.Route("/api/v1", func(r chi.Router) {
 		require.NoError(t, a.ConfigureRoutes(t.Context(), r, time.Second))

@@ -19,12 +19,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
-	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	fileeventstore "github.com/dagucloud/dagu/v3/internal/persis/file/eventstore"
+	filemonitor "github.com/dagucloud/dagu/v3/internal/persis/file/monitor"
+	"github.com/dagucloud/dagu/v3/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -240,7 +240,7 @@ func TestNotificationMonitor_DeliversConnectionEvents(t *testing.T) {
 	})
 
 	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
-	conn := []eventstore.ConnectionName{{Workspace: "ops", Name: "work-google"}}
+	conn := []eventstore.ConnectionName{{Namespace: "ops", Name: "work-google"}}
 	broken := eventstore.NewConnectionEvent(source, eventstore.TypeConnectionNeedsAttention, eventstore.ConnectionChange{
 		Connections: conn,
 		Status:      "needs_reconnect",
@@ -323,7 +323,7 @@ func TestNotificationMonitor_ConnectionEventReplacesUndelivered(t *testing.T) {
 	})
 
 	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
-	conn := []eventstore.ConnectionName{{Workspace: "ops", Name: "work"}}
+	conn := []eventstore.ConnectionName{{Namespace: "ops", Name: "work"}}
 	require.NoError(t, service.Emit(context.Background(), eventstore.NewConnectionEvent(source,
 		eventstore.TypeConnectionNeedsAttention,
 		eventstore.ConnectionChange{Connections: conn, Status: "needs_reconnect"}, time.Now())))

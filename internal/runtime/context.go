@@ -7,9 +7,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
 )
 
 // ErrAgentRunWithoutCoordinator refuses agent.run on a worker whose
@@ -141,8 +141,6 @@ var (
 	WithConversations = runctx.WithConversations
 	// WithAttemptLiveness sets what tells whether an attempt still runs.
 	WithAttemptLiveness = runctx.WithAttemptLiveness
-	// WithRunStatuses sets what reads the status of the root DAG-run.
-	WithRunStatuses = runctx.WithRunStatuses
 	// WithMaterializationStore sets the build materialization store.
 	WithMaterializationStore = runctx.WithMaterializationStore
 	// WithNodeSelector sets where steps with nodes find their nodes.

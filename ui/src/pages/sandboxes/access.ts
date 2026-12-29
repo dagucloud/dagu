@@ -6,7 +6,7 @@ import { useAuth, useIsAdmin } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useNamespaces } from '@/contexts/NamespaceContext';
 import { findNamespace } from '@/lib/namespace';
-import { normalizeAccess, roleAtLeast } from '@/lib/workspaceAccess';
+import { roleAtLeast } from '@/lib/roles';
 
 type Sandbox = components['schemas']['Sandbox'];
 
@@ -23,20 +23,16 @@ export type SandboxRights = { stop: boolean; delete: boolean };
 export function useSandboxRights(): (sandbox: Sandbox) => SandboxRights {
   const config = useConfig();
   const { user } = useAuth();
-  const { enabled: namespacesOn, namespaces } = useNamespaces();
+  const { namespaces } = useNamespaces();
   return (sandbox) => {
     if (config.authMode !== 'builtin') {
       return { stop: config.permissions.runDags, delete: true };
     }
     const existing =
-      namespacesOn && !sandbox.deletedNamespaceId && !sandbox.hostNamespaceId
-        ? findNamespace(namespaces, sandbox.namespace)
-        : undefined;
-    const everyNamespace =
-      user && normalizeAccess(user.workspaceAccess).all ? user.role : null;
-    const role = namespacesOn
-      ? (existing?.role ?? everyNamespace)
-      : (user?.role ?? null);
+      sandbox.deletedNamespaceId || sandbox.hostNamespaceId
+        ? undefined
+        : findNamespace(namespaces, sandbox.namespace);
+    const role = existing?.role ?? user?.role;
     return {
       stop: config.permissions.runDags && roleAtLeast(role, UserRole.operator),
       delete: roleAtLeast(role, UserRole.admin),
@@ -63,7 +59,7 @@ export type ShellAccess = null | 'open' | TerminalBlock;
 /**
  * Returns the access to a shell in the sandboxes of namespace on
  * remoteNode, also in one that does not exist yet, which the shell makes.
- * namespace is empty while namespaces are off, and for a namespace that no
+ * namespace is empty on a node that lists none, and for a namespace that no
  * longer exists, where no shell opens.
  */
 export function useShellAccess(
@@ -72,9 +68,9 @@ export function useShellAccess(
 ): ShellAccess {
   const isAdmin = useIsAdmin();
   const { authMode, permissions } = useConfig();
-  const { enabled: namespacesOn, namespaces } = useNamespaces();
+  const { namespaces, namespace: selected } = useNamespaces();
   if (!isAdmin) return null;
-  if (namespacesOn && !findNamespace(namespaces, namespace)) return null;
+  if (selected && !findNamespace(namespaces, namespace)) return null;
   if (remoteNode !== 'local') return 'remote';
   // terminal.enabled governs only the shell of the host of the server.
   if (authMode !== 'builtin') return 'no-builtin-auth';

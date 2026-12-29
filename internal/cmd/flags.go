@@ -4,7 +4,7 @@
 package cmd
 
 import (
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -79,13 +79,11 @@ var (
 		bindViper: true,
 	}
 
-	// namespacesDirFlag stays hidden while namespaces are off by default.
 	namespacesDirFlag = commandLineFlag{
 		name:      "namespaces-dir",
 		usage:     "Directory containing the DAG directories of namespaces (default: $HOME/.config/dagu/namespaces)",
 		bindViper: true,
 		viperKey:  "paths.namespaces_dir",
-		hidden:    true,
 	}
 
 	// legacyNamespacesDirFlag is the old name of --namespaces-dir, read in
@@ -143,7 +141,7 @@ var (
 
 	labelsFlag = commandLineFlag{
 		name:  "labels",
-		usage: "Additional labels (comma-separated key=value or key-only, e.g., workspace=foo,env=prod)",
+		usage: "Additional labels (comma-separated key=value or key-only, e.g., team=data,env=prod)",
 	}
 
 	tagsFlag = commandLineFlag{
@@ -356,7 +354,7 @@ var (
 var (
 	peerInsecureFlag = commandLineFlag{
 		name:      "peer.insecure",
-		usage:     "Calls to a coordinator: true h2c; false TLS only; unset built-in TLS when its CA is known, else h2c",
+		usage:     "Calls to a coordinator: true h2c; false TLS only; unset TLS when peer TLS files are set or the coordinator's CA is known, else h2c",
 		isBool:    true,
 		bindViper: true,
 	}
@@ -624,6 +622,9 @@ func initFlags(cmd *cobra.Command, additionalFlags ...commandLineFlag) {
 
 	for _, flag := range allFlags {
 		registerFlag(cmd, flag)
+	}
+	if refusesNamespaceFlag(cmd.Name()) {
+		_ = cmd.Flags().MarkHidden(namespaceFlag.name)
 	}
 }
 

@@ -24,9 +24,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmd"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v3/internal/cmd"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/test"
 )
 
 // chatWorkerLabels are the labels of the workers that run chat steps.
@@ -287,7 +287,7 @@ func buildFakeClaude(t *testing.T) string {
 		binary += ".exe"
 	}
 	output, err := exec.Command("go", "build", "-o", binary,
-		"github.com/dagucloud/dagu/v2/conformance/spec114_agent_conversations/testdata/claude").CombinedOutput()
+		"github.com/dagucloud/dagu/v3/conformance/spec114_agent_conversations/testdata/claude").CombinedOutput()
 	require.NoError(t, err, "build the fake claude: %s", output)
 	return bin
 }

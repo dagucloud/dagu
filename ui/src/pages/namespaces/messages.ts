@@ -86,11 +86,12 @@ export const namespaceMessages = defineMessages({
     'Profile defaults: {count}': 'Profile defaults: {count}',
     'Notification routes: {count}': 'Notification routes: {count}',
     'Incident policies: {count}': 'Incident policies: {count}',
+    'Saved views: {count}': 'Saved views: {count}',
     'Base config, in the order read': 'Base config, in the order read',
     'State directory': 'State directory',
     'From workspace {workspace}': 'From workspace {workspace}',
-    'Read in v2’s order until the namespace has a base.yaml of its own.':
-      'Read in v2’s order until the namespace has a base.yaml of its own.',
+    'The upgrade copied these files into the namespace’s base.yaml.':
+      'The upgrade copied these files into the namespace’s base.yaml.',
     'Run work directories': 'Run work directories',
     'State that moved into namespaces: {count}':
       'State that moved into namespaces: {count}',
@@ -201,11 +202,12 @@ export const namespaceMessages = defineMessages({
     'Profile defaults: {count}': '配置文件默认值：{count}',
     'Notification routes: {count}': '通知路由：{count}',
     'Incident policies: {count}': '事件策略：{count}',
+    'Saved views: {count}': '已保存的视图：{count}',
     'Base config, in the order read': '基础配置（按读取顺序）',
     'State directory': '状态目录',
     'From workspace {workspace}': '来自工作区 {workspace}',
-    'Read in v2’s order until the namespace has a base.yaml of its own.':
-      '在命名空间拥有自己的 base.yaml 之前，按 v2 的顺序读取。',
+    'The upgrade copied these files into the namespace’s base.yaml.':
+      '升级时已将这些文件复制到该命名空间的 base.yaml。',
     'Run work directories': '运行工作目录',
     'State that moved into namespaces: {count}':
       '已移入命名空间的状态：{count}',
@@ -318,11 +320,12 @@ export const namespaceMessages = defineMessages({
     'Profile defaults: {count}': 'プロファイルの既定値: {count}',
     'Notification routes: {count}': '通知ルート: {count}',
     'Incident policies: {count}': 'インシデントポリシー: {count}',
+    'Saved views: {count}': '保存済みビュー: {count}',
     'Base config, in the order read': 'ベース設定（読み込み順）',
     'State directory': '状態ディレクトリ',
     'From workspace {workspace}': 'ワークスペース {workspace} から',
-    'Read in v2’s order until the namespace has a base.yaml of its own.':
-      '名前空間自身の base.yaml ができるまで、v2 の順序で読み込みます。',
+    'The upgrade copied these files into the namespace’s base.yaml.':
+      'アップグレード時に、これらのファイルを名前空間の base.yaml にコピーしました。',
     'Run work directories': '実行の作業ディレクトリ',
     'State that moved into namespaces: {count}':
       '名前空間へ移動した状態: {count}',
@@ -441,11 +444,12 @@ export const namespaceMessages = defineMessages({
     'Profile defaults: {count}': 'Profilvorgaben: {count}',
     'Notification routes: {count}': 'Benachrichtigungswege: {count}',
     'Incident policies: {count}': 'Störungsrichtlinien: {count}',
+    'Saved views: {count}': 'Gespeicherte Ansichten: {count}',
     'Base config, in the order read': 'Grundkonfiguration, in Lesereihenfolge',
     'State directory': 'Statusverzeichnis',
     'From workspace {workspace}': 'Aus Arbeitsbereich {workspace}',
-    'Read in v2’s order until the namespace has a base.yaml of its own.':
-      'Wird in der Reihenfolge von v2 gelesen, bis der Namespace eine eigene base.yaml hat.',
+    'The upgrade copied these files into the namespace’s base.yaml.':
+      'Das Upgrade hat diese Dateien in die base.yaml des Namespace kopiert.',
     'Run work directories': 'Arbeitsverzeichnisse der Läufe',
     'State that moved into namespaces: {count}':
       'In Namespaces verschobener Status: {count}',
@@ -563,12 +567,13 @@ export const namespaceMessages = defineMessages({
     'Profile defaults: {count}': 'Valeurs par défaut du profil\u00a0: {count}',
     'Notification routes: {count}': 'Routes de notification\u00a0: {count}',
     'Incident policies: {count}': 'Politiques d’incident\u00a0: {count}',
+    'Saved views: {count}': 'Vues enregistrées\u00a0: {count}',
     'Base config, in the order read':
       'Configuration de base, dans l’ordre de lecture',
     'State directory': 'Répertoire d’état',
     'From workspace {workspace}': 'Issu de l’espace de travail {workspace}',
-    'Read in v2’s order until the namespace has a base.yaml of its own.':
-      'Lue dans l’ordre de la v2 jusqu’à ce que l’espace de noms ait son propre base.yaml.',
+    'The upgrade copied these files into the namespace’s base.yaml.':
+      'La mise à niveau a copié ces fichiers dans le base.yaml de l’espace de noms.',
     'Run work directories': 'Répertoires de travail des exécutions',
     'State that moved into namespaces: {count}':
       'État déplacé dans les espaces de noms\u00a0: {count}',

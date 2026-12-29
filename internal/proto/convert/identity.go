@@ -4,8 +4,8 @@
 package convert
 
 import (
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 // IdentityTargetToProto converts the target of a workload identity to its

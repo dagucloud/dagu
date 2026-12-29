@@ -13,18 +13,17 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
-	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/mailer"
+	"github.com/dagucloud/dagu/v3/internal/cmn/masking"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/executor"
 )
 
 // Env holds information about the DAG and the current step to execute
@@ -86,9 +85,12 @@ type Env struct {
 	// It is nil for a step without one.
 	Identity *StepIdentity
 
-	// OutputFile is the output file of the step (DAGU_OUTPUT_FILE). Unlike
-	// the variable, the step cannot change it.
+	// OutputFile is the output file of the step on the host. Unlike the
+	// variable DAGU_OUTPUT_FILE, the step cannot change it.
 	OutputFile string
+	// ProgramOutputFile is the path of the output file where the program of
+	// the step runs. It is empty when the program opens OutputFile itself.
+	ProgramOutputFile string
 
 	// logMasker masks the logs of the step, or is nil when they hold nothing
 	// to mask.
@@ -226,18 +228,13 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	var foreachItem, foreachItemKey, foreachLane string
 	var subRunIteration int
 	var foreachParentEntries []cmnvalue.EnvEntry
-	if inherited, ok := LookupEnv(ctx); ok {
+	if inherited, ok := lookupRunEnv(ctx, rCtx); ok {
 		foreach = inherited.Foreach
 		foreachItem = inherited.ForeachItem
+		foreachItemKey = inherited.ForeachItemKey
+		subRunIteration = inherited.subRunIteration
 		foreachLane = inherited.ForeachLane
 		foreachParentEntries = inherited.ForeachParentEntries
-		// A child run in this process starts with the context of the step
-		// that calls it, but its own steps are not in that step's item: their
-		// child runs have the IDs they would have on a worker.
-		if inherited.DAGRunID == rCtx.DAGRunID {
-			foreachItemKey = inherited.ForeachItemKey
-			subRunIteration = inherited.subRunIteration
-		}
 	}
 	if scope == nil {
 		scope = cmnvalue.NewEnvScope(nil, true) // Fallback: OS layer only
@@ -356,7 +353,7 @@ func expandRuntimeValue(ctx context.Context, raw string, rCtx Context, dag *ir.D
 		rCtx.DAG = dag
 	}
 	var foreach cmnvalue.Values
-	if inherited, ok := LookupEnv(ctx); ok {
+	if inherited, ok := lookupRunEnv(ctx, rCtx); ok {
 		foreach = inherited.Foreach
 	}
 	resolver := cmnvalue.NewResolver(
@@ -414,7 +411,7 @@ func expandStepDirEnvOnly(dir string, dag *ir.DAG) string {
 // resolveExpandedDir resolves an expanded directory path to an absolute path.
 func resolveExpandedDir(ctx context.Context, expandedDir, stepName string, dag *ir.DAG, rCtx Context) string {
 	if filepath.IsAbs(expandedDir) || strings.HasPrefix(expandedDir, "~") {
-		dir, err := fileutil.ResolvePath(expandedDir)
+		dir, err := cmnvalue.ResolvePath(expandedDir)
 		if err != nil {
 			logger.Warn(ctx, "Failed to resolve working directory for step",
 				tag.Step(stepName),
@@ -439,7 +436,7 @@ func resolveExpandedDir(ctx context.Context, expandedDir, stepName string, dag *
 
 func resolveExpandedDirStrict(ctx context.Context, expandedDir, stepName string, dag *ir.DAG, rCtx Context) (string, error) {
 	if filepath.IsAbs(expandedDir) || strings.HasPrefix(expandedDir, "~") {
-		dir, err := fileutil.ResolvePath(expandedDir)
+		dir, err := cmnvalue.ResolvePath(expandedDir)
 		if err != nil {
 			return "", fmt.Errorf("failed to resolve working directory for step %q: %w", stepName, err)
 		}
@@ -505,7 +502,7 @@ func expandDAGWorkingDir(ctx context.Context, workingDir string, rCtx Context) s
 	}
 	wd = expandDAGWorkingDirEnvOnly(wd, rCtx.EnvScope)
 	if strings.HasPrefix(wd, "~") {
-		resolved, err := fileutil.ResolvePath(wd)
+		resolved, err := cmnvalue.ResolvePath(wd)
 		if err != nil {
 			logger.Warn(ctx, "Failed to resolve working directory",
 				tag.Dir(wd),
@@ -525,7 +522,7 @@ func expandDAGWorkingDirStrict(ctx context.Context, workingDir string, rCtx Cont
 	}
 	wd = expandDAGWorkingDirEnvOnly(wd, rCtx.EnvScope)
 	if strings.HasPrefix(wd, "~") {
-		resolved, err := fileutil.ResolvePath(wd)
+		resolved, err := cmnvalue.ResolvePath(wd)
 		if err != nil {
 			return "", fmt.Errorf("failed to resolve working directory %q: %w", wd, err)
 		}
@@ -819,6 +816,15 @@ func WithEnv(ctx context.Context, e Env) context.Context {
 func LookupEnv(ctx context.Context) (Env, bool) {
 	v, ok := ctx.Value(envCtxKey{}).(Env)
 	return v, ok
+}
+
+// lookupRunEnv returns the environment in ctx when it is one of the run of
+// rCtx. A child run in this process starts with the context of the step that
+// calls it, but its own steps are not in the foreach item of that step, as they
+// are not on a worker.
+func lookupRunEnv(ctx context.Context, rCtx Context) (Env, bool) {
+	env, ok := LookupEnv(ctx)
+	return env, ok && env.DAGRunID == rCtx.DAGRunID
 }
 
 // GetEnv returns the execution context from the given context.

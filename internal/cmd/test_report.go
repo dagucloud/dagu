@@ -7,15 +7,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
-	"github.com/dagucloud/dagu/v2/internal/dagtest"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v3/internal/dagtest"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
 )
 
 // caseResult is the outcome of one case: invalid when it has errors, failed
@@ -521,28 +522,31 @@ func notificationList(list []testNotification) string {
 }
 
 // sentNotifications returns the notifications a run would have sent, as
-// the report writes them.
-func sentNotifications(dag *ir.DAG, sent []agent.Notification) []testNotification {
+// the report writes them, with mask applied to each recipient.
+func sentNotifications(dag *ir.DAG, sent []agent.Notification, mask func(string) string) []testNotification {
 	out := make([]testNotification, 0, len(sent))
 	for _, n := range sent {
-		out = append(out, newTestNotification(dag, string(n.Kind), n.Step, n.To))
+		out = append(out, newTestNotification(dag, string(n.Kind), n.Step, n.To, mask))
 	}
 	return out
 }
 
 // expectedNotifications returns the notifications a case expects, as the
-// report writes them.
-func expectedNotifications(dag *ir.DAG, expected []dagtest.Notification) []testNotification {
+// report writes them, with mask applied to each recipient.
+func expectedNotifications(dag *ir.DAG, expected []dagtest.Notification, mask func(string) string) []testNotification {
 	out := make([]testNotification, 0, len(expected))
 	for _, n := range expected {
-		out = append(out, newTestNotification(dag, n.Kind, n.Step, n.To))
+		out = append(out, newTestNotification(dag, n.Kind, n.Step, n.To, mask))
 	}
 	return out
 }
 
 // newTestNotification names the sending step, given by name, by its label.
-func newTestNotification(dag *ir.DAG, kind, step string, to []string) testNotification {
-	n := testNotification{Kind: kind, To: to}
+func newTestNotification(dag *ir.DAG, kind, step string, to []string, mask func(string) string) testNotification {
+	n := testNotification{Kind: kind, To: slices.Clone(to)}
+	for i := range n.To {
+		n.To[i] = mask(n.To[i])
+	}
 	if step != "" {
 		n.Step = stepLabelOf(dag, step)
 	}

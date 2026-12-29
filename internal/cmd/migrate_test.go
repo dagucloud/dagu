@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -20,7 +20,7 @@ import (
 func TestPreviewRunsKeepCorruptRecord(t *testing.T) {
 	t.Parallel()
 	data := t.TempDir()
-	cfg := &config.Config{NamespacesEnabled: true}
+	cfg := &config.Config{}
 	cfg.Paths.DataDir = data
 	cfg.Paths.DAGRunsDir = filepath.Join(data, "dag-runs")
 	cfg.Paths.ProcDir = filepath.Join(data, "proc")

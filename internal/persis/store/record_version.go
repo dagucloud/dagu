@@ -6,7 +6,7 @@ package store
 import (
 	"context"
 
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis"
 )
 
 type recordVersionCollection interface {

@@ -10,7 +10,7 @@ import (
 	"image/png"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/desktop"
+	"github.com/dagucloud/dagu/v3/internal/desktop"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

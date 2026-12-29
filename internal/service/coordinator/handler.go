@@ -21,35 +21,35 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/agentsession"
-	"github.com/dagucloud/dagu/v2/internal/aigateway"
-	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/intake"
-	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/agentsession"
+	"github.com/dagucloud/dagu/v3/internal/aigateway"
+	"github.com/dagucloud/dagu/v3/internal/cmn/artifactpath"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection/broker"
+	"github.com/dagucloud/dagu/v3/internal/connection/identity"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/eventstore"
+	"github.com/dagucloud/dagu/v3/internal/intake"
+	"github.com/dagucloud/dagu/v3/internal/inventory"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	profilepkg "github.com/dagucloud/dagu/v3/internal/profile"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	"github.com/dagucloud/dagu/v3/internal/runctx"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/transform"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
+	secretpkg "github.com/dagucloud/dagu/v3/internal/secret"
+	"github.com/dagucloud/dagu/v3/internal/spec"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -142,7 +142,7 @@ var (
 	errNoMatchingWorkers            = errors.New("no workers match the required selector")
 	errNoConnectionWorkers          = fmt.Errorf("%w: the DAG declares connections, which no matching worker supports; upgrade the matching workers", errNoMatchingWorkers)
 	errNoIdentityWorkers            = fmt.Errorf("%w: the DAG uses an identity, which no matching worker supports; upgrade the matching workers", errNoMatchingWorkers)
-	errNoNamespaceWorkers           = fmt.Errorf("%w: the run belongs to another namespace than the default one, and no matching worker has namespaces on", errNoMatchingWorkers)
+	errNoNamespaceWorkers           = fmt.Errorf("%w: the run belongs to another namespace than the default one, and no matching worker supports namespaces", errNoMatchingWorkers)
 	errNoAgentRunWorkers            = noMatchError("no worker runs agent.run: upgrade the matching workers")
 	errNoChatWorkers                = noMatchError("no worker runs chat steps: upgrade the matching workers")
 	errNoSandboxWorkers             = noMatchError(`no matching worker can run a sandbox; "dagu sandbox check" on the host of a worker tells what it lacks`)
@@ -264,7 +264,6 @@ type Handler struct {
 	relayStreams              relayStreams                       // Open relay streams of each attempt
 	relayLocalURLs            bool                               // Tests only: the relay calls a base URL that is local to this host
 	skillTransfers            skillTransfers                     // Open transfers of skill files and their count per attempt
-	namespacesEnabled         bool                               // Resolve secrets and profiles without workspace layers
 	workerNodes               *workerNodeRecorder                // Records workers that set an ID as nodes
 	h2cCallers                *H2CCallers                        // Hosts that called over h2c; nil lists none
 	joinReadiness             JoinReadinessConfig                // Settings reported by GetJoinReadiness
@@ -404,13 +403,8 @@ type HandlerConfig struct {
 	// when empty, FetchSkillFiles refuses each request of the namespace.
 	SkillsDir string
 	// Namespaces finds the stores of the runs of the namespaces other than the
-	// default namespace's own DAGs, which the fields above hold. Optional -
-	// when nil, a call that addresses another namespace is refused.
+	// default namespace's own DAGs, which the fields above hold.
 	Namespaces NamespaceSource
-
-	// NamespacesEnabled resolves secrets and runtime profiles in the
-	// namespace alone: the workspace a request names adds no layer.
-	NamespacesEnabled bool
 
 	// NodeInventory finds the namespace's inventory nodes for runs on workers.
 	// Optional - when nil, ResolveNodes and node secret refs return
@@ -513,7 +507,6 @@ func NewHandler(cfg HandlerConfig) *Handler {
 		connectionsEnabled:        cfg.ConnectionsEnabled,
 		modelGateway:              cfg.ModelGateway,
 		mcpGateway:                cfg.MCPGateway,
-		namespacesEnabled:         cfg.NamespacesEnabled,
 		workerNodes:               newWorkerNodeRecorder(cfg.WorkerNodeStore),
 		h2cCallers:                cfg.H2CCallers,
 		joinReadiness:             cfg.JoinReadiness,
@@ -653,10 +646,6 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 	if req.PollerId == "" {
 		return nil, status.Error(codes.InvalidArgument, "poller_id is required")
 	}
-	if req.Namespaces && !h.servesNamespaces() {
-		// The worker takes no task from a coordinator without namespaces.
-		return &coordinatorv1.PollResponse{}, nil
-	}
 	if h.dispatchTaskStore == nil {
 		// Backward-compatible single-coordinator fallback for tests and legacy
 		// in-memory coordination paths.
@@ -670,7 +659,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 			connectedAt: time.Now(),
 
 			connectionConsumers: h.workerConnectionConsumers(ctx, req.ConnectionConsumers, req.ConnectionTokens),
-			namespaces:          req.Namespaces && h.servesNamespaces(),
+			namespaces:          req.Namespaces,
 		}
 		h.mu.Unlock()
 
@@ -684,7 +673,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 				task.AgentRun = true
 				task.McpGateway = true
 			}
-			return &coordinatorv1.PollResponse{Task: task, Namespaces: h.servesNamespaces()}, nil
+			return &coordinatorv1.PollResponse{Task: task, Namespaces: true}, nil
 		case <-ctx.Done():
 			h.mu.Lock()
 			delete(h.waitingPollers, req.PollerId)
@@ -730,7 +719,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 			ClaimTimeout: h.staleLeaseThreshold,
 
 			ConnectionConsumers: consumers,
-			Namespaces:          req.Namespaces && h.servesNamespaces(),
+			Namespaces:          req.Namespaces,
 		})
 		if err != nil {
 			return nil, status.Error(codes.Internal, "failed to claim task: "+err.Error())
@@ -767,7 +756,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 			}
 			task.AgentRun = true
 			task.McpGateway = true
-			return &coordinatorv1.PollResponse{Task: task, Namespaces: h.servesNamespaces()}, nil
+			return &coordinatorv1.PollResponse{Task: task, Namespaces: true}, nil
 		}
 
 		woke, err := h.waitForDispatchPollRetry(ctx, req.PollerId, observedGeneration, pollWait)
@@ -1244,10 +1233,6 @@ func (h *Handler) createAttemptForTask(ctx context.Context, task *coordinatorv1.
 		return nil, fmt.Errorf("failed to parse DAG definition: %w", err)
 	}
 	applyTaskWorkerSelector(dag, task)
-	// An unlabeled legacy child still needs its parent's provenance; named workspaces are already known.
-	if task.BaseConfigWorkspace != nil || (dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
-		dag.BaseConfigWorkspace = task.BaseConfigWorkspace
-	}
 	labels := labelsForInitialStatus(task, dag)
 	task.Labels = strings.Join(labels, ",")
 
@@ -1471,9 +1456,6 @@ func (h *Handler) createSubAttemptForTask(ctx context.Context, task *coordinator
 		return nil, err
 	}
 	applyTaskWorkerSelector(dag, task)
-	if task.BaseConfigWorkspace != nil || (dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
-		dag.BaseConfigWorkspace = task.BaseConfigWorkspace
-	}
 	labels := labelsForInitialStatus(task, dag)
 	task.Labels = strings.Join(labels, ",")
 
@@ -2644,7 +2626,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 				PlaintextReason: hb.connection.plaintextReason,
 				Environment:     hb.environment,
 
-				DefaultNamespaceOnly: h.servesNamespaces() && !hb.namespaces,
+				DefaultNamespaceOnly: !hb.namespaces,
 				SharesScreen:         hb.sharesScreen,
 				SandboxHost:          hb.sandboxHost,
 			}
@@ -2658,7 +2640,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 			}
 			workers = append(workers, workerInfo)
 		}
-		return &coordinatorv1.GetWorkersResponse{Workers: workers, Namespaces: h.servesNamespaces()}, nil
+		return &coordinatorv1.GetWorkersResponse{Workers: workers, Namespaces: true}, nil
 	}
 
 	records, err := h.workerHeartbeatStore.List(context.Background())
@@ -2683,7 +2665,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 			PlaintextReason: hb.PlaintextReason,
 			Environment:     convert.HostEnvironmentToProto(hb.Environment),
 
-			DefaultNamespaceOnly: h.servesNamespaces() && !hb.Namespaces,
+			DefaultNamespaceOnly: !hb.Namespaces,
 			SharesScreen:         hb.SharesScreen,
 			SandboxHost:          convert.SandboxHostToProto(hb.SandboxHost),
 		}
@@ -2700,7 +2682,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 		workers = append(workers, workerInfo)
 	}
 
-	return &coordinatorv1.GetWorkersResponse{Workers: workers, Namespaces: h.servesNamespaces()}, nil
+	return &coordinatorv1.GetWorkersResponse{Workers: workers, Namespaces: true}, nil
 }
 
 // addCertificate sets, on the listed worker, the certificate certID it
@@ -2754,11 +2736,6 @@ func calculateHealthStatus(sinceLastHeartbeat time.Duration) coordinatorv1.Worke
 func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
 	if req.WorkerId == "" {
 		return nil, status.Error(codes.InvalidArgument, "worker_id is required")
-	}
-	if req.Namespaces && !h.servesNamespaces() {
-		// The worker takes nothing from a coordinator without namespaces, so
-		// it is not recorded as available here.
-		return &coordinatorv1.HeartbeatResponse{}, nil
 	}
 	receivedAt := h.clock().UTC()
 	cert := h.callerCertificate(ctx)
@@ -2845,7 +2822,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 
 	return &coordinatorv1.HeartbeatResponse{
 		CancelledRuns: cancelledRuns,
-		Namespaces:    h.servesNamespaces(),
+		Namespaces:    true,
 		ScreenWatch:   h.screenWatch(req),
 		SandboxCalls:  h.sandboxTickets(req),
 	}, nil
@@ -2985,7 +2962,7 @@ func (h *Handler) ClaimAgentSessionCleanup(
 		return nil, status.Error(codes.InvalidArgument, "worker_id is required")
 	}
 	resp, err := h.claimAgentSessionCleanup(ctx, req.WorkerId)
-	if h.namespaces == nil || (err == nil && resp.GetFound()) {
+	if err == nil && resp.GetFound() {
 		return resp, err
 	}
 	if err != nil {
@@ -4600,9 +4577,6 @@ func (h *Handler) getOrOpenLocked(ctx context.Context, cacheKey string, finder f
 
 // StreamLogs receives log streams from workers and writes them to local filesystem.
 func (h *Handler) StreamLogs(stream coordinatorv1.CoordinatorService_StreamLogsServer) error {
-	if h.namespaces == nil && h.defaults.LogDir == "" {
-		return status.Error(codes.FailedPrecondition, "log streaming not configured: logDir is empty")
-	}
 	scoped, err := h.scopeLogStream(stream)
 	if scoped == nil || err != nil {
 		return err
@@ -4624,14 +4598,6 @@ func (h *Handler) StreamLogs(stream coordinatorv1.CoordinatorService_StreamLogsS
 
 // StreamArtifacts receives artifact streams from workers and writes them to local filesystem.
 func (h *Handler) StreamArtifacts(stream coordinatorv1.CoordinatorService_StreamArtifactsServer) error {
-	if h.namespaces == nil {
-		if h.defaults.ArtifactDir == "" {
-			return status.Error(codes.FailedPrecondition, "artifact streaming not configured: artifactDir is empty")
-		}
-		if h.defaults.DAGRunRepository == nil {
-			return status.Error(codes.FailedPrecondition, "artifact streaming not configured: dagRunRepository is empty")
-		}
-	}
 	scoped, err := h.scopeArtifactStream(stream)
 	if scoped == nil || err != nil {
 		return err

@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 )
 
 // maxScreenWidth is the widest picture a watcher asks for.
@@ -26,11 +26,7 @@ const maxScreenWidth = 7680
 // WatchWorkerScreens implements the watchWorkerScreens operation.
 func (a *API) WatchWorkerScreens(ctx context.Context, request api.WatchWorkerScreensRequestObject) (api.WatchWorkerScreensResponseObject, error) {
 	// A worker's screen shows the runs of every namespace.
-	require := a.requireDeveloperOrAbove
-	if a.NamespacesEnabled() {
-		require = a.requireAdmin
-	}
-	if err := require(ctx); err != nil {
+	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
 	if a.coordinatorCli == nil {

@@ -10,8 +10,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/dagucloud/dagu/v2/internal/a2apub"
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/a2apub"
+	"github.com/dagucloud/dagu/v3/internal/ir"
 )
 
 // Subject owns the tasks of an agent. It is the user or service account behind
@@ -83,7 +83,7 @@ type Run struct {
 // Namespace is the agents of one namespace: its publishing files and the runs
 // of its DAGs.
 type Namespace struct {
-	// Name is the namespace's name, or "" while namespaces are off.
+	// Name is the namespace's name.
 	Name     string
 	Registry *a2apub.Registry
 	Backend  Backend

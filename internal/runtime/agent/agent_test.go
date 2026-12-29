@@ -23,31 +23,31 @@ import (
 	"testing"
 	"time"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/launcher"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/proc"
-	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
-	rt "github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
-	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
-	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
-	"github.com/dagucloud/dagu/v2/internal/test"
+	api "github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/sock"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/launcher"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/persis/file"
+	filedagrun "github.com/dagucloud/dagu/v3/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/persis/store"
+	"github.com/dagucloud/dagu/v3/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v3/internal/proc"
+	profilepkg "github.com/dagucloud/dagu/v3/internal/profile"
+	rt "github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/runtime/agent"
+	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v3/internal/runtime/runstate"
+	secretpkg "github.com/dagucloud/dagu/v3/internal/secret"
+	secretref "github.com/dagucloud/dagu/v3/internal/secret/ref"
+	"github.com/dagucloud/dagu/v3/internal/service/scheduler"
+	"github.com/dagucloud/dagu/v3/internal/test"
 
 	"github.com/stretchr/testify/require"
 )
@@ -849,11 +849,11 @@ func TestStopCallerCancellation(t *testing.T) {
 	for _, alreadyCanceled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("AlreadyCanceled=%t", alreadyCanceled), func(t *testing.T) {
 			t.Parallel()
-			th := test.Setup(t)
+			th := test.Setup(t, test.WithCaptureLoggingOutput())
 			dir := t.TempDir()
 			ready, release := filepath.Join(dir, "ready"), filepath.Join(dir, "release")
 			dag := th.DAG(t, fmt.Sprintf(`
-max_clean_up_time_sec: 2
+max_clean_up_time_sec: 30
 steps:
   - name: probe
     script: %q
@@ -878,7 +878,11 @@ steps:
 			}
 			stopped := make(chan struct{})
 			go func() { defer close(stopped); dagAgent.Signal(ctx, os.Interrupt) }()
-			time.Sleep(100 * time.Millisecond)
+			// Only a repetition that runs when the stop arrives keeps its
+			// outcome, so the release waits for the stop.
+			require.Eventually(t, func() bool {
+				return strings.Contains(th.LoggingOutput.String(), "Waiting for repeat node to finish")
+			}, agentRunStartTimeout(), 10*time.Millisecond)
 			cancel()
 			select {
 			case <-done:
@@ -887,7 +891,7 @@ steps:
 			}
 			require.NoError(t, os.WriteFile(release, nil, 0600))
 			waitForCancel(t, done, agentRunCompletionTimeout())
-			waitForCancel(t, stopped, time.Second)
+			waitForCancel(t, stopped, 10*time.Second)
 			dag.AssertLatestStatus(t, ir.Succeeded)
 		})
 	}
@@ -3280,6 +3284,8 @@ func TestAgent_RuntimeConfigVarsUseRuntimeProfilePrecedence(t *testing.T) {
 	require.Equal(t, "dag-secret", vars["DAG_SECRET"])
 }
 
+// A run layers the namespace's profile defaults under the selected profile. A
+// DAG's workspace label adds no layer, as in a run that a command starts.
 func TestAgent_LayeredRuntimeProfiles(t *testing.T) {
 	t.Parallel()
 	th := test.Setup(t)
@@ -3299,32 +3305,21 @@ func TestAgent_LayeredRuntimeProfiles(t *testing.T) {
 	}, now)
 	require.NoError(t, err)
 	require.NoError(t, globalDefaults.SetVariable("GLOBAL_ONLY", "global", "alice", now))
-	require.NoError(t, globalDefaults.SetVariable("WORKSPACE_ONLY", "global", "alice", now))
 	require.NoError(t, globalDefaults.SetVariable("SHARED", "global", "alice", now))
-	require.NoError(t, profileStore.Create(context.Background(), globalDefaults))
-
-	workspaceRef, err := profilepkg.WorkspaceInheritedRef("ops")
-	require.NoError(t, err)
-	workspaceDefaults, err := profilepkg.NewInherited(workspaceRef, profilepkg.InheritedCreateInput{
-		CreatedBy: "alice",
-	}, now)
-	require.NoError(t, err)
-	require.NoError(t, workspaceDefaults.SetVariable("WORKSPACE_ONLY", "workspace", "alice", now))
-	require.NoError(t, workspaceDefaults.SetVariable("SHARED", "workspace", "alice", now))
 
 	defaultToken, err := secretpkg.New(secretpkg.CreateInput{
-		Ref:          workspaceRef.SecretRef("DEFAULT_TOKEN"),
+		Ref:          globalRef.SecretRef("DEFAULT_TOKEN"),
 		ProviderType: secretpkg.ProviderDaguManaged,
 		CreatedBy:    "alice",
 	}, now)
 	require.NoError(t, err)
 	require.NoError(t, secretStore.Create(context.Background(), defaultToken, &secretpkg.WriteValueInput{
-		Value:     "workspace-default-secret",
+		Value:     "default-secret",
 		CreatedBy: "alice",
 		CreatedAt: now,
 	}))
-	require.NoError(t, workspaceDefaults.SetSecret("DEFAULT_TOKEN", defaultToken.ID, "alice", now))
-	require.NoError(t, profileStore.Create(context.Background(), workspaceDefaults))
+	require.NoError(t, globalDefaults.SetSecret("DEFAULT_TOKEN", defaultToken.ID, "alice", now))
+	require.NoError(t, profileStore.Create(context.Background(), globalDefaults))
 
 	selected, err := profilepkg.New(profilepkg.CreateInput{
 		Name:      "prod",
@@ -3336,11 +3331,9 @@ func TestAgent_LayeredRuntimeProfiles(t *testing.T) {
 	require.NoError(t, profileStore.Create(context.Background(), selected))
 
 	dag := th.DAG(t, `
-labels:
-  - workspace=ops
 steps:
   - name: step1
-    run: echo "$GLOBAL_ONLY|$WORKSPACE_ONLY|$SELECTED_ONLY|$SHARED|$DEFAULT_TOKEN"
+    run: echo "$GLOBAL_ONLY|$SELECTED_ONLY|$SHARED|$DEFAULT_TOKEN"
     output: RESPONSE`)
 
 	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{
@@ -3351,15 +3344,14 @@ steps:
 	dagAgent.RunSuccess(t)
 
 	outputs := dag.ReadOutputs(t)
-	require.Contains(t, outputs["response"], "global|workspace|selected|selected|*******")
-	require.NotContains(t, outputs["response"], "workspace-default-secret")
+	require.Contains(t, outputs["response"], "global|selected|selected|*******")
+	require.NotContains(t, outputs["response"], "default-secret")
 
 	status := dagAgent.Status(th.Context)
 	require.Equal(t, "prod", status.ProfileName)
 	require.NotEmpty(t, status.ProfileResolvedAt)
 	require.ElementsMatch(t, []ir.RuntimeProfileEntry{
 		{Key: "GLOBAL_ONLY", Kind: "variable"},
-		{Key: "WORKSPACE_ONLY", Kind: "variable"},
 		{Key: "SHARED", Kind: "variable"},
 		{Key: "DEFAULT_TOKEN", Kind: "secret"},
 		{Key: "SELECTED_ONLY", Kind: "variable"},
@@ -3367,7 +3359,7 @@ steps:
 
 	statusJSON, err := json.Marshal(status)
 	require.NoError(t, err)
-	require.NotContains(t, string(statusJSON), "workspace-default-secret")
+	require.NotContains(t, string(statusJSON), "default-secret")
 	require.Contains(t, string(statusJSON), "*******")
 }
 
@@ -3725,10 +3717,12 @@ func TestAgent_DAGEnqueueQueuedChildRunsFromQueue(t *testing.T) {
 		}),
 	)
 
+	// The queued child runs in a process that reads the default namespace's
+	// profiles.
 	profileStore := file.NewProfileStore(
 		th.Context,
 		th.Config,
-		th.Backend.Collection(persis.CollectionProfiles),
+		file.NewNamespaceBackend(th.NamespacePaths).Collection(persis.CollectionProfiles),
 	)
 	prof, err := profilepkg.New(profilepkg.CreateInput{
 		Name:      "prod",

@@ -16,11 +16,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/a2apub"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/skill"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/a2apub"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/skill"
+	"github.com/dagucloud/dagu/v3/internal/workspace"
 )
 
 // SyncStatus represents the synchronization status of a tracked item.
@@ -78,6 +78,10 @@ const (
 	// SyncItemKindSkill is a file of a skill in the skills folder. Like a
 	// supporting file, its ID is its path and it keeps its execute bit.
 	SyncItemKindSkill SyncItemKind = "skill"
+	// SyncItemKindBaseConfig is the base config of a namespace, the file
+	// base.yaml at the top of its DAG directory. Its ID is always base.
+	// Only a service WithBaseConfig has it.
+	SyncItemKindBaseConfig SyncItemKind = "base-config"
 )
 
 // SyncItemKindForID derives the item type from its normalized ID.
@@ -97,6 +101,9 @@ func SyncItemKindForID(id string) SyncItemKind {
 	}
 	if isA2AItemID(id) {
 		return SyncItemKindA2APublishing
+	}
+	if id == baseConfigID {
+		return SyncItemKindBaseConfig
 	}
 	return SyncItemKindDAG
 }
@@ -397,7 +404,7 @@ func normalizeTrackedItems(state *State) {
 				moved[id] = itemState
 				continue
 			}
-		case SyncItemKindWikiPage, SyncItemKindWikiPageAsset, SyncItemKindCalendar, SyncItemKindA2APublishing, SyncItemKindSkill:
+		case SyncItemKindWikiPage, SyncItemKindWikiPageAsset, SyncItemKindCalendar, SyncItemKindA2APublishing, SyncItemKindSkill, SyncItemKindBaseConfig:
 		default:
 			continue
 		}

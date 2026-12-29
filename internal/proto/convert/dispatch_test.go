@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -37,15 +37,13 @@ func TestDispatchTaskToProtoClonesWorkerSelector(t *testing.T) {
 func TestDispatchTaskAttributionRoundTrips(t *testing.T) {
 	t.Parallel()
 
-	baseWorkspace := "ops"
 	task := &dispatch.DispatchTask{
-		BaseConfigWorkspace: &baseWorkspace,
-		ProfileName:         "prod",
-		DefinitionID:        "ops/daily",
-		TriggerActor:        "alice",
-		TriggerType:         ir.TriggerTypeManual,
-		ParallelItem:        "item-1",
-		IncludeDownstream:   true,
+		ProfileName:       "prod",
+		DefinitionID:      "ops/daily",
+		TriggerActor:      "alice",
+		TriggerType:       ir.TriggerTypeManual,
+		ParallelItem:      "item-1",
+		IncludeDownstream: true,
 	}
 
 	protoTask, err := convert.DispatchTaskToProto(task)
@@ -57,7 +55,6 @@ func TestDispatchTaskAttributionRoundTrips(t *testing.T) {
 	assert.Equal(t, "manual", protoTask.TriggerType)
 	assert.Equal(t, "item-1", protoTask.ParallelItem)
 	assert.True(t, protoTask.IncludeDownstream)
-	assert.Equal(t, &baseWorkspace, protoTask.BaseConfigWorkspace)
 
 	got, err := convert.ProtoToDispatchTask(protoTask)
 	require.NoError(t, err)
@@ -68,7 +65,6 @@ func TestDispatchTaskAttributionRoundTrips(t *testing.T) {
 	assert.Equal(t, ir.TriggerTypeManual, got.TriggerType)
 	assert.Equal(t, "item-1", got.ParallelItem)
 	assert.True(t, got.IncludeDownstream)
-	assert.Equal(t, &baseWorkspace, got.BaseConfigWorkspace)
 }
 
 func TestRetryOptionsRoundTrip(t *testing.T) {

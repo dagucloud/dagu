@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -600,7 +600,7 @@ func newTestMigrator(t *testing.T, dataDir string, services serviceregistry.Serv
 // dataDirConfig is the configuration of a data directory that namespaces
 // migrate.
 func dataDirConfig(dataDir string) *config.Config {
-	return &config.Config{NamespacesEnabled: true, Paths: config.PathsConfig{DataDir: dataDir}}
+	return &config.Config{Paths: config.PathsConfig{DataDir: dataDir}}
 }
 
 // noLiveRuns stops no run, as in a data directory without live runs.

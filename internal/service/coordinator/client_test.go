@@ -18,18 +18,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	"github.com/dagucloud/dagu/v2/internal/queue"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/chat"
-	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/test"
-	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/dagucloud/dagu/v3/internal/cmn/backoff"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/proto/convert"
+	"github.com/dagucloud/dagu/v3/internal/queue"
+	_ "github.com/dagucloud/dagu/v3/internal/runtime/builtin/chat"
+	"github.com/dagucloud/dagu/v3/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v3/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v3/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v3/internal/test"
+	coordinatorv1 "github.com/dagucloud/dagu/v3/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -709,9 +709,9 @@ func TestClientPoll(t *testing.T) {
 	assert.Equal(t, expectedTask.DagRunId, task.DagRunId)
 }
 
-// A worker with namespaces on takes no task from a coordinator that answers
-// without namespaces, and polls it no more; a poll without namespaces, as with
-// namespaces off, takes its task as before.
+// A worker takes no task from a coordinator that answers without namespaces,
+// and polls it no more; a poll that does not ask for namespaces takes its task
+// as before.
 func TestClientPollSkipsOlderCoordinators(t *testing.T) {
 	t.Parallel()
 
@@ -753,8 +753,8 @@ func TestClientPollSkipsOlderCoordinators(t *testing.T) {
 	assert.Equal(t, "from-older", task.GetDagRunId())
 }
 
-// A heartbeat that finds a coordinator older ends a poll of a worker with
-// namespaces on that waits on it, so the poller does not idle there.
+// A heartbeat that finds a coordinator older ends a poll that waits on it,
+// so the poller does not idle there.
 func TestClientHeartbeatEndsPollOnOlderCoordinator(t *testing.T) {
 	t.Parallel()
 
@@ -793,8 +793,8 @@ func TestClientHeartbeatEndsPollOnOlderCoordinator(t *testing.T) {
 	}
 }
 
-// A worker with namespaces on claims no agent session cleanup from a
-// coordinator it refused, which could not take the cleanup's completion.
+// A worker claims no agent session cleanup from a coordinator it refused,
+// which could not take the cleanup's completion.
 func TestClientClaimsNoCleanupFromRefusedCoordinator(t *testing.T) {
 	t.Parallel()
 
@@ -818,9 +818,8 @@ func TestClientClaimsNoCleanupFromRefusedCoordinator(t *testing.T) {
 	assert.Contains(t, err.Error(), "no coordinator serves namespaces")
 }
 
-// A worker with namespaces on sends no call for another namespace's run to a
-// coordinator it refused, which would look the run up among the default
-// namespace's runs.
+// A worker sends no call for another namespace's run to a coordinator it
+// refused, which would look the run up among the default namespace's runs.
 func TestClientSendsNoNamespaceCallToRefusedCoordinator(t *testing.T) {
 	t.Parallel()
 

@@ -16,9 +16,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
-	"github.com/dagucloud/dagu/v2/internal/upgrade"
+	"github.com/dagucloud/dagu/v3/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/storage"
+	"github.com/dagucloud/dagu/v3/internal/upgrade"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,7 +30,7 @@ import (
 // container.
 func TestSandboxHelp(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, false)
+	h := newNamespacesHome(t)
 
 	stdout, _, err := h.runDagu(t, []*cobra.Command{Sandbox()}, "sandbox", "--help")
 	require.NoError(t, err)
@@ -60,18 +60,18 @@ func TestSandboxDeletedNamespace(t *testing.T) {
 		t.Skip("no sandbox exists on Windows, which moves no folder with a locked file in it")
 	}
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	// dagu runs fresh commands, whose flags start unset.
 	dagu := func(args ...string) (string, error) {
 		stdout, _, err := h.runDagu(t, []*cobra.Command{Sandbox(), Namespace()}, args...)
 		return stdout, err
 	}
-	team := func() owner.Namespace {
+	team := func() storage.Namespace {
 		_, err := dagu("namespace", "create", "team")
 		require.NoError(t, err)
 		p, err := namespaceregistry.New(filepath.Join(h.home, "data")).Get(context.Background(), "team")
 		require.NoError(t, err)
-		return owner.NamespaceOf(p)
+		return storage.NamespaceOf(p)
 	}
 	deleted := team()
 	oldBox := makeSandbox(t, h, deleted, "dev")
@@ -142,12 +142,12 @@ func TestSandboxWorkerNamespace(t *testing.T) {
 		t.Skip("no sandbox exists on Windows, which moves no folder with a locked file in it")
 	}
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	dagu := func(args ...string) (string, error) {
 		stdout, _, err := h.runDagu(t, []*cobra.Command{Sandbox()}, args...)
 		return stdout, err
 	}
-	ops := owner.Namespace{ID: "0b6f8f53-6f0e-4c34-9d43-8d5b1c1c6b6e", Name: "ops", Remote: true}
+	ops := storage.Namespace{ID: "0b6f8f53-6f0e-4c34-9d43-8d5b1c1c6b6e", Name: "ops", Remote: true}
 	box := makeSandbox(t, h, ops, "dev")
 
 	stdout, err := dagu("sandbox", "ls")
@@ -167,8 +167,8 @@ func TestSandboxWorkerNamespace(t *testing.T) {
 	assert.Equal(t, "Deleted sandbox dev of namespace ops.\n", stdout)
 	assert.NoDirExists(t, box)
 
-	old := owner.Namespace{ID: "5d1c0d39-1d0e-4d8c-8f3e-0f4c7c1f9a21", Name: "web", Remote: true}
-	current := owner.Namespace{ID: "9a7f3b9e-55c4-4f0e-a3f8-2c8d6d1b4e70", Name: "web", Remote: true}
+	old := storage.Namespace{ID: "5d1c0d39-1d0e-4d8c-8f3e-0f4c7c1f9a21", Name: "web", Remote: true}
+	current := storage.Namespace{ID: "9a7f3b9e-55c4-4f0e-a3f8-2c8d6d1b4e70", Name: "web", Remote: true}
 	oldBox, currentBox := makeSandbox(t, h, old, "dev"), makeSandbox(t, h, current, "dev")
 	_, err = dagu("sandbox", "rm", "--namespace", "web", "dev")
 	require.ErrorContains(t, err, `namespace "web", which --namespace names, is the name of more than one namespace`)
@@ -194,36 +194,31 @@ func namespacesOf(t *testing.T, table string) []string {
 }
 
 // TestSandboxCommands checks what the commands print for a host without
-// sandboxes, and that they name the namespace while namespaces are on.
+// sandboxes, and that they name the namespace.
 func TestSandboxCommands(t *testing.T) {
 	t.Parallel()
-	for _, namespaces := range []bool{false, true} {
-		h := newNamespacesHome(t, namespaces)
-		commands := []*cobra.Command{Sandbox()}
-		of := ""
-		if namespaces {
-			of = " of namespace default"
-		}
+	h := newNamespacesHome(t)
+	commands := []*cobra.Command{Sandbox()}
+	const of = " of namespace default"
 
-		stdout, _, err := h.runDagu(t, commands, "sandbox", "ls")
-		require.NoError(t, err)
-		assert.Equal(t, "No sandboxes\n", stdout)
-		stdout, _, err = h.runDagu(t, commands, "sandbox", "ls", "--json")
-		require.NoError(t, err)
-		assert.Equal(t, "[]\n", stdout)
-		_, _, err = h.runDagu(t, commands, "sandbox", "stop", "dev")
-		assert.EqualError(t, err, "stop sandbox dev"+of+": the sandbox does not exist")
-		_, _, err = h.runDagu(t, commands, "sandbox", "rm", "dev")
-		assert.EqualError(t, err, "delete sandbox dev"+of+": the sandbox does not exist")
-		_, _, err = h.runDagu(t, commands, "sandbox", "rm", "Dev")
-		assert.ErrorContains(t, err, `the sandbox name "Dev" must have 1 to 63 lowercase letters`)
-		// runDagu adds the flags of the home after the arguments, which
-		// follow -- here.
-		_, _, err = h.runDagu(t, commands, "sandbox", "shell", "--dagu-home="+h.home, "--config="+h.config, "--", "ls")
-		assert.ErrorContains(t, err, "requires the name of the sandbox before the command")
-		assert.NoDirExists(t, filepath.Join(h.home, "data", "sandboxes", "named", "default", "dev"),
-			"a command for a sandbox that does not exist makes no folder")
-	}
+	stdout, _, err := h.runDagu(t, commands, "sandbox", "ls")
+	require.NoError(t, err)
+	assert.Equal(t, "No sandboxes\n", stdout)
+	stdout, _, err = h.runDagu(t, commands, "sandbox", "ls", "--json")
+	require.NoError(t, err)
+	assert.Equal(t, "[]\n", stdout)
+	_, _, err = h.runDagu(t, commands, "sandbox", "stop", "dev")
+	assert.EqualError(t, err, "stop sandbox dev"+of+": the sandbox does not exist")
+	_, _, err = h.runDagu(t, commands, "sandbox", "rm", "dev")
+	assert.EqualError(t, err, "delete sandbox dev"+of+": the sandbox does not exist")
+	_, _, err = h.runDagu(t, commands, "sandbox", "rm", "Dev")
+	assert.ErrorContains(t, err, `the sandbox name "Dev" must have 1 to 63 lowercase letters`)
+	// runDagu adds the flags of the home after the arguments, which
+	// follow -- here.
+	_, _, err = h.runDagu(t, commands, "sandbox", "shell", "--dagu-home="+h.home, "--config="+h.config, "--", "ls")
+	assert.ErrorContains(t, err, "requires the name of the sandbox before the command")
+	assert.NoDirExists(t, filepath.Join(h.home, "data", "sandboxes", "named", "default", "dev"),
+		"a command for a sandbox that does not exist makes no folder")
 }
 
 // ls gives the sizes with which a sandbox started last, and says why the
@@ -234,7 +229,7 @@ func TestSandboxLsUnsaved(t *testing.T) {
 		t.Skip("no sandbox exists on Windows")
 	}
 	t.Parallel()
-	h := newNamespacesHome(t, false)
+	h := newNamespacesHome(t)
 	box := filepath.Join(h.home, "data", "sandboxes", "named", "default", "dev")
 	require.NoError(t, os.MkdirAll(box, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(box, "settings.json"),
@@ -245,12 +240,12 @@ func TestSandboxLsUnsaved(t *testing.T) {
 
 	stdout, _, err := h.runDagu(t, commands, "sandbox", "ls")
 	require.NoError(t, err)
-	assert.Equal(t, "NAME  STATE    IMAGE   CPUS  MEMORY  DISK   SIZE  LAST USED\n"+
-		"dev   stopped  alpine  2     4GiB    20GiB  -     -\n"+
-		"\nThe kept files of dev may lack changes that steps made: "+why+".\n", stdout)
+	assert.Equal(t, "NAMESPACE  NAME  STATE    IMAGE   CPUS  MEMORY  DISK   SIZE  LAST USED\n"+
+		"default    dev   stopped  alpine  2     4GiB    20GiB  -     -\n"+
+		"\nThe kept files of dev of namespace default may lack changes that steps made: "+why+".\n", stdout)
 	stdout, _, err = h.runDagu(t, commands, "sandbox", "ls", "--json")
 	require.NoError(t, err)
-	assert.JSONEq(t, `[{"name": "dev", "state": "stopped", "image": "alpine", "digest": "", "cpus": 2, "memory": 4294967296, "disk": 21474836480, "uses": [], "unsaved": "`+why+`"}]`, stdout)
+	assert.JSONEq(t, `[{"namespace": "default", "name": "dev", "state": "stopped", "image": "alpine", "digest": "", "cpus": 2, "memory": 4294967296, "disk": 21474836480, "uses": [], "unsaved": "`+why+`"}]`, stdout)
 }
 
 // dagu sandbox stop and rm wait until the sandbox ended, and say why they
@@ -280,7 +275,7 @@ func (e endingAfter) Wait(ctx context.Context) error {
 
 // makeSandbox makes the folder of a stopped sandbox name of the namespace
 // ns, other than the default one, in the home of h, and returns it.
-func makeSandbox(t *testing.T, h namespacesHome, ns owner.Namespace, name string) string {
+func makeSandbox(t *testing.T, h namespacesHome, ns storage.Namespace, name string) string {
 	t.Helper()
 	box := filepath.Join(h.home, "data", "sandboxes", "named", ns.ID, name)
 	require.NoError(t, os.MkdirAll(box, 0o700))

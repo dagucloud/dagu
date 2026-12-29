@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
 )
 
 // ForeachConfig contains the configuration for inline item-body iteration.

@@ -16,14 +16,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/executor/registry"
-	"github.com/dagucloud/dagu/v2/internal/sshconn"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/executor/registry"
+	"github.com/dagucloud/dagu/v3/internal/sshconn"
 
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	cmnvalue "github.com/dagucloud/dagu/v3/internal/cmn/value"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	runtimeexec "github.com/dagucloud/dagu/v3/internal/runtime/executor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -369,7 +369,7 @@ func TestSSHExecutor_BuildScript_WithWorkingDir(t *testing.T) {
 		shell: "/bin/sh",
 	}
 
-	script := exec.buildScript()
+	script := exec.buildScript("")
 
 	// Verify the script contains cd command (path may or may not be quoted)
 	assert.Contains(t, script, "cd ")
@@ -391,7 +391,7 @@ func TestSSHExecutor_BuildScript_WithScript(t *testing.T) {
 		shell: "/bin/bash",
 	}
 
-	script := exec.buildScript()
+	script := exec.buildScript("")
 
 	// Verify script content is included
 	assert.Contains(t, script, "echo 'line1'")
@@ -414,7 +414,7 @@ func TestSSHExecutor_BuildScript_WithCommands(t *testing.T) {
 		shell: "/bin/sh",
 	}
 
-	script := exec.buildScript()
+	script := exec.buildScript("")
 
 	// Verify all commands are included
 	assert.Contains(t, script, "git pull")
@@ -435,7 +435,7 @@ func TestSSHExecutor_BuildScript_FunctionWrapper(t *testing.T) {
 		shell: "/bin/sh",
 	}
 
-	script := exec.buildScript()
+	script := exec.buildScript("")
 
 	// Verify function wrapper format
 	assert.True(t, strings.HasPrefix(script, "__dagu_exec(){"))

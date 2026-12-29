@@ -12,7 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	api "github.com/dagucloud/dagu/v2/api/v1"
+	api "github.com/dagucloud/dagu/v3/api/v1"
 )
 
 var (
@@ -77,7 +77,7 @@ No command prints the key. 'dagu connection rotate' replaces it.`,
 		Args: cobra.MaximumNArgs(1),
 	}, []commandLineFlag{
 		connectionPresetFlag, connectionBaseURLFlag, connectionAuthFlag, connectionAllowedModelFlag,
-		connectionKeyStdinFlag, connectionNoKeyFlag, connectionWorkspaceFlag,
+		connectionKeyStdinFlag, connectionNoKeyFlag,
 	}, func(ctx *Context, c *connectionCLI, args []string) error {
 		req, err := modelAddRequestOf(ctx, args)
 		if err != nil {

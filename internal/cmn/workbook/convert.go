@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/textenc"
+	"github.com/dagucloud/dagu/v3/internal/cmn/textenc"
 	"golang.org/x/text/transform"
 )
 

@@ -17,16 +17,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
-	"github.com/dagucloud/dagu/v2/internal/agentturn"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v3/internal/agentcli"
+	"github.com/dagucloud/dagu/v3/internal/agentturn"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/dagrun"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v3/internal/sandbox/guest"
 )
 
 // A turn of a chat step on this host (RFC 040 "Turns"):
@@ -126,14 +125,6 @@ func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, 
 	label := fmt.Sprintf("the conversation of step %q", e.step.Name)
 	if e.step.Conversation != "" {
 		label = fmt.Sprintf("the conversation %q", e.step.Conversation)
-	}
-	// The own conversation of a chat step holds turns of its DAG-run alone.
-	// On a worker, the coordinator checks the workspace as it starts the
-	// turn.
-	if e.step.Conversation != "" && dagRun != root && !dispatch.IsRemoteWorkerID(rCtx.WorkerID) {
-		if err := checkRootWorkspace(ctx, rCtx, root, e.step.Conversation); err != nil {
-			return nil, err
-		}
 	}
 	conv, err := rCtx.RunConversations.Open(ctx, name)
 	if err != nil {
@@ -341,7 +332,7 @@ func realDir(dir string) (string, error) {
 // through the shares that placeInSandbox returns. So the sandbox keeps nothing
 // of the conversation, and no program of it can lead Dagu to another folder of
 // this host with a link.
-func (t *chatTurn) placeInSandbox(ctx context.Context, env []string, workDir string, files *attemptFiles) ([]owner.Share, error) {
+func (t *chatTurn) placeInSandbox(ctx context.Context, env []string, workDir string, files *attemptFiles) ([]client.Share, error) {
 	if t == nil {
 		return nil, nil
 	}
@@ -357,7 +348,7 @@ func (t *chatTurn) placeInSandbox(ctx context.Context, env []string, workDir str
 	if err := t.fill(ctx, agentturn.Files{Dir: dir, AttemptDir: private}); err != nil {
 		return nil, err
 	}
-	shares := []owner.Share{{Path: placement.Dir, Source: dir}}
+	shares := []client.Share{{Path: placement.Dir, Source: dir}}
 	if t.adapter.Discard == nil {
 		return shares, nil
 	}
@@ -366,7 +357,7 @@ func (t *chatTurn) placeInSandbox(ctx context.Context, env []string, workDir str
 		if err := os.MkdirAll(state, 0o700); err != nil {
 			return nil, fmt.Errorf("chat: make the folder of the state of the turn: %w", err)
 		}
-		shares = append(shares, owner.Share{Path: filepath.Join(placement.StateDir, filepath.FromSlash(name)), Source: state})
+		shares = append(shares, client.Share{Path: filepath.Join(placement.StateDir, filepath.FromSlash(name)), Source: state})
 	}
 	return shares, nil
 }
@@ -389,23 +380,6 @@ func (t *chatTurn) fill(ctx context.Context, files agentturn.Files) error {
 		return writeConversationFile(root, file.Name, data)
 	}); err != nil {
 		return fmt.Errorf("chat: place the conversation: %w", err)
-	}
-	return nil
-}
-
-// checkRootWorkspace applies dagrun.CheckTurnWorkspace to a turn of the
-// named conversation conversation in a child DAG-run on this host. Without
-// a way to read the root DAG-run, the turn is refused.
-func checkRootWorkspace(ctx context.Context, rCtx runtime.Context, root ir.DAGRunRef, conversation string) error {
-	if rCtx.RunStatuses == nil {
-		return fmt.Errorf("chat: the conversation %q cannot continue in a child DAG-run where the workspace of the root DAG-run is unknown", conversation)
-	}
-	status, err := rCtx.RunStatuses.GetSavedStatus(ctx, root)
-	if err != nil {
-		return fmt.Errorf("chat: read the root DAG-run of the conversation %q: %w", conversation, err)
-	}
-	if err := dagrun.CheckTurnWorkspace(conversation, status.Labels, rCtx.DAG.Labels.Strings()); err != nil {
-		return fmt.Errorf("chat: %w", err)
 	}
 	return nil
 }

@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/conformance/harness"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/conformance/harness"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -44,6 +44,7 @@ func TestProfileLockRefusesSecondServer(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
+	install.launch(t)
 	first := install.startServer(t, harness.FreePort(t))
 	waitForOutput(t, first, serverListening)
 
@@ -67,6 +68,7 @@ func TestProfileLockEndsWithHolder(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	install.writeServerProfile(t)
+	install.launch(t)
 	first := install.startServer(t, harness.FreePort(t))
 	waitForOutput(t, first, serverListening)
 
@@ -82,6 +84,7 @@ func TestProfilesShareDataFolder(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	install.writeServerProfile(t)
+	install.launch(t)
 	first := install.startServer(t, harness.FreePort(t))
 	waitForOutput(t, first, serverListening)
 
@@ -118,6 +121,7 @@ func TestStartLockOrdersStop(t *testing.T) {
 	}
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
+	install.launch(t)
 	port := harness.FreePort(t)
 	server := install.startServer(t, port)
 	waitForOutput(t, server, serverListening)
@@ -152,6 +156,7 @@ func TestQuietServerReleasesStartLock(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
+	install.launch(t)
 	port := harness.FreePort(t)
 	server := install.startServer(t, port, "--quiet")
 	startLock := filepath.Join(install.folder, runtimeFolder, p.key(t)+".start.lock")

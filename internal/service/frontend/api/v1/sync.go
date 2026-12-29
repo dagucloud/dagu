@@ -12,10 +12,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/gitsync"
+	"github.com/dagucloud/dagu/v3/internal/service/frontend/extauthz"
 )
 
 // SyncService is the interface for Git sync operations.
@@ -328,7 +329,7 @@ func (a *API) GetSyncItemDiff(ctx context.Context, req api.GetSyncItemDiffReques
 		return nil, err
 	}
 
-	diff, err := a.syncService.GetSyncItemDiff(ctx, req.ItemId)
+	diff, err := a.syncItemDiff(ctx, req.ItemId)
 	if err != nil {
 		if gitsync.IsDAGNotFound(err) {
 			return api.GetSyncItemDiff404JSONResponse{
@@ -361,6 +362,29 @@ func (a *API) GetSyncItemDiff(ctx context.Context, req api.GetSyncItemDiffReques
 	resp.LocalContent = ptrOf(diff.LocalContent)
 	resp.RemoteContent = ptrOf(diff.RemoteContent)
 	return resp, nil
+}
+
+// syncItemDiff returns the local and remote versions of a sync item to a
+// caller who may read git sync and the text of that item.
+func (a *API) syncItemDiff(ctx context.Context, itemID string) (*gitsync.SyncItemDiff, error) {
+	diff, err := a.syncService.GetSyncItemDiff(ctx, itemID)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.requireSyncItemText(ctx, diff.Kind); err != nil {
+		return nil, err
+	}
+	return diff, nil
+}
+
+// requireSyncItemText allows reading the text of an item of kind to whoever
+// may read git sync. A base config can hold credentials, so its text takes
+// the access that the base config itself takes.
+func (a *API) requireSyncItemText(ctx context.Context, kind gitsync.SyncItemKind) error {
+	if kind != gitsync.SyncItemKindBaseConfig {
+		return nil
+	}
+	return a.requireSyncAccess(ctx, a.requireDeveloperInScope, extauthz.ActionBaseConfigRead)
 }
 
 // syncConfigUpdates makes each settings update read, change, and save the
@@ -864,7 +888,7 @@ func syncItemFilePath(itemID string, kind gitsync.SyncItemKind, fileExtension st
 			return itemID + fileExtension
 		}
 		return itemID + ".md"
-	case gitsync.SyncItemKindDAG, gitsync.SyncItemKindCalendar, gitsync.SyncItemKindA2APublishing:
+	case gitsync.SyncItemKindDAG, gitsync.SyncItemKindCalendar, gitsync.SyncItemKindA2APublishing, gitsync.SyncItemKindBaseConfig:
 	}
 	if strings.EqualFold(fileExtension, ".yml") {
 		return itemID + ".yml"
@@ -927,6 +951,8 @@ func toAPISyncItemKind(kind gitsync.SyncItemKind) api.SyncItemKind {
 		return api.SyncItemKindA2aPublishing
 	case gitsync.SyncItemKindSkill:
 		return api.SyncItemKindSkill
+	case gitsync.SyncItemKindBaseConfig:
+		return api.SyncItemKindBaseConfig
 	case gitsync.SyncItemKindDAG:
 	}
 	return api.SyncItemKindDag

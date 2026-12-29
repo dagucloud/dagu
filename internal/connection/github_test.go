@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/connection"
 )
 
 // A GitHub connection is held by Dagu Cloud: it names its account and a
@@ -33,7 +33,7 @@ func TestGitHubConnectionValidate(t *testing.T) {
 	}
 	valid := func() *connection.Connection {
 		return &connection.Connection{
-			Workspace:    "payments",
+			Namespace:    "payments",
 			Name:         "github-acme",
 			Provider:     connection.ProviderGitHub,
 			Holder:       connection.HolderCloud,
@@ -53,7 +53,7 @@ func TestGitHubConnectionValidate(t *testing.T) {
 
 	// Only a provider that Dagu Cloud holds takes a cloud account.
 	google := &connection.Connection{
-		Workspace: "payments", Name: "mail", Provider: connection.ProviderGoogle, App: "app-1",
+		Namespace: "payments", Name: "mail", Provider: connection.ProviderGoogle, App: "app-1",
 		Grant: connection.GrantAuthorizationCode, Holder: connection.HolderLocal, CloudAccount: "42",
 	}
 	assert.ErrorIs(t, google.Validate(), connection.ErrInvalid)

@@ -4,8 +4,8 @@
 package transform
 
 import (
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/runtime"
 )
 
 // WithNodes converts runtime node data into persisted DAG-run nodes.

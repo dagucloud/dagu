@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/connection"
+	"github.com/dagucloud/dagu/v3/internal/dispatch"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/persis"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // ErrNoScheduler refuses to leave a DAG-run to the scheduler while none runs.
@@ -177,8 +177,10 @@ func RefusedShortfall(err error) WorkerShortfall {
 	}
 	message := strings.ToLower(err.Error())
 	switch {
-	// A coordinator of a release with projects words it with projects.
-	case strings.Contains(message, "no matching worker has namespaces on"),
+	// A coordinator of an earlier release words it as a switch, with
+	// namespaces or projects.
+	case strings.Contains(message, "no matching worker supports namespaces"),
+		strings.Contains(message, "no matching worker has namespaces on"),
 		strings.Contains(message, "no matching worker has projects on"):
 		return NoNamespaceWorker
 	case strings.Contains(message, "the dag declares connections, which no matching worker supports"):

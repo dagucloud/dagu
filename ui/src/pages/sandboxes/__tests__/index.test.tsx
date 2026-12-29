@@ -676,7 +676,6 @@ describe('SandboxesPage', () => {
     const POST = vi.fn().mockResolvedValue({ response: { status: 204 } });
     useClientMock.mockReturnValue({ POST, DELETE: vi.fn() });
     renderPage('local', {
-      enabled: true,
       namespaces: ['default', 'team'].map(
         (name) =>
           ({

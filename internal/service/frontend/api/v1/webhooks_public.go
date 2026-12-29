@@ -11,14 +11,14 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
-	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
+	"github.com/dagucloud/dagu/v3/api/v1"
+	"github.com/dagucloud/dagu/v3/internal/audit"
+	"github.com/dagucloud/dagu/v3/internal/auth"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/publicwebhook"
+	authservice "github.com/dagucloud/dagu/v3/internal/service/auth"
 )
 
 // GetDAGWebhookPublic returns a webhook's public URL, the state of the relay
@@ -254,19 +254,16 @@ func (a *API) checkPublicWebhookLimit(ctx context.Context, hooks webhookManager,
 
 // countPublicWebhooks returns how many webhooks have public URLs, which
 // one relay connection holds for every namespace: the default namespace's, and
-// while namespaces are on, those of each other namespace whose webhooks can be
-// read. A namespace whose webhooks cannot be read, as one missing for now, is
-// left out rather than keep every namespace from turning a URL on; the relay
-// then leaves out the newest URLs past the limit.
+// those of each other namespace whose webhooks can be read. A namespace whose
+// webhooks cannot be read, as one missing for now, is left out rather than
+// keep every namespace from turning a URL on; the relay then leaves out the
+// newest URLs past the limit.
 func (a *API) countPublicWebhooks(ctx context.Context) (int, error) {
 	webhooks, err := a.authService.ListWebhooks(ctx)
 	if err != nil {
 		return 0, err
 	}
 	public := countPublic(webhooks)
-	if !a.NamespacesEnabled() || a.namespaceRequests == nil || a.webhookNamespaces == nil {
-		return public, nil
-	}
 	namespaces, err := a.namespaceRequests.List(ctx, &auth.User{Role: auth.RoleAdmin})
 	if err != nil {
 		return 0, err

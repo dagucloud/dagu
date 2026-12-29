@@ -417,7 +417,8 @@ jobs:
 
       # A race-built program sleeps a second as it exits, so that other
       # goroutines can report a race; each test binary and each helper
-      # process the tests start would pay it.
+      # process the tests start would pay it. The integration tests come close
+      # to go test's default limit of 10 minutes for a package.
       - name: Test
         shell: bash
         env:
@@ -426,7 +427,7 @@ jobs:
         run: |
           go install gotest.tools/gotestsum
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
-            gotestsum --format=standard-quiet -- -v -race -count=1 -ldflags="${GO_LDFLAGS}"
+            gotestsum --format=standard-quiet -- -v -race -timeout=20m -count=1 -ldflags="${GO_LDFLAGS}"
 
       - name: Report the slowest tests
         if: ${{ !cancelled() }}
@@ -539,10 +540,10 @@ jobs:
       needs.changes.outputs.windows_specific == 'true' ||
       contains(github.event.pull_request.labels.*.name, 'full-ci'))))
     runs-on: windows-latest
-    # The slower Windows runners take about 30 minutes with the Go cache, and
+    # The slower Windows runners take about 35 minutes with the Go cache, and
     # a few minutes more without it. The limit leaves the conformance step
     # time to reach its own limit first.
-    timeout-minutes: 45
+    timeout-minutes: 50
     steps:
       # Defender scans each file the job writes and each program it starts,
       # which slows the cache restore, the builds, and the processes that the
@@ -671,9 +672,9 @@ jobs:
       # once starve the slow process starts there.
       - name: Conformance (Windows)
         # A job stopped at its time limit can lose its log, so a step that
-        # hangs fails here first. The step takes about 10 minutes and starts
-        # up to 24 minutes into the job.
-        timeout-minutes: 15
+        # hangs fails here first. The step takes 8 to 16 minutes, depending on
+        # the runner, and starts up to 25 minutes into the job.
+        timeout-minutes: 20
         if: ${{ !cancelled() && (needs.changes.outputs.heavy == 'true' || contains(github.event.pull_request.labels.*.name, 'windows-ci')) }}
         shell: bash
         env:

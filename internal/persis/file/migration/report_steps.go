@@ -12,12 +12,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v3/internal/cmn/config"
+	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v3/internal/ir"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 // stepItems are the report's items that the steps of the DAG files of a
@@ -57,18 +56,22 @@ func readSteps(ctx context.Context, cfg *config.Config, plan workspacePlan) step
 		}
 		r.byPath[dag.path] = dag
 	}
-	// Each DAG loads with the base config v2 gave it, whose handlers it
-	// also runs.
-	opts := []spec.LoadOption{
-		spec.SkipSkillRead(), spec.WithoutEval(), spec.SkipSchemaValidation(),
-		spec.WithBaseConfig(cfg.Paths.BaseConfig),
-		spec.WithWorkspaceBaseConfigDir(workspace.BaseConfigDir(cfg.Paths.DAGsDir)),
+	// Each DAG loads with the base config v2 gave it, whose handlers it also
+	// runs. One that cannot be read kept the DAGs from loading.
+	bases := make(map[string][]byte)
+	for _, ws := range append([]string{""}, plan.workspaces...) {
+		if base, err := spec.MergeBaseConfigFiles(v2BaseConfigFiles(cfg, ws)); err == nil {
+			bases[ws] = base
+		}
 	}
 	for _, dag := range plan.dags {
-		if dag.unsure() {
+		base, readable := bases[dag.workspace]
+		if dag.unsure() || !readable {
 			continue
 		}
-		loaded, err := spec.Load(ctx, dag.path, opts...)
+		loaded, err := spec.Load(ctx, dag.path,
+			spec.SkipSkillRead(), spec.WithoutEval(), spec.SkipSchemaValidation(),
+			spec.WithBaseConfigContent(base))
 		if err != nil {
 			continue
 		}

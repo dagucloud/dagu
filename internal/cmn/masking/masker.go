@@ -35,6 +35,16 @@ var providerTokens = []providerToken{
 	{prefix: "1//", symbols: "_-", minBody: 40, inBase64: true}, // Google refresh tokens
 }
 
+// CommonTokens matches common credential formats: GitHub tokens, AWS access
+// key IDs, and Slack tokens. A masker takes it as a pattern to hide tokens
+// whose values are unknown.
+var CommonTokens = regexp.MustCompile(
+	`\bgh[pousr]_[A-Za-z0-9]{36,}\b` +
+		`|\bgithub_pat_[A-Za-z0-9_]{22,}\b` +
+		`|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b` +
+		`|\bxox[abposr]-[A-Za-z0-9-]{10,}`,
+)
+
 // Masker provides masking functionality for sensitive data. It is safe for
 // concurrent use.
 type Masker struct {
@@ -71,7 +81,8 @@ type span struct {
 
 // NewMasker creates a masker from sourced environment variables. Each value
 // is masked as written and as it appears inside a JSON or Go string, so a
-// secret that escaping rewrites is still hidden in quoted text.
+// secret that escaping rewrites is still hidden in quoted text. Line breaks at
+// the end of a value are not masked, and the value is found without them.
 func NewMasker(sources SourcedEnvVars) *Masker {
 	values := make([]string, 0, len(sources.Secrets))
 	for _, env := range sources.Secrets {
@@ -120,12 +131,16 @@ func (m *Masker) Remove(values ...string) {
 	}
 }
 
-// maskForms returns the distinct forms of values to mask: each as written
-// and as it appears inside a quoted string. Empty values are skipped.
+// maskForms returns the distinct forms of values to mask: each without the line
+// breaks at its end, as written and as it appears inside a quoted string.
+// Values with nothing else are skipped.
 func maskForms(values []string) []string {
 	seen := make(map[string]bool)
 	forms := make([]string, 0, len(values))
 	for _, val := range values {
+		// A file often ends with a line break that the secret does not have,
+		// and programs drop it, as $(...) in a shell does.
+		val = strings.TrimRight(val, "\r\n")
 		// An empty value would mask between every character.
 		if val == "" {
 			continue

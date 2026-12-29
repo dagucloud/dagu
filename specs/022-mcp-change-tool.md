@@ -100,8 +100,7 @@ can publish the change.
 - **Run**: one execution of a DAG.
 - **Skill**: a folder with instructions that AI steps can load. Its main file is `SKILL.md`.
 - **Profile**: a set of variables and secrets for a run.
-- **Workspace**: a named group of DAGs and Wiki pages, for example those of one team. While
-  [namespaces](#namespaces) are on, they take the place of workspaces.
+- **Namespace**: a separate area with its own DAGs, Wiki pages and skills, as [Namespaces](#namespaces) describes.
 - **Git sync**: the feature that keeps the files of Dagu and a branch of a Git repository in step.
 
 ## What the tool can change
@@ -134,14 +133,9 @@ An apply needs one of these roles:
 | --- | --- |
 | DAGs, Wiki pages and skills | `developer` or higher |
 | Default profile of a DAG | `manager` or higher. `admin` when the new profile is protected |
-| DAG in the shared [library](102-namespaces.md#library), while namespaces are on | `admin` |
+| DAG in the shared [library](102-namespaces.md#library) | `admin` |
 
-**Where the role counts.** While [namespaces](102-namespaces.md#roles) are on, the role in the namespace counts.
-While they are off:
-
-- For a DAG or a Wiki page, it is the role in its workspace. An edit that moves a DAG to another workspace needs
-  the role in both.
-- For a skill or a default profile, it is the role on the whole server.
+**Where the role counts.** The role in the [namespace](102-namespaces.md#roles) counts.
 
 **What else can stop a change.** These two settings of the server block all changes except those of a default
 profile:
@@ -224,7 +218,6 @@ The input is a JSON object. All its fields are strings:
 | `spec` | The whole YAML of the DAG |
 | `newName` | The new name of the DAG |
 | `profile` | The name of the profile |
-| `workspace` | The workspace of the Wiki page: its name, or `default` for a page outside the named workspaces. No type takes it while [namespaces](#namespaces) are on. |
 | `path` | The path of the Wiki page or folder, without `.md`. For a skill, the path of the file in the skill |
 | `content` | The whole text of the Wiki page or of the file of the skill |
 | `newPath` | The new path of the Wiki page or folder |
@@ -238,9 +231,9 @@ Each type requires its fields and takes no others, except `mode`, `type` and `na
 | `rename_dag` | `name`, `newName` |
 | `delete_dag`, `clear_dag_profile` | `name` |
 | `set_dag_profile` | `name`, `profile` |
-| `upsert_wiki_page` | `workspace`, `path`, `content` |
-| `rename_wiki_page` | `workspace`, `path`, `newPath` |
-| `delete_wiki_page` | `workspace`, `path` |
+| `upsert_wiki_page` | `path`, `content` |
+| `rename_wiki_page` | `path`, `newPath` |
+| `delete_wiki_page` | `path` |
 | `upsert_skill` | `name`, `content` |
 | `upsert_skill_file` | `name`, `path`, `content` |
 | `delete_skill_file` | `name`, `path` |
@@ -310,6 +303,8 @@ DAG keeps. These things need attention:
 
 - Earlier runs stay under the old name, unless the DAG gets its name from the field `name`.
 - Other DAGs that call the old name are not changed. Their steps no longer find the DAG.
+- A provider that trusts the DAG by its file name refuses it under the new name. The result has a
+  [warning](#warnings-about-a-dag) for this.
 
 ### Deleting a DAG
 
@@ -323,7 +318,7 @@ The default profile is a setting of the server, not a part of the YAML. A run ge
 shows the setting and the profile that a run gets.
 
 - The profile must exist and must not be disabled.
-- After `clear_dag_profile`, the DAG has the default profile of its workspace, if there is one. The call also
+- After `clear_dag_profile`, the DAG has the default profile of its namespace, if there is one. The call also
   succeeds when no profile was set.
 - The scheduler uses the new setting from the next minute on.
 
@@ -333,13 +328,11 @@ shows the setting and the profile that a run gets.
 {
   "mode": "apply",
   "type": "rename_wiki_page",
-  "workspace": "default",
   "path": "guides",
   "newPath": "handbook/guides"
 }
 ```
 
-- `workspace` is one workspace, not `all`.
 - The attachments and the history of a page move with it, or are deleted with it. A rename or a deletion of a
   folder does this for every page in it.
 - Links to a page that moved are not changed in other pages.
@@ -391,7 +384,7 @@ spec, a field whose meaning starts with "When" or "Only" is absent in all other 
 | `dagName` | string | The `name` of the call |
 | `dagUri` | string | The URI of the YAML. It is absent for a default profile, and after a rename or a deletion. |
 | `errors` | list | Only for `upsert_dag`: the errors as strings. The list is empty when the YAML is valid. |
-| `warnings` | list | Only for `upsert_dag`, when there are any: the [warnings](#warnings-about-a-dag) |
+| `warnings` | list | Only for `upsert_dag` and `rename_dag`, when there are any: the [warnings](#warnings-about-a-dag) |
 | `dag` | object | Only for `upsert_dag` with a valid YAML: the DAG as Dagu understands it |
 | `created`, `updated` | boolean | Only for `upsert_dag` after an apply: whether the DAG is new, or existed before |
 | `newDagName`, `newDagUri` | string | Only for `rename_dag`: the new name, and the URI under it |
@@ -409,13 +402,14 @@ A warning does not stop an apply. Preview and apply return the same ones. Each w
 | `host` | The DAG needs something that this server does not have, such as a command. |
 | `connection` | There is a problem with a connection, for example that it does not exist. |
 | `profile_scoped_schedule_requires_default` | Some schedules run only when the DAG has a certain default profile. `profiles` lists the names. |
+| `identity_trust` | Only for `rename_dag`: a provider may trust the DAG by its file name. [Spec 116](116-workload-identity.md#when-a-subject-changes) defines when. |
 | `warning` | Anything else, such as a [rule that an older DAG breaks](#older-dags-that-break-a-rule), or a schedule of a library DAG |
 
 ### Result of a Wiki change
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `workspace`, `path` | string | The workspace and the path of the call |
+| `namespace`, `path` | string | The namespace of the call, or `default` when it has none, and the path of the call |
 | `wikiPageUri` | string | The URI of the page. It is absent for a folder, and after a deletion. |
 | `created`, `updated` | boolean | Only for `upsert_wiki_page`, also in a preview: whether the page is new, or existed before |
 | `contentBytes` | integer | Only for `upsert_wiki_page`: the size of the new text |
@@ -477,21 +471,18 @@ The client passes `git.items` to `dagu_sync` with `action: publish`, as they are
 
 ## Namespaces
 
-While `experimental_namespaces` is on, a change belongs to one [namespace](102-namespaces.md). The field `namespace`
-names it. Upper and lower case make no difference, and the default is `default`.
+A change belongs to one [namespace](102-namespaces.md). The field `namespace` names it. Upper and lower case make no
+difference, and the default is `default`.
 
 - **No access.** A namespace that the caller cannot see fails with `resource_not_found`, like one that does not
   exist.
 - **Missing DAGs.** When a rename, a deletion or a change of the profile names a DAG that the namespace does not
   have, `message` names the namespaces that have one, as far as the caller can see them. `upsert_dag` creates the
   DAG instead.
-- **No workspaces.** Wiki changes do not take `workspace`, and the result has `namespace` in its place. The path of
-  a page that was in a workspace starts with the name of the workspace, such as `ops/runbook`. A DAG also has no
-  default profile from a workspace.
+- **Workspaces of v2.** The pages of a v2 workspace belong to the namespace that the migration made of it
+  ([Spec 102](102-namespaces.md#wiki-of-migrated-namespaces)).
 - **URIs.** The URIs of a DAG end with `?namespace=<name>` when the call names a namespace. A Wiki page has the URI
   `dagu://wiki/{namespace}/{path}`.
-
-While `experimental_namespaces` is off, a call with `namespace` fails like a call with any unknown field.
 
 ## Errors
 
@@ -519,7 +510,7 @@ false`](#checks-of-the-yaml).
 | `mode`, `type` | The mode and the type of the call. They can be missing when the input is wrong. |
 | `dagName`, `dagUri` | Only for a DAG change: the DAG |
 | `skillName` | Only for a skill change: the skill |
-| `workspace`, `path`, `wikiPageUri` | The workspace, the path and the page, when the call names them |
+| `path`, `wikiPageUri` | The path and the page, when the call names them |
 | `field` | The input field with the problem, when it is known |
 | `details` | More about the problem. When no DAG has the given name, `details.didYouMean` can list up to three similar names. |
 
