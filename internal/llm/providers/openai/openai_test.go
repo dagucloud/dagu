@@ -161,14 +161,23 @@ func TestBuildRequestBody_SamplingParameters(t *testing.T) {
 		{name: "gpt-5-chat-latest", model: "gpt-5-chat-latest", included: true},
 		{name: "gpt-5.1", model: "gpt-5.1", included: true},
 		{name: "gpt-5.2", model: "gpt-5.2", included: true},
+		{name: "gpt-5.4", model: "gpt-5.4", included: true},
 		{name: "gpt-5.4-mini", model: "gpt-5.4-mini", included: true},
 		{name: "gpt-5.4-mini thinking", model: "gpt-5.4-mini", thinking: &llm.ThinkingRequest{Enabled: true}, included: false},
+		{name: "gpt-5.5", model: "gpt-5.5", included: false},
+		{name: "gpt-5.5 dated", model: "gpt-5.5-2026-04-23", included: false},
+		{name: "gpt-5.6", model: "gpt-5.6", included: false},
+		{name: "gpt-5.6-terra", model: "gpt-5.6-terra", included: false},
+		{name: "gpt-6-luna", model: "gpt-6-luna", included: false},
+		{name: "gpt-6.2-sol", model: "gpt-6.2-sol", included: false},
 		{name: "o1", model: "o1", included: false},
 		{name: "o3-mini", model: "o3-mini", included: false},
 		{name: "gpt-4o", model: "gpt-4o", included: true},
 		{name: "gpt-4o thinking", model: "gpt-4o", thinking: &llm.ThinkingRequest{Enabled: true}, included: false},
 		{name: "gpt-oss-20b", model: "gpt-oss-20b", included: true},
 		{name: "my-deployment", model: "my-deployment", included: true},
+		{name: "gpt-6.2-luna", model: "gpt-6.2-luna", included: true},
+		{name: "gpt-6-fallback", model: "gpt-6-fallback", included: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
