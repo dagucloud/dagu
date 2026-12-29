@@ -71,7 +71,8 @@ type Service interface {
 	DeleteBatch(ctx context.Context, itemIDs []string, message string, force bool) ([]string, error)
 
 	// DeleteAllMissing removes all missing items from remote, local, and state.
-	// An item whose file is back, or cannot be read, stays.
+	// An item whose file is back, or cannot be read, stays. It fails with a
+	// ValidationError when a directory holds none of its synced files.
 	DeleteAllMissing(ctx context.Context, message string) ([]string, error)
 
 	// Move renames a tracked item.
@@ -2997,6 +2998,19 @@ func (s *serviceImpl) DeleteAllMissing(ctx context.Context, message string) ([]s
 		return nil, nil
 	}
 	sort.Strings(missingIDs)
+
+	// An empty mount point looks like a directory whose files were all
+	// deleted. A pull takes such a directory for lost, and so does this.
+	present := s.presentItemDirs(state)
+	for _, dagID := range missingIDs {
+		if dir := s.itemBaseDir(itemKind(state, dagID)); !present[dir] {
+			return nil, &ValidationError{
+				Field: dir,
+				Message: "the directory holds none of its synced files, so its disk may not be mounted; " +
+					"a pull restores the files, and deleting them by name removes them from the repository",
+			}
+		}
+	}
 
 	if err := s.openClone(state); err != nil {
 		return nil, err

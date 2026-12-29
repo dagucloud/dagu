@@ -512,6 +512,48 @@ func TestDeleteAllMissingRechecksDisk(t *testing.T) {
 	}
 }
 
+// A DAGs directory that holds none of its synced files may be a disk that
+// is not mounted, so a delete of every missing item is refused, and the
+// error names the directory. A pull then restores the files, and a delete
+// of the items by name still removes them from the branch.
+func TestDeleteAllMissingRefusesLostDAGsDir(t *testing.T) {
+	t.Parallel()
+
+	for name, then := range map[string]func(t *testing.T, env changeSetTest){
+		"Pull": func(t *testing.T, env changeSetTest) {
+			_, err := env.svc.Pull(env.ctx)
+			require.NoError(t, err)
+			assert.Equal(t, map[string]gitsync.SyncStatus{"a": gitsync.StatusSynced, "b": gitsync.StatusSynced}, env.statuses(t, "a", "b"))
+			assert.FileExists(t, filepath.Join(env.dagsDir, "a.yaml"))
+		},
+		"DeleteByName": func(t *testing.T, env changeSetTest) {
+			deleted, err := env.svc.DeleteBatch(env.ctx, []string{"a", "b"}, "Delete a and b", false)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"a", "b"}, deleted)
+			assertPullExternalHeadFileMissing(t, env.remoteRepo, "a.yaml")
+			assertPullExternalHeadFileMissing(t, env.remoteRepo, "b.yaml")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newChangeSetTest(t)
+			require.NoError(t, os.RemoveAll(env.dagsDir))
+			require.NoError(t, os.Mkdir(env.dagsDir, 0o750))
+			require.Equal(t, map[string]gitsync.SyncStatus{"a": gitsync.StatusMissing, "b": gitsync.StatusMissing}, env.statuses(t, "a", "b"))
+
+			_, err := env.svc.DeleteAllMissing(env.ctx, "Delete missing")
+
+			_, ok := errors.AsType[*gitsync.ValidationError](err)
+			require.True(t, ok, "error = %v", err)
+			assert.ErrorContains(t, err, env.dagsDir)
+			assert.ErrorContains(t, err, "not be mounted")
+			assert.Equal(t, env.baseHead, env.remoteHead(t).Hash)
+			then(t, env)
+		})
+	}
+}
+
 // dagu_sync reads a file that cannot be read as an error rather than as
 // deleted, so a deletion of it does not publish.
 func TestPublishChangesRefusesUnreadableFile(t *testing.T) {
