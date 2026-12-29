@@ -54,7 +54,7 @@ func TestConnectionAddModel(t *testing.T) {
 	})
 
 	require.NoError(t, err, out.String())
-	assert.Contains(t, fake.sent(), "POST /connections?namespace=ops")
+	assert.Contains(t, fake.sent(), "POST /connections?namespace=ops&project=ops")
 	var raw map[string]json.RawMessage
 	fake.body(t, "POST /connections", &raw)
 	assert.JSONEq(t, `[]`, string(raw["services"]))

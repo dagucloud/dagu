@@ -37,9 +37,14 @@ const maxRemoteErrorReadBytes = 16 << 20
 // is not a JSON error.
 const maxRemoteErrorBodyBytes = 64 * 1024
 
-// namespaceQueryParam is the query parameter that names the namespace of a
-// request.
-const namespaceQueryParam = "namespace"
+const (
+	// namespaceQueryParam is the query parameter that names the namespace of
+	// a request.
+	namespaceQueryParam = "namespace"
+	// legacyNamespaceQueryParam names it to a server of a release with
+	// projects. A later server takes it with the same value as namespace.
+	legacyNamespaceQueryParam = "project"
+)
 
 type remoteClient struct {
 	baseURL string
@@ -389,6 +394,7 @@ func (c *remoteClient) requestURL(ctx context.Context, path string, query url.Va
 			query = url.Values{}
 		}
 		query.Set(namespaceQueryParam, c.namespace)
+		query.Set(legacyNamespaceQueryParam, c.namespace)
 	}
 	fullURL := c.baseURL + path
 	if encoded := query.Encode(); encoded != "" {

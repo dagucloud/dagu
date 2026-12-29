@@ -75,7 +75,7 @@ func TestConnectionAddOAuth2ClientCredentials(t *testing.T) {
 	assert.Contains(t, out.String(), "Fetched the client's token. Connection reports is ready.")
 
 	require.NoError(t, c.reconnect(context.Background(), "reports", true))
-	assert.Contains(t, fake.sent(), "POST /connections/reports/token?namespace=ops")
+	assert.Contains(t, fake.sent(), "POST /connections/reports/token?namespace=ops&project=ops")
 	assert.NotContains(t, out.String(), testClientSecret)
 }
 
@@ -120,7 +120,7 @@ func TestConnectionAddOAuth2DeviceCode(t *testing.T) {
 	assert.Equal(t, api.ConnectionRedirectModeDeviceCode, *start.Mode)
 	assert.Contains(t, out.String(), "On any device, open https://auth.example.com/device and enter the code WDJB-MJHT")
 	assert.Contains(t, out.String(), "https://auth.example.com/device?user_code=WDJB-MJHT")
-	assert.Contains(t, fake.sent(), "POST /connections/lab/authorization/confirm?namespace=ops")
+	assert.Contains(t, fake.sent(), "POST /connections/lab/authorization/confirm?namespace=ops&project=ops")
 	assert.NotContains(t, out.String(), "redirect URI")
 }
 
@@ -144,7 +144,7 @@ func TestConnectionAddOAuth2WithoutAccount(t *testing.T) {
 
 	require.NoError(t, err, out.String())
 	assert.Contains(t, out.String(), "Signed in. The server names no account. Keep this sign-in? [Y/n]")
-	assert.Contains(t, fake.sent(), "POST /connections/work/authorization/confirm?namespace=ops")
+	assert.Contains(t, fake.sent(), "POST /connections/work/authorization/confirm?namespace=ops&project=ops")
 	assert.NotContains(t, out.String(), "If a Workspace admin's policy blocks this client")
 }
 
@@ -271,7 +271,7 @@ func TestConnectionAddOAuth2SecretStdinAsksTerminal(t *testing.T) {
 	assert.Equal(t, testClientSecret, *app.ClientSecret)
 	assert.Equal(t, &api.OAuthAuthorizationParams{"audience": "reports"}, app.AuthorizationParams)
 	assert.Contains(t, out.String(), "Signed in as ops@example.com. Is this the right account? [Y/n]")
-	assert.Contains(t, fake.sent(), "POST /connections/work/authorization/confirm?namespace=ops")
+	assert.Contains(t, fake.sent(), "POST /connections/work/authorization/confirm?namespace=ops&project=ops")
 	assert.NotContains(t, out.String(), testClientSecret)
 }
 
@@ -289,7 +289,7 @@ func TestConnectionAddOAuth2SecretStdinNoTerminal(t *testing.T) {
 
 	require.ErrorContains(t, err, "--client-secret-stdin reads stdin, so the sign-in's questions need a terminal")
 	assert.NotContains(t, fake.sent(), "POST /oauth-apps?")
-	assert.NotContains(t, fake.sent(), "POST /connections?namespace=ops")
+	assert.NotContains(t, fake.sent(), "POST /connections?namespace=ops&project=ops")
 }
 
 // A sign-in that fails after the command registered an app says how to

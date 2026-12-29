@@ -1297,7 +1297,7 @@ func startReplies() map[string]any {
 // named to no server, and the current directory, which belongs to this host,
 // does not choose.
 func TestRemoteNamespace(t *testing.T) {
-	inIntraday := []string{"GET /namespaces?", "GET /dags/forecast?namespace=intraday", "POST /dags/forecast/start?namespace=intraday"}
+	inIntraday := []string{"GET /namespaces?", "GET /dags/forecast?namespace=intraday&project=intraday", "POST /dags/forecast/start?namespace=intraday&project=intraday"}
 	unnamed := []string{"GET /dags/forecast?", "POST /dags/forecast/start?"}
 	for _, tc := range []struct {
 		name string
@@ -1399,17 +1399,17 @@ func TestRemoteNamespaceCommands(t *testing.T) {
 		{
 			name: "Start", command: Start, args: []string{"start", "forecast"},
 			replies: startReplies(),
-			want:    []string{"GET /dags/forecast?namespace=intraday", "POST /dags/forecast/start?namespace=intraday"},
+			want:    []string{"GET /dags/forecast?namespace=intraday&project=intraday", "POST /dags/forecast/start?namespace=intraday&project=intraday"},
 		},
 		{
 			name: "Enqueue", command: Enqueue, args: []string{"enqueue", "forecast"},
 			replies: map[string]any{"GET /dags/forecast": dag, "POST /dags/forecast/enqueue": map[string]string{"dagRunId": "run-1"}},
-			want:    []string{"GET /dags/forecast?namespace=intraday", "POST /dags/forecast/enqueue?namespace=intraday"},
+			want:    []string{"GET /dags/forecast?namespace=intraday&project=intraday", "POST /dags/forecast/enqueue?namespace=intraday&project=intraday"},
 		},
 		{
 			name: "Stop", command: Stop, args: []string{"stop", "forecast"},
 			replies: map[string]any{"GET /dags/forecast": dag, "POST /dags/forecast/stop-all": nil},
-			want:    []string{"GET /dags/forecast?namespace=intraday", "POST /dags/forecast/stop-all?namespace=intraday"},
+			want:    []string{"GET /dags/forecast?namespace=intraday&project=intraday", "POST /dags/forecast/stop-all?namespace=intraday&project=intraday"},
 		},
 		{
 			name: "Restart", command: Restart, args: []string{"restart", "forecast"},
@@ -1421,25 +1421,25 @@ func TestRemoteNamespaceCommands(t *testing.T) {
 				"POST /dag-runs/forecast/run-1/reschedule": map[string]string{"dagRunId": "run-2"},
 			},
 			want: []string{
-				"GET /dags/forecast?namespace=intraday", "GET /dag-runs/forecast/latest?namespace=intraday",
-				"POST /dag-runs/forecast/run-1/reschedule?namespace=intraday", "POST /dag-runs/forecast/run-1/stop?namespace=intraday",
-				"GET /dag-runs/forecast/run-1?namespace=intraday", "POST /dag-runs/forecast/run-1/reschedule?namespace=intraday",
+				"GET /dags/forecast?namespace=intraday&project=intraday", "GET /dag-runs/forecast/latest?namespace=intraday&project=intraday",
+				"POST /dag-runs/forecast/run-1/reschedule?namespace=intraday&project=intraday", "POST /dag-runs/forecast/run-1/stop?namespace=intraday&project=intraday",
+				"GET /dag-runs/forecast/run-1?namespace=intraday&project=intraday", "POST /dag-runs/forecast/run-1/reschedule?namespace=intraday&project=intraday",
 			},
 		},
 		{
 			name: "Retry", command: Retry, args: []string{"retry", "--run-id=run-1", "forecast"},
 			replies: map[string]any{"GET /dags/forecast": dag, "POST /dag-runs/forecast/run-1/retry": nil},
-			want:    []string{"GET /dags/forecast?namespace=intraday", "POST /dag-runs/forecast/run-1/retry?namespace=intraday"},
+			want:    []string{"GET /dags/forecast?namespace=intraday&project=intraday", "POST /dag-runs/forecast/run-1/retry?namespace=intraday&project=intraday"},
 		},
 		{
 			name: "Status", command: Status, args: []string{"status", "forecast"},
 			replies: map[string]any{"GET /dags/forecast": dag, "GET /dag-runs/forecast/latest": details(ir.Succeeded)},
-			want:    []string{"GET /dags/forecast?namespace=intraday", "GET /dag-runs/forecast/latest?namespace=intraday"},
+			want:    []string{"GET /dags/forecast?namespace=intraday&project=intraday", "GET /dag-runs/forecast/latest?namespace=intraday&project=intraday"},
 		},
 		{
 			name: "History", command: History, args: []string{"history", "forecast"},
 			replies: map[string]any{"GET /dag-runs/forecast": map[string]any{"dagRuns": []any{}}},
-			want:    []string{"GET /dag-runs/forecast?namespace=intraday"},
+			want:    []string{"GET /dag-runs/forecast?namespace=intraday&project=intraday"},
 		},
 		{
 			name: "Dequeue", command: Dequeue, args: []string{"dequeue", "ingest"},
@@ -1447,22 +1447,22 @@ func TestRemoteNamespaceCommands(t *testing.T) {
 				"GET /queues/ingest/items":             map[string]any{"items": []map[string]string{{"name": "forecast", "dagRunId": "run-1"}}},
 				"GET /dag-runs/forecast/run-1/dequeue": nil,
 			},
-			want: []string{"GET /queues/ingest/items?limit=1&namespace=intraday", "GET /dag-runs/forecast/run-1/dequeue?namespace=intraday"},
+			want: []string{"GET /queues/ingest/items?limit=1&namespace=intraday&project=intraday", "GET /dag-runs/forecast/run-1/dequeue?namespace=intraday&project=intraday"},
 		},
 		{
 			name: "HoldSubDAGRun", command: Hold, args: []string{"hold", "forecast", "--run-id=run-1", "--sub-run-id=child-1", "--step=load"},
 			replies: map[string]any{"GET /dags/forecast": dag, "PUT /dag-runs/forecast/run-1/sub-dag-runs/child-1/steps/load/hold": nil},
-			want:    []string{"GET /dags/forecast?namespace=intraday", "PUT /dag-runs/forecast/run-1/sub-dag-runs/child-1/steps/load/hold?namespace=intraday"},
+			want:    []string{"GET /dags/forecast?namespace=intraday&project=intraday", "PUT /dag-runs/forecast/run-1/sub-dag-runs/child-1/steps/load/hold?namespace=intraday&project=intraday"},
 		},
 		{
 			name: "Release", command: Release, args: []string{"release", "forecast", "--run-id=run-1", "--step=load"},
 			replies: map[string]any{"GET /dags/forecast": dag, "PUT /dag-runs/forecast/run-1/steps/load/hold": nil},
-			want:    []string{"GET /dags/forecast?namespace=intraday", "PUT /dag-runs/forecast/run-1/steps/load/hold?namespace=intraday"},
+			want:    []string{"GET /dags/forecast?namespace=intraday&project=intraday", "PUT /dag-runs/forecast/run-1/steps/load/hold?namespace=intraday&project=intraday"},
 		},
 		{
 			name: "NodesList", command: Nodes, args: []string{"nodes", "list"},
 			replies: map[string]any{"GET /nodes": map[string]any{"nodes": []any{}, "pagination": map[string]any{}}},
-			want:    []string{"GET /nodes?namespace=intraday&page=1&perPage=200"},
+			want:    []string{"GET /nodes?namespace=intraday&page=1&perPage=200&project=intraday"},
 		},
 		{
 			name: "NodesTest", command: Nodes, args: []string{"nodes", "test"},
@@ -1473,17 +1473,17 @@ func TestRemoteNamespaceCommands(t *testing.T) {
 				},
 				"POST /node-connection-tests": rawReply("event: result\ndata: {\"node\":\"web01\",\"ok\":true}\n\nevent: done\ndata: {}\n\n"),
 			},
-			want: []string{"GET /nodes?namespace=intraday&page=1&perPage=200", "POST /node-connection-tests?namespace=intraday"},
+			want: []string{"GET /nodes?namespace=intraday&page=1&perPage=200&project=intraday", "POST /node-connection-tests?namespace=intraday&project=intraday"},
 		},
 		{
 			name: "ConnectionList", command: Connection, args: []string{"connection", "list"},
 			replies: map[string]any{"GET /connections": map[string]any{"connections": []any{}}},
-			want:    []string{"GET /connections?namespace=intraday"},
+			want:    []string{"GET /connections?namespace=intraday&project=intraday"},
 		},
 		{
 			name: "IdentitySetup", command: Identity, args: []string{"identity", "setup", "forecast"},
 			replies: map[string]any{"POST /identity/setup": testIdentitySetup()},
-			want:    []string{"POST /identity/setup?namespace=intraday"},
+			want:    []string{"POST /identity/setup?namespace=intraday&project=intraday"},
 		},
 		{
 			name: "ConnectionProviders", command: Connection, args: []string{"connection", "providers"},

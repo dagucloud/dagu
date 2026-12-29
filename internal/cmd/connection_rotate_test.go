@@ -35,7 +35,7 @@ func TestConnectionRotate(t *testing.T) {
 
 	require.NoError(t, c.rotate(context.Background(), "anthropic-main", true), out.String())
 
-	assert.Contains(t, fake.sent(), "PATCH /connections/anthropic-main?namespace=ops")
+	assert.Contains(t, fake.sent(), "PATCH /connections/anthropic-main?namespace=ops&project=ops")
 	var body map[string]any
 	fake.body(t, "PATCH /connections/anthropic-main", &body)
 	assert.Equal(t, map[string]any{"key": newKey}, body)
@@ -89,7 +89,7 @@ func TestConnectionRotateRefusals(t *testing.T) {
 			}
 
 			require.ErrorContains(t, tt.run(c), tt.wantErr)
-			assert.Equal(t, []string{"GET /connections/" + tt.conn.Name + "?namespace=ops"}, fake.sent())
+			assert.Equal(t, []string{"GET /connections/" + tt.conn.Name + "?namespace=ops&project=ops"}, fake.sent())
 		})
 	}
 }

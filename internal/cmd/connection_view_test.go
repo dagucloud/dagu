@@ -37,7 +37,7 @@ func TestConnectionList(t *testing.T) {
 
 	require.NoError(t, c.list(context.Background()))
 
-	assert.Contains(t, fake.sent(), "GET /connections?namespace=ops")
+	assert.Contains(t, fake.sent(), "GET /connections?namespace=ops&project=ops")
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	require.Len(t, lines, 4)
 	assert.Equal(t, []string{"NAME", "PROVIDER", "ACCOUNT", "STATUS", "SERVICES"}, strings.Fields(lines[0]))
@@ -104,7 +104,7 @@ func TestConnectionShowModel(t *testing.T) {
 
 	require.NoError(t, c.show(context.Background(), "anthropic-main"))
 
-	assert.Equal(t, []string{"GET /connections/anthropic-main?namespace=ops"}, fake.sent())
+	assert.Equal(t, []string{"GET /connections/anthropic-main?namespace=ops&project=ops"}, fake.sent())
 	assert.Regexp(t, `Provider:\s+model\n`+
 		`Status:\s+needs_reconnect: key rejected\n`+
 		`Preset:\s+openai\n`+
@@ -193,7 +193,7 @@ func TestConnectionToolsJSON(t *testing.T) {
 	err := c.tools(context.Background(), "work", "gmail", true)
 
 	require.ErrorContains(t, err, "the tools of calendar could not be listed")
-	assert.Contains(t, fake.sent(), "GET /connections/work/tools?namespace=ops&server=gmail")
+	assert.Contains(t, fake.sent(), "GET /connections/work/tools?namespace=ops&project=ops&server=gmail")
 	assert.Contains(t, out.String(), `"error": "the token lacks a scope"`)
 	assert.Contains(t, out.String(), `"maximum": 9223372036854775807`)
 	assert.Contains(t, out.String(), `"minimum": -1e400`)

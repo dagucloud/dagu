@@ -218,8 +218,8 @@ func TestConnectionAddPaste(t *testing.T) {
 	var confirm api.ConfirmConnectionAuthorizationRequest
 	fake.body(t, "POST /connections/work/authorization/confirm", &confirm)
 	assert.Equal(t, "s1", confirm.Session)
-	assert.Contains(t, fake.sent(), "POST /connections?namespace=ops")
-	assert.NotContains(t, fake.sent(), "DELETE /connections/work/authorization?namespace=ops&session=s1")
+	assert.Contains(t, fake.sent(), "POST /connections?namespace=ops&project=ops")
+	assert.NotContains(t, fake.sent(), "DELETE /connections/work/authorization?namespace=ops&project=ops&session=s1")
 
 	printed := out.String()
 	assert.Contains(t, printed, "Register this redirect URI in the client: http://127.0.0.1:1/oauth/callback")
@@ -245,8 +245,8 @@ func TestConnectionAddDeclined(t *testing.T) {
 
 	require.ErrorContains(t, err, "ops@example.com was not confirmed")
 	assert.ErrorContains(t, err, "Connection work stays pending. Sign in again with 'dagu connection reconnect work --namespace ops'")
-	assert.Contains(t, fake.sent(), "DELETE /connections/work/authorization?namespace=ops&session=s1")
-	assert.NotContains(t, fake.sent(), "POST /connections/work/authorization/confirm?namespace=ops")
+	assert.Contains(t, fake.sent(), "DELETE /connections/work/authorization?namespace=ops&project=ops&session=s1")
+	assert.NotContains(t, fake.sent(), "POST /connections/work/authorization/confirm?namespace=ops&project=ops")
 }
 
 // An interrupt while the account question waits cancels the session, so
@@ -278,8 +278,8 @@ func TestConnectionInterruptCancels(t *testing.T) {
 	require.True(t, <-asked, out.String())
 	require.ErrorIs(t, err, context.Canceled)
 	assert.ErrorContains(t, err, "Connection work stays pending")
-	assert.Contains(t, fake.sent(), "DELETE /connections/work/authorization?namespace=ops&session=s1")
-	assert.NotContains(t, fake.sent(), "POST /connections/work/authorization/confirm?namespace=ops")
+	assert.Contains(t, fake.sent(), "DELETE /connections/work/authorization?namespace=ops&project=ops&session=s1")
+	assert.NotContains(t, fake.sent(), "POST /connections/work/authorization/confirm?namespace=ops&project=ops")
 }
 
 // A reconnect on this host listens on 127.0.0.1 for the browser's redirect
@@ -335,7 +335,7 @@ func TestConnectionReconnectLoopback(t *testing.T) {
 	var complete api.CompleteConnectionAuthorizationRequest
 	fake.body(t, "POST /connections/work/authorization/complete", &complete)
 	assert.Contains(t, *complete.RedirectUrl, "code="+url.QueryEscape(fakeCode))
-	assert.Contains(t, fake.sent(), "POST /connections/work/test?namespace=ops")
+	assert.Contains(t, fake.sent(), "POST /connections/work/test?namespace=ops&project=ops")
 	assert.Contains(t, <-pages, "Signed in")
 
 	printed := out.String()
@@ -432,7 +432,7 @@ func TestConnectionUnsettledOutcome(t *testing.T) {
 				assert.NotContains(t, err.Error(), tt.notWant)
 			}
 			assert.Equal(t, 1, strings.Count(out.String(), "Could not reach the server"), out.String())
-			assert.Contains(t, fake.sent(), "DELETE /connections/work/authorization?namespace=ops&session=s1")
+			assert.Contains(t, fake.sent(), "DELETE /connections/work/authorization?namespace=ops&project=ops&session=s1")
 		})
 	}
 }
@@ -553,11 +553,11 @@ func TestConnectionRemoveNeedsYes(t *testing.T) {
 	c, out := testConnectionCLI(client, strings.NewReader(""), nil)
 
 	require.ErrorContains(t, c.remove(context.Background(), "work", false), "pass --yes")
-	assert.NotContains(t, fake.sent(), "DELETE /connections/work?namespace=ops")
+	assert.NotContains(t, fake.sent(), "DELETE /connections/work?namespace=ops&project=ops")
 	assert.Contains(t, out.String(), "Connections on other servers that use any OAuth client in the same Google Cloud project may lose access.")
 
 	require.NoError(t, c.remove(context.Background(), "work", true))
-	assert.Contains(t, fake.sent(), "DELETE /connections/work?namespace=ops")
+	assert.Contains(t, fake.sent(), "DELETE /connections/work?namespace=ops&project=ops")
 }
 
 // remove says that a model connection's key is deleted here and stays
@@ -572,7 +572,7 @@ func TestConnectionRemoveModel(t *testing.T) {
 
 	require.NoError(t, c.remove(context.Background(), "anthropic-main", true))
 
-	assert.Contains(t, fake.sent(), "DELETE /connections/anthropic-main?namespace=ops")
+	assert.Contains(t, fake.sent(), "DELETE /connections/anthropic-main?namespace=ops&project=ops")
 	assert.Contains(t, out.String(), "Removing anthropic-main deletes its key from this server. The key stays valid at the provider.\n")
 	assert.NotContains(t, out.String(), "refresh token")
 }
@@ -677,7 +677,7 @@ func TestConnectionCLIInNamespace(t *testing.T) {
 	out := &syncBuffer{}
 	c.term = &connectionTerm{out: out}
 	require.NoError(t, c.list(ctx))
-	assert.Equal(t, []string{"GET /api/v1/connections?namespace=ops"}, fake.sent())
+	assert.Equal(t, []string{"GET /api/v1/connections?namespace=ops&project=ops"}, fake.sent())
 	assert.Equal(t, "No connections in namespace ops. Add one with 'dagu connection add google --namespace ops'.\n", out.String())
 
 	out = &syncBuffer{}
