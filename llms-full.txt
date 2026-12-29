@@ -2585,7 +2585,7 @@ Flags:
 
 ### dagu dequeue
 
-Remove a queued DAG run, or the next item of a queue: `dagu dequeue <queue-name> [--dag-run/-d <dag:run-id>]`. The run leaves the queue and the run history; a dequeued retry leaves the run as its earlier attempt ended. A run that a service's restart policy queued stays visible as aborted, and the service stays stopped. A queued run of a distributed DAG is also dropped at the coordinator, so no worker starts it later
+Remove a queued DAG run, or the next run of the addressed namespace in a queue: `dagu dequeue <queue-name> [--dag-run/-d <dag:run-id>]`. The run leaves the queue and the run history; a dequeued retry leaves the run as its earlier attempt ended. A run that a service's restart policy queued stays visible as aborted, and the service stays stopped. A queued run of a distributed DAG is also dropped at the coordinator, so no worker starts it later
 
 ### dagu stop
 

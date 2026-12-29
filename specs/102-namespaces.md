@@ -366,6 +366,8 @@ For a queue in `config.yaml`:
   namespaces, they see only how many runs there are.
 - When you add a queue to `config.yaml` or remove it, the waiting runs move to the new place in the same
   order. This happens at the next start of the scheduler.
+- `dagu dequeue` without `--dag-run` dequeues the first waiting run of the namespace that the command
+  addresses, also with a remote context.
 
 No setting limits the runs of all namespaces together. A queue in `config.yaml` and the `max_active_runs` of
 each worker come closest.

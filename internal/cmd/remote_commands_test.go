@@ -1517,6 +1517,84 @@ func TestRemoteNamespaceCommands(t *testing.T) {
 	}
 }
 
+// dequeue of a queue without --dag-run dequeues the first run of the
+// namespace that waits in it. A queue of config.yaml lists the runs of every
+// namespace that the context's API key can see, so the first may belong to
+// another namespace.
+func TestRemoteDequeueFirstRunOfNamespace(t *testing.T) {
+	// Each head is a run of another namespace than the command's, with the
+	// name and ID of a run of the command's namespace that waits in another
+	// queue.
+	defaultHead := map[string]string{"name": "forecast", "dagRunId": "daily", "namespace": "default"}
+	intradayHead := map[string]string{"name": "forecast", "dagRunId": "daily", "namespace": "intraday"}
+	for _, tc := range []struct {
+		name    string
+		env     string
+		pages   [2][]map[string]string
+		wantErr string
+		want    []string
+	}{
+		{
+			name: "NoRunOfNamespace", env: "intraday",
+			pages:   [2][]map[string]string{{defaultHead}, {}},
+			wantErr: "no dag-run found in queue ingest",
+			want: []string{
+				"GET /namespaces?",
+				"GET /queues/ingest/items?limit=1&namespace=intraday&project=intraday",
+				"GET /queues/ingest/items?cursor=next&limit=100&namespace=intraday&project=intraday",
+			},
+		},
+		{
+			name: "RunOnSecondPage", env: "intraday",
+			pages: [2][]map[string]string{{defaultHead}, {
+				{"name": "etl", "dagRunId": "run-1", "namespace": "default"},
+				{"name": "forecast", "dagRunId": "run-2", "namespace": "intraday"},
+			}},
+			want: []string{
+				"GET /namespaces?",
+				"GET /queues/ingest/items?limit=1&namespace=intraday&project=intraday",
+				"GET /queues/ingest/items?cursor=next&limit=100&namespace=intraday&project=intraday",
+				"GET /dag-runs/forecast/run-2/dequeue?namespace=intraday&project=intraday",
+			},
+		},
+		{
+			name: "DefaultNamespace",
+			pages: [2][]map[string]string{{intradayHead}, {
+				{"name": "forecast", "dagRunId": "run-2", "namespace": "default"},
+			}},
+			want: []string{
+				"GET /queues/ingest/items?limit=1",
+				"GET /queues/ingest/items?cursor=next&limit=100",
+				"GET /dag-runs/forecast/run-2/dequeue?",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DAGU_NAMESPACE", tc.env)
+			fake := newRemoteAPI(map[string]any{
+				// The first page ends at the cursor "next".
+				"GET /queues/ingest/items": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					page := map[string]any{"items": tc.pages[0], "nextCursor": "next"}
+					if r.URL.Query().Get("cursor") == "next" {
+						page = map[string]any{"items": tc.pages[1]}
+					}
+					_ = json.NewEncoder(w).Encode(page)
+				}),
+				"GET /dag-runs/forecast/daily/dequeue": nil,
+				"GET /dag-runs/forecast/run-2/dequeue": nil,
+			})
+			h := newRemoteHome(t, namespacedServer(fake))
+			err := h.runRemote(t, Dequeue(), "dequeue", "ingest")
+			if tc.wantErr != "" {
+				require.EqualError(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.want, fake.sent())
+		})
+	}
+}
+
 // A connection command checks the namespace itself before it registers an
 // OAuth app, which belongs to the whole server, and before it decides from
 // the tool catalog, whose errors it does not report. A namespace that the
