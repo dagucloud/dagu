@@ -299,9 +299,6 @@ func (a *API) calendarSource() *spec.CalendarSource {
 			return source
 		}
 	}
-	if a.config == nil {
-		return nil
-	}
 	return spec.NewCalendarSource(a.config.Paths.CalendarsDir)
 }
 
