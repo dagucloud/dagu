@@ -3412,7 +3412,7 @@ func (s *serviceImpl) GetStatus(ctx context.Context) (*OverallStatus, error) {
 	}
 	if len(unreadable) > 0 {
 		addStatusError(status, "these files cannot be read, so they keep their last status: "+
-			strings.Join(unreadable, ", "))
+			nameFirstFiles(unreadable))
 	}
 	if files := s.handedOffFiles(state); len(files) > 0 {
 		addStatusError(status, "these files, whose path another sync took over, could not be removed: "+
@@ -3420,6 +3420,19 @@ func (s *serviceImpl) GetStatus(ctx context.Context) (*OverallStatus, error) {
 	}
 
 	return status, nil
+}
+
+// namedFilesLimit is how many files a status error names before it counts
+// the others, which keeps the error short when a whole folder cannot be read.
+const namedFilesLimit = 3
+
+// nameFirstFiles lists the first files of files, and the number of the
+// others.
+func nameFirstFiles(files []string) string {
+	if len(files) <= namedFilesLimit {
+		return strings.Join(files, ", ")
+	}
+	return fmt.Sprintf("%s, and %d more", strings.Join(files[:namedFilesLimit], ", "), len(files)-namedFilesLimit)
 }
 
 // addStatusError adds message to the error of status.
