@@ -825,7 +825,7 @@ func TestA2AHalfAdmittedRunIsNotEnqueuedAgain(t *testing.T) {
 	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
 	dag, err := env.server.DAGRepository.GetDetails(env.server.Context, "hello", persis.DAGLoadOptions{})
 	require.NoError(t, err)
-	runID := a2ainbound.RunID(a2ainbound.Subject{Type: "service_account", ID: alice.account}, "stuck")
+	runID := a2ainbound.RunID(a2ainbound.Subject{Type: "service_account", ID: alice.account}, "stuck", time.Now())
 	_, err = env.server.DAGRunRepository.CreateAttempt(env.server.Context, dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 

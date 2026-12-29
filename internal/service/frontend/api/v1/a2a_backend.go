@@ -110,48 +110,56 @@ func (b a2aBackend) MayRun(ctx context.Context, entry a2apub.Entry) bool {
 	return b.api.requireExecuteForWorkspace(ctx, dagWorkspaceName(entry.Target)) == nil
 }
 
-func (b a2aBackend) Admit(ctx context.Context, entry a2apub.Entry, adm a2ainbound.Admission) error {
+func (b a2aBackend) Admit(ctx context.Context, entry a2apub.Entry, adm a2ainbound.Admission) (string, error) {
 	a := b.api
 	ctx = b.scoped(ctx)
 	if !b.MayRun(ctx, entry) {
-		return a2ainbound.ErrAgentNotFound
+		return "", a2ainbound.ErrAgentNotFound
 	}
 	// Run IDs are scoped to a DAG of one namespace.
 	release, err := b.admitting.acquire(ctx, b.access.Namespace.ID+"/"+entry.Target.Name+"/"+adm.RunID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer release()
 	// The registry loaded the target for this request, as a REST enqueue does.
 	dag := entry.Target
-	ref := ir.NewDAGRunRef(dag.Name, adm.RunID)
-	_, err = a.dagRunRepository.FindAttempt(ctx, ref)
-	switch {
-	case err == nil, errors.Is(err, dagrun.ErrNoStatusData):
-		return b.replay(ctx, dag, ref, adm)
-	case !errors.Is(err, dagrun.ErrDAGRunIDNotFound):
-		return err
+	for _, runID := range []string{adm.EarlierRunID, adm.RunID} {
+		if runID == "" {
+			continue
+		}
+		ref := ir.NewDAGRunRef(dag.Name, runID)
+		_, err = a.dagRunRepository.FindAttempt(ctx, ref)
+		switch {
+		case err == nil, errors.Is(err, dagrun.ErrNoStatusData):
+			return b.replay(ctx, dag, ref, adm)
+		case !errors.Is(err, dagrun.ErrDAGRunIDNotFound):
+			return "", err
+		}
 	}
 	if entry.Retired {
-		return a2ainbound.ErrRetired
+		return "", a2ainbound.ErrRetired
 	}
 	if reason, closed := a.admission.Closed(); closed {
-		return fmt.Errorf("%w: %s", a2ainbound.ErrBusy, reason)
+		return "", fmt.Errorf("%w: %s", a2ainbound.ErrBusy, reason)
 	}
 	if dag.Disabled {
-		return fmt.Errorf("%w: the DAG of the agent is disabled", a2ainbound.ErrBusy)
+		return "", fmt.Errorf("%w: the DAG of the agent is disabled", a2ainbound.ErrBusy)
 	}
 	if err := a.checkNewRun(ctx, dag, adm.RunID); err != nil {
-		return fmt.Errorf("%w: the DAG of the agent is a service that already runs", a2ainbound.ErrBusy)
+		return "", fmt.Errorf("%w: the DAG of the agent is a service that already runs", a2ainbound.ErrBusy)
 	}
 	if !a.config.Queues.Enabled {
-		return fmt.Errorf("%w: queues are disabled in configuration", a2ainbound.ErrBusy)
+		return "", fmt.Errorf("%w: queues are disabled in configuration", a2ainbound.ErrBusy)
 	}
 	err = b.enqueue(ctx, entry, dag, adm)
 	if errors.Is(err, dagrun.ErrDAGRunAlreadyExists) {
-		return b.replay(ctx, dag, ref, adm)
+		return b.replay(ctx, dag, ir.NewDAGRunRef(dag.Name, adm.RunID), adm)
 	}
-	return err
+	if err != nil {
+		return "", err
+	}
+	return adm.RunID, nil
 }
 
 // enqueue queues the run as an ordinary enqueue does, with the attributes of
@@ -208,26 +216,26 @@ func definitionName(ref string) string {
 
 // replay answers a message whose run exists: the same params are the same
 // message, other params reuse the messageId.
-func (b a2aBackend) replay(ctx context.Context, dag *ir.DAG, ref ir.DAGRunRef, adm a2ainbound.Admission) error {
+func (b a2aBackend) replay(ctx context.Context, dag *ir.DAG, ref ir.DAGRunRef, adm a2ainbound.Admission) (string, error) {
 	a := b.api
 	status, err := b.admittedStatus(ctx, ref)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if status.TriggerSubject == nil || *status.TriggerSubject != *triggerSubject(adm.Subject) {
-		return fmt.Errorf("run %s exists without the subject of the message", ref.ID)
+		return "", fmt.Errorf("run %s exists without the subject of the message", ref.ID)
 	}
 	resolved, err := spec.ResolveRuntimeParams(ctx, dag, adm.Params, spec.ResolveRuntimeParamsOptions{
 		BaseConfig: a.config.Paths.BaseConfig,
 		DAGsDir:    a.config.Paths.DAGsDir,
 	})
 	if err != nil {
-		return fmt.Errorf("%w: the parameters of the message no longer resolve", a2ainbound.ErrInvalidParams)
+		return "", fmt.Errorf("%w: the parameters of the message no longer resolve", a2ainbound.ErrInvalidParams)
 	}
 	if !slices.Equal(withoutDeferred(resolved.Params, resolved.DeferredParams), withoutDeferred(status.ParamsList, resolved.DeferredParams)) {
-		return a2ainbound.ErrParamsConflict
+		return "", a2ainbound.ErrParamsConflict
 	}
-	return nil
+	return ref.ID, nil
 }
 
 // withoutDeferred drops the params whose value the run computes as it starts,
