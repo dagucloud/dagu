@@ -366,6 +366,9 @@ For a queue in `config.yaml`:
   namespaces, they see only how many runs there are.
 - When you add a queue to `config.yaml` or remove it, the waiting runs move to the new place in the same
   order. This happens at the next start of the scheduler.
+- `dagu dequeue` without `--dag-run` dequeues the first waiting run of the namespace that the command
+  addresses, also with a remote context. A remote context looks no further than the first 101 waiting runs,
+  and past them asks for `--dag-run`.
 
 No setting limits the runs of all namespaces together. A queue in `config.yaml` and the `max_active_runs` of
 each worker come closest.
@@ -424,11 +427,35 @@ Some commands treat namespaces in their own way:
 | `dagu server`, `scheduler`, `coordinator`, `start-all`, `worker` | Serve all namespaces, and refuse `--namespace` |
 | `dagu ps` | Lists the active runs of all namespaces on the host. `--namespace` or `DAGU_NAMESPACE` limits the list. The current directory does not |
 | `dagu sync` | Works on the default namespace. It fails when the chosen namespace is another one |
-| Any command with a remote context | Refuses `--namespace` |
+| Any command with a [remote context](#remote-context) | Works on the namespace of the server that `--namespace` or `DAGU_NAMESPACE` names, else on `default`. The current directory does not choose |
 
 **Tests.** `dagu test` without a file runs the test files in the DAG directory of the chosen namespace, and
 those beside its files that run in place. Each test runs in the namespace of the DAG that it tests, also when
 you give the path of the test file.
+
+#### Remote context
+
+A command with a remote context, such as `dagu --context prod start forecast`, works on the namespace of the
+server. A step of `intraday` has `DAGU_NAMESPACE` set to `intraday`, so this command in the step starts
+`forecast` of `intraday` on `prod`. To reach `default`, the step passes `--namespace default`.
+
+Before the first request in a namespace other than `default`, the command asks the server for the namespaces
+that the context's API key can see. When the namespace is not among them, the command fails before it changes
+anything:
+
+```text
+namespace "nowhere" does not exist on context prod, or the context's API key cannot see it; --namespace names it
+```
+
+A server without namespaces ignores the namespace of a request and would act on its default namespace. The
+command fails there too, unless the namespace is `default`:
+
+```text
+the server of context prod has no namespaces, and DAGU_NAMESPACE names "intraday"; pass --namespace default only if you mean the DAGs of that server
+```
+
+A command of the whole server, such as `dagu connection providers` or `dagu identity show`, names no
+namespace.
 
 ## For admins
 

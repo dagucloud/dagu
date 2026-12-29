@@ -821,8 +821,8 @@ which server it is:
 
 - The local context calls the server that the configuration of this host describes, with its basic auth
   credentials. When that server uses built-in or OIDC login, the CLI says to add a context with an API key.
-- A remote context holds an API key for its server. A command then acts in the default namespace of that
-  server.
+- A remote context holds an API key for its server. A command then acts in the namespace of that server
+  that [Spec 102](102-namespaces.md#remote-context) defines.
 
 | Command | Use |
 | --- | --- |

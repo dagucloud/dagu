@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -336,13 +337,15 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 	baseCtx := ctx
 	eventSourceInstance := eventstore.DefaultSourceInstance()
 	if scope == commandScopeContextAware && selectedContextName != localContextName {
-		if flag, _ := givenNamespaceFlag(cmd); flag != nil {
-			return nil, fmt.Errorf("--%s is only supported in the local context", flag.Name)
-		}
 		remote, err := newRemoteClient(selectedContext)
 		if err != nil {
 			return nil, fmt.Errorf("failed to initialize remote context %q: %w", selectedContextName, err)
 		}
+		// The current directory belongs to this host, so only the flag and
+		// the variable choose a namespace on the server.
+		name, source := namespaceSource(cmd)
+		remote.namespace = cmp.Or(name, namespace.DefaultName)
+		remote.served = &namespaceCheck{context: selectedContextName, source: source}
 		return &Context{
 			Context:             ctx,
 			Command:             cmd,

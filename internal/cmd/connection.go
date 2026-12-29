@@ -73,11 +73,10 @@ a client secret, API key, refresh token, or access token.`,
 }
 
 // connectionCLI is what a connection subcommand works with: the API of the
-// context's server, the owner of the connections it acts on, and the
-// terminal.
+// context's server, in the namespace that owns the connections it acts on,
+// and the terminal.
 type connectionCLI struct {
 	client *remoteClient
-	owner  connectionOwner
 	term   *connectionTerm
 	// localServer is the API base URL of this host's server when the local
 	// context is selected, or empty for a remote context.
@@ -120,10 +119,11 @@ func connectionCommand(cmd *cobra.Command, flags []commandLineFlag, run func(ctx
 }
 
 func newConnectionCLI(ctx *Context) (*connectionCLI, error) {
-	// A namespace owns connections, and a local command acts in the namespace
-	// that --namespace, $DAGU_NAMESPACE, or the current directory addresses. A
-	// remote context names none, so its server's default namespace serves.
-	c := &connectionCLI{term: stdConnectionTerm(), sessionLifetime: sessionLifetime, owner: connectionOwner{namespace: ctx.namespace.Name}}
+	// A namespace owns connections. A remote context's client addresses the
+	// one that --namespace or $DAGU_NAMESPACE names. The local server gets
+	// the one that the command addresses, which this host's registry holds,
+	// so it needs no check.
+	c := &connectionCLI{term: stdConnectionTerm(), sessionLifetime: sessionLifetime}
 	if ctx.IsRemote() {
 		c.client, c.remoteContext = ctx.Remote, ctx.ContextName
 		return c, nil
@@ -132,6 +132,7 @@ func newConnectionCLI(ctx *Context) (*connectionCLI, error) {
 	if err != nil {
 		return nil, err
 	}
+	client.namespace = ctx.namespace.Name
 	c.client, c.localServer = client, base
 	return c, nil
 }
@@ -324,14 +325,10 @@ func (c *connectionCLI) command(sub, name string) string {
 // ownerFlags returns the flags, each after a space, that name this CLI's owner
 // and server to another command.
 func (c *connectionCLI) ownerFlags() string {
-	s := ""
 	// The namespace is named even when it is the default one, since
 	// $DAGU_NAMESPACE or the directory may address another where the command
 	// runs.
-	if c.owner.namespace != "" {
-		s += " --" + namespaceFlag.name + " " + c.owner.namespace
-	}
-	return s + c.contextFlag()
+	return " --" + namespaceFlag.name + " " + c.client.namespace + c.contextFlag()
 }
 
 // contextFlag returns the --context flag that selects this CLI's remote
@@ -490,11 +487,11 @@ refreshes its tool catalog; any other service reads its REST profile.
 Fails when any service fails.`,
 		Args: cobra.ExactArgs(1),
 	}, nil, func(ctx *Context, c *connectionCLI, args []string) error {
-		conn, err := c.client.connection(ctx, c.owner, args[0])
+		conn, err := c.client.connection(ctx, args[0])
 		if err != nil {
 			return err
 		}
-		tested, err := c.client.testConnection(ctx, c.owner, conn.Name)
+		tested, err := c.client.testConnection(ctx, conn.Name)
 		if err != nil {
 			return err
 		}
@@ -550,7 +547,7 @@ other servers that use the same client can lose access.`,
 // remove removes the connection named name after saying who else may lose
 // access, and asks first unless yes.
 func (c *connectionCLI) remove(ctx context.Context, name string, yes bool) error {
-	conn, err := c.client.connection(ctx, c.owner, name)
+	conn, err := c.client.connection(ctx, name)
 	if err != nil {
 		return err
 	}
@@ -579,7 +576,7 @@ func (c *connectionCLI) remove(ctx context.Context, name string, yes bool) error
 			return errors.New("nothing removed")
 		}
 	}
-	if err := c.client.deleteConnection(ctx, c.owner, conn.Name); err != nil {
+	if err := c.client.deleteConnection(ctx, conn.Name); err != nil {
 		return err
 	}
 	c.term.printf("Connection %s was removed.\n", conn.Name)

@@ -15,7 +15,7 @@ A command addresses the namespace named by `--namespace`, else by `DAGU_NAMESPAC
 - `dag.run` resolves its target in the caller's file and namespace, then the library; a target in another namespace fails the step. A path to another namespace's DAG file gets a load error that names both namespaces; a name that only another namespace has fails as missing from the caller's namespace and the library.
 - Every step that runs on the server gets `DAGU_NAMESPACE` set to its run's namespace, so a `dagu` command in a step addresses that namespace from any directory. A step on a worker does not.
 - `dagu server`, `scheduler`, `coordinator`, `start-all`, and `worker` serve every namespace and refuse `--namespace`.
-- `--namespace` needs the local context; a remote context refuses it.
+- With a remote context, `--namespace`, else `DAGU_NAMESPACE`, names the namespace on the server, else `default`; the current directory does not choose. Before it sends any request in a namespace other than `default`, the command checks that the server lists it for the context's API key, and fails otherwise, also against a server without namespaces, which would act on its default namespace; pass `--namespace default` there only when the command means that server's DAGs.
 - `dagu sync` works on `git_sync` in `config.yaml`, which syncs the default namespace's DAG directory. An admin gives another namespace a git sync of its own in the UI or API.
 
 ```sh
@@ -111,7 +111,7 @@ Flags:
 
 ### dagu dequeue
 
-Remove a queued DAG run, or the next item of a queue: `dagu dequeue <queue-name> [--dag-run/-d <dag:run-id>]`. The run leaves the queue and the run history; a dequeued retry leaves the run as its earlier attempt ended. A run that a service's restart policy queued stays visible as aborted, and the service stays stopped. A queued run of a distributed DAG is also dropped at the coordinator, so no worker starts it later
+Remove a queued DAG run, or the next run of the addressed namespace in a queue: `dagu dequeue <queue-name> [--dag-run/-d <dag:run-id>]`. The run leaves the queue and the run history; a dequeued retry leaves the run as its earlier attempt ended. A run that a service's restart policy queued stays visible as aborted, and the service stays stopped. A queued run of a distributed DAG is also dropped at the coordinator, so no worker starts it later
 
 ### dagu stop
 
@@ -537,7 +537,7 @@ dagu nodes export [--inventory <name|id>]
 
 While the server sets `experimental_connections: false`, every subcommand fails, saying the server does not serve connections.
 
-Add and manage connections: named OAuth sign-ins, such as a Google Workspace account, any OAuth 2.0 server, or any remote MCP server, that a namespace's DAGs name from `mcp.call`, and, for `mcp` connections only, from `mcp_servers` of AI steps (Spec 107), model connections, which hold a model provider's API key (Spec 093), and identity connections, which hold the settings of a target that trusts the server's workload identity and no secret (Spec 116). `connections` is an alias. Every subcommand calls the server's REST API: a remote context's server, or, with the local context, the server this host's configuration describes (`localhost` when it binds every address), which must be running; with builtin auth, the local context has no API key, so use a remote context, which acts in its server's default namespace; manage another namespace's connections in the Web UI or the REST API. No command prints a client secret, API key, refresh token, or access token.
+Add and manage connections: named OAuth sign-ins, such as a Google Workspace account, any OAuth 2.0 server, or any remote MCP server, that a namespace's DAGs name from `mcp.call`, and, for `mcp` connections only, from `mcp_servers` of AI steps (Spec 107), model connections, which hold a model provider's API key (Spec 093), and identity connections, which hold the settings of a target that trusts the server's workload identity and no secret (Spec 116). `connections` is an alias. Every subcommand calls the server's REST API: a remote context's server, or, with the local context, the server this host's configuration describes (`localhost` when it binds every address), which must be running; with builtin auth, the local context has no API key, so use a remote context, which acts in the namespace on its server that `--namespace` or `DAGU_NAMESPACE` names, else in `default`. No command prints a client secret, API key, refresh token, or access token.
 
 ```sh
 dagu connection providers
@@ -584,7 +584,7 @@ dagu connection apps remove <id|name>
 - `reconnect` — Signs the account in again; the previous tokens stay live until the confirm. It expects the account the connection holds, so the same account is confirmed without asking, and its services are then tested. A `client_credentials` connection fetches the client's token again instead. A model connection is refused, naming `rotate`
 - `test` — Probes each service with the live token; fails when any service fails
 - `remove` — Removes the connection with its tokens and revokes its refresh token, unless another connection on the server holds the same account and client. Connections on other servers that use the same client, for Google any client of the same Google Cloud project, may lose access. A model connection's key is deleted from the server and stays valid at the provider. Asks first; without a terminal it needs `--yes`
-- `--namespace` — The namespace that owns the connection, as for other commands; a remote context takes no `--namespace` and acts in its server's default namespace. A run uses only its namespace's connections, and a namespace never falls back to another's
+- `--namespace` — The namespace that owns the connection, as for other commands, also on the server of a remote context. A run uses only its namespace's connections, and a namespace never falls back to another's
 
 ### dagu identity
 
