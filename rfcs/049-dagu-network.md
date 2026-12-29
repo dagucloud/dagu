@@ -1,4 +1,4 @@
-# RFC 049: Mesh
+# RFC 049: Network
 
 - **Status:** Proposed
 - **Date:** 2026-12-28
@@ -11,18 +11,18 @@
   [RFC 046](046-run-control.md) (commands to a run's owner)
 - **Amends:** [RFC 002](002-dagu-cloud-connector.md) (goal 5) and
   [Spec 108](../specs/108-peer-transport.md) (a coordinator behind NAT)
-- **Affected areas:** a new `mesh` package (control plane, member list,
-  policy, call tokens), a new `mesh/transport`, `connection/identity`,
+- **Affected areas:** a new `network` package (control plane, member list,
+  policy, call tokens), a new `network/transport`, `connection/identity`,
   `cloudrelay`, `tunnel`, `runtime` (remote child runs),
   `runtime/builtin/dag`, `intake`, `auth`, `service/coordinator`,
-  `service/worker`, `service/frontend`, `service/mcp`, `cmd` (`dagu mesh`,
+  `service/worker`, `service/frontend`, `service/mcp`, `cmd` (`dagu network`,
   `dagu relay`), `proto`, `api/v1`, `ui`, `specs`, `conformance`, `docs`, and
   Dagu Cloud (control plane, relay routes, run tree index)
 
 ## Summary
 
-A mesh lets one Dagu run work on another, wherever the two machines are. A
-machine joins once. From then on, any member can start a run on any other
+A network lets one Dagu run work on another, wherever the two machines are.
+A machine joins once. From then on, any member can start a run on any other
 member it is allowed to, follow it, talk to it, and get its outputs. It works
 across NATs and firewalls, with no VPN and no open port.
 
@@ -53,7 +53,7 @@ Mac: agent and Dagu               win-build: Dagu, behind NAT
 ```
 
 The Mac's agent uses only the Mac's own Dagu MCP. The Windows machine ran one
-command: `dagu mesh join`.
+command: `dagu network join`.
 
 ## Problem
 
@@ -84,13 +84,13 @@ which agents, asked for what.
 5. **People stay in control.** Approvals reach the person a call acts for. A
    removal takes effect within seconds. Stopping a run stops its tree on
    every machine.
-6. **Local-first.** A mesh needs no Dagu Cloud, and no run needs the control
+6. **Local-first.** A network needs no Dagu Cloud, and no run needs the control
    plane.
-7. **Several meshes per machine,** kept apart.
+7. **Several networks per machine,** kept apart.
 
-**Non-goals:** a VPN (the mesh carries Dagu's traffic only), trust between
-whole meshes, moving a running run, hole punching in the first release, and
-replacing worker pools or A2A.
+**Non-goals:** a VPN (a network carries Dagu's traffic only), trust between
+whole networks, moving a running run, hole punching in the first release,
+and replacing worker pools or A2A.
 
 ## Design
 
@@ -107,23 +107,25 @@ replacing worker pools or A2A.
 
 | Term | Meaning |
 | --- | --- |
-| Member | One Dagu in a mesh: a server, a desktop, or a laptop |
-| Control plane | The Dagu Cloud workspace, or the one self-hosted Dagu, that holds the mesh's members, groups, and policy |
+| Network | The members that one control plane admits, under one policy |
+| Member | One Dagu in a network: a server, a desktop, or a laptop |
+| Control plane | The Dagu Cloud workspace, or the one self-hosted Dagu, that holds the network's members, groups, and policy |
+| Link | The connection between two members, over one path |
 | Call token | The 15-minute token a call carries: the calling member, the person, and the agents between them |
 | Remote run | A run on one member that a step or a caller on another member started |
 
-## Join a mesh
+## Join a network
 
 ```sh
 # On the server that becomes the control plane
-dagu mesh init --name acme
+dagu network init --name acme
 
 # Make an invite for one machine
-dagu mesh invite --labels site=osaka,role=build \
+dagu network invite --labels site=osaka,role=build \
   --uses 1 --expires 24h
 
 # On the new machine
-dagu mesh join dgm1_4Kq...
+dagu network join dgn1_4Kq...
 # Joined acme as win-build (site=osaka, role=build).
 ```
 
@@ -131,9 +133,9 @@ dagu mesh join dgm1_4Kq...
   or an image join many machines. Each machine registers its own key.
 - **Approval.** With `--approve`, a machine waits until an admin approves it on
   the control plane.
-- **Dagu Cloud.** `dagu mesh join --cloud` shows a code to confirm in Dagu
+- **Dagu Cloud.** `dagu network join --cloud` shows a code to confirm in Dagu
   Console.
-- **Leaving.** Run `dagu mesh leave`, or select **Remove** on the control
+- **Leaving.** Run `dagu network leave`, or select **Remove** on the control
   plane.
 
 The invite names the control plane by its key and paths, so a machine can
@@ -152,17 +154,17 @@ and moves when a better one appears.
 
 | Path | Used when |
 | --- | --- |
-| LAN | Both members are on one network |
+| LAN | The members share a subnet |
 | Direct | The target has a public address |
 | Tailnet | Both members run Dagu's Tailscale tunnel (`internal/tunnel`) on one tailnet |
 | Relay | Always available. TCP 443, so it works where UDP is blocked |
 
 A relay pairs two outbound connections by member ID and copies bytes. It
-serves the meshes registered with it and accepts only their members. Use the
-Dagu Cloud relay, which connected servers already reach for RFC 002, or run
-`dagu relay` on any host with a public address. Members speak mutual TLS 1.3
-inside the relayed stream, and each checks the other's key against the member
-list. Hole punching comes later, behind the same dial.
+serves the networks registered with it and accepts only their members. Use
+the Dagu Cloud relay, which connected servers already reach for RFC 002, or
+run `dagu relay` on any host with a public address. Members speak mutual TLS
+1.3 inside the relayed stream, and each checks the other's key against the
+member list. Hole punching comes later, behind the same dial.
 
 ## Ask a member for work
 
@@ -178,7 +180,7 @@ so that nobody gives it by accident.
 
 A member publishes a DAG or an agent with the publishing file of
 [RFC 023](023-a2a-agents.md). One file serves A2A clients and members alike.
-API keys admit A2A clients; the mesh policy admits members and people.
+API keys admit A2A clients; the network policy admits members and people.
 
 ### From a DAG
 
@@ -228,7 +230,7 @@ as RFC 046's `deliver`. A conversation can take any number of messages.
 ### On the wire
 
 Members speak the REST API of `api/v1` with its event streams, carried over
-the mesh stream, with the call token in a header. The mesh adds three
+the link, with the call token in a header. A network adds three
 operations: **submit** with an idempotency key and a parent link, **events**
 of a run from a cursor (the `version` of
 [Spec 113](../specs/113-mcp-watch-tool.md)), and **artifact** by content hash.
@@ -259,14 +261,14 @@ RFC 046: each goes to the run's owner and is applied there.
 | Child's step rerun on the target | The parent sees it while its step still waits, and not after |
 
 Any member that may read the runs can draw the tree across machines by
-following parent links; Dagu Cloud can index the links for a fleet view.
+following parent records; Dagu Cloud can index them for a fleet view.
 Artifacts stay on the member that made them. Outputs name them by content
 hash, and a member fetches one only when someone opens it or a step needs it.
 
 ## Decide who may do what
 
-A target admits a call when the mesh policy allows it for the person and for
-every member the call passed through.
+A target admits a call when the network policy allows it for the person and
+for every member the call passed through.
 
 ### Policy
 
@@ -301,7 +303,7 @@ rules:
 
 Whoever started a run may always message and stop it. Rules match the labels
 that admins set, never the facts a member reports about itself. A machine's
-own local policy can narrow the mesh policy on that machine.
+own local policy can narrow the network policy on that machine.
 
 ### Call token
 
@@ -313,7 +315,7 @@ minutes.
 | `sub` | The person |
 | `act` | The agents and members between the person and this call, as in OAuth token exchange ([RFC 8693](https://www.rfc-editor.org/rfc/rfc8693)) |
 | `scope` | What the call may do |
-| `aud`, `mesh` | The target member and its mesh |
+| `aud`, `network` | The target member and its network |
 
 A member that forwards a call signs a new token: the same person, one more
 actor, and a scope no wider than the one it received. With SSO through the
@@ -338,7 +340,7 @@ when the join command runs on it.
 
 ## Run the control plane
 
-For each mesh, the control plane holds:
+For each network, the control plane holds:
 
 - the members: key, ID, name, admin labels, and the person who added each;
 - what each member reports: facts, paths, and published DAGs and agents;
@@ -355,31 +357,33 @@ member. Each member keeps a copy of the member list and the policy, and
 watches the control plane over one long-lived request, as `dagu_watch` does.
 A change reaches every member within seconds.
 
-The control plane is the only writer of the mesh's state, so no consensus is
-needed. Back up its data directory like any Dagu server.
+The control plane is the only writer of the network's state, so no consensus
+is needed. Back up its data directory like any Dagu server.
 
-## Belong to several meshes
+## Belong to several networks
 
 ```sh
-dagu mesh join dgm1_4Kq... --namespace build
-dagu mesh join dgm1_9Xz... --namespace supplier-x
-dagu mesh list
-# MESH        NAME        NAMESPACES  CONTROL PLANE
+dagu network join dgn1_4Kq... --namespace build
+dagu network join dgn1_9Xz... --namespace supplier-x
+dagu network list
+# NETWORK     NAME        NAMESPACES  CONTROL PLANE
 # acme        win-build   build       acme-ctl
 # supplier-x  acme-osaka  supplier-x  Dagu Cloud
 ```
 
 - **Namespaces.** A membership reaches only the namespaces attached at join
-  ([Spec 102](../specs/102-namespaces.md)). In a personal mesh, attach every
-  namespace with `--namespace '*'`.
-- **Policy.** Each mesh's policy applies to calls through that mesh only.
-- **Isolation.** A member signs tokens for a mesh only for runs in that mesh's
-  namespaces. A run admitted through one mesh cannot call into another unless
-  an admin of the machine attached its namespace to both.
-- **Key.** One server key serves every mesh. Each control plane decides
+  ([Spec 102](../specs/102-namespaces.md)). In a personal network, attach
+  every namespace with `--namespace '*'`.
+- **Policy.** Each network's policy applies to calls through that network
+  only.
+- **Isolation.** A member signs tokens for a network only for runs in that
+  network's namespaces. A run admitted through one network cannot call into
+  another unless an admin of the machine attached its namespace to both.
+- **Key.** One server key serves every network. Each control plane decides
   membership on its own, so removal from one leaves the others alone.
-- **Choosing the mesh.** Write `node: {mesh: acme, labels: "os=windows"}`, or
-  set a default mesh in the config. MCP calls take `mesh` beside `node`.
+- **Choosing the network.** Write
+  `node: {network: acme, labels: "os=windows"}`, or set a default network in
+  the config. MCP calls take `network` beside `node`.
 
 ## When something fails
 
@@ -405,15 +409,15 @@ dagu mesh list
 
 ## Compatibility
 
-- A mesh is off until `dagu mesh init` or `dagu mesh join`. A server that
-  never joins behaves as today.
+- A network is off until `dagu network init` or `dagu network join`. A
+  server that never joins behaves as today.
 - **RFC 002, goal 5.** A call between members needs Dagu Cloud only when its
   path is the Dagu Cloud relay. With Dagu Cloud as the control plane, joins,
   removals, and policy changes need it, and runs do not.
 - **Spec 108.** A worker that is a member dials its coordinator by member ID,
   so the coordinator can be behind NAT. The coordinator accepts any member
   that the policy allows to `work`. RFC 029 invites keep working outside a
-  mesh.
+  network.
 - **Mixed versions.** Members state the operations they support. An older
   member refuses an unknown request with a clear error.
 
@@ -421,7 +425,7 @@ dagu mesh list
 
 | Question | Proposal | Reason |
 | --- | --- | --- |
-| **1.** Where is membership kept? | One control plane per mesh | Trust between pairs costs N² and makes removal touch every peer |
+| **1.** Where is membership kept? | One control plane per network | Trust between pairs costs N² and makes removal touch every peer |
 | **2.** Where does it run? | A Dagu Cloud workspace or one self-hosted Dagu | Local-first needs one without Dagu Cloud |
 | **3.** Consensus? | None. The control plane is the only writer | Membership changes are rare and off the run path |
 | **4.** Who keeps a remote run? | The target | One owner (RFC 046), and the target's people control their machine |
@@ -432,8 +436,8 @@ dagu mesh list
 | **9.** The caller's YAML on another member? | Only with `run_spec` | It is remote code execution |
 | **10.** What may policy match? | Admin labels only | Facts are a member's own claims |
 | **11.** YAML key for one member? | `node`, beside `nodes` | `nodes` runs on every match; `worker_selector` stays for worker pools |
-| **12.** One key for every mesh? | Yes | Each control plane decides membership on its own |
-| **13.** Crossing between meshes? | Only through a namespace attached to both | The machine's admin makes that choice |
+| **12.** One key for every network? | Yes | Each control plane decides membership on its own |
+| **13.** Crossing between networks? | Only through a namespace attached to both | The machine's admin makes that choice |
 
 ## Rollout
 
@@ -441,12 +445,12 @@ Each step ships for the CLI, REST, MCP, and the UI together.
 
 | Step | Ships |
 | --- | --- |
-| 1. Joining | `dagu mesh init`, `invite`, `join`, `leave`, `list`; member records; several meshes with namespaces; members on the **Nodes** page |
+| 1. Joining | `dagu network init`, `invite`, `join`, `leave`, `list`; member records; several networks with namespaces; members on the **Nodes** page |
 | 2. Transport | Dial by member ID over LAN, direct, tailnet, and relay; `dagu relay`; workers that reach a coordinator behind NAT |
 | 3. Remote runs | Published DAGs; `node` in YAML and MCP; call tokens and policy; the run tree |
 | 4. Control | Messages, approvals, stop, and retry across members |
 | 5. The caller's YAML | `run_spec` and `with.send` with sandboxes; artifacts by hash |
-| 6. Later | Hole punching, trust between meshes |
+| 6. Later | Hole punching, trust between networks |
 
 ## Performance
 
@@ -461,7 +465,7 @@ Each step ships for the CLI, REST, MCP, and the UI together.
   each member's copy, updated by changes only.
 - **Control plane.** 10,000 members hold 10,000 idle watches. A change is one
   write to each. No run passes through it.
-- **Several meshes.** Each mesh adds one relay connection and one watch.
+- **Several networks.** Each network adds one relay connection and one watch.
 - **Relay.** Carries traffic only between members with no better path.
   Artifacts move only when opened.
 
@@ -472,17 +476,17 @@ Each step ships for the CLI, REST, MCP, and the UI together.
 | One coordinator for everything | A single point of failure, the NAT problem of Spec 108, and laptops that sleep |
 | A VPN as the integration | Reachability only: no runs, delegation, or policy over actions. A tailnet stays one of the paths |
 | State spread over members (signed statements, or consensus among a few servers) | More parts than rare, off-path changes need |
-| Certificates from a mesh CA | Expiry, renewal, and revocation lists for what a list of keys gives |
-| Biscuit tokens | Offline narrowing a mesh does not need: the target checks every member in `act` |
+| Certificates from a network CA | Expiry, renewal, and revocation lists for what a list of keys gives |
+| Biscuit tokens | Offline narrowing a network does not need: the target checks every member in `act` |
 | Runs kept in Dagu Cloud | Breaks local-first |
 | A2A between members | One message per task, no commands, no logs |
 | libp2p | Large, with relays made for little data; identity, authority, and runs still have to be built |
 
 ## Open questions
 
-- Should `dagu mesh join` offer to publish an `assistant` agent? Proposal:
+- Should `dagu network join` offer to publish an `assistant` agent? Proposal:
   offered, off by default.
 - Should `worker_selector` also match members, so existing DAGs move to the
-  mesh unchanged?
-- How does one mesh trust a narrow set of another mesh's members, such as a
-  supplier's, without each machine joining both?
+  network unchanged?
+- How does one network trust a narrow set of another network's members, such
+  as a supplier's, without each machine joining both?
