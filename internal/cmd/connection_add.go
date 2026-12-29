@@ -391,6 +391,11 @@ func (c *connectionCLI) pickApp(ctx context.Context, req *googleAddRequest, apps
 // registerClientFile registers the client file as an app named after the
 // connection.
 func (c *connectionCLI) registerClientFile(ctx context.Context, req *googleAddRequest) (*api.OAuthApp, error) {
+	// The app belongs to the whole server, so its request names no
+	// namespace, and the connection's namespace is checked before it.
+	if err := c.client.checkNamespace(ctx); err != nil {
+		return nil, err
+	}
 	data, err := os.ReadFile(req.clientFile)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read the client file: %w", err)

@@ -368,6 +368,11 @@ func (c *connectionCLI) oauth2App(ctx context.Context, req *oauth2AddRequest) (*
 		}
 		return app, false, nil
 	}
+	// The app belongs to the whole server, so its request names no
+	// namespace, and the connection's namespace is checked before it.
+	if err := c.client.checkNamespace(ctx); err != nil {
+		return nil, false, err
+	}
 	secret, err := c.clientSecret(ctx, req)
 	if err != nil {
 		return nil, false, err

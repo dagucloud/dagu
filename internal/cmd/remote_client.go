@@ -385,7 +385,7 @@ func (c *remoteClient) doWithQueryValues(ctx context.Context, method, path strin
 // requestURL returns the URL of a request to path with query, which names
 // the client's namespace unless that is the default one.
 func (c *remoteClient) requestURL(ctx context.Context, path string, query url.Values) (string, error) {
-	if c.namespace != "" && !strings.EqualFold(c.namespace, namespace.DefaultName) {
+	if c.namesNamespace() {
 		if err := c.checkNamespace(ctx); err != nil {
 			return "", err
 		}
@@ -403,11 +403,21 @@ func (c *remoteClient) requestURL(ctx context.Context, path string, query url.Va
 	return fullURL, nil
 }
 
+// namesNamespace reports whether the client's requests name its namespace.
+// The default one goes unnamed, which a server without namespaces serves.
+func (c *remoteClient) namesNamespace() bool {
+	return c.namespace != "" && !strings.EqualFold(c.namespace, namespace.DefaultName)
+}
+
 // checkNamespace confirms once that the server lists the client's namespace
-// for the context's API key, before any request names it.
+// for the context's API key, and is nil for a namespace that requests do not
+// name. Every request that names the namespace runs it first. A command runs
+// it itself where that would come too late: before a change to the whole
+// server made for the namespace, or before a request whose error it does not
+// report.
 func (c *remoteClient) checkNamespace(ctx context.Context) error {
 	check := c.served
-	if check == nil {
+	if check == nil || !c.namesNamespace() {
 		return nil
 	}
 	check.once.Do(func() {

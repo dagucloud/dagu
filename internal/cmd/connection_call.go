@@ -110,6 +110,11 @@ func (c *connectionCLI) callTool(ctx context.Context, name, server, tool, rawArg
 	if err != nil {
 		return err
 	}
+	// readOnly hides why it cannot read the catalog, so a namespace that the
+	// server does not serve fails here.
+	if err := c.client.checkNamespace(ctx); err != nil {
+		return err
+	}
 	if !yes && !c.readOnly(ctx, name, server, tool) {
 		if !c.term.interactive {
 			return fmt.Errorf("tool %s is not marked read-only; pass --yes to call it without a terminal", tool)

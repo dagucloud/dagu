@@ -1516,3 +1516,49 @@ func TestRemoteNamespaceCommands(t *testing.T) {
 		})
 	}
 }
+
+// A connection command checks the namespace itself before it registers an
+// OAuth app, which belongs to the whole server, and before it decides from
+// the tool catalog, whose errors it does not report. A namespace that the
+// server does not list then changes nothing and fails as such.
+func TestConnectionNamespaceCheckedFirst(t *testing.T) {
+	clientFile := filepath.Join(t.TempDir(), "client.json")
+	require.NoError(t, os.WriteFile(clientFile, []byte(`{"installed":{"client_id":"dagu"}}`), 0o600))
+	for _, tc := range []struct {
+		name string
+		run  func(c *connectionCLI) error
+	}{
+		{name: "AddGoogle", run: func(c *connectionCLI) error {
+			return c.addGoogle(context.Background(), googleAddRequest{name: "work", services: testServices, clientFile: clientFile, noBrowser: true})
+		}},
+		{name: "AddOAuth2", run: func(c *connectionCLI) error {
+			return c.addOAuth2(context.Background(), oauth2AddRequest{
+				name: "reports", scopes: []string{"reports.read"}, boundHosts: []string{"reports.example.com"},
+				grant:     api.CreateConnectionRequestGrantClientCredentials,
+				endpoints: api.OAuthAppEndpoints{TokenUrl: new("https://auth.example.com/token")},
+				clientID:  "dagu", secretStdin: true,
+			})
+		}},
+		{name: "Call", run: func(c *connectionCLI) error {
+			return c.call(context.Background(), "work", "gmail", "send_message", "", false)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := newRemoteAPI(map[string]any{
+				"POST /oauth-apps":            testApp(api.OAuthClientTypeDesktop),
+				"GET /connections/work/tools": callToolsReply(false),
+			})
+			server := httptest.NewServer(namespacedServer(fake))
+			t.Cleanup(server.Close)
+			client := &remoteClient{
+				baseURL: server.URL, client: server.Client(),
+				served: &namespaceCheck{context: remoteContextName, source: "DAGU_NAMESPACE"},
+			}
+			// The CLI addresses the namespace ops, which the server lacks.
+			c, _ := testConnectionCLI(client, strings.NewReader(testClientSecret+"\n"), nil)
+			require.EqualError(t, tc.run(c), `namespace "ops" does not exist on context prod, or the context's API key cannot see it; DAGU_NAMESPACE names it`)
+			assert.Equal(t, []string{"GET /namespaces?"}, fake.sent())
+		})
+	}
+}
