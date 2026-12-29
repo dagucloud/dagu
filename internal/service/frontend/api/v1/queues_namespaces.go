@@ -53,11 +53,7 @@ func (a *API) sharedQueueView(ctx context.Context) (*sharedQueueView, error) {
 	if !a.sharesQueues() {
 		return nil, nil
 	}
-	user, err := a.namespaceCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-	visible, err := a.namespaceRequests.List(ctx, user)
+	visible, err := a.callerNamespaces(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -66,11 +66,7 @@ func (a *API) GetDAGRunNoticesData(ctx context.Context, identifier string) (any,
 // namespace the caller can see, the newest first. A namespace whose stores are
 // not open yet tells of no run until they are.
 func (a *API) everyNamespaceRunNotices(ctx context.Context) (api.DAGRunNotices, error) {
-	user, err := a.namespaceCaller(ctx)
-	if err != nil {
-		return api.DAGRunNotices{}, err
-	}
-	visible, err := a.namespaceRequests.List(ctx, user)
+	visible, err := a.callerNamespaces(asEveryNamespaceNotices(ctx))
 	if err != nil {
 		return api.DAGRunNotices{}, err
 	}
