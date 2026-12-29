@@ -110,7 +110,7 @@ A client_credentials connection fetches the client's token again instead.`,
 // the account it holds, so that the same account is confirmed without
 // asking.
 func (c *connectionCLI) reconnect(ctx context.Context, name string, noBrowser bool) error {
-	conn, err := c.client.connection(ctx, c.owner, name)
+	conn, err := c.client.connection(ctx, name)
 	if err != nil {
 		return err
 	}
@@ -122,7 +122,7 @@ func (c *connectionCLI) reconnect(ctx context.Context, name string, noBrowser bo
 		return c.identityHasNoAccount(conn)
 	}
 	if conn.Grant == api.ConnectionGrantClientCredentials {
-		fetched, err := c.client.fetchConnectionToken(ctx, c.owner, name)
+		fetched, err := c.client.fetchConnectionToken(ctx, name)
 		if isRemoteStatus(err, http.StatusBadGateway) {
 			// The message holds the token endpoint's text.
 			return errors.New(printable(err.Error()))
@@ -228,7 +228,7 @@ func (c *connectionCLI) addGoogle(ctx context.Context, req googleAddRequest) err
 	if err != nil {
 		return err
 	}
-	conn, err := c.client.createConnection(ctx, c.owner, api.CreateConnectionRequest{
+	conn, err := c.client.createConnection(ctx, api.CreateConnectionRequest{
 		Name:     req.name,
 		App:      &app.Id,
 		Services: req.services,

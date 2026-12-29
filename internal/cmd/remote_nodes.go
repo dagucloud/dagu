@@ -256,7 +256,7 @@ func (c *remoteClient) stream(ctx context.Context, path string, body any, handle
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.requestURL(path, nil), bytes.NewReader(data))
 	if err != nil {
 		return err
 	}

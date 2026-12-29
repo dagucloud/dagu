@@ -264,7 +264,7 @@ func (c *connectionCLI) addOAuth2(ctx context.Context, req oauth2AddRequest) err
 	if prompts != nil {
 		c.term = prompts
 	}
-	conn, err := c.client.createConnection(ctx, c.owner, api.CreateConnectionRequest{
+	conn, err := c.client.createConnection(ctx, api.CreateConnectionRequest{
 		Name:       req.name,
 		App:        &app.Id,
 		Grant:      &req.grant,

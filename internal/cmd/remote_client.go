@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/cmn/config"
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v3/internal/namespace"
 )
 
 const defaultRemoteTimeout = 30 * time.Second
@@ -33,12 +35,20 @@ const maxRemoteErrorReadBytes = 16 << 20
 // is not a JSON error.
 const maxRemoteErrorBodyBytes = 64 * 1024
 
+// namespaceQueryParam is the query parameter that names the namespace of a
+// request.
+const namespaceQueryParam = "namespace"
+
 type remoteClient struct {
 	baseURL string
 	apiKey  string
 	// basicAuth, when set, authenticates in place of the API key.
 	basicAuth *config.AuthBasic
 	client    *http.Client
+	// namespace is the namespace whose DAGs, runs, connections, and nodes the
+	// requests address. A request names it unless it is the default
+	// namespace, which a server without namespaces serves alone.
+	namespace string
 }
 
 type remoteError struct {
@@ -99,7 +109,7 @@ func (c *remoteClient) Test(ctx context.Context) error {
 
 func (c *remoteClient) getCurrentUser(ctx context.Context) (*api.UserResponse, error) {
 	var out api.UserResponse
-	if err := c.do(ctx, http.MethodGet, "/auth/me", nil, &out, nil); err != nil {
+	if err := c.serverWide().do(ctx, http.MethodGet, "/auth/me", nil, &out, nil); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -304,12 +314,7 @@ func (c *remoteClient) do(ctx context.Context, method, path string, body any, ou
 }
 
 func (c *remoteClient) doWithQueryValues(ctx context.Context, method, path string, body any, out any, query url.Values) error {
-	fullURL := c.baseURL + path
-	if len(query) > 0 {
-		if encoded := query.Encode(); encoded != "" {
-			fullURL += "?" + encoded
-		}
-	}
+	fullURL := c.requestURL(path, query)
 
 	var reader io.Reader
 	if body != nil {
@@ -351,6 +356,32 @@ func (c *remoteClient) doWithQueryValues(ctx context.Context, method, path strin
 		return nil
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// requestURL returns the URL of a request to path with query, which names
+// the client's namespace unless that is the default one.
+func (c *remoteClient) requestURL(path string, query url.Values) string {
+	if c.namespace != "" && !strings.EqualFold(c.namespace, namespace.DefaultName) {
+		query = maps.Clone(query)
+		if query == nil {
+			query = url.Values{}
+		}
+		query.Set(namespaceQueryParam, c.namespace)
+	}
+	fullURL := c.baseURL + path
+	if encoded := query.Encode(); encoded != "" {
+		fullURL += "?" + encoded
+	}
+	return fullURL
+}
+
+// serverWide returns c without its namespace, for a request to a path that
+// belongs to the whole server, on which a server refuses the namespace
+// parameter.
+func (c *remoteClient) serverWide() *remoteClient {
+	whole := *c
+	whole.namespace = ""
+	return &whole
 }
 
 func decodeRemoteError(resp *http.Response) error {

@@ -159,12 +159,12 @@ func connectionListCommand() *cobra.Command {
 
 // list prints the connections of this CLI's owner.
 func (c *connectionCLI) list(ctx context.Context) error {
-	conns, err := c.client.connections(ctx, c.owner)
+	conns, err := c.client.connections(ctx)
 	if err != nil {
 		return err
 	}
 	if len(conns) == 0 {
-		c.term.printf("No connections in %s. Add one with '%s'.\n", c.owner.label(), c.command("add", "google"))
+		c.term.printf("No connections in %s. Add one with '%s'.\n", c.ownerLabel(), c.command("add", "google"))
 		return nil
 	}
 	// Model and identity connections have no account or services, so each
@@ -265,7 +265,7 @@ func connectionShowCommand() *cobra.Command {
 // show prints one connection, and how to grant the scopes its services
 // lack.
 func (c *connectionCLI) show(ctx context.Context, name string) error {
-	conn, err := c.client.connection(ctx, c.owner, name)
+	conn, err := c.client.connection(ctx, name)
 	if err != nil {
 		return err
 	}
@@ -359,7 +359,7 @@ again. Fails when a service's tools could not be listed.`,
 // tools prints the MCP tools of the connection's services, or of server
 // alone when it is set, as a table or as JSON.
 func (c *connectionCLI) tools(ctx context.Context, name, server string, asJSON bool) error {
-	resp, raw, err := c.client.connectionTools(ctx, c.owner, name, server)
+	resp, raw, err := c.client.connectionTools(ctx, name, server)
 	if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
 		// The server goes on listing a stale catalog after the request
 		// ends, so a later request reads the new listing.
@@ -502,12 +502,12 @@ func printable(s string) string {
 	}, s)
 }
 
-// label names o in a message.
-func (o connectionOwner) label() string {
-	if o.namespace == "" {
+// ownerLabel names this CLI's owner in a message.
+func (c *connectionCLI) ownerLabel() string {
+	if c.client.namespace == "" {
 		return "the default namespace"
 	}
-	return "namespace " + o.namespace
+	return "namespace " + c.client.namespace
 }
 
 // serviceList prints services as --services takes them.

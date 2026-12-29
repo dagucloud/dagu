@@ -149,7 +149,7 @@ Role ARN:   arn:aws:iam::111122223333:role/dagu-backup
 Region:     us-east-1
 Scope:      namespace
 `, out.String())
-	assert.Equal(t, []string{"GET /connections/aws-prod?namespace=ops&project=ops"}, fake.sent())
+	assert.Equal(t, []string{"GET /connections/aws-prod?namespace=ops"}, fake.sent())
 
 	c, out = testConnectionCLI(client, strings.NewReader(""), nil)
 	require.NoError(t, c.list(t.Context()))

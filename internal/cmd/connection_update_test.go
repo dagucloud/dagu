@@ -161,7 +161,7 @@ func TestConnectionUpdateRefusals(t *testing.T) {
 			fake, client := newFakeConnectionAPI(t, map[string]any{"GET /connections/" + tt.conn.Name: tt.conn})
 			c, _ := testConnectionCLI(client, strings.NewReader(""), nil)
 			require.ErrorContains(t, updateIdentityWith(t, c, tt.conn.Name, tt.args...), tt.wantErr)
-			assert.Equal(t, []string{"GET /connections/" + tt.conn.Name + "?namespace=ops&project=ops"}, fake.sent())
+			assert.Equal(t, []string{"GET /connections/" + tt.conn.Name + "?namespace=ops"}, fake.sent())
 		})
 	}
 }
