@@ -2177,12 +2177,19 @@ func confirmLaunched(ctx context.Context, browser interface{ Close(context.Conte
 	if err == nil {
 		err = errPortTaken
 	} else {
-		err = fmt.Errorf("identify the launched browser: %w", err)
-		if errors.Is(err, browserhost.ErrUnreachable) && ctx.Err() == nil {
-			err = errors.Join(errPortTaken, err)
-		}
+		err = markPortVacated(ctx, fmt.Errorf("identify the launched browser: %w", err))
 	}
 	return errors.Join(err, browser.Close(context.WithoutCancel(ctx)))
+}
+
+// markPortVacated marks err with errPortTaken when nothing answers at the
+// launch's port anymore. A dial that ctx ended reads as unreachable too, so
+// err is left unmarked once ctx has ended.
+func markPortVacated(ctx context.Context, err error) error {
+	if errors.Is(err, browserhost.ErrUnreachable) && ctx.Err() == nil {
+		return errors.Join(errPortTaken, err)
+	}
+	return err
 }
 
 func freeLoopbackPort() (int, error) {

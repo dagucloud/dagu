@@ -34,6 +34,7 @@ import (
 	"github.com/dagucloud/dagu/v3/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/procutil"
 	"github.com/dagucloud/dagu/v3/internal/test/chrometest"
+	"github.com/dagucloud/dagu/v3/internal/test/nettest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -3256,12 +3257,11 @@ func TestWatchFallbackPortSeesTakerExit(t *testing.T) {
 
 type fakeBrowserCloser struct {
 	closed int
-	err    error
 }
 
 func (f *fakeBrowserCloser) Close(context.Context) error {
 	f.closed++
-	return f.err
+	return nil
 }
 
 // When nothing answers at cdpURL anymore (e.g., the browser that took the
@@ -3273,11 +3273,7 @@ func TestConfirmLaunchedRetriesWhenBrowserExited(t *testing.T) {
 
 	profile := t.TempDir()
 
-	// Closed port: dial fails with connection refused (browserhost.ErrUnreachable).
-	closedListener, err := net.Listen("tcp4", "127.0.0.1:0")
-	require.NoError(t, err)
-	closedURL := "http://" + closedListener.Addr().String()
-	require.NoError(t, closedListener.Close())
+	closedURL := "http://" + nettest.RefusedAddr
 
 	t.Run("unreachable browser marks errPortTaken and retries via onFreePort", func(t *testing.T) {
 		t.Parallel()
@@ -3326,14 +3322,15 @@ func TestConfirmLaunchedRetriesWhenBrowserExited(t *testing.T) {
 	t.Run("cancelled context does not mark errPortTaken", func(t *testing.T) {
 		t.Parallel()
 
+		// A dial that the context ends reads as unreachable too. That race
+		// cannot be staged through confirmLaunched, which checks the context
+		// before it dials, so its marking is checked directly.
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
-		var closer fakeBrowserCloser
-		err := confirmLaunched(ctx, &closer, closedURL, profile)
-		require.Error(t, err)
+		err := markPortVacated(ctx, fmt.Errorf("identify the launched browser: %w", browserhost.ErrUnreachable))
+		require.ErrorIs(t, err, browserhost.ErrUnreachable)
 		assert.NotErrorIs(t, err, errPortTaken)
-		assert.Equal(t, 1, closer.closed)
 	})
 }
 
