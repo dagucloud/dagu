@@ -294,8 +294,13 @@ func (a *API) PreviewCalendar(_ context.Context, request api.PreviewCalendarRequ
 // parsed calendars for every request, or a source for the configured
 // directory when the repository has none.
 func (a *API) calendarSource() *spec.CalendarSource {
-	if source := a.dagRepository.Calendars(); source != nil {
-		return source
+	if a.dagRepository != nil {
+		if source := a.dagRepository.Calendars(); source != nil {
+			return source
+		}
+	}
+	if a.config == nil {
+		return nil
 	}
 	return spec.NewCalendarSource(a.config.Paths.CalendarsDir)
 }
