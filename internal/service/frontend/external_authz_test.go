@@ -449,26 +449,37 @@ func TestServerExternalAuthzSharedQueue(t *testing.T) {
 }
 
 // With external authorization, a request for a DAG that its namespace lacks
-// answers 404 without naming the namespaces that have one: the policy was
-// asked about the addressed namespace alone. MCP, whose mcp.use the policy
-// allows on the server, still names them.
+// answers 404 without naming the namespaces that have one, whether it
+// addresses the default namespace or another: the policy was asked about the
+// addressed namespace alone. MCP, whose mcp.use the policy allows on the
+// server, still names them.
 func TestServerExternalAuthzMissingDAG(t *testing.T) {
 	t.Parallel()
 	var billing namespace.Namespace
 	s := startExternalAuthzServer(t, withBilling(t, &billing, func(setup *ServerConfig, stores *persisfile.NamespaceStores) {
-		setup.DAGRepository = setup.NamespaceStores.Default().DAGRepository
+		defaults := setup.NamespaceStores.Default()
+		setup.DAGRepository = defaults.DAGRepository
 		addDAG(t, stores, "etl")
-	}), "carol workflows.read workflow:default/etl", "carol mcp.use server:dagu")
+		addDAG(t, defaults, "cleanup")
+	}), "carol workflows.read workflow:default/etl", "carol workflows.read workflow:billing/cleanup", "carol mcp.use server:dagu")
 	tok := s.token(t, "carol")
+	// assertMissing checks that carol's read of path answers 404 with message
+	// and no details.
+	assertMissing := func(path, message string) {
+		t.Helper()
+		resp := s.send(t, http.MethodGet, path, tok, nil)
+		defer func() { _ = resp.Body.Close() }()
+		require.Equal(t, http.StatusNotFound, resp.StatusCode, path)
+		var notFound openapiv1.Error
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&notFound))
+		assert.Equal(t, message, notFound.Message, path)
+		assert.Nil(t, notFound.Details, path)
+	}
 
-	resp := s.send(t, http.MethodGet, "/api/v1/dags/etl?namespace=default", tok, nil)
-	defer func() { _ = resp.Body.Close() }()
-	require.Equal(t, http.StatusNotFound, resp.StatusCode)
-	var notFound openapiv1.Error
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&notFound))
-	assert.Equal(t, "DAG etl not found in namespace default", notFound.Message)
-	assert.Nil(t, notFound.Details)
-	assert.Equal(t, []string{"carol workflows.read workflow:default/etl"}, s.questions())
+	assertMissing("/api/v1/dags/etl?namespace=default", "DAG etl not found in namespace default")
+	assertMissing("/api/v1/dags/cleanup?namespace=billing", "DAG cleanup not found in namespace billing")
+	restQuestions := []string{"carol workflows.read workflow:default/etl", "carol workflows.read workflow:billing/cleanup"}
+	assert.Equal(t, restQuestions, s.questions())
 
 	session, err := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "test", Version: "v0.0.0"}, nil).Connect(t.Context(),
 		&mcpsdk.StreamableClientTransport{
@@ -484,7 +495,7 @@ func TestServerExternalAuthzMissingDAG(t *testing.T) {
 	output, _ := result.StructuredContent.(map[string]any)
 	assert.Equal(t, "DAG etl not found in namespace default; namespaces with a DAG of that name: billing", output["message"])
 	// Each MCP request asks mcp.use, and nothing else.
-	for _, question := range s.questions()[1:] {
+	for _, question := range s.questions()[len(restQuestions):] {
 		assert.Equal(t, "carol mcp.use server:dagu", question)
 	}
 }
