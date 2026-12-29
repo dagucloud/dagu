@@ -343,7 +343,7 @@ func (s *serviceImpl) readLocalItem(state *State, id string, read itemRead) (*lo
 			item.hash = ComputeContentHash(item.content)
 		}
 	}
-	if errors.Is(err, fs.ErrNotExist) {
+	if isGone(err) {
 		if item.recorded == nil || item.recorded.Status == StatusUntracked {
 			return nil, nil
 		}

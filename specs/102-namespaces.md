@@ -713,8 +713,9 @@ the pull is already running, they wait for it.
 
 #### Deleted files
 
-A synced file is `missing` when its folder can be read and does not hold it. A file that Dagu cannot read, such
-as one in a folder without permission, keeps the status it had, and the sync status names it.
+A synced file is `missing` when it does not exist, also when a file has taken the place of its folder. A file
+that Dagu cannot read, such as one in a folder without permission, keeps the status it had, and the sync status
+names it.
 
 **Delete all missing** (`dagu sync delete --all-missing`) deletes from the branch only the files that are still
 gone when it runs. When a directory holds none of its synced files, its disk may not be mounted, so the deletion

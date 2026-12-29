@@ -572,6 +572,38 @@ func TestPublishChangesRefusesUnreadableFile(t *testing.T) {
 	assert.Equal(t, env.baseHead, env.remoteHead(t).Hash)
 }
 
+// A file whose folder was replaced by a file does not exist: its item is
+// missing, a read of it gives the revision deleted, and a delete removes it
+// from the branch.
+func TestFileUnderReplacedFolderIsGone(t *testing.T) {
+	t.Parallel()
+
+	for name, deleteScript := range map[string]func(env changeSetTest) error{
+		"Delete": func(env changeSetTest) error {
+			return env.svc.Delete(env.ctx, "scripts/run.sh", "", false)
+		},
+		"DeleteAllMissing": func(env changeSetTest) error {
+			_, err := env.svc.DeleteAllMissing(env.ctx, "")
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newChangeSetTest(t, pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"})
+			scripts := filepath.Join(env.dagsDir, "scripts")
+			require.NoError(t, os.RemoveAll(scripts))
+			require.NoError(t, os.WriteFile(scripts, []byte("not a folder\n"), 0o600))
+
+			assert.Equal(t, gitsync.StatusMissing, env.statuses(t, "scripts/run.sh")["scripts/run.sh"])
+			assert.Equal(t, gitsync.RevisionDeleted, env.revisions(t, "scripts/run.sh")[0].Revision)
+			require.NoError(t, deleteScript(env))
+			assertPullExternalHeadFileMissing(t, env.remoteRepo, "scripts/run.sh")
+			assert.FileExists(t, scripts)
+		})
+	}
+}
+
 // makeUnreadable takes all permissions from dir until the test ends. It
 // skips the test on Windows and as root, which reads any directory.
 func makeUnreadable(t *testing.T, dir string) {

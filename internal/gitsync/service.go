@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -1692,7 +1693,7 @@ func (s *serviceImpl) localItemMatchesBase(itemID string, itemState *SyncItemSta
 
 	checkedAt := time.Now()
 	localHash, info, err := s.hashItemFileInfo(itemID, itemState.Kind, filePath)
-	if os.IsNotExist(err) {
+	if isGone(err) {
 		return true, nil
 	}
 	if err != nil {
@@ -2151,7 +2152,7 @@ func (s *serviceImpl) reconcile(ctx context.Context, state *State) (changed bool
 		}
 
 		info, statErr := os.Stat(filePath)
-		if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
+		if statErr != nil && !isGone(statErr) {
 			unreadable = append(unreadable, dagID+fileExtension)
 			if dagState.Status == StatusMissing {
 				// An earlier status took the file for deleted. It returns
@@ -2727,7 +2728,7 @@ func (s *serviceImpl) Delete(ctx context.Context, itemID, message string, force 
 		}
 		replacementPaths = trackedPaths[itemID]
 		if len(replacementPaths) == 0 {
-			if err := s.removeDeletedItemFile(ctx, itemID, dagState, force); err != nil && !os.IsNotExist(err) {
+			if err := s.removeDeletedItemFile(ctx, itemID, dagState, force); err != nil && !isGone(err) {
 				return fmt.Errorf("failed to remove local file %q: %w", itemID, err)
 			}
 			delete(state.Items, itemID)
@@ -2753,7 +2754,7 @@ func (s *serviceImpl) Delete(ctx context.Context, itemID, message string, force 
 	if err != nil {
 		return err
 	}
-	if err := s.removeDeletedItemFile(ctx, itemID, dagState, force); err != nil && !os.IsNotExist(err) {
+	if err := s.removeDeletedItemFile(ctx, itemID, dagState, force); err != nil && !isGone(err) {
 		s.markRemoteDeleteConflict(dagState, commitHash)
 		s.updateSuccessStateWithCommit(state, commitHash)
 		return fmt.Errorf("remote deletion committed but local file %q could not be removed: %w", itemID, err)
@@ -2930,7 +2931,7 @@ func (s *serviceImpl) DeleteBatch(ctx context.Context, itemIDs []string, message
 	var removeErr error
 	for _, t := range targets {
 		itemState := state.Items[t.itemID]
-		if err := s.removeDeletedItemFile(ctx, t.itemID, itemState, force); err != nil && !os.IsNotExist(err) {
+		if err := s.removeDeletedItemFile(ctx, t.itemID, itemState, force); err != nil && !isGone(err) {
 			if !t.remoteDeleted || len(t.replacementPaths) > 0 {
 				s.markRemoteDeleteConflict(itemState, commitHash)
 			}
@@ -4696,7 +4697,7 @@ func ensureSafeRootDirPath(root *os.Root, relDir, targetPath, operation string, 
 			return fmt.Errorf("refusing to %s through symlink: %s", operation, targetPath)
 		}
 		if !info.IsDir() {
-			return fmt.Errorf("refusing to %s through non-directory path segment: %s", operation, targetPath)
+			return fmt.Errorf("refusing to %s through non-directory path segment: %s: %w", operation, targetPath, syscall.ENOTDIR)
 		}
 	}
 	return nil
@@ -5314,11 +5315,18 @@ func pathExists(filePath string) bool {
 	return err == nil
 }
 
-// fileGone reports whether the file at filePath does not exist. A file that
-// cannot be read, as in a folder without permission, may still be there.
+// fileGone reports whether the file at filePath does not exist.
 func fileGone(filePath string) bool {
 	_, err := os.Stat(filePath)
-	return errors.Is(err, fs.ErrNotExist)
+	return isGone(err)
+}
+
+// isGone reports whether err, from looking up or reading a file, says that
+// the file does not exist: nothing has its name, or a folder on its path is
+// a file. After any other error, as in a folder without permission, the
+// file may still be there.
+func isGone(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // newSyncedItemState creates a new SyncItemState in synced status.
