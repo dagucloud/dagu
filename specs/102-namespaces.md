@@ -445,8 +445,14 @@ namespace "nowhere" does not exist on context prod, or the context's API key can
 ```
 
 A server without namespaces ignores the namespace of a request and would act on its default namespace. The
-command fails there too, unless the namespace is `default`. A command of the whole server, such as
-`dagu connection providers` or `dagu identity show`, names no namespace.
+command fails there too, unless the namespace is `default`:
+
+```text
+the server of context prod has no namespaces, and DAGU_NAMESPACE names "intraday"; pass --namespace default only if you mean the DAGs of that server
+```
+
+A command of the whole server, such as `dagu connection providers` or `dagu identity show`, names no
+namespace.
 
 ## For admins
 

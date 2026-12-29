@@ -15,7 +15,7 @@ A command addresses the namespace named by `--namespace`, else by `DAGU_NAMESPAC
 - `dag.run` resolves its target in the caller's file and namespace, then the library; a target in another namespace fails the step. A path to another namespace's DAG file gets a load error that names both namespaces; a name that only another namespace has fails as missing from the caller's namespace and the library.
 - Every step that runs on the server gets `DAGU_NAMESPACE` set to its run's namespace, so a `dagu` command in a step addresses that namespace from any directory. A step on a worker does not.
 - `dagu server`, `scheduler`, `coordinator`, `start-all`, and `worker` serve every namespace and refuse `--namespace`.
-- With a remote context, `--namespace`, else `DAGU_NAMESPACE`, names the namespace on the server, else `default`; the current directory does not choose. Before it sends any request in a namespace other than `default`, the command checks that the server lists it for the context's API key, and fails otherwise, also against a server without namespaces, which would act on its default namespace.
+- With a remote context, `--namespace`, else `DAGU_NAMESPACE`, names the namespace on the server, else `default`; the current directory does not choose. Before it sends any request in a namespace other than `default`, the command checks that the server lists it for the context's API key, and fails otherwise, also against a server without namespaces, which would act on its default namespace; pass `--namespace default` there only when the command means that server's DAGs.
 - `dagu sync` works on `git_sync` in `config.yaml`, which syncs the default namespace's DAG directory. An admin gives another namespace a git sync of its own in the UI or API.
 
 ```sh

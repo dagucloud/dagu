@@ -414,8 +414,8 @@ func (c *remoteClient) checkNamespace(ctx context.Context) error {
 		var out api.NamespaceListResponse
 		err := c.serverWide().do(ctx, http.MethodGet, "/namespaces", nil, &out, nil)
 		if rerr, ok := errors.AsType[*remoteError](err); ok && rerr.NotFound() {
-			check.err = fmt.Errorf("the server of context %s serves no namespaces, so it cannot act in namespace %q, which %s names; run the command with --%s %s to act on the server's DAGs",
-				check.context, c.namespace, check.source, namespaceFlag.name, namespace.DefaultName)
+			check.err = fmt.Errorf("the server of context %s has no namespaces, and %s names %q; pass --%s %s only if you mean the DAGs of that server",
+				check.context, check.source, c.namespace, namespaceFlag.name, namespace.DefaultName)
 			return
 		}
 		if err != nil {

@@ -1354,7 +1354,7 @@ func TestRemoteNamespaceRefused(t *testing.T) {
 		},
 		{
 			name: "ServerWithoutNamespaces", env: "intraday",
-			wantErr: `the server of context prod serves no namespaces, so it cannot act in namespace "intraday", which DAGU_NAMESPACE names; run the command with --namespace default to act on the server's DAGs`,
+			wantErr: `the server of context prod has no namespaces, and DAGU_NAMESPACE names "intraday"; pass --namespace default only if you mean the DAGs of that server`,
 			want:    []string{"GET /namespaces?"},
 		},
 		{name: "ServerWithoutNamespacesDefault", env: "default", want: unnamed},
