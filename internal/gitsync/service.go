@@ -65,10 +65,12 @@ type Service interface {
 	// conflict, which wait for a decision.
 	Cleanup(ctx context.Context) ([]string, error)
 
-	// Delete removes an item from remote, local disk, and state.
+	// Delete removes an item from remote, local disk, and state. It fails
+	// with a ValidationError when the item's file cannot be looked up.
 	Delete(ctx context.Context, itemID, message string, force bool) error
 
 	// DeleteBatch removes multiple items from remote, local disk, and state in a single commit.
+	// It fails with a ValidationError when the file of an item cannot be looked up.
 	DeleteBatch(ctx context.Context, itemIDs []string, message string, force bool) ([]string, error)
 
 	// DeleteAllMissing removes all missing items from remote, local, and state.
@@ -2687,6 +2689,9 @@ func (s *serviceImpl) Delete(ctx context.Context, itemID, message string, force 
 	if dagState.Status == StatusUntracked {
 		return ErrCannotDeleteUntracked
 	}
+	if err := s.requireFileLookup(itemID, dagState); err != nil {
+		return err
+	}
 	if dagState.Status == StatusSynced || dagState.Status == StatusMissing {
 		matchesBase, err := s.localItemMatchesBase(itemID, dagState)
 		if err != nil {
@@ -2766,6 +2771,21 @@ func (s *serviceImpl) Delete(ctx context.Context, itemID, message string, force 
 	return nil
 }
 
+// requireFileLookup refuses the deletion of an item whose file can neither
+// be found nor be known to be gone, such as one in a folder without
+// permission: the deletion would reach the branch before the removal of the
+// file failed.
+func (s *serviceImpl) requireFileLookup(itemID string, itemState *SyncItemState) error {
+	filePath, err := s.safeItemFilePath(itemID, itemState.Kind, s.syncItemFileExtension(itemID, itemState))
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(filePath); err != nil && !isGone(err) {
+		return &ValidationError{Field: itemID, Message: "its file cannot be looked up: " + err.Error()}
+	}
+	return nil
+}
+
 // errEditedBeforeRemoval reports a local file that a deletion keeps because
 // its content changed after the deletion was checked.
 var errEditedBeforeRemoval = errors.New("the local file was edited while the deletion was in progress")
@@ -2833,6 +2853,9 @@ func (s *serviceImpl) DeleteBatch(ctx context.Context, itemIDs []string, message
 
 		if dagState.Status == StatusUntracked {
 			return nil, ErrCannotDeleteUntracked
+		}
+		if err := s.requireFileLookup(itemID, dagState); err != nil {
+			return nil, err
 		}
 		if dagState.Status == StatusSynced || dagState.Status == StatusMissing {
 			matchesBase, err := s.localItemMatchesBase(itemID, dagState)

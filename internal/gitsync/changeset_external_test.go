@@ -572,6 +572,43 @@ func TestPublishChangesRefusesUnreadableFile(t *testing.T) {
 	assert.Equal(t, env.baseHead, env.remoteHead(t).Hash)
 }
 
+// A forced delete looks up the file first: one in a folder that cannot be
+// read is refused before anything is pushed, while one that can be found
+// but not opened is still deleted.
+func TestForcedDeleteLooksUpFile(t *testing.T) {
+	t.Parallel()
+
+	for name, deleteScript := range map[string]func(env changeSetTest) error{
+		"Delete": func(env changeSetTest) error {
+			return env.svc.Delete(env.ctx, "scripts/run.sh", "", true)
+		},
+		"DeleteBatch": func(env changeSetTest) error {
+			_, err := env.svc.DeleteBatch(env.ctx, []string{"scripts/run.sh"}, "", true)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newChangeSetTest(t, pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"})
+			script := filepath.Join(env.dagsDir, "scripts", "run.sh")
+			require.NoError(t, os.WriteFile(script, []byte("echo edited\n"), 0o600))
+			require.Equal(t, gitsync.StatusModified, env.statuses(t, "scripts/run.sh")["scripts/run.sh"])
+			makeUnreadable(t, filepath.Dir(script))
+
+			_, ok := errors.AsType[*gitsync.ValidationError](deleteScript(env))
+			require.True(t, ok)
+			assert.Equal(t, env.baseHead, env.remoteHead(t).Hash)
+
+			require.NoError(t, os.Chmod(filepath.Dir(script), 0o750))
+			makeUnreadable(t, script)
+			require.NoError(t, deleteScript(env))
+			assertPullExternalHeadFileMissing(t, env.remoteRepo, "scripts/run.sh")
+			assert.NoFileExists(t, script)
+		})
+	}
+}
+
 // A file whose folder was replaced by a file does not exist: its item is
 // missing, a read of it gives the revision deleted, and a delete removes it
 // from the branch.
@@ -604,15 +641,15 @@ func TestFileUnderReplacedFolderIsGone(t *testing.T) {
 	}
 }
 
-// makeUnreadable takes all permissions from dir until the test ends. It
-// skips the test on Windows and as root, which reads any directory.
-func makeUnreadable(t *testing.T, dir string) {
+// makeUnreadable takes all permissions from path until the test ends. It
+// skips the test on Windows and as root, which reads any file.
+func makeUnreadable(t *testing.T, path string) {
 	t.Helper()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("needs a directory that the process cannot read")
+		t.Skip("needs a file that the process cannot read")
 	}
-	require.NoError(t, os.Chmod(dir, 0))
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o750) })
+	require.NoError(t, os.Chmod(path, 0))
+	t.Cleanup(func() { _ = os.Chmod(path, 0o750) })
 }
 
 // A conflict publishes only with resolves set to its remote commit.

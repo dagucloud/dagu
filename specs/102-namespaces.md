@@ -720,7 +720,8 @@ names it.
 **Delete all missing** (`dagu sync delete --all-missing`) deletes from the branch only the files that are still
 gone when it runs. When a directory holds none of its synced files, its disk may not be mounted, so the deletion
 is refused with an error that names the directory. A pull then [restores the
-files](115-mcp-sync-tool.md#files-deleted-in-dagu). Deleting files by name still works.
+files](115-mcp-sync-tool.md#files-deleted-in-dagu). Deleting files by name still works, but not for a file that
+Dagu cannot look up.
 
 #### One sync for each file
 
