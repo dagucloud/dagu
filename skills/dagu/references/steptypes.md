@@ -508,7 +508,7 @@ A completed `parallel` step publishes a JSON array of each successful child run'
 
 ## nodes: Run On Inventory Nodes
 
-`nodes:` runs a step once per node a selector matches: inventory (SSH) nodes and worker nodes, the workers that set `worker.id`, alike. Worker nodes are nodes only for runs that can go to workers: runs of the default namespace, other than of a library DAG. Other runs match their inventory nodes only. The selector is the label filter that `dagu history --labels` takes: terms separated by commas, all of which must match, such as `web,env=prod,!canary`. Quote a selector that starts with `!`.
+`nodes:` runs a step once per node a selector matches: the inventory (SSH) nodes of the run's namespace and all worker nodes, the workers that set `worker.id`, which every namespace shares. A library DAG runs in the namespace that starts or calls it, so it matches that namespace's inventory nodes and all worker nodes too. The selector is the label filter that `dagu history --labels` takes: terms separated by commas, all of which must match, such as `web,env=prod,!canary`. Quote a selector that starts with `!`.
 
 ```yaml
 steps:
