@@ -739,6 +739,32 @@ func TestPullKeepsFileUnderReplacedFolderDeleted(t *testing.T) {
 	assert.Equal(t, "not a folder\n", readPullExternalTestFile(t, scripts))
 }
 
+// A pull that restores a file forgets a missing item of the same content,
+// as moved, only once the file is written, so a failed restore keeps both.
+func TestFailedRestoreKeepsMissingItems(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t,
+		pullExternalTestFile{path: "scripts/run.sh", content: "echo run\n"},
+		pullExternalTestFile{path: "scripts/jobs/run.sh", content: "echo run\n"},
+	)
+	cfg, err := env.svc.GetConfig(env.ctx)
+	require.NoError(t, err)
+	cfg.PushEnabled = false
+	require.NoError(t, env.svc.UpdateConfig(env.ctx, cfg))
+	scripts := filepath.Join(env.dagsDir, "scripts")
+	require.NoError(t, os.RemoveAll(scripts))
+	require.NoError(t, os.WriteFile(scripts, []byte("not a folder\n"), 0o600))
+
+	_, err = env.svc.Pull(env.ctx)
+
+	require.Error(t, err)
+	assert.Equal(t, map[string]gitsync.SyncStatus{
+		"scripts/run.sh":      gitsync.StatusMissing,
+		"scripts/jobs/run.sh": gitsync.StatusMissing,
+	}, env.statuses(t, "scripts/run.sh", "scripts/jobs/run.sh"))
+}
+
 // makeUnreadable takes all permissions from path until the test ends. It
 // skips the test on Windows and as root, which reads any file.
 func makeUnreadable(t *testing.T, path string) {

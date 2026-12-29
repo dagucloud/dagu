@@ -1165,8 +1165,11 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 				if !locked {
 					return true, nil
 				}
-				// Before creating a new local file, check if this content matches
-				// a missing item's hash (prevents duplicates after move+pull).
+				if err := s.copyRepoItemFile(item.id, item.kind, repoFilePath, localPath, remoteExecutable); err != nil {
+					return false, fmt.Errorf("failed to write synced item %q: %w", item.id, err)
+				}
+				// Once the new local file is written, forget a missing item
+				// with its content (prevents duplicates after move+pull).
 				// Only same-kind entries qualify: identical bytes across kinds
 				// must not forget an unrelated item. A deletion the pull keeps
 				// pending is not a move either.
@@ -1179,10 +1182,6 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 						delete(state.Items, otherID)
 						break
 					}
-				}
-
-				if err := s.copyRepoItemFile(item.id, item.kind, repoFilePath, localPath, remoteExecutable); err != nil {
-					return false, fmt.Errorf("failed to write synced item %q: %w", item.id, err)
 				}
 				now := time.Now()
 				newState := newItemState(item, pullResult.CurrentCommit, repoHash, now)
