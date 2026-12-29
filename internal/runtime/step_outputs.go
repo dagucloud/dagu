@@ -14,14 +14,13 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/dagucloud/dagu/v3/internal/cmn/jsonutil"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v3/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v3/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v3/internal/executor/registry"
 
 	"github.com/dagucloud/dagu/v3/internal/ir"
-	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/dagucloud/dagu/v3/internal/spec"
 )
 
 var outputFileDelimiterPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -239,7 +238,7 @@ func recordDeclaredStepOutput(
 	if declaration.Type == ir.StepDeclaredOutputTypeJSON && !json.Valid([]byte(value)) {
 		return fmt.Errorf("step output %q is not valid JSON", name)
 	}
-	if err := checkDeclaredOutputSchema(declaration, value); err != nil {
+	if err := spec.CheckDeclaredOutputSchema(declaration, value); err != nil {
 		return err
 	}
 	return recordStepOutput(values, name, value)
@@ -252,37 +251,6 @@ func recordStepOutput(values map[string]any, name string, value any) error {
 		return fmt.Errorf("duplicate step output %q", name)
 	}
 	values[name] = value
-	return nil
-}
-
-// checkDeclaredOutputSchema checks the text of a value output against its
-// schema. A json output is checked as its decoded value. The error names the
-// output and never holds its value.
-func checkDeclaredOutputSchema(declaration ir.StepOutputDeclaration, value string) error {
-	if declaration.Schema == nil {
-		return nil
-	}
-	data, err := json.Marshal(declaration.Schema)
-	if err != nil {
-		return fmt.Errorf("failed to marshal schema of step output %q: %w", declaration.Name, err)
-	}
-	var schema jsonschema.Schema
-	if err := json.Unmarshal(data, &schema); err != nil {
-		return fmt.Errorf("failed to parse schema of step output %q: %w", declaration.Name, err)
-	}
-	resolved, err := schema.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
-	if err != nil {
-		return fmt.Errorf("failed to resolve schema of step output %q: %w", declaration.Name, err)
-	}
-	var instance any = value
-	if declaration.Type == ir.StepDeclaredOutputTypeJSON {
-		if err := json.Unmarshal([]byte(value), &instance); err != nil {
-			return fmt.Errorf("step output %q is not valid JSON", declaration.Name)
-		}
-	}
-	if err := resolved.Validate(instance); err != nil {
-		return fmt.Errorf("step output %q does not match its schema", declaration.Name)
-	}
 	return nil
 }
 
@@ -389,30 +357,16 @@ func splitPublishedOutputs(step ir.Step, outputs map[string]any) (map[string]str
 			captured[name] = value
 			continue
 		}
-		text, err := declaredOutputText(value, declaration.Type == ir.StepDeclaredOutputTypeJSON)
+		text, err := spec.DeclaredOutputText(value, declaration.Type == ir.StepDeclaredOutputTypeJSON)
 		if err != nil {
 			return nil, nil, fmt.Errorf("output %q: %w", name, err)
 		}
-		if err := checkDeclaredOutputSchema(declaration, text); err != nil {
+		if err := spec.CheckDeclaredOutputSchema(declaration, text); err != nil {
 			return nil, nil, err
 		}
 		declared[name] = text
 	}
 	return declared, captured, nil
-}
-
-// declaredOutputText returns the text a Spec 012 output publishes for value.
-// A json output publishes any value as its JSON text, so a string becomes a
-// JSON string. Any other output publishes a string as written.
-func declaredOutputText(value any, asJSON bool) (string, error) {
-	if text, ok := value.(string); ok && !asJSON {
-		return text, nil
-	}
-	data, err := jsonutil.MarshalUnescaped(value)
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
 }
 
 // captureDeclaredStepOutputs publishes the names that the step wrote to its

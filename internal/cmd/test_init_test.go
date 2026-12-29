@@ -147,6 +147,31 @@ cases:
 `,
 		},
 		{
+			name: "OutputSchema",
+			dag: `
+steps:
+  - id: test
+    run: ./run-tests.sh
+    outputs:
+      - name: tag
+        schema:
+          pattern: "^v[0-9]+$"
+`,
+			code:   testExitInvalid,
+			result: "ERROR ",
+			report: "       Field mocks.test.outputs.tag does not match its schema.",
+			file: `default_mock: {}
+mocks:
+  test:
+    outputs:
+      tag: "" # replace with a value the schema accepts
+cases:
+  - name: initial
+    expect:
+      status: succeeded
+`,
+		},
+		{
 			name: "RunFails",
 			dag: `
 params:

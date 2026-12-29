@@ -58,7 +58,7 @@ func (b *caseBuilder) validate(c *Case, src caseSources) []Finding {
 		handling.DefaultMock = &fields
 		b.applyDefaultMock(c, *src.defaultMock, src)
 	}
-	check := checkFailClosed(b.dag, handling)
+	check := checkFailClosed(b.dag, handling, b.defaultOutputRejects)
 	b.buildFix(c, check.sources, src.mocks)
 	return check.findings
 }
@@ -159,10 +159,35 @@ func (b *caseBuilder) applyDefaultMock(c *Case, m mockSpec, src caseSources) {
 			continue
 		}
 		if s, ok := b.defaultScript(t, m, results); ok {
+			if rejected := rejectedDefaultOutputs(*t.step, s); len(rejected) > 0 {
+				if b.defaultOutputRejects == nil {
+					b.defaultOutputRejects = make(map[string][]string)
+				}
+				b.defaultOutputRejects[t.label] = rejected
+			}
 			c.setScript(t, s)
 			c.DefaultMocked = append(c.DefaultMocked, t.label)
 		}
 	}
+}
+
+// rejectedDefaultOutputs returns the sorted names of the known outputs whose
+// default mock placeholder does not match the output's schema.
+func rejectedDefaultOutputs(step ir.Step, s Script) []string {
+	known, _ := stepOutputs(step)
+	rejected := make(map[string]struct{})
+	for _, r := range s.Results {
+		for name, value := range r.Outputs {
+			decl, ok := known[name]
+			if !ok || decl.Schema == nil {
+				continue
+			}
+			if !spec.DeclaredOutputMatches(decl, value) {
+				rejected[name] = struct{}{}
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(rejected))
 }
 
 // defaultScript returns how the default mock handles a step that needs
@@ -240,9 +265,13 @@ func (b *caseBuilder) checkOutputs(label string, step ir.Step, results []labeled
 		case outputs != nil && step.ID == "":
 			b.failField(path, "is set, but the step has no id, so no reference can read its outputs; give the step an id")
 		case runtime:
-			for name := range outputs {
-				if !outputNamePattern.MatchString(name) {
+			for name, value := range outputs {
+				decl, ok := known[name]
+				switch {
+				case !outputNamePattern.MatchString(name):
 					b.failField(path+"."+name, "is not a valid output name")
+				case ok && !spec.DeclaredOutputMatches(decl, value):
+					b.failField(path+"."+name, "does not match its schema")
 				}
 			}
 		case step.ID != "":
@@ -270,11 +299,16 @@ func (b *caseBuilder) checkKnownOutputs(path string, known map[string]ir.StepOut
 	for name, value := range outputs {
 		decl, ok := known[name]
 		_, isString := value.(string)
+		typeOK := true
 		switch {
 		case !ok && succeeds:
 			b.failField(path+"."+name, "is not an output the step declares")
 		case ok && decl.Source == "" && decl.Type != ir.StepDeclaredOutputTypeJSON && !isString:
 			b.failField(path+"."+name, "must be a string, as the step declares it with type string")
+			typeOK = false
+		}
+		if ok && typeOK && decl.Schema != nil && !spec.DeclaredOutputMatches(decl, value) {
+			b.failField(path+"."+name, "does not match its schema")
 		}
 	}
 }
