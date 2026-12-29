@@ -144,15 +144,22 @@ const dagRunTimestampLen = len("20060102_150405Z")
 // It scans the year/month/day hierarchy in reverse chronological order and
 // returns the first exact match, which preserves the "newest run wins" behavior
 // without materializing and sorting all matches across the full history tree.
+// When the ID carries a time, the scan ends at the oldest day that can hold
+// the run, so looking up a new ID reads only the newest days.
 func (dr *DataRoot) FindByDAGRunID(ctx context.Context, dagRunID string) (*DAGRun, error) {
+	oldest, bounded := oldestRunDay(dagRunID, time.Now())
 	years, err := listDirsSorted(dr.dagRunsDir, true, reYear)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list years: %w", err)
 	}
 
+YEARS:
 	for _, year := range years {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if bounded && year < oldest[:4] {
+			break
 		}
 		yearPath := filepath.Join(dr.dagRunsDir, year)
 		months, err := listDirsSorted(yearPath, true, reMonth)
@@ -164,6 +171,9 @@ func (dr *DataRoot) FindByDAGRunID(ctx context.Context, dagRunID string) (*DAGRu
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
+			if bounded && year+month < oldest[:6] {
+				break YEARS
+			}
 			monthPath := filepath.Join(yearPath, month)
 			days, err := listDirsSorted(monthPath, true, reDay)
 			if err != nil {
@@ -173,6 +183,9 @@ func (dr *DataRoot) FindByDAGRunID(ctx context.Context, dagRunID string) (*DAGRu
 			for _, day := range days {
 				if err := ctx.Err(); err != nil {
 					return nil, err
+				}
+				if bounded && year+month+day < oldest {
+					break YEARS
 				}
 				dayPath := filepath.Join(monthPath, day)
 				run, err := findDAGRunInDay(ctx, dayPath, dagRunID, dr.artifactDir, dr.paths)

@@ -85,6 +85,40 @@ func TestDataRootRuns(t *testing.T) {
 		assert.Equal(t, dagRun.DAGRun, actual, "FindByDAGRunID should return the correct run")
 	})
 
+	// A lookup of an ID that carries a time reads no day before the one before
+	// that time, so a run filed earlier is not found. That bound keeps the
+	// lookup of a new ID from reading the whole history.
+	t.Run("FindByDAGRunIDDays", func(t *testing.T) {
+		now := time.Now().UTC()
+		tests := []struct {
+			name    string
+			id      string
+			created time.Time
+			found   bool
+		}{
+			{name: "CreatedWithItsID", id: uuidV7RunIDAt(t, now), created: now, found: true},
+			{name: "IDHostAhead", id: uuidV7RunIDAt(t, now), created: now.Add(-20 * time.Hour), found: true},
+			{name: "CatchUp", id: "catchup-4afabf0185aa-" + now.Add(-72*time.Hour).Format(scheduledRunIDTimeLayout), created: now, found: true},
+			{name: "OlderThanItsID", id: uuidV7RunIDAt(t, now), created: now.Add(-72 * time.Hour)},
+			{name: "WithoutTime", id: "nightly-build", created: now.Add(-72 * time.Hour), found: true},
+			{name: "TimeFarAhead", id: uuidV7RunIDAt(t, now.Add(72*time.Hour)), created: now.Add(-72 * time.Hour), found: true},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				dr := setupTestDataRoot(t)
+				created := dr.CreateTestDAGRun(t, tt.id, persis.NewUTC(tt.created))
+
+				actual, err := dr.FindByDAGRunID(context.Background(), tt.id)
+				if !tt.found {
+					require.ErrorIs(t, err, dagrun.ErrDAGRunIDNotFound)
+					return
+				}
+				require.NoError(t, err)
+				assert.Equal(t, created.baseDir, actual.baseDir)
+			})
+		}
+	})
+
 	t.Run("FindByDAGRunIDReturnsNewestDuplicate", func(t *testing.T) {
 		ctx := context.Background()
 		dr := setupTestDataRoot(t)
