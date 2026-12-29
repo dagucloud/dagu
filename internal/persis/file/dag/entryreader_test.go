@@ -903,6 +903,26 @@ func TestRecursiveEntryReaderRefreshesTestNamedDirectory(t *testing.T) {
 	expectEvent(t, events, persis.DAGChangeAdded, "daily")
 }
 
+// The hidden temporary file that Git sync renames over its target raises
+// events of its own, which schedule no refresh; the event of the target
+// does. A DAG written without an event shows whether a refresh ran, and the
+// events are sent by hand.
+func TestRecursiveEntryReaderSkipsSyncTempFile(t *testing.T) {
+	dir := t.TempDir()
+	watcher := &silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
+	_, events := startSilentEntryReader(t, dir, true,
+		WithWatcher(func() filenotify.FileWatcher { return watcher }), withResyncInterval(0))
+
+	writeDAGFile(t, dir, "daily.yaml", "daily")
+	temp := filepath.Join(dir, "scripts", ".dagu-sync.tmp.42")
+	watcher.events <- fsnotify.Event{Name: temp, Op: fsnotify.Create}
+	watcher.events <- fsnotify.Event{Name: temp, Op: fsnotify.Rename}
+	expectNoEvent(t, events, 200*time.Millisecond)
+
+	watcher.events <- fsnotify.Event{Name: filepath.Join(dir, "scripts", "run.sh"), Op: fsnotify.Create}
+	expectEvent(t, events, persis.DAGChangeAdded, "daily")
+}
+
 func TestBaseWatchLifecycle(t *testing.T) {
 	for _, scope := range []string{"global", "workspace"} {
 		t.Run(scope, func(t *testing.T) {

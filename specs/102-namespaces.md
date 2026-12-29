@@ -699,6 +699,10 @@ Clients of admins can use these routes. They answer `503` on a server without co
 
 - A file that only the repository has is added. A file that the repository changed or deleted changes in the
   same way, unless someone edited it in Dagu.
+- A changed file is replaced whole. A program that has it open, such as the shell of a running step, reads
+  the old version to its end, and the next start reads the new one. On NFS, a program on another host may
+  get a read error instead. When Dagu cannot replace a file, as when Windows keeps it open, the file stays as
+  it was and the pull fails with an error that names it.
 - An edited file becomes a conflict when the repository changed or deleted it too.
 - A file that the sync did not bring stays. It becomes a conflict when the repository has another file at its
   path. `daily.yml` and `daily.yaml` count as the same path.
