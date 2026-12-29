@@ -110,6 +110,13 @@ func RemoveAllInRoot(root *os.Root, name string) error {
 	return retryWindowsFileOp(func() error { return root.RemoveAll(name) })
 }
 
+// RenameInRoot renames oldname to newname inside root, replacing a file at
+// newname. It refuses a name that leaves root, also through a symbolic
+// link, and retries transient Windows sharing violations.
+func RenameInRoot(root *os.Root, oldname, newname string) error {
+	return retryWindowsFileOp(func() error { return root.Rename(oldname, newname) })
+}
+
 // Remove retries transient Windows sharing violations while deleting a file.
 func Remove(path string) error {
 	return retryWindowsFileOp(func() error {

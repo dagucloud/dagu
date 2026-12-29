@@ -59,6 +59,31 @@ func TestRemoveAllInRoot(t *testing.T) {
 	require.DirExists(t, filepath.Join(outside, "tree"))
 }
 
+// RenameInRoot replaces a file inside the root and refuses a name that
+// leaves it, also through a symbolic link.
+func TestRenameInRoot(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "new.txt"), []byte("new"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "target.txt"), []byte("old"), 0o600))
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = root.Close() })
+
+	require.NoError(t, RenameInRoot(root, "new.txt", "target.txt"))
+	data, err := os.ReadFile(filepath.Join(dir, "target.txt"))
+	require.NoError(t, err)
+	require.Equal(t, []byte("new"), data)
+	require.Error(t, RenameInRoot(root, "target.txt", filepath.Join("..", filepath.Base(outside), "target.txt")))
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.Symlink(outside, filepath.Join(dir, "link")))
+		require.Error(t, RenameInRoot(root, "target.txt", filepath.Join("link", "target.txt")))
+	}
+	require.NoFileExists(t, filepath.Join(outside, "target.txt"))
+}
+
 // TestReplaceFile verifies replacing existing and missing target files.
 func TestReplaceFile(t *testing.T) {
 	t.Parallel()
